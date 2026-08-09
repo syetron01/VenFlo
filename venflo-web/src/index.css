@@ -1,0 +1,25 @@
+@import "tailwindcss";
+
+@theme {
+  --color-venflo-blue: #1e3a5f;
+  --color-venflo-blue-light: #2d5a8e;
+  --color-venflo-blue-dark: #0f2440;
+  --color-venflo-accent: #e8a838;
+  --color-venflo-accent-light: #f0c060;
+  --color-venflo-red: #c0392b;
+  --color-venflo-green: #27ae60;
+  --color-venflo-gray-50: #f8f9fa;
+  --color-venflo-gray-100: #e9ecef;
+  --color-venflo-gray-200: #dee2e6;
+  --color-venflo-gray-300: #ced4da;
+  --color-venflo-gray-500: #6c757d;
+  --color-venflo-gray-700: #495057;
+  --color-venflo-gray-900: #212529;
+}
+
+body {
+  margin: 0;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  background-color: var(--color-venflo-gray-50);
+  color: var(--color-venflo-gray-900);
+}

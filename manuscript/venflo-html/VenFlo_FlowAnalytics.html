@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>VenFlo — Flow Analytics</title>
+<style>
+  :root{
+    --navy:#1A2B6D;
+    --navy-dark:#132057;
+    --navy-tint:#EEF0F9;
+    --white:#FFFFFF;
+    --bg:#F5F6FA;
+    --text:#1B1D29;
+    --text-soft:#6B7280;
+    --border:#E2E5EE;
+    --green:#1E8E5A;
+    --green-tint:#E7F5EE;
+    --amber:#E0A82E;
+    --amber-tint:#FBF2E1;
+    --red:#D33B3B;
+    --red-tint:#FCEBEB;
+    --blue-tint:#EAF0FF;
+    --radius-sm:8px;
+    --radius-md:12px;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{
+    font-family:-apple-system, "Inter", "Segoe UI", Helvetica, Arial, sans-serif;
+    background:var(--bg);
+    color:var(--text);
+    display:flex;
+    justify-content:center;
+  }
+  .app{
+    width:1440px;
+    max-width:1440px;
+    min-width:1024px;
+    background:var(--bg);
+    min-height:100vh;
+  }
+  /* ---------- TOP NAV ---------- */
+  .topnav{
+    height:64px; background:var(--navy); display:flex; align-items:center;
+    justify-content:space-between; padding:0 32px; color:var(--white);
+  }
+  .topnav-left{ display:flex; align-items:center; gap:36px; }
+  .brand{ display:flex; align-items:center; gap:10px; font-weight:700; font-size:17px; letter-spacing:0.3px;}
+  .brand svg{ display:block; }
+  .navlinks{ display:flex; align-items:center; gap:40px; }
+  .navlink{
+    font-size:14px; font-weight:600; color:rgba(255,255,255,0.65);
+    padding:10px 2px; cursor:pointer; display:flex; align-items:center; gap:6px;
+    border-bottom:2px solid transparent;
+  }
+  .navlink.active{ color:var(--white); border-bottom:2px solid var(--white); }
+  .navlink:hover{ color:var(--white); }
+  .project-switcher{
+    display:flex; align-items:center; gap:8px; background:rgba(255,255,255,0.08);
+    border:1px solid rgba(255,255,255,0.14); border-radius:9px; padding:9px 16px;
+    font-size:15px; font-weight:700; color:var(--white); cursor:pointer;
+  }
+  .project-switcher:hover{ background:rgba(255,255,255,0.14); }
+
+  /* ---------- LAYOUT ---------- */
+  .body-row{ display:flex; align-items:flex-start; }
+  .sidebar{
+    width:104px; min-width:104px; background:var(--white); border-right:1px solid var(--border);
+    min-height:calc(100vh - 64px); padding:20px 0; display:flex; flex-direction:column; justify-content:space-between;
+  }
+  .sidebar-top{ flex:1; overflow-y:auto; }
+  .menu-label{ font-size:10.5px; font-weight:700; color:var(--text-soft); letter-spacing:0.08em; text-align:center; margin-bottom:12px; }
+  .nav-tile{
+    display:flex; flex-direction:column; align-items:center; gap:7px;
+    padding:14px 4px 14px 12px; margin-bottom:2px; border-left:3px solid transparent;
+    font-size:11.5px; font-weight:600; color:var(--text-soft); cursor:pointer; text-align:center; line-height:1.25;
+  }
+  .nav-tile svg{ flex-shrink:0; }
+  .nav-tile.active{ background:var(--navy-tint); color:var(--navy); border-left-color:var(--navy); }
+  .nav-tile:not(.active):hover{ background:#F7F8FC; }
+  .profile{
+    display:flex; align-items:center; gap:8px; padding:14px 10px 0; border-top:1px solid var(--border);
+    margin-top:12px; flex-direction:column;
+  }
+  .avatar{
+    width:34px; height:34px; border-radius:50%; background:var(--navy); color:var(--white);
+    display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:700;
+  }
+  .profile-name{ font-size:11px; font-weight:600; text-align:center; }
+  .profile-email{ font-size:9.5px; color:var(--text-soft); text-align:center; word-break:break-all; }
+
+  .main{ flex:1; padding:20px 24px; min-width:0; }
+
+  /* ---------- PAGE HEADER ---------- */
+  .page-header{ display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; }
+  .page-title-block{ display:flex; flex-direction:column; gap:3px; }
+  .breadcrumb{ font-size:11px; color:var(--text-soft); font-weight:600; }
+  .breadcrumb b{ color:var(--navy); }
+  .page-title{ font-size:19px; font-weight:700; }
+  .header-actions{ display:flex; align-items:center; gap:10px; }
+
+  .ghost-btn{
+    background:var(--white); border:1px solid var(--border); border-radius:var(--radius-sm);
+    padding:8px 14px; font-size:12px; font-weight:600; color:var(--text);
+    display:flex; align-items:center; gap:6px; cursor:pointer; position:relative;
+  }
+  .ghost-btn:hover{ background:#F7F8FC; }
+  .ghost-btn.primary{ background:var(--navy); color:var(--white); border-color:var(--navy); }
+  .ghost-btn.primary:hover{ background:var(--navy-dark); }
+
+  /* export dropdown */
+  .export-menu{
+    display:none; position:absolute; top:calc(100% + 6px); right:0; background:var(--white);
+    border:1px solid var(--border); border-radius:var(--radius-sm); box-shadow:0 10px 26px rgba(10,15,40,0.14);
+    min-width:170px; z-index:20; overflow:hidden;
+  }
+  .export-menu.open{ display:block; }
+  .export-item{
+    padding:10px 14px; font-size:12.5px; font-weight:600; color:var(--text); cursor:pointer;
+    display:flex; align-items:center; gap:8px;
+  }
+  .export-item:hover{ background:var(--navy-tint); color:var(--navy); }
+
+  /* ---------- TOOLBAR (above canvas, like Layout Editor) ---------- */
+  .toolbar{
+    background:var(--white); border:1px solid var(--border); border-radius:var(--radius-md);
+    padding:10px 14px; display:flex; align-items:center; justify-content:space-between;
+    margin-bottom:14px; flex-wrap:wrap; gap:10px;
+  }
+  .toolbar-left{ display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  .settings-field{ display:flex; flex-direction:column; gap:5px; }
+  .settings-field label{ font-size:10.5px; font-weight:700; color:var(--text-soft); letter-spacing:0.05em; }
+  .select-input{
+    border:1px solid var(--border); border-radius:var(--radius-sm);
+    padding:8px 10px; font-size:12.5px; color:var(--text); background:var(--white); min-width:220px;
+  }
+  .toggle-row{ display:flex; align-items:center; gap:10px; }
+  .switch{ position:relative; width:38px; height:21px; flex-shrink:0; }
+  .switch input{ opacity:0; width:0; height:0; }
+  .slider-toggle{ position:absolute; cursor:pointer; inset:0; background:#CBD0DE; border-radius:20px; transition:0.2s; }
+  .slider-toggle::before{ content:""; position:absolute; width:15px; height:15px; left:3px; top:3px; background:white; border-radius:50%; transition:0.2s; }
+  .switch input:checked + .slider-toggle{ background:var(--navy); }
+  .switch input:checked + .slider-toggle::before{ transform:translateX(17px); }
+  .toggle-label{ font-size:12.5px; font-weight:600; }
+  .frozen-pill{
+    display:flex; align-items:center; gap:7px; background:var(--blue-tint); color:var(--navy);
+    font-size:11.5px; font-weight:700; padding:7px 12px; border-radius:20px;
+  }
+  .legend-row{ display:flex; align-items:center; gap:8px; font-size:10.5px; color:var(--text-soft); font-weight:600; }
+  .legend-bar{
+    width:100px; height:8px; border-radius:4px;
+    background:linear-gradient(90deg, #2255C7 0%, #4FA8E8 25%, #E0A82E 55%, #E8722C 78%, #D33B3B 100%);
+  }
+
+  /* ---------- BODY: canvas | side panel ---------- */
+  .analytics-body{ display:flex; gap:14px; align-items:stretch; }
+
+  /* CANVAS (dominant, centered — matches Layout Editor) */
+  .canvas-wrap{
+    flex:1; background:var(--white); border:1px solid var(--border); border-radius:var(--radius-md);
+    position:relative; overflow:hidden; min-height:640px;
+  }
+  .canvas-grid{
+    position:absolute; inset:0;
+    background-image:
+      linear-gradient(rgba(26,43,109,0.07) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(26,43,109,0.07) 1px, transparent 1px);
+    background-size:24px 24px;
+  }
+  .canvas-stage{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; }
+  .room-label{
+    position:absolute; top:16px; left:50%; transform:translateX(-50%);
+    font-size:11px; font-weight:700; color:var(--text-soft); letter-spacing:0.04em;
+    display:flex; align-items:center; gap:6px;
+  }
+  .room-label .snowflake{ color:var(--navy); }
+
+  .heatmap-hint{
+    position:absolute; bottom:14px; left:14px; background:var(--white); border:1px solid var(--border);
+    border-radius:var(--radius-sm); box-shadow:0 6px 18px rgba(10,15,40,0.10); padding:8px 12px;
+    font-size:11px; font-weight:600; color:var(--text); max-width:250px; line-height:1.4;
+  }
+  .heatmap-hint b{ color:var(--red); }
+
+  .canvas-scale{
+    position:absolute; bottom:16px; right:16px; display:flex; align-items:center; gap:8px;
+    font-size:10px; color:var(--text-soft); font-weight:600;
+  }
+  .scale-bar{ display:flex; align-items:center; }
+  .scale-bar span{ width:26px; height:4px; background:var(--text); }
+  .scale-bar span:nth-child(2){ background:var(--border); border:1px solid var(--text); }
+
+  /* ---------- RIGHT SIDE PANEL (matches editor-sidebar pattern) ---------- */
+  .side-panel{
+    width:312px; min-width:312px; background:var(--white); border:1px solid var(--border);
+    border-radius:var(--radius-md); display:flex; flex-direction:column; overflow:hidden;
+  }
+  .tabs-row{ display:flex; border-bottom:1px solid var(--border); }
+  .tab-btn{
+    flex:1; text-align:center; padding:13px 0; font-size:12.5px; font-weight:700; color:var(--text-soft);
+    cursor:pointer; border-bottom:2px solid transparent;
+  }
+  .tab-btn.active{ color:var(--navy); border-bottom-color:var(--navy); }
+  .tab-panel{ padding:16px; display:none; overflow-y:auto; flex:1; }
+  .tab-panel.active{ display:block; }
+
+  .field-label{ font-size:11px; font-weight:700; color:var(--text-soft); letter-spacing:0.05em; margin:16px 0 8px; }
+  .field-label:first-child{ margin-top:0; }
+
+  /* stat cards, stacked in side panel */
+  .stat-card{
+    border:1px solid var(--border); border-radius:var(--radius-sm); padding:12px;
+    display:flex; flex-direction:column; gap:5px; margin-bottom:10px;
+  }
+  .stat-icon{
+    width:28px; height:28px; border-radius:7px; background:var(--navy-tint); display:flex;
+    align-items:center; justify-content:center; margin-bottom:2px;
+  }
+  .stat-label{ font-size:10px; font-weight:700; color:var(--text-soft); letter-spacing:0.03em; }
+  .stat-value{ font-size:20px; font-weight:700; color:var(--text); }
+  .stat-sub{ font-size:11px; color:var(--text-soft); line-height:1.35; }
+  .stat-sub.good{ color:var(--green); font-weight:600; }
+  .stat-sub.warn{ color:var(--red); font-weight:600; }
+
+  .divider{ height:1px; background:var(--border); margin:14px 0; }
+
+  /* charts inside side panel */
+  .chart-block{ margin-bottom:6px; }
+  .chart-header{ display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
+  .chart-title{ font-size:12px; font-weight:700; }
+  .chart-peak{ font-size:10.5px; font-weight:700; color:var(--red); background:var(--red-tint); padding:3px 7px; border-radius:12px; }
+  .axis-label{ font-size:9px; fill:#6B7280; font-weight:600; }
+
+  .breakdown-list{ display:flex; flex-direction:column; gap:12px; margin-top:4px; }
+  .breakdown-row{ display:flex; flex-direction:column; gap:5px; }
+  .breakdown-top{ display:flex; align-items:center; justify-content:space-between; font-size:11.5px; }
+  .breakdown-name{ display:flex; align-items:center; gap:7px; font-weight:600; }
+  .zone-swatch{ width:9px; height:9px; border-radius:3px; flex-shrink:0; }
+  .zone-swatch.food{ background:var(--amber); }
+  .zone-swatch.cr{ background:var(--navy); }
+  .zone-swatch.exit{ background:var(--red); }
+  .breakdown-pct{ font-weight:700; }
+  .breakdown-track{ height:7px; background:var(--bg); border-radius:4px; overflow:hidden; }
+  .breakdown-fill{ height:100%; border-radius:4px; }
+  .breakdown-fill.food{ background:var(--amber); }
+  .breakdown-fill.cr{ background:var(--navy); }
+  .breakdown-fill.exit{ background:var(--red); }
+
+  @media (max-width:1024px){
+    .app{ width:1024px; }
+    .side-panel{ width:270px; min-width:270px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- TOP NAV -->
+  <div class="topnav">
+    <div class="topnav-left">
+      <div class="brand">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M12 2L3 7v6c0 5 4 8.5 9 9 5-.5 9-4 9-9V7l-9-5z" stroke="white" stroke-width="1.6"/><path d="M9 12l2 2 4-4" stroke="white" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        VENFLO
+      </div>
+      <div class="navlinks">
+        <div class="navlink">Dashboard</div>
+        <div class="project-switcher">
+          Cebu Tech Summit 2026
+          <svg width="11" height="11" viewBox="0 0 10 6" fill="none"><path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.6"/></svg>
+        </div>
+        <div class="navlink">Regulations</div>
+        <div class="navlink">Settings</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="body-row">
+    <!-- LEFT SIDEBAR -->
+    <div class="sidebar">
+      <div class="sidebar-top">
+        <div class="menu-label">MENU</div>
+        <div class="nav-tile">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.7"/><rect x="13" y="3" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.7"/><rect x="3" y="13" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.7"/><rect x="13" y="13" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.7"/></svg>
+          Layout
+        </div>
+        <div class="nav-tile">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"/><path d="M8 13l2.2-3 2 2L17 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          Constraint<br>Analysis
+        </div>
+        <div class="nav-tile active">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M12 3l8 6-3 11H7L4 9l8-6z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 3v17M4 9h16" stroke="currentColor" stroke-width="1.3"/></svg>
+          Flow<br>Analytics
+        </div>
+        <div class="nav-tile">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M12 2l8 4.5v9L12 20l-8-4.5v-9L12 2z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12 2v18M4 6.5l8 4.5 8-4.5" stroke="currentColor" stroke-width="1.2"/></svg>
+          Simulation
+        </div>
+      </div>
+      <div class="profile">
+        <div class="avatar">BM</div>
+        <div>
+          <div class="profile-name">Bryce Mendez</div>
+          <div class="profile-email">bryce.m@venflo.io</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MAIN CONTENT -->
+    <div class="main">
+
+      <!-- PAGE HEADER -->
+      <div class="page-header">
+        <div class="page-title-block">
+          <div class="breadcrumb">Project List / <b>Cebu Tech Summit 2026</b></div>
+          <div class="page-title">Flow Analytics</div>
+        </div>
+        <div class="header-actions">
+          <div style="position:relative;">
+            <button class="ghost-btn" onclick="document.getElementById('exportMenu').classList.toggle('open')">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M12 3v12M7 10l5 5 5-5M4 20h16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Export
+              <svg width="10" height="10" viewBox="0 0 10 6" fill="none"><path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.6"/></svg>
+            </button>
+            <div class="export-menu" id="exportMenu">
+              <div class="export-item">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="currentColor" stroke-width="1.6"/></svg>
+                Export as PDF (report)
+              </div>
+              <div class="export-item">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="16" rx="1.5" stroke="currentColor" stroke-width="1.6"/><path d="M3 9h18M9 9v11" stroke="currentColor" stroke-width="1.4"/></svg>
+                Export as CSV (raw data)
+              </div>
+            </div>
+          </div>
+          <button class="ghost-btn primary">
+            Back to Simulation
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M10 6H2M6 2L2 6l4 4" stroke="white" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- TOOLBAR: run select, heatmap toggle, legend -->
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <div class="settings-field">
+            <label>SIMULATION RUN</label>
+            <select class="select-input" id="runSelect" onchange="applyRun(this.value)">
+              <option value="reg">8:00 — Registration Queue</option>
+              <option value="lunch" selected>1:30 — Lunch Break</option>
+              <option value="rush">3:15 — Keynote Announcement Rush</option>
+              <option value="close">5:00 — Event Close / Egress</option>
+            </select>
+          </div>
+          <div class="toggle-row">
+            <label class="switch">
+              <input type="checkbox" checked id="heatmapToggle" onchange="toggleHeatmap(this)">
+              <span class="slider-toggle"></span>
+            </label>
+            <span class="toggle-label">Heatmap overlay</span>
+          </div>
+          <div class="legend-row">
+            Low
+            <div class="legend-bar"></div>
+            High
+          </div>
+        </div>
+        <div class="frozen-pill" id="frozenPill">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 2v20M4.5 6l15 12M19.5 6l-15 12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          Frozen snapshot — Lunch Break run
+        </div>
+      </div>
+
+      <!-- BODY: canvas (dominant) + side panel -->
+      <div class="analytics-body">
+
+        <!-- CANVAS: frozen floor plan with heatmap -->
+        <div class="canvas-wrap" id="canvasWrap">
+          <div class="canvas-grid"></div>
+          <div class="room-label">
+            <svg class="snowflake" width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 2v20M4.5 6l15 12M19.5 6l-15 12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            GRAND BALLROOM — MAIN HALL · POST-RUN SNAPSHOT
+          </div>
+
+          <div class="canvas-stage">
+            <svg viewBox="0 0 640 420" width="90%" height="90%">
+              <defs>
+                <radialGradient id="hotA" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stop-color="#D33B3B" stop-opacity="0.75"/>
+                  <stop offset="45%" stop-color="#E8722C" stop-opacity="0.5"/>
+                  <stop offset="75%" stop-color="#E0A82E" stop-opacity="0.28"/>
+                  <stop offset="100%" stop-color="#E0A82E" stop-opacity="0"/>
+                </radialGradient>
+                <radialGradient id="hotB" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stop-color="#E0A82E" stop-opacity="0.55"/>
+                  <stop offset="60%" stop-color="#4FA8E8" stop-opacity="0.25"/>
+                  <stop offset="100%" stop-color="#4FA8E8" stop-opacity="0"/>
+                </radialGradient>
+                <radialGradient id="coolC" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stop-color="#2255C7" stop-opacity="0.35"/>
+                  <stop offset="100%" stop-color="#2255C7" stop-opacity="0"/>
+                </radialGradient>
+              </defs>
+
+              <!-- outer walls -->
+              <rect x="10" y="10" width="620" height="400" fill="none" stroke="#1B1D29" stroke-width="3"/>
+              <rect x="290" y="6" width="60" height="8" fill="#F5F6FA" stroke="#1B1D29" stroke-width="1.5"/>
+
+              <!-- stage -->
+              <rect x="26" y="26" width="120" height="60" fill="#EEF0F9" stroke="#1B1D29" stroke-width="1.4"/>
+              <text x="86" y="60" font-size="11" fill="#6B7280" text-anchor="middle">STAGE</text>
+
+              <!-- restrooms -->
+              <rect x="26" y="330" width="90" height="50" fill="none" stroke="#1B1D29" stroke-width="1.2"/>
+              <text x="71" y="358" font-size="9" fill="#6B7280" text-anchor="middle">RESTROOMS</text>
+
+              <!-- tables (dimmed, structural context) -->
+              <g stroke="#1B1D29" stroke-width="1.1" fill="none" opacity="0.4">
+                <circle cx="200" cy="150" r="24"/><circle cx="280" cy="150" r="24"/><circle cx="360" cy="150" r="24"/>
+                <circle cx="200" cy="230" r="24"/><circle cx="280" cy="230" r="24"/><circle cx="360" cy="230" r="24"/>
+                <circle cx="200" cy="310" r="24"/><circle cx="280" cy="310" r="24"/><circle cx="360" cy="310" r="24"/>
+                <circle cx="440" cy="230" r="24"/>
+              </g>
+
+              <!-- HEATMAP LAYER -->
+              <g id="heatLayer">
+                <ellipse cx="500" cy="150" rx="90" ry="100" fill="url(#hotA)"/>
+                <ellipse cx="490" cy="230" rx="70" ry="80" fill="url(#hotB)"/>
+                <ellipse cx="71" cy="355" rx="60" ry="55" fill="url(#coolC)"/>
+                <ellipse cx="320" cy="60" rx="55" ry="50" fill="url(#hotB)"/>
+              </g>
+
+              <!-- food area outline -->
+              <rect x="500" y="26" width="114" height="180" fill="none" stroke="#E0A82E" stroke-width="1.3" stroke-dasharray="4 3"/>
+              <text x="557" y="20" font-size="9.5" fill="#8A6413" text-anchor="middle" font-weight="700">FOOD AREA</text>
+
+              <!-- congestion point marker -->
+              <circle cx="500" cy="150" r="4" fill="#D33B3B"/>
+              <text x="500" y="140" font-size="9" fill="#D33B3B" text-anchor="middle" font-weight="700" id="peakLabel">86 peak</text>
+
+              <!-- exit marker -->
+              <rect x="286" y="2" width="68" height="4" fill="#D33B3B"/>
+              <text x="320" y="20" font-size="9" fill="#D33B3B" text-anchor="middle" font-weight="700" opacity="0.7">MAIN EXIT</text>
+            </svg>
+          </div>
+
+          <div class="heatmap-hint" id="heatHint">
+            Heaviest congestion at the <b>food area entrance</b> — crowd density stayed above comfortable levels for most of this phase.
+          </div>
+
+          <div class="canvas-scale">
+            <div class="scale-bar"><span></span><span></span><span></span></div>
+            0&nbsp;&nbsp;&nbsp;5m
+          </div>
+        </div>
+
+        <!-- SIDE PANEL: stats + charts, tabbed -->
+        <div class="side-panel">
+          <div class="tabs-row">
+            <div class="tab-btn active" onclick="switchTab('stats')">Stats</div>
+            <div class="tab-btn" onclick="switchTab('charts')">Charts</div>
+          </div>
+
+          <!-- STATS TAB -->
+          <div class="tab-panel active" id="tab-stats">
+            <div class="field-label">RUN STATISTICS</div>
+
+            <div class="stat-card">
+              <div class="stat-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#1A2B6D" stroke-width="1.7"/><path d="M12 7v5l3.5 2" stroke="#1A2B6D" stroke-width="1.7" stroke-linecap="round"/></svg>
+              </div>
+              <div class="stat-label">AVG. TIME TO REACH FOOD AREA</div>
+              <div class="stat-value" id="statTime">45s</div>
+              <div class="stat-sub">Measured from spawn at Main Hall Exit</div>
+            </div>
+
+            <div class="stat-card">
+              <div class="stat-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M12 2l8 4.5v9L12 20l-8-4.5v-9L12 2z" stroke="#1A2B6D" stroke-width="1.6" stroke-linejoin="round"/></svg>
+              </div>
+              <div class="stat-label">% OF CROWD THAT REACHED ZONE</div>
+              <div class="stat-value" id="statPct">70%</div>
+              <div class="stat-sub good" id="statPctSub">210 of 300 attendees</div>
+            </div>
+
+            <div class="stat-card">
+              <div class="stat-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><circle cx="9" cy="8" r="3" stroke="#1A2B6D" stroke-width="1.6"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6" stroke="#1A2B6D" stroke-width="1.6" stroke-linecap="round"/><circle cx="17" cy="9" r="2.4" stroke="#1A2B6D" stroke-width="1.4"/><path d="M15.5 20c0-2.6 1.6-4.8 3.9-5.6" stroke="#1A2B6D" stroke-width="1.4" stroke-linecap="round"/></svg>
+              </div>
+              <div class="stat-label">MAX CROWD COUNT (SINGLE ZONE)</div>
+              <div class="stat-value" id="statMax">86</div>
+              <div class="stat-sub warn" id="statMaxSub">Food area entrance — above comfortable density</div>
+            </div>
+
+            <div class="stat-card" style="margin-bottom:0;">
+              <div class="stat-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M4 12h13M13 6l6 6-6 6" stroke="#1A2B6D" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+              <div class="stat-label">DISTANCE TO NEAREST EXIT</div>
+              <div class="stat-value" id="statDist">12 m</div>
+              <div class="stat-sub">From the food area congestion point</div>
+            </div>
+          </div>
+
+          <!-- CHARTS TAB -->
+          <div class="tab-panel" id="tab-charts">
+            <div class="chart-block">
+              <div class="chart-header">
+                <div class="chart-title">Crowd Count Per Minute</div>
+                <div class="chart-peak" id="chartPeak">Peak: 86 @ min 6</div>
+              </div>
+              <svg viewBox="0 0 280 150" width="100%" height="140">
+                <line x1="26" y1="8" x2="26" y2="120" stroke="#E2E5EE" stroke-width="1"/>
+                <line x1="26" y1="120" x2="270" y2="120" stroke="#E2E5EE" stroke-width="1"/>
+                <line x1="26" y1="64" x2="270" y2="64" stroke="#E2E5EE" stroke-width="1" stroke-dasharray="3 3"/>
+
+                <text x="21" y="12" class="axis-label" text-anchor="end">100</text>
+                <text x="21" y="68" class="axis-label" text-anchor="end">50</text>
+                <text x="21" y="124" class="axis-label" text-anchor="end">0</text>
+
+                <path d="M26,120 L26,111 L50,101 L74,86 L98,66 L122,50 L146,39 L170,34 L194,43 L218,58 L242,77 L266,93 L266,120 Z"
+                      fill="rgba(26,43,109,0.10)"/>
+                <polyline points="26,111 50,101 74,86 98,66 122,50 146,39 170,34 194,43 218,58 242,77 266,93"
+                      fill="none" stroke="#1A2B6D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                <circle cx="170" cy="34" r="3.5" fill="#D33B3B"/>
+
+                <text x="26" y="135" class="axis-label">1:30</text>
+                <text x="148" y="135" class="axis-label" text-anchor="middle">1:36</text>
+                <text x="266" y="135" class="axis-label" text-anchor="end">1:41</text>
+              </svg>
+            </div>
+
+            <div class="divider"></div>
+
+            <div class="chart-block">
+              <div class="chart-header">
+                <div class="chart-title">% of Crowd per Area</div>
+                <div class="chart-peak" style="background:var(--navy-tint); color:var(--navy);">300 total</div>
+              </div>
+              <div class="breakdown-list">
+                <div class="breakdown-row">
+                  <div class="breakdown-top">
+                    <div class="breakdown-name"><span class="zone-swatch food"></span>Food Area</div>
+                    <div class="breakdown-pct">60%</div>
+                  </div>
+                  <div class="breakdown-track"><div class="breakdown-fill food" style="width:60%;"></div></div>
+                </div>
+                <div class="breakdown-row">
+                  <div class="breakdown-top">
+                    <div class="breakdown-name"><span class="zone-swatch cr"></span>Comfort Room</div>
+                    <div class="breakdown-pct">25%</div>
+                  </div>
+                  <div class="breakdown-track"><div class="breakdown-fill cr" style="width:25%;"></div></div>
+                </div>
+                <div class="breakdown-row">
+                  <div class="breakdown-top">
+                    <div class="breakdown-name"><span class="zone-swatch exit"></span>Exit</div>
+                    <div class="breakdown-pct">15%</div>
+                  </div>
+                  <div class="breakdown-track"><div class="breakdown-fill exit" style="width:15%;"></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+  function switchTab(name){
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+    event.currentTarget.classList.add('active');
+    document.getElementById('tab-' + name).classList.add('active');
+  }
+
+  document.addEventListener('click', function(e){
+    const menu = document.getElementById('exportMenu');
+    if (!e.target.closest('[onclick*="exportMenu"]') && !e.target.closest('.export-menu')) {
+      menu.classList.remove('open');
+    }
+  });
+
+  function toggleHeatmap(input){
+    document.getElementById('heatLayer').style.display = input.checked ? 'block' : 'none';
+    document.getElementById('heatHint').style.display = input.checked ? 'block' : 'none';
+  }
+
+  const runData = {
+    reg:  { label: 'Registration Queue', time: '2m 10s', pct: '95%', pctSub: '285 of 300 attendees', pctGood:true,
+            max: '54', maxSub: 'Registration queue line — within capacity', maxWarn:false,
+            dist: '8 m', hint: 'Congestion stayed mild — the registration queue moved steadily with no major bottleneck.',
+            peak: 'Peak: 54 @ min 3', food:5, cr:15, exitPct:80 },
+    lunch:{ label: 'Lunch Break', time: '45s', pct: '70%', pctSub: '210 of 300 attendees', pctGood:true,
+            max: '86', maxSub: 'Food area entrance — above comfortable density', maxWarn:true,
+            dist: '12 m', hint: 'Heaviest congestion at the <b>food area entrance</b> — crowd density stayed above comfortable levels for most of this phase.',
+            peak: 'Peak: 86 @ min 6', food:60, cr:25, exitPct:15 },
+    rush: { label: 'Keynote Announcement Rush', time: '28s', pct: '90%', pctSub: '270 of 300 attendees', pctGood:false,
+            max: '112', maxSub: 'Main exit corridor — critical density reached', maxWarn:true,
+            dist: '4 m', hint: 'Sharp spike at the <b>main exit corridor</b> — the 2x speed multiplier during the rush pushed density past a safe threshold.',
+            peak: 'Peak: 112 @ min 1', food:5, cr:5, exitPct:90 },
+    close:{ label: 'Event Close / Egress', time: '1m 05s', pct: '98%', pctSub: '294 of 300 attendees', pctGood:true,
+            max: '74', maxSub: 'Main exit — steady flow, no build-up', maxWarn:false,
+            dist: '2 m', hint: 'Egress cleared smoothly — no sustained congestion at the main exit during close-out.',
+            peak: 'Peak: 74 @ min 4', food:0, cr:5, exitPct:95 }
+  };
+
+  function applyRun(value){
+    const r = runData[value];
+    if (!r) return;
+    document.getElementById('statTime').textContent = r.time;
+    document.getElementById('statPct').textContent = r.pct;
+    const pctSub = document.getElementById('statPctSub');
+    pctSub.textContent = r.pctSub;
+    pctSub.className = 'stat-sub ' + (r.pctGood ? 'good' : 'warn');
+    document.getElementById('statMax').textContent = r.max;
+    const maxSub = document.getElementById('statMaxSub');
+    maxSub.textContent = r.maxSub;
+    maxSub.className = 'stat-sub ' + (r.maxWarn ? 'warn' : 'good');
+    document.getElementById('statDist').textContent = r.dist;
+    document.getElementById('heatHint').innerHTML = r.hint;
+    document.getElementById('peakLabel').textContent = r.max + ' peak';
+    document.getElementById('chartPeak').textContent = r.peak;
+    document.getElementById('frozenPill').lastChild.textContent = ' Frozen snapshot — ' + r.label + ' run';
+    document.querySelector('.room-label').lastChild.textContent = ' GRAND BALLROOM — MAIN HALL · POST-RUN SNAPSHOT';
+
+    const rows = document.querySelectorAll('.breakdown-row');
+    const vals = [r.food, r.cr, r.exitPct];
+    rows.forEach((row, i) => {
+      row.querySelector('.breakdown-pct').textContent = vals[i] + '%';
+      row.querySelector('.breakdown-fill').style.width = vals[i] + '%';
+    });
+  }
+</script>
+</body>
+</html>

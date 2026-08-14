@@ -1,0 +1,388 @@
+"""
+Pydantic request/response schemas.
+
+Response shapes match mockData.js field names so the frontend can swap
+from mock data to real API without changing Redux slices or components.
+"""
+
+from datetime import date, datetime
+from typing import Optional, Any
+from pydantic import BaseModel, EmailStr, Field
+
+
+# ============================================================================
+# USER
+# ============================================================================
+class UserPreferences(BaseModel):
+    language: str = "en"
+    timezone: str = "Asia/Manila"
+    dateFormat: str = "MM/DD/YYYY"
+    units: str = "metric"
+    realTimeAuditor: bool = True
+    notifications: dict = {"push": True, "email": True, "sms": False}
+    digestFrequency: str = "daily"
+
+
+class UserEngineConfig(BaseModel):
+    ruleSensitivity: str = "standard"
+    occupancyBuffer: int = 10
+    simulationSpeed: float = 1.0
+    defaultZoneDistribution: str = "uniform"
+
+
+class UserOut(BaseModel):
+    User_ID: int
+    User_FirebaseUID: str
+    User_FirstName: str
+    User_LastName: str
+    User_Email: str
+    User_Type: str        # "planner" | "admin"
+    User_Tier: str        # "free" | "premium"
+    User_Company: Optional[str] = None
+    User_Status: str      # "active" | "blocked" | "flagged"
+    User_2FAEnabled: bool = False
+    User_Avatar: Optional[str] = None
+    User_CreatedAt: Optional[datetime] = None
+    User_LastLogin: Optional[datetime] = None
+    User_Preferences: dict = {}
+    User_EngineConfig: dict = {}
+
+    class Config:
+        from_attributes = True
+
+
+class UserUpdate(BaseModel):
+    User_FirstName: Optional[str] = None
+    User_LastName: Optional[str] = None
+    User_Email: Optional[EmailStr] = None
+    User_Company: Optional[str] = None
+
+
+class PreferencesUpdate(BaseModel):
+    language: Optional[str] = None
+    timezone: Optional[str] = None
+    dateFormat: Optional[str] = None
+    units: Optional[str] = None
+    realTimeAuditor: Optional[bool] = None
+    notifications: Optional[dict] = None
+    digestFrequency: Optional[str] = None
+
+
+class EngineConfigUpdate(BaseModel):
+    ruleSensitivity: Optional[str] = None
+    occupancyBuffer: Optional[int] = None
+    simulationSpeed: Optional[float] = None
+    defaultZoneDistribution: Optional[str] = None
+
+
+# ============================================================================
+# VENUE TYPE
+# ============================================================================
+class VenueTypeOut(BaseModel):
+    Vntyp_ID: int
+    Vntyp_Name: str
+    Vntyp_Dimensions: dict = {}
+    Vntyp_Shape: Optional[str] = None
+    Vntyp_MaxCapacity: Optional[int] = None
+    Vntyp_CreatedBy: int
+    Vntyp_LastModified: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class VenueTypeCreate(BaseModel):
+    Vntyp_Name: str
+    Vntyp_Dimensions: dict = {}
+    Vntyp_Shape: Optional[str] = None
+    Vntyp_MaxCapacity: Optional[int] = None
+
+
+# ============================================================================
+# PROJECT
+# ============================================================================
+class ProjectCreate(BaseModel):
+    Proj_Name: str = Field(..., max_length=150)
+    Vntyp_ID: Optional[int] = None
+    Proj_VenueName: Optional[str] = None
+    Proj_EventDate: Optional[date] = None
+    Proj_Occupancy: Optional[int] = None
+
+
+class ProjectUpdate(BaseModel):
+    Proj_Name: Optional[str] = None
+    Proj_VenueName: Optional[str] = None
+    Proj_EventDate: Optional[date] = None
+    Proj_Status: Optional[str] = None
+    Proj_Occupancy: Optional[int] = None
+    Proj_CustomDimensions: Optional[dict] = None
+    Proj_CustomDimensions: Optional[dict] = None
+
+
+class ProjectOut(BaseModel):
+    Proj_ID: int
+    Owner_ID: int
+    Vntyp_ID: Optional[int] = None
+    Proj_Name: str
+    Proj_VenueName: Optional[str] = None
+    Proj_EventDate: Optional[date] = None
+    Proj_Status: str
+    Proj_Occupancy: Optional[int] = None
+    Proj_Version: int = 1
+    Proj_Thumbnail: Optional[str] = None
+    Proj_CustomDimensions: Optional[dict] = None
+    Proj_CreatedAt: Optional[datetime] = None
+    Proj_UpdatedAt: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class ProjectListOut(BaseModel):
+    items: list[ProjectOut]
+    total: int
+    page: int
+    limit: int
+
+
+# ============================================================================
+# ASSET
+# ============================================================================
+class AssetOut(BaseModel):
+    Asset_ID: int
+    Asset_Name: str
+    Asset_Category: str
+    Asset_Width: float
+    Asset_Length: float
+    Asset_Color: Optional[str] = None
+    Asset_IsPro: bool = False
+    Asset_CreatedBy: int
+    Asset_CreatedAt: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class AssetCreate(BaseModel):
+    Asset_Name: str
+    Asset_Category: str
+    Asset_Width: float
+    Asset_Length: float
+    Asset_Color: Optional[str] = None
+    Asset_IsPro: bool = False
+
+
+class AssetUpdate(BaseModel):
+    Asset_Name: Optional[str] = None
+    Asset_Category: Optional[str] = None
+    Asset_Width: Optional[float] = None
+    Asset_Length: Optional[float] = None
+    Asset_Color: Optional[str] = None
+    Asset_IsPro: Optional[bool] = None
+
+
+# ============================================================================
+# ASSET PLACEMENT
+# ============================================================================
+class PlacementCreate(BaseModel):
+    Asset_ID: int
+    AsstP_X: float
+    AsstP_Y: float
+    AsstP_Rotation: int = 0
+    AsstP_Width: Optional[float] = None
+    AsstP_Height: Optional[float] = None
+    AsstP_Label: Optional[str] = None
+
+
+class PlacementUpdate(BaseModel):
+    AsstP_X: Optional[float] = None
+    AsstP_Y: Optional[float] = None
+    AsstP_Rotation: Optional[int] = None
+    AsstP_Width: Optional[float] = None
+    AsstP_Height: Optional[float] = None
+    AsstP_Label: Optional[str] = None
+
+
+class PlacementOut(BaseModel):
+    AsstP_ID: int
+    Proj_ID: int
+    Asset_ID: int
+    AsstP_X: float
+    AsstP_Y: float
+    AsstP_Rotation: Optional[int] = 0
+    AsstP_Width: Optional[float] = None
+    AsstP_Height: Optional[float] = None
+    AsstP_Label: Optional[str] = None
+    AsstP_UpdatedAt: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+# ============================================================================
+# FIRE CODE RULE
+# ============================================================================
+class FireCodeRuleOut(BaseModel):
+    Frcode_ID: int
+    Frcode_Category: Optional[str] = None
+    Frcode_Section: Optional[str] = None
+    Frcode_Title: str
+    Frcode_Metric: str
+    Frcode_Value: float
+    Frcode_Unit: Optional[str] = None
+    Frcode_Operator: Optional[str] = None
+    Frcode_Description: Optional[str] = None
+    Frcode_ComplianceLevel: str = "mandatory"
+    Frcode_Version: int
+    Frcode_IsActive: bool = True
+    Frcode_UpdatedAt: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+# ============================================================================
+# COMPLIANCE VIOLATION
+# ============================================================================
+class ViolationOut(BaseModel):
+    Vltn_ID: int
+    Proj_ID: int
+    Frcode_ID: Optional[int] = None
+    Vltn_X: Optional[float] = None
+    Vltn_Y: Optional[float] = None
+    Vltn_Severity: str
+    Vltn_Description: str
+    Vltn_ResolvedFlag: bool = False
+    Vltn_DetectedAt: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+# ============================================================================
+# SIMULATION
+# ============================================================================
+class SimulationCreate(BaseModel):
+    Sim_EventPhase: str
+    Sim_ZoneDistribution: dict = {}
+    Sim_SpeedMultiplier: float = 1.0
+    Sim_SpawnPoints: list = []
+
+
+class SimulationRunOut(BaseModel):
+    Sim_ID: int
+    Proj_ID: int
+    Sim_EventPhase: str
+    Sim_ZoneDistribution: Any = {}
+    Sim_SpeedMultiplier: float = 1.0
+    Sim_SpawnPoints: Any = []
+    Sim_RunAt: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class FlowAnalyticsOut(BaseModel):
+    Far_ID: int
+    Sim_ID: int
+    Far_HeatmapURL: str
+    Far_AvgTimeToZone: Optional[float] = None
+    Far_MaxCrowdCount: Optional[int] = None
+    Far_NearestExitDist: Optional[float] = None
+    Far_GeneratedAt: Optional[datetime] = None
+    Far_Rset: Optional[float] = None
+    Far_Aset: Optional[float] = None
+    Far_CrowdReachPercent: Optional[float] = None
+    Far_Bottleneck: Optional[Any] = None
+
+    class Config:
+        from_attributes = True
+
+
+# ============================================================================
+# KB
+# ============================================================================
+class FireCodeArticleOut(BaseModel):
+    FrcA_ID: int
+    Frcode_ID: Optional[int] = None
+    FrcA_Chapter: str
+    FrcA_Section: str
+    FrcA_Title: str
+    FrcA_PlainText: str
+    FrcA_Compliance: str = "mandatory"
+    FrcA_RuleTag: Optional[str] = None
+    FrcA_IsPinned: bool = False
+
+    class Config:
+        from_attributes = True
+
+
+class GuidelineItemOut(BaseModel):
+    CmpI_ID: int
+    CmpG_ID: int
+    CmpI_Text: str
+    CmpI_Done: bool = False
+    CmpI_Order: int = 0
+
+    class Config:
+        from_attributes = True
+
+
+class GuidelineStageOut(BaseModel):
+    CmpG_ID: int
+    CmpG_Stage: str
+    CmpG_Description: Optional[str] = None
+    CmpG_Status: str = "todo"
+    CmpG_Order: int = 0
+    items: list[GuidelineItemOut] = []
+
+    class Config:
+        from_attributes = True
+
+
+# ============================================================================
+# NOTIFICATION
+# ============================================================================
+class NotificationOut(BaseModel):
+    Notif_ID: int
+    User_ID: int
+    Notif_Title: Optional[str] = None
+    Notif_Type: str
+    Notif_Severity: str
+    Notif_Message: str
+    Notif_Action: Optional[str] = None
+    Notif_ActionLink: Optional[str] = None
+    Notif_ReadFlag: bool = False
+    Notif_CreatedAt: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+# ============================================================================
+# PROJECT VERSION (Stats)
+# ============================================================================
+class ProjectVersionOut(BaseModel):
+    ProjV_ID: int
+    Proj_ID: int
+    ProjV_Version: int
+    ProjV_LayoutAccuracy: Optional[float] = None
+    ProjV_SafetyCompliance: Optional[float] = None
+    ProjV_Optimization: Optional[float] = None
+    ProjV_Changes: Optional[str] = None
+    ProjV_CreatedAt: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+# ============================================================================
+# NLP QUERY
+# ============================================================================
+class NlpQueryRequest(BaseModel):
+    query: str
+
+
+class NlpQueryResponse(BaseModel):
+    query: str
+    response: str

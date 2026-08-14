@@ -1,66 +1,69 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
-import { Stage, Layer, Rect, Group, Text, Transformer } from 'react-konva';
-import {
-  addPlacement, updatePlacement, removePlacement,
-  autoArrange, clearCanvas,
-} from '../../store/projectSlice';
+import { Stage, Layer, Rect, Group, Text } from 'react-konva';
+import { addPlacementAsync, updatePlacementAsync, removePlacementAsync, autoArrangeAsync, clearCanvasAsync, fetchPlacementsAsync, updateProjectAsync } from '../../store/projectSlice';
+import BlueprintVenue from './BlueprintVenue';
+import DragMeasureOverlay from './DragMeasureOverlay';
 
-const SCALE = 25; // pixels per meter
-const VENUE_W = 20; // meters
-const VENUE_H = 15; // meters
+const SCALE = 25;
 
-const categoryColors = {
-  'Furniture & Seating': '#8B4513',
-  'Structures': '#4169E1',
-  'Signage & Safety': '#FF0000',
-};
+/* ---- Inline SVG icons matching HTML prototype ---- */
+function IconUndo() {
+  return <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M9 7L4 12l5 5M4 12h11a5 5 0 010 10h-1" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>;
+}
+function IconRedo() {
+  return <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M15 7l5 5-5 5M20 12H9a5 5 0 000 10h1" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>;
+}
+function IconZoomOut() {
+  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="1.6"/><path d="M21 21l-4.3-4.3M8 11h6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>;
+}
+function IconZoomIn() {
+  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="1.6"/><path d="M21 21l-4.3-4.3M11 8v6M8 11h6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>;
+}
+function IconFit() {
+  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>;
+}
+function IconPan() {
+  return <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M12 3v18M3 12h18M6 6l-3 3 3 3M18 6l3 3-3 3M6 18l-3-3 3-3M18 18l3-3-3-3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/></svg>;
+}
+function IconGrid() {
+  return <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="18" height="18" rx="1.5" stroke="currentColor" strokeWidth="1.6"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18" stroke="currentColor" strokeWidth="1.2"/></svg>;
+}
+function IconThunder() {
+  return <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/></svg>;
+}
+function IconTrash() {
+  return <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>;
+}
+function IconEye({ off = false }) {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" className={off ? 'opacity-35' : ''}>
+      <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z" stroke="currentColor" strokeWidth="1.6"/>
+      <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.6"/>
+    </svg>
+  );
+}
+function IconDrag() {
+  return <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><circle cx="8" cy="6" r="1.4" fill="currentColor"/><circle cx="8" cy="12" r="1.4" fill="currentColor"/><circle cx="8" cy="18" r="1.4" fill="currentColor"/><circle cx="16" cy="6" r="1.4" fill="currentColor"/><circle cx="16" cy="12" r="1.4" fill="currentColor"/><circle cx="16" cy="18" r="1.4" fill="currentColor"/></svg>;
+}
+function IconSearch() {
+  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="1.6"/><path d="M21 21l-4.3-4.3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>;
+}
 
+/* ---- Asset shape on Konva canvas ---- */
 function AssetShape({ placement, isSelected, onSelect, onChange, asset }) {
-  const shapeRef = useRef(null);
-
-  const x = placement.AsstP_X * SCALE;
-  const y = placement.AsstP_Y * SCALE;
   const w = (placement.AsstP_Width || asset?.Asset_Dimensions?.width || 1) * SCALE;
   const h = (placement.AsstP_Height || asset?.Asset_Dimensions?.height || 1) * SCALE;
-
+  const x = placement.AsstP_X * SCALE;
+  const y = placement.AsstP_Y * SCALE;
   const color = asset?.Asset_Color || '#888888';
 
   return (
-    <Group
-      ref={shapeRef}
-      x={x}
-      y={y}
-      draggable
-      onClick={onSelect}
-      onTap={onSelect}
-      onDragEnd={(e) => {
-        onChange({
-          AsstP_X: Math.round(e.target.x() / SCALE * 10) / 10,
-          AsstP_Y: Math.round(e.target.y() / SCALE * 10) / 10,
-        });
-      }}
-    >
-      <Rect
-        width={w}
-        height={h}
-        fill={color}
-        stroke={isSelected ? '#e8a838' : '#333'}
-        strokeWidth={isSelected ? 3 : 1}
-        cornerRadius={2}
-        opacity={0.85}
-      />
-      <Text
-        text={placement.AsstP_Label || asset?.Asset_Name || ''}
-        fontSize={10}
-        fill="white"
-        width={w}
-        height={h}
-        align="center"
-        verticalAlign="middle"
-        wrap="char"
-      />
+    <Group x={x} y={y} draggable onClick={onSelect} onTap={onSelect}
+      onDragEnd={(e) => onChange({ AsstP_X: Math.round(e.target.x() / SCALE * 10) / 10, AsstP_Y: Math.round(e.target.y() / SCALE * 10) / 10 })}>
+      <Rect width={w} height={h} fill={color} stroke={isSelected ? '#1A2B6D' : '#333'} strokeWidth={isSelected ? 2 : 1} cornerRadius={2} opacity={0.85} />
+      <Text text={placement.AsstP_Label || asset?.Asset_Name || ''} fontSize={10} fill="white" width={w} height={h} align="center" verticalAlign="middle" wrap="char" />
     </Group>
   );
 }
@@ -72,281 +75,792 @@ export default function LayoutEditor() {
   const { projects, placements } = useSelector((state) => state.projects);
   const { assets, venueTypes } = useSelector((state) => state.assets);
 
-  const project = projects.find((p) => p.Proj_ID === id);
+  const project = projects.find((p) => String(p.Proj_ID) === String(id));
   const projectPlacements = placements[id] || [];
-  const venueType = venueTypes.find((v) => v.VenuT_ID === project?.Proj_VenueTypeID) || venueTypes[0];
+  const venueType = venueTypes.find((v) => String(v.VenuT_ID) === String(project?.Proj_VenueTypeID)) || venueTypes[0];
 
   const [selectedId, setSelectedId] = useState(null);
-  const [showClearConfirm, setShowClearConfirm] = useState(false);
-  const [activeCategory, setActiveCategory] = useState('Furniture & Seating');
-  const [propertiesPanel, setPropertiesPanel] = useState(null); // { placement, asset }
+  const [zoom, setZoom] = useState(100);
+  const [showGrid, setShowGrid] = useState(true);
+  const [showClearModal, setShowClearModal] = useState(false);
+  const [rightTab, setRightTab] = useState('asset');
+  const [assetSearch, setAssetSearch] = useState('');
+  const [hiddenLayers, setHiddenLayers] = useState({});
+  const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
+  const canvasContainerRef = useRef(null);
+  const [isPanning, setIsPanning] = useState(false);
+  const [stagePos, setStagePos] = useState({ x: 0, y: 0 });
+  const lastMouseRef = useRef({ x: 0, y: 0 });
+  const [dragMeasure, setDragMeasure] = useState(null); // live measurement overlay while dragging an asset
 
-  const selectedPlacement = projectPlacements.find((p) => p.AsstP_ID === selectedId);
-  const selectedAsset = selectedPlacement ? assets.find((a) => a.Asset_ID === selectedPlacement.AsstP_AssetID) : null;
+  /* ---- Blueprint state: dims + doors + windows (persisted in Proj_CustomDimensions) ---- */
+  const defaultBlueprint = (w, h) => ({
+    width: w,
+    height: h,
+    doors: [
+      { id: 'd1', wall: 'bottom', position: w / 2, width: 1.2, type: 'entrance', hinge: 'left', swing: 'inward' },
+      { id: 'd2', wall: 'top', position: w * 0.75, width: 0.91, type: 'exit', hinge: 'left', swing: 'outward' },
+    ],
+    windows: [
+      { id: 'w1', wall: 'left', position: h * 0.25, width: 1.5 },
+      { id: 'w2', wall: 'left', position: h * 0.75, width: 1.5 },
+      { id: 'w3', wall: 'right', position: h * 0.25, width: 1.5 },
+      { id: 'w4', wall: 'right', position: h * 0.75, width: 1.5 },
+    ],
+  });
+
+  const [blueprint, setBlueprint] = useState(defaultBlueprint(20, 15));
+  const [selectedElement, setSelectedElement] = useState(null); // { kind: 'door'|'window', id }
+  const bpTimerRef = useRef(null);
+
+  useEffect(() => {
+    const custom = project?.Proj_CustomDimensions;
+    const vtDims = venueType?.VenuT_Dimensions;
+    let base = { width: 20, height: 15 };
+    if (custom && (custom.width || custom.height)) base = { width: custom.width || 20, height: custom.height || 15 };
+    else if (vtDims && (vtDims.width || vtDims.height)) base = { width: vtDims.width || 20, height: vtDims.height || 15 };
+    if (custom?.doors || custom?.windows) {
+      setBlueprint({
+        width: base.width,
+        height: base.height,
+        doors: custom.doors || [],
+        windows: custom.windows || [],
+      });
+    } else {
+      setBlueprint(defaultBlueprint(base.width, base.height));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project?.Proj_ID, project?.Proj_CustomDimensions, venueType?.VenuT_ID]);
+
+  const wallLength = (wall) => (wall === 'bottom' || wall === 'top' ? blueprint.width : blueprint.height);
+
+  const clampToWall = (wall, position, width) => {
+    const margin = 0.5;
+    const len = wallLength(wall);
+    const min = margin + width / 2;
+    const max = len - margin - width / 2;
+    return Math.min(max, Math.max(min, position));
+  };
+
+  const persistBlueprint = (next) => {
+    if (bpTimerRef.current) clearTimeout(bpTimerRef.current);
+    bpTimerRef.current = setTimeout(() => {
+      dispatch(updateProjectAsync({ projectId: Number(id), updates: { Proj_CustomDimensions: next } }));
+    }, 600);
+  };
+
+  const applyBlueprint = (updater) => {
+    setBlueprint((prev) => {
+      const next = updater(prev);
+      persistBlueprint(next);
+      return next;
+    });
+  };
+
+  /* Venue dimensions: resize + keep every opening inside the new bounds */
+  const handleVenueDimChange = (key, value) => {
+    const num = Math.min(60, Math.max(5, parseFloat(value) || 20));
+    applyBlueprint((prev) => {
+      const next = { ...prev, [key]: num };
+      next.doors = prev.doors.map((d) => ({ ...d, position: clampToWall(d.wall, d.position, d.width) }));
+      next.windows = prev.windows.map((w) => ({ ...w, position: clampToWall(w.wall, w.position, w.width) }));
+      return next;
+    });
+  };
+
+  /* Element CRUD */
+  const addDoor = () => {
+    const newDoor = {
+      id: `d${Date.now()}`, wall: 'bottom', position: blueprint.width / 2, width: 0.9,
+      type: 'standard', hinge: 'left', swing: 'inward',
+    };
+    applyBlueprint((prev) => ({ ...prev, doors: [...prev.doors, newDoor] }));
+    setSelectedElement({ kind: 'door', id: newDoor.id });
+  };
+
+  const addWindow = () => {
+    const newWin = { id: `w${Date.now()}`, wall: 'left', position: blueprint.height / 2, width: 1.5 };
+    applyBlueprint((prev) => ({ ...prev, windows: [...prev.windows, newWin] }));
+    setSelectedElement({ kind: 'window', id: newWin.id });
+  };
+
+  const removeElement = (kind, elId) => {
+    applyBlueprint((prev) => ({
+      ...prev,
+      [kind === 'door' ? 'doors' : 'windows']: prev[kind === 'door' ? 'doors' : 'windows'].filter((e) => e.id !== elId),
+    }));
+    if (selectedElement?.kind === kind && selectedElement?.id === elId) setSelectedElement(null);
+  };
+
+  const updateElement = (kind, elId, changes) => {
+    applyBlueprint((prev) => {
+      const list = kind === 'door' ? prev.doors : prev.windows;
+      return {
+        ...prev,
+        [kind === 'door' ? 'doors' : 'windows']: list.map((e) => {
+          if (e.id !== elId) return e;
+          const merged = { ...e, ...changes };
+          merged.position = clampToWall(merged.wall, merged.position, merged.width);
+          return merged;
+        }),
+      };
+    });
+  };
+
+  /* BlueprintVenue calls onMove({ kind, id }, position, { final }) */
+  const moveElement = ({ kind, id: elId }, newPosition) => updateElement(kind, elId, { position: newPosition });
+
+  const handleVenueTypeChange = (vtId) => {
+    dispatch(updateProjectAsync({ projectId: Number(id), updates: { Vntyp_ID: vtId ? Number(vtId) : null } }));
+  };
+
+  const selectedDoor = selectedElement?.kind === 'door' ? blueprint.doors.find((d) => d.id === selectedElement.id) : null;
+  const selectedWindow = selectedElement?.kind === 'window' ? blueprint.windows.find((w) => w.id === selectedElement.id) : null;
+  const editingElement = selectedDoor || selectedWindow;
+  const editingKind = selectedDoor ? 'door' : selectedWindow ? 'window' : null;
+
+  useEffect(() => {
+    const measure = () => {
+      if (canvasContainerRef.current) {
+        const rect = canvasContainerRef.current.getBoundingClientRect();
+        setCanvasSize({ w: rect.width, h: rect.height });
+      }
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, []);
+
+  const isFree = currentUser?.User_Tier === 'free';
+  /* Load the project's placements from the API when the editor mounts */
+  useEffect(() => {
+    if (id) dispatch(fetchPlacementsAsync(Number(id)));
+  }, [dispatch, id]);
+
+  const selectedPlacement = projectPlacements.find((p) => String(p.AsstP_ID) === String(selectedId));
+  const selectedAsset = selectedPlacement ? assets.find((a) => String(a.Asset_ID) === String(selectedPlacement.AsstP_AssetID)) : null;
 
   const categories = [...new Set(assets.map((a) => a.Asset_Category))];
 
-  const handleSelect = (placementId) => {
-    setSelectedId(placementId);
-    const p = projectPlacements.find((pl) => pl.AsstP_ID === placementId);
-    if (p) {
-      const a = assets.find((as) => as.Asset_ID === p.AsstP_AssetID);
-      setPropertiesPanel({ ...p, asset: a });
-    }
-  };
-
-  const handleStageClick = (e) => {
-    // Deselect when clicking on empty stage
-    if (e.target === e.target.getStage()) {
-      setSelectedId(null);
-      setPropertiesPanel(null);
-    }
-  };
-
   const handleDropFromPalette = (asset) => {
-    dispatch(addPlacement({
-      projectId: id,
-      placement: {
-        AsstP_AssetID: asset.Asset_ID,
-        AsstP_X: 1 + Math.random() * 5,
-        AsstP_Y: 1 + Math.random() * 5,
-        AsstP_Rotation: 0,
-        AsstP_Width: asset.Asset_Dimensions.width,
-        AsstP_Height: asset.Asset_Dimensions.height,
-        AsstP_Label: asset.Asset_Name,
-      },
-    }));
+    dispatch(addPlacementAsync({ projectId: Number(id), placement: { AsstP_AssetID: asset.Asset_ID, AsstP_X: 1 + Math.random() * 5, AsstP_Y: 1 + Math.random() * 5, AsstP_Rotation: 0, AsstP_Width: asset.Asset_Dimensions.width, AsstP_Height: asset.Asset_Dimensions.height, AsstP_Label: asset.Asset_Name } }));
   };
 
-  const handleAutoArrange = () => {
-    dispatch(autoArrange({ projectId: id }));
-    setSelectedId(null);
-    setPropertiesPanel(null);
-  };
+  const handleAutoArrange = () => { dispatch(autoArrangeAsync(Number(id))); setSelectedId(null); };
+  const handleClearCanvas = () => { dispatch(clearCanvasAsync(Number(id))); setShowClearModal(false); setSelectedId(null); };
 
-  const handleClearCanvas = () => {
-    dispatch(clearCanvas({ projectId: id }));
-    setShowClearConfirm(false);
-    setSelectedId(null);
-    setPropertiesPanel(null);
-  };
-
-  const handlePropertyChange = (field, value) => {
-    if (!selectedId) return;
-    dispatch(updatePlacement({ projectId: id, placementId: selectedId, updates: { [field]: value } }));
-    if (propertiesPanel) {
-      setPropertiesPanel({ ...propertiesPanel, [field]: value });
-    }
-  };
-
-  const isFree = currentUser?.User_Tier === 'free';
+  const filteredAssets = assets.filter((a) => !assetSearch || a.Asset_Name.toLowerCase().includes(assetSearch.toLowerCase()) || a.Asset_Category.toLowerCase().includes(assetSearch.toLowerCase()));
+  const standardAssets = filteredAssets.filter((a) => !isFree || !a.Asset_IsPro);
 
   if (!project) {
     return (
       <div className="text-center py-12">
-        <p className="text-venflo-gray-500 mb-4">Project not found. Create one first.</p>
-        <Link to="/planner/projects/new" className="px-4 py-2 bg-venflo-blue text-white rounded-lg text-sm">Create Project</Link>
+        <p className="text-venflo-text-soft mb-4">Project not found. Create one first.</p>
+        <Link to="/planner/dashboard" className="px-4 py-2 bg-venflo-blue text-white rounded-lg text-sm">Go to Dashboard</Link>
       </div>
     );
   }
 
   return (
-    <div className="flex gap-4 h-[calc(100vh-10rem)]">
-      {/* Left: Asset Palette */}
-      <div className="w-56 bg-white rounded-xl border border-venflo-gray-200 flex flex-col overflow-hidden flex-shrink-0">
-        <div className="p-3 border-b border-venflo-gray-200">
-          <h3 className="text-sm font-semibold text-venflo-gray-900">Asset Library</h3>
-          <p className="text-[10px] text-venflo-gray-500">{isFree ? 'Standard Only' : 'Standard + Pro'}</p>
+    <div className="flex flex-col h-full">
+      {/* ===== PAGE HEADER ===== */}
+      <div className="flex items-center justify-between mb-3.5 flex-shrink-0">
+        <div className="flex flex-col gap-[3px]">
+          <div className="text-[11px] text-venflo-text-soft font-semibold">
+            Project List / <b className="text-venflo-blue">{project.Proj_Name}</b>
+          </div>
+          <div className="text-[19px] font-bold text-venflo-text">Layout Editor</div>
         </div>
-        <div className="flex border-b border-venflo-gray-200">
-          {categories.map((cat) => (
-            <button
-              key={cat}
-              onClick={() => setActiveCategory(cat)}
-              className={`flex-1 text-[10px] py-1.5 font-medium transition-colors ${
-                activeCategory === cat ? 'bg-venflo-blue text-white' : 'text-venflo-gray-500 hover:bg-venflo-gray-50'
-              }`}
-            >
-              {cat.split(' & ')[0]}
-            </button>
-          ))}
-        </div>
-        <div className="flex-1 overflow-auto p-2 space-y-1">
-          {assets
-            .filter((a) => a.Asset_Category === activeCategory)
-            .filter((a) => !isFree || !a.Asset_IsPro)
-            .map((asset) => (
-              <button
-                key={asset.Asset_ID}
-                onClick={() => handleDropFromPalette(asset)}
-                className={`w-full text-left p-2 rounded-lg text-xs transition-colors hover:bg-venflo-gray-100 flex items-center gap-2 ${
-                  isFree && asset.Asset_IsPro ? 'opacity-40 cursor-not-allowed' : ''
-                }`}
-                disabled={isFree && asset.Asset_IsPro}
-              >
-                <span
-                  className="w-3 h-3 rounded-sm flex-shrink-0"
-                  style={{ backgroundColor: asset.Asset_Color }}
-                />
-                <div className="min-w-0">
-                  <p className="truncate font-medium">{asset.Asset_Name}</p>
-                  <p className="text-[10px] text-venflo-gray-500">
-                    {asset.Asset_Dimensions.width}m × {asset.Asset_Dimensions.height}m
-                  </p>
-                </div>
-                {asset.Asset_IsPro && <span className="text-[10px] bg-venflo-accent/20 text-venflo-accent px-1 rounded ml-auto">PRO</span>}
-              </button>
-            ))}
+        <div className="flex items-center gap-2.5">
+          <button className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC]">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="currentColor" strokeWidth="1.6"/></svg>
+            Snapshot / Export
+          </button>
+          <Link to={`/planner/projects/${id}/compliance`} className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-[#132057]">
+            Continue to Constraint Analysis
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2 6h8M6 2l4 4-4 4" stroke="white" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
+          </Link>
         </div>
       </div>
 
-      {/* Center: Canvas */}
-      <div className="flex-1 bg-white rounded-xl border border-venflo-gray-200 overflow-hidden flex flex-col">
-        <div className="flex items-center justify-between px-4 py-2 border-b border-venflo-gray-200 bg-venflo-gray-50">
-          <div className="flex items-center gap-3">
-            <h2 className="text-sm font-semibold text-venflo-gray-900">{project.Proj_Name}</h2>
-            <span className="text-[10px] text-venflo-gray-500">
-              {venueType?.VenuT_Name || 'Custom'} — {VENUE_W}m × {VENUE_H}m
-            </span>
+      {/* ===== TOOLBAR ===== */}
+      <div className="bg-white border border-venflo-border rounded-xl px-3.5 py-2.5 flex items-center justify-between mb-3.5 flex-wrap gap-2.5 flex-shrink-0">
+        <div className="flex items-center">
+          <div className="flex items-center gap-1 px-2.5 border-r border-venflo-border">
+            <button className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center cursor-pointer text-venflo-text hover:bg-venflo-navy-tint" title="Undo"><IconUndo /></button>
+            <button className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center cursor-pointer text-venflo-text hover:bg-venflo-navy-tint" title="Redo"><IconRedo /></button>
           </div>
-          <div className="flex gap-2">
-            <Link to={`/planner/projects/${id}/compliance`}
-              className="text-xs px-3 py-1.5 bg-venflo-gray-100 text-venflo-gray-700 rounded hover:bg-venflo-gray-200">
-              Compliance →
-            </Link>
-            <button onClick={handleAutoArrange}
-              className="text-xs px-3 py-1.5 bg-venflo-blue text-white rounded hover:bg-venflo-blue-light">
-              Auto-Arrange
-            </button>
-            <button onClick={() => setShowClearConfirm(true)}
-              className="text-xs px-3 py-1.5 bg-red-50 text-venflo-red rounded hover:bg-red-100">
-              Clear Canvas
-            </button>
+          <div className="flex items-center gap-1 px-2.5 border-r border-venflo-border">
+            <button className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center cursor-pointer text-venflo-text hover:bg-venflo-navy-tint" title="Zoom out" onClick={() => setZoom(Math.max(50, zoom - 10))}><IconZoomOut /></button>
+            <span className="text-xs font-bold text-venflo-text-soft w-11 text-center">{zoom}%</span>
+            <button className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center cursor-pointer text-venflo-text hover:bg-venflo-navy-tint" title="Zoom in" onClick={() => setZoom(Math.min(200, zoom + 10))}><IconZoomIn /></button>
+            <button className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center cursor-pointer text-venflo-text hover:bg-venflo-navy-tint" title="Pan"><IconPan /></button>
+            <button className={`w-8 h-8 rounded-[7px] border flex items-center justify-center cursor-pointer ${showGrid ? 'bg-venflo-navy-tint text-venflo-blue border-venflo-blue' : 'bg-none border-transparent text-venflo-text hover:bg-venflo-navy-tint'}`} title="Toggle grid" onClick={() => setShowGrid(!showGrid)}><IconGrid /></button>
+          </div>
+          <div className="flex items-center gap-1 px-2.5 border-r border-venflo-border last:border-r-0">
+            <button onClick={handleAutoArrange} className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC]"><IconThunder />Auto-Arrange</button>
           </div>
         </div>
+        <button onClick={() => setShowClearModal(true)} className="bg-white border border-[#F3D3D3] rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-red flex items-center gap-1.5 hover:bg-venflo-red-tint">
+          <IconTrash />Clear Canvas / Reset
+        </button>
+      </div>
 
-        {showClearConfirm && (
-          <div className="bg-red-50 border-b border-red-200 px-4 py-2 flex items-center justify-between text-sm">
-            <span className="text-red-800">⚠ This will remove all placed assets. This action cannot be undone.</span>
-            <div className="flex gap-2">
-              <button onClick={() => setShowClearConfirm(false)}
-                className="text-xs px-3 py-1 bg-white border border-red-300 rounded hover:bg-red-50">Cancel</button>
-              <button onClick={handleClearCanvas}
-                className="text-xs px-3 py-1 bg-venflo-red text-white rounded hover:bg-red-700">Yes, Clear All</button>
-            </div>
+      {/* ===== EDITOR BODY: layers | canvas | asset+properties ===== */}
+      <div className="flex gap-3.5 items-stretch flex-1 overflow-hidden min-h-0">
+        {/* LEFT: LAYERS PANEL (216px) */}
+        <div className="w-[216px] min-w-[216px] bg-white border border-venflo-border rounded-xl p-3.5 flex flex-col">
+          <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-2.5">Layers</p>
+
+          {/* Venue structure layer */}
+          <div className="flex items-center gap-2 px-1.5 py-2 rounded-[7px] text-[12.5px] cursor-pointer hover:bg-[#F7F8FC]">
+            <span className="text-venflo-text-soft flex-shrink-0 cursor-grab"><IconDrag /></span>
+            <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-venflo-text">Walls &amp; Structure</span>
+            <span className="flex-shrink-0 cursor-pointer text-venflo-text-soft" onClick={() => setHiddenLayers({ ...hiddenLayers, walls: !hiddenLayers.walls })}><IconEye off={hiddenLayers.walls} /></span>
           </div>
-        )}
 
-        <div className="flex-1 relative">
-          <Stage
-            width={VENUE_W * SCALE + 60}
-            height={VENUE_H * SCALE + 60}
-            onClick={handleStageClick}
-            onTap={handleStageClick}
-            style={{ margin: '0 auto' }}
+          {/* Placements as layers, grouped by asset name */}
+          {(() => {
+            const layerGroups = {};
+            projectPlacements.forEach((p) => {
+              const a = assets.find((as) => String(as.Asset_ID) === String(p.AsstP_AssetID));
+              const name = a?.Asset_Name || p.AsstP_Label || 'Unknown';
+              if (!layerGroups[name]) layerGroups[name] = [];
+              layerGroups[name].push(p);
+            });
+            return Object.entries(layerGroups).map(([name, items]) => (
+              <div key={name} className={`flex items-center gap-2 px-1.5 py-2 rounded-[7px] text-[12.5px] cursor-pointer hover:bg-[#F7F8FC] ${selectedPlacement && items.some((p) => p.AsstP_ID === selectedId) ? 'bg-venflo-navy-tint text-venflo-blue font-bold' : ''}`}
+                onClick={() => { if (items.length > 0) { setSelectedId(items[0].AsstP_ID); setRightTab('properties'); } }}>
+                <span className="text-venflo-text-soft flex-shrink-0 cursor-grab"><IconDrag /></span>
+                <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap">{name}{items.length > 1 ? ` (x${items.length})` : ''}</span>
+                <span className="flex-shrink-0 cursor-pointer text-venflo-text-soft" onClick={(e) => { e.stopPropagation(); setHiddenLayers({ ...hiddenLayers, [name]: !hiddenLayers[name] }); }}><IconEye off={hiddenLayers[name]} /></span>
+              </div>
+            ));
+          })()}
+
+          {projectPlacements.length === 0 && (
+            <p className="text-[11px] text-venflo-text-soft px-1.5 py-2">No assets placed yet. Drag from the Asset panel.</p>
+          )}
+
+          <div className="h-px bg-venflo-border my-2.5" />
+
+          <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-2">Selection</p>
+          {selectedPlacement && selectedAsset ? (
+            <div className="text-[11.5px] text-venflo-text-soft leading-relaxed px-1.5">
+              <span className="font-semibold text-venflo-text">{selectedAsset.Asset_Name}</span> selected.
+              {selectedPlacement.AsstP_Rotation ? ` Rotated ${selectedPlacement.AsstP_Rotation}°.` : ''}
+              <br />Use handles to move, or edit in Properties tab.
+            </div>
+          ) : (
+            <p className="text-[11.5px] text-venflo-text-soft leading-relaxed px-1.5">Click an asset on the canvas to select it.</p>
+          )}
+        </div>
+
+        {/* CENTER: CANVAS — CSS grid background + transparent Konva stage filling the container */}
+        <div
+          ref={canvasContainerRef}
+          className="flex-1 bg-white border border-venflo-border rounded-xl relative overflow-hidden"
+        >
+          {/* CSS grid background — synced with Konva pan position */}
+          {showGrid && (
+            <div className="absolute inset-0 pointer-events-none" style={{
+              backgroundImage:
+                'linear-gradient(rgba(27,29,41,0.16) 1px, transparent 1px), ' +
+                'linear-gradient(90deg, rgba(27,29,41,0.16) 1px, transparent 1px), ' +
+                'linear-gradient(rgba(27,29,41,0.28) 1px, transparent 1px), ' +
+                'linear-gradient(90deg, rgba(27,29,41,0.28) 1px, transparent 1px)',
+              backgroundSize: `${24 * zoom / 100}px ${24 * zoom / 100}px, ${24 * zoom / 100}px ${24 * zoom / 100}px, ${120 * zoom / 100}px ${120 * zoom / 100}px, ${120 * zoom / 100}px ${120 * zoom / 100}px`,
+              backgroundPosition: `${stagePos.x}px ${stagePos.y}px`,
+            }} />
+          )}
+
+          {/* North arrow compass */}
+          <div className="absolute top-4 left-4 w-[34px] h-[34px] rounded-full bg-white border border-venflo-border flex items-center justify-center z-20" title="North">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M12 2l4 14-4-3-4 3 4-14z" fill="#1A2B6D"/></svg>
+          </div>
+
+          {/* Room label */}
+          <div className="absolute top-[44px] left-1/2 -translate-x-1/2 text-[11px] font-bold text-venflo-text-soft tracking-[0.04em] whitespace-nowrap z-20">
+            {(project?.Proj_VenueName || venueType?.VenuT_Name || 'VENUE').toUpperCase()} — MAIN HALL
+          </div>
+
+          {/* Konva stage — fills the container, transparent background, pannable.
+              Panning starts ONLY from the Stage's background handler below, so
+              dragging doors/windows/assets never moves the canvas. */}
+          <div
+            className="absolute inset-0 flex items-center justify-center z-10"
+            style={{
+              background: 'transparent',
+              cursor: isPanning ? 'grabbing' : 'auto',
+            }}
+            onMouseMove={(e) => {
+              if (!isPanning) return;
+              const dx = e.clientX - lastMouseRef.current.x;
+              const dy = e.clientY - lastMouseRef.current.y;
+              setStagePos((prev) => ({ x: prev.x + dx, y: prev.y + dy }));
+              lastMouseRef.current = { x: e.clientX, y: e.clientY };
+            }}
+            onMouseUp={() => setIsPanning(false)}
+            onMouseLeave={() => setIsPanning(false)}
           >
-            <Layer>
-              {/* Grid background */}
-              {Array.from({ length: VENUE_W + 1 }).map((_, i) => (
-                <Rect key={`vg${i}`} x={i * SCALE} y={0} width={1} height={VENUE_H * SCALE} fill="#e5e7eb" opacity={i % 5 === 0 ? 0.6 : 0.3} />
+            {canvasSize.w > 0 && canvasSize.h > 0 && (
+              <Stage
+                width={canvasSize.w}
+                height={canvasSize.h}
+                x={stagePos.x}
+                y={stagePos.y}
+                scaleX={zoom / 100}
+                scaleY={zoom / 100}
+                onClick={(e) => {
+                  // If clicking on empty stage background, deselect
+                  if (e.target === e.target.getStage()) { setSelectedId(null); setSelectedElement(null); setIsPanning(false); }
+                }}
+                onTap={(e) => { if (e.target === e.target.getStage()) { setSelectedId(null); setSelectedElement(null); } }}
+                onMouseDown={(e) => {
+                  // If clicking on stage background (not a shape), prepare for panning
+                  if (e.target === e.target.getStage()) {
+                    setIsPanning(true);
+                    lastMouseRef.current = { x: e.evt.clientX, y: e.evt.clientY };
+                    // Prevent Konva from starting a drag on the stage itself
+                    e.evt.preventDefault();
+                  }
+                }}
+                onMouseMove={(e) => {
+                  if (!isPanning) return;
+                  if (e.target !== e.target.getStage()) return;
+                  const dx = e.evt.clientX - lastMouseRef.current.x;
+                  const dy = e.evt.clientY - lastMouseRef.current.y;
+                  setStagePos((prev) => ({ x: prev.x + dx, y: prev.y + dy }));
+                  lastMouseRef.current = { x: e.evt.clientX, y: e.evt.clientY };
+                }}
+                onMouseUp={() => setIsPanning(false)}
+              >
+                <Layer>
+                  {/* Architectural blueprint venue shell: walls, doors, windows, dimensions */}
+                  {!hiddenLayers.walls && (
+                    <BlueprintVenue
+                      width={blueprint.width}
+                      height={blueprint.height}
+                      doors={blueprint.doors}
+                      windows={blueprint.windows}
+                      scale={SCALE}
+                      selected={selectedElement}
+                      onSelect={setSelectedElement}
+                      onMove={moveElement}
+                    />
+                  )}
+                  {/* Placed assets — technical drawing style: light tint fill, dark outline, dark label */}
+                  {projectPlacements.map((p) => {
+                    const asset = assets.find((a) => String(a.Asset_ID) === String(p.AsstP_AssetID));
+                    if (!asset) return null;
+                    const layerName = asset.Asset_Name || p.AsstP_Label || 'Unknown';
+                    if (hiddenLayers[layerName]) return null; // eye-toggled off in Layers panel
+                    const w = (p.AsstP_Width || asset.Asset_Dimensions?.width || 1) * SCALE;
+                    const h = (p.AsstP_Height || asset.Asset_Dimensions?.height || 1) * SCALE;
+                    const color = asset.Asset_Color || '#888888';
+                    const isSel = String(selectedId) === String(p.AsstP_ID);
+                    return (
+                      <Group key={p.AsstP_ID} x={p.AsstP_X * SCALE} y={p.AsstP_Y * SCALE} draggable
+                        onClick={() => { setSelectedId(p.AsstP_ID); setRightTab('properties'); }}
+                        onTap={() => { setSelectedId(p.AsstP_ID); setRightTab('properties'); }}
+                        onDragStart={() => setIsPanning(false)}
+                        onDragMove={(e) => {
+                          // Live measurement overlay: position + wall/asset distances
+                          setDragMeasure({
+                            id: p.AsstP_ID,
+                            x: e.target.x() / SCALE,
+                            y: e.target.y() / SCALE,
+                            w: (p.AsstP_Width || asset.Asset_Dimensions?.width || 1),
+                            h: (p.AsstP_Height || asset.Asset_Dimensions?.height || 1),
+                          });
+                        }}
+                        onDragEnd={(e) => {
+                          setDragMeasure(null);
+                          const snap = (v) => Math.round(v / SCALE * 2) / 2; // snap to 0.5m grid
+                          dispatch(updatePlacementAsync({ projectId: Number(id), placementId: p.AsstP_ID, updates: { AsstP_X: snap(e.target.x()), AsstP_Y: snap(e.target.y()) } }));
+                        }}
+                      >
+                        <Rect width={w} height={h} fill={color + '1F'} stroke={isSel ? '#1A2B6D' : '#1B1D29'}
+                          strokeWidth={isSel ? 2.5 : 1.5} cornerRadius={2} />
+                        <Text text={p.AsstP_Label || asset.Asset_Name || ''} fontSize={9} fill="#1B1D29" width={w} height={h}
+                          align="center" verticalAlign="middle" wrap="char" fontStyle="bold" />
+                      </Group>
+                    );
+                  })}
+                  {/* Live drag measurement overlay (hidden layers excluded) */}
+                  {dragMeasure && (
+                    <DragMeasureOverlay
+                      asset={dragMeasure}
+                      width={blueprint.width}
+                      height={blueprint.height}
+                      placements={projectPlacements
+                        .filter((pl) => {
+                          const a = assets.find((as) => String(as.Asset_ID) === String(pl.AsstP_AssetID));
+                          const name = a?.Asset_Name || pl.AsstP_Label || 'Unknown';
+                          return !hiddenLayers[name];
+                        })
+                        .map((pl) => ({
+                          id: pl.AsstP_ID,
+                          x: pl.AsstP_X,
+                          y: pl.AsstP_Y,
+                          w: pl.AsstP_Width || (assets.find((a) => String(a.Asset_ID) === String(pl.AsstP_AssetID))?.Asset_Dimensions?.width) || 1,
+                          h: pl.AsstP_Height || (assets.find((a) => String(a.Asset_ID) === String(pl.AsstP_AssetID))?.Asset_Dimensions?.height) || 1,
+                        }))}
+                      scale={SCALE}
+                    />
+                  )}
+                </Layer>
+              </Stage>
+            )}
+          </div>
+
+          {/* Scale bar — bottom left */}
+          <div className="absolute bottom-4 left-4 flex items-center gap-2 text-[10px] text-venflo-text-soft font-semibold bg-white/80 px-2 py-1 rounded z-20">
+            <div className="flex items-center">
+              <span className="w-[26px] h-1 bg-venflo-text inline-block" />
+              <span className="w-[26px] h-1 bg-venflo-border border border-venflo-text inline-block" />
+            </div>
+            0&nbsp;&nbsp;&nbsp;5m
+          </div>
+
+          {/* Floating zoom/fit controls — bottom right */}
+          <div className="absolute bottom-3.5 right-3.5 bg-white border border-venflo-border rounded-lg shadow-[0_6px_18px_rgba(10,15,40,0.10)] flex items-center gap-0.5 p-1 z-20">
+            <button className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center cursor-pointer text-venflo-text hover:bg-venflo-navy-tint" title="Zoom out" onClick={() => setZoom(Math.max(50, zoom - 10))}><IconZoomOut /></button>
+            <button className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center cursor-pointer text-venflo-text hover:bg-venflo-navy-tint" title="Fit to screen" onClick={() => setZoom(100)}><IconFit /></button>
+            <button className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center cursor-pointer text-venflo-text hover:bg-venflo-navy-tint" title="Zoom in" onClick={() => setZoom(Math.min(200, zoom + 10))}><IconZoomIn /></button>
+          </div>
+        </div>
+
+        {/* RIGHT: EDITOR SIDEBAR (296px, tabbed: Venue | Asset | Properties) */}
+        <div className="w-[296px] min-w-[296px] bg-white border border-venflo-border rounded-xl flex flex-col overflow-hidden">
+          <div className="flex border-b border-venflo-border">
+            <button onClick={() => setRightTab('venue')}
+              className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${rightTab === 'venue' ? 'text-venflo-blue border-venflo-blue' : 'text-venflo-text-soft border-transparent'}`}>
+              Venue
+            </button>
+            <button onClick={() => setRightTab('asset')}
+              className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${rightTab === 'asset' ? 'text-venflo-blue border-venflo-blue' : 'text-venflo-text-soft border-transparent'}`}>
+              Asset
+            </button>
+            <button onClick={() => setRightTab('properties')}
+              className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${rightTab === 'properties' ? 'text-venflo-blue border-venflo-blue' : 'text-venflo-text-soft border-transparent'}`}>
+              Properties
+            </button>
+          </div>
+
+          {/* VENUE TAB */}
+          {rightTab === 'venue' && (
+            <div className="p-4 overflow-y-auto flex-1">
+              <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Venue Type</p>
+              <select
+                value={project?.Proj_VenueTypeID ?? ''}
+                onChange={(e) => handleVenueTypeChange(e.target.value)}
+                className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white mb-4 outline-none focus:ring-2 focus:ring-venflo-blue">
+                <option value="">Custom (no template)</option>
+                {venueTypes.map((vt) => (
+                  <option key={vt.VenuT_ID} value={vt.VenuT_ID}>{vt.VenuT_Name}</option>
+                ))}
+              </select>
+
+              <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Room Dimensions</p>
+              <div className="flex gap-2 mb-4">
+                <div className="flex-1">
+                  <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Width (m)</label>
+                  <input type="number" min="5" max="60" step="0.5" value={blueprint.width}
+                    onChange={(e) => handleVenueDimChange('width', e.target.value)}
+                    className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue" />
+                </div>
+                <div className="flex-1">
+                  <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Height (m)</label>
+                  <input type="number" min="5" max="60" step="0.5" value={blueprint.height}
+                    onChange={(e) => handleVenueDimChange('height', e.target.value)}
+                    className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue" />
+                </div>
+              </div>
+
+              {/* ---- DOORS ---- */}
+              <div className="flex items-center justify-between mb-1.5">
+                <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Doors ({blueprint.doors.length})</p>
+                <button onClick={addDoor} className="text-[11px] font-bold text-venflo-blue hover:underline">+ Add Door</button>
+              </div>
+              <div className="space-y-1.5 mb-4">
+                {blueprint.doors.map((d) => (
+                  <div key={d.id}
+                    className={`flex items-center justify-between px-2.5 py-2 border rounded-lg text-[12px] cursor-pointer transition-colors ${
+                      selectedElement?.kind === 'door' && selectedElement?.id === d.id
+                        ? 'border-venflo-blue bg-venflo-navy-tint' : 'border-venflo-border hover:bg-[#F7F8FC]'
+                    }`}
+                    onClick={() => setSelectedElement({ kind: 'door', id: d.id })}>
+                    <span className="font-semibold text-venflo-text capitalize">
+                      {d.type === 'entrance' ? '🚪 Main Entrance' : d.type === 'exit' ? '🚨 Emergency Exit' : 'Door'}
+                      <span className="font-normal text-venflo-text-soft"> · {d.wall} · {d.width}m</span>
+                    </span>
+                    <button onClick={(e) => { e.stopPropagation(); removeElement('door', d.id); }}
+                      className="text-venflo-red font-bold hover:underline text-[12px]">✕</button>
+                  </div>
+                ))}
+              </div>
+
+              {/* ---- WINDOWS ---- */}
+              <div className="flex items-center justify-between mb-1.5">
+                <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Windows ({blueprint.windows.length})</p>
+                <button onClick={addWindow} className="text-[11px] font-bold text-venflo-blue hover:underline">+ Add Window</button>
+              </div>
+              <div className="space-y-1.5 mb-4">
+                {blueprint.windows.map((w) => (
+                  <div key={w.id}
+                    className={`flex items-center justify-between px-2.5 py-2 border rounded-lg text-[12px] cursor-pointer transition-colors ${
+                      selectedElement?.kind === 'window' && selectedElement?.id === w.id
+                        ? 'border-venflo-blue bg-venflo-navy-tint' : 'border-venflo-border hover:bg-[#F7F8FC]'
+                    }`}
+                    onClick={() => setSelectedElement({ kind: 'window', id: w.id })}>
+                    <span className="font-semibold text-venflo-text">
+                      🪟 Window
+                      <span className="font-normal text-venflo-text-soft"> · {w.wall} · {w.width}m</span>
+                    </span>
+                    <button onClick={(e) => { e.stopPropagation(); removeElement('window', w.id); }}
+                      className="text-venflo-red font-bold hover:underline text-[12px]">✕</button>
+                  </div>
+                ))}
+              </div>
+
+              {/* ---- Element edit form ---- */}
+              {editingElement && (
+                <div className="border border-venflo-blue/30 bg-venflo-navy-tint/50 rounded-lg p-3 mb-4 space-y-3">
+                  <p className="text-[11px] font-bold text-venflo-blue tracking-[0.05em] uppercase">
+                    Edit {editingKind === 'door' ? 'Door' : 'Window'}
+                  </p>
+                  <div>
+                    <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Wall</label>
+                    <select value={editingElement.wall}
+                      onChange={(e) => updateElement(editingKind, editingElement.id, { wall: e.target.value })}
+                      className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-[13px] text-venflo-text bg-white outline-none">
+                      <option value="bottom">Bottom</option>
+                      <option value="top">Top</option>
+                      <option value="left">Left</option>
+                      <option value="right">Right</option>
+                    </select>
+                  </div>
+                  <div className="flex gap-2">
+                    <div className="flex-1">
+                      <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Position (m)</label>
+                      <input type="number" min="0" step="0.25" value={editingElement.position}
+                        onChange={(e) => updateElement(editingKind, editingElement.id, { position: parseFloat(e.target.value) || 0 })}
+                        className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-[13px] text-venflo-text bg-white outline-none" />
+                    </div>
+                    <div className="flex-1">
+                      <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Width (m)</label>
+                      <input type="number" min="0.6" step="0.05" value={editingElement.width}
+                        onChange={(e) => updateElement(editingKind, editingElement.id, { width: Math.max(0.6, parseFloat(e.target.value) || 0.9) })}
+                        className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-[13px] text-venflo-text bg-white outline-none" />
+                    </div>
+                  </div>
+                  {editingKind === 'door' && (
+                    <>
+                      <div>
+                        <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Type</label>
+                        <select value={editingElement.type}
+                          onChange={(e) => updateElement('door', editingElement.id, { type: e.target.value })}
+                          className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-[13px] text-venflo-text bg-white outline-none">
+                          <option value="entrance">Main Entrance</option>
+                          <option value="exit">Emergency Exit</option>
+                          <option value="standard">Standard Door</option>
+                        </select>
+                      </div>
+                      <div className="flex gap-2">
+                        <div className="flex-1">
+                          <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Hinge</label>
+                          <select value={editingElement.hinge}
+                            onChange={(e) => updateElement('door', editingElement.id, { hinge: e.target.value })}
+                            className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-[13px] text-venflo-text bg-white outline-none">
+                            {editingElement.wall === 'left' || editingElement.wall === 'right' ? (
+                              <>
+                                <option value="top">Top</option>
+                                <option value="bottom">Bottom</option>
+                              </>
+                            ) : (
+                              <>
+                                <option value="left">Left</option>
+                                <option value="right">Right</option>
+                              </>
+                            )}
+                          </select>
+                        </div>
+                        <div className="flex-1">
+                          <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Swing</label>
+                          <select value={editingElement.swing}
+                            onChange={(e) => updateElement('door', editingElement.id, { swing: e.target.value })}
+                            className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-[13px] text-venflo-text bg-white outline-none">
+                            <option value="inward">Inward</option>
+                            <option value="outward">Outward</option>
+                          </select>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                  <button onClick={() => { removeElement(editingKind, editingElement.id); }}
+                    className="w-full py-2 bg-venflo-red-tint border border-[#F3D3D3] rounded-lg text-xs font-bold text-venflo-red hover:bg-[#FADEDE]">
+                    Delete {editingKind === 'door' ? 'Door' : 'Window'}
+                  </button>
+                </div>
+              )}
+
+              <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Blueprint Legend</p>
+              <div className="space-y-2.5 text-[12px] text-venflo-text">
+                <div className="flex items-center gap-2.5">
+                  <span className="inline-block w-8 h-1.5 border-y-2 border-venflo-text" />
+                  <span>Exterior wall (0.25m)</span>
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <svg width="22" height="16" viewBox="0 0 22 16"><line x1="2" y1="14" x2="2" y2="2" stroke="#1B1D29" strokeWidth="1.5"/><path d="M2 14 A12 12 0 0 1 14 2" fill="none" stroke="#6B7280" strokeWidth="1"/></svg>
+                  <span>Door + swing (inward)</span>
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <span className="inline-block w-8 h-3 border-y border-venflo-text">
+                    <span className="block mx-0.5 my-1 border-t border-venflo-text" />
+                  </span>
+                  <span>Window opening</span>
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <span className="inline-block w-8 h-px bg-venflo-text-soft relative">
+                    <span className="absolute -left-1 -top-0.5 w-2 h-2 border-t border-l border-venflo-text-soft transform -rotate-45" />
+                    <span className="absolute -right-1 -top-0.5 w-2 h-2 border-t border-r border-venflo-text-soft transform rotate-45" />
+                  </span>
+                  <span>Dimension line (m)</span>
+                </div>
+              </div>
+              <p className="text-[11px] text-venflo-text-soft leading-relaxed mt-4 bg-venflo-navy-tint rounded-lg p-3">
+                Dimensions update the blueprint live and are saved to your project automatically.
+              </p>
+            </div>
+          )}
+
+          {/* ASSET TAB */}
+          {rightTab === 'asset' && (
+            <div className="p-4 overflow-y-auto flex-1">
+              <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Search Assets</p>
+              <div className="relative mb-4">
+                <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-venflo-text-soft"><IconSearch /></span>
+                <input type="text" value={assetSearch} onChange={(e) => setAssetSearch(e.target.value)}
+                  className="w-full border border-venflo-border rounded-lg pl-8 pr-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue"
+                  placeholder="Search furniture, structures…" />
+              </div>
+
+              {categories.map((cat) => (
+                <div key={cat} className="mb-4">
+                  <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mt-3.5 mb-1.5">{cat}</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {standardAssets.filter((a) => a.Asset_Category === cat).map((asset) => (
+                      <button key={asset.Asset_ID}
+                        onClick={() => handleDropFromPalette(asset)}
+                        className="border border-venflo-border rounded-lg p-2.5 flex flex-col items-center gap-1.5 cursor-grab text-center hover:border-venflo-blue hover:bg-venflo-navy-tint transition-colors"
+                      >
+                        <div className="w-[26px] h-[26px] rounded flex-shrink-0 flex items-center justify-center" style={{ backgroundColor: asset.Asset_Color + '20' }}>
+                          <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: asset.Asset_Color }} />
+                        </div>
+                        <span className="text-[10.5px] font-semibold leading-tight text-venflo-text">{asset.Asset_Name}</span>
+                        {asset.Asset_IsPro && <span className="text-[10px] bg-venflo-accent/20 text-venflo-accent px-1 rounded font-bold">PRO</span>}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               ))}
-              {Array.from({ length: VENUE_H + 1 }).map((_, i) => (
-                <Rect key={`hg${i}`} x={0} y={i * SCALE} width={VENUE_W * SCALE} height={1} fill="#e5e7eb" opacity={i % 5 === 0 ? 0.6 : 0.3} />
-              ))}
-              {/* Venue boundary */}
-              <Rect x={0} y={0} width={VENUE_W * SCALE} height={VENUE_H * SCALE} stroke="#1e3a5f" strokeWidth={3} fill="none" />
-              {/* Exit markers */}
-              <Rect x={-8} y={VENUE_H * SCALE * 0.4} width={8} height={20} fill="#27ae60" />
-              <Rect x={VENUE_W * SCALE} y={VENUE_H * SCALE * 0.4} width={8} height={20} fill="#27ae60" />
-              {/* Placements */}
-              {projectPlacements.map((p) => {
-                const asset = assets.find((a) => a.Asset_ID === p.AsstP_AssetID);
-                if (!asset) return null;
-                return (
-                  <AssetShape
-                    key={p.AsstP_ID}
-                    placement={p}
-                    asset={asset}
-                    isSelected={selectedId === p.AsstP_ID}
-                    onSelect={() => handleSelect(p.AsstP_ID)}
-                    onChange={(updates) => dispatch(updatePlacement({ projectId: id, placementId: p.AsstP_ID, updates }))}
-                  />
-                );
-              })}
-            </Layer>
-          </Stage>
+            </div>
+          )}
+
+          {/* PROPERTIES TAB */}
+          {rightTab === 'properties' && (
+            <div className="p-4 overflow-y-auto flex-1">
+              {selectedPlacement && selectedAsset ? (
+                <div>
+                  {/* Asset header */}
+                  <div className="flex items-center gap-2.5 pb-3.5 border-b border-venflo-border mb-3.5">
+                    <div className="w-9 h-9 rounded-lg bg-venflo-navy-tint flex items-center justify-center flex-shrink-0">
+                      <div className="w-4 h-4 rounded-sm" style={{ backgroundColor: selectedAsset.Asset_Color }} />
+                    </div>
+                    <div>
+                      <div className="text-[13.5px] font-bold text-venflo-text">{selectedPlacement.AsstP_Label || selectedAsset.Asset_Name}</div>
+                      <div className="text-[11px] text-venflo-text-soft">{selectedAsset.Asset_Category}</div>
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Label</p>
+                  <input type="text" value={selectedPlacement.AsstP_Label || ''}
+                    onChange={(e) => dispatch(updatePlacementAsync({ projectId: Number(id), placementId: selectedId, updates: { AsstP_Label: e.target.value } }))}
+                    className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue mb-4" />
+
+                  <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Dimensions</p>
+                  <div className="flex gap-2 mb-3.5">
+                    <div className="flex-1">
+                      <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Width (m)</label>
+                      <input type="number" step="0.1" value={selectedPlacement.AsstP_Width || selectedAsset.Asset_Dimensions.width}
+                        onChange={(e) => dispatch(updatePlacementAsync({ projectId: Number(id), placementId: selectedId, updates: { AsstP_Width: parseFloat(e.target.value) || 0 } }))}
+                        className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none" />
+                    </div>
+                    <div className="flex-1">
+                      <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Height (m)</label>
+                      <input type="number" step="0.1" value={selectedPlacement.AsstP_Height || selectedAsset.Asset_Dimensions.height}
+                        onChange={(e) => dispatch(updatePlacementAsync({ projectId: Number(id), placementId: selectedId, updates: { AsstP_Height: parseFloat(e.target.value) || 0 } }))}
+                        className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none" />
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Position (X, Y)</p>
+                  <div className="flex gap-2 mb-3.5">
+                    <div className="flex-1">
+                      <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">X (m)</label>
+                      <input type="number" step="0.1" value={selectedPlacement.AsstP_X}
+                        onChange={(e) => dispatch(updatePlacementAsync({ projectId: Number(id), placementId: selectedId, updates: { AsstP_X: parseFloat(e.target.value) || 0 } }))}
+                        className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none" />
+                    </div>
+                    <div className="flex-1">
+                      <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Y (m)</label>
+                      <input type="number" step="0.1" value={selectedPlacement.AsstP_Y}
+                        onChange={(e) => dispatch(updatePlacementAsync({ projectId: Number(id), placementId: selectedId, updates: { AsstP_Y: parseFloat(e.target.value) || 0 } }))}
+                        className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none" />
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Rotation</p>
+                  <div className="flex items-center gap-2.5 mb-4">
+                    <input type="range" min="0" max="360" value={selectedPlacement.AsstP_Rotation || 0}
+                      onChange={(e) => dispatch(updatePlacementAsync({ projectId: Number(id), placementId: selectedId, updates: { AsstP_Rotation: parseInt(e.target.value) || 0 } }))}
+                      className="flex-1 accent-venflo-blue" />
+                    <span className="text-xs font-bold w-[38px] text-right text-venflo-text">{selectedPlacement.AsstP_Rotation || 0}°</span>
+                  </div>
+
+                  <button
+                    onClick={() => { dispatch(removePlacementAsync({ projectId: Number(id), placementId: selectedId })); setSelectedId(null); }}
+                    className="w-full py-2.5 bg-venflo-red-tint border border-[#F3D3D3] rounded-lg text-xs font-bold text-venflo-red cursor-pointer hover:bg-[#FADEDE]">
+                    Remove Asset
+                  </button>
+                </div>
+              ) : (
+                <div className="flex-1 flex items-center justify-center p-8 text-center text-xs text-venflo-text-soft leading-relaxed">
+                  Select an asset on the canvas to view and edit its properties.
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Right: Properties Panel */}
-      <div className="w-56 bg-white rounded-xl border border-venflo-gray-200 flex flex-col overflow-hidden flex-shrink-0">
-        <div className="p-3 border-b border-venflo-gray-200">
-          <h3 className="text-sm font-semibold text-venflo-gray-900">Properties</h3>
+      {/* ===== CLEAR CANVAS MODAL ===== */}
+      {showClearModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(19,32,87,0.45)' }}>
+          <div className="w-[360px] bg-white rounded-xl p-[22px] shadow-[0_20px_50px_rgba(10,15,40,0.25)]">
+            <div className="w-10 h-10 rounded-full bg-venflo-red-tint flex items-center justify-center mb-3.5">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" stroke="#D33B3B" strokeWidth="1.8" strokeLinecap="round"/></svg>
+            </div>
+            <div className="text-[15px] font-bold text-venflo-text mb-1.5">Clear canvas and start over?</div>
+            <div className="text-[12.5px] text-venflo-text-soft leading-relaxed mb-5">This removes every asset currently placed on this floor plan. This action cannot be undone once confirmed.</div>
+            <div className="flex justify-end gap-2.5">
+              <button onClick={() => setShowClearModal(false)} className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text hover:bg-[#F7F8FC]">Cancel</button>
+              <button onClick={handleClearCanvas} className="bg-venflo-red text-white border border-venflo-red rounded-lg px-3.5 py-2 text-xs font-semibold hover:bg-red-700">Clear Canvas</button>
+            </div>
+          </div>
         </div>
-        {selectedPlacement && selectedAsset ? (
-          <div className="flex-1 overflow-auto p-3 space-y-3 text-xs">
-            <div>
-              <p className="font-semibold text-venflo-gray-900">{selectedAsset.Asset_Name}</p>
-              <p className="text-venflo-gray-500">{selectedAsset.Asset_Category}</p>
-            </div>
-            <div>
-              <label className="block text-venflo-gray-500 mb-0.5">Label</label>
-              <input
-                type="text"
-                value={selectedPlacement.AsstP_Label || ''}
-                onChange={(e) => handlePropertyChange('AsstP_Label', e.target.value)}
-                className="w-full px-2 py-1 border border-venflo-gray-300 rounded text-xs outline-none"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-venflo-gray-500 mb-0.5">X (m)</label>
-                <input type="number" step="0.1" value={selectedPlacement.AsstP_X}
-                  onChange={(e) => handlePropertyChange('AsstP_X', parseFloat(e.target.value) || 0)}
-                  className="w-full px-2 py-1 border border-venflo-gray-300 rounded text-xs outline-none" />
-              </div>
-              <div>
-                <label className="block text-venflo-gray-500 mb-0.5">Y (m)</label>
-                <input type="number" step="0.1" value={selectedPlacement.AsstP_Y}
-                  onChange={(e) => handlePropertyChange('AsstP_Y', parseFloat(e.target.value) || 0)}
-                  className="w-full px-2 py-1 border border-venflo-gray-300 rounded text-xs outline-none" />
-              </div>
-              <div>
-                <label className="block text-venflo-gray-500 mb-0.5">Width (m)</label>
-                <input type="number" step="0.1" value={selectedPlacement.AsstP_Width}
-                  onChange={(e) => handlePropertyChange('AsstP_Width', parseFloat(e.target.value) || 0)}
-                  className="w-full px-2 py-1 border border-venflo-gray-300 rounded text-xs outline-none" />
-              </div>
-              <div>
-                <label className="block text-venflo-gray-500 mb-0.5">Height (m)</label>
-                <input type="number" step="0.1" value={selectedPlacement.AsstP_Height}
-                  onChange={(e) => handlePropertyChange('AsstP_Height', parseFloat(e.target.value) || 0)}
-                  className="w-full px-2 py-1 border border-venflo-gray-300 rounded text-xs outline-none" />
-              </div>
-            </div>
-            <div>
-              <label className="block text-venflo-gray-500 mb-0.5">Rotation (°)</label>
-              <input type="number" step="5" value={selectedPlacement.AsstP_Rotation || 0}
-                onChange={(e) => handlePropertyChange('AsstP_Rotation', parseInt(e.target.value) || 0)}
-                className="w-full px-2 py-1 border border-venflo-gray-300 rounded text-xs outline-none" />
-            </div>
-            <button
-              onClick={() => {
-                dispatch(removePlacement({ projectId: id, placementId: selectedId }));
-                setSelectedId(null);
-                setPropertiesPanel(null);
-              }}
-              className="w-full py-1.5 bg-red-50 text-venflo-red rounded text-xs font-semibold hover:bg-red-100"
-            >
-              Remove Asset
-            </button>
-          </div>
-        ) : (
-          <div className="flex-1 flex items-center justify-center p-4 text-center text-xs text-venflo-gray-500">
-            Select an asset on the canvas to view and edit its properties.
-          </div>
-        )}
-      </div>
+      )}
     </div>
   );
 }

@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>VenFlo — Project List</title>
+<style>
+  :root{
+    --navy:#1A2B6D;
+    --navy-dark:#132057;
+    --navy-tint:#EEF0F9;
+    --white:#FFFFFF;
+    --bg:#F5F6FA;
+    --text:#1B1D29;
+    --text-soft:#6B7280;
+    --border:#E2E5EE;
+    --green:#1E8E5A;
+    --green-tint:#E7F5EE;
+    --amber:#E0A82E;
+    --red:#D33B3B;
+    --red-tint:#FCEBEB;
+    --blue-tint:#EAF0FF;
+    --radius-sm:8px;
+    --radius-md:12px;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{
+    font-family:-apple-system, "Inter", "Segoe UI", Helvetica, Arial, sans-serif;
+    background:var(--bg);
+    color:var(--text);
+    display:flex;
+    justify-content:center;
+  }
+  .app{
+    width:1440px;
+    max-width:1440px;
+    min-width:1024px;
+    background:var(--bg);
+    min-height:100vh;
+  }
+  /* ---------- TOP NAV ---------- */
+  .topnav{
+    height:64px;
+    background:var(--navy);
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    padding:0 32px;
+    color:var(--white);
+  }
+  .topnav-left{ display:flex; align-items:center; gap:36px; }
+  .brand{ display:flex; align-items:center; gap:10px; font-weight:700; font-size:17px; letter-spacing:0.3px;}
+  .brand svg{ display:block; }
+  .navlinks{ display:flex; gap:28px; }
+  .navlink{
+    font-size:14px; font-weight:600; color:rgba(255,255,255,0.65);
+    padding:10px 2px; cursor:pointer; display:flex; align-items:center; gap:6px;
+    border-bottom:2px solid transparent;
+  }
+  .navlink.active{ color:var(--white); border-bottom:2px solid var(--white); }
+  .navlink:hover{ color:var(--white); }
+
+  /* ---------- LAYOUT ---------- */
+  .body-row{ display:flex; align-items:flex-start; }
+  .sidebar{
+    width:220px;
+    min-width:220px;
+    background:var(--white);
+    border-right:1px solid var(--border);
+    min-height:calc(100vh - 64px);
+    padding:24px 16px;
+    display:flex;
+    flex-direction:column;
+    justify-content:space-between;
+  }
+  .menu-label{ font-size:11px; font-weight:700; color:var(--text-soft); letter-spacing:0.08em; padding:0 10px 10px; }
+  .menu-item{
+    display:flex; align-items:center; gap:10px;
+    padding:10px 10px; border-radius:var(--radius-sm);
+    font-size:14px; font-weight:600; color:var(--text);
+    cursor:pointer; margin-bottom:4px;
+  }
+  .menu-item svg{ flex-shrink:0; }
+  .menu-item.active{ background:var(--navy-tint); color:var(--navy); }
+  .menu-item:not(.active):hover{ background:#F7F8FC; }
+
+  .profile{
+    display:flex; align-items:center; gap:10px;
+    padding:12px 10px; border-top:1px solid var(--border); margin-top:12px;
+  }
+  .avatar{
+    width:34px; height:34px; border-radius:50%;
+    background:var(--navy); color:var(--white);
+    display:flex; align-items:center; justify-content:center;
+    font-size:13px; font-weight:700;
+  }
+  .profile-name{ font-size:13px; font-weight:600; }
+  .profile-email{ font-size:11px; color:var(--text-soft); }
+
+  .main{ flex:1; padding:28px 32px; min-width:0; }
+
+  /* ---------- BANNER ---------- */
+  .banner{
+    background:linear-gradient(135deg, var(--navy) 0%, var(--navy-dark) 100%);
+    border-radius:var(--radius-md);
+    padding:32px 36px;
+    color:var(--white);
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:32px;
+    margin-bottom:28px;
+    overflow:hidden;
+    position:relative;
+  }
+  .banner-copy{ max-width:520px; z-index:1; }
+  .banner-copy h1{ font-size:22px; font-weight:700; line-height:1.3; margin-bottom:8px; }
+  .banner-copy p{ font-size:13px; color:rgba(255,255,255,0.7); line-height:1.5; margin-bottom:20px; }
+
+  .cta-wrap{ position:relative; display:inline-block; z-index:2;}
+  .cta-btn{
+    background:var(--white); color:var(--navy);
+    border:none; border-radius:var(--radius-sm);
+    padding:11px 18px; font-size:13px; font-weight:700;
+    display:flex; align-items:center; gap:8px; cursor:pointer;
+  }
+  .cta-btn:hover{ background:#EEF1FB; }
+  .cta-menu{
+    display:none;
+    position:absolute; top:calc(100% + 8px); left:0;
+    background:var(--white); border-radius:var(--radius-sm);
+    box-shadow:0 12px 28px rgba(10,15,40,0.18);
+    width:250px; overflow:hidden; z-index:10;
+  }
+  .cta-menu.open{ display:block; }
+  .cta-menu button{
+    width:100%; text-align:left; background:none; border:none;
+    padding:12px 14px; font-size:13px; color:var(--text); cursor:pointer;
+    display:flex; flex-direction:column; gap:2px;
+  }
+  .cta-menu button:hover{ background:var(--navy-tint); }
+  .cta-menu button strong{ font-size:13px; }
+  .cta-menu button span{ font-size:11px; color:var(--text-soft); }
+  .cta-menu button + button{ border-top:1px solid var(--border); }
+
+  /* decorative grid motif echoing the layout-editor canvas */
+  .banner-grid{
+    position:absolute; right:0; top:0; bottom:0; width:280px;
+    background-image:
+      linear-gradient(rgba(255,255,255,0.07) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,0.07) 1px, transparent 1px);
+    background-size:24px 24px;
+    -webkit-mask-image:linear-gradient(to left, black, transparent);
+    mask-image:linear-gradient(to left, black, transparent);
+  }
+  .banner-mark{
+    position:absolute; right:36px; top:50%; transform:translateY(-50%);
+    width:120px; height:120px; z-index:1; opacity:0.9;
+  }
+
+  /* ---------- SECTION HEADERS ---------- */
+  .section-title{
+    font-size:11px; font-weight:700; color:var(--text-soft);
+    letter-spacing:0.08em; margin-bottom:12px;
+  }
+  .section-head-row{
+    display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;
+  }
+
+  /* ---------- STAT CARDS ---------- */
+  .stats-row{ display:flex; gap:16px; margin-bottom:26px; }
+  .stat-card{
+    flex:1; background:var(--white); border:1px solid var(--border);
+    border-radius:var(--radius-md); padding:18px 20px;
+  }
+  .stat-top{ display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; }
+  .stat-label{ font-size:11px; font-weight:700; color:var(--text-soft); letter-spacing:0.06em; }
+  .stat-icon{
+    width:28px; height:28px; border-radius:7px; background:var(--navy-tint);
+    display:flex; align-items:center; justify-content:center;
+  }
+  .stat-value-row{ display:flex; align-items:baseline; gap:10px; }
+  .stat-value{ font-size:28px; font-weight:700; letter-spacing:-0.01em; }
+  .pill{
+    font-size:11px; font-weight:700; padding:3px 8px; border-radius:20px;
+  }
+  .pill.green{ background:var(--green-tint); color:var(--green); }
+
+  /* ---------- CONTENT GRID ---------- */
+  .content-grid{ display:grid; grid-template-columns:1fr 320px; gap:20px; align-items:start; }
+
+  .card-block{
+    background:var(--white); border:1px solid var(--border);
+    border-radius:var(--radius-md); padding:20px;
+  }
+  .card-block + .card-block{ margin-top:20px; }
+
+  .ghost-btn{
+    background:var(--white); border:1px solid var(--border); border-radius:var(--radius-sm);
+    padding:8px 14px; font-size:12px; font-weight:600; color:var(--text);
+    display:flex; align-items:center; gap:6px; cursor:pointer;
+  }
+  .ghost-btn:hover{ background:#F7F8FC; }
+  .head-actions{ display:flex; gap:10px; }
+
+  /* Floor plan cards */
+  .plans-row{ display:flex; gap:16px; }
+  .plan-card{
+    flex:1; border:1px solid var(--border); border-radius:var(--radius-md);
+    overflow:hidden; background:var(--white);
+  }
+  .plan-thumb{
+    background:#FBFBFD; height:190px; display:flex; align-items:center; justify-content:center;
+    border-bottom:1px solid var(--border);
+  }
+  .plan-thumb svg{ width:92%; height:92%; }
+  .plan-body{ padding:14px 16px 16px; }
+  .plan-title{ font-size:14px; font-weight:700; margin-bottom:10px; line-height:1.3; }
+  .plan-meta{ display:flex; align-items:center; justify-content:space-between; font-size:12px; margin-bottom:8px; }
+  .plan-meta .status.stable{ color:var(--green); font-weight:700; }
+  .plan-meta .status.violation{ color:var(--red); font-weight:700; }
+  .occ-track{ height:6px; border-radius:4px; background:var(--border); overflow:hidden; }
+  .occ-fill{ height:100%; border-radius:4px; }
+  .occ-fill.stable{ background:var(--green); width:78%; }
+  .occ-fill.violation{ background:var(--red); width:96%; }
+
+  /* AI Insight Feed */
+  .insight-card{ border-radius:var(--radius-sm); padding:14px; margin-bottom:12px; }
+  .insight-card.info{ background:var(--blue-tint); }
+  .insight-card.violation{ background:var(--red-tint); }
+  .insight-card.tip{ background:var(--navy-tint); }
+  .insight-title{ display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:700; margin-bottom:6px; }
+  .insight-title.info-text{ color:var(--navy); }
+  .insight-title.violation-text{ color:var(--red); }
+  .insight-body{ font-size:12px; color:var(--text-soft); line-height:1.5; margin-bottom:10px; }
+  .insight-link{ font-size:12px; font-weight:700; color:var(--navy); cursor:pointer; }
+  .insight-link.on-red{ color:var(--white); background:var(--red); border-radius:6px; padding:8px 10px; display:inline-block; }
+  .insight-tip-text{ font-size:11.5px; color:var(--navy); line-height:1.5; }
+
+  /* Recent activity */
+  .activity-item{
+    display:flex; align-items:flex-start; gap:12px;
+    padding:12px 0; border-bottom:1px solid var(--border);
+  }
+  .activity-item:last-child{ border-bottom:none; padding-bottom:0; }
+  .activity-dot{
+    width:8px; height:8px; border-radius:50%; margin-top:5px; flex-shrink:0;
+  }
+  .activity-dot.green{ background:var(--green); }
+  .activity-dot.amber{ background:var(--amber); }
+  .activity-dot.red{ background:var(--red); }
+  .activity-dot.navy{ background:var(--navy); }
+  .activity-text{ font-size:12.5px; line-height:1.5; }
+  .activity-text b{ font-weight:700; }
+  .activity-time{ font-size:11px; color:var(--text-soft); white-space:nowrap; margin-left:auto; }
+
+  /* ---------- 1024 fixed breakpoint ---------- */
+  @media (max-width:1024px){
+    .app{ width:1024px; }
+    .content-grid{ grid-template-columns:1fr 280px; }
+    .banner-copy{ max-width:400px; }
+    .stat-value{ font-size:24px; }
+    .plans-row{ gap:12px; }
+  }
+
+  /* ---------- PROJECT LIST PAGE ---------- */
+  .page-head{ display:flex; align-items:center; justify-content:space-between; margin-bottom:20px; }
+  .page-title{ font-size:20px; font-weight:700; }
+  .page-sub{ font-size:12.5px; color:var(--text-soft); margin-top:2px; }
+  .primary-btn{
+    background:var(--navy); color:var(--white); border:none; border-radius:var(--radius-sm);
+    padding:10px 16px; font-size:13px; font-weight:700; cursor:pointer;
+    display:flex; align-items:center; gap:8px;
+  }
+  .primary-btn:hover{ background:var(--navy-dark); }
+
+  .toolbar{
+    display:flex; align-items:center; justify-content:space-between;
+    background:var(--white); border:1px solid var(--border); border-radius:var(--radius-md);
+    padding:12px 14px; margin-bottom:16px; gap:12px;
+  }
+  .search-box{
+    flex:1; max-width:320px; display:flex; align-items:center; gap:8px;
+    border:1px solid var(--border); border-radius:var(--radius-sm); padding:8px 12px;
+    background:var(--bg);
+  }
+  .search-box input{
+    border:none; outline:none; background:transparent; font-size:13px; width:100%; color:var(--text);
+  }
+  .toolbar-right{ display:flex; align-items:center; gap:10px; }
+  .view-toggle{
+    display:flex; border:1px solid var(--border); border-radius:var(--radius-sm); overflow:hidden;
+  }
+  .view-toggle button{
+    border:none; background:var(--white); padding:8px 10px; cursor:pointer; display:flex; align-items:center;
+  }
+  .view-toggle button.active{ background:var(--navy-tint); }
+  .view-toggle button + button{ border-left:1px solid var(--border); }
+
+  .table-card{
+    background:var(--white); border:1px solid var(--border); border-radius:var(--radius-md);
+    overflow:hidden;
+  }
+  table{ width:100%; border-collapse:collapse; }
+  thead th{
+    text-align:left; font-size:11px; font-weight:700; color:var(--text-soft);
+    letter-spacing:0.05em; padding:12px 16px; border-bottom:1px solid var(--border);
+    background:#FBFBFD; white-space:nowrap;
+  }
+  thead th.sortable{ cursor:pointer; user-select:none; }
+  thead th.sortable .sort-arrows{ margin-left:4px; opacity:0.5; }
+  tbody td{
+    padding:14px 16px; font-size:13px; border-bottom:1px solid var(--border); vertical-align:middle;
+  }
+  tbody tr:last-child td{ border-bottom:none; }
+  tbody tr:hover{ background:#FBFBFD; }
+
+  .status-chip{
+    display:inline-flex; align-items:center; gap:6px; font-size:11.5px; font-weight:700;
+    padding:4px 10px; border-radius:20px;
+  }
+  .status-chip.safe{ background:var(--green-tint); color:var(--green); }
+  .status-chip.warning{ background:#FDF3E1; color:var(--amber); }
+  .status-chip.violation{ background:var(--red-tint); color:var(--red); }
+  .status-chip .dot{ width:6px; height:6px; border-radius:50%; background:currentColor; }
+
+  .proj-name{ font-weight:700; }
+  .proj-location{ color:var(--text-soft); font-size:12px; margin-top:2px; }
+
+  .score-cell{ display:flex; align-items:center; gap:8px; }
+  .score-track{ width:56px; height:5px; border-radius:3px; background:var(--border); overflow:hidden; }
+  .score-fill{ height:100%; border-radius:3px; }
+
+  .row-actions{ display:flex; align-items:center; gap:6px; }
+  .icon-btn{
+    width:30px; height:30px; border-radius:7px; border:1px solid var(--border); background:var(--white);
+    display:flex; align-items:center; justify-content:center; cursor:pointer; position:relative;
+  }
+  .icon-btn:hover{ background:var(--navy-tint); border-color:var(--navy); }
+  .icon-btn.danger:hover{ background:var(--red-tint); border-color:var(--red); }
+
+  .kebab-menu{
+    display:none; position:absolute; top:calc(100% + 6px); right:0;
+    background:var(--white); border-radius:var(--radius-sm); box-shadow:0 12px 28px rgba(10,15,40,0.18);
+    width:170px; overflow:hidden; z-index:20; text-align:left;
+  }
+  .kebab-menu.open{ display:block; }
+  .kebab-menu button{
+    width:100%; text-align:left; background:none; border:none; padding:10px 12px;
+    font-size:12.5px; color:var(--text); cursor:pointer; display:flex; align-items:center; gap:8px;
+  }
+  .kebab-menu button:hover{ background:var(--navy-tint); }
+  .kebab-menu button.danger{ color:var(--red); }
+  .kebab-menu button.danger:hover{ background:var(--red-tint); }
+
+  .table-footer{
+    display:flex; align-items:center; justify-content:space-between;
+    padding:14px 16px; border-top:1px solid var(--border);
+  }
+  .footer-count{ font-size:12px; color:var(--text-soft); }
+  .pagination{ display:flex; align-items:center; gap:4px; }
+  .page-btn{
+    width:30px; height:30px; border-radius:7px; border:1px solid var(--border); background:var(--white);
+    font-size:12.5px; font-weight:600; cursor:pointer; color:var(--text);
+  }
+  .page-btn.active{ background:var(--navy); color:var(--white); border-color:var(--navy); }
+  .page-btn:not(.active):hover{ background:#F7F8FC; }
+  .page-btn.nav{ color:var(--text-soft); }
+
+  /* Filter dropdown */
+  .filter-wrap{ position:relative; }
+  .filter-menu{
+    display:none; position:absolute; top:calc(100% + 8px); right:0;
+    background:var(--white); border-radius:var(--radius-sm); box-shadow:0 12px 28px rgba(10,15,40,0.18);
+    width:230px; padding:14px; z-index:20;
+  }
+  .filter-menu.open{ display:block; }
+  .filter-group{ margin-bottom:12px; }
+  .filter-group:last-child{ margin-bottom:0; }
+  .filter-group label{ font-size:11px; font-weight:700; color:var(--text-soft); letter-spacing:0.05em; display:block; margin-bottom:6px; }
+  .filter-group select{
+    width:100%; padding:8px 10px; border:1px solid var(--border); border-radius:var(--radius-sm);
+    font-size:12.5px; color:var(--text); background:var(--white);
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- TOP NAV -->
+  <div class="topnav">
+    <div class="topnav-left">
+      <div class="brand">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M12 2L3 7v6c0 5 4 8.5 9 9 5-.5 9-4 9-9V7l-9-5z" stroke="white" stroke-width="1.6"/><path d="M9 12l2 2 4-4" stroke="white" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        VENFLO
+      </div>
+      <div class="navlinks">
+        <div class="navlink">Dashboard</div>
+        <div class="navlink active">Projects
+          <svg width="10" height="10" viewBox="0 0 10 6" fill="none"><path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.4"/></svg>
+        </div>
+        <div class="navlink">Regulations</div>
+        <div class="navlink">Settings</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="body-row">
+    <!-- LEFT SIDEBAR -->
+    <div class="sidebar">
+      <div>
+        <div class="menu-label">MENU</div>
+        <div class="menu-item">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="16" height="16" rx="2" stroke="currentColor" stroke-width="1.6"/><path d="M8 9h8M8 13h8M8 17h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          Overview
+        </div>
+        <div class="menu-item active">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          Project List
+        </div>
+        <div class="menu-item">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M13.7 21a2 2 0 01-3.4 0" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          Notifications
+        </div>
+      </div>
+      <div class="profile">
+        <div class="avatar">BM</div>
+        <div>
+          <div class="profile-name">Bryce Mendez</div>
+          <div class="profile-email">bryce.m@venflo.io</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MAIN CONTENT -->
+    <div class="main">
+
+      <!-- PAGE HEAD -->
+      <div class="page-head">
+        <div>
+          <div class="page-title">Project List</div>
+          <div class="page-sub">All projects across your organization, in one place.</div>
+        </div>
+        <button class="primary-btn" onclick="alert('New Project flow — Manual or AI setup')">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="white" stroke-width="2" stroke-linecap="round"/></svg>
+          New Project
+        </button>
+      </div>
+
+      <!-- TOOLBAR: search, filter, sort hint, view toggle -->
+      <div class="toolbar">
+        <div class="search-box">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="#6B7280" stroke-width="1.8"/><path d="M21 21l-4-4" stroke="#6B7280" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <input type="text" placeholder="Search projects by name or location...">
+        </div>
+        <div class="toolbar-right">
+          <div class="filter-wrap">
+            <button class="ghost-btn" onclick="document.getElementById('filterMenu').classList.toggle('open')">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M4 5h16M7 12h10M10 19h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+              Filter
+            </button>
+            <div class="filter-menu" id="filterMenu">
+              <div class="filter-group">
+                <label>STATUS</label>
+                <select><option>All statuses</option><option>Safe</option><option>Warning</option><option>Violation</option></select>
+              </div>
+              <div class="filter-group">
+                <label>DATE RANGE</label>
+                <select><option>Any time</option><option>This week</option><option>This month</option><option>This quarter</option></select>
+              </div>
+              <div class="filter-group">
+                <label>VENUE TYPE</label>
+                <select><option>All venue types</option><option>Indoor Hall</option><option>Outdoor / Open Grounds</option><option>Convention Center</option></select>
+              </div>
+            </div>
+          </div>
+          <div class="view-toggle">
+            <button class="active" title="List view">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M4 6h16M4 12h16M4 18h16" stroke="#1A2B6D" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </button>
+            <button title="Grid view">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="7" height="7" stroke="#6B7280" stroke-width="1.6"/><rect x="13" y="4" width="7" height="7" stroke="#6B7280" stroke-width="1.6"/><rect x="4" y="13" width="7" height="7" stroke="#6B7280" stroke-width="1.6"/><rect x="13" y="13" width="7" height="7" stroke="#6B7280" stroke-width="1.6"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- TABLE -->
+      <div class="table-card">
+        <table>
+          <thead>
+            <tr>
+              <th class="sortable">Status <span class="sort-arrows">↕</span></th>
+              <th class="sortable">Project Name <span class="sort-arrows">↕</span></th>
+              <th class="sortable">Location <span class="sort-arrows">↕</span></th>
+              <th class="sortable">Event Date <span class="sort-arrows">↕</span></th>
+              <th class="sortable">Safety Score <span class="sort-arrows">↕</span></th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><span class="status-chip safe"><span class="dot"></span>Safe</span></td>
+              <td><div class="proj-name">Wedding Event Floor Plan</div></td>
+              <td>Cebu Grand Ballroom</td>
+              <td>Aug 14, 2026</td>
+              <td>
+                <div class="score-cell">
+                  <div class="score-track"><div class="score-fill" style="width:96%; background:#1E8E5A;"></div></div>
+                  <span>96%</span>
+                </div>
+              </td>
+              <td>
+                <div class="row-actions">
+                  <button class="icon-btn" title="Generate Report">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="#1A2B6D" stroke-width="1.5"/><path d="M9 13h6M9 17h6" stroke="#1A2B6D" stroke-width="1.5" stroke-linecap="round"/></svg>
+                  </button>
+                  <button class="icon-btn" title="View Statistics">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2" stroke="#1A2B6D" stroke-width="1.5" stroke-linecap="round"/></svg>
+                  </button>
+                  <div style="position:relative;">
+                    <button class="icon-btn" title="More" onclick="this.nextElementSibling.classList.toggle('open')">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="6" r="1.4" fill="#1B1D29"/><circle cx="12" cy="12" r="1.4" fill="#1B1D29"/><circle cx="12" cy="18" r="1.4" fill="#1B1D29"/></svg>
+                    </button>
+                    <div class="kebab-menu">
+                      <button>
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="12" height="12" rx="1.5" stroke="#1B1D29" stroke-width="1.5"/><path d="M8 8h12v12H8z" stroke="#1B1D29" stroke-width="1.5"/></svg>
+                        Duplicate Project
+                      </button>
+                      <button class="danger">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" stroke="#D33B3B" stroke-width="1.5" stroke-linecap="round"/></svg>
+                        Delete Project
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </td>
+            </tr>
+
+            <tr>
+              <td><span class="status-chip violation"><span class="dot"></span>Violation</span></td>
+              <td><div class="proj-name">Global Tech and Innovation Expo Center</div></td>
+              <td>SMX Convention Center</td>
+              <td>Sep 2, 2026</td>
+              <td>
+                <div class="score-cell">
+                  <div class="score-track"><div class="score-fill" style="width:58%; background:#D33B3B;"></div></div>
+                  <span>58%</span>
+                </div>
+              </td>
+              <td>
+                <div class="row-actions">
+                  <button class="icon-btn" title="Generate Report">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="#1A2B6D" stroke-width="1.5"/><path d="M9 13h6M9 17h6" stroke="#1A2B6D" stroke-width="1.5" stroke-linecap="round"/></svg>
+                  </button>
+                  <button class="icon-btn" title="View Statistics">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2" stroke="#1A2B6D" stroke-width="1.5" stroke-linecap="round"/></svg>
+                  </button>
+                  <div style="position:relative;">
+                    <button class="icon-btn" title="More" onclick="this.nextElementSibling.classList.toggle('open')">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="6" r="1.4" fill="#1B1D29"/><circle cx="12" cy="12" r="1.4" fill="#1B1D29"/><circle cx="12" cy="18" r="1.4" fill="#1B1D29"/></svg>
+                    </button>
+                    <div class="kebab-menu">
+                      <button>
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="12" height="12" rx="1.5" stroke="#1B1D29" stroke-width="1.5"/><path d="M8 8h12v12H8z" stroke="#1B1D29" stroke-width="1.5"/></svg>
+                        Duplicate Project
+                      </button>
+                      <button class="danger">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" stroke="#D33B3B" stroke-width="1.5" stroke-linecap="round"/></svg>
+                        Delete Project
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </td>
+            </tr>
+
+            <tr>
+              <td><span class="status-chip warning"><span class="dot"></span>Warning</span></td>
+              <td><div class="proj-name">Barangay Fiesta 2026</div></td>
+              <td>Mandaue Sports Complex</td>
+              <td>Oct 20, 2026</td>
+              <td>
+                <div class="score-cell">
+                  <div class="score-track"><div class="score-fill" style="width:79%; background:#E0A82E;"></div></div>
+                  <span>79%</span>
+                </div>
+              </td>
+              <td>
+                <div class="row-actions">
+                  <button class="icon-btn" title="Generate Report">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="#1A2B6D" stroke-width="1.5"/><path d="M9 13h6M9 17h6" stroke="#1A2B6D" stroke-width="1.5" stroke-linecap="round"/></svg>
+                  </button>
+                  <button class="icon-btn" title="View Statistics">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2" stroke="#1A2B6D" stroke-width="1.5" stroke-linecap="round"/></svg>
+                  </button>
+                  <div style="position:relative;">
+                    <button class="icon-btn" title="More" onclick="this.nextElementSibling.classList.toggle('open')">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="6" r="1.4" fill="#1B1D29"/><circle cx="12" cy="12" r="1.4" fill="#1B1D29"/><circle cx="12" cy="18" r="1.4" fill="#1B1D29"/></svg>
+                    </button>
+                    <div class="kebab-menu">
+                      <button>
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="12" height="12" rx="1.5" stroke="#1B1D29" stroke-width="1.5"/><path d="M8 8h12v12H8z" stroke="#1B1D29" stroke-width="1.5"/></svg>
+                        Duplicate Project
+                      </button>
+                      <button class="danger">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" stroke="#D33B3B" stroke-width="1.5" stroke-linecap="round"/></svg>
+                        Delete Project
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </td>
+            </tr>
+
+            <tr>
+              <td><span class="status-chip safe"><span class="dot"></span>Safe</span></td>
+              <td><div class="proj-name">TechSummit — Hall B</div></td>
+              <td>Ayala Center Cebu</td>
+              <td>Nov 5, 2026</td>
+              <td>
+                <div class="score-cell">
+                  <div class="score-track"><div class="score-fill" style="width:91%; background:#1E8E5A;"></div></div>
+                  <span>91%</span>
+                </div>
+              </td>
+              <td>
+                <div class="row-actions">
+                  <button class="icon-btn" title="Generate Report">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="#1A2B6D" stroke-width="1.5"/><path d="M9 13h6M9 17h6" stroke="#1A2B6D" stroke-width="1.5" stroke-linecap="round"/></svg>
+                  </button>
+                  <button class="icon-btn" title="View Statistics">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2" stroke="#1A2B6D" stroke-width="1.5" stroke-linecap="round"/></svg>
+                  </button>
+                  <div style="position:relative;">
+                    <button class="icon-btn" title="More" onclick="this.nextElementSibling.classList.toggle('open')">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="6" r="1.4" fill="#1B1D29"/><circle cx="12" cy="12" r="1.4" fill="#1B1D29"/><circle cx="12" cy="18" r="1.4" fill="#1B1D29"/></svg>
+                    </button>
+                    <div class="kebab-menu">
+                      <button>
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="12" height="12" rx="1.5" stroke="#1B1D29" stroke-width="1.5"/><path d="M8 8h12v12H8z" stroke="#1B1D29" stroke-width="1.5"/></svg>
+                        Duplicate Project
+                      </button>
+                      <button class="danger">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" stroke="#D33B3B" stroke-width="1.5" stroke-linecap="round"/></svg>
+                        Delete Project
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="table-footer">
+          <div class="footer-count">Showing 1–4 of 14 projects</div>
+          <div class="pagination">
+            <button class="page-btn nav">‹</button>
+            <button class="page-btn active">1</button>
+            <button class="page-btn">2</button>
+            <button class="page-btn">3</button>
+            <button class="page-btn">4</button>
+            <button class="page-btn nav">›</button>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+</body>
+</html>

@@ -1,25 +1,162 @@
 @import "tailwindcss";
 
 @theme {
-  --color-venflo-blue: #1e3a5f;
-  --color-venflo-blue-light: #2d5a8e;
-  --color-venflo-blue-dark: #0f2440;
-  --color-venflo-accent: #e8a838;
-  --color-venflo-accent-light: #f0c060;
-  --color-venflo-red: #c0392b;
-  --color-venflo-green: #27ae60;
-  --color-venflo-gray-50: #f8f9fa;
-  --color-venflo-gray-100: #e9ecef;
-  --color-venflo-gray-200: #dee2e6;
-  --color-venflo-gray-300: #ced4da;
-  --color-venflo-gray-500: #6c757d;
-  --color-venflo-gray-700: #495057;
-  --color-venflo-gray-900: #212529;
+  /* Primary — navy palette (matches HTML prototype) */
+  --color-venflo-blue: #1A2B6D;
+  --color-venflo-blue-light: #132057;
+  --color-venflo-blue-dark: #0E1740;
+
+  /* Accent */
+  --color-venflo-accent: #E0A82E;
+  --color-venflo-accent-light: #FBF2E1;
+
+  /* Semantic */
+  --color-venflo-red: #D33B3B;
+  --color-venflo-red-tint: #FCEBEB;
+  --color-venflo-green: #1E8E5A;
+  --color-venflo-green-tint: #E7F5EE;
+
+  /* Neutrals */
+  --color-venflo-navy-tint: #EEF0F9;
+  --color-venflo-blue-tint: #EAF0FF;
+  --color-venflo-bg: #F5F6FA;
+  --color-venflo-border: #E2E5EE;
+  --color-venflo-text: #1B1D29;
+  --color-venflo-text-soft: #6B7280;
+
+  /* Grays */
+  --color-venflo-gray-50: #F5F6FA;
+  --color-venflo-gray-100: #EEF0F4;
+  --color-venflo-gray-200: #E2E5EE;
+  --color-venflo-gray-300: #CDD1DC;
+  --color-venflo-gray-500: #6B7280;
+  --color-venflo-gray-700: #4B5160;
+  --color-venflo-gray-900: #1B1D29;
+
+  /* Typography */
+  --font-display: 'Space Grotesk', sans-serif;
+  --font-body: 'Inter', -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;
+  --font-mono: 'IBM Plex Mono', monospace;
+
+  /* Spacing / radii */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
 }
 
 body {
   margin: 0;
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
-  background-color: var(--color-venflo-gray-50);
-  color: var(--color-venflo-gray-900);
+  font-family: var(--font-body);
+  background-color: var(--color-venflo-bg);
+  color: var(--color-venflo-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Heading utility */
+h1, h2, h3, h4 {
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+/* Toggle Switch */
+.toggle-switch {
+  position: relative;
+  display: inline-block;
+  width: 40px;
+  height: 22px;
+  flex-shrink: 0;
+}
+.toggle-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+.toggle-switch .toggle-bg {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  transition: background-color 0.2s;
+  background-color: #CBD0DE;
+}
+.toggle-switch input:checked ~ .toggle-bg {
+  background-color: var(--color-venflo-blue);
+}
+.toggle-switch input:checked ~ .toggle-bg.locked {
+  background-color: var(--color-venflo-green);
+}
+.toggle-switch .toggle-knob {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  top: 3px;
+  left: 3px;
+  border-radius: 50%;
+  background: white;
+  transition: transform 0.2s;
+}
+.toggle-switch input:checked ~ .toggle-knob {
+  transform: translateX(18px);
+}
+.toggle-switch.disabled {
+  cursor: not-allowed;
+}
+
+/* Status chips */
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 3px 10px;
+  border-radius: 9999px;
+  text-transform: uppercase;
+}
+.status-chip.complete {
+  background-color: var(--color-venflo-green-tint);
+  color: var(--color-venflo-green);
+}
+.status-chip.progress {
+  background-color: #FDF3E0;
+  color: #B87A14;
+}
+.status-chip.todo {
+  background-color: #F5F6FA;
+  color: #6B7280;
+  border: 1px solid #CDD1DC;
+}
+.status-chip.mandatory {
+  background-color: #FCEBEB;
+  color: #D33B3B;
+}
+.status-chip.recommended {
+  background-color: #EAF0FF;
+  color: #1A2B6D;
+}
+.status-chip.enabled {
+  background-color: var(--color-venflo-green-tint);
+  color: var(--color-venflo-green);
+}
+.status-chip.disabled-chip {
+  background-color: #F5F6FA;
+  color: #6B7280;
+  border: 1px solid #CDD1DC;
+}
+.status-chip.this-device {
+  background-color: var(--color-venflo-navy-tint);
+  color: var(--color-venflo-blue);
+  font-size: 10px;
+}
+.status-chip.always-on {
+  background-color: var(--color-venflo-green-tint);
+  color: var(--color-venflo-green);
+  font-size: 10px;
+}
+
+/* Konva.js transparent canvas */
+.konvajs-content {
+  background: transparent !important;
+}
+.konvajs-content canvas {
+  background: transparent !important;
 }

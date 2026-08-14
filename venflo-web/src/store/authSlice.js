@@ -1,5 +1,7 @@
-import { createSlice } from '@reduxjs/toolkit';
-import { mockUsers } from '../data/mockData';
+import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
+import { mockUsers, mockSessions } from '../data/mockData';
+import { authApi } from '../api/endpoints';
+import { setToken, clearToken, getToken } from '../api/client';
 
 const initialState = {
   currentUser: null,
@@ -7,7 +9,86 @@ const initialState = {
   is2FAVerified: false,
   is2FARequired: false,
   users: [...mockUsers],
+  sessions: [...mockSessions],
+  status: 'idle',      // 'idle' | 'loading' | 'succeeded' | 'failed'
+  error: null,
 };
+
+/* ---------- Async thunks (real API) ---------- */
+
+export const loginUser = createAsyncThunk(
+  'auth/loginUser',
+  async ({ email }, { rejectWithValue }) => {
+    try {
+      const data = await authApi.devLogin(email);
+      setToken(data.token);
+      return data.user;
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const registerUser = createAsyncThunk(
+  'auth/registerUser',
+  async ({ firstName, lastName, email }, { rejectWithValue }) => {
+    try {
+      // Dev mode: generate a deterministic Firebase UID client-side.
+      const firebase_uid = `dev-uid-${Date.now()}`;
+      const user = await authApi.register({ firstName, lastName, email, firebase_uid });
+      setToken(firebase_uid);
+      return user;
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const fetchProfile = createAsyncThunk(
+  'auth/fetchProfile',
+  async (_, { rejectWithValue }) => {
+    try {
+      const user = await authApi.getMe();
+      return user;
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const updatePreferencesAsync = createAsyncThunk(
+  'auth/updatePreferencesAsync',
+  async (prefs, { rejectWithValue }) => {
+    try {
+      return await authApi.updatePreferences(prefs);
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const updateEngineConfigAsync = createAsyncThunk(
+  'auth/updateEngineConfigAsync',
+  async (config, { rejectWithValue }) => {
+    try {
+      return await authApi.updateEngineConfig(config);
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const upgradeTierAsync = createAsyncThunk(
+  'auth/upgradeTierAsync',
+  async (_, { rejectWithValue }) => {
+    try {
+      const data = await authApi.upgradeTier();
+      return data;
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
 
 const authSlice = createSlice({
   name: 'auth',
@@ -75,6 +156,9 @@ const authSlice = createSlice({
       state.isAuthenticated = false;
       state.is2FAVerified = false;
       state.is2FARequired = false;
+      state.status = 'idle';
+      state.error = null;
+      clearToken();
     },
     updateProfile(state, action) {
       if (state.currentUser) {
@@ -121,6 +205,77 @@ const authSlice = createSlice({
     deleteUser(state, action) {
       state.users = state.users.filter((u) => u.User_ID !== action.payload);
     },
+    revokeAllSessions(state) {
+      state.sessions = state.sessions.filter((s) => s.isCurrent);
+    },
+  },
+  extraReducers: (builder) => {
+    builder
+      // loginUser
+      .addCase(loginUser.pending, (state) => {
+        state.status = 'loading';
+        state.error = null;
+      })
+      .addCase(loginUser.fulfilled, (state, action) => {
+        state.status = 'succeeded';
+        state.currentUser = { ...action.payload, User_Role: action.payload.User_Type };
+        state.isAuthenticated = true;
+        state.is2FAVerified = true;
+        state.is2FARequired = false;
+      })
+      .addCase(loginUser.rejected, (state, action) => {
+        state.status = 'failed';
+        state.error = action.payload || 'Login failed';
+      })
+      // registerUser
+      .addCase(registerUser.pending, (state) => {
+        state.status = 'loading';
+        state.error = null;
+      })
+      .addCase(registerUser.fulfilled, (state, action) => {
+        state.status = 'succeeded';
+        state.currentUser = { ...action.payload, User_Role: action.payload.User_Type };
+        state.isAuthenticated = true;
+        state.is2FAVerified = true;
+      })
+      .addCase(registerUser.rejected, (state, action) => {
+        state.status = 'failed';
+        state.error = action.payload || 'Registration failed';
+      })
+      // fetchProfile (session restore on refresh)
+      .addCase(fetchProfile.pending, (state) => {
+        state.status = 'loading';
+        state.error = null;
+      })
+      .addCase(fetchProfile.fulfilled, (state, action) => {
+        state.status = 'succeeded';
+        state.currentUser = { ...action.payload, User_Role: action.payload.User_Type };
+        state.isAuthenticated = true;
+        state.is2FAVerified = true;
+      })
+      .addCase(fetchProfile.rejected, (state, action) => {
+        state.status = 'failed';
+        state.error = action.payload || 'Session expired';
+        clearToken();
+      })
+      // updatePreferencesAsync
+      .addCase(updatePreferencesAsync.fulfilled, (state, action) => {
+        if (state.currentUser) {
+          state.currentUser.User_Preferences = { ...state.currentUser.User_Preferences, ...action.payload };
+        }
+      })
+      // updateEngineConfigAsync
+      .addCase(updateEngineConfigAsync.fulfilled, (state, action) => {
+        if (state.currentUser) {
+          state.currentUser.User_EngineConfig = { ...state.currentUser.User_EngineConfig, ...action.payload };
+        }
+      })
+      // upgradeTierAsync
+      .addCase(upgradeTierAsync.fulfilled, (state) => {
+        if (state.currentUser) {
+          state.currentUser.User_Tier = 'premium';
+        }
+      });
   },
 });
 
@@ -128,7 +283,7 @@ export const {
   login, verify2FA, register, logout,
   updateProfile, changePassword, updatePreferences,
   updateEngineConfig, upgradeTier,
-  blockUser, flagUser, deleteUser,
+  blockUser, flagUser, deleteUser, revokeAllSessions,
 } = authSlice.actions;
 
 export default authSlice.reducer;

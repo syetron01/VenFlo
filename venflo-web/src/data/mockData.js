@@ -258,7 +258,7 @@ export const mockFireCodeRules = [
     Frcode_CurrentValue: 0.91,
     Frcode_Unit: 'meters',
     Frcode_Operator: '>=',
-    Frcode_Description: 'Exit doors shall have a minimum clear width of not less than 0.91 meters (36 inches).',
+    Frcode_Description: 'Minimum clear door opening shall be not less than 0.71 meters (710 mm). The standard egress door width is 0.915 meters (915 mm) — VenFlo enforces the 915 mm standard as a conservative design practice. Source: RA 9514 RIRR 2019, Rule 10, Division 5.',
     Frcode_ComplianceLevel: 'mandatory',
     Frcode_Version: 2,
     Frcode_LastUpdated: '2026-07-15T10:00:00Z',
@@ -266,16 +266,16 @@ export const mockFireCodeRules = [
   {
     Frcode_ID: 'fr2',
     Frcode_Category: 'Building Design',
-    Frcode_Section: 'RA 9514 § 10.2.3',
+    Frcode_Section: 'RIRR 2019 Rule 10',
     Frcode_Title: 'Minimum Aisle Width',
     Frcode_Metric: 'Aisle_Width_Min',
-    Frcode_CurrentValue: 1.2,
+    Frcode_CurrentValue: 1.12,
     Frcode_Unit: 'meters',
     Frcode_Operator: '>=',
-    Frcode_Description: 'Aisles in assembly occupancies shall be not less than 1.2 meters wide.',
+    Frcode_Description: 'Minimum corridor width serving 50 or more persons shall be not less than 1.12 meters (1120 mm). Source: RA 9514 RIRR 2019, Rule 10.',
     Frcode_ComplianceLevel: 'mandatory',
-    Frcode_Version: 2,
-    Frcode_LastUpdated: '2026-07-15T10:00:00Z',
+    Frcode_Version: 3,
+    Frcode_LastUpdated: '2026-08-14T10:00:00Z',
   },
   {
     Frcode_ID: 'fr3',
@@ -286,7 +286,7 @@ export const mockFireCodeRules = [
     Frcode_CurrentValue: 1.5,
     Frcode_Unit: 'meters',
     Frcode_Operator: '>=',
-    Frcode_Description: 'No obstruction shall be placed within 1.5 meters of any exit door.',
+    Frcode_Description: 'Exit access shall remain unobstructed at all times (RA 9514 RIRR 2019, Rule 10 sec 10.2.5.2). VenFlo design rule: keep a 1.5-meter clearance zone free of obstructions around every exit door.',
     Frcode_ComplianceLevel: 'mandatory',
     Frcode_Version: 2,
     Frcode_LastUpdated: '2026-07-15T10:00:00Z',
@@ -300,7 +300,7 @@ export const mockFireCodeRules = [
     Frcode_CurrentValue: 0.65,
     Frcode_Unit: 'sqm/person',
     Frcode_Operator: '>=',
-    Frcode_Description: 'Assembly occupancy without fixed seats: 0.65 sq m net per person.',
+    Frcode_Description: 'Occupant load factors (RA 9514 RIRR 2019): concentrated use without fixed seats 0.65 sqm/person; less-concentrated use 1.40 sqm/person; standing/waiting 0.28 sqm/person. VenFlo enforces 0.65 sqm/person for assembly layouts.',
     Frcode_ComplianceLevel: 'mandatory',
     Frcode_Version: 2,
     Frcode_LastUpdated: '2026-07-15T10:00:00Z',
@@ -314,7 +314,7 @@ export const mockFireCodeRules = [
     Frcode_CurrentValue: 30,
     Frcode_Unit: 'meters',
     Frcode_Operator: '<=',
-    Frcode_Description: 'Maximum travel distance to nearest exit shall not exceed 30 meters.',
+    Frcode_Description: 'Exits shall be arranged so that travel distance to the nearest exit does not exceed 30 meters. Source: RA 9514 RIRR 2019, sec 10.2.5.',
     Frcode_ComplianceLevel: 'mandatory',
     Frcode_Version: 1,
     Frcode_LastUpdated: '2026-06-20T08:00:00Z',
@@ -328,7 +328,7 @@ export const mockFireCodeRules = [
     Frcode_CurrentValue: 23,
     Frcode_Unit: 'meters',
     Frcode_Operator: '<=',
-    Frcode_Description: 'Fire extinguishers shall be located so that maximum travel distance does not exceed 23 meters.',
+    Frcode_Description: 'Maximum travel distance to a fire extinguisher shall not exceed 23 meters (NFPA 10 Class A convention, 75 ft). NOTE: pending verification against RA 9514 RIRR 2019 portable-extinguisher provisions (excerpts show 10m Class B / 15m Class D).',
     Frcode_ComplianceLevel: 'mandatory',
     Frcode_Version: 1,
     Frcode_LastUpdated: '2026-06-20T08:00:00Z',
@@ -342,7 +342,7 @@ export const mockFireCodeRules = [
     Frcode_CurrentValue: 6.0,
     Frcode_Unit: 'meters',
     Frcode_Operator: '<=',
-    Frcode_Description: 'Dead-end corridors shall not exceed 6.0 meters in length (NFPA 101 reference).',
+    Frcode_Description: 'Dead-end corridors shall not exceed 6.0 meters in depth. Source: RA 9514 RIRR 2019, Rule 10.',
     Frcode_ComplianceLevel: 'recommended',
     Frcode_Version: 1,
     Frcode_LastUpdated: '2026-06-20T08:00:00Z',
@@ -457,30 +457,243 @@ export const mockComplianceChecklist = [
 
 // Mock KB: Fire Code References (searchable articles)
 export const mockFireCodeArticles = [
-  { id: 'kb1', chapter: 'Building Design', section: 'RA 9514 § 10.2.1', title: 'Minimum Exit Width', plainText: 'Exit doors shall have a minimum clear width of not less than 0.91 meters (36 inches) measured between the face of the door and the stop on the door frame with the door open 90 degrees.', compliance: 'mandatory', isPinned: false },
-  { id: 'kb2', chapter: 'Building Design', section: 'RA 9514 § 10.2.3', title: 'Minimum Aisle Width', plainText: 'Aisles in assembly occupancies shall be not less than 1.2 meters (48 inches) in width. Aisles serving more than 200 persons shall be increased in width by 38 mm for each additional 50 persons.', compliance: 'mandatory', isPinned: true },
-  { id: 'kb3', chapter: 'Building Design', section: 'RA 9514 § 10.2.4', title: 'Exit Clearance Zone', plainText: 'No obstruction (furniture, equipment, or displays) shall be placed within 1.5 meters of any exit door or exit access. This zone must remain clear at all times during occupancy.', compliance: 'mandatory', isPinned: false },
-  { id: 'kb4', chapter: 'Occupancy', section: 'RA 9514 § 8.1.1', title: 'Occupant Load Factor — Assembly', plainText: 'For assembly occupancy without fixed seats (concentrated use): net area per person shall be 0.65 sq m (7 sq ft). For standing space: 0.28 sq m (3 sq ft) per person.', compliance: 'mandatory', isPinned: false },
-  { id: 'kb5', chapter: 'Egress', section: 'RA 9514 § 10.2.6', title: 'Maximum Travel Distance', plainText: 'Maximum travel distance from any point in the room to the nearest exit shall not exceed 30 meters (98 feet) in assembly occupancies without sprinkler systems.', compliance: 'mandatory', isPinned: false },
-  { id: 'kb6', chapter: 'Fire Systems', section: 'RA 9514 § 10.3.1', title: 'Fire Extinguisher Placement', plainText: 'Portable fire extinguishers shall be located so the maximum travel distance to an extinguisher does not exceed 23 meters (75 feet) for Class A hazards.', compliance: 'mandatory', isPinned: true },
-  { id: 'kb7', chapter: 'Building Design', section: 'NFPA 101 § 7.3.4', title: 'Dead-End Corridor Limit', plainText: 'Dead-end corridors shall not exceed 6.0 meters (20 feet) in length in assembly occupancies. A dead-end corridor is a corridor with only one direction of egress travel.', compliance: 'recommended', isPinned: false },
-  { id: 'kb8', chapter: 'Egress', section: 'RA 9514 § 10.2.8', title: 'Number of Exits', plainText: 'Assembly occupancies with occupant load of 50-500 shall have at least 2 exits. Occupant load of 500-1000: at least 3 exits. Over 1000: at least 4 exits.', compliance: 'mandatory', isPinned: false },
-  { id: 'kb9', chapter: 'Fire Systems', section: 'RA 9514 § 10.3.4', title: 'Emergency Lighting', plainText: 'Emergency lighting shall be provided in all exit access, exits, and exit discharge paths. Illumination shall be not less than 10.8 lux measured at the floor level.', compliance: 'mandatory', isPinned: false },
-  { id: 'kb10', chapter: 'Building Design', section: 'RA 9514 § 10.2.9', title: 'Exit Door Swing Direction', plainText: 'Exit doors in assembly occupancies shall swing in the direction of egress travel. Doors shall not reduce the required width of the exit access by more than 178 mm when fully open.', compliance: 'mandatory', isPinned: false },
+  { id: 'kb1', chapter: 'Building Design', section: 'RA 9514 § 10.2.1', title: 'Minimum Exit Width', plainText: 'Exit doors shall have a minimum clear width of not less than 0.91 meters (36 inches) measured between the face of the door and the stop on the door frame with the door open 90 degrees.', compliance: 'mandatory', ruleTag: '0.91m Minimum', isPinned: false },
+  { id: 'kb2', chapter: 'Building Design', section: 'RA 9514 § 10.2.3', title: 'Minimum Aisle Width', plainText: 'Aisles in assembly occupancies shall be not less than 1.2 meters (48 inches) in width. Aisles serving more than 200 persons shall be increased in width by 38 mm for each additional 50 persons.', compliance: 'mandatory', ruleTag: '200+ Capacity Rule', isPinned: true },
+  { id: 'kb3', chapter: 'Building Design', section: 'RA 9514 § 10.2.4', title: 'Exit Clearance Zone', plainText: 'No obstruction (furniture, equipment, or displays) shall be placed within 1.5 meters of any exit door or exit access. This zone must remain clear at all times during occupancy.', compliance: 'mandatory', ruleTag: '1.5m Zone', isPinned: false },
+  { id: 'kb4', chapter: 'Occupancy', section: 'RA 9514 § 8.1.1', title: 'Occupant Load Factor — Assembly', plainText: 'For assembly occupancy without fixed seats (concentrated use): net area per person shall be 0.65 sq m (7 sq ft). For standing space: 0.28 sq m (3 sq ft) per person.', compliance: 'mandatory', ruleTag: '0.65 sqm/person', isPinned: false },
+  { id: 'kb5', chapter: 'Egress', section: 'RA 9514 § 10.2.6', title: 'Maximum Travel Distance', plainText: 'Maximum travel distance from any point in the room to the nearest exit shall not exceed 30 meters (98 feet) in assembly occupancies without sprinkler systems.', compliance: 'mandatory', ruleTag: '30m Max', isPinned: false },
+  { id: 'kb6', chapter: 'Fire Systems', section: 'RA 9514 § 10.3.1', title: 'Fire Extinguisher Placement', plainText: 'Portable fire extinguishers shall be located so the maximum travel distance to an extinguisher does not exceed 23 meters (75 feet) for Class A hazards.', compliance: 'mandatory', ruleTag: '23m Travel Rule', isPinned: true },
+  { id: 'kb7', chapter: 'Building Design', section: 'NFPA 101 § 7.3.4', title: 'Dead-End Corridor Limit', plainText: 'Dead-end corridors shall not exceed 6.0 meters (20 feet) in length in assembly occupancies. A dead-end corridor is a corridor with only one direction of egress travel.', compliance: 'recommended', ruleTag: '6m Max Limit', isPinned: false },
+  { id: 'kb8', chapter: 'Egress', section: 'RA 9514 § 10.2.8', title: 'Number of Exits', plainText: 'Assembly occupancies with occupant load of 50-500 shall have at least 2 exits. Occupant load of 500-1000: at least 3 exits. Over 1000: at least 4 exits.', compliance: 'mandatory', ruleTag: '2-4 Exits', isPinned: false },
+  { id: 'kb9', chapter: 'Fire Systems', section: 'RA 9514 § 10.3.4', title: 'Emergency Lighting', plainText: 'Emergency lighting shall be provided in all exit access, exits, and exit discharge paths. Illumination shall be not less than 10.8 lux measured at the floor level.', compliance: 'mandatory', ruleTag: '10.8 lux Min', isPinned: false },
+  { id: 'kb10', chapter: 'Building Design', section: 'RA 9514 § 10.2.9', title: 'Exit Door Swing Direction', plainText: 'Exit doors in assembly occupancies shall swing in the direction of egress travel. Doors shall not reduce the required width of the exit access by more than 178 mm when fully open.', compliance: 'mandatory', ruleTag: 'Egress Direction', isPinned: false },
 ];
 
-// Mock Simulation Data (for Premium users)
-export const mockSimulationData = {
-  p1: {
-    phases: ['Registration', 'Keynote Rush', 'Lunch Break', 'Event Close'],
-    crowdDistribution: { registration: 30, keynote: 80, lunch: 60, close: 40 },
-    heatmapData: 'mock_heatmap_p1', // placeholder
-    stats: {
-      avgTimeToExit: '42.3 sec',
-      crowdReachPercent: 94,
-      maxZoneCount: 85,
-      nearestExitDist: '4.2 m avg',
+// Mock Occupancy Load Factors (Quick Reference Table)
+export const mockOccupancyFactors = [
+  { type: 'Standing / Concert', areaPerPerson: 0.65, exitWidth: 1120, status: 'mandatory' },
+  { type: 'Seated / Banquet', areaPerPerson: 1.40, exitWidth: 1120, status: 'mandatory' },
+  { type: 'Exhibit / Trade Show', areaPerPerson: 2.80, exitWidth: 1830, status: 'recommended' },
+  { type: 'Waiting / Lobby Area', areaPerPerson: 0.28, exitWidth: 1120, status: 'recommended' },
+];
+
+// Mock Compliance Check Detail Items
+export const mockComplianceChecks = [
+  { id: 'occ-load', label: 'Occupant Load', detail: 'Within RA 9514 limits', status: 'ok' },
+  { id: 'egress', label: 'Egress Width', detail: 'Meets minimum clearance', status: 'ok' },
+  { id: 'ext-spacing', label: 'Fire Extinguisher Spacing', detail: '1 zone exceeds 23m rule', status: 'warn' },
+  { id: 'signage', label: 'Signage & Lighting', detail: 'Awaiting review', status: 'pending' },
+];
+
+// Mock Compliance Guideline Stages
+export const mockGuidelineStages = [
+  {
+    id: 's1', stage: 'Pre-Event Planning', description: 'Venue selection, capacity assessment, permit scoping',
+    status: 'complete',
+    items: [
+      { text: 'Confirm venue occupancy classification with local fire marshal', done: true },
+      { text: 'Calculate maximum occupant load for each zone', done: true },
+    ],
+  },
+  {
+    id: 's2', stage: 'Floor Plan Submission', description: 'Layout drafting, egress mapping, seating arrangement',
+    status: 'complete',
+    items: [
+      { text: 'Map all egress paths and confirm dead-end limits', done: true },
+      { text: 'Submit layout with dimensioned seating chart', done: true },
+    ],
+  },
+  {
+    id: 's3', stage: 'Fire Safety Systems Review', description: 'Extinguisher placement, alarm coverage, signage',
+    status: 'progress',
+    items: [
+      { text: 'Verify extinguisher travel distance less than or equal to 23m', done: true },
+      { text: 'Confirm illuminated exit signage at all doorways', done: false },
+      { text: 'Coordinate fire alarm zoning with venue engineer', done: false },
+    ],
+  },
+  {
+    id: 's4', stage: 'Emergency Evacuation Plan', description: 'Staff briefing, assembly points, crowd flow simulation',
+    status: 'todo',
+    items: [
+      { text: 'Run crowd flow simulation for peak occupancy', done: false },
+      { text: 'Designate and mark outdoor assembly points', done: false },
+    ],
+  },
+  {
+    id: 's5', stage: 'Final Sign-Off & Filing', description: 'Fire marshal inspection and permit issuance',
+    status: 'todo',
+    items: [
+      { text: 'Schedule on-site inspection with local fire marshal', done: false },
+      { text: 'File signed compliance certificate with permit office', done: false },
+    ],
+  },
+];
+
+// Mock Sessions (devices)
+export const mockSessions = [
+  { id: 's1', device: 'Chrome on Windows', location: 'Mandaue City, PH', lastActive: 'Active now', isCurrent: true, icon: 'monitor' },
+  { id: 's2', device: 'VenFlo Mobile — iOS', location: 'Cebu City, PH', lastActive: 'Last active 2 days ago', isCurrent: false, icon: 'smartphone' },
+  { id: 's3', device: 'Safari on macOS', location: 'Manila, PH', lastActive: 'Last active 5 days ago', isCurrent: false, icon: 'monitor' },
+];
+
+// Mock Muted Projects
+export const mockMutedProjects = [
+  { id: 'mp1', name: 'Wedding Event Floor Plan', venue: 'Cebu Grand Ballroom', completedDate: 'Completed Jun 2026' },
+  { id: 'mp2', name: 'Barangay Fiesta 2025', venue: 'Mandaue Sports Complex', completedDate: 'Completed Dec 2025' },
+];
+
+// Mock Simulation Data (for Premium users, offline fallback)
+// Generates plausible deterministic shapes so Simulation + Flow Analytics render
+// with real data structures when the backend is unreachable.
+
+function mockHeatmapGrid(gx, gy, hotspots) {
+  // Gaussian bumps around hotspot cells → normalized density grid
+  const grid = new Array(gx * gy).fill(0);
+  hotspots.forEach(({ x, y, strength }) => {
+    for (let cy = 0; cy < gy; cy += 1) {
+      for (let cx = 0; cx < gx; cx += 1) {
+        const d2 = (cx - x) ** 2 + (cy - y) ** 2;
+        grid[cy * gx + cx] += strength * Math.exp(-d2 / 8);
+      }
+    }
+  });
+  const max = Math.max(...grid);
+  return {
+    grid: grid.map((v) => Math.round((v / max) * 100) / 100),
+    gx,
+    gy,
+    cell: 1.0,
+    max: Math.round(max * 100) / 100,
+  };
+}
+
+function mockTimesteps(nAgents, frames, gx, gy) {
+  // Dots drifting rightward across the room, then thinning out (exit)
+  const out = [];
+  for (let f = 0; f < frames; f += 1) {
+    const frame = [];
+    const remaining = Math.max(2, Math.round(nAgents * (1 - f / frames)));
+    for (let i = 0; i < remaining; i += 1) {
+      const x = Math.min(gx - 1, ((i % 16) + f * 0.8) % gx);
+      const y = Math.min(gy - 1, 1 + Math.floor(i / 16) + Math.sin(f * 0.6) * 0.4);
+      frame.push(Math.round(x * 10) / 10, Math.round(y * 10) / 10);
+    }
+    out.push(frame);
+  }
+  return { frames: out, dt: 0.1, stride: 5 };
+}
+
+export const mockSimulationRuns_p1 = [
+  { Sim_ID: 'sim1', Proj_ID: 'p1', Sim_EventPhase: 'Event Close', Sim_ZoneDistribution: { food: 10, comfort: 10, exit: 80 }, Sim_SpeedMultiplier: 1.0, Sim_SpawnPoints: [], Sim_RunAt: '2026-08-13T09:30:00Z' },
+  { Sim_ID: 'sim2', Proj_ID: 'p1', Sim_EventPhase: 'Keynote Rush', Sim_ZoneDistribution: { food: 30, comfort: 20, exit: 50 }, Sim_SpeedMultiplier: 1.0, Sim_SpawnPoints: [], Sim_RunAt: '2026-08-13T09:12:00Z' },
+  { Sim_ID: 'sim3', Proj_ID: 'p1', Sim_EventPhase: 'Lunch Break', Sim_ZoneDistribution: { food: 50, comfort: 30, exit: 20 }, Sim_SpeedMultiplier: 1.0, Sim_SpawnPoints: [], Sim_RunAt: '2026-08-13T08:45:00Z' },
+  { Sim_ID: 'sim4', Proj_ID: 'p1', Sim_EventPhase: 'Registration', Sim_ZoneDistribution: { food: 20, comfort: 20, exit: 60 }, Sim_SpeedMultiplier: 1.0, Sim_SpawnPoints: [], Sim_RunAt: '2026-08-13T08:10:00Z' },
+];
+
+export const mockFlowAnalytics_p1 = {
+  sim1: {
+    phase: 'Event Close',
+    agentCount: 250,
+    report: {
+      Far_ID: 'far1', Sim_ID: 'sim1',
+      Far_AvgTimeToZone: 42.3, Far_MaxCrowdCount: 85, Far_NearestExitDist: 4.2,
+      Far_Rset: 68.4, Far_Aset: 240.0, Far_CrowdReachPercent: 94,
+      Far_Bottleneck: { cell: [15.5, 15.5], count: 22, zone: 'exit', step: 410 },
     },
+    heatmap: mockHeatmapGrid(20, 15, [
+      { x: 15, y: 14, strength: 2.4 },
+      { x: 18, y: 7, strength: 1.6 },
+      { x: 10, y: 12, strength: 1.1 },
+    ]),
+    perMinute: [
+      { t: 5, active: 235, zones: { food: 66, comfort: 14, registration: 0, stage: 148, exit: 30 } },
+      { t: 10, active: 203, zones: { food: 125, comfort: 0, registration: 0, stage: 74, exit: 111 } },
+      { t: 15, active: 123, zones: { food: 94, comfort: 0, registration: 0, stage: 29, exit: 92 } },
+      { t: 20, active: 54, zones: { food: 41, comfort: 0, registration: 0, stage: 13, exit: 39 } },
+      { t: 25, active: 22, zones: { food: 14, comfort: 0, registration: 0, stage: 8, exit: 12 } },
+      { t: 30, active: 11, zones: { food: 5, comfort: 0, registration: 0, stage: 6, exit: 4 } },
+    ],
+    zoneAnchors: {
+      food: [5.0, 4.0], comfort: [4.0, 12.8], registration: [4.0, 11.0],
+      stage: [15.0, 4.0], exits: [[15.0, 0.0], [20.0, 7.5]],
+    },
+    timesteps: mockTimesteps(250, 24, 20, 15),
+  },
+  sim2: {
+    phase: 'Keynote Rush',
+    agentCount: 250,
+    report: {
+      Far_ID: 'far2', Sim_ID: 'sim2',
+      Far_AvgTimeToZone: 18.7, Far_MaxCrowdCount: 132, Far_NearestExitDist: 4.2,
+      Far_Rset: null, Far_Aset: 240.0, Far_CrowdReachPercent: 100,
+      Far_Bottleneck: { cell: [14.5, 4.5], count: 41, zone: 'stage', step: 240 },
+    },
+    heatmap: mockHeatmapGrid(20, 15, [
+      { x: 15, y: 4, strength: 3.2 },
+      { x: 8, y: 7, strength: 1.2 },
+    ]),
+    perMinute: [
+      { t: 5, active: 250, zones: { food: 40, comfort: 30, registration: 0, stage: 120, exit: 0 } },
+      { t: 10, active: 250, zones: { food: 20, comfort: 15, registration: 0, stage: 170, exit: 0 } },
+      { t: 15, active: 248, zones: { food: 8, comfort: 6, registration: 0, stage: 190, exit: 0 } },
+      { t: 20, active: 246, zones: { food: 2, comfort: 2, registration: 0, stage: 205, exit: 0 } },
+    ],
+    zoneAnchors: {
+      food: [5.0, 4.0], comfort: [4.0, 12.8], registration: [4.0, 11.0],
+      stage: [15.0, 4.0], exits: [[15.0, 0.0], [20.0, 7.5]],
+    },
+    timesteps: mockTimesteps(250, 16, 20, 15),
+  },
+  sim3: {
+    phase: 'Lunch Break',
+    agentCount: 250,
+    report: {
+      Far_ID: 'far3', Sim_ID: 'sim3',
+      Far_AvgTimeToZone: 35.2, Far_MaxCrowdCount: 97, Far_NearestExitDist: 4.2,
+      Far_Rset: null, Far_Aset: 240.0, Far_CrowdReachPercent: 88,
+      Far_Bottleneck: { cell: [5.5, 4.5], count: 26, zone: 'food', step: 320 },
+    },
+    heatmap: mockHeatmapGrid(20, 15, [
+      { x: 5, y: 4, strength: 2.8 },
+      { x: 4, y: 12, strength: 1.4 },
+    ]),
+    perMinute: [
+      { t: 5, active: 248, zones: { food: 110, comfort: 40, registration: 0, stage: 0, exit: 10 } },
+      { t: 10, active: 240, zones: { food: 130, comfort: 55, registration: 0, stage: 0, exit: 8 } },
+      { t: 15, active: 226, zones: { food: 120, comfort: 70, registration: 0, stage: 0, exit: 6 } },
+      { t: 20, active: 210, zones: { food: 95, comfort: 85, registration: 0, stage: 0, exit: 4 } },
+    ],
+    zoneAnchors: {
+      food: [5.0, 4.0], comfort: [4.0, 12.8], registration: [4.0, 11.0],
+      stage: [15.0, 4.0], exits: [[15.0, 0.0], [20.0, 7.5]],
+    },
+    timesteps: mockTimesteps(250, 20, 20, 15),
+  },
+  sim4: {
+    phase: 'Registration',
+    agentCount: 250,
+    report: {
+      Far_ID: 'far4', Sim_ID: 'sim4',
+      Far_AvgTimeToZone: 24.6, Far_MaxCrowdCount: 64, Far_NearestExitDist: 4.2,
+      Far_Rset: null, Far_Aset: 240.0, Far_CrowdReachPercent: 96,
+      Far_Bottleneck: { cell: [4.5, 11.5], count: 18, zone: 'registration', step: 200 },
+    },
+    heatmap: mockHeatmapGrid(20, 15, [
+      { x: 4, y: 11, strength: 2.2 },
+      { x: 10, y: 14, strength: 1.0 },
+    ]),
+    perMinute: [
+      { t: 5, active: 60, zones: { food: 0, comfort: 0, registration: 45, stage: 0, exit: 0 } },
+      { t: 10, active: 120, zones: { food: 0, comfort: 0, registration: 85, stage: 0, exit: 0 } },
+      { t: 15, active: 180, zones: { food: 0, comfort: 0, registration: 110, stage: 0, exit: 0 } },
+      { t: 20, active: 240, zones: { food: 0, comfort: 0, registration: 130, stage: 0, exit: 0 } },
+    ],
+    zoneAnchors: {
+      food: [5.0, 4.0], comfort: [4.0, 12.8], registration: [4.0, 11.0],
+      stage: [15.0, 4.0], exits: [[15.0, 0.0], [20.0, 7.5]],
+    },
+    timesteps: mockTimesteps(250, 18, 20, 15),
   },
 };
 

@@ -1,214 +1,611 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
-import { resolveViolation } from '../../store/complianceSlice';
+import { Stage, Layer, Group, Rect, Text, Line, Circle } from 'react-konva';
+import BlueprintVenue from '../canvas/BlueprintVenue';
+import DragMeasureOverlay from '../canvas/DragMeasureOverlay';
+import { fetchViolations, runCheckAsync, resolveViolationAsync, nlpQueryAsync } from '../../store/complianceSlice';
+import { fetchPlacementsAsync, updatePlacementAsync, updateProjectAsync } from '../../store/projectSlice';
+
+const DEFAULT_BLUEPRINT = (w, h) => ({
+  width: w,
+  height: h,
+  doors: [
+    { id: 'd1', wall: 'bottom', position: w / 2, width: 1.2, type: 'entrance', hinge: 'left', swing: 'inward' },
+    { id: 'd2', wall: 'top', position: w * 0.75, width: 0.91, type: 'exit', hinge: 'left', swing: 'outward' },
+  ],
+  windows: [
+    { id: 'w1', wall: 'left', position: h * 0.25, width: 1.5 },
+    { id: 'w2', wall: 'left', position: h * 0.75, width: 1.5 },
+    { id: 'w3', wall: 'right', position: h * 0.25, width: 1.5 },
+    { id: 'w4', wall: 'right', position: h * 0.75, width: 1.5 },
+  ],
+});
 
 export default function ConstraintAnalysis() {
   const { id } = useParams();
   const dispatch = useDispatch();
-  const { projects } = useSelector((state) => state.projects);
-  const { violations, fireCodeRules } = useSelector((state) => state.compliance);
+  const { projects, placements } = useSelector((state) => state.projects);
+  const { violations, fireCodeRules, checkSummary } = useSelector((state) => state.compliance);
   const { currentUser } = useSelector((state) => state.auth);
+  const { venueTypes, assets } = useSelector((state) => state.assets);
 
-  const project = projects.find((p) => p.Proj_ID === id);
-  const projectViolations = violations[id] || [];
-  const isFree = currentUser?.User_Tier === 'free';
+  const project = projects.find((p) => String(p.Proj_ID) === String(id));
+  const projectViolations = (violations[id] || []).slice().sort((a, b) =>
+    new Date(b.CmpV_DetectedAt) - new Date(a.CmpV_DetectedAt));
+  const summary = checkSummary[id] || null;
 
+  const [openPin, setOpenPin] = useState(null);
   const [nlpQuery, setNlpQuery] = useState('');
+  const [nlpAsked, setNlpAsked] = useState('');
   const [nlpResponse, setNlpResponse] = useState('');
-  const [showBfpExportLocked, setShowBfpExportLocked] = useState(false);
+  const [nlpLoading, setNlpLoading] = useState(false);
+  const [realtimeAuditor, setRealtimeAuditor] = useState(true);
+  const [checking, setChecking] = useState(false);
+  const [toast, setToast] = useState('');
+  const [selectedAssetId, setSelectedAssetId] = useState(null);
+  const [dragMeasure, setDragMeasure] = useState(null);
+  const [egressTrace, setEgressTrace] = useState(null);   // travel-distance trace overlay
+  const [focusMode, setFocusMode] = useState(null);       // 'clearance' highlights clearance pins
 
-  const activeViolations = projectViolations.filter((v) => !v.CmpV_Resolved);
-  const resolvedViolations = projectViolations.filter((v) => v.CmpV_Resolved);
-  const complianceScore = project?.Proj_ComplianceScore || 0;
+  /* ---- Blueprint geometry from project (doors/windows editable by mouse) ---- */
+  const venueType = project?.Proj_VenueTypeID
+    ? venueTypes.find((vt) => String(vt.VenuT_ID) === String(project.Proj_VenueTypeID))
+    : null;
+  const vtDims = venueType?.VenuT_Dimensions || { width: 20, height: 15 };
+  const custom = project?.Proj_CustomDimensions || {};
+  const bpWidth = custom.width || vtDims.width || 20;
+  const bpHeight = custom.height || vtDims.height || 15;
+  const [bpDoors, setBpDoors] = useState(custom.doors || DEFAULT_BLUEPRINT(bpWidth, bpHeight).doors);
+  const [bpWindows, setBpWindows] = useState(custom.windows || DEFAULT_BLUEPRINT(bpWidth, bpHeight).windows);
+  const [selectedElement, setSelectedElement] = useState(null); // { kind: 'door'|'window', id }
 
-  const handleNlpQuery = () => {
-    if (!nlpQuery.trim()) return;
-    // Mock canned responses
-    const responses = {
-      'aisle': 'Per RA 9514 § 10.2.3, minimum aisle width is 1.2 meters. Your current aisle between Tables 3-4 measures 1.05m. Widen by at least 0.15m.',
-      'exit': 'Per RA 9514 § 10.2.4, exit clearance zone must be at least 1.5m from any exit door. The registration desk is currently within that zone.',
-      'extinguisher': 'Per RA 9514 § 10.3.1, fire extinguishers must be placed within 23m travel distance. The rear-right corner is 26m from the nearest extinguisher.',
-    };
-    let response = 'No specific match found. Try queries about: aisle width, exit clearance, extinguisher placement, or occupant load.';
-    const lower = nlpQuery.toLowerCase();
-    if (lower.includes('aisle')) response = responses.aisle;
-    else if (lower.includes('exit')) response = responses.exit;
-    else if (lower.includes('extinguisher') || lower.includes('fire ext')) response = responses.extinguisher;
-    setNlpResponse(response);
+  useEffect(() => {
+    setBpDoors(custom.doors || DEFAULT_BLUEPRINT(bpWidth, bpHeight).doors);
+    setBpWindows(custom.windows || DEFAULT_BLUEPRINT(bpWidth, bpHeight).windows);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project?.Proj_ID, project?.Proj_CustomDimensions]);
+
+  /* Move a door/window by mouse: live state updates while dragging,
+     persist + re-validate only when the drag ends ({ final: true }).
+     BlueprintVenue calls onMove({ kind, id }, position, { final }). */
+  const moveBlueprintElement = ({ kind, id: elId }, newPosition, opts = {}) => {
+    const list = kind === 'door' ? bpDoors : bpWindows;
+    const next = list.map((e) => (e.id === elId ? { ...e, position: newPosition } : e));
+    if (kind === 'door') setBpDoors(next); else setBpWindows(next);
+    if (!opts.final) return; // mid-drag: keep it snappy, state only
+    dispatch(updateProjectAsync({
+      projectId: Number(id),
+      updates: {
+        Proj_CustomDimensions: {
+          width: bpWidth, height: bpHeight,
+          doors: kind === 'door' ? next : bpDoors,
+          windows: kind === 'window' ? next : bpWindows,
+        },
+      },
+    }));
+    if (realtimeAuditor) runCheck();
   };
 
-  if (!project) {
-    return <div className="text-center py-12"><p className="text-venflo-gray-500">Project not found.</p></div>;
-  }
+  /* Move a placed asset by mouse: update, snap, re-validate */
+  const movePlacement = (placementId, x, y) => {
+    dispatch(updatePlacementAsync({ projectId: Number(id), placementId, updates: { AsstP_X: x, AsstP_Y: y } }));
+    if (realtimeAuditor) runCheck();
+  };
+
+  /* ---- Canvas fit (measure container, fit blueprint + dimension margins) ---- */
+  const canvasContainerRef = useRef(null);
+  const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const measure = () => {
+      if (canvasContainerRef.current) {
+        setCanvasSize({
+          w: canvasContainerRef.current.clientWidth,
+          h: canvasContainerRef.current.clientHeight,
+        });
+      }
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, []);
+
+  const totalW = bpWidth + 2.6;   // left dimension margin + right pad
+  const totalH = bpHeight + 3.6;  // top swing margin + bottom dimension margins
+  const scale = Math.min(
+    Math.max((canvasSize.w - 40) / totalW, 1),
+    Math.max((canvasSize.h - 40) / totalH, 1)
+  );
+  const offsetX = (canvasSize.w - totalW * scale) / 2 + 1.2 * scale;
+  const offsetY = (canvasSize.h - totalH * scale) / 2 + 1.4 * scale;
+
+  /* ---- Load violations + placements on mount; auto-check when the auditor is on ---- */
+  useEffect(() => {
+    if (id) {
+      dispatch(fetchViolations(Number(id)));
+      dispatch(fetchPlacementsAsync(Number(id)));
+      if (realtimeAuditor) runCheck();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  const runCheck = async () => {
+    setChecking(true);
+    try {
+      await dispatch(runCheckAsync(Number(id))).unwrap();
+    } catch {
+      setToast('Compliance check failed — is the backend running?');
+      setTimeout(() => setToast(''), 2800);
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  /* Validate Path Clearances — runs the clearance checks (exit width, aisle
+     width, exit clearance zones) and highlights only those violations. */
+  const runClearanceValidation = async () => {
+    setChecking(true);
+    setEgressTrace(null);
+    try {
+      const res = await dispatch(runCheckAsync(Number(id))).unwrap();
+      const checks = res.summary?.checks || [];
+      const fails = checks.filter((c) => ['fr1', 'fr2', 'fr3'].includes(c.rule_id) && c.status === 'fail').length;
+      setFocusMode('clearance');
+      setToast(fails > 0
+        ? `Path clearances validated — ${fails} clearance violation(s) found (highlighted).`
+        : 'Path clearances validated — all egress clearances pass.');
+      setTimeout(() => setToast(''), 3200);
+    } catch {
+      setToast('Validation failed — is the backend running?');
+      setTimeout(() => setToast(''), 2800);
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  /* Trace Egress Travel Distance — draws the path from the farthest point to
+     its nearest exit, with the measured distance (fr5). */
+  const runEgressTrace = async () => {
+    if (egressTrace) { setEgressTrace(null); return; } // toggle off
+    setChecking(true);
+    setFocusMode(null);
+    try {
+      const res = await dispatch(runCheckAsync(Number(id))).unwrap();
+      const trace = res.summary?.travel_trace;
+      if (trace) {
+        setEgressTrace(trace);
+        setToast(`Egress travel trace: ${trace.distance}m from the farthest point to the nearest exit (limit ${trace.max_allowed}m).`);
+      } else {
+        setToast('No egress doors placed — nothing to trace.');
+      }
+      setTimeout(() => setToast(''), 3200);
+    } catch {
+      setToast('Trace failed — is the backend running?');
+      setTimeout(() => setToast(''), 2800);
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const handleNlpQuery = async () => {
+    if (!nlpQuery.trim() || nlpLoading) return;
+    const q = nlpQuery.trim();
+    setNlpAsked(q);
+    setNlpQuery('');
+    setNlpLoading(true);
+    try {
+      const res = await dispatch(nlpQueryAsync({ projId: Number(id), query: q })).unwrap();
+      setNlpResponse(res.response);
+    } catch (err) {
+      setNlpResponse('Sorry — I could not reach the rule engine. ' + (err || ''));
+    } finally {
+      setNlpLoading(false);
+    }
+  };
+
+  const handleResolve = async (violationId) => {
+    try {
+      await dispatch(resolveViolationAsync(violationId)).unwrap();
+      setOpenPin(null);
+    } catch {
+      setToast('Could not resolve violation.');
+      setTimeout(() => setToast(''), 2800);
+    }
+  };
+
+  const handleExportAudit = () => {
+    if (currentUser?.User_Tier !== 'premium') return;
+    setToast('BFP audit PDF export — coming in the reporting phase.');
+    setTimeout(() => setToast(''), 2800);
+  };
+
+  if (!project) return <div className="text-center py-12"><p className="text-venflo-text-soft">Project not found.</p></div>;
+
+  /* ---- Derived metrics ---- */
+  const selectedPlacement = (placements[id] || []).find((p) => String(p.AsstP_ID) === String(selectedAssetId));
+  const selectedAsset = selectedPlacement ? assets.find((a) => String(a.Asset_ID) === String(selectedPlacement.AsstP_AssetID)) : null;
+
+  const score = summary?.score ?? 100;
+  const totalExits = summary?.total_exits ?? bpDoors.filter((d) => ['entrance', 'exit'].includes(d.type)).length;
+  const occupantLoad = summary?.occupant_load ?? project.Proj_Occupancy ?? 0;
+  const obstructions = summary?.obstructions ?? projectViolations.filter((v) => !v.CmpV_Resolved).length;
+  const activeViolations = projectViolations.filter((v) => !v.CmpV_Resolved);
+
+  const radius = 22, circumference = 2 * Math.PI * radius;
+  const offset = circumference - (score / 100) * circumference;
+
+  const ruleFor = (v) => fireCodeRules.find((r) => String(r.Frcode_ID) === String(v.CmpV_FrcodeID));
 
   return (
-    <div className="space-y-4">
-      <div>
-        <Link to={`/planner/projects/${id}/editor`} className="text-sm text-venflo-blue hover:underline">← Back to Editor</Link>
-        <h1 className="text-xl font-bold text-venflo-gray-900 mt-2">Constraint Analysis — {project.Proj_Name}</h1>
-      </div>
-
-      {/* Score banner */}
-      <div className={`rounded-xl p-5 flex items-center justify-between ${
-        complianceScore >= 80 ? 'bg-green-50 border border-green-200' :
-        complianceScore >= 60 ? 'bg-yellow-50 border border-yellow-200' : 'bg-red-50 border border-red-200'
-      }`}>
-        <div>
-          <h2 className="text-lg font-bold text-venflo-gray-900">Safety Compliance Score</h2>
-          <p className="text-sm text-venflo-gray-500">{activeViolations.length} active violation{activeViolations.length !== 1 ? 's' : ''}</p>
+    <div>
+      {/* ===== PAGE HEADER ===== */}
+      <div className="flex items-center justify-between mb-3.5 flex-wrap gap-2.5">
+        <div className="flex flex-col gap-[3px]">
+          <div className="text-[11px] text-venflo-text-soft font-semibold">
+            Project List / <b className="text-venflo-blue">{project.Proj_Name}</b>
+          </div>
+          <div className="text-[19px] font-bold text-venflo-text">Constraint Analysis</div>
         </div>
-        <span className={`text-4xl font-bold ${
-          complianceScore >= 80 ? 'text-venflo-green' : complianceScore >= 60 ? 'text-venflo-accent' : 'text-venflo-red'
-        }`}>{complianceScore}%</span>
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <button onClick={runClearanceValidation} disabled={checking}
+            className={`bg-white border rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60 transition-colors ${
+              focusMode === 'clearance'
+                ? 'border-venflo-blue text-venflo-blue bg-venflo-navy-tint'
+                : 'border-venflo-border text-venflo-text hover:bg-[#F7F8FC]'
+            }`}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 12h6l2-4 4 8 2-4h4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
+            {checking ? 'Checking…' : 'Validate Path Clearances'}
+          </button>
+          <button onClick={runEgressTrace} disabled={checking}
+            className={`bg-white border rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60 transition-colors ${
+              egressTrace
+                ? 'border-venflo-red text-venflo-red bg-venflo-red-tint'
+                : 'border-venflo-border text-venflo-text hover:bg-[#F7F8FC]'
+            }`}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 20L14 4M14 4h6v6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
+            {egressTrace ? 'Hide Egress Trace' : 'Trace Egress Travel Distance'}
+          </button>
+          <button onClick={handleExportAudit} disabled={currentUser?.User_Tier !== 'premium'}
+            className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-[#132057] disabled:opacity-50 disabled:cursor-not-allowed">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="white" strokeWidth="1.6"/><path d="M9 13h6M9 17h6" stroke="white" strokeWidth="1.6" strokeLinecap="round"/></svg>
+            {currentUser?.User_Tier === 'premium' ? 'Export BFP-Compliant Audit (PDF)' : '🔒 Export BFP-Compliant Audit (Premium)'}
+          </button>
+        </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-4">
-        {/* Canvas with markers (simplified) */}
-        <div className="col-span-2 bg-white rounded-xl border border-venflo-gray-200 p-4">
-          <h3 className="text-sm font-semibold text-venflo-gray-900 mb-3">Floor Plan — Violation Markers</h3>
-          <div className="bg-venflo-gray-50 rounded-lg h-64 relative border border-venflo-gray-200">
-            {/* Venue outline */}
-            <div className="absolute inset-4 border-2 border-venflo-blue rounded" />
-            {/* Violation markers */}
-            {projectViolations.map((v) => (
-              <div
-                key={v.CmpV_ID}
-                className={`absolute w-4 h-4 rounded-full border-2 border-white shadow-lg cursor-pointer transition-transform hover:scale-125 ${
-                  v.CmpV_Resolved ? 'bg-venflo-green' : v.CmpV_Severity === 'critical' ? 'bg-venflo-red animate-pulse' : 'bg-venflo-accent'
-                }`}
-                style={{
-                  left: `${(v.CmpV_X / 20) * 100}%`,
-                  top: `${(v.CmpV_Y / 15) * 100}%`,
-                }}
-                title={v.CmpV_Message}
-              />
-            ))}
-            {/* Exits */}
-            <div className="absolute left-1 top-1/3 w-2 h-6 bg-venflo-green rounded-r" title="Exit A" />
-            <div className="absolute right-1 top-1/3 w-2 h-6 bg-venflo-green rounded-l" title="Exit B" />
-            {/* Legend */}
-            <div className="absolute bottom-2 left-2 flex gap-3 text-[10px]">
-              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 bg-venflo-red rounded-full" /> Critical</span>
-              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 bg-venflo-accent rounded-full" /> Warning</span>
-              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 bg-venflo-green rounded-full" /> Resolved</span>
+      {/* ===== SETTINGS BAR ===== */}
+      <div className="bg-white border border-venflo-border rounded-xl px-4 py-3 flex items-center justify-between mb-3.5 flex-wrap gap-3.5">
+        <div className="flex items-center gap-[22px] flex-wrap">
+          <div className="flex flex-col gap-[5px]">
+            <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Occupancy Classification</label>
+            <select className="border border-venflo-border rounded-lg px-2.5 py-2 text-[12.5px] text-venflo-text bg-white min-w-[230px]">
+              <option>Assembly — Concentrated (A-1)</option>
+              <option>Assembly — Less Concentrated (A-2)</option>
+              <option>Mercantile (M)</option>
+              <option>Business (B)</option>
+            </select>
+          </div>
+          <div className="flex flex-col gap-[5px]">
+            <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">&nbsp;</label>
+            <div className="flex items-center gap-2.5">
+              <label className="relative w-[38px] h-[21px] flex-shrink-0 cursor-pointer">
+                <input type="checkbox" checked={realtimeAuditor} onChange={(e) => setRealtimeAuditor(e.target.checked)} className="sr-only" />
+                <span className={`absolute inset-0 rounded-[20px] transition-colors ${realtimeAuditor ? 'bg-venflo-green' : 'bg-[#CBD0DE]'}`}>
+                  <span className={`absolute w-[15px] h-[15px] bg-white rounded-full top-[3px] transition-transform ${realtimeAuditor ? 'left-[20px]' : 'left-[3px]'}`} />
+                </span>
+              </label>
+              <div>
+                <div className="text-[12.5px] font-semibold text-venflo-text">Real-Time Auditor</div>
+                <div className="text-[10.5px] text-venflo-text-soft">Live feedback while editing the layout</div>
+              </div>
             </div>
           </div>
         </div>
 
-        {/* Summary findings */}
-        <div className="bg-white rounded-xl border border-venflo-gray-200 p-4 space-y-3">
-          <h3 className="text-sm font-semibold text-venflo-gray-900">Summary Findings</h3>
-          <div className="text-xs space-y-2">
-            <div className="flex justify-between"><span>Total Exits</span><strong>2</strong></div>
-            <div className="flex justify-between"><span>Occupant Load</span><strong>250</strong></div>
-            <div className="flex justify-between"><span>Obstructions</span><strong>{activeViolations.length}</strong></div>
-            <div className="flex justify-between"><span>Resolved</span><strong>{resolvedViolations.length}</strong></div>
+        {/* Score ring */}
+        <div className="flex items-center gap-3">
+          <div className="relative w-[52px] h-[52px]">
+            <svg width="52" height="52" viewBox="0 0 52 52" className="-rotate-90">
+              <circle cx="26" cy="26" r="22" stroke="#E2E5EE" strokeWidth="5" fill="none" />
+              <circle cx="26" cy="26" r="22" stroke={score >= 70 ? '#1E8E5A' : score >= 40 ? '#E0A82E' : '#D33B3B'}
+                strokeWidth="5" fill="none" strokeLinecap="round" strokeDasharray={circumference} strokeDashoffset={offset} />
+            </svg>
+            <div className="absolute inset-0 flex items-center justify-center text-xs font-bold text-venflo-blue">{score}%</div>
           </div>
-          <hr className="border-venflo-gray-200" />
-          <h4 className="text-xs font-semibold text-venflo-gray-700">Active Rules Enforced</h4>
-          <div className="text-[10px] text-venflo-gray-500 space-y-1">
-            {fireCodeRules.slice(0, 5).map((r) => (
-              <div key={r.Frcode_ID} className="flex justify-between">
-                <span>{r.Frcode_Section}</span>
-                <span>{r.Frcode_CurrentValue}{r.Frcode_Unit}</span>
+          <div>
+            <div className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Safety Compliance Score</div>
+            <div className="text-[13px] font-bold text-venflo-text">{score}% — Overall layout &amp; space compliance</div>
+          </div>
+        </div>
+      </div>
+
+      {/* ===== BODY: 3-column layout ===== */}
+      <div className="flex gap-3.5 items-stretch">
+        {/* LEFT COLUMN — 266px */}
+        <div className="w-[266px] min-w-[266px] flex flex-col gap-3.5">
+          {/* Summary Findings */}
+          <div className="bg-white border border-venflo-border rounded-xl p-4">
+            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-3">Summary Findings</div>
+            <div className="flex gap-2.5">
+              <div className="flex-1 text-center p-2.5 rounded-lg bg-venflo-bg">
+                <div className="text-lg font-bold text-venflo-blue">{totalExits}</div>
+                <div className="text-[9.5px] font-bold text-venflo-text-soft tracking-[0.03em] mt-[3px]">TOTAL EXITS</div>
+              </div>
+              <div className="flex-1 text-center p-2.5 rounded-lg bg-venflo-bg">
+                <div className="text-lg font-bold text-venflo-blue">{occupantLoad}</div>
+                <div className="text-[9.5px] font-bold text-venflo-text-soft tracking-[0.03em] mt-[3px]">OCCUPANT LOAD</div>
+              </div>
+              <div className="flex-1 text-center p-2.5 rounded-lg bg-venflo-bg">
+                <div className="text-lg font-bold text-venflo-red">{obstructions}</div>
+                <div className="text-[9.5px] font-bold text-venflo-text-soft tracking-[0.03em] mt-[3px]">OBSTRUCTIONS</div>
+              </div>
+            </div>
+          </div>
+
+          {/* Rules Panel — live FireCodeRule rows */}
+          <div className="bg-white border border-venflo-border rounded-xl p-4">
+            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-3">Rules Panel</div>
+            {fireCodeRules.length === 0 && <p className="text-xs text-venflo-text-soft">Loading rules…</p>}
+            {fireCodeRules.map((r) => (
+              <div key={r.Frcode_ID} className="py-2.5 border-b border-venflo-border text-xs first:pt-0 last:border-b-0 last:pb-0">
+                <div className="font-bold mb-[3px] text-venflo-text flex items-center justify-between">
+                  {r.Frcode_Title}
+                  <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${
+                    r.Frcode_ComplianceLevel === 'mandatory' ? 'bg-venflo-red-tint text-venflo-red' : 'bg-venflo-blue-tint text-venflo-blue'
+                  }`}>{r.Frcode_ComplianceLevel}</span>
+                </div>
+                <div className="text-venflo-text-soft text-[11.5px] leading-relaxed">
+                  {r.Frcode_Operator} {r.Frcode_CurrentValue}{r.Frcode_Unit ? ` ${r.Frcode_Unit}` : ''}
+                  {r.Frcode_Section ? ` · ${r.Frcode_Section}` : ''}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Violation History Log */}
+          <div className="bg-white border border-venflo-border rounded-xl p-4 flex-1">
+            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-3">Violation History Log</div>
+            {projectViolations.length === 0 && <p className="text-xs text-venflo-text-soft">No violations recorded yet — run a compliance check.</p>}
+            {projectViolations.map((v) => (
+              <div key={v.CmpV_ID} className="flex gap-2 py-[9px] border-b border-venflo-border text-[11.5px] last:border-b-0 last:pb-0">
+                <div className={`w-1.5 h-1.5 rounded-full mt-[5px] flex-shrink-0 ${
+                  v.CmpV_Resolved ? 'bg-venflo-green' : v.CmpV_Severity === 'critical' ? 'bg-venflo-red' : 'bg-venflo-accent'
+                }`} />
+                <div>
+                  <div className="leading-relaxed text-venflo-text">
+                    {v.CmpV_Resolved && <span className="text-venflo-green font-bold">Resolved — </span>}
+                    {v.CmpV_Message.length > 90 ? v.CmpV_Message.slice(0, 90) + '…' : v.CmpV_Message}
+                  </div>
+                  <div className="text-[10px] text-venflo-text-soft">{new Date(v.CmpV_DetectedAt).toLocaleString()}</div>
+                </div>
               </div>
             ))}
           </div>
         </div>
-      </div>
 
-      {/* Violation list + NLP query */}
-      <div className="grid grid-cols-2 gap-4">
-        <div className="bg-white rounded-xl border border-venflo-gray-200 p-4">
-          <h3 className="text-sm font-semibold text-venflo-gray-900 mb-3">Violations</h3>
-          {projectViolations.length === 0 ? (
-            <p className="text-sm text-venflo-gray-500">No violations detected. Layout is compliant!</p>
-          ) : (
-            <div className="space-y-2">
-              {projectViolations.map((v) => {
-                const rule = fireCodeRules.find((r) => r.Frcode_ID === v.CmpV_FrcodeID);
-                return (
-                  <div key={v.CmpV_ID} className={`p-3 rounded-lg text-xs ${
-                    v.CmpV_Resolved ? 'bg-green-50 border border-green-200' :
-                    v.CmpV_Severity === 'critical' ? 'bg-red-50 border border-red-200' : 'bg-yellow-50 border border-yellow-200'
-                  }`}>
-                    <div className="flex items-start justify-between">
-                      <div className="flex-1">
-                        <p className="font-semibold">{v.CmpV_Severity === 'critical' ? '🔴' : '🟡'} {rule?.Frcode_Title || 'Violation'}</p>
-                        <p className="text-venflo-gray-500 mt-0.5">{v.CmpV_Message}</p>
-                        <p className="text-[10px] text-venflo-gray-500 mt-1">{rule?.Frcode_Section}</p>
-                      </div>
-                      {!v.CmpV_Resolved && (
-                        <button onClick={() => dispatch(resolveViolation({ projectId: id, violationId: v.CmpV_ID }))}
-                          className="text-[10px] px-2 py-1 bg-venflo-green text-white rounded hover:bg-green-600 ml-2 whitespace-nowrap">
-                          Mark Resolved
-                        </button>
-                      )}
+        {/* CENTER CANVAS — flex-1, blueprint + violation pins */}
+        <div ref={canvasContainerRef} className="flex-1 bg-white border border-venflo-border rounded-xl relative overflow-hidden" style={{ minHeight: '600px' }}>
+          <div className="absolute top-4 left-1/2 -translate-x-1/2 text-[11px] font-bold text-venflo-text-soft tracking-[0.04em] whitespace-nowrap z-20 pointer-events-none">
+            {(project.Proj_VenueName || 'VENUE').toUpperCase()} — MAIN HALL · DRAG DOORS, WINDOWS &amp; ASSETS TO ADJUST
+          </div>
+
+          {canvasSize.w > 0 && (
+            <Stage width={canvasSize.w} height={canvasSize.h}
+              onClick={(e) => { if (e.target === e.target.getStage()) { setSelectedAssetId(null); setSelectedElement(null); } }}
+              onTap={(e) => { if (e.target === e.target.getStage()) { setSelectedAssetId(null); setSelectedElement(null); } }}>
+              <Layer>
+                <Group x={offsetX} y={offsetY}>
+                  <BlueprintVenue
+                    width={bpWidth} height={bpHeight}
+                    doors={bpDoors} windows={bpWindows}
+                    scale={scale}
+                    selected={selectedElement}
+                    onSelect={setSelectedElement}
+                    onMove={moveBlueprintElement}
+                  />
+                  {/* Placed assets — draggable by mouse, clickable for properties */}
+                  {(placements[id] || []).map((p) => {
+                    const asset = assets.find((a) => String(a.Asset_ID) === String(p.AsstP_AssetID));
+                    if (!asset) return null;
+                    const w = (p.AsstP_Width || asset.Asset_Dimensions?.width || 1) * scale;
+                    const h = (p.AsstP_Height || asset.Asset_Dimensions?.height || 1) * scale;
+                    const color = asset.Asset_Color || '#888888';
+                    const isSel = String(selectedAssetId) === String(p.AsstP_ID);
+                    return (
+                      <Group key={p.AsstP_ID} x={p.AsstP_X * scale} y={p.AsstP_Y * scale} draggable
+                        onClick={(e) => { e.cancelBubble = true; setSelectedAssetId(p.AsstP_ID); }}
+                        onTap={(e) => { e.cancelBubble = true; setSelectedAssetId(p.AsstP_ID); }}
+                        onDragMove={(e) => {
+                          setDragMeasure({
+                            id: p.AsstP_ID,
+                            x: e.target.x() / scale,
+                            y: e.target.y() / scale,
+                            w: (p.AsstP_Width || asset.Asset_Dimensions?.width || 1),
+                            h: (p.AsstP_Height || asset.Asset_Dimensions?.height || 1),
+                          });
+                        }}
+                        onDragEnd={(e) => {
+                          setDragMeasure(null);
+                          const snap = (v) => Math.round(v / scale * 2) / 2; // 0.5m grid
+                          movePlacement(p.AsstP_ID, snap(e.target.x()), snap(e.target.y()));
+                        }}>
+                        <Rect width={w} height={h} fill={color + '1F'} stroke={isSel ? '#1A2B6D' : '#1B1D29'}
+                          strokeWidth={isSel ? 2.5 : 1.5} cornerRadius={2} />
+                        <Text text={p.AsstP_Label || asset.Asset_Name || ''} fontSize={9} fill="#1B1D29"
+                          width={w} height={h} align="center" verticalAlign="middle" wrap="char" fontStyle="bold" />
+                      </Group>
+                    );
+                  })}
+                  {/* Live drag measurement overlay */}
+                  {dragMeasure && (
+                    <DragMeasureOverlay
+                      asset={dragMeasure}
+                      width={bpWidth}
+                      height={bpHeight}
+                      placements={(placements[id] || []).map((pl) => ({
+                        id: pl.AsstP_ID,
+                        x: pl.AsstP_X,
+                        y: pl.AsstP_Y,
+                        w: pl.AsstP_Width || (assets.find((a) => String(a.Asset_ID) === String(pl.AsstP_AssetID))?.Asset_Dimensions?.width) || 1,
+                        h: pl.AsstP_Height || (assets.find((a) => String(a.Asset_ID) === String(pl.AsstP_AssetID))?.Asset_Dimensions?.height) || 1,
+                      }))}
+                      scale={scale}
+                    />
+                  )}
+                  {/* Egress travel-distance trace overlay */}
+                  {egressTrace && (
+                    <Group listening={false}>
+                      <Line
+                        points={[egressTrace.from[0] * scale, egressTrace.from[1] * scale, egressTrace.to[0] * scale, egressTrace.to[1] * scale]}
+                        stroke="#D33B3B" strokeWidth={1.5} dash={[6, 4]}
+                      />
+                      <Circle x={egressTrace.from[0] * scale} y={egressTrace.from[1] * scale} radius={4} fill="#D33B3B" />
+                      <Circle x={egressTrace.to[0] * scale} y={egressTrace.to[1] * scale} radius={4} fill="#D33B3B" />
+                      <Group x={(egressTrace.from[0] + egressTrace.to[0]) / 2 * scale - 30}
+                        y={(egressTrace.from[1] + egressTrace.to[1]) / 2 * scale - 8}>
+                        <Rect width={60} height={16} fill="white" opacity={0.9} cornerRadius={3} />
+                        <Text width={60} height={16} align="center" verticalAlign="middle"
+                          text={`${egressTrace.distance}m`} fontSize={9} fill="#D33B3B" fontStyle="bold" />
+                      </Group>
+                    </Group>
+                  )}
+                </Group>
+              </Layer>
+            </Stage>
+          )}
+
+          {/* Violation pins (HTML overlay, meter coords → px) */}
+          {activeViolations.map((v) => {
+            const isClearanceRule = ['1', '2', '3'].includes(String(v.CmpV_FrcodeID));
+            const dimmed = focusMode === 'clearance' && !isClearanceRule;
+            return v.CmpV_X != null && v.CmpV_Y != null && (
+              <div key={v.CmpV_ID} className={`absolute z-30 transition-opacity ${dimmed ? 'opacity-25' : ''}`} style={{ left: offsetX + v.CmpV_X * scale, top: offsetY + v.CmpV_Y * scale }}>
+                <div className="w-[26px] h-[26px] -ml-[13px] -mt-[26px] cursor-pointer"
+                  onClick={() => setOpenPin(openPin === v.CmpV_ID ? null : v.CmpV_ID)}>
+                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+                    <path d="M12 2C8 2 5 5.2 5 9.2 5 14.5 12 22 12 22s7-7.5 7-12.8C19 5.2 16 2 12 2z" fill={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#E0A82E'} />
+                    <path d="M9.3 9.3l5.4 5.4M14.7 9.3l-5.4 5.4" stroke="white" strokeWidth="1.6" strokeLinecap="round" />
+                  </svg>
+                </div>
+                {openPin === v.CmpV_ID && (
+                  <div className="absolute w-[236px] bg-white border border-venflo-border rounded-lg shadow-[0_12px_28px_rgba(10,15,40,0.18)] p-3 z-10" style={{ left: '-100px', top: '-40px' }}>
+                    <div className={`text-xs font-bold mb-[5px] flex items-center gap-1.5 ${v.CmpV_Severity === 'critical' ? 'text-venflo-red' : 'text-[#9A6B00]'}`}>
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 3l9 16H3l9-16z" stroke={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} strokeWidth="1.8" strokeLinejoin="round" /><path d="M12 10v4" stroke={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} strokeWidth="1.8" strokeLinecap="round" /><circle cx="12" cy="17" r="0.9" fill={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} /></svg>
+                      {v.CmpV_Severity === 'critical' ? 'Critical' : 'Warning'} Violation
                     </div>
+                    <div className="text-[11.5px] text-venflo-text-soft leading-relaxed mb-2">{v.CmpV_Message}</div>
+                    {ruleFor(v) && (
+                      <Link to="/planner/regulations/fire-codes" className="text-[11.5px] font-bold text-venflo-blue block mb-2 hover:underline">
+                        See Rule ({ruleFor(v).Frcode_Section}) →
+                      </Link>
+                    )}
+                    <button onClick={() => handleResolve(v.CmpV_ID)}
+                      className="w-full py-1.5 bg-venflo-green-tint border border-venflo-green/30 rounded-md text-[11.5px] font-bold text-venflo-green hover:bg-[#D8EEE2]">
+                      Mark as Resolved
+                    </button>
                   </div>
-                );
-              })}
+                )}
+              </div>
+            );
+          })}
+
+          {/* Legend */}
+          <div className="absolute bottom-3.5 left-3.5 bg-white border border-venflo-border rounded-lg px-3 py-2 flex gap-3.5 text-[10.5px] text-venflo-text-soft z-20">
+            <div className="flex items-center gap-[5px]"><span className="w-2 h-2 rounded-full bg-venflo-red" />Critical violation</div>
+            <div className="flex items-center gap-[5px]"><span className="w-2 h-2 rounded-full bg-venflo-accent" />Warning</div>
+          </div>
+
+          {/* Selected asset properties card */}
+          {selectedPlacement && selectedAsset && (
+            <div className="absolute top-12 right-3.5 w-[220px] bg-white border border-venflo-border rounded-xl shadow-[0_12px_28px_rgba(10,15,40,0.15)] p-3.5 z-30">
+              <div className="flex items-center justify-between mb-2.5">
+                <div className="flex items-center gap-2">
+                  <span className="w-3 h-3 rounded-sm" style={{ backgroundColor: selectedAsset.Asset_Color }} />
+                  <span className="text-[12.5px] font-bold text-venflo-text truncate">{selectedPlacement.AsstP_Label || selectedAsset.Asset_Name}</span>
+                </div>
+                <button onClick={() => setSelectedAssetId(null)} className="text-venflo-text-soft hover:text-venflo-text text-sm leading-none">✕</button>
+              </div>
+              <div className="space-y-1.5 text-[11.5px]">
+                <div className="flex justify-between"><span className="text-venflo-text-soft">Category</span><span className="font-semibold text-venflo-text">{selectedAsset.Asset_Category}</span></div>
+                <div className="flex justify-between"><span className="text-venflo-text-soft">Dimensions</span><span className="font-semibold text-venflo-text">
+                  {(selectedPlacement.AsstP_Width || selectedAsset.Asset_Dimensions?.width).toFixed(1)}m × {(selectedPlacement.AsstP_Height || selectedAsset.Asset_Dimensions?.height).toFixed(1)}m
+                </span></div>
+                <div className="flex justify-between"><span className="text-venflo-text-soft">Position</span><span className="font-semibold text-venflo-text font-mono">({selectedPlacement.AsstP_X}m, {selectedPlacement.AsstP_Y}m)</span></div>
+                <div className="flex justify-between"><span className="text-venflo-text-soft">Rotation</span><span className="font-semibold text-venflo-text">{selectedPlacement.AsstP_Rotation || 0}°</span></div>
+                {selectedAsset.Asset_IsPro && (
+                  <div className="flex justify-between"><span className="text-venflo-text-soft">Type</span><span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-full bg-venflo-accent-light text-venflo-accent">PRO</span></div>
+                )}
+              </div>
+              <p className="text-[10px] text-venflo-text-soft mt-2.5 bg-venflo-bg rounded-md p-2 leading-relaxed">
+                Tip: edit this asset's properties in the Layout Editor.
+              </p>
             </div>
           )}
         </div>
 
-        {/* NLP Query */}
-        <div className="bg-white rounded-xl border border-venflo-gray-200 p-4">
-          <h3 className="text-sm font-semibold text-venflo-gray-900 mb-3">Ask About Compliance (NLP)</h3>
-          <div className="flex gap-2 mb-3">
-            <input
-              type="text"
-              value={nlpQuery}
-              onChange={(e) => setNlpQuery(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleNlpQuery()}
-              placeholder="e.g., &quot;Why is my aisle flagged?&quot;"
-              className="flex-1 px-3 py-2 border border-venflo-gray-300 rounded-lg text-xs outline-none focus:ring-2 focus:ring-venflo-blue"
-            />
-            <button onClick={handleNlpQuery}
-              className="px-3 py-2 bg-venflo-blue text-white rounded-lg text-xs font-semibold hover:bg-venflo-blue-light">
-              Ask
-            </button>
-          </div>
-          {nlpResponse && (
-            <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 text-xs text-blue-900">
-              {nlpResponse}
+        {/* RIGHT COLUMN — 312px */}
+        <div className="w-[312px] min-w-[312px] flex flex-col gap-3.5">
+          {/* Violation List */}
+          <div className="bg-white border border-venflo-border rounded-xl p-4">
+            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-3 flex items-center justify-between">
+              Violation List
+              <span className={`font-bold ${activeViolations.length > 0 ? 'text-venflo-red' : 'text-venflo-green'}`}>
+                {activeViolations.length} active
+              </span>
             </div>
-          )}
-          <div className="mt-3 text-[10px] text-venflo-gray-500">
-            <p className="font-semibold mb-1">Try asking:</p>
-            <p>• &quot;Why is my aisle too narrow?&quot;</p>
-            <p>• &quot;What clearance do exits need?&quot;</p>
-            <p>• &quot;Where should fire extinguishers go?&quot;</p>
+            {activeViolations.length === 0 && (
+              <div className="text-xs text-venflo-text-soft bg-venflo-green-tint rounded-lg p-3">
+                ✅ No active violations. Run a compliance check to validate the current layout.
+              </div>
+            )}
+            {activeViolations.map((v) => (
+              <div key={v.CmpV_ID} onClick={() => setOpenPin(v.CmpV_ID)}
+                className={`rounded-lg p-3 mb-2.5 border cursor-pointer ${
+                  v.CmpV_Severity === 'critical'
+                    ? 'bg-venflo-red-tint border-[#F3D3D3]'
+                    : 'bg-venflo-accent-light border-[#F0DDB0]'
+                }`}>
+                <div className={`flex items-center gap-[7px] text-[11.5px] font-bold mb-[5px] ${v.CmpV_Severity === 'critical' ? 'text-venflo-red' : 'text-[#9A6B00]'}`}>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 3l9 16H3l9-16z" stroke={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} strokeWidth="1.8" strokeLinejoin="round" /><path d="M12 10v4" stroke={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} strokeWidth="1.8" strokeLinecap="round" /><circle cx="12" cy="17" r="0.9" fill={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} /></svg>
+                  {v.CmpV_Severity === 'critical' ? 'Critical' : 'Warning'} — {ruleFor(v)?.Frcode_Title || 'Rule'}
+                </div>
+                <div className="text-[11.5px] text-venflo-text-soft leading-relaxed mb-2">{v.CmpV_Message}</div>
+                <div className="text-[11px] font-bold text-venflo-blue cursor-pointer">View on plan →</div>
+              </div>
+            ))}
+          </div>
+
+          {/* NLP Query */}
+          <div className="bg-white border border-venflo-border rounded-xl p-4 flex-1">
+            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-3">Ask a Rule — NLP Query</div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={nlpQuery}
+                onChange={(e) => setNlpQuery(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && handleNlpQuery()}
+                placeholder='e.g. "Pwede ba food near exit?"'
+                className="flex-1 border border-venflo-border rounded-lg px-2.5 py-[9px] text-[12.5px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue"
+              />
+              <button onClick={handleNlpQuery} disabled={nlpLoading}
+                className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold hover:bg-[#132057] disabled:opacity-60">
+                {nlpLoading ? '…' : 'Ask'}
+              </button>
+            </div>
+            {nlpAsked && (
+              <div className="mt-2.5 bg-venflo-navy-tint rounded-lg p-2.5 px-3">
+                <div className="text-[11px] text-venflo-text-soft mb-1 italic">&ldquo;{nlpAsked}&rdquo;</div>
+                <div className="text-xs text-venflo-blue font-semibold leading-relaxed">{nlpResponse}</div>
+              </div>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Action bar */}
-      <div className="flex gap-3 justify-end">
-        <button onClick={() => setShowBfpExportLocked(true)}
-          className={`px-4 py-2 rounded-lg text-sm font-semibold ${
-            isFree ? 'bg-venflo-gray-300 text-venflo-gray-500 cursor-not-allowed' : 'bg-venflo-green text-white hover:bg-green-600'
-          }`}>
-          {isFree ? '🔒 Export BFP Audit (PDF)' : 'Export BFP Audit (PDF)'}
-        </button>
-      </div>
-
-      {showBfpExportLocked && isFree && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-xl p-6 max-w-sm text-center shadow-2xl">
-            <div className="text-4xl mb-3">🔒</div>
-            <h3 className="text-lg font-bold text-venflo-gray-900 mb-2">Premium Feature</h3>
-            <p className="text-sm text-venflo-gray-500 mb-4">
-              BFP Audit Export (PDF) is a Premium feature. Upgrade to generate official compliance reports for BFP submission.
-            </p>
-            <div className="flex gap-3 justify-center">
-              <button onClick={() => setShowBfpExportLocked(false)}
-                className="px-4 py-2 border border-venflo-gray-300 rounded-lg text-sm">Close</button>
-              <Link to="/planner/settings/account"
-                className="px-4 py-2 bg-venflo-accent text-venflo-blue-dark rounded-lg text-sm font-semibold">Upgrade</Link>
-            </div>
-          </div>
+      {/* Toast */}
+      {toast && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-venflo-blue text-white px-6 py-3 rounded-lg text-[13px] font-semibold shadow-lg">
+          {toast}
         </div>
       )}
     </div>

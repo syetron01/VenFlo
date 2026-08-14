@@ -1,10 +1,42 @@
-import { useSelector } from 'react-redux';
-import { Link } from 'react-router-dom';
+import { useState } from 'react';
+import { useSelector, useDispatch } from 'react-redux';
+import { Link, useNavigate } from 'react-router-dom';
+import { createProjectAsync, autoArrangeAsync } from '../../store/projectSlice';
+
+/* Inline SVG icons matching HTML prototype Dashboard */
+function IconBox({ size = 14 }) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="14" rx="2" stroke="#1A2B6D" strokeWidth="1.6"/><path d="M3 9h18" stroke="#1A2B6D" strokeWidth="1.6"/></svg>;
+}
+function IconShield({ size = 14 }) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none"><path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z" stroke="#1A2B6D" strokeWidth="1.6"/></svg>;
+}
+function IconChart({ size = 14 }) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8" stroke="#1A2B6D" strokeWidth="1.6"/><path d="M12 12l4-3" stroke="#1A2B6D" strokeWidth="1.6" strokeLinecap="round"/></svg>;
+}
+function IconThunder({ size = 13 }) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" stroke="#1A2B6D" strokeWidth="1.6" strokeLinejoin="round"/></svg>;
+}
+function IconWarning({ size = 13 }) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none"><path d="M12 3l9 16H3l9-16z" stroke="#D33B3B" strokeWidth="1.6" strokeLinejoin="round"/><path d="M12 10v4" stroke="#D33B3B" strokeWidth="1.6" strokeLinecap="round"/><circle cx="12" cy="17" r="0.8" fill="#D33B3B"/></svg>;
+}
 
 export default function Dashboard() {
+  const dispatch = useDispatch();
+  const navigate = useNavigate();
   const { currentUser } = useSelector((state) => state.auth);
   const { projects } = useSelector((state) => state.projects);
   const { notifications } = useSelector((state) => state.notifications);
+  const { venueTypes } = useSelector((state) => state.assets);
+
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [createStep, setCreateStep] = useState('choose');
+  const [name, setName] = useState('');
+  const [venueTypeId, setVenueTypeId] = useState('');
+  const [venueName, setVenueName] = useState('');
+  const [eventDate, setEventDate] = useState('');
+  const [eventType, setEventType] = useState('Conference');
+  const [guests, setGuests] = useState(100);
+  const [generating, setGenerating] = useState(false);
 
   const userProjects = projects.filter((p) => p.Proj_UserID === currentUser?.User_ID);
   const activeProjects = userProjects.filter((p) => p.Proj_Status === 'active');
@@ -19,122 +51,383 @@ export default function Dashboard() {
   const isFree = currentUser?.User_Tier === 'free';
   const projectLimit = isFree ? 2 : Infinity;
 
+  const handleManualCreate = async () => {
+    if (!name.trim()) return;
+    try {
+      const newProject = await dispatch(createProjectAsync({
+        name: name.trim(),
+        venueTypeId: venueTypeId || null,
+        venueName: venueName.trim() || 'Untitled Venue',
+        eventDate: eventDate || new Date().toISOString().split('T')[0],
+      })).unwrap();
+      setShowCreateModal(false);
+      resetForm();
+      navigate(`/planner/projects/${newProject.Proj_ID}/editor`);
+    } catch (err) {
+      alert(err || 'Failed to create project. Please try again.');
+    }
+  };
+
+  const handleCreateAndGo = async (path) => {
+    if (!name.trim()) return;
+    try {
+      const newProject = await dispatch(createProjectAsync({
+        name: name.trim(),
+        venueTypeId: venueTypeId || null,
+        venueName: venueName.trim() || 'Untitled Venue',
+        eventDate: eventDate || new Date().toISOString().split('T')[0],
+      })).unwrap();
+      setShowCreateModal(false);
+      resetForm();
+      navigate(path.replace('latest', newProject.Proj_ID));
+    } catch (err) {
+      alert(err || 'Failed to create project. Please try again.');
+    }
+  };
+
+  const handleAIAssisted = async () => {
+    if (!name.trim() || !venueTypeId || !guests) return;
+    setGenerating(true);
+    try {
+      // 1. Create the project with the questionnaire answers
+      const newProject = await dispatch(createProjectAsync({
+        name: name.trim(),
+        venueTypeId,
+        venueName: venueName.trim() || 'AI-Proposed Venue',
+        eventDate: eventDate || new Date().toISOString().split('T')[0],
+        occupancy: Number(guests),
+      })).unwrap();
+      // 2. Run the heuristic solver to propose a compliant layout
+      await dispatch(autoArrangeAsync(newProject.Proj_ID)).unwrap();
+      setShowCreateModal(false);
+      resetForm();
+      // 3. Navigate to Review & Confirm in AI-assisted mode
+      navigate(`/planner/projects/${newProject.Proj_ID}/review`, { state: { mode: 'assist' } });
+    } catch (err) {
+      alert(err || 'Failed to generate layout. Please try again.');
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const resetForm = () => { setCreateStep('choose'); setName(''); setVenueTypeId(''); setVenueName(''); setEventDate(''); setEventType('Conference'); setGuests(100); };
+
   return (
-    <div className="space-y-6">
-      {/* Welcome banner */}
-      <div className="bg-gradient-to-r from-venflo-blue to-venflo-blue-light rounded-xl p-6 text-white">
-        <h1 className="text-2xl font-bold">Welcome back, {currentUser?.User_FirstName}</h1>
-        <p className="text-white/70 text-sm mt-1">Here&apos;s your project overview for today.</p>
-        <div className="mt-4 flex gap-3">
-          <Link
-            to={isFree && userProjects.length >= projectLimit ? '#' : '/planner/projects/new'}
-            className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
-              isFree && userProjects.length >= projectLimit
-                ? 'bg-venflo-gray-500 cursor-not-allowed'
-                : 'bg-venflo-accent text-venflo-blue-dark hover:bg-venflo-accent-light'
-            }`}
-            onClick={(e) => {
-              if (isFree && userProjects.length >= projectLimit) e.preventDefault();
-            }}
-          >
-            + Create New Project
-          </Link>
-          <Link to="/planner/projects" className="px-4 py-2 rounded-lg border border-white/30 hover:bg-white/10 text-sm transition-colors">
-            View All Projects
-          </Link>
+    <div>
+      {/* ===== WELCOME BANNER — matching HTML prototype ===== */}
+      <div className="relative overflow-hidden rounded-xl mb-7" style={{ background: 'linear-gradient(135deg, #1A2B6D 0%, #132057 100%)', padding: '32px 36px', color: 'white' }}>
+        <div className="relative z-10 max-w-[520px]">
+          <h1 className="text-[22px] font-bold leading-tight mb-2">Welcome to VenFlo — plan smarter, build safer.</h1>
+          <p className="text-[13px] text-white/70 leading-relaxed mb-5">Automate asset placement, validate fire-code compliance against RA 9514, and visualize crowd density in minutes.</p>
+          <div className="relative inline-block">
+            <button
+              onClick={() => setShowCreateModal(!showCreateModal)}
+              className="bg-white text-venflo-blue border-none rounded-lg px-[18px] py-[11px] text-[13px] font-bold flex items-center gap-2 cursor-pointer hover:bg-[#EEF1FB]"
+            >
+              Create New Project
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2 6h8M6 2l4 4-4 4" stroke="#1A2B6D" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
+            </button>
+          </div>
         </div>
-        {isFree && userProjects.length >= projectLimit && (
-          <p className="text-xs text-venflo-accent mt-2">
-            Free tier limit reached (2 projects max).{' '}
-            <Link to="/planner/settings/account" className="underline">Upgrade to Premium</Link>
-          </p>
-        )}
+        {/* Decorative grid */}
+        <div className="absolute right-0 top-0 bottom-0 w-[280px] opacity-70"
+          style={{
+            backgroundImage: 'linear-gradient(rgba(255,255,255,0.07) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.07) 1px, transparent 1px)',
+            backgroundSize: '24px 24px',
+            maskImage: 'linear-gradient(to left, black, transparent)',
+            WebkitMaskImage: 'linear-gradient(to left, black, transparent)',
+          }}
+        />
       </div>
 
-      {/* Stat cards */}
-      <div className="grid grid-cols-4 gap-4">
-        <div className="bg-white rounded-xl p-5 border border-venflo-gray-200">
-          <p className="text-xs text-venflo-gray-500 uppercase tracking-wide">Active Projects</p>
-          <p className="text-3xl font-bold text-venflo-gray-900 mt-1">{activeProjects.length}</p>
-          {isFree && <p className="text-xs text-venflo-gray-500 mt-1">of {projectLimit} max (Free)</p>}
+      {/* ===== STAT CARDS — matching HTML prototype ===== */}
+      <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-3">Overview</p>
+      <div className="flex gap-4 mb-7">
+        <div className="flex-1 bg-white border border-venflo-border rounded-xl p-[18px_20px]">
+          <div className="flex items-center justify-between mb-3.5">
+            <span className="text-[11px] font-bold text-venflo-text-soft tracking-[0.06em] uppercase">Active Projects</span>
+            <div className="w-7 h-7 rounded-[7px] bg-venflo-navy-tint flex items-center justify-center"><IconBox /></div>
+          </div>
+          <div className="flex items-baseline gap-2.5">
+            <span className="text-[28px] font-bold tracking-[-0.01em] text-venflo-text">{activeProjects.length}</span>
+            {isFree && <span className="text-[11px] font-bold px-2 py-[3px] rounded-[20px] bg-venflo-green-tint text-venflo-green">of {projectLimit} max</span>}
+          </div>
         </div>
-        <div className="bg-white rounded-xl p-5 border border-venflo-gray-200">
-          <p className="text-xs text-venflo-gray-500 uppercase tracking-wide">Safety Compliance</p>
-          <p className={`text-3xl font-bold mt-1 ${avgCompliance >= 80 ? 'text-venflo-green' : avgCompliance >= 60 ? 'text-venflo-accent' : 'text-venflo-red'}`}>
-            {avgCompliance}%
-          </p>
+        <div className="flex-1 bg-white border border-venflo-border rounded-xl p-[18px_20px]">
+          <div className="flex items-center justify-between mb-3.5">
+            <span className="text-[11px] font-bold text-venflo-text-soft tracking-[0.06em] uppercase">Safety Compliance</span>
+            <div className="w-7 h-7 rounded-[7px] bg-venflo-navy-tint flex items-center justify-center"><IconShield /></div>
+          </div>
+          <div className="flex items-baseline gap-2.5">
+            <span className="text-[28px] font-bold tracking-[-0.01em] text-venflo-text">{avgCompliance}%</span>
+            <span className={`text-[11px] font-bold px-2 py-[3px] rounded-[20px] ${avgCompliance >= 80 ? 'bg-venflo-green-tint text-venflo-green' : 'bg-venflo-red-tint text-venflo-red'}`}>
+              {avgCompliance >= 80 ? 'High' : 'Needs Work'}
+            </span>
+          </div>
         </div>
-        <div className="bg-white rounded-xl p-5 border border-venflo-gray-200">
-          <p className="text-xs text-venflo-gray-500 uppercase tracking-wide">Avg Optimization</p>
-          <p className="text-3xl font-bold text-venflo-gray-900 mt-1">{avgOptimization}%</p>
-        </div>
-        <div className="bg-white rounded-xl p-5 border border-venflo-gray-200">
-          <p className="text-xs text-venflo-gray-500 uppercase tracking-wide">Unread Alerts</p>
-          <p className="text-3xl font-bold text-venflo-gray-900 mt-1">{unreadNotifs.length}</p>
+        <div className="flex-1 bg-white border border-venflo-border rounded-xl p-[18px_20px]">
+          <div className="flex items-center justify-between mb-3.5">
+            <span className="text-[11px] font-bold text-venflo-text-soft tracking-[0.06em] uppercase">Avg. Optimization</span>
+            <div className="w-7 h-7 rounded-[7px] bg-venflo-navy-tint flex items-center justify-center"><IconChart /></div>
+          </div>
+          <div className="flex items-baseline gap-2.5">
+            <span className="text-[28px] font-bold tracking-[-0.01em] text-venflo-text">{avgOptimization}%</span>
+          </div>
         </div>
       </div>
 
-      {/* Active Floor Plans */}
-      <div className="bg-white rounded-xl border border-venflo-gray-200 p-5">
-        <h2 className="text-lg font-semibold text-venflo-gray-900 mb-4">Active Floor Plans</h2>
-        {activeProjects.length === 0 ? (
-          <p className="text-venflo-gray-500 text-sm">No active projects. Create one to get started.</p>
-        ) : (
-          <div className="grid grid-cols-2 gap-4">
-            {activeProjects.map((proj) => (
-              <Link key={proj.Proj_ID} to={`/planner/projects/${proj.Proj_ID}/editor`}
-                className="border border-venflo-gray-200 rounded-lg p-4 hover:border-venflo-blue transition-colors">
-                <div className="flex items-center justify-between mb-2">
-                  <h3 className="font-semibold text-sm text-venflo-gray-900">{proj.Proj_Name}</h3>
-                  <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${
-                    proj.Proj_Stability === 'stable' ? 'bg-green-100 text-green-700' :
-                    proj.Proj_Stability === 'warning' ? 'bg-yellow-100 text-yellow-700' : 'bg-red-100 text-red-700'
-                  }`}>
-                    {proj.Proj_Stability}
-                  </span>
+      {/* ===== CONTENT GRID ===== */}
+      <div className="grid gap-5" style={{ gridTemplateColumns: '1fr 320px', alignItems: 'start' }}>
+        {/* Left column */}
+        <div>
+          {/* Active Floor Plans */}
+          <div className="flex items-center justify-between mb-3">
+            <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase">Active Floor Plans</p>
+            <div className="flex gap-2.5">
+              <button className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC]">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M4 5h16M7 12h10M10 19h4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
+                Filter
+              </button>
+              <Link to="/planner/projects" className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC]">View All</Link>
+            </div>
+          </div>
+
+          <div className="flex gap-4 mb-5">
+            {activeProjects.slice(0, 2).map((proj) => (
+              <Link key={proj.Proj_ID} to={`/planner/projects/${proj.Proj_ID}/editor`} className="flex-1 border border-venflo-border rounded-xl overflow-hidden bg-white hover:border-venflo-blue transition-colors">
+                <div className="bg-[#FBFBFD] h-[190px] flex items-center justify-center border-b border-venflo-border">
+                  <svg viewBox="0 0 220 150" fill="none" className="w-[92%] h-[92%]">
+                    <rect x="4" y="4" width="212" height="142" rx="2" stroke="#1B1D29" strokeWidth="2"/>
+                    <rect x="94" y="0" width="30" height="8" fill="#F5F6FA" stroke="#1B1D29" strokeWidth="1.4"/>
+                    {[...Array(6)].map((_, i) => (
+                      <circle key={i} cx={55 + (i % 3) * 50} cy={40 + Math.floor(i / 3) * 55} r="14" fill="none" stroke="#1B1D29" strokeWidth="1.2"/>
+                    ))}
+                    <rect x="10" y="120" width="24" height="18" stroke="#1B1D29" strokeWidth="1.2"/>
+                    <text x="12" y="132" fontSize="6" fill="#6B7280">STAGE</text>
+                  </svg>
                 </div>
-                <p className="text-xs text-venflo-gray-500">{proj.Proj_VenueName}</p>
-                <div className="mt-2 flex items-center gap-3 text-xs text-venflo-gray-500">
-                  <span>Occupancy: {proj.Proj_Occupancy}</span>
-                  <span>Compliance: {proj.Proj_ComplianceScore}%</span>
+                <div className="p-4 pb-4">
+                  <div className="text-sm font-bold mb-2.5 leading-tight text-venflo-text">{proj.Proj_Name}</div>
+                  <div className="flex items-center justify-between text-xs mb-2">
+                    <span className="text-venflo-text-soft">Occupancy: {proj.Proj_Occupancy}</span>
+                    <span className={`font-bold ${proj.Proj_Stability === 'stable' ? 'text-venflo-green' : 'text-venflo-red'}`}>
+                      {proj.Proj_Stability === 'stable' ? 'Stable' : 'Violation'}
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded bg-venflo-border overflow-hidden">
+                    <div className={`h-full rounded ${proj.Proj_Stability === 'stable' ? 'bg-venflo-green' : 'bg-venflo-red'}`} style={{ width: proj.Proj_Stability === 'stable' ? '78%' : '96%' }} />
+                  </div>
                 </div>
               </Link>
             ))}
+            {activeProjects.length === 0 && (
+              <p className="text-venflo-text-soft text-sm py-8">No active projects. Create one to get started.</p>
+            )}
           </div>
-        )}
+
+          {/* Recent Activity */}
+          <div className="bg-white border border-venflo-border rounded-xl p-5">
+            <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-0">Recent Activity</p>
+            <div className="space-y-0">
+              {[
+                { dot: 'green', text: <><b>Bryce Mendez</b> generated a compliance report for Wedding Event Floor Plan.</>, time: '10 min ago' },
+                { dot: 'red', text: <><b>Constraint Analysis</b> flagged an exit clearance violation in Global Tech Expo Center.</>, time: '42 min ago' },
+                { dot: 'navy', text: <><b>Bryce Mendez</b> created a new project — Barangay Fiesta 2026.</>, time: '1 hr ago' },
+                { dot: 'amber', text: <><b>Simulation</b> run completed for TechSummit — Hall B, Phase 2.</>, time: '3 hrs ago' },
+                { dot: 'green', text: <><b>Bryce Mendez</b> duplicated Wedding Event Floor Plan for a new date.</>, time: 'Yesterday' },
+              ].map((item, i) => (
+                <div key={i} className="flex items-start gap-3 py-3 border-b border-venflo-border last:border-b-0 last:pb-0">
+                  <div className={`w-2 h-2 rounded-full mt-[5px] flex-shrink-0 ${
+                    item.dot === 'green' ? 'bg-venflo-green' : item.dot === 'red' ? 'bg-venflo-red' : item.dot === 'amber' ? 'bg-venflo-accent' : 'bg-venflo-blue'
+                  }`} />
+                  <div className="text-[12.5px] leading-relaxed text-venflo-text flex-1">{item.text}</div>
+                  <div className="text-[11px] text-venflo-text-soft whitespace-nowrap ml-auto">{item.time}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Right column — AI Insight Feed */}
+        <div className="bg-white border border-venflo-border rounded-xl p-5">
+          <div className="flex items-center justify-between mb-3">
+            <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase">AI Insight Feed</p>
+          </div>
+
+          <div className="bg-venflo-blue-tint rounded-lg p-3.5 mb-3">
+            <div className="flex items-center gap-2 text-[12.5px] font-bold text-venflo-blue mb-1.5">
+              <IconThunder size={13} />
+              Optimization suggested for TechSummit
+            </div>
+            <p className="text-xs text-venflo-text-soft leading-relaxed mb-2.5">Shifting Hall B's entry point 2 meters north could improve foot-traffic flow by an estimated 14%.</p>
+            <span className="text-xs font-bold text-venflo-blue cursor-pointer">View proposal →</span>
+          </div>
+
+          <div className="bg-venflo-red-tint rounded-lg p-3.5 mb-3">
+            <div className="flex items-center gap-2 text-[12.5px] font-bold text-venflo-red mb-1.5">
+              <IconWarning size={13} />
+              Fire code violation detected
+            </div>
+            <p className="text-xs text-venflo-text-soft leading-relaxed mb-2.5">Hall C emergency exit path is blocked, violating RA 9514 clearance requirements. Immediate action required.</p>
+            <span className="inline-block text-xs font-bold text-white bg-venflo-red rounded-md px-2.5 py-2 cursor-pointer">Remediate Now</span>
+          </div>
+
+          <div className="bg-venflo-navy-tint rounded-lg p-3.5">
+            <p className="text-[11.5px] text-venflo-blue leading-relaxed">Tip: you can export safety audit logs directly to PDF from Project Statistics &amp; Reports.</p>
+          </div>
+        </div>
       </div>
 
-      {/* AI Insight Feed & Recent Activity */}
-      <div className="grid grid-cols-2 gap-6">
-        <div className="bg-white rounded-xl border border-venflo-gray-200 p-5">
-          <h2 className="text-lg font-semibold text-venflo-gray-900 mb-3">AI Insight Feed</h2>
-          <div className="space-y-3">
-            {unreadNotifs.slice(0, 3).map((n) => (
-              <div key={n.Notif_ID} className={`p-3 rounded-lg text-sm ${
-                n.Notif_Type === 'critical' ? 'bg-red-50 border border-red-100' :
-                n.Notif_Type === 'warning' ? 'bg-yellow-50 border border-yellow-100' : 'bg-blue-50 border border-blue-100'
-              }`}>
-                <p className="font-semibold">{n.Notif_Title}</p>
-                <p className="text-xs text-venflo-gray-500 mt-0.5">{n.Notif_Message}</p>
-                <Link to={n.Notif_ActionLink} className="text-xs text-venflo-blue font-semibold mt-1 inline-block">
-                  {n.Notif_Action} →
-                </Link>
+      {/* ===== CREATE PROJECT MODAL — 3 modes per KB: Custom, AI-Assisted, Snap-a-Photos ===== */}
+      {showCreateModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center">
+          <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => { setShowCreateModal(false); resetForm(); }} />
+          <div className="relative bg-white rounded-2xl shadow-xl max-w-xl w-full mx-4 p-6 z-10">
+            <div className="flex items-center justify-between mb-1">
+              <h2 className="text-lg font-bold text-venflo-text">Create New Project</h2>
+              <button onClick={() => { setShowCreateModal(false); resetForm(); }} className="text-venflo-text-soft hover:text-venflo-text text-lg leading-none">✕</button>
+            </div>
+            {createStep === 'choose' && (
+              <>
+                <p className="text-[13px] text-venflo-text-soft mb-4">How would you like to set up your floor plan?</p>
+                <div className="grid grid-cols-3 gap-3">
+                  {/* 1. Custom — Manual Direct */}
+                  <button onClick={() => setCreateStep('manual')}
+                    className="p-4 rounded-xl border-2 border-venflo-border hover:border-venflo-blue hover:bg-blue-50/40 text-left transition-colors flex flex-col">
+                    <div className="text-2xl mb-2">✏️</div>
+                    <h3 className="font-bold text-[13.5px] text-venflo-text">Custom</h3>
+                    <p className="text-[11.5px] text-venflo-text-soft mt-1 leading-snug">Manual setup. Start from a blank canvas and place assets yourself.</p>
+                  </button>
+                  {/* 2. AI-Assisted — Manual Inputs */}
+                  <button onClick={() => setCreateStep('assist')}
+                    className="p-4 rounded-xl border-2 border-venflo-border hover:border-venflo-blue hover:bg-blue-50/40 text-left transition-colors flex flex-col">
+                    <div className="text-2xl mb-2">🤖</div>
+                    <h3 className="font-bold text-[13.5px] text-venflo-text">AI-Assisted</h3>
+                    <p className="text-[11.5px] text-venflo-text-soft mt-1 leading-snug">Answer a few questions — AI proposes a compliant layout.</p>
+                  </button>
+                  {/* 3. Snap-a-Photos — Premium */}
+                  <button onClick={() => !isFree && setCreateStep('ai')} disabled={isFree}
+                    className={`p-4 rounded-xl border-2 text-left transition-colors flex flex-col relative ${isFree ? 'border-venflo-border bg-venflo-gray-100 cursor-not-allowed opacity-60' : 'border-venflo-border hover:border-venflo-blue hover:bg-blue-50/40'}`}>
+                    <span className="absolute top-2.5 right-2.5 text-[9px] font-bold px-2 py-0.5 rounded-full bg-venflo-accent-light text-venflo-accent">PRO</span>
+                    <div className="text-2xl mb-2">📸</div>
+                    <h3 className="font-bold text-[13.5px] text-venflo-text">Snap-a-Photos</h3>
+                    <p className="text-[11.5px] text-venflo-text-soft mt-1 leading-snug">Capture the venue&apos;s 4 corners — AI builds the floor plan.</p>
+                    {isFree && <p className="text-[11px] text-venflo-red mt-2 font-semibold">🔒 Premium feature</p>}
+                  </button>
+                </div>
+              </>
+            )}
+            {createStep === 'manual' && (
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-[11.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Project Name *</label>
+                  <input type="text" value={name} onChange={(e) => setName(e.target.value)}
+                    className="w-full px-3.5 py-3 border border-venflo-border rounded-lg text-sm outline-none focus:ring-2 focus:ring-venflo-blue focus:border-transparent bg-white"
+                    placeholder="e.g., Tech Summit 2026" />
+                </div>
+                <div>
+                  <label className="block text-[11.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Venue Type</label>
+                  <select value={venueTypeId} onChange={(e) => setVenueTypeId(e.target.value)}
+                    className="w-full px-3.5 py-3 border border-venflo-border rounded-lg text-sm outline-none bg-white">
+                    <option value="">Select venue type...</option>
+                    {venueTypes.map((vt) => (
+                      <option key={vt.VenuT_ID} value={vt.VenuT_ID}>{vt.VenuT_Name} ({vt.VenuT_Area} sqm)</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Venue Name</label>
+                  <input type="text" value={venueName} onChange={(e) => setVenueName(e.target.value)}
+                    className="w-full px-3.5 py-3 border border-venflo-border rounded-lg text-sm outline-none focus:ring-2 focus:ring-venflo-blue focus:border-transparent bg-white"
+                    placeholder="e.g., SMX Convention Center — Function Room 1" />
+                </div>
+                <div>
+                  <label className="block text-[11.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Event Date</label>
+                  <input type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)}
+                    className="w-full px-3.5 py-3 border border-venflo-border rounded-lg text-sm outline-none focus:ring-2 focus:ring-venflo-blue focus:border-transparent bg-white" />
+                </div>
+                <div className="flex gap-3 pt-2">
+                  <button onClick={() => setCreateStep('choose')} className="px-4 py-2.5 border border-venflo-border rounded-lg text-sm font-semibold text-venflo-text hover:bg-[#F7F8FC]">Back</button>
+                  <button onClick={handleManualCreate} className="px-6 py-2.5 bg-venflo-blue text-white rounded-lg text-sm font-bold hover:bg-venflo-blue-light">Create &amp; Open Editor</button>
+                </div>
               </div>
-            ))}
-            {unreadNotifs.length === 0 && <p className="text-sm text-venflo-gray-500">No new insights. All clear!</p>}
+            )}
+            {createStep === 'assist' && (
+              <div className="space-y-4">
+                <p className="text-sm text-venflo-text-soft">Answer a few questions and the AI will propose a compliant layout using the heuristic constraint solver.</p>
+                <div>
+                  <label className="block text-[11.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Project Name *</label>
+                  <input type="text" value={name} onChange={(e) => setName(e.target.value)}
+                    className="w-full px-3.5 py-3 border border-venflo-border rounded-lg text-sm outline-none focus:ring-2 focus:ring-venflo-blue focus:border-transparent bg-white"
+                    placeholder="e.g., Tech Summit 2026" />
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-[11.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Event Type</label>
+                    <select value={eventType} onChange={(e) => setEventType(e.target.value)}
+                      className="w-full px-3.5 py-3 border border-venflo-border rounded-lg text-sm outline-none bg-white">
+                      <option>Conference</option>
+                      <option>Trade Show / Exhibition</option>
+                      <option>Seminar</option>
+                      <option>Cocktail Reception</option>
+                      <option>Banquet</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Expected Guests *</label>
+                    <input type="number" min="10" max="2000" step="10" value={guests} onChange={(e) => setGuests(parseInt(e.target.value) || 100)}
+                      className="w-full px-3.5 py-3 border border-venflo-border rounded-lg text-sm outline-none focus:ring-2 focus:ring-venflo-blue focus:border-transparent bg-white" />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Venue Type *</label>
+                  <select value={venueTypeId} onChange={(e) => setVenueTypeId(e.target.value)}
+                    className="w-full px-3.5 py-3 border border-venflo-border rounded-lg text-sm outline-none bg-white">
+                    <option value="">Select venue type...</option>
+                    {venueTypes.map((vt) => (
+                      <option key={vt.VenuT_ID} value={vt.VenuT_ID}>{vt.VenuT_Name} ({vt.VenuT_Area} sqm)</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Venue Name</label>
+                  <input type="text" value={venueName} onChange={(e) => setVenueName(e.target.value)}
+                    className="w-full px-3.5 py-3 border border-venflo-border rounded-lg text-sm outline-none focus:ring-2 focus:ring-venflo-blue focus:border-transparent bg-white"
+                    placeholder="e.g., SMX Convention Center — Function Room 1" />
+                </div>
+                <div>
+                  <label className="block text-[11.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Event Date</label>
+                  <input type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)}
+                    className="w-full px-3.5 py-3 border border-venflo-border rounded-lg text-sm outline-none focus:ring-2 focus:ring-venflo-blue focus:border-transparent bg-white" />
+                </div>
+                <div className="flex gap-3 pt-2">
+                  <button onClick={() => setCreateStep('choose')} disabled={generating}
+                    className="px-4 py-2.5 border border-venflo-border rounded-lg text-sm font-semibold text-venflo-text hover:bg-[#F7F8FC]">Back</button>
+                  <button onClick={handleAIAssisted} disabled={generating}
+                    className="px-6 py-2.5 bg-venflo-blue text-white rounded-lg text-sm font-bold hover:bg-venflo-blue-light disabled:opacity-60 disabled:cursor-wait">
+                    {generating ? 'Generating AI Layout…' : 'Generate AI Layout'}
+                  </button>
+                </div>
+              </div>
+            )}
+            {createStep === 'ai' && (
+              <div className="space-y-4">
+                <p className="text-sm text-venflo-text-soft">Enter a name for your project, then proceed to shoot the 4 corners of your venue.</p>
+                <div>
+                  <label className="block text-[11.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Project Name *</label>
+                  <input type="text" value={name} onChange={(e) => setName(e.target.value)}
+                    className="w-full px-3.5 py-3 border border-venflo-border rounded-lg text-sm outline-none focus:ring-2 focus:ring-venflo-blue focus:border-transparent bg-white"
+                    placeholder="e.g., Tech Summit 2026" />
+                </div>
+                <div className="flex gap-3 pt-2">
+                  <button onClick={() => setCreateStep('choose')} className="px-4 py-2.5 border border-venflo-border rounded-lg text-sm font-semibold text-venflo-text hover:bg-[#F7F8FC]">Back</button>
+                  <button onClick={() => handleCreateAndGo('/planner/projects/latest/upload')} className="px-6 py-2.5 bg-venflo-accent text-white rounded-lg text-sm font-bold hover:bg-[#d0992b]">Continue to Photo Capture →</button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
-        <div className="bg-white rounded-xl border border-venflo-gray-200 p-5">
-          <h2 className="text-lg font-semibold text-venflo-gray-900 mb-3">Recent Activity</h2>
-          <div className="space-y-2 text-sm text-venflo-gray-500">
-            <p>• Compliance report generated for <strong>Tech Summit 2026</strong> — Aug 9</p>
-            <p>• Constraint analysis flagged 3 violations — Aug 9</p>
-            <p>• Project &quot;Medical Convention Expo&quot; updated — Aug 9</p>
-            <p>• Fire code rule updated: RA 9514 § 10.2.1 — Aug 8</p>
-            <p>• Simulation completed for Medical Convention Expo — Aug 7</p>
-          </div>
-        </div>
-      </div>
+      )}
     </div>
   );
 }

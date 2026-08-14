@@ -1,0 +1,53 @@
+"""
+VenFlo API — FastAPI application entry point.
+"""
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from app.config import settings
+
+# Import routers
+from app.auth.router import router as auth_router
+from app.projects.router import router as projects_router
+from app.canvas.router import router as canvas_router
+from app.compliance.router import router as compliance_router
+from app.simulation.router import router as simulation_router
+from app.kb.router import router as kb_router
+from app.notifications.router import router as notifications_router
+from app.admin.router import router as admin_router
+
+app = FastAPI(
+    title="VenFlo API",
+    description="AI-powered spatial optimization and regulatory-compliance platform for event floor planning.",
+    version="0.1.0",
+    debug=settings.DEBUG,
+)
+
+# CORS — allow the React dev server during development
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://localhost:3000"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Register routers
+app.include_router(auth_router)
+app.include_router(projects_router)
+app.include_router(canvas_router)
+app.include_router(compliance_router)
+app.include_router(simulation_router)
+app.include_router(kb_router)
+app.include_router(notifications_router)
+app.include_router(admin_router)
+
+
+@app.get("/")
+async def root():
+    return {"status": "ok", "app": "VenFlo API"}
+
+
+@app.get("/health")
+async def health():
+    return {"status": "healthy", "env": settings.ENV}

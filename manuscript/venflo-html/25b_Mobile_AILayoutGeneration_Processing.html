@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>VenFlo Mobile — Generating Layout</title>
+<style>
+  :root{
+    --navy:#1A2B6D; --navy-dark:#132057; --navy-tint:#EEF0F9;
+    --white:#FFFFFF; --bg:#F5F6FA; --text:#1B1D29; --text-soft:#6B7280;
+    --border:#E2E5EE; --green:#1E8E5A; --green-tint:#E7F5EE;
+    --gray-tint:#EEF0F3; --radius-sm:10px; --radius-md:16px;
+  }
+  *{box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent;}
+  html,body{height:100%;}
+  body{ font-family:-apple-system,"Inter","Segoe UI",Helvetica,Arial,sans-serif; background:#DEE1EC; color:var(--text); display:flex; justify-content:center; min-height:100vh; }
+  .device{ width:390px; max-width:100vw; min-height:100vh; background:var(--bg); display:flex; flex-direction:column; position:relative; overflow-x:hidden; }
+
+  .statusbar{ height:26px; display:flex; align-items:center; justify-content:space-between; padding:0 22px; font-size:12px; font-weight:700; color:var(--white); background:var(--navy); flex-shrink:0; }
+  .statusbar .icons{ display:flex; gap:5px; align-items:center; }
+
+  .top-bar{ display:flex; align-items:center; gap:12px; padding:12px 16px; background:var(--white); border-bottom:1px solid var(--border); flex-shrink:0; }
+  .back-btn{ width:34px; height:34px; border-radius:50%; background:var(--gray-tint); visibility:hidden; flex-shrink:0; }
+  .top-bar-title{ flex:1; min-width:0; }
+  .top-bar-title .t1{ font-size:14.5px; font-weight:800; }
+  .top-bar-title .t2{ font-size:11px; color:var(--text-soft); font-weight:600; }
+
+  .mini-stepper{ display:flex; align-items:center; justify-content:center; gap:6px; padding:12px 16px; background:var(--white); border-bottom:1px solid var(--border); flex-shrink:0; }
+  .mini-step{ display:flex; align-items:center; gap:6px; }
+  .mini-dot{ width:20px; height:20px; border-radius:50%; background:var(--bg); border:1.5px solid var(--border); color:var(--text-soft); font-size:10px; font-weight:800; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+  .mini-step.done .mini-dot{ background:var(--green); border-color:var(--green); color:var(--white); }
+  .mini-step.active .mini-dot{ background:var(--navy); border-color:var(--navy); color:var(--white); }
+  .mini-label{ font-size:10.5px; font-weight:700; color:var(--text); }
+  .mini-line{ width:20px; height:2px; background:var(--border); }
+  .mini-line.done{ background:var(--green); }
+
+  .screen{ flex:1; display:flex; flex-direction:column; min-height:0; }
+
+  .proc-content{ flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:32px 28px; text-align:center; }
+  .proc-ring{ position:relative; width:96px; height:96px; margin-bottom:24px; }
+  .proc-ring svg{ width:100%; height:100%; transform:rotate(-90deg); }
+  .proc-ring circle.track{ fill:none; stroke:var(--border); stroke-width:6; }
+  .proc-ring circle.bar{ fill:none; stroke:var(--navy); stroke-width:6; stroke-linecap:round; stroke-dasharray:264; stroke-dashoffset:264; transition:stroke-dashoffset 0.4s ease; }
+  .proc-ring .proc-icon{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:var(--navy); }
+  .proc-title{ font-size:16.5px; font-weight:800; margin-bottom:6px; }
+  .proc-sub{ font-size:12px; color:var(--text-soft); line-height:1.5; margin-bottom:28px; max-width:270px; }
+  .proc-checklist{ width:100%; display:flex; flex-direction:column; gap:12px; text-align:left; }
+  .proc-item{ display:flex; align-items:center; gap:12px; background:var(--white); border:1px solid var(--border); border-radius:var(--radius-sm); padding:12px 14px; opacity:0.5; transition:opacity 0.3s ease, border-color 0.3s ease, background 0.3s ease; }
+  .proc-item.active{ opacity:1; border-color:var(--navy); background:var(--navy-tint); }
+  .proc-item.done{ opacity:1; border-color:var(--green); background:var(--green-tint); }
+  .proc-item-icon{ width:26px; height:26px; border-radius:50%; background:var(--gray-tint); display:flex; align-items:center; justify-content:center; flex-shrink:0; color:var(--text-soft); }
+  .proc-item.active .proc-item-icon{ background:var(--navy); color:var(--white); }
+  .proc-item.done .proc-item-icon{ background:var(--green); color:var(--white); }
+  .spin{ animation:spin 0.9s linear infinite; }
+  @keyframes spin{ to{ transform:rotate(360deg); } }
+  .proc-item-label{ font-size:12.5px; font-weight:700; color:var(--text); }
+  .proc-item.active .proc-item-label{ color:var(--navy); }
+  .proc-item.done .proc-item-label{ color:var(--green); }
+
+  .home-indicator{ display:flex; justify-content:center; padding:8px 0 4px; background:var(--white); flex-shrink:0; }
+  .home-indicator::before{ content:""; width:134px; height:5px; border-radius:3px; background:#00000030; }
+</style>
+</head>
+<body>
+<div class="device">
+
+  <div class="statusbar">
+    <span>9:41</span>
+    <div class="icons">
+      <svg width="16" height="11" viewBox="0 0 16 11" fill="none"><rect x="0" y="6" width="3" height="5" rx="0.5" fill="white"/><rect x="4.5" y="4" width="3" height="7" rx="0.5" fill="white"/><rect x="9" y="2" width="3" height="9" rx="0.5" fill="white"/><rect x="13.5" y="0" width="3" height="11" rx="0.5" fill="white"/></svg>
+      <svg width="24" height="11" viewBox="0 0 24 11" fill="none"><rect x="0.5" y="0.5" width="21" height="10" rx="2.5" stroke="white"/><rect x="2" y="2" width="15" height="7" rx="1.3" fill="white"/><rect x="22.5" y="3.5" width="1.5" height="4" rx="0.7" fill="white"/></svg>
+    </div>
+  </div>
+
+  <div class="top-bar">
+    <div class="back-btn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M15 5l-7 7 7 7" stroke="var(--navy)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="top-bar-title">
+      <div class="t1">Generating Layout</div>
+      <div class="t2">New Project · AI Layout Setup</div>
+    </div>
+  </div>
+
+  <div class="mini-stepper">
+    <div class="mini-step"><div class="mini-dot">1</div></div>
+    <div class="mini-line"></div>
+    <div class="mini-step active"><div class="mini-dot">2</div><div class="mini-label">Capture & Generate</div></div>
+    <div class="mini-line"></div>
+    <div class="mini-step"><div class="mini-dot">3</div></div>
+  </div>
+
+  <div class="screen">
+    <div class="proc-content">
+      <div class="proc-ring">
+        <svg viewBox="0 0 96 96">
+          <circle class="track" cx="48" cy="48" r="42"></circle>
+          <circle class="bar" id="procRingBar" cx="48" cy="48" r="42"></circle>
+        </svg>
+        <div class="proc-icon"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" class="spin"><path d="M4 12a8 8 0 0114-5.3M20 12a8 8 0 01-14 5.3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></div>
+      </div>
+      <div class="proc-title">Generating Your Layout…</div>
+      <div class="proc-sub">VenFlo is analyzing your 4 corner photos to estimate the room outline and dimensions.</div>
+      <div class="proc-checklist" id="procChecklist">
+        <div class="proc-item" id="proc1">
+          <div class="proc-item-icon"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" class="spin"><path d="M4 12a8 8 0 0114-5.3M20 12a8 8 0 01-14 5.3" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></div>
+          <div class="proc-item-label">Analyzing corner photos</div>
+        </div>
+        <div class="proc-item" id="proc2">
+          <div class="proc-item-icon"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" class="spin"><path d="M4 12a8 8 0 0114-5.3M20 12a8 8 0 01-14 5.3" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></div>
+          <div class="proc-item-label">Detecting wall boundaries</div>
+        </div>
+        <div class="proc-item" id="proc3">
+          <div class="proc-item-icon"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" class="spin"><path d="M4 12a8 8 0 0114-5.3M20 12a8 8 0 01-14 5.3" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></div>
+          <div class="proc-item-label">Estimating room dimensions</div>
+        </div>
+        <div class="proc-item" id="proc4">
+          <div class="proc-item-icon"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" class="spin"><path d="M4 12a8 8 0 0114-5.3M20 12a8 8 0 01-14 5.3" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></div>
+          <div class="proc-item-label">Preparing your canvas</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="home-indicator"></div>
+</div>
+
+<script>
+  function runProcessingSequence(){
+    const steps = ['proc1','proc2','proc3','proc4'];
+    const ringBar = document.getElementById('procRingBar');
+    const circumference = 264;
+    let i = 0;
+
+    function activateNext(){
+      if(i > 0){
+        const prev = document.getElementById(steps[i-1]);
+        prev.classList.remove('active');
+        prev.classList.add('done');
+        prev.querySelector('.proc-item-icon').innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M5 13l4 4L19 7" stroke="white" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      }
+      if(i < steps.length){
+        document.getElementById(steps[i]).classList.add('active');
+        const progress = (i + 1) / steps.length;
+        ringBar.style.strokeDashoffset = circumference - (circumference * progress);
+        i++;
+        setTimeout(activateNext, 650);
+      } else {
+        setTimeout(()=>{
+          window.location.href = '25c_Mobile_AILayoutGeneration_Generate.html';
+        }, 450);
+      }
+    }
+    activateNext();
+  }
+
+  runProcessingSequence();
+</script>
+</body>
+</html>

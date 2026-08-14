@@ -1,12 +1,186 @@
-import { createSlice } from '@reduxjs/toolkit';
+import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import { mockProjects, mockPlacements_p1, mockProjectStats_p1 } from '../data/mockData';
+import { projectApi, canvasApi } from '../api/endpoints';
 
 const initialState = {
   projects: [...mockProjects],
   currentProject: null,
   placements: { p1: [...mockPlacements_p1] },
   projectStats: { p1: [...mockProjectStats_p1] },
+  status: 'idle',
+  error: null,
 };
+
+/* ---------- Normalizers: API shape → frontend shape ---------- */
+
+function normalizeProject(apiProject) {
+  return {
+    ...apiProject,
+    Proj_UserID: apiProject.Owner_ID,
+    Proj_VenueTypeID: apiProject.Vntyp_ID,
+    Proj_ComplianceScore: apiProject.Proj_ComplianceScore ?? 0,
+    Proj_OptimizationScore: apiProject.Proj_OptimizationScore ?? 0,
+    Proj_Stability: apiProject.Proj_Stability ?? 'stable',
+  };
+}
+
+function normalizePlacement(apiPlacement) {
+  return {
+    ...apiPlacement,
+    AsstP_ProjID: apiPlacement.Proj_ID,
+    AsstP_AssetID: apiPlacement.Asset_ID,
+  };
+}
+
+/* ---------- Async thunks (real API) ---------- */
+
+export const fetchProjects = createAsyncThunk(
+  'projects/fetchProjects',
+  async (_, { rejectWithValue }) => {
+    try {
+      const data = await projectApi.list({ limit: 100 });
+      return data.items.map(normalizeProject);
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const createProjectAsync = createAsyncThunk(
+  'projects/createProjectAsync',
+  async (payload, { rejectWithValue }) => {
+    try {
+      // Coerce to int — server IDs are integers; guard against stale mock string IDs
+      const venueTypeId = Number(payload.venueTypeId);
+      const created = await projectApi.create({
+        Proj_Name: payload.name,
+        Vntyp_ID: Number.isFinite(venueTypeId) && payload.venueTypeId !== '' ? venueTypeId : null,
+        Proj_VenueName: payload.venueName,
+        Proj_EventDate: payload.eventDate,
+        Proj_Occupancy: payload.occupancy ? Number(payload.occupancy) : null,
+      });
+      return normalizeProject(created);
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const updateProjectAsync = createAsyncThunk(
+  'projects/updateProjectAsync',
+  async ({ projectId, updates }, { rejectWithValue }) => {
+    try {
+      const updated = await projectApi.update(projectId, updates);
+      return normalizeProject(updated);
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const deleteProjectAsync = createAsyncThunk(
+  'projects/deleteProjectAsync',
+  async (projectId, { rejectWithValue }) => {
+    try {
+      await projectApi.remove(projectId);
+      return projectId;
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const duplicateProjectAsync = createAsyncThunk(
+  'projects/duplicateProjectAsync',
+  async (projectId, { rejectWithValue }) => {
+    try {
+      const dup = await projectApi.duplicate(projectId);
+      return normalizeProject(dup);
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const fetchPlacementsAsync = createAsyncThunk(
+  'projects/fetchPlacementsAsync',
+  async (projectId, { rejectWithValue }) => {
+    try {
+      const placements = await canvasApi.listPlacements(projectId);
+      return { projectId, placements: placements.map(normalizePlacement) };
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const addPlacementAsync = createAsyncThunk(
+  'projects/addPlacementAsync',
+  async ({ projectId, placement }, { rejectWithValue }) => {
+    try {
+      const created = await canvasApi.addPlacement(projectId, {
+        Asset_ID: placement.AsstP_AssetID ?? placement.Asset_ID,
+        AsstP_X: placement.AsstP_X,
+        AsstP_Y: placement.AsstP_Y,
+        AsstP_Rotation: placement.AsstP_Rotation ?? 0,
+        AsstP_Width: placement.AsstP_Width,
+        AsstP_Height: placement.AsstP_Height,
+        AsstP_Label: placement.AsstP_Label,
+      });
+      return { projectId, placement: normalizePlacement(created) };
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const updatePlacementAsync = createAsyncThunk(
+  'projects/updatePlacementAsync',
+  async ({ projectId, placementId, updates }, { rejectWithValue }) => {
+    try {
+      await canvasApi.updatePlacement(projectId, placementId, updates);
+      return { projectId, placementId, updates };
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const removePlacementAsync = createAsyncThunk(
+  'projects/removePlacementAsync',
+  async ({ projectId, placementId }, { rejectWithValue }) => {
+    try {
+      await canvasApi.removePlacement(projectId, placementId);
+      return { projectId, placementId };
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const autoArrangeAsync = createAsyncThunk(
+  'projects/autoArrangeAsync',
+  async (projectId, { rejectWithValue }) => {
+    try {
+      const placements = await canvasApi.autoArrange(projectId);
+      return { projectId, placements: placements.map(normalizePlacement) };
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const clearCanvasAsync = createAsyncThunk(
+  'projects/clearCanvasAsync',
+  async (projectId, { rejectWithValue }) => {
+    try {
+      await canvasApi.clearPlacements(projectId);
+      return projectId;
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
 
 const projectSlice = createSlice({
   name: 'projects',
@@ -114,6 +288,82 @@ const projectSlice = createSlice({
         proj.Proj_UpdatedAt = new Date().toISOString();
       }
     },
+  },
+  extraReducers: (builder) => {
+    builder
+      // fetchProjects
+      .addCase(fetchProjects.pending, (state) => {
+        state.status = 'loading';
+        state.error = null;
+      })
+      .addCase(fetchProjects.fulfilled, (state, action) => {
+        state.status = 'succeeded';
+        state.projects = action.payload;
+      })
+      .addCase(fetchProjects.rejected, (state, action) => {
+        state.status = 'failed';
+        state.error = action.payload || 'Failed to load projects';
+      })
+      // createProjectAsync
+      .addCase(createProjectAsync.fulfilled, (state, action) => {
+        state.projects.push(action.payload);
+        state.placements[action.payload.Proj_ID] = [];
+        state.currentProject = action.payload;
+      })
+      .addCase(createProjectAsync.rejected, (state, action) => {
+        state.error = action.payload || 'Failed to create project';
+      })
+      // updateProjectAsync
+      .addCase(updateProjectAsync.fulfilled, (state, action) => {
+        const idx = state.projects.findIndex((p) => String(p.Proj_ID) === String(action.payload.Proj_ID));
+        if (idx >= 0) state.projects[idx] = { ...state.projects[idx], ...action.payload };
+      })
+      // deleteProjectAsync
+      .addCase(deleteProjectAsync.fulfilled, (state, action) => {
+        state.projects = state.projects.filter((p) => p.Proj_ID !== action.payload);
+        if (state.currentProject?.Proj_ID === action.payload) state.currentProject = null;
+      })
+      // duplicateProjectAsync
+      .addCase(duplicateProjectAsync.fulfilled, (state, action) => {
+        state.projects.push(action.payload);
+        state.placements[action.payload.Proj_ID] = [];
+      })
+      // fetchPlacementsAsync
+      .addCase(fetchPlacementsAsync.fulfilled, (state, action) => {
+        state.placements[action.payload.projectId] = action.payload.placements;
+      })
+      // addPlacementAsync
+      .addCase(addPlacementAsync.fulfilled, (state, action) => {
+        const { projectId, placement } = action.payload;
+        if (!state.placements[projectId]) state.placements[projectId] = [];
+        state.placements[projectId].push(placement);
+      })
+      // updatePlacementAsync
+      .addCase(updatePlacementAsync.fulfilled, (state, action) => {
+        const { projectId, placementId, updates } = action.payload;
+        const list = state.placements[projectId];
+        if (list) {
+          const idx = list.findIndex((p) => p.AsstP_ID === placementId);
+          if (idx >= 0) Object.assign(list[idx], updates);
+        }
+      })
+      // removePlacementAsync
+      .addCase(removePlacementAsync.fulfilled, (state, action) => {
+        const { projectId, placementId } = action.payload;
+        if (state.placements[projectId]) {
+          state.placements[projectId] = state.placements[projectId].filter(
+            (p) => p.AsstP_ID !== placementId
+          );
+        }
+      })
+      // autoArrangeAsync
+      .addCase(autoArrangeAsync.fulfilled, (state, action) => {
+        state.placements[action.payload.projectId] = action.payload.placements;
+      })
+      // clearCanvasAsync
+      .addCase(clearCanvasAsync.fulfilled, (state, action) => {
+        state.placements[action.payload] = [];
+      });
   },
 });
 

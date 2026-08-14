@@ -1,0 +1,84 @@
+{
+  "source_document": "BFP RA 9514 RIRR 2019 & Form BFP-QSF-FSED-061",
+  "jurisdiction": "Philippines (Bureau of Fire Protection)",
+  "occupancy_classification": "Assembly Occupancy (>= 50 persons)",
+  "official_links": {
+    "ra_9514_rirr_2019": "https://bfp.gov.ph/wp-content/uploads/2019/10/RA-9514-RIRR-2019.pdf",
+    "bfp_forms": "https://bfp.gov.ph/downloads/",
+    "nfpa_101": "https://www.nfpa.org/codes-and-standards/nfpa-101-standard-development/101"
+  },
+  "rules": {
+    "occupant_load_factors_sqm_per_person": {
+      "concentrated_use_no_fixed_seats": {
+        "value": 0.65,
+        "description": "Auditoriums, dance floors, places of worship",
+        "source": "PDF 3 Slide 6 / RA 9514 Rule 10"
+      },
+      "less_concentrated_use": {
+        "value": 1.4,
+        "description": "Conference rooms, dining rooms, gyms",
+        "source": "PDF 3 Slide 6 / RA 9514 Rule 10"
+      },
+      "standing_waiting_space": {
+        "value": 0.28,
+        "description": "Standing rooms / waiting foyer",
+        "source": "PDF 3 Slide 6 / RA 9514 Rule 10"
+      }
+    },
+    "means_of_egress": {
+      "min_door_clear_width_mm": 710,
+      "max_single_door_width_mm": 1220,
+      "standard_exit_width_mm": 915,
+      "min_corridor_width_50plus_persons_mm": 1120,
+      "max_dead_end_depth_m": 6.0,
+      "min_headroom_m": 2.0,
+      "source": "PDF 1 Pages 13-18 & PDF 3 Slide 6"
+    },
+    "exit_count_thresholds": {
+      "occupants_1_to_499": 2,
+      "occupants_500_to_1000": 3,
+      "occupants_over_1000": 4,
+      "source": "PDF 1 Page 13 & PDF 3 Slide 2"
+    },
+    "exit_separation": {
+      "no_sprinklers": "1/2 of maximum overall diagonal dimension",
+      "with_sprinklers": "1/3 of maximum overall diagonal dimension",
+      "source": "PDF 1 Page 13"
+    },
+    "seating_arrangements": {
+      "row_back_to_back_min_mm": 830,
+      "front_to_back_clearance_min_mm": 300,
+      "max_seats_between_aisles": 14,
+      "max_seats_between_wall_and_aisle": 7,
+      "chair_width_without_arms_mm": 600,
+      "source": "PDF 3 Slide 7"
+    },
+    "evacuation_plan_poster_dimensions": {
+      "small_room_under_50sqm": {
+        "width_mm": 330.2,
+        "height_mm": 215.9
+      },
+      "medium_room_50_to_150sqm": {
+        "width_mm": 609.6,
+        "height_mm": 457.2,
+        "interval_m": 15.0
+      },
+      "large_room_over_151sqm": {
+        "width_mm": 609.6,
+        "height_mm": 914.4,
+        "interval_m": 25.0
+      },
+      "source": "PDF 2 Page 6 (Form BFP-QSF-FSED-061)"
+    }
+  },
+  "verification_status": {
+    "exit_width_091m": "PARTIAL - 915mm is the standard egress width; legal minimum clear opening is 710mm. VenFlo enforces the standard as a conservative design practice.",
+    "aisle_corridor_width": "CONFIRMED - 1120mm minimum corridor width serving >= 50 persons (RIRR 2019).",
+    "occupant_load_factors": "CONFIRMED - 0.65 / 1.40 / 0.28 m2 per person (RIRR 2019).",
+    "dead_end_6m": "CONFIRMED - 6.0m maximum dead-end depth (RIRR 2019).",
+    "exit_count_2_3_4": "CONFIRMED - 2/3/4 exits for 1-499 / 500-1000 / >1000 occupants (RIRR 2019).",
+    "travel_distance_30m": "CONFIRMED - 30m maximum travel distance to nearest exit (RIRR 2019 sec 10.2.5.x).",
+    "extinguisher_spacing_23m": "NEEDS VERIFICATION - RIRR 2019 excerpts show 10m (Class B) / 15m (Class D); 23m is the NFPA 10 Class A (75 ft) convention. Pending full RIRR portable-extinguisher division.",
+    "exit_clearance_1_5m": "VENFLO DESIGN RULE - conservative operating rule keeping egress access unobstructed (RIRR Rule 10 sec 10.2.5.2 requires exit access to remain unobstructed)."
+  }
+}

@@ -1,5 +1,6 @@
-import { createSlice } from '@reduxjs/toolkit';
+import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import { mockSystemLogs } from '../data/mockData';
+import { adminApi } from '../api/endpoints';
 
 const initialState = {
   systemLogs: [...mockSystemLogs],
@@ -19,8 +20,97 @@ const initialState = {
       egressPath: 'degraded',
       signageDisplay: 'healthy',
     },
+    alertThreshold: { severity: 'critical', count: 5, window: 'Per hour', notify: 'Email + In-app' },
+    backup: { lastBackup: '2026-07-03T23:40:00Z', storageUsedGB: 62.4, storageTotalGB: 100 },
   },
+  status: 'idle',
+  error: null,
 };
+
+/* ---------- Normalizer: API SysLog_ → mock SysL_ ---------- */
+
+function normalizeLog(apiLog) {
+  return {
+    SysL_ID: apiLog.SysLog_ID,
+    SysL_UserID: apiLog.SysLog_Source,
+    SysL_Severity: apiLog.SysLog_Severity,
+    SysL_Module: apiLog.SysLog_Module,
+    SysL_Event: apiLog.SysLog_Event,
+    SysL_Detail: apiLog.SysLog_Detail,
+    SysL_IP: apiLog.SysLog_IPAddress,
+    SysL_CreatedAt: apiLog.SysLog_Timestamp,
+  };
+}
+
+/* ---------- Async thunks ---------- */
+
+export const fetchLogs = createAsyncThunk(
+  'admin/fetchLogs',
+  async (_, { rejectWithValue }) => {
+    try {
+      const logs = await adminApi.listLogs();
+      return logs.map(normalizeLog);
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const flushLogsAsync = createAsyncThunk(
+  'admin/flushLogsAsync',
+  async (_, { rejectWithValue }) => {
+    try {
+      await adminApi.flushLogs();
+      return true;
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const fetchAdminSettings = createAsyncThunk(
+  'admin/fetchAdminSettings',
+  async (_, { rejectWithValue }) => {
+    try {
+      return await adminApi.getSettings();
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const updateAdminSettingsAsync = createAsyncThunk(
+  'admin/updateAdminSettingsAsync',
+  async (settings, { rejectWithValue }) => {
+    try {
+      return await adminApi.updateSettings(settings);
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const commitRuleAsync = createAsyncThunk(
+  'admin/commitRuleAsync',
+  async ({ ruleId, newValue }, { rejectWithValue }) => {
+    try {
+      return await adminApi.commitRule(ruleId, newValue);
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const rollbackRuleAsync = createAsyncThunk(
+  'admin/rollbackRuleAsync',
+  async (ruleId, { rejectWithValue }) => {
+    try {
+      return await adminApi.rollbackRule(ruleId);
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
 
 const adminSlice = createSlice({
   name: 'admin',
@@ -45,6 +135,32 @@ const adminSlice = createSlice({
     toggleMaintenanceMode(state) {
       state.adminSettings.maintenanceMode = !state.adminSettings.maintenanceMode;
     },
+  },
+  extraReducers: (builder) => {
+    builder
+      .addCase(fetchLogs.pending, (state) => {
+        state.status = 'loading';
+        state.error = null;
+      })
+      .addCase(fetchLogs.fulfilled, (state, action) => {
+        state.status = 'succeeded';
+        if (action.payload.length > 0) {
+          state.systemLogs = action.payload;
+        }
+      })
+      .addCase(fetchLogs.rejected, (state, action) => {
+        state.status = 'failed';
+        state.error = action.payload || 'Failed to load logs';
+      })
+      .addCase(flushLogsAsync.fulfilled, (state) => {
+        state.systemLogs = [];
+      })
+      .addCase(fetchAdminSettings.fulfilled, (state, action) => {
+        state.adminSettings = { ...state.adminSettings, ...action.payload };
+      })
+      .addCase(updateAdminSettingsAsync.fulfilled, (state, action) => {
+        state.adminSettings = { ...state.adminSettings, ...action.payload };
+      });
   },
 });
 

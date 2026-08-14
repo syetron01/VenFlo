@@ -1,0 +1,322 @@
+/**
+ * BlueprintVenue — architectural floor-plan rendering of the venue shell.
+ *
+ * Conventions (standard architectural drafting):
+ *  - Walls: double parallel lines (wall assemblies); exterior walls thick
+ *  - Doors: leaf line + quarter-circle swing arc; wall breaks at the opening
+ *  - Windows: openings with thin glazing lines + jamb ticks
+ *  - Dimensions: extension lines + 45° ticks + centered numbers, outside walls
+ *
+ * Elements are data-driven:
+ *   doors:   { id, wall, position, width, type, hinge, swing }
+ *   windows: { id, wall, position, width }
+ * wall ∈ 'bottom' | 'top' | 'left' | 'right'; position = center of opening (m).
+ * hinge ∈ 'left' | 'right' (horizontal walls) or 'top' | 'bottom' (vertical walls).
+ *
+ * All props in meters; `scale` = pixels per meter.
+ */
+
+import { useState } from 'react';
+import { Group, Line, Arc, Rect, Text } from 'react-konva';
+
+const WALL_T = 0.25;      // exterior wall thickness (m)
+const C_LINE = '#1B1D29'; // linework color (dark navy, blueprint style)
+const C_DIM = '#6B7280';  // dimension/annotation color
+const C_SEL = '#1A2B6D';  // selection highlight
+
+/* Door type highlighting: entrances green, exits red, other doors neutral */
+const DOOR_TYPE_COLORS = { entrance: '#1E8E5A', exit: '#D33B3B' };
+const DOOR_LABEL_W = 56;
+const DOOR_LABEL_H = 15;
+
+/* Door geometry: [wall][hinge][swing] → { arcRotation, leaf vector (unit, y-down) } */
+const DOOR_MAP = {
+  bottom: {
+    left: { inward: { rot: -90, leaf: [0, -1] }, outward: { rot: 0, leaf: [0, 1] } },
+    right: { inward: { rot: 180, leaf: [0, -1] }, outward: { rot: 90, leaf: [0, 1] } },
+  },
+  top: {
+    left: { inward: { rot: 0, leaf: [0, 1] }, outward: { rot: -90, leaf: [0, -1] } },
+    right: { inward: { rot: 90, leaf: [0, 1] }, outward: { rot: 180, leaf: [0, -1] } },
+  },
+  left: {
+    top: { inward: { rot: 0, leaf: [1, 0] }, outward: { rot: 90, leaf: [-1, 0] } },
+    bottom: { inward: { rot: -90, leaf: [1, 0] }, outward: { rot: 180, leaf: [-1, 0] } },
+  },
+  right: {
+    top: { inward: { rot: 90, leaf: [-1, 0] }, outward: { rot: 0, leaf: [1, 0] } },
+    bottom: { inward: { rot: 180, leaf: [-1, 0] }, outward: { rot: -90, leaf: [1, 0] } },
+  },
+};
+
+const WALLS = ['bottom', 'top', 'left', 'right'];
+
+function segmentsAlong(from, to, openings) {
+  const result = [];
+  let cur = from;
+  const sorted = [...openings].sort((a, b) => a.start - b.start);
+  for (const o of sorted) {
+    if (o.start > cur) result.push([cur, o.start]);
+    cur = Math.max(cur, o.end);
+  }
+  if (cur < to) result.push([cur, to]);
+  return result;
+}
+
+export default function BlueprintVenue({
+  width, height, doors = [], windows = [], scale = 25,
+  selected = null, onSelect = () => {}, onMove = () => {},
+  interactive = true, // false → read-only shell (Simulation / Flow Analytics)
+}) {
+  const W = width * scale;
+  const H = height * scale;
+  const t = WALL_T * scale;
+  const dim1 = 1.2 * scale;
+  const dim2 = 2.0 * scale;
+
+  /* Live drag preview: wall openings follow the mouse; the node itself stays
+     Konva-owned until drag end (React prop updates mid-drag corrupt Konva's
+     drag offsets — so we preview via the wall gaps and commit on drop). */
+  const [dragPreview, setDragPreview] = useState(null); // { kind, id, position }
+
+  /* Openings per wall — dragged element uses its preview position */
+  const positionOf = (kind, id, fallback) =>
+    dragPreview && dragPreview.kind === kind && dragPreview.id === id ? dragPreview.position : fallback;
+  const openingsFor = (wall) => [
+    ...doors.filter((d) => d.wall === wall).map((d) => {
+      const p = positionOf('door', d.id, d.position);
+      return { start: p - d.width / 2, end: p + d.width / 2 };
+    }),
+    ...windows.filter((w) => w.wall === wall).map((w) => {
+      const p = positionOf('window', w.id, w.position);
+      return { start: p - w.width / 2, end: p + w.width / 2 };
+    }),
+  ];
+  const segs = Object.fromEntries(WALLS.map((w) => [w, segmentsAlong(0, (w === 'bottom' || w === 'top') ? width : height, openingsFor(w))]));
+
+  /* Drag helpers */
+  const clampPosition = (wall, draggedPx, elWidth) => {
+    const lengthPx = (wall === 'bottom' || wall === 'top') ? W : H;
+    const margin = 0.5 * scale;
+    const halfW = (elWidth * scale) / 2;
+    const min = margin + halfW;
+    const max = lengthPx - margin - halfW;
+    const v = (wall === 'bottom' || wall === 'top') ? draggedPx.x : draggedPx.y;
+    return Math.min(max, Math.max(min, v)) / scale;
+  };
+
+  const wallLines = {
+    bottom: (s, e, i) => (
+      <Group key={`bw${i}`}>
+        <Line points={[s * scale, H, e * scale, H]} stroke={C_LINE} strokeWidth={3} />
+        <Line points={[s * scale, H - t, e * scale, H - t]} stroke={C_LINE} strokeWidth={2} />
+      </Group>
+    ),
+    top: (s, e, i) => (
+      <Group key={`tw${i}`}>
+        <Line points={[s * scale, 0, e * scale, 0]} stroke={C_LINE} strokeWidth={3} />
+        <Line points={[s * scale, t, e * scale, t]} stroke={C_LINE} strokeWidth={2} />
+      </Group>
+    ),
+    left: (s, e, i) => (
+      <Group key={`lw${i}`}>
+        <Line points={[0, s * scale, 0, e * scale]} stroke={C_LINE} strokeWidth={3} />
+        <Line points={[t, s * scale, t, e * scale]} stroke={C_LINE} strokeWidth={2} />
+      </Group>
+    ),
+    right: (s, e, i) => (
+      <Group key={`rw${i}`}>
+        <Line points={[W, s * scale, W, e * scale]} stroke={C_LINE} strokeWidth={3} />
+        <Line points={[W - t, s * scale, W - t, e * scale]} stroke={C_LINE} strokeWidth={2} />
+      </Group>
+    ),
+  };
+
+  return (
+    <Group>
+      {/* ============ WALLS ============ */}
+      {WALLS.map((wall) => segs[wall].map(([s, e], i) => wallLines[wall](s, e, i)))}
+
+      {/* ============ DOORS ============ */}
+      {doors.map((door) => {
+        const halfW = (door.width / 2) * scale;
+        const isSel = selected?.kind === 'door' && selected?.id === door.id;
+        const typeColor = DOOR_TYPE_COLORS[door.type] || null;
+        const doorStroke = isSel ? C_SEL : (typeColor || C_LINE);
+        const map = DOOR_MAP[door.wall]?.[door.hinge]?.[door.swing] || { rot: 0, leaf: [0, -1] };
+        // Group anchored at opening center on the wall; children use relative coords
+        const gx = door.wall === 'bottom' || door.wall === 'top' ? door.position * scale : (door.wall === 'left' ? 0 : W);
+        const gy = door.wall === 'bottom' || door.wall === 'top' ? (door.wall === 'bottom' ? H : 0) : door.position * scale;
+        // hinge offset relative to group origin (opening center)
+        const hingeRel = {
+          bottom: { x: door.hinge === 'left' ? -halfW : halfW, y: 0 },
+          top: { x: door.hinge === 'left' ? -halfW : halfW, y: 0 },
+          left: { x: 0, y: door.hinge === 'top' ? -halfW : halfW },
+          right: { x: 0, y: door.hinge === 'top' ? -halfW : halfW },
+        }[door.wall];
+        const leafEnd = { x: hingeRel.x + map.leaf[0] * door.width * scale, y: hingeRel.y + map.leaf[1] * door.width * scale };
+        // Jamb ticks (relative): at ±halfW along the wall axis
+        const jambA = door.wall === 'bottom' || door.wall === 'top' ? { x: -halfW, y: 0 } : { x: 0, y: -halfW };
+        const jambB = door.wall === 'bottom' || door.wall === 'top' ? { x: halfW, y: 0 } : { x: 0, y: halfW };
+        // Jamb tick spans across the wall band: from outer face inward by t, oriented per wall
+        const tick = (at) => {
+          const horiz = door.wall === 'bottom' || door.wall === 'top';
+          if (door.wall === 'bottom') return <Line points={[at.x, 0, at.x, -t]} stroke={doorStroke} strokeWidth={1.5} />;
+          if (door.wall === 'top') return <Line points={[at.x, 0, at.x, t]} stroke={doorStroke} strokeWidth={1.5} />;
+          if (door.wall === 'left') return <Line points={[0, at.y, t, at.y]} stroke={doorStroke} strokeWidth={1.5} />;
+          return <Line points={[0, at.y, -t, at.y]} stroke={doorStroke} strokeWidth={1.5} />;
+        };
+        // Type label pill just outside the wall (entrance green / exit red).
+        // Left-wall labels sit past the left dimension text to avoid overlap.
+        const labelPos = {
+          bottom: { x: -DOOR_LABEL_W / 2, y: t + 3 },
+          top: { x: -DOOR_LABEL_W / 2, y: -t - 3 - DOOR_LABEL_H },
+          left: { x: -t - 18 - DOOR_LABEL_W, y: -DOOR_LABEL_H / 2 },
+          right: { x: t + 3, y: -DOOR_LABEL_H / 2 },
+        }[door.wall];
+        // Invisible hit zone: opening + swing arc + padding (thin lines are hard to click)
+        const pad = 10;
+        const hitX = Math.min(-halfW, leafEnd.x) - pad;
+        const hitY = Math.min(0, leafEnd.y) - pad;
+        const hitW = Math.max(halfW, leafEnd.x) - hitX + pad;
+        const hitH = Math.max(0, leafEnd.y) - hitY + pad;
+        return (
+          <Group key={door.id} x={gx} y={gy}
+            draggable={interactive} listening={interactive}
+            onClick={(e) => { e.cancelBubble = true; onSelect({ kind: 'door', id: door.id }); }}
+            onTap={(e) => { e.cancelBubble = true; onSelect({ kind: 'door', id: door.id }); }}
+            dragBoundFunc={(pos) => {
+              const horiz = door.wall === 'bottom' || door.wall === 'top';
+              return horiz ? { x: pos.x, y: gy } : { x: gx, y: pos.y };
+            }}
+            onDragMove={(e) => {
+              // Hard-enforce wall attachment every frame (belt & braces with dragBoundFunc)
+              const horiz = door.wall === 'bottom' || door.wall === 'top';
+              if (horiz) e.target.y(gy); else e.target.x(gx);
+              // Preview-only: wall gap follows the mouse; node stays Konva-owned
+              const newPos = clampPosition(door.wall, e.target.position(), door.width);
+              setDragPreview({ kind: 'door', id: door.id, position: newPos });
+            }}
+            onDragEnd={(e) => {
+              const horiz = door.wall === 'bottom' || door.wall === 'top';
+              const p = e.target.position(); // absolute dragged position
+              if (horiz) e.target.y(gy); else e.target.x(gx);
+              const finalPos = clampPosition(door.wall, p, door.width);
+              setDragPreview(null);
+              onMove({ kind: 'door', id: door.id }, finalPos, { final: true });
+              // Force the node to the committed position immediately (don't rely on re-render)
+              e.target.position({ x: finalPos * scale, y: gy });
+            }}
+          >
+            <Rect x={hitX} y={hitY} width={hitW} height={hitH} fill="transparent" />
+            <Line points={[hingeRel.x, hingeRel.y, leafEnd.x, leafEnd.y]} stroke={doorStroke} strokeWidth={isSel ? 2.5 : (typeColor ? 2 : 1.5)} />
+            <Arc x={hingeRel.x} y={hingeRel.y} innerRadius={door.width * scale} outerRadius={door.width * scale}
+              angle={90} rotation={map.rot} stroke={isSel ? C_SEL : (typeColor || C_DIM)} strokeWidth={isSel ? 2 : (typeColor ? 1.5 : 1)} />
+            {tick(jambA)}
+            {tick(jambB)}
+            {isSel && <Line points={[hingeRel.x - 9, hingeRel.y, hingeRel.x + 9, hingeRel.y]} stroke={C_SEL} strokeWidth={2} dash={[4, 3]} />}
+            {/* ENTRANCE / EXIT label pill outside the wall */}
+            {typeColor && (
+              <Group listening={false} x={labelPos.x} y={labelPos.y}>
+                <Rect width={DOOR_LABEL_W} height={DOOR_LABEL_H} fill="white" opacity={0.92} cornerRadius={3}
+                  stroke={typeColor} strokeWidth={0.8} />
+                <Text width={DOOR_LABEL_W} height={DOOR_LABEL_H} align="center" verticalAlign="middle"
+                  text={door.type.toUpperCase()} fontSize={8.5} fontStyle="bold" fill={typeColor}
+                  fontFamily="'IBM Plex Mono', monospace" />
+              </Group>
+            )}
+          </Group>
+        );
+      })}
+
+      {/* ============ WINDOWS ============ */}
+      {windows.map((win) => {
+        const halfW = (win.width / 2) * scale;
+        const isSel = selected?.kind === 'window' && selected?.id === win.id;
+        const gx = win.wall === 'bottom' || win.wall === 'top' ? win.position * scale : (win.wall === 'left' ? 0 : W);
+        const gy = win.wall === 'bottom' || win.wall === 'top' ? (win.wall === 'bottom' ? H : 0) : win.position * scale;
+        const glazing = {
+          left: [
+            <Line key="g1" points={[t * 0.35, -halfW, t * 0.35, halfW]} stroke={isSel ? C_SEL : C_LINE} strokeWidth={isSel ? 2 : 1} />,
+            <Line key="g2" points={[t * 0.65, -halfW, t * 0.65, halfW]} stroke={isSel ? C_SEL : C_LINE} strokeWidth={isSel ? 2 : 1} />,
+            <Line key="j1" points={[0, -halfW, t, -halfW]} stroke={isSel ? C_SEL : C_LINE} strokeWidth={1.5} />,
+            <Line key="j2" points={[0, halfW, t, halfW]} stroke={isSel ? C_SEL : C_LINE} strokeWidth={1.5} />,
+          ],
+          right: [
+            <Line key="g1" points={[-t * 0.35, -halfW, -t * 0.35, halfW]} stroke={isSel ? C_SEL : C_LINE} strokeWidth={isSel ? 2 : 1} />,
+            <Line key="g2" points={[-t * 0.65, -halfW, -t * 0.65, halfW]} stroke={isSel ? C_SEL : C_LINE} strokeWidth={isSel ? 2 : 1} />,
+            <Line key="j1" points={[0, -halfW, -t, -halfW]} stroke={isSel ? C_SEL : C_LINE} strokeWidth={1.5} />,
+            <Line key="j2" points={[0, halfW, -t, halfW]} stroke={isSel ? C_SEL : C_LINE} strokeWidth={1.5} />,
+          ],
+          bottom: [
+            <Line key="g1" points={[-halfW, -t * 0.35, halfW, -t * 0.35]} stroke={isSel ? C_SEL : C_LINE} strokeWidth={isSel ? 2 : 1} />,
+            <Line key="g2" points={[-halfW, -t * 0.65, halfW, -t * 0.65]} stroke={isSel ? C_SEL : C_LINE} strokeWidth={isSel ? 2 : 1} />,
+            <Line key="j1" points={[-halfW, 0, -halfW, -t]} stroke={isSel ? C_SEL : C_LINE} strokeWidth={1.5} />,
+            <Line key="j2" points={[halfW, 0, halfW, -t]} stroke={isSel ? C_SEL : C_LINE} strokeWidth={1.5} />,
+          ],
+          top: [
+            <Line key="g1" points={[-halfW, t * 0.35, halfW, t * 0.35]} stroke={isSel ? C_SEL : C_LINE} strokeWidth={isSel ? 2 : 1} />,
+            <Line key="g2" points={[-halfW, t * 0.65, halfW, t * 0.65]} stroke={isSel ? C_SEL : C_LINE} strokeWidth={isSel ? 2 : 1} />,
+            <Line key="j1" points={[-halfW, 0, -halfW, t]} stroke={isSel ? C_SEL : C_LINE} strokeWidth={1.5} />,
+            <Line key="j2" points={[halfW, 0, halfW, t]} stroke={isSel ? C_SEL : C_LINE} strokeWidth={1.5} />,
+          ],
+        }[win.wall];
+        const horiz = win.wall === 'bottom' || win.wall === 'top';
+        const pad = 10;
+        return (
+          <Group key={win.id} x={gx} y={gy}
+            draggable={interactive} listening={interactive}
+            onClick={(e) => { e.cancelBubble = true; onSelect({ kind: 'window', id: win.id }); }}
+            onTap={(e) => { e.cancelBubble = true; onSelect({ kind: 'window', id: win.id }); }}
+            dragBoundFunc={(pos) => (horiz ? { x: pos.x, y: gy } : { x: gx, y: pos.y })}
+            onDragMove={(e) => {
+              // Hard-enforce wall attachment every frame
+              if (horiz) e.target.y(gy); else e.target.x(gx);
+              const newPos = clampPosition(win.wall, e.target.position(), win.width);
+              setDragPreview({ kind: 'window', id: win.id, position: newPos });
+            }}
+            onDragEnd={(e) => {
+              const p = e.target.position(); // absolute dragged position
+              if (horiz) e.target.y(gy); else e.target.x(gx);
+              const finalPos = clampPosition(win.wall, p, win.width);
+              setDragPreview(null);
+              onMove({ kind: 'window', id: win.id }, finalPos, { final: true });
+              // Force the node to the committed position immediately (don't rely on re-render)
+              e.target.position(horiz ? { x: finalPos * scale, y: gy } : { x: gx, y: finalPos * scale });
+            }}
+          >
+            {/* Invisible hit zone: opening + wall band + padding */}
+            <Rect
+              x={horiz ? -halfW - pad : -t - pad}
+              y={horiz ? -t - pad : -halfW - pad}
+              width={horiz ? halfW * 2 + pad * 2 : t * 2 + pad * 2}
+              height={horiz ? t * 2 + pad * 2 : halfW * 2 + pad * 2}
+              fill="transparent"
+            />
+            {glazing}
+          </Group>
+        );
+      })}
+
+      {/* ============ DIMENSIONS ============ */}
+      <Group listening={false}>
+        <Line points={[0, H + dim1, W, H + dim1]} stroke={C_DIM} strokeWidth={1} />
+        <Line points={[0, H, 0, H + dim1]} stroke={C_DIM} strokeWidth={1} />
+        <Line points={[W, H, W, H + dim1]} stroke={C_DIM} strokeWidth={1} />
+        <Line points={[0, H + dim1, -6, H + dim1 + 6]} stroke={C_DIM} strokeWidth={1} />
+        <Line points={[W, H + dim1, W + 6, H + dim1 + 6]} stroke={C_DIM} strokeWidth={1} />
+        <Text x={W / 2 - 20} y={H + dim1 + 4} width={40} align="center" text={width.toFixed(2)}
+          fontSize={10} fill={C_LINE} fontFamily="'Space Grotesk', sans-serif" />
+      </Group>
+      <Group listening={false}>
+        <Line points={[-dim1, 0, -dim1, H]} stroke={C_DIM} strokeWidth={1} />
+        <Line points={[-dim1, 0, 0, 0]} stroke={C_DIM} strokeWidth={1} />
+        <Line points={[-dim1, H, 0, H]} stroke={C_DIM} strokeWidth={1} />
+        <Line points={[-dim1, 0, -dim1 - 6, 6]} stroke={C_DIM} strokeWidth={1} />
+        <Line points={[-dim1, H, -dim1 - 6, H - 6]} stroke={C_DIM} strokeWidth={1} />
+        <Text x={-dim1 - 24} y={H / 2 - 18} width={36} align="center" rotation={-90} text={height.toFixed(2)}
+          fontSize={10} fill={C_LINE} fontFamily="'Space Grotesk', sans-serif" />
+      </Group>
+    </Group>
+  );
+}

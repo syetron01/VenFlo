@@ -1,0 +1,225 @@
+"""
+Project endpoints — CRUD, duplicate, version history.
+Prefix: /projects
+"""
+
+import json
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, func
+from sqlalchemy.orm import selectinload
+from app.models import User, Project, ProjectVersion
+from app.schemas import ProjectCreate, ProjectUpdate, ProjectOut, ProjectListOut, ProjectVersionOut
+from app.auth.middleware import get_current_user
+from database import get_db
+
+router = APIRouter(prefix="/projects", tags=["projects"])
+
+FREE_TIER_LIMIT = 2
+
+
+# ---- List ----
+@router.get("", response_model=ProjectListOut)
+async def list_projects(
+    status_filter: str | None = Query(None, alias="status"),
+    search: str | None = Query(None),
+    page: int = Query(1, ge=1),
+    limit: int = Query(20, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    query = select(Project).where(
+        Project.Owner_ID == current_user.User_ID,
+        Project.Proj_DeletedAt.is_(None),
+    )
+    if status_filter:
+        query = query.where(Project.Proj_Status == status_filter)
+    if search:
+        query = query.where(Project.Proj_Name.ilike(f"%{search}%"))
+
+    count_q = select(func.count()).select_from(query.subquery())
+    total = (await db.execute(count_q)).scalar() or 0
+
+    query = query.order_by(Project.Proj_UpdatedAt.desc()).offset((page - 1) * limit).limit(limit)
+    result = await db.execute(query)
+    projects = result.scalars().all()
+
+    return ProjectListOut(
+        items=[_project_to_response(p) for p in projects],
+        total=total,
+        page=page,
+        limit=limit,
+    )
+
+
+# ---- Create ----
+@router.post("", response_model=ProjectOut, status_code=201)
+async def create_project(
+    data: ProjectCreate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    # Enforce free tier limit
+    if current_user.User_Tier == "free":
+        count_q = select(func.count()).select_from(
+            select(Project).where(
+                Project.Owner_ID == current_user.User_ID,
+                Project.Proj_DeletedAt.is_(None),
+            ).subquery()
+        )
+        active_count = (await db.execute(count_q)).scalar() or 0
+        if active_count >= FREE_TIER_LIMIT:
+            raise HTTPException(
+                status_code=402,
+                detail=f"Free tier limited to {FREE_TIER_LIMIT} active projects. Upgrade to premium for unlimited projects.",
+            )
+
+    project = Project(
+        Owner_ID=current_user.User_ID,
+        Proj_Name=data.Proj_Name,
+        Vntyp_ID=data.Vntyp_ID,
+        Proj_VenueName=data.Proj_VenueName,
+        Proj_EventDate=data.Proj_EventDate,
+        Proj_Occupancy=data.Proj_Occupancy,
+    )
+    db.add(project)
+    await db.commit()
+    await db.refresh(project)
+    return _project_to_response(project)
+
+
+# ---- Get ----
+@router.get("/{proj_id}", response_model=ProjectOut)
+async def get_project(
+    proj_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    project = await _get_owned_project(proj_id, current_user.User_ID, db)
+    return _project_to_response(project)
+
+
+# ---- Update ----
+@router.put("/{proj_id}", response_model=ProjectOut)
+async def update_project(
+    proj_id: int,
+    data: ProjectUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    project = await _get_owned_project(proj_id, current_user.User_ID, db)
+    for key, val in data.model_dump(exclude_unset=True).items():
+        setattr(project, key, val)
+    await db.commit()
+    await db.refresh(project)
+    return _project_to_response(project)
+
+
+# ---- Delete (soft) ----
+@router.delete("/{proj_id}", status_code=204)
+async def delete_project(
+    proj_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    project = await _get_owned_project(proj_id, current_user.User_ID, db)
+    project.Proj_DeletedAt = func.now()
+    await db.commit()
+
+
+# ---- Duplicate ----
+@router.post("/{proj_id}/duplicate", response_model=ProjectOut, status_code=201)
+async def duplicate_project(
+    proj_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    source = await _get_owned_project(proj_id, current_user.User_ID, db)
+    clone = Project(
+        Owner_ID=current_user.User_ID,
+        Vntyp_ID=source.Vntyp_ID,
+        Proj_Name=f"{source.Proj_Name} (Copy)",
+        Proj_VenueName=source.Proj_VenueName,
+        Proj_EventDate=source.Proj_EventDate,
+        Proj_Occupancy=source.Proj_Occupancy,
+        Proj_Version=1,
+    )
+    db.add(clone)
+    await db.commit()
+    await db.refresh(clone)
+    return _project_to_response(clone)
+
+
+# ---- Stats / Version History ----
+@router.get("/{proj_id}/stats", response_model=list[ProjectVersionOut])
+async def get_project_stats(
+    proj_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await _get_owned_project(proj_id, current_user.User_ID, db)
+    result = await db.execute(
+        select(ProjectVersion)
+        .where(ProjectVersion.Proj_ID == proj_id)
+        .order_by(ProjectVersion.ProjV_Version.asc())
+    )
+    versions = result.scalars().all()
+    return [
+        ProjectVersionOut(
+            ProjV_ID=v.ProjV_ID,
+            Proj_ID=v.Proj_ID,
+            ProjV_Version=v.ProjV_Version,
+            ProjV_LayoutAccuracy=v.ProjV_LayoutAccuracy,
+            ProjV_SafetyCompliance=v.ProjV_SafetyCompliance,
+            ProjV_Optimization=v.ProjV_Optimization,
+            ProjV_Changes=v.ProjV_Changes,
+            ProjV_CreatedAt=v.ProjV_CreatedAt,
+        )
+        for v in versions
+    ]
+
+
+# ---- Helpers ----
+async def _get_owned_project(proj_id: int, user_id: int, db: AsyncSession) -> Project:
+    result = await db.execute(
+        select(Project).where(
+            Project.Proj_ID == proj_id,
+            Project.Owner_ID == user_id,
+            Project.Proj_DeletedAt.is_(None),
+        )
+    )
+    project = result.scalar_one_or_none()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return project
+
+
+def _parse_json(value, default):
+    if value is None:
+        return default
+    if isinstance(value, (dict, list)):
+        return value
+    try:
+        import json
+        return json.loads(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _project_to_response(p: Project) -> dict:
+    return {
+        "Proj_ID": p.Proj_ID,
+        "Owner_ID": p.Owner_ID,
+        "Vntyp_ID": p.Vntyp_ID,
+        "Proj_Name": p.Proj_Name,
+        "Proj_VenueName": p.Proj_VenueName,
+        "Proj_EventDate": p.Proj_EventDate.isoformat() if p.Proj_EventDate else None,
+        "Proj_Status": p.Proj_Status,
+        "Proj_Occupancy": p.Proj_Occupancy,
+        "Proj_Version": p.Proj_Version,
+        "Proj_Thumbnail": p.Proj_Thumbnail,
+        "Proj_CustomDimensions": _parse_json(p.Proj_CustomDimensions, None),
+        "Proj_CreatedAt": p.Proj_CreatedAt.isoformat() if p.Proj_CreatedAt else None,
+        "Proj_UpdatedAt": p.Proj_UpdatedAt.isoformat() if p.Proj_UpdatedAt else None,
+    }

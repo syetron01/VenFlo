@@ -1,0 +1,90 @@
+# VenFlo — Development Roadmap
+
+Reference document for the build sequence from prototype to defense-ready system.
+
+## Current State
+
+| Layer | Status |
+|---|---|
+| Planner web UI | ✅ Aligned with prototype — runs on mock data |
+| Admin web UI | 🟡 Pages exist, not aligned with prototype — mock data |
+| Mobile app | ❌ Not started — prototype HTML exists (21 pages) |
+| Backend + Database | ❌ Not started |
+
+## Decision: Backend First
+
+All three frontends depend on the same API. Building the backend first establishes real data contracts and prevents rework. The database is already fully specified (15 tables, column-level data dictionary in the KB). The Planner frontend (already aligned) will be the first client connected to validate the API.
+
+## Phases
+
+### Phase 1 — Database & Backend Scaffold
+
+Set up the data layer and API foundation.
+
+- PostgreSQL + PostGIS (spatial geometry for venue/asset data)
+- Schema from KB spec (15 tables, `{TableAbbr}_{ColumnName}` naming)
+- FastAPI project scaffold (unified backend)
+- Firebase Auth integration (login, register, admin 2FA)
+- Google Cloud Storage (venue templates, photos, exports)
+- Environment configuration
+
+### Phase 2 — Core API
+
+Build endpoints organized by module. Each module returns real data, replacing what the frontends currently get from mockData.js.
+
+- **Auth:** register, login, 2FA, profile, password, preferences, engine config
+- **Projects:** CRUD, duplicate, stats, tier enforcement (free = 2 max)
+- **Canvas:** asset library, venue types, placement CRUD, auto-arrange
+- **Compliance:** fire code rule engine, violation detection, NLP query (Gemini), BFP audit export
+- **Simulation:** create runs, flow analytics (heatmaps, RSET/ASET), export
+- **KB:** search/filter fire code articles, pin/bookmark, guidelines checklist
+- **Notifications & Logs:** alerts, audit trail
+
+### Phase 3 — Connect Planner Frontend to API
+
+Swap mock data for real API calls while preserving UI behavior.
+
+- API client layer (`src/api/`)
+- Async thunks replacing mock data in Redux slices
+- Real auth flow (Firebase tokens, role-based routing)
+- Fallback mock mode for offline development
+- End-to-end verification of full Planner workflow
+
+### Phase 4 — Align Admin Frontend
+
+Audit and update Admin pages against the prototype, then connect to API.
+
+Prototype reference: `manuscript/venflo-html/VenFlo_Admin_*.html`
+
+- Side-by-side audit: current React vs prototype (same process used for Planner)
+- Update: Dashboard, System Logs, Manage Accounts, Fire Code Rules, Display Management, Settings, Profile
+- Connect to API: user CRUD, rule versioning (commit/propagate/rollback), asset/venue-type management, logs, platform settings
+- Admin 2FA enforcement
+
+### Phase 5 — Build Mobile App
+
+Build from prototype, connect to API.
+
+Prototype reference: `manuscript/venflo-html/*_Mobile_*.html`
+
+- React Native + Expo scaffold (Redux, same design tokens as web)
+- Screens per KB spec:
+  - Auth (login, register, forgot password)
+  - Dashboard / Project List
+  - Floor Plan Viewer (view-only, flag issues)
+  - Compliance Report + Detail
+  - Regulations (pin/search)
+  - Notifications
+  - Account Settings
+  - Offline Blueprint Sync (cached blueprints, conflict flags)
+  - AI Layout Generation flow (4-corner capture → processing → review)
+- Connect to API (same endpoints as web)
+- Mobile constraints: view-only layouts, no editing (KB rule)
+
+## Cross-Cutting Rules
+
+- **Free tier enforcement is server-side** — never trust the client.
+- **Compliance engine is deterministic (v1)** — rule-based, not ML. Gemini only for chat/NLP and venue capture.
+- **"Balanced Integration"** — all AI outputs must be reviewable and adjustable.
+- **KB is authoritative** — when the KB and other docs conflict, KB wins.
+- **Naming** — match KB terminology and DB column pattern `{TableAbbr}_{ColumnName}`.

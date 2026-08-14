@@ -1,0 +1,205 @@
+/**
+ * API endpoints — grouped by domain.
+ * All functions return parsed JSON; errors throw with server detail.
+ */
+
+import { apiFetch, apiFetchRaw } from './client';
+
+// ================================================================
+// AUTH
+// ================================================================
+export const authApi = {
+  devLogin: (email) => apiFetch('/auth/dev-login', { method: 'POST', body: { email } }),
+
+  login: (firebase_uid) => apiFetch('/auth/login', { method: 'POST', body: { firebase_uid } }),
+
+  register: ({ firstName, lastName, email, firebase_uid }) =>
+    apiFetch('/auth/register', {
+      method: 'POST',
+      body: { firebase_uid, first_name: firstName, last_name: lastName, email },
+    }),
+
+  getMe: () => apiFetch('/auth/me'),
+
+  updateProfile: (data) => apiFetch('/auth/me', { method: 'PUT', body: data }),
+
+  updatePreferences: (data) => apiFetch('/auth/me/preferences', { method: 'PUT', body: data }),
+
+  updateEngineConfig: (data) => apiFetch('/auth/me/engine-config', { method: 'PUT', body: data }),
+
+  upgradeTier: () => apiFetch('/auth/me/upgrade-tier', { method: 'POST' }),
+
+  listSessions: () => apiFetch('/auth/me/sessions'),
+
+  revokeSessions: () => apiFetch('/auth/me/sessions', { method: 'DELETE' }),
+};
+
+// ================================================================
+// PROJECTS
+// ================================================================
+export const projectApi = {
+  list: (params = {}) => {
+    const q = new URLSearchParams();
+    if (params.status) q.set('status', params.status);
+    if (params.search) q.set('search', params.search);
+    if (params.page) q.set('page', params.page);
+    if (params.limit) q.set('limit', params.limit);
+    const qs = q.toString();
+    return apiFetch(`/projects${qs ? `?${qs}` : ''}`);
+  },
+
+  get: (id) => apiFetch(`/projects/${id}`),
+
+  create: (data) => apiFetch('/projects', { method: 'POST', body: data }),
+
+  update: (id, data) => apiFetch(`/projects/${id}`, { method: 'PUT', body: data }),
+
+  remove: (id) => apiFetch(`/projects/${id}`, { method: 'DELETE' }),
+
+  duplicate: (id) => apiFetch(`/projects/${id}/duplicate`, { method: 'POST' }),
+
+  stats: (id) => apiFetch(`/projects/${id}/stats`),
+};
+
+// ================================================================
+// CANVAS (assets, venue types, placements)
+// ================================================================
+export const canvasApi = {
+  listAssets: (category) =>
+    apiFetch(`/canvas/assets${category ? `?category=${encodeURIComponent(category)}` : ''}`),
+
+  createAsset: (data) => apiFetch('/canvas/assets', { method: 'POST', body: data }),
+
+  updateAsset: (id, data) => apiFetch(`/canvas/assets/${id}`, { method: 'PUT', body: data }),
+
+  deleteAsset: (id) => apiFetch(`/canvas/assets/${id}`, { method: 'DELETE' }),
+
+  listVenueTypes: () => apiFetch('/canvas/venue-types'),
+
+  createVenueType: (data) => apiFetch('/canvas/venue-types', { method: 'POST', body: data }),
+
+  updateVenueType: (id, data) => apiFetch(`/canvas/venue-types/${id}`, { method: 'PUT', body: data }),
+
+  deleteVenueType: (id) => apiFetch(`/canvas/venue-types/${id}`, { method: 'DELETE' }),
+
+  listPlacements: (projId) => apiFetch(`/canvas/projects/${projId}/placements`),
+
+  addPlacement: (projId, data) =>
+    apiFetch(`/canvas/projects/${projId}/placements`, { method: 'POST', body: data }),
+
+  updatePlacement: (projId, placementId, data) =>
+    apiFetch(`/canvas/projects/${projId}/placements/${placementId}`, { method: 'PUT', body: data }),
+
+  removePlacement: (projId, placementId) =>
+    apiFetch(`/canvas/projects/${projId}/placements/${placementId}`, { method: 'DELETE' }),
+
+  clearPlacements: (projId) => apiFetch(`/canvas/projects/${projId}/placements`, { method: 'DELETE' }),
+
+  autoArrange: (projId) =>
+    apiFetch(`/canvas/projects/${projId}/auto-arrange`, { method: 'POST' }),
+};
+
+// ================================================================
+// COMPLIANCE
+// ================================================================
+export const complianceApi = {
+  listRules: () => apiFetch('/compliance/rules'),
+
+  listViolations: (projId) => apiFetch(`/compliance/projects/${projId}/violations`),
+
+  resolveViolation: (violationId) =>
+    apiFetch(`/compliance/violations/${violationId}/resolve`, { method: 'PATCH' }),
+
+  runCheck: (projId) => apiFetch(`/compliance/projects/${projId}/check`, { method: 'POST' }),
+
+  nlpQuery: (projId, query) =>
+    apiFetch(`/compliance/projects/${projId}/nlp-query`, { method: 'POST', body: { query } }),
+
+  exportAudit: (projId) => apiFetch(`/compliance/projects/${projId}/audit`),
+};
+
+// ================================================================
+// KNOWLEDGE BASE
+// ================================================================
+export const kbApi = {
+  listArticles: (params = {}) => {
+    const q = new URLSearchParams();
+    if (params.search) q.set('search', params.search);
+    if (params.chapter) q.set('chapter', params.chapter);
+    const qs = q.toString();
+    return apiFetch(`/kb/articles${qs ? `?${qs}` : ''}`);
+  },
+
+  togglePin: (articleId) => apiFetch(`/kb/articles/${articleId}/pin`, { method: 'PUT' }),
+
+  listGuidelines: () => apiFetch('/kb/guidelines'),
+
+  toggleGuidelineItem: (stageId, itemId) =>
+    apiFetch(`/kb/guidelines/${stageId}/items/${itemId}`, { method: 'PATCH' }),
+};
+
+// ================================================================
+// NOTIFICATIONS
+// ================================================================
+export const notificationApi = {
+  list: () => apiFetch('/notifications'),
+
+  markRead: (id) => apiFetch(`/notifications/${id}/read`, { method: 'PATCH' }),
+
+  markAllRead: () => apiFetch('/notifications/read-all', { method: 'PATCH' }),
+
+  remove: (id) => apiFetch(`/notifications/${id}`, { method: 'DELETE' }),
+};
+
+// ================================================================
+// SIMULATION
+// ================================================================
+export const simulationApi = {
+  create: (projId, data) => apiFetch(`/simulation/projects/${projId}/runs`, { method: 'POST', body: data }),
+
+  list: (projId) => apiFetch(`/simulation/projects/${projId}/runs`),
+
+  getAnalytics: (runId, { includeTimesteps } = {}) =>
+    apiFetch(`/simulation/runs/${runId}/analytics${includeTimesteps ? '?include_timesteps=true' : ''}`),
+
+  exportCsv: (runId) => apiFetchRaw(`/simulation/runs/${runId}/export?format=csv`),
+};
+
+// ================================================================
+// ADMIN
+// ================================================================
+export const adminApi = {
+  listUsers: (params = {}) => {
+    const q = new URLSearchParams();
+    if (params.search) q.set('search', params.search);
+    if (params.status) q.set('status', params.status);
+    const qs = q.toString();
+    return apiFetch(`/admin/users${qs ? `?${qs}` : ''}`);
+  },
+
+  updateUser: (id, data) => apiFetch(`/admin/users/${id}`, { method: 'PATCH', body: data }),
+
+  createUser: (data) => apiFetch('/admin/users', { method: 'POST', body: data }),
+
+  listLogs: (params = {}) => {
+    const q = new URLSearchParams();
+    if (params.severity) q.set('severity', params.severity);
+    if (params.module) q.set('module', params.module);
+    if (params.dateRange) q.set('dateRange', params.dateRange);
+    const qs = q.toString();
+    return apiFetch(`/admin/logs${qs ? `?${qs}` : ''}`);
+  },
+
+  flushLogs: () => apiFetch('/admin/logs/flush', { method: 'POST' }),
+
+  getSettings: () => apiFetch('/admin/settings'),
+
+  updateSettings: (settings) => apiFetch('/admin/settings', { method: 'PUT', body: { settings } }),
+
+  commitRule: (ruleId, newValue) =>
+    apiFetch(`/admin/rules/${ruleId}`, { method: 'PUT', body: { new_value: newValue } }),
+
+  rollbackRule: (ruleId) => apiFetch(`/admin/rules/${ruleId}/rollback`, { method: 'POST' }),
+
+  ruleHistory: (ruleId) => apiFetch(`/admin/rules/${ruleId}/history`),
+};

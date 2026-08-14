@@ -1,5 +1,8 @@
+import { useEffect } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
-import { useSelector } from 'react-redux';
+import { useSelector, useDispatch } from 'react-redux';
+import { fetchProfile } from './store/authSlice';
+import { getToken } from './api/client';
 import PlannerLayout from './layouts/PlannerLayout';
 import AdminLayout from './layouts/AdminLayout';
 import Landing from './features/auth/Landing';
@@ -8,31 +11,32 @@ import Register from './features/auth/Register';
 import TwoFA from './features/auth/TwoFA';
 import Dashboard from './features/planner/Dashboard';
 import ProjectList from './features/planner/ProjectList';
-import CreateProject from './features/planner/CreateProject';
 import UploadVenue from './features/planner/UploadVenue';
 import ReviewConfirm from './features/planner/ReviewConfirm';
 import LayoutEditor from './features/canvas/LayoutEditor';
 import ConstraintAnalysis from './features/compliance/ConstraintAnalysis';
 import Simulation from './features/planner/Simulation';
 import FlowAnalytics from './features/planner/FlowAnalytics';
-import FireCodeReferences from './features/kb/FireCodeReferences';
-import ComplianceGuidelines from './features/kb/ComplianceGuidelines';
+import RegulationsFireCode from './features/kb/RegulationsFireCode';
+import RegulationsComplianceGuidelines from './features/kb/RegulationsComplianceGuidelines';
 import Notifications from './features/planner/Notifications';
 import AccountSettings from './features/planner/AccountSettings';
 import Preferences from './features/planner/Preferences';
 import EngineConfig from './features/planner/EngineConfig';
-import ProjectStats from './features/planner/ProjectStats';
+import ProjectStatisticsReports from './features/planner/ProjectStatisticsReports';
 import AdminDashboard from './features/admin/AdminDashboard';
 import SystemLogs from './features/admin/SystemLogs';
 import ManageAccounts from './features/admin/ManageAccounts';
-import ManageAssets from './features/admin/ManageAssets';
-import ManageVenueTypes from './features/admin/ManageVenueTypes';
+import DisplayManagement from './features/admin/DisplayManagement';
 import FireCodeRules from './features/admin/FireCodeRules';
 import AdminSettings from './features/admin/AdminSettings';
 import AdminProfile from './features/admin/AdminProfile';
 
 function ProtectedRoute({ children, requiredRole }) {
-  const { isAuthenticated, currentUser } = useSelector((state) => state.auth);
+  const { isAuthenticated, currentUser, status } = useSelector((state) => state.auth);
+  // Render null only while RESTORING a session (token exists, profile not yet loaded).
+  // During an active login attempt (no token yet), let the login page render its spinner.
+  if (status === 'loading' && !isAuthenticated && getToken()) return null;
   if (!isAuthenticated) return <Navigate to="/login" replace />;
   if (requiredRole && currentUser?.User_Role !== requiredRole) {
     return <Navigate to={currentUser?.User_Role === 'admin' ? '/admin' : '/planner'} replace />;
@@ -41,7 +45,8 @@ function ProtectedRoute({ children, requiredRole }) {
 }
 
 function PublicRoute({ children }) {
-  const { isAuthenticated, currentUser } = useSelector((state) => state.auth);
+  const { isAuthenticated, currentUser, status } = useSelector((state) => state.auth);
+  if (status === 'loading' && !isAuthenticated && getToken()) return null;
   if (isAuthenticated) {
     return <Navigate to={currentUser?.User_Role === 'admin' ? '/admin' : '/planner'} replace />;
   }
@@ -49,6 +54,15 @@ function PublicRoute({ children }) {
 }
 
 export default function App() {
+  const dispatch = useDispatch();
+
+  // Restore session on refresh — if a token exists, fetch the user profile.
+  useEffect(() => {
+    if (getToken()) {
+      dispatch(fetchProfile());
+    }
+  }, [dispatch]);
+
   return (
     <Routes>
       {/* Public */}
@@ -62,17 +76,16 @@ export default function App() {
         <Route index element={<Dashboard />} />
         <Route path="dashboard" element={<Dashboard />} />
         <Route path="projects" element={<ProjectList />} />
-        <Route path="projects/new" element={<CreateProject />} />
         <Route path="projects/:id/upload" element={<UploadVenue />} />
         <Route path="projects/:id/review" element={<ReviewConfirm />} />
         <Route path="projects/:id/editor" element={<LayoutEditor />} />
         <Route path="projects/:id/compliance" element={<ConstraintAnalysis />} />
         <Route path="projects/:id/simulation" element={<Simulation />} />
         <Route path="projects/:id/flow-analytics" element={<FlowAnalytics />} />
-        <Route path="projects/:id/stats" element={<ProjectStats />} />
+        <Route path="projects/:id/stats" element={<ProjectStatisticsReports />} />
         <Route path="notifications" element={<Notifications />} />
-        <Route path="kb/fire-codes" element={<FireCodeReferences />} />
-        <Route path="kb/guidelines" element={<ComplianceGuidelines />} />
+        <Route path="regulations/fire-codes" element={<RegulationsFireCode />} />
+        <Route path="regulations/guidelines" element={<RegulationsComplianceGuidelines />} />
         <Route path="settings/account" element={<AccountSettings />} />
         <Route path="settings/preferences" element={<Preferences />} />
         <Route path="settings/engine" element={<EngineConfig />} />
@@ -84,8 +97,7 @@ export default function App() {
         <Route path="dashboard" element={<AdminDashboard />} />
         <Route path="logs" element={<SystemLogs />} />
         <Route path="accounts" element={<ManageAccounts />} />
-        <Route path="assets" element={<ManageAssets />} />
-        <Route path="venue-types" element={<ManageVenueTypes />} />
+        <Route path="display-management" element={<DisplayManagement />} />
         <Route path="fire-code-rules" element={<FireCodeRules />} />
         <Route path="settings" element={<AdminSettings />} />
         <Route path="profile" element={<AdminProfile />} />

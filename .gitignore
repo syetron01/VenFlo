@@ -8,3 +8,13 @@ dist-ssr/
 .DS_Store
 Thumbs.db
 *.log
+
+# Python backend
+backend/.venv/
+__pycache__/
+*.pyc
+
+# Runtime simulation payloads + generated validation artifacts
+backend/storage/
+backend/validation/output/
+backend/validation/data/

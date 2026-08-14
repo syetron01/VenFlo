@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>VenFlo Mobile — Compliance Report Detail</title>
+<style>
+  :root{
+    --navy:#1A2B6D; --navy-dark:#132057; --navy-tint:#EEF0F9;
+    --white:#FFFFFF; --bg:#F5F6FA; --text:#1B1D29; --text-soft:#6B7280;
+    --border:#E2E5EE; --green:#1E8E5A; --green-tint:#E7F5EE;
+    --amber:#E0A82E; --amber-tint:#FBF2E1; --red:#D33B3B; --red-tint:#FCEBEB;
+    --gray-tint:#EEF0F3; --blue-tint:#EAF0FF; --radius-sm:10px; --radius-md:16px;
+  }
+  *{box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent;}
+  html,body{height:100%;}
+  body{ font-family:-apple-system,"Inter","Segoe UI",Helvetica,Arial,sans-serif; background:#DEE1EC; color:var(--text); display:flex; justify-content:center; min-height:100vh; }
+  .device{ width:390px; max-width:100vw; min-height:100vh; background:var(--bg); display:flex; flex-direction:column; position:relative; overflow-x:hidden; }
+
+  .statusbar{ height:26px; display:flex; align-items:center; justify-content:space-between; padding:0 22px; font-size:12px; font-weight:700; color:var(--text); flex-shrink:0; background:var(--white); }
+  .icons{ display:flex; gap:5px; align-items:center; }
+
+  .top-bar{ display:flex; align-items:center; justify-content:space-between; padding:10px 12px; flex-shrink:0; background:var(--white); border-bottom:1px solid var(--border); }
+  .back-btn, .share-btn{ width:34px; height:34px; border-radius:50%; background:var(--navy-tint); display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+  .top-title{ display:flex; flex-direction:column; align-items:center; }
+  .top-title .name{ font-size:13.5px; font-weight:700; }
+  .top-title .sub{ font-size:10.5px; color:var(--text-soft); margin-top:1px; }
+
+  .content{ flex:1; overflow-y:auto; padding:16px 20px 14px; }
+
+  .meta-row{ display:flex; gap:10px; margin-bottom:18px; }
+  .meta-item{ flex:1; background:var(--white); border:1px solid var(--border); border-radius:var(--radius-sm); padding:10px 12px; }
+  .meta-item .lbl{ font-size:9.5px; font-weight:700; color:var(--text-soft); letter-spacing:0.03em; margin-bottom:3px; }
+  .meta-item .val{ font-size:12.5px; font-weight:700; }
+
+  .section-label{ font-size:12px; font-weight:700; color:var(--text-soft); letter-spacing:0.05em; margin-bottom:10px; margin-top:4px; }
+
+  /* HISTORY TIMELINE */
+  .history-track{ background:var(--white); border:1px solid var(--border); border-radius:var(--radius-md); padding:16px; margin-bottom:20px; }
+  .history-chart{ display:flex; align-items:flex-end; gap:8px; height:70px; margin-bottom:10px; }
+  .history-bar{ flex:1; background:var(--navy-tint); border-radius:5px 5px 0 0; position:relative; }
+  .history-bar.current{ background:var(--navy); }
+  .history-bar .pct{ position:absolute; top:-16px; left:0; right:0; text-align:center; font-size:9px; font-weight:700; color:var(--text-soft); }
+  .history-bar.current .pct{ color:var(--navy); }
+  .history-labels{ display:flex; gap:8px; }
+  .history-labels span{ flex:1; text-align:center; font-size:9px; color:var(--text-soft); font-weight:600; }
+
+  /* CHECK CATEGORY LIST */
+  .cat-list{ display:flex; flex-direction:column; gap:8px; margin-bottom:20px; }
+  .cat-row{ display:flex; align-items:center; gap:12px; background:var(--white); border:1px solid var(--border); border-radius:12px; padding:12px 14px; }
+  .cat-ico{ width:34px; height:34px; border-radius:9px; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+  .cat-ico.green{ background:var(--green-tint); }
+  .cat-ico.amber{ background:var(--amber-tint); }
+  .cat-ico.red{ background:var(--red-tint); }
+  .cat-info{ flex:1; min-width:0; }
+  .cat-name{ font-size:12.5px; font-weight:700; }
+  .cat-bar-track{ height:5px; background:var(--gray-tint); border-radius:4px; margin-top:6px; overflow:hidden; }
+  .cat-bar-fill{ height:100%; border-radius:4px; }
+  .cat-pct{ font-size:13px; font-weight:800; flex-shrink:0; }
+
+  /* FULL VIOLATION LIST (same styling as summary screen) */
+  .violation-list{ display:flex; flex-direction:column; gap:10px; margin-bottom:20px; }
+  .violation-card{ background:var(--white); border:1px solid var(--border); border-left:4px solid var(--red); border-radius:var(--radius-md); padding:14px 15px; }
+  .violation-card.warn{ border-left-color:var(--amber); }
+  .violation-card.passed{ border-left-color:var(--green); }
+  .violation-top{ display:flex; align-items:flex-start; justify-content:space-between; gap:10px; margin-bottom:6px; }
+  .violation-title{ font-size:13.5px; font-weight:700; flex:1; }
+  .sev-chip{ font-size:9.5px; font-weight:800; padding:3px 8px; border-radius:20px; white-space:nowrap; flex-shrink:0; }
+  .sev-chip.critical{ background:var(--red-tint); color:var(--red); }
+  .sev-chip.moderate{ background:var(--amber-tint); color:#8A6614; }
+  .sev-chip.pass{ background:var(--green-tint); color:var(--green); }
+  .violation-desc{ font-size:11.5px; color:var(--text-soft); line-height:1.5; margin-bottom:8px; }
+  .violation-meta{ display:flex; align-items:center; gap:6px; font-size:10.5px; color:var(--text-soft); font-weight:600; }
+
+  /* SIGN-OFF */
+  .signoff-card{ background:var(--white); border:1px solid var(--border); border-radius:var(--radius-md); padding:15px; margin-bottom:8px; }
+  .signoff-row{ display:flex; align-items:center; gap:12px; margin-bottom:12px; }
+  .signoff-row:last-child{ margin-bottom:0; }
+  .signoff-avatar{ width:36px; height:36px; border-radius:50%; background:var(--navy-tint); color:var(--navy); display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:800; flex-shrink:0; }
+  .signoff-info .n{ font-size:12.5px; font-weight:700; }
+  .signoff-info .r{ font-size:11px; color:var(--text-soft); }
+
+  .home-indicator{ display:flex; justify-content:center; padding:8px 0 4px; background:var(--white); }
+  .home-indicator::before{ content:""; width:134px; height:5px; border-radius:3px; background:#00000030; }
+</style>
+</head>
+<body>
+<div class="device">
+
+  <div class="statusbar">
+    <span>9:41</span>
+    <div class="icons">
+      <svg width="16" height="11" viewBox="0 0 16 11" fill="none"><rect x="0" y="6" width="3" height="5" rx="0.5" fill="#1B1D29"/><rect x="4.5" y="4" width="3" height="7" rx="0.5" fill="#1B1D29"/><rect x="9" y="2" width="3" height="9" rx="0.5" fill="#1B1D29"/><rect x="13.5" y="0" width="3" height="11" rx="0.5" fill="#1B1D29"/></svg>
+      <svg width="24" height="11" viewBox="0 0 24 11" fill="none"><rect x="0.5" y="0.5" width="21" height="10" rx="2.5" stroke="#1B1D29"/><rect x="2" y="2" width="15" height="7" rx="1.3" fill="#1B1D29"/><rect x="22.5" y="3.5" width="1.5" height="4" rx="0.7" fill="#1B1D29"/></svg>
+    </div>
+  </div>
+
+  <div class="top-bar">
+    <a class="back-btn" href="19_Mobile_ComplianceReport.html"><svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M15 5l-7 7 7 7" stroke="var(--navy)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+    <div class="top-title">
+      <div class="name">Full Compliance Report</div>
+      <div class="sub">Cebu Tech Summit 2026</div>
+    </div>
+    <div class="share-btn" onclick="alert('Opening export options…')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M12 3v12M7 10l5 5 5-5M4 21h16" stroke="var(--navy)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+  </div>
+
+  <div class="content">
+
+    <div class="meta-row">
+      <div class="meta-item"><div class="lbl">EVALUATED</div><div class="val">Jul 3, 3:45 PM</div></div>
+      <div class="meta-item"><div class="lbl">STANDARD</div><div class="val">RA 9514 / NFPA 101</div></div>
+      <div class="meta-item"><div class="lbl">RUN TYPE</div><div class="val">Lunch Break run</div></div>
+    </div>
+
+    <div class="section-label">SCORE HISTORY</div>
+    <div class="history-track">
+      <div class="history-chart">
+        <div class="history-bar" style="height:52%;"><div class="pct">64%</div></div>
+        <div class="history-bar" style="height:60%;"><div class="pct">71%</div></div>
+        <div class="history-bar" style="height:64%;"><div class="pct">76%</div></div>
+        <div class="history-bar" style="height:70%;"><div class="pct">80%</div></div>
+        <div class="history-bar current" style="height:78%;"><div class="pct">85%</div></div>
+      </div>
+      <div class="history-labels">
+        <span>v1</span><span>v2</span><span>v3</span><span>v4</span><span>v5 (now)</span>
+      </div>
+    </div>
+
+    <div class="section-label">BY CATEGORY</div>
+    <div class="cat-list">
+      <div class="cat-row">
+        <div class="cat-ico red"><svg width="17" height="17" viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="16" rx="2" stroke="var(--red)" stroke-width="1.6"/><path d="M21 12h-5l-2 3h-4l-2-3H3" stroke="var(--red)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <div class="cat-info">
+          <div class="cat-name">Layout &amp; Egress</div>
+          <div class="cat-bar-track"><div class="cat-bar-fill" style="width:62%; background:var(--red);"></div></div>
+        </div>
+        <div class="cat-pct" style="color:var(--red);">62%</div>
+      </div>
+      <div class="cat-row">
+        <div class="cat-ico amber"><svg width="17" height="17" viewBox="0 0 24 24" fill="none"><path d="M12 2v20M4.5 6l15 12M19.5 6l-15 12" stroke="#8A6614" stroke-width="1.6" stroke-linecap="round"/></svg></div>
+        <div class="cat-info">
+          <div class="cat-name">Equipment Placement</div>
+          <div class="cat-bar-track"><div class="cat-bar-fill" style="width:78%; background:var(--amber);"></div></div>
+        </div>
+        <div class="cat-pct" style="color:#8A6614;">78%</div>
+      </div>
+      <div class="cat-row">
+        <div class="cat-ico green"><svg width="17" height="17" viewBox="0 0 24 24" fill="none"><path d="M20 6L9 17l-5-5" stroke="var(--green)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <div class="cat-info">
+          <div class="cat-name">Clearance</div>
+          <div class="cat-bar-track"><div class="cat-bar-fill" style="width:96%; background:var(--green);"></div></div>
+        </div>
+        <div class="cat-pct" style="color:var(--green);">96%</div>
+      </div>
+    </div>
+
+    <div class="section-label">ALL CHECKS (19)</div>
+    <div class="violation-list">
+
+      <div class="violation-card">
+        <div class="violation-top"><div class="violation-title">Fire extinguisher missing</div><div class="sev-chip critical">Critical</div></div>
+        <div class="violation-desc">Mounted bracket near Exit A is empty.</div>
+        <div class="violation-meta">RA 9514 §6.2</div>
+      </div>
+
+      <div class="violation-card">
+        <div class="violation-top"><div class="violation-title">Exit width below minimum</div><div class="sev-chip critical">Critical</div></div>
+        <div class="violation-desc">Main exit measured at 1.1m, below the 1.8m minimum.</div>
+        <div class="violation-meta">RA 9514 §6.5</div>
+      </div>
+
+      <div class="violation-card warn">
+        <div class="violation-top"><div class="violation-title">Crowd density near food area</div><div class="sev-chip moderate">Moderate</div></div>
+        <div class="violation-desc">Peak count of 86 exceeds comfortable density threshold.</div>
+        <div class="violation-meta">RA 9514 §6.2</div>
+      </div>
+
+      <div class="violation-card warn">
+        <div class="violation-top"><div class="violation-title">Signage not illuminated</div><div class="sev-chip moderate">Moderate</div></div>
+        <div class="violation-desc">Exit sign above rear door lacks backup illumination.</div>
+        <div class="violation-meta">RA 9514 §6.9</div>
+      </div>
+
+      <div class="violation-card passed">
+        <div class="violation-top"><div class="violation-title">Restroom accessibility</div><div class="sev-chip pass">Passed</div></div>
+        <div class="violation-desc">Clear path and signage meet accessibility requirements.</div>
+        <div class="violation-meta">RA 9514 §6.8</div>
+      </div>
+
+      <div class="violation-card passed">
+        <div class="violation-top"><div class="violation-title">Aisle clearance width</div><div class="sev-chip pass">Passed</div></div>
+        <div class="violation-desc">All rows meet the recommended 1.1m minimum aisle width.</div>
+        <div class="violation-meta">NFPA 101 §7.3</div>
+      </div>
+
+    </div>
+
+    <div class="section-label">EVALUATION TRAIL</div>
+    <div class="signoff-card">
+      <div class="signoff-row">
+        <div class="signoff-avatar">RE</div>
+        <div class="signoff-info"><div class="n">Rule Engine — auto-evaluated</div><div class="r">Jul 3, 2026 · 3:45 PM</div></div>
+      </div>
+      <div class="signoff-row">
+        <div class="signoff-avatar">BM</div>
+        <div class="signoff-info"><div class="n">Reviewed by Bryce Mendoza</div><div class="r">Jul 3, 2026 · 4:02 PM</div></div>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="home-indicator"></div>
+</div>
+</body>
+</html>

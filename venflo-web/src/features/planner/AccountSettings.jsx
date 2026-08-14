@@ -1,98 +1,184 @@
 import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { updateProfile, changePassword, upgradeTier } from '../../store/authSlice';
+import { updateProfile, changePassword, upgradeTier, revokeAllSessions } from '../../store/authSlice';
+import { IconUpload, IconTrash, IconLock, IconMonitor, IconSmartphone } from '../../components/icons/Icons';
 
 export default function AccountSettings() {
   const dispatch = useDispatch();
-  const { currentUser } = useSelector((state) => state.auth);
+  const { currentUser, sessions } = useSelector((state) => state.auth);
+
+  /* Local form state */
   const [firstName, setFirstName] = useState(currentUser?.User_FirstName || '');
   const [lastName, setLastName] = useState(currentUser?.User_LastName || '');
   const [email, setEmail] = useState(currentUser?.User_Email || '');
   const [company, setCompany] = useState(currentUser?.User_Company || '');
-  const [currentPW, setCurrentPW] = useState('');
-  const [newPW, setNewPW] = useState('');
+  const [twoFA, setTwoFA] = useState(currentUser?.User_2FAEnabled || false);
   const [saved, setSaved] = useState(false);
 
-  const handleSaveProfile = () => {
+  /* Original values for Discard */
+  const origFirstName = currentUser?.User_FirstName || '';
+  const origLastName = currentUser?.User_LastName || '';
+  const origEmail = currentUser?.User_Email || '';
+  const origCompany = currentUser?.User_Company || '';
+
+  const isDirty = firstName !== origFirstName || lastName !== origLastName || email !== origEmail || company !== origCompany;
+
+  const handleDiscard = () => {
+    setFirstName(origFirstName);
+    setLastName(origLastName);
+    setEmail(origEmail);
+    setCompany(origCompany);
+  };
+
+  const handleSaveAll = () => {
     dispatch(updateProfile({ User_FirstName: firstName, User_LastName: lastName, User_Email: email, User_Company: company }));
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   };
 
-  const handleChangePassword = () => {
-    if (newPW.length >= 6) {
-      dispatch(changePassword(newPW));
-      setCurrentPW('');
-      setNewPW('');
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2000);
-    }
+  const isFree = currentUser?.User_Tier === 'free';
+  const getInitials = () => {
+    const f = currentUser?.User_FirstName?.[0] || '';
+    const l = currentUser?.User_LastName?.[0] || '';
+    return (f + l).toUpperCase() || '?';
   };
 
-  const isFree = currentUser?.User_Tier === 'free';
-
   return (
-    <div className="max-w-2xl mx-auto space-y-6">
-      <h1 className="text-xl font-bold text-venflo-gray-900">Account Settings</h1>
-      {saved && <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-sm text-green-800">✅ Changes saved successfully.</div>}
+    <div className="max-w-3xl mx-auto space-y-5">
+      {saved && <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-sm text-green-800 font-medium">Changes saved successfully.</div>}
 
-      {/* Profile */}
-      <div className="bg-white rounded-xl border border-venflo-gray-200 p-6 space-y-4">
-        <h2 className="font-semibold text-venflo-gray-900">Profile</h2>
+      {/* Page Header */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-[22px] font-bold text-venflo-gray-900" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Account Settings</h1>
+          <p className="text-[13px] text-venflo-text-soft mt-0.5">Manage your profile, password, and active sessions.</p>
+        </div>
+        <button onClick={handleSaveAll}
+          className="px-6 py-2.5 bg-venflo-blue text-white rounded-lg text-[13px] font-bold hover:bg-venflo-blue-light transition-colors">
+          Save All Changes
+        </button>
+      </div>
+
+      {/* Profile Card */}
+      <div className="bg-white rounded-xl border border-venflo-border p-6">
+        <h2 className="text-[15px] font-bold text-venflo-gray-900 mb-4">Profile</h2>
+        {/* Avatar */}
+        <div className="flex items-center gap-4 mb-5">
+          <div className="w-16 h-16 rounded-full bg-venflo-blue text-white flex items-center justify-center text-[20px] font-bold flex-shrink-0">
+            {getInitials()}
+          </div>
+          <div className="flex gap-2.5">
+            <button className="flex items-center gap-1.5 px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC] transition-colors">
+              <IconUpload size={13} />
+              Upload New Photo
+            </button>
+            <button className="flex items-center gap-1.5 px-4 py-2 border border-[#F3C9C9] rounded-lg text-[12px] font-semibold text-venflo-red hover:bg-venflo-red-tint transition-colors">
+              <IconTrash size={13} />
+              Remove
+            </button>
+          </div>
+        </div>
+        {/* Form fields */}
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <label className="block text-sm font-medium text-venflo-gray-700 mb-1">First Name</label>
+            <label className="block text-[12.5px] font-semibold text-venflo-gray-700 mb-1">First Name</label>
             <input type="text" value={firstName} onChange={(e) => setFirstName(e.target.value)}
-              className="w-full px-3 py-2 border border-venflo-gray-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-venflo-blue" />
+              className="w-full px-3 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none focus:ring-2 focus:ring-venflo-blue text-venflo-gray-900" />
           </div>
           <div>
-            <label className="block text-sm font-medium text-venflo-gray-700 mb-1">Last Name</label>
+            <label className="block text-[12.5px] font-semibold text-venflo-gray-700 mb-1">Last Name</label>
             <input type="text" value={lastName} onChange={(e) => setLastName(e.target.value)}
-              className="w-full px-3 py-2 border border-venflo-gray-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-venflo-blue" />
+              className="w-full px-3 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none focus:ring-2 focus:ring-venflo-blue text-venflo-gray-900" />
           </div>
         </div>
-        <div>
-          <label className="block text-sm font-medium text-venflo-gray-700 mb-1">Email</label>
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)}
-            className="w-full px-3 py-2 border border-venflo-gray-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-venflo-blue" />
+        <div className="grid grid-cols-2 gap-4 mt-4">
+          <div>
+            <label className="block text-[12.5px] font-semibold text-venflo-gray-700 mb-1">Email</label>
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)}
+              className="w-full px-3 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none focus:ring-2 focus:ring-venflo-blue text-venflo-gray-900" />
+            <p className="text-[11px] text-venflo-text-soft mt-1">Changing your email will require re-verification.</p>
+          </div>
+          <div>
+            <label className="block text-[12.5px] font-semibold text-venflo-gray-700 mb-1">Company</label>
+            <input type="text" value={company} onChange={(e) => setCompany(e.target.value)}
+              className="w-full px-3 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none focus:ring-2 focus:ring-venflo-blue text-venflo-gray-900" />
+          </div>
         </div>
-        <div>
-          <label className="block text-sm font-medium text-venflo-gray-700 mb-1">Company</label>
-          <input type="text" value={company} onChange={(e) => setCompany(e.target.value)}
-            className="w-full px-3 py-2 border border-venflo-gray-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-venflo-blue" />
-        </div>
-        <button onClick={handleSaveProfile}
-          className="px-6 py-2 bg-venflo-blue text-white rounded-lg text-sm font-semibold hover:bg-venflo-blue-light">
-          Save Profile
-        </button>
       </div>
 
-      {/* Password */}
-      <div className="bg-white rounded-xl border border-venflo-gray-200 p-6 space-y-4">
-        <h2 className="font-semibold text-venflo-gray-900">Change Password</h2>
-        <div>
-          <label className="block text-sm font-medium text-venflo-gray-700 mb-1">Current Password</label>
-          <input type="password" value={currentPW} onChange={(e) => setCurrentPW(e.target.value)}
-            className="w-full px-3 py-2 border border-venflo-gray-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-venflo-blue" />
-        </div>
-        <div>
-          <label className="block text-sm font-medium text-venflo-gray-700 mb-1">New Password</label>
-          <input type="password" value={newPW} onChange={(e) => setNewPW(e.target.value)}
-            className="w-full px-3 py-2 border border-venflo-gray-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-venflo-blue" />
-        </div>
-        <button onClick={handleChangePassword}
-          className="px-6 py-2 bg-venflo-blue text-white rounded-lg text-sm font-semibold hover:bg-venflo-blue-light">
-          Update Password
-        </button>
-      </div>
+      {/* Security Card */}
+      <div className="bg-white rounded-xl border border-venflo-border p-6 space-y-5">
+        <h2 className="text-[15px] font-bold text-venflo-gray-900">Security</h2>
 
-      {/* Tier / Premium upsell */}
-      <div className="bg-white rounded-xl border border-venflo-gray-200 p-6 space-y-4">
-        <h2 className="font-semibold text-venflo-gray-900">Plan</h2>
+        {/* Password Row */}
         <div className="flex items-center justify-between">
           <div>
-            <p className="font-bold text-lg capitalize">{currentUser?.User_Tier} Plan</p>
-            <p className="text-sm text-venflo-gray-500">
+            <p className="text-[13px] font-semibold text-venflo-gray-900">Password</p>
+            <p className="text-[11.5px] text-venflo-text-soft">Last changed 3 months ago. Changing your password requires your current password.</p>
+          </div>
+          <button className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC] transition-colors flex-shrink-0">
+            Update Password
+          </button>
+        </div>
+
+        {/* Two-Factor Authentication */}
+        <div className="flex items-center justify-between pt-1">
+          <div className="flex items-center gap-2.5">
+            <IconLock size={16} className="text-venflo-text-soft" />
+            <div>
+              <div className="flex items-center gap-2">
+                <p className="text-[13px] font-semibold text-venflo-gray-900">Two-Factor Authentication</p>
+                <span className={`status-chip ${twoFA ? 'enabled' : 'disabled-chip'}`}>{twoFA ? 'ENABLED' : 'DISABLED'}</span>
+              </div>
+              <p className="text-[11.5px] text-venflo-text-soft mt-0.5">Add an extra layer of security to your account by requiring an OTP during login.</p>
+            </div>
+          </div>
+          <label className={`toggle-switch ${twoFA ? '' : ''}`}>
+            <input type="checkbox" checked={twoFA} onChange={() => setTwoFA(!twoFA)} />
+            <span className="toggle-bg" />
+            <span className="toggle-knob" />
+          </label>
+        </div>
+      </div>
+
+      {/* Current Sessions Card */}
+      <div className="bg-white rounded-xl border border-venflo-border p-6">
+        <h2 className="text-[15px] font-bold text-venflo-gray-900 mb-4">Current Session</h2>
+        <div className="space-y-3">
+          {sessions.map((s) => (
+            <div key={s.id} className="flex items-center gap-3.5 py-2">
+              {s.icon === 'monitor' ? <IconMonitor size={17} className="text-venflo-text-soft flex-shrink-0" /> : <IconSmartphone size={17} className="text-venflo-text-soft flex-shrink-0" />}
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-[13px] font-semibold text-venflo-gray-900">{s.device}</span>
+                  {s.isCurrent && <span className="status-chip this-device">This Device</span>}
+                </div>
+                <p className="text-[11.5px] text-venflo-text-soft">{s.location} &middot; {s.lastActive}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Danger Zone */}
+      <div className="bg-venflo-red-tint border border-[#F3C9C9] rounded-xl p-5 flex items-center justify-between">
+        <div>
+          <h3 className="text-[14px] font-bold text-venflo-red">Revoke All Sessions</h3>
+          <p className="text-[12px] text-venflo-red/70 mt-0.5">Signs you out of every device, including this one. You will need to log in again.</p>
+        </div>
+        <button onClick={() => dispatch(revokeAllSessions())}
+          className="px-5 py-2.5 bg-venflo-red text-white rounded-lg text-[12px] font-bold hover:bg-red-700 transition-colors flex-shrink-0">
+          Revoke All Sessions
+        </button>
+      </div>
+
+      {/* Plan / Tier (keep existing enhancement) */}
+      <div className="bg-white rounded-xl border border-venflo-border p-6">
+        <h2 className="text-[15px] font-bold text-venflo-gray-900 mb-3">Plan</h2>
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="font-bold text-lg capitalize text-venflo-gray-900">{currentUser?.User_Tier} Plan</p>
+            <p className="text-[12.5px] text-venflo-text-soft">
               {isFree
                 ? '2 projects max, standard assets, no simulation or BFP export.'
                 : 'Unlimited projects, AI capture, Pro assets, simulation, BFP export, offline sync.'}
@@ -100,7 +186,7 @@ export default function AccountSettings() {
           </div>
           {isFree ? (
             <button onClick={() => dispatch(upgradeTier())}
-              className="px-6 py-2 bg-venflo-accent text-venflo-blue-dark rounded-lg text-sm font-bold hover:bg-venflo-accent-light">
+              className="px-6 py-2.5 bg-venflo-accent text-venflo-blue-dark rounded-lg text-[13px] font-bold hover:bg-venflo-accent-light transition-colors flex-shrink-0">
               Upgrade to Premium
             </button>
           ) : (
@@ -108,17 +194,35 @@ export default function AccountSettings() {
           )}
         </div>
         {isFree && (
-          <div className="grid grid-cols-2 gap-2 text-xs text-venflo-gray-500">
+          <div className="grid grid-cols-2 gap-2 text-[12px] text-venflo-text-soft mt-4 pt-4 border-t border-venflo-border">
             <div>✅ 2 Active Projects</div>
             <div>✅ Standard Asset Library</div>
             <div>✅ Real-Time Compliance</div>
             <div>✅ Fire Code KB</div>
-            <div className="text-venflo-gray-400">🔒 AI Venue Capture</div>
-            <div className="text-venflo-gray-400">🔒 Pro Asset Library</div>
-            <div className="text-venflo-gray-400">🔒 Crowd Simulation</div>
-            <div className="text-venflo-gray-400">🔒 BFP Audit Export</div>
+            <div className="text-venflo-gray-300">🔒 AI Venue Capture</div>
+            <div className="text-venflo-gray-300">🔒 Pro Asset Library</div>
+            <div className="text-venflo-gray-300">🔒 Crowd Simulation</div>
+            <div className="text-venflo-gray-300">🔒 BFP Audit Export</div>
           </div>
         )}
+      </div>
+
+      {/* Footer Bar */}
+      <div className="flex items-center justify-end gap-3 pt-1">
+        <button onClick={handleDiscard}
+          className={`px-5 py-2.5 border border-venflo-border rounded-lg text-[13px] font-semibold transition-colors ${
+            isDirty ? 'text-venflo-text hover:bg-[#F7F8FC]' : 'text-venflo-gray-300 cursor-not-allowed'
+          }`}
+          disabled={!isDirty}>
+          Discard Changes
+        </button>
+        <button onClick={handleSaveAll}
+          className={`px-6 py-2.5 rounded-lg text-[13px] font-bold transition-colors ${
+            isDirty ? 'bg-venflo-blue text-white hover:bg-venflo-blue-light' : 'bg-venflo-blue/50 text-white/70 cursor-not-allowed'
+          }`}
+          disabled={!isDirty}>
+          Save All Changes
+        </button>
       </div>
     </div>
   );

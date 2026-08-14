@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>VenFlo Admin — System Command Center</title>
+<style>
+  :root{
+    --navy:#1A2B6D;
+    --navy-dark:#132057;
+    --navy-deep:#0E1740;
+    --navy-tint:#EEF0F9;
+    --white:#FFFFFF;
+    --bg:#F5F6FA;
+    --text:#1B1D29;
+    --text-soft:#6B7280;
+    --border:#E2E5EE;
+    --green:#1E8E5A;
+    --green-tint:#E7F5EE;
+    --amber:#E0A82E;
+    --amber-tint:#FDF3E1;
+    --red:#D33B3B;
+    --red-tint:#FCEBEB;
+    --blue-tint:#EAF0FF;
+    --radius-sm:8px;
+    --radius-md:12px;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{
+    font-family:-apple-system, "Inter", "Segoe UI", Helvetica, Arial, sans-serif;
+    background:var(--bg);
+    color:var(--text);
+    display:flex;
+    justify-content:center;
+  }
+  .app{ width:1440px; max-width:1440px; min-width:1024px; min-height:100vh; display:flex; }
+
+  /* ---------- ADMIN SIDEBAR (dark, full height) ---------- */
+  .admin-sidebar{
+    width:236px; min-width:236px; min-height:100vh;
+    background:linear-gradient(180deg, var(--navy-deep) 0%, var(--navy-dark) 100%);
+    padding:26px 18px; display:flex; flex-direction:column; justify-content:space-between;
+  }
+  .admin-logo{ display:flex; align-items:center; gap:9px; color:var(--white); font-weight:800; font-size:17px; letter-spacing:0.4px; padding:0 8px; }
+  .admin-logo-sub{ font-size:11px; color:rgba(255,255,255,0.45); padding:2px 8px 26px 34px; }
+  .admin-menu-label{ font-size:10.5px; font-weight:700; color:rgba(255,255,255,0.35); letter-spacing:0.09em; padding:0 10px 10px; }
+  .admin-menu-item{
+    display:flex; align-items:center; gap:11px; padding:11px 12px; border-radius:9px;
+    font-size:13.5px; font-weight:600; color:rgba(255,255,255,0.62); cursor:pointer; margin-bottom:3px;
+  }
+  .admin-menu-item svg{ flex-shrink:0; }
+  .admin-menu-item.active{ background:rgba(255,255,255,0.13); color:var(--white); }
+  .admin-menu-item:not(.active):hover{ background:rgba(255,255,255,0.06); color:var(--white); }
+
+  .admin-profile{
+    display:flex; align-items:center; gap:10px; padding:14px 10px 4px;
+    border-top:1px solid rgba(255,255,255,0.1); margin-top:10px;
+  }
+  .admin-avatar{
+    width:36px; height:36px; border-radius:50%; background:#4C5FA8; flex-shrink:0;
+    display:flex; align-items:center; justify-content:center; overflow:hidden;
+  }
+  .admin-profile-name{ font-size:13px; font-weight:700; color:var(--white); }
+  .admin-profile-email{ font-size:10.5px; color:rgba(255,255,255,0.45); }
+
+  /* ---------- MAIN ---------- */
+  .admin-main{ flex:1; padding:28px 34px; min-width:0; }
+
+  .topbar{ display:flex; align-items:center; justify-content:space-between; margin-bottom:24px; }
+  .search-box{
+    display:flex; align-items:center; gap:8px; width:340px;
+    border:1px solid var(--border); border-radius:var(--radius-sm); padding:9px 13px;
+    background:var(--white);
+  }
+  .search-box input{ border:none; outline:none; background:transparent; font-size:13px; width:100%; color:var(--text); }
+  .topbar-right{ display:flex; align-items:center; gap:14px; }
+  .icon-pill{
+    width:36px; height:36px; border-radius:50%; background:var(--white); border:1px solid var(--border);
+    display:flex; align-items:center; justify-content:center; position:relative; cursor:pointer;
+  }
+  .icon-pill .dot-badge{
+    position:absolute; top:6px; right:7px; width:7px; height:7px; border-radius:50%; background:var(--red); border:1.5px solid var(--white);
+  }
+  .clock-chip{ font-size:12px; color:var(--text-soft); font-weight:600; }
+
+  .page-head{ margin-bottom:22px; }
+  .page-title{ font-size:22px; font-weight:700; }
+  .page-sub{ font-size:13px; color:var(--text-soft); margin-top:4px; }
+
+  /* ---------- STAT CARDS ---------- */
+  .stats-row{ display:flex; gap:16px; margin-bottom:20px; }
+  .stat-card{ flex:1; background:var(--white); border:1px solid var(--border); border-radius:var(--radius-md); padding:18px 20px; }
+  .stat-top{ display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; }
+  .stat-label{ font-size:11px; font-weight:700; color:var(--text-soft); letter-spacing:0.06em; }
+  .stat-icon{ width:28px; height:28px; border-radius:7px; background:var(--navy-tint); display:flex; align-items:center; justify-content:center; }
+  .stat-icon.red-bg{ background:var(--red-tint); }
+  .stat-icon.amber-bg{ background:var(--amber-tint); }
+  .stat-value-row{ display:flex; align-items:baseline; gap:10px; }
+  .stat-value{ font-size:28px; font-weight:700; letter-spacing:-0.01em; }
+  .pill{ font-size:11px; font-weight:700; padding:3px 8px; border-radius:20px; }
+  .pill.green{ background:var(--green-tint); color:var(--green); }
+  .pill.red{ background:var(--red-tint); color:var(--red); }
+  .pill.live{ background:var(--green-tint); color:var(--green); display:inline-flex; align-items:center; gap:5px; }
+  .pill.live .dot{ width:6px; height:6px; border-radius:50%; background:var(--green); }
+
+  /* ---------- SYSTEM HEALTH STRIP ---------- */
+  .health-strip{
+    display:flex; align-items:stretch; background:var(--white); border:1px solid var(--border);
+    border-radius:var(--radius-md); margin-bottom:26px; overflow:hidden;
+  }
+  .health-item{ flex:1; padding:16px 22px; display:flex; align-items:center; gap:14px; }
+  .health-item + .health-item{ border-left:1px solid var(--border); }
+  .health-dot{ width:10px; height:10px; border-radius:50%; background:var(--green); box-shadow:0 0 0 4px var(--green-tint); flex-shrink:0; }
+  .health-dot.amber{ background:var(--amber); box-shadow:0 0 0 4px var(--amber-tint); }
+  .health-label{ font-size:11px; font-weight:700; color:var(--text-soft); letter-spacing:0.05em; }
+  .health-value{ font-size:16px; font-weight:700; margin-top:2px; }
+
+  /* ---------- NAV CARDS (carousel) ---------- */
+  .section-head-row{ display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; }
+  .section-title{ font-size:13px; font-weight:700; color:var(--text); }
+  .nav-arrows{ display:flex; gap:8px; }
+  .nav-arrow-btn{
+    width:32px; height:32px; border-radius:8px; border:1px solid var(--border); background:var(--white);
+    cursor:pointer; display:flex; align-items:center; justify-content:center;
+  }
+  .nav-arrow-btn:hover{ background:var(--navy-tint); border-color:var(--navy); }
+  .nav-cards-wrap{ overflow:hidden; margin-bottom:28px; }
+  .nav-cards-track{ display:flex; gap:16px; overflow-x:auto; scroll-behavior:smooth; padding-bottom:4px; }
+  .nav-cards-track::-webkit-scrollbar{ display:none; }
+  .nav-card{
+    min-width:250px; background:var(--white); border:1px solid var(--border); border-radius:var(--radius-md);
+    padding:18px; display:flex; flex-direction:column; gap:12px;
+  }
+  .nav-card-icon{ width:38px; height:38px; border-radius:10px; background:var(--navy-tint); display:flex; align-items:center; justify-content:center; }
+  .nav-card-icon.red{ background:var(--red-tint); }
+  .nav-card-title{ font-size:14.5px; font-weight:700; }
+  .nav-card-desc{ font-size:12px; color:var(--text-soft); line-height:1.5; flex:1; }
+  .nav-card-meta{ font-size:11px; font-weight:700; color:var(--green); }
+  .nav-card-meta.warn{ color:var(--red); }
+  .launch-btn{
+    background:var(--navy); color:var(--white); border:none; border-radius:var(--radius-sm);
+    padding:9px 14px; font-size:12.5px; font-weight:700; cursor:pointer; display:flex; align-items:center;
+    justify-content:center; gap:6px;
+  }
+  .launch-btn:hover{ background:var(--navy-dark); }
+
+  /* ---------- CRITICAL LOGS TABLE ---------- */
+  .table-card{ background:var(--white); border:1px solid var(--border); border-radius:var(--radius-md); overflow:hidden; }
+  table{ width:100%; border-collapse:collapse; }
+  thead th{
+    text-align:left; font-size:11px; font-weight:700; color:var(--text-soft); letter-spacing:0.05em;
+    padding:12px 18px; border-bottom:1px solid var(--border); background:#FBFBFD; white-space:nowrap;
+  }
+  tbody td{ padding:14px 18px; font-size:13px; border-bottom:1px solid var(--border); vertical-align:middle; }
+  tbody tr:last-child td{ border-bottom:none; }
+  tbody tr:hover{ background:#FBFBFD; }
+  .sev-chip{ display:inline-flex; align-items:center; gap:6px; font-size:11.5px; font-weight:700; padding:4px 10px; border-radius:20px; }
+  .sev-chip.critical{ background:var(--red-tint); color:var(--red); }
+  .sev-chip.warning{ background:var(--amber-tint); color:var(--amber); }
+  .sev-chip .dot{ width:6px; height:6px; border-radius:50%; background:currentColor; }
+  .log-event{ font-weight:700; }
+  .log-time{ color:var(--text-soft); font-size:12px; }
+  .view-link{ font-size:12.5px; font-weight:700; color:var(--navy); cursor:pointer; background:none; border:none; }
+  .table-footer{ display:flex; align-items:center; justify-content:space-between; padding:14px 18px; border-top:1px solid var(--border); }
+  .ghost-btn{
+    background:var(--white); border:1px solid var(--border); border-radius:var(--radius-sm);
+    padding:8px 14px; font-size:12px; font-weight:600; color:var(--text); display:flex; align-items:center; gap:6px; cursor:pointer;
+  }
+  .ghost-btn:hover{ background:#F7F8FC; }
+
+  @media (max-width:1024px){
+    .app{ width:1024px; }
+    .search-box{ width:260px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- ADMIN SIDEBAR -->
+  <div class="admin-sidebar">
+    <div>
+      <div class="admin-logo">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M12 2L3 7v6c0 5 4 8.5 9 9 5-.5 9-4 9-9V7l-9-5z" stroke="white" stroke-width="1.6"/><path d="M9 12l2 2 4-4" stroke="white" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        VENFLO
+      </div>
+      <div class="admin-logo-sub">Administrator</div>
+
+      <div class="admin-menu-item active">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.6"/><rect x="13" y="3" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.6"/><rect x="3" y="13" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.6"/><rect x="13" y="13" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.6"/></svg>
+        Dashboard
+      </div>
+      <div class="admin-menu-item">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="currentColor" stroke-width="1.6"/><path d="M9 13h6M9 17h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        System Logs
+      </div>
+      <div class="admin-menu-item">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><circle cx="9" cy="8" r="3.2" stroke="currentColor" stroke-width="1.6"/><path d="M3.5 20c0-3.5 2.5-6 5.5-6s5.5 2.5 5.5 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M15.5 4.5a3.2 3.2 0 010 6.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M15 14.3c2.5.5 4.5 2.7 4.5 5.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        Manage Accounts
+      </div>
+      <div class="admin-menu-item">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z" stroke="currentColor" stroke-width="1.6"/></svg>
+        Fire Code Rules
+      </div>
+      <div class="admin-menu-item">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="12" rx="1.5" stroke="currentColor" stroke-width="1.6"/><path d="M8 20h8M12 16v4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        Display Management
+      </div>
+      <div class="admin-menu-item">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.6"/><path d="M12 3v3M12 18v3M4.2 7.5l2.6 1.5M17.2 15l2.6 1.5M4.2 16.5l2.6-1.5M17.2 9l2.6-1.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        Settings
+      </div>
+    </div>
+
+    <div class="admin-profile">
+      <div class="admin-avatar">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="8" r="4" fill="white" fill-opacity="0.85"/><path d="M4 20c0-4 3.5-7 8-7s8 3 8 7" fill="white" fill-opacity="0.85"/></svg>
+      </div>
+      <div>
+        <div class="admin-profile-name">System Administrator</div>
+        <div class="admin-profile-email">bryceweenieelich78@gmail.com</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MAIN -->
+  <div class="admin-main">
+
+    <div class="topbar">
+      <div class="search-box">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="#6B7280" stroke-width="1.8"/><path d="M21 21l-4-4" stroke="#6B7280" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <input type="text" placeholder="Search system — users, logs, rules, devices...">
+      </div>
+      <div class="topbar-right">
+        <div class="clock-chip" id="clockChip">Loading time...</div>
+        <div class="icon-pill" title="Notifications">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9" stroke="#1B1D29" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M13.7 21a2 2 0 01-3.4 0" stroke="#1B1D29" stroke-width="1.6" stroke-linecap="round"/></svg>
+          <div class="dot-badge"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="page-head">
+      <div class="page-title">System Command Center</div>
+      <div class="page-sub">Live platform health, access activity, and the modules that need your attention right now.</div>
+    </div>
+
+    <!-- TOP-LEVEL METRICS -->
+    <div class="stats-row">
+      <div class="stat-card">
+        <div class="stat-top">
+          <span class="stat-label">ACTIVE USERS</span>
+          <div class="stat-icon">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="9" cy="8" r="3.2" stroke="#1A2B6D" stroke-width="1.6"/><path d="M3.5 20c0-3.5 2.5-6 5.5-6s5.5 2.5 5.5 6" stroke="#1A2B6D" stroke-width="1.6" stroke-linecap="round"/><path d="M15.5 4.5a3.2 3.2 0 010 6.3" stroke="#1A2B6D" stroke-width="1.6" stroke-linecap="round"/><path d="M15 14.3c2.5.5 4.5 2.7 4.5 5.7" stroke="#1A2B6D" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </div>
+        </div>
+        <div class="stat-value-row">
+          <div class="stat-value">1,284</div>
+          <span class="pill live"><span class="dot"></span>84 online</span>
+        </div>
+      </div>
+
+      <div class="stat-card">
+        <div class="stat-top">
+          <span class="stat-label">ACTIVE RULES</span>
+          <div class="stat-icon">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z" stroke="#1A2B6D" stroke-width="1.6"/></svg>
+          </div>
+        </div>
+        <div class="stat-value-row">
+          <div class="stat-value">46</div>
+          <span class="pill green">+3 this month</span>
+        </div>
+      </div>
+
+      <div class="stat-card">
+        <div class="stat-top">
+          <span class="stat-label">CRITICAL LOGS</span>
+          <div class="stat-icon red-bg">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M12 3l9 16H3l9-16z" stroke="#D33B3B" stroke-width="1.6" stroke-linejoin="round"/><path d="M12 10v4" stroke="#D33B3B" stroke-width="1.6" stroke-linecap="round"/><circle cx="12" cy="17" r="0.8" fill="#D33B3B"/></svg>
+          </div>
+        </div>
+        <div class="stat-value-row">
+          <div class="stat-value">7</div>
+          <span class="pill red">Needs review</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- SYSTEM HEALTH STRIP -->
+    <div class="health-strip">
+      <div class="health-item">
+        <div class="health-dot"></div>
+        <div>
+          <div class="health-label">SYSTEM STATUS</div>
+          <div class="health-value">All Systems Operational</div>
+        </div>
+      </div>
+      <div class="health-item">
+        <div class="health-dot"></div>
+        <div>
+          <div class="health-label">UPTIME (30D)</div>
+          <div class="health-value">99.98%</div>
+        </div>
+      </div>
+      <div class="health-item">
+        <div class="health-dot"></div>
+        <div>
+          <div class="health-label">API LATENCY</div>
+          <div class="health-value">142 ms avg</div>
+        </div>
+      </div>
+      <div class="health-item">
+        <div class="health-dot amber"></div>
+        <div>
+          <div class="health-label">QUEUED JOBS</div>
+          <div class="health-value">3 pending</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- NAVIGATION CARDS -->
+    <div class="section-head-row">
+      <div class="section-title">JUMP TO A MODULE</div>
+      <div class="nav-arrows">
+        <button class="nav-arrow-btn" onclick="document.getElementById('navTrack').scrollBy({left:-280, behavior:'smooth'})">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M15 6l-6 6 6 6" stroke="#1B1D29" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button class="nav-arrow-btn" onclick="document.getElementById('navTrack').scrollBy({left:280, behavior:'smooth'})">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M9 6l6 6-6 6" stroke="#1B1D29" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="nav-cards-wrap">
+      <div class="nav-cards-track" id="navTrack">
+
+        <div class="nav-card">
+          <div class="nav-card-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="#1A2B6D" stroke-width="1.6"/><path d="M9 13h6M9 17h6" stroke="#1A2B6D" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </div>
+          <div class="nav-card-title">System Logs</div>
+          <div class="nav-card-desc">Full audit trail of admin and system-level activity, with export and filtering.</div>
+          <div class="nav-card-meta">312 events today</div>
+          <button class="launch-btn" onclick="alert('Opening System Logs viewer...')">
+            Launch Viewer
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M5 12h14M13 6l6 6-6 6" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+
+        <div class="nav-card">
+          <div class="nav-card-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><circle cx="9" cy="8" r="3.2" stroke="#1A2B6D" stroke-width="1.6"/><path d="M3.5 20c0-3.5 2.5-6 5.5-6s5.5 2.5 5.5 6" stroke="#1A2B6D" stroke-width="1.6" stroke-linecap="round"/><path d="M15.5 4.5a3.2 3.2 0 010 6.3" stroke="#1A2B6D" stroke-width="1.6" stroke-linecap="round"/><path d="M15 14.3c2.5.5 4.5 2.7 4.5 5.7" stroke="#1A2B6D" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </div>
+          <div class="nav-card-title">Manage Accounts</div>
+          <div class="nav-card-desc">Oversee system access and control user statuses for event safety and planning.</div>
+          <div class="nav-card-meta warn">7 flags need review</div>
+          <button class="launch-btn" onclick="alert('Opening Manage Accounts...')">
+            Launch Viewer
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M5 12h14M13 6l6 6-6 6" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+
+        <div class="nav-card">
+          <div class="nav-card-icon red">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z" stroke="#D33B3B" stroke-width="1.6"/></svg>
+          </div>
+          <div class="nav-card-title">Fire Code Rules</div>
+          <div class="nav-card-desc">Configure occupancy limits, clearance thresholds, and RA 9514 compliance rules.</div>
+          <div class="nav-card-meta">46 active rules</div>
+          <button class="launch-btn" onclick="alert('Opening Fire Code Rules...')">
+            Launch Viewer
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M5 12h14M13 6l6 6-6 6" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+
+        <div class="nav-card">
+          <div class="nav-card-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="12" rx="1.5" stroke="#1A2B6D" stroke-width="1.6"/><path d="M8 20h8M12 16v4" stroke="#1A2B6D" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </div>
+          <div class="nav-card-title">Display Management</div>
+          <div class="nav-card-desc">Control what's shown on venue signage, kiosks, and floor-side safety displays.</div>
+          <div class="nav-card-meta">18 displays online</div>
+          <button class="launch-btn" onclick="alert('Opening Display Management...')">
+            Launch Viewer
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M5 12h14M13 6l6 6-6 6" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- RECENT CRITICAL LOGS -->
+    <div class="section-head-row">
+      <div class="section-title">RECENT CRITICAL LOGS</div>
+      <button class="ghost-btn" onclick="alert('Opening full System Logs...')">View All</button>
+    </div>
+
+    <div class="table-card">
+      <table>
+        <thead>
+          <tr>
+            <th>Timestamp</th>
+            <th>Event</th>
+            <th>Severity</th>
+            <th>Source</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="log-time">Today, 2:14 PM</td>
+            <td><div class="log-event">Failed 2FA verification (5 attempts)</div></td>
+            <td><span class="sev-chip critical"><span class="dot"></span>Critical</span></td>
+            <td>Auth Service — 203.177.44.12</td>
+            <td><button class="view-link">View Details</button></td>
+          </tr>
+          <tr>
+            <td class="log-time">Today, 1:52 PM</td>
+            <td><div class="log-event">Fire code rule override applied — Hall C</div></td>
+            <td><span class="sev-chip critical"><span class="dot"></span>Critical</span></td>
+            <td>Fire Code Module</td>
+            <td><button class="view-link">View Details</button></td>
+          </tr>
+          <tr>
+            <td class="log-time">Today, 12:30 PM</td>
+            <td><div class="log-event">Account "Marcus Vane" blocked</div></td>
+            <td><span class="sev-chip warning"><span class="dot"></span>Warning</span></td>
+            <td>Manage Accounts</td>
+            <td><button class="view-link">View Details</button></td>
+          </tr>
+          <tr>
+            <td class="log-time">Today, 11:47 AM</td>
+            <td><div class="log-event">API latency exceeded 500ms threshold</div></td>
+            <td><span class="sev-chip critical"><span class="dot"></span>Critical</span></td>
+            <td>System Monitor</td>
+            <td><button class="view-link">View Details</button></td>
+          </tr>
+          <tr>
+            <td class="log-time">Yesterday, 9:05 PM</td>
+            <td><div class="log-event">Display node offline — Kiosk 4B</div></td>
+            <td><span class="sev-chip warning"><span class="dot"></span>Warning</span></td>
+            <td>Display Management</td>
+            <td><button class="view-link">View Details</button></td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="table-footer">
+        <div style="font-size:12px; color:var(--text-soft);">Showing 5 of 7 critical logs</div>
+        <button class="ghost-btn" onclick="alert('Opening full System Logs...')">
+          Open System Logs
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M5 12h14M13 6l6 6-6 6" stroke="#1B1D29" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+  function updateClock(){
+    const now = new Date();
+    const opts = { weekday:'short', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' };
+    document.getElementById('clockChip').textContent = now.toLocaleString('en-US', opts);
+  }
+  updateClock();
+  setInterval(updateClock, 30000);
+</script>
+</body>
+</html>

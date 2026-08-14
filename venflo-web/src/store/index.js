@@ -5,6 +5,7 @@ import assetReducer from './assetSlice';
 import complianceReducer from './complianceSlice';
 import notificationReducer from './notificationSlice';
 import adminReducer from './adminSlice';
+import simulationReducer from './simulationSlice';
 
 export const store = configureStore({
   reducer: {
@@ -14,5 +15,6 @@ export const store = configureStore({
     compliance: complianceReducer,
     notifications: notificationReducer,
     admin: adminReducer,
+    simulation: simulationReducer,
   },
 });

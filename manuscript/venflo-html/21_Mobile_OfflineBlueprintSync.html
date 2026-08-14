@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>VenFlo Mobile — Offline Blueprint Sync</title>
+<style>
+  :root{
+    --navy:#1A2B6D; --navy-dark:#132057; --navy-tint:#EEF0F9;
+    --white:#FFFFFF; --bg:#F5F6FA; --text:#1B1D29; --text-soft:#6B7280;
+    --border:#E2E5EE; --green:#1E8E5A; --green-tint:#E7F5EE;
+    --amber:#E0A82E; --amber-tint:#FBF2E1; --red:#D33B3B; --red-tint:#FCEBEB;
+    --gray-tint:#EEF0F3; --blue-tint:#EAF0FF; --radius-sm:10px; --radius-md:16px;
+  }
+  *{box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent;}
+  html,body{height:100%;}
+  body{ font-family:-apple-system,"Inter","Segoe UI",Helvetica,Arial,sans-serif; background:#DEE1EC; color:var(--text); display:flex; justify-content:center; min-height:100vh; }
+  .device{ width:390px; max-width:100vw; min-height:100vh; background:var(--bg); display:flex; flex-direction:column; position:relative; overflow-x:hidden; }
+
+  .statusbar{ height:26px; display:flex; align-items:center; justify-content:space-between; padding:0 22px; font-size:12px; font-weight:700; color:var(--text); flex-shrink:0; background:var(--white); }
+  .icons{ display:flex; gap:5px; align-items:center; }
+
+  .top-bar{ display:flex; align-items:center; justify-content:space-between; padding:10px 12px; flex-shrink:0; background:var(--white); border-bottom:1px solid var(--border); }
+  .back-btn{ width:34px; height:34px; border-radius:50%; background:var(--navy-tint); display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+  .top-title{ font-size:15px; font-weight:800; }
+  .sync-icon-btn{ width:34px; height:34px; border-radius:50%; background:var(--navy-tint); display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+  .sync-icon-btn.spinning svg{ animation:spin 1s linear infinite; }
+  @keyframes spin{ to{ transform:rotate(360deg); } }
+
+  .content{ flex:1; overflow-y:auto; padding:16px 20px 12px; }
+
+  /* CONFLICT BANNER */
+  .conflict-banner{ display:flex; align-items:flex-start; gap:10px; background:var(--red-tint); border:1px solid #F3C6C6; color:var(--red); font-size:12px; font-weight:600; padding:12px 13px; border-radius:var(--radius-sm); margin-bottom:16px; }
+  .conflict-banner svg{ flex-shrink:0; margin-top:1px; }
+  .conflict-banner b{ font-weight:800; }
+  .conflict-banner .go{ margin-left:auto; font-size:11.5px; font-weight:800; white-space:nowrap; text-decoration:underline; flex-shrink:0; }
+
+  /* STATUS SUMMARY */
+  .status-card{ background:var(--white); border:1px solid var(--border); border-radius:var(--radius-md); padding:16px; display:flex; align-items:center; gap:14px; margin-bottom:18px; }
+  .status-ico{ width:44px; height:44px; border-radius:50%; background:var(--navy-tint); display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+  .status-info{ flex:1; min-width:0; }
+  .status-title{ font-size:13.5px; font-weight:800; margin-bottom:2px; }
+  .status-sub{ font-size:11.5px; color:var(--text-soft); }
+  .sync-now-btn{ background:var(--navy); color:var(--white); border:none; border-radius:var(--radius-sm); padding:10px 16px; font-size:12.5px; font-weight:700; white-space:nowrap; flex-shrink:0; display:flex; align-items:center; gap:6px; }
+
+  .section-label{ font-size:12px; font-weight:700; color:var(--text-soft); letter-spacing:0.05em; margin-bottom:10px; }
+
+  /* BLUEPRINT LIST */
+  .bp-list{ display:flex; flex-direction:column; gap:10px; margin-bottom:6px; }
+  .bp-card{ background:var(--white); border:1px solid var(--border); border-radius:var(--radius-md); padding:14px 15px; display:flex; gap:12px; align-items:center; }
+  .bp-card.conflict{ border-color:#F3C6C6; background:#FFF9F9; }
+  .bp-thumb{ width:46px; height:46px; border-radius:12px; flex-shrink:0; display:flex; align-items:center; justify-content:center; background:var(--navy-tint); }
+  .bp-info{ flex:1; min-width:0; }
+  .bp-name{ font-size:13.5px; font-weight:700; margin-bottom:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .bp-meta{ font-size:11px; color:var(--text-soft); margin-bottom:7px; }
+  .sync-chip{ display:inline-flex; align-items:center; gap:5px; font-size:10.5px; font-weight:700; padding:3px 9px; border-radius:20px; }
+  .sync-chip.synced{ background:var(--green-tint); color:var(--green); }
+  .sync-chip.pending{ background:var(--amber-tint); color:#8A6614; }
+  .sync-chip.conflict-chip{ background:var(--red-tint); color:var(--red); }
+  .sync-chip::before{ content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
+  .bp-action{ font-size:12px; font-weight:800; color:var(--navy); flex-shrink:0; white-space:nowrap; }
+  .bp-action.resolve{ color:var(--red); }
+
+  /* RESOLVE CONFLICT MODAL */
+  .modal-backdrop{ position:absolute; inset:0; background:rgba(15,20,45,0.45); z-index:10; display:none; align-items:flex-end; }
+  .modal-backdrop.open{ display:flex; }
+  .conflict-modal{ background:var(--white); width:100%; border-radius:20px 20px 0 0; padding:18px 20px 26px; max-height:82vh; overflow-y:auto; }
+  .conflict-modal h3{ font-size:16px; font-weight:800; margin-bottom:4px; }
+  .conflict-modal .sub{ font-size:12px; color:var(--text-soft); margin-bottom:16px; line-height:1.5; }
+
+  .version-compare{ display:flex; flex-direction:column; gap:10px; margin-bottom:16px; }
+  .version-box{ border:1.5px solid var(--border); border-radius:12px; padding:13px 14px; }
+  .version-box .vtag{ font-size:10px; font-weight:800; letter-spacing:0.04em; color:var(--text-soft); margin-bottom:5px; }
+  .version-box .vwho{ font-size:13px; font-weight:700; margin-bottom:3px; }
+  .version-box .vtime{ font-size:11px; color:var(--text-soft); }
+  .version-box.mine{ border-color:var(--navy); background:var(--navy-tint); }
+  .version-box.web{ border-color:var(--amber); background:var(--amber-tint); }
+
+  .view-both-btn{ display:flex; align-items:center; justify-content:center; gap:8px; border:1px solid var(--border); border-radius:10px; padding:12px; font-size:13px; font-weight:700; color:var(--navy); margin-bottom:16px; }
+
+  .modal-actions{ display:flex; flex-direction:column; gap:10px; }
+  .modal-actions button{ border:none; border-radius:10px; padding:14px; font-size:14px; font-weight:700; }
+  .btn-keep-mine{ background:var(--navy); color:white; }
+  .btn-keep-web{ background:var(--amber-tint); color:#8A6614; border:1px solid #F0DBA8 !important; }
+  .btn-cancel{ background:var(--bg); color:var(--text-soft); }
+  .no-overwrite-note{ display:flex; align-items:center; gap:8px; font-size:11px; color:var(--text-soft); justify-content:center; margin-top:14px; }
+
+  .home-indicator{ display:flex; justify-content:center; padding:8px 0 4px; background:var(--white); position:relative; z-index:5; }
+  .home-indicator::before{ content:""; width:134px; height:5px; border-radius:3px; background:#00000030; }
+</style>
+</head>
+<body>
+<div class="device">
+
+  <div class="statusbar">
+    <span>9:41</span>
+    <div class="icons">
+      <svg width="16" height="11" viewBox="0 0 16 11" fill="none"><rect x="0" y="6" width="3" height="5" rx="0.5" fill="#1B1D29"/><rect x="4.5" y="4" width="3" height="7" rx="0.5" fill="#1B1D29"/><rect x="9" y="2" width="3" height="9" rx="0.5" fill="#1B1D29"/><rect x="13.5" y="0" width="3" height="11" rx="0.5" fill="#1B1D29"/></svg>
+      <svg width="24" height="11" viewBox="0 0 24 11" fill="none"><rect x="0.5" y="0.5" width="21" height="10" rx="2.5" stroke="#1B1D29"/><rect x="2" y="2" width="15" height="7" rx="1.3" fill="#1B1D29"/><rect x="22.5" y="3.5" width="1.5" height="4" rx="0.7" fill="#1B1D29"/></svg>
+    </div>
+  </div>
+
+  <div class="top-bar">
+    <div class="back-btn"><svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M15 5l-7 7 7 7" stroke="var(--navy)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="top-title">Offline Blueprint Sync</div>
+    <div class="sync-icon-btn" id="syncIconBtn" onclick="syncNow()">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M4 12a8 8 0 0114-5.3M20 12a8 8 0 01-14 5.3" stroke="var(--navy)" stroke-width="1.8" stroke-linecap="round"/><path d="M18 4v3h-3M6 20v-3h3" stroke="var(--navy)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </div>
+  </div>
+
+  <div class="content">
+
+    <div class="conflict-banner">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M12 9v4M12 17h.01M10.3 3.9L2.5 18a1.8 1.8 0 001.6 2.7h15.8a1.8 1.8 0 001.6-2.7L13.7 3.9a1.8 1.8 0 00-3.4 0z" stroke="var(--red)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div><b>1 sync conflict</b> — a teammate edited a project on web while you were offline. No changes have been overwritten.</div>
+      <div class="go" onclick="document.getElementById('waterfrontCard').scrollIntoView({behavior:'smooth', block:'center'})">Review</div>
+    </div>
+
+    <div class="status-card">
+      <div class="status-ico">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M4 12a8 8 0 0114-5.3M20 12a8 8 0 01-14 5.3" stroke="var(--navy)" stroke-width="1.7" stroke-linecap="round"/><path d="M18 4v3h-3M6 20v-3h3" stroke="var(--navy)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </div>
+      <div class="status-info">
+        <div class="status-title" id="lastSyncTitle">Last synced 14 min ago</div>
+        <div class="status-sub">3 blueprints cached · 2 synced · 1 conflict</div>
+      </div>
+      <button class="sync-now-btn" onclick="syncNow()">Sync Now</button>
+    </div>
+
+    <div class="section-label">CACHED BLUEPRINTS</div>
+    <div class="bp-list">
+
+      <div class="bp-card">
+        <div class="bp-thumb">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="16" height="16" rx="2" stroke="var(--navy)" stroke-width="1.6"/><path d="M4 14l4-4 4 4 4-6 4 6" stroke="var(--navy)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <div class="bp-info">
+          <div class="bp-name">Cebu IT Park Convention</div>
+          <div class="bp-meta">Synced 14 min ago · 2.1 MB</div>
+          <span class="sync-chip synced">Synced</span>
+        </div>
+        <div class="bp-action" onclick="alert('Opening cached floor plan…')">Open</div>
+      </div>
+
+      <div class="bp-card" id="waterfrontCard" style="border-color:#F3C6C6; background:#FFF9F9;">
+        <div class="bp-thumb" style="background:var(--red-tint);">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="16" height="16" rx="2" stroke="var(--red)" stroke-width="1.6"/><path d="M4 14l4-4 4 4 4-6 4 6" stroke="var(--red)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <div class="bp-info">
+          <div class="bp-name">Waterfront Wedding Pavilion</div>
+          <div class="bp-meta">Edited offline 22 min ago · 1.8 MB</div>
+          <span class="sync-chip conflict-chip">Conflict</span>
+        </div>
+        <div class="bp-action resolve" onclick="openConflictModal()">Resolve</div>
+      </div>
+
+      <div class="bp-card">
+        <div class="bp-thumb" style="background:var(--amber-tint);">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="16" height="16" rx="2" stroke="#8A6614" stroke-width="1.6"/><path d="M4 14l4-4 4 4 4-6 4 6" stroke="#8A6614" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <div class="bp-info">
+          <div class="bp-name">Mandaue Sports Complex Fair</div>
+          <div class="bp-meta">Awaiting connection · 3.4 MB</div>
+          <span class="sync-chip pending">Pending Sync</span>
+        </div>
+        <div class="bp-action" onclick="alert('Opening cached floor plan…')">Open</div>
+      </div>
+
+    </div>
+
+  </div>
+
+  <!-- RESOLVE CONFLICT MODAL -->
+  <div class="modal-backdrop" id="conflictBackdrop" onclick="if(event.target===this) closeConflictModal()">
+    <div class="conflict-modal">
+      <h3>Resolve Sync Conflict</h3>
+      <div class="sub">Both you and a teammate edited <b>Waterfront Wedding Pavilion</b> while you were offline. Choose which version to keep — this won't be applied silently.</div>
+
+      <div class="version-compare">
+        <div class="version-box mine">
+          <div class="vtag">YOUR VERSION (OFFLINE)</div>
+          <div class="vwho">Moved 2 exit markers, flagged 1 issue</div>
+          <div class="vtime">Edited 22 min ago on this device</div>
+        </div>
+        <div class="version-box web">
+          <div class="vtag">WEB VERSION</div>
+          <div class="vwho">Updated table layout, added 8 seats</div>
+          <div class="vtime">Edited 40 min ago by Jenna R. on web</div>
+        </div>
+      </div>
+
+      <div class="view-both-btn" onclick="alert('Opening side-by-side comparison view…')">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="8" height="14" rx="1.5" stroke="var(--navy)" stroke-width="1.6"/><rect x="13" y="5" width="8" height="14" rx="1.5" stroke="var(--navy)" stroke-width="1.6"/></svg>
+        View Both Side-by-Side
+      </div>
+
+      <div class="modal-actions">
+        <button class="btn-keep-mine" onclick="resolveConflict('mine')">Keep Mine</button>
+        <button class="btn-keep-web" onclick="resolveConflict('web')">Keep Web Version</button>
+        <button class="btn-cancel" onclick="closeConflictModal()">Decide Later</button>
+      </div>
+
+      <div class="no-overwrite-note">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><rect x="5" y="10" width="14" height="10" rx="2" stroke="var(--text-soft)" stroke-width="1.5"/><path d="M8 10V7a4 4 0 018 0v3" stroke="var(--text-soft)" stroke-width="1.5"/></svg>
+        No changes are overwritten until you choose
+      </div>
+    </div>
+  </div>
+
+  <div class="home-indicator"></div>
+</div>
+
+<script>
+  function openConflictModal(){
+    document.getElementById('conflictBackdrop').classList.add('open');
+  }
+  function closeConflictModal(){
+    document.getElementById('conflictBackdrop').classList.remove('open');
+  }
+  function resolveConflict(choice){
+    const card = document.getElementById('waterfrontCard');
+    const chip = card.querySelector('.sync-chip');
+    const action = card.querySelector('.bp-action');
+    chip.className = 'sync-chip synced';
+    chip.textContent = 'Synced';
+    action.className = 'bp-action';
+    action.textContent = 'Open';
+    action.setAttribute('onclick', "alert('Opening cached floor plan…')");
+    card.style.borderColor = 'var(--border)';
+    card.style.background = 'var(--white)';
+    card.querySelector('.bp-thumb').style.background = 'var(--navy-tint)';
+    card.querySelectorAll('.bp-thumb path, .bp-thumb rect').forEach(el=>{
+      el.setAttribute('stroke','var(--navy)');
+    });
+    closeConflictModal();
+    alert(choice === 'mine' ? 'Your version kept. Syncing to web…' : 'Web version kept. Updating local cache…');
+  }
+  function syncNow(){
+    const btn = document.getElementById('syncIconBtn');
+    btn.classList.add('spinning');
+    setTimeout(()=>{
+      btn.classList.remove('spinning');
+      document.getElementById('lastSyncTitle').textContent = 'Last synced just now';
+    }, 1200);
+  }
+</script>
+</body>
+</html>

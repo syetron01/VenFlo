@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>VenFlo — Regulations — Compliance Guidelines</title>
+<style>
+  :root{
+    --navy:#1A2B6D;
+    --navy-dark:#132057;
+    --navy-tint:#EEF0F9;
+    --white:#FFFFFF;
+    --bg:#F5F6FA;
+    --text:#1B1D29;
+    --text-soft:#6B7280;
+    --border:#E2E5EE;
+    --green:#1E8E5A;
+    --green-tint:#E7F5EE;
+    --amber:#E0A82E;
+    --amber-tint:#FBF2E1;
+    --red:#D33B3B;
+    --red-tint:#FCEBEB;
+    --blue-tint:#EAF0FF;
+    --radius-sm:8px;
+    --radius-md:12px;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{
+    font-family:-apple-system, "Inter", "Segoe UI", Helvetica, Arial, sans-serif;
+    background:var(--bg);
+    color:var(--text);
+    display:flex;
+    justify-content:center;
+  }
+  .app{ width:1440px; max-width:1440px; min-width:1024px; background:var(--bg); min-height:100vh; }
+
+  /* ---------- TOP NAV ---------- */
+  .topnav{
+    height:64px; background:var(--navy); display:flex; align-items:center;
+    justify-content:space-between; padding:0 32px; color:var(--white);
+  }
+  .topnav-left{ display:flex; align-items:center; gap:36px; }
+  .brand{ display:flex; align-items:center; gap:10px; font-weight:700; font-size:17px; letter-spacing:0.3px;}
+  .brand svg{ display:block; }
+  .navlinks{ display:flex; gap:28px; }
+  .navlink{
+    font-size:14px; font-weight:600; color:rgba(255,255,255,0.65);
+    padding:10px 2px; cursor:pointer; display:flex; align-items:center; gap:6px;
+    border-bottom:2px solid transparent;
+  }
+  .navlink.active{ color:var(--white); border-bottom:2px solid var(--white); }
+  .navlink:hover{ color:var(--white); }
+
+  /* ---------- LAYOUT ---------- */
+  .body-row{ display:flex; align-items:flex-start; }
+  .sidebar{
+    width:220px; min-width:220px; background:var(--white); border-right:1px solid var(--border);
+    min-height:calc(100vh - 64px); padding:24px 16px; display:flex; flex-direction:column; justify-content:space-between;
+  }
+  .menu-label{ font-size:11px; font-weight:700; color:var(--text-soft); letter-spacing:0.08em; padding:0 10px 10px; }
+  .menu-item{
+    display:flex; align-items:center; gap:10px; padding:10px 10px; border-radius:var(--radius-sm);
+    font-size:14px; font-weight:600; color:var(--text); cursor:pointer; margin-bottom:4px;
+  }
+  .menu-item svg{ flex-shrink:0; }
+  .menu-item.active{ background:var(--navy-tint); color:var(--navy); }
+  .menu-item:not(.active):hover{ background:#F7F8FC; }
+  .profile{ display:flex; align-items:center; gap:10px; padding:12px 10px; border-top:1px solid var(--border); margin-top:12px; }
+  .avatar{
+    width:34px; height:34px; border-radius:50%; background:var(--navy); color:var(--white);
+    display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:700;
+  }
+  .profile-name{ font-size:13px; font-weight:600; }
+  .profile-email{ font-size:11px; color:var(--text-soft); }
+
+  .main{ flex:1; padding:28px 32px; min-width:0; }
+
+  /* ---------- PAGE HEAD ---------- */
+  .reg-badge{
+    display:inline-flex; align-items:center; background:var(--navy); color:var(--white);
+    font-size:11px; font-weight:700; letter-spacing:0.04em; padding:4px 10px; border-radius:6px; margin-bottom:10px;
+  }
+  .page-title{ font-size:22px; font-weight:700; line-height:1.3; margin-bottom:8px; max-width:640px; }
+  .page-sub{ font-size:13px; color:var(--text-soft); line-height:1.5; max-width:620px; margin-bottom:22px; }
+
+  /* ---------- SEARCH ---------- */
+  .search-box{
+    display:flex; align-items:center; gap:10px; background:var(--white); border:1px solid var(--border);
+    border-radius:var(--radius-sm); padding:12px 16px; margin-bottom:22px;
+  }
+  .search-box input{ border:none; outline:none; background:transparent; font-size:13.5px; width:100%; color:var(--text); }
+
+  /* ---------- CONTENT GRID ---------- */
+  .content-grid{ display:grid; grid-template-columns:1fr 300px; gap:20px; align-items:start; }
+
+  /* ---------- PROGRESS SUMMARY ---------- */
+  .progress-card{
+    background:var(--white); border:1px solid var(--border); border-radius:var(--radius-md);
+    padding:18px 20px; margin-bottom:20px; display:flex; align-items:center; gap:20px;
+  }
+  .progress-track{ flex:1; height:8px; border-radius:4px; background:var(--border); overflow:hidden; }
+  .progress-fill{ height:100%; border-radius:4px; background:var(--green); width:68%; }
+  .progress-label{ font-size:12.5px; font-weight:700; white-space:nowrap; }
+  .progress-label span{ color:var(--text-soft); font-weight:600; }
+
+  /* ---------- GUIDELINE STAGE CARDS ---------- */
+  .stage-card{
+    background:var(--white); border:1px solid var(--border); border-radius:var(--radius-md);
+    padding:18px 20px; margin-bottom:16px;
+  }
+  .stage-head{ display:flex; align-items:center; gap:14px; margin-bottom:14px; }
+  .stage-num{
+    width:32px; height:32px; border-radius:50%; background:var(--navy-tint); color:var(--navy);
+    display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:700; flex-shrink:0;
+  }
+  .stage-num.done{ background:var(--green-tint); color:var(--green); }
+  .stage-title-wrap{ flex:1; }
+  .stage-title{ font-size:14.5px; font-weight:700; }
+  .stage-sub{ font-size:12px; color:var(--text-soft); margin-top:2px; }
+  .stage-chip{ font-size:11px; font-weight:700; padding:4px 10px; border-radius:20px; }
+  .stage-chip.done{ background:var(--green-tint); color:var(--green); }
+  .stage-chip.progress{ background:var(--amber-tint); color:var(--amber); }
+  .stage-chip.todo{ background:var(--bg); color:var(--text-soft); border:1px solid var(--border); }
+
+  .checklist{ display:flex; flex-direction:column; gap:10px; padding-left:46px; }
+  .checklist-item{ display:flex; align-items:flex-start; gap:10px; font-size:13px; }
+  .checklist-item svg{ margin-top:2px; flex-shrink:0; }
+  .checklist-item.done{ color:var(--text); }
+  .checklist-item.done .check-circle{ color:var(--green); }
+  .checklist-item.pending{ color:var(--text-soft); }
+  .checklist-item.pending .check-circle{ color:var(--border); }
+
+  /* ---------- RIGHT SIDE PANEL ---------- */
+  .side-panel{
+    background:var(--white); border:1px solid var(--border); border-radius:var(--radius-md);
+    padding:20px; position:sticky; top:20px;
+  }
+  .panel-title{ font-size:13.5px; font-weight:700; margin-bottom:4px; }
+  .panel-sub{ font-size:11.5px; color:var(--text-soft); margin-bottom:16px; }
+
+  .stat-mini{
+    display:flex; align-items:center; justify-content:space-between; padding:10px 0;
+    border-bottom:1px solid var(--border); font-size:12.5px;
+  }
+  .stat-mini:last-child{ border-bottom:none; }
+  .stat-mini-label{ color:var(--text-soft); font-weight:600; }
+  .stat-mini-value{ font-weight:700; }
+  .stat-mini-value.green{ color:var(--green); }
+  .stat-mini-value.amber{ color:var(--amber); }
+
+  .divider{ height:1px; background:var(--border); margin:16px 0; }
+
+  .resource-item{
+    display:flex; align-items:center; gap:10px; padding:10px 0; font-size:12.5px; font-weight:600; cursor:pointer;
+  }
+  .resource-item:hover{ color:var(--navy); }
+  .resource-icon{
+    width:28px; height:28px; border-radius:7px; background:var(--navy-tint); color:var(--navy);
+    display:flex; align-items:center; justify-content:center; flex-shrink:0;
+  }
+
+  .panel-cta{
+    background:linear-gradient(135deg, var(--navy) 0%, var(--navy-dark) 100%); border-radius:var(--radius-sm);
+    padding:14px; color:var(--white); margin-top:6px;
+  }
+  .panel-cta b{ display:block; font-size:12.5px; font-weight:700; margin-bottom:4px; }
+  .panel-cta span{ font-size:11px; color:rgba(255,255,255,0.7); line-height:1.4; display:block; margin-bottom:12px; }
+  .panel-cta-btn{
+    width:100%; background:var(--white); color:var(--navy); border:none;
+    border-radius:7px; padding:9px 0; font-size:12px; font-weight:700; cursor:pointer;
+  }
+  .panel-cta-btn:hover{ background:#EEF1FB; }
+
+  @media (max-width:1024px){
+    .app{ width:1024px; }
+    .content-grid{ grid-template-columns:1fr 260px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- TOP NAV -->
+  <div class="topnav">
+    <div class="topnav-left">
+      <div class="brand">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M12 2L3 7v6c0 5 4 8.5 9 9 5-.5 9-4 9-9V7l-9-5z" stroke="white" stroke-width="1.6"/><path d="M9 12l2 2 4-4" stroke="white" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        VENFLO
+      </div>
+      <div class="navlinks">
+        <div class="navlink">Dashboard</div>
+        <div class="navlink">Projects
+          <svg width="10" height="10" viewBox="0 0 10 6" fill="none"><path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.4"/></svg>
+        </div>
+        <div class="navlink active">Regulations</div>
+        <div class="navlink">Settings</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="body-row">
+    <!-- LEFT SIDEBAR -->
+    <div class="sidebar">
+      <div>
+        <div class="menu-label">MENU</div>
+        <div class="menu-item">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M12 2c1 3-1 4-1 6a3 3 0 006 0c1.5 2 2 4.5 2 6.5A7.5 7.5 0 0112 22a7.5 7.5 0 01-7-9.5C5.5 9 8 7 8 4.5 9 6 9.5 7 9.5 7 10 5 11 3 12 2z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+          Fire Code References
+        </div>
+        <div class="menu-item active">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><rect x="6" y="3" width="12" height="18" rx="2" stroke="currentColor" stroke-width="1.6"/><path d="M9 3V2h6v1" stroke="currentColor" stroke-width="1.6"/><path d="M9 9h6M9 13h6M9 17h3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          Compliance Guidelines
+        </div>
+      </div>
+      <div class="profile">
+        <div class="avatar">BM</div>
+        <div>
+          <div class="profile-name">Bryce Mendez</div>
+          <div class="profile-email">bryce.m@venflo.io</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MAIN CONTENT -->
+    <div class="main">
+
+      <div class="reg-badge">STEP-BY-STEP</div>
+      <div class="page-title">Compliance Guidelines &amp; Submission Checklist</div>
+      <div class="page-sub">A guided walkthrough for bringing your event floor plan into full compliance before submission, from initial layout to final sign-off.</div>
+
+      <!-- SEARCH -->
+      <div class="search-box">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="#6B7280" stroke-width="1.8"/><path d="M21 21l-4-4" stroke="#6B7280" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <input type="text" placeholder="Search guidelines by stage or keyword...">
+      </div>
+
+      <div class="content-grid">
+        <!-- LEFT COLUMN -->
+        <div>
+
+          <!-- OVERALL PROGRESS -->
+          <div class="progress-card">
+            <div class="progress-label">Checklist Progress <span>(17 of 25 items complete)</span></div>
+            <div class="progress-track"><div class="progress-fill"></div></div>
+            <div class="progress-label">68%</div>
+          </div>
+
+          <!-- STAGE 1 -->
+          <div class="stage-card">
+            <div class="stage-head">
+              <div class="stage-num done">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M5 13l4 4L19 7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+              <div class="stage-title-wrap">
+                <div class="stage-title">Pre-Event Planning</div>
+                <div class="stage-sub">Venue selection, capacity assessment, permit scoping</div>
+              </div>
+              <div class="stage-chip done">Complete</div>
+            </div>
+            <div class="checklist">
+              <div class="checklist-item done">
+                <svg class="check-circle" width="15" height="15" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 12.5l2.2 2.2 4.3-4.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                Confirm venue occupancy classification with local fire marshal
+              </div>
+              <div class="checklist-item done">
+                <svg class="check-circle" width="15" height="15" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 12.5l2.2 2.2 4.3-4.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                Calculate maximum occupant load for each zone
+              </div>
+            </div>
+          </div>
+
+          <!-- STAGE 2 -->
+          <div class="stage-card">
+            <div class="stage-head">
+              <div class="stage-num done">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M5 13l4 4L19 7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+              <div class="stage-title-wrap">
+                <div class="stage-title">Floor Plan Submission</div>
+                <div class="stage-sub">Layout drafting, egress mapping, seating arrangement</div>
+              </div>
+              <div class="stage-chip done">Complete</div>
+            </div>
+            <div class="checklist">
+              <div class="checklist-item done">
+                <svg class="check-circle" width="15" height="15" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 12.5l2.2 2.2 4.3-4.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                Map all egress paths and confirm dead-end limits
+              </div>
+              <div class="checklist-item done">
+                <svg class="check-circle" width="15" height="15" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 12.5l2.2 2.2 4.3-4.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                Submit layout with dimensioned seating chart
+              </div>
+            </div>
+          </div>
+
+          <!-- STAGE 3 -->
+          <div class="stage-card">
+            <div class="stage-head">
+              <div class="stage-num">3</div>
+              <div class="stage-title-wrap">
+                <div class="stage-title">Fire Safety Systems Review</div>
+                <div class="stage-sub">Extinguisher placement, alarm coverage, signage</div>
+              </div>
+              <div class="stage-chip progress">In Progress</div>
+            </div>
+            <div class="checklist">
+              <div class="checklist-item done">
+                <svg class="check-circle" width="15" height="15" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 12.5l2.2 2.2 4.3-4.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                Verify extinguisher travel distance ≤ 23m
+              </div>
+              <div class="checklist-item pending">
+                <svg class="check-circle" width="15" height="15" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/></svg>
+                Confirm illuminated exit signage at all doorways
+              </div>
+              <div class="checklist-item pending">
+                <svg class="check-circle" width="15" height="15" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/></svg>
+                Coordinate fire alarm zoning with venue engineer
+              </div>
+            </div>
+          </div>
+
+          <!-- STAGE 4 -->
+          <div class="stage-card">
+            <div class="stage-head">
+              <div class="stage-num">4</div>
+              <div class="stage-title-wrap">
+                <div class="stage-title">Emergency Evacuation Plan</div>
+                <div class="stage-sub">Staff briefing, assembly points, crowd flow simulation</div>
+              </div>
+              <div class="stage-chip todo">Not Started</div>
+            </div>
+            <div class="checklist">
+              <div class="checklist-item pending">
+                <svg class="check-circle" width="15" height="15" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/></svg>
+                Run crowd flow simulation for peak occupancy
+              </div>
+              <div class="checklist-item pending">
+                <svg class="check-circle" width="15" height="15" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/></svg>
+                Designate and mark outdoor assembly points
+              </div>
+            </div>
+          </div>
+
+          <!-- STAGE 5 -->
+          <div class="stage-card">
+            <div class="stage-head">
+              <div class="stage-num">5</div>
+              <div class="stage-title-wrap">
+                <div class="stage-title">Final Sign-Off &amp; Filing</div>
+                <div class="stage-sub">Fire marshal inspection and permit issuance</div>
+              </div>
+              <div class="stage-chip todo">Not Started</div>
+            </div>
+            <div class="checklist">
+              <div class="checklist-item pending">
+                <svg class="check-circle" width="15" height="15" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/></svg>
+                Schedule on-site inspection with local fire marshal
+              </div>
+              <div class="checklist-item pending">
+                <svg class="check-circle" width="15" height="15" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/></svg>
+                File signed compliance certificate with permit office
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- RIGHT SIDE PANEL -->
+        <div class="side-panel">
+          <div class="panel-title">Submission Summary</div>
+          <div class="panel-sub">Cebu Tech Summit 2026 — Floor Plan v3</div>
+
+          <div class="stat-mini">
+            <div class="stat-mini-label">Stages Complete</div>
+            <div class="stat-mini-value green">2 of 5</div>
+          </div>
+          <div class="stat-mini">
+            <div class="stat-mini-label">Items Remaining</div>
+            <div class="stat-mini-value amber">8</div>
+          </div>
+          <div class="stat-mini">
+            <div class="stat-mini-label">Target Filing Date</div>
+            <div class="stat-mini-value">Aug 1, 2026</div>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="resource-item">
+            <div class="resource-icon">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="currentColor" stroke-width="1.6"/></svg>
+            </div>
+            Download Full Checklist (PDF)
+          </div>
+          <div class="resource-item">
+            <div class="resource-icon">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M12 3l8 6-3 11H7L4 9l8-6z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+            </div>
+            View RA 9514 Reference Guide
+          </div>
+
+          <div class="panel-cta">
+            <b>Continue to Stage 3</b>
+            <span>Complete the Fire Safety Systems Review to keep your filing on schedule.</span>
+            <button class="panel-cta-btn" onclick="alert('Opening Fire Safety Systems Review...')">Resume Checklist</button>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

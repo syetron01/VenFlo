@@ -1,5 +1,6 @@
-import { createSlice } from '@reduxjs/toolkit';
-import { mockFireCodeRules, mockViolations_p1, mockFireCodeArticles, mockComplianceChecklist } from '../data/mockData';
+import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
+import { mockFireCodeRules, mockViolations_p1, mockFireCodeArticles, mockComplianceChecklist, mockGuidelineStages, mockComplianceChecks, mockOccupancyFactors, mockMutedProjects } from '../data/mockData';
+import { complianceApi, kbApi } from '../api/endpoints';
 
 const initialState = {
   fireCodeRules: [...mockFireCodeRules],
@@ -16,9 +17,181 @@ const initialState = {
   violations: { p1: [...mockViolations_p1] },
   kbArticles: [...mockFireCodeArticles],
   complianceChecklist: [...mockComplianceChecklist],
+  guidelineStages: [...mockGuidelineStages],
+  complianceChecks: [...mockComplianceChecks],
+  occupancyFactors: [...mockOccupancyFactors],
+  mutedProjects: [...mockMutedProjects],
   pendingRuleChanges: null, // { ruleId, newValue, oldValue }
   nlpQueryHistory: [],
+  checkSummary: {}, // keyed by project id — latest engine run summary
+  status: 'idle',
+  error: null,
 };
+
+/* ---------- Normalizers: API shape → frontend shape ---------- */
+
+function normalizeRule(apiRule) {
+  return {
+    ...apiRule,
+    Frcode_CurrentValue: apiRule.Frcode_Value,
+    Frcode_LastUpdated: apiRule.Frcode_UpdatedAt,
+  };
+}
+
+function normalizeViolation(apiViolation) {
+  return {
+    ...apiViolation,
+    CmpV_ID: apiViolation.Vltn_ID,
+    CmpV_ProjID: apiViolation.Proj_ID,
+    CmpV_FrcodeID: apiViolation.Frcode_ID,
+    CmpV_X: apiViolation.Vltn_X,
+    CmpV_Y: apiViolation.Vltn_Y,
+    CmpV_Severity: apiViolation.Vltn_Severity,
+    CmpV_Message: apiViolation.Vltn_Description,
+    CmpV_Resolved: apiViolation.Vltn_ResolvedFlag,
+    CmpV_DetectedAt: apiViolation.Vltn_DetectedAt,
+  };
+}
+
+function normalizeArticle(apiArticle) {
+  return {
+    id: apiArticle.FrcA_ID,
+    chapter: apiArticle.FrcA_Chapter,
+    section: apiArticle.FrcA_Section,
+    title: apiArticle.FrcA_Title,
+    plainText: apiArticle.FrcA_PlainText,
+    compliance: apiArticle.FrcA_Compliance,
+    ruleTag: apiArticle.FrcA_RuleTag,
+    isPinned: apiArticle.FrcA_IsPinned,
+  };
+}
+
+function normalizeGuidelineStage(apiStage) {
+  return {
+    id: apiStage.CmpG_ID,
+    stage: apiStage.CmpG_Stage,
+    description: apiStage.CmpG_Description,
+    status: apiStage.CmpG_Status,
+    items: (apiStage.items || []).map((item) => ({
+      text: item.CmpI_Text,
+      done: item.CmpI_Done,
+      itemId: item.CmpI_ID,
+    })),
+  };
+}
+
+/* ---------- Async thunks (real API) ---------- */
+
+export const fetchRules = createAsyncThunk(
+  'compliance/fetchRules',
+  async (_, { rejectWithValue }) => {
+    try {
+      const rules = await complianceApi.listRules();
+      return rules.map(normalizeRule);
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const fetchViolations = createAsyncThunk(
+  'compliance/fetchViolations',
+  async (projId, { rejectWithValue }) => {
+    try {
+      const violations = await complianceApi.listViolations(projId);
+      return { projId, violations: violations.map(normalizeViolation) };
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const resolveViolationAsync = createAsyncThunk(
+  'compliance/resolveViolationAsync',
+  async (violationId, { rejectWithValue }) => {
+    try {
+      return await complianceApi.resolveViolation(violationId);
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const runCheckAsync = createAsyncThunk(
+  'compliance/runCheckAsync',
+  async (projId, { rejectWithValue }) => {
+    try {
+      const data = await complianceApi.runCheck(projId);
+      return {
+        projId,
+        violations: (data.violations || []).map(normalizeViolation),
+        summary: data.summary || null,
+      };
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const nlpQueryAsync = createAsyncThunk(
+  'compliance/nlpQueryAsync',
+  async ({ projId, query }, { rejectWithValue }) => {
+    try {
+      const data = await complianceApi.nlpQuery(projId, query);
+      return { query, response: data.response };
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const fetchArticles = createAsyncThunk(
+  'compliance/fetchArticles',
+  async (_, { rejectWithValue }) => {
+    try {
+      const articles = await kbApi.listArticles();
+      return articles.map(normalizeArticle);
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const togglePinAsync = createAsyncThunk(
+  'compliance/togglePinAsync',
+  async (articleId, { rejectWithValue }) => {
+    try {
+      const article = await kbApi.togglePin(articleId);
+      return { articleId, isPinned: article.FrcA_IsPinned };
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const fetchGuidelines = createAsyncThunk(
+  'compliance/fetchGuidelines',
+  async (_, { rejectWithValue }) => {
+    try {
+      const stages = await kbApi.listGuidelines();
+      return stages.map(normalizeGuidelineStage);
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const toggleGuidelineItemAsync = createAsyncThunk(
+  'compliance/toggleGuidelineItemAsync',
+  async ({ stageId, itemId }, { rejectWithValue }) => {
+    try {
+      const item = await kbApi.toggleGuidelineItem(stageId, itemId);
+      return { stageId, itemId, done: item.CmpI_Done };
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
 
 const complianceSlice = createSlice({
   name: 'compliance',
@@ -87,17 +260,115 @@ const complianceSlice = createSlice({
       const stage = state.complianceChecklist[action.payload];
       if (stage) stage.completed = !stage.completed;
     },
+    // Guideline Stages
+    toggleGuidelineItem(state, action) {
+      const { stageId, itemIndex } = action.payload;
+      const stage = state.guidelineStages.find((s) => s.id === stageId);
+      if (stage && stage.items[itemIndex]) {
+        stage.items[itemIndex].done = !stage.items[itemIndex].done;
+      }
+    },
+    // Muted Projects
+    unmuteProject(state, action) {
+      state.mutedProjects = state.mutedProjects.filter((p) => p.id !== action.payload);
+    },
+    addMutedProject(state, action) {
+      const exists = state.mutedProjects.find((p) => p.id === action.payload.id);
+      if (!exists) state.mutedProjects.push(action.payload);
+    },
     // NLP Query
     addNlpQuery(state, action) {
       const { query, response } = action.payload;
       state.nlpQueryHistory.push({ query, response, timestamp: new Date().toISOString() });
     },
   },
+  extraReducers: (builder) => {
+    builder
+      // fetchRules
+      .addCase(fetchRules.pending, (state) => {
+        state.status = 'loading';
+        state.error = null;
+      })
+      .addCase(fetchRules.fulfilled, (state, action) => {
+        state.status = 'succeeded';
+        state.fireCodeRules = action.payload;
+      })
+      .addCase(fetchRules.rejected, (state, action) => {
+        state.status = 'failed';
+        state.error = action.payload || 'Failed to load fire code rules';
+      })
+      // fetchViolations
+      .addCase(fetchViolations.fulfilled, (state, action) => {
+        state.violations[action.payload.projId] = action.payload.violations;
+      })
+      // resolveViolationAsync
+      .addCase(resolveViolationAsync.fulfilled, (state, action) => {
+        const v = action.payload;
+        const list = state.violations[v.Proj_ID];
+        if (list) {
+          const item = list.find((x) => x.CmpV_ID === v.Vltn_ID);
+          if (item) item.CmpV_Resolved = true;
+        }
+      })
+      // runCheckAsync
+      .addCase(runCheckAsync.pending, (state) => {
+        state.status = 'loading';
+        state.error = null;
+      })
+      .addCase(runCheckAsync.fulfilled, (state, action) => {
+        state.status = 'succeeded';
+        state.violations[action.payload.projId] = action.payload.violations;
+        if (action.payload.summary) {
+          state.checkSummary[action.payload.projId] = action.payload.summary;
+        }
+      })
+      .addCase(runCheckAsync.rejected, (state, action) => {
+        state.status = 'failed';
+        state.error = action.payload || 'Failed to run compliance check';
+      })
+      // nlpQueryAsync
+      .addCase(nlpQueryAsync.fulfilled, (state, action) => {
+        state.nlpQueryHistory.push({ ...action.payload, timestamp: new Date().toISOString() });
+      })
+      // fetchArticles
+      .addCase(fetchArticles.pending, (state) => {
+        state.status = 'loading';
+        state.error = null;
+      })
+      .addCase(fetchArticles.fulfilled, (state, action) => {
+        state.status = 'succeeded';
+        state.kbArticles = action.payload;
+      })
+      .addCase(fetchArticles.rejected, (state, action) => {
+        state.status = 'failed';
+        state.error = action.payload || 'Failed to load KB articles';
+      })
+      // togglePinAsync
+      .addCase(togglePinAsync.fulfilled, (state, action) => {
+        const { articleId, isPinned } = action.payload;
+        const article = state.kbArticles.find((a) => a.id === articleId);
+        if (article) article.isPinned = isPinned;
+      })
+      // fetchGuidelines
+      .addCase(fetchGuidelines.fulfilled, (state, action) => {
+        state.guidelineStages = action.payload;
+      })
+      // toggleGuidelineItemAsync
+      .addCase(toggleGuidelineItemAsync.fulfilled, (state, action) => {
+        const { stageId, itemId, done } = action.payload;
+        const stage = state.guidelineStages.find((s) => s.id === stageId);
+        if (stage) {
+          const item = stage.items.find((i) => i.itemId === itemId);
+          if (item) item.done = done;
+        }
+      });
+  },
 });
 
 export const {
   stageRuleChange, commitRuleChange, rollbackRule, discardRuleChange,
-  resolveViolation, togglePinArticle, toggleChecklistStage, addNlpQuery,
+  resolveViolation, togglePinArticle, toggleChecklistStage, toggleGuidelineItem,
+  unmuteProject, addMutedProject, addNlpQuery,
 } = complianceSlice.actions;
 
 export default complianceSlice.reducer;

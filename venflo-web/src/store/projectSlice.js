@@ -368,7 +368,21 @@ const projectSlice = createSlice({
       // clearCanvasAsync
       .addCase(clearCanvasAsync.fulfilled, (state, action) => {
         state.placements[action.payload] = [];
-      });
+      })
+      // Canvas writes previously had ONLY .fulfilled handlers, so a failed
+      // save left the optimistic change on screen and surfaced nothing — the
+      // user believed their layout was persisted when it was not. Any canvas
+      // write that fails now records the error, and the editor refetches from
+      // the server so the canvas reflects what is actually stored.
+      .addMatcher(
+        (action) =>
+          action.type.startsWith('projects/') &&
+          action.type.endsWith('/rejected') &&
+          /Placement|autoArrange|clearCanvas/.test(action.type),
+        (state, action) => {
+          state.error = action.payload || 'Could not save your canvas change.';
+        }
+      );
   },
 });
 

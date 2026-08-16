@@ -21,7 +21,6 @@ import { shareApi } from '../../api/endpoints';
 const DANGER = '#D33B3B';
 const SAFE = '#1F9D55';
 const WARN = '#E8A317';
-const INK = '#0F1218';
 
 export default function ResponderBrief() {
   const { token } = useParams();

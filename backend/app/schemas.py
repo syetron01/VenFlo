@@ -271,6 +271,10 @@ class SimulationCreate(BaseModel):
     Sim_ZoneDistribution: dict = {}
     Sim_SpeedMultiplier: float = 1.0
     Sim_SpawnPoints: list = []
+    # Attendees to simulate. Defaults to the project's Proj_Occupancy when
+    # omitted; supplied per-run so a planner can ask "what if 300 show up?"
+    # without editing the project.
+    Sim_Occupancy: Optional[int] = None
     # Hazard scenario: {"scenario": "fire"|"earthquake"|"none",
     #                   "blocked_exits": [...], "speed_modifier": float,
     #                   "pre_movement_seconds": float, "shelter_seconds": float}

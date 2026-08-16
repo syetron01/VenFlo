@@ -213,6 +213,12 @@ async def create_simulation(
     inputs = await _load_simulation_inputs(proj_id, db)
     project = inputs["project"]
 
+    # Per-run attendee count. The engine caps at MAX_AGENTS and reports both
+    # requested_occupancy and agent_count, so an over-large value is surfaced
+    # rather than silently truncated.
+    if data.Sim_Occupancy is not None:
+        inputs["occupancy"] = max(0, min(int(data.Sim_Occupancy), 5000))
+
     hazard = parse_hazard(data.Sim_Hazard)
     config = {
         "phase": phase,

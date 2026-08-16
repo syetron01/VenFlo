@@ -48,6 +48,7 @@ export default function Simulation() {
   const { projects, placements } = useSelector((state) => state.projects);
   const { assets, venueTypes } = useSelector((state) => state.assets);
   const { currentUser } = useSelector((state) => state.auth);
+  const { fireCodeRules } = useSelector((state) => state.compliance);
   const { runs, analytics, currentRunId, status } = useSelector((state) => state.simulation);
 
   const project = projects.find((p) => String(p.Proj_ID) === String(id));
@@ -63,6 +64,12 @@ export default function Simulation() {
   const [scenario, setScenario] = useState('none');
   const [blockedExits, setBlockedExits] = useState([]);
   const [shelter, setShelter] = useState(null);
+  // Attendees to simulate. The single most important input, and it was not on
+  // this screen at all — it lived in project settings.
+  const [occupancy, setOccupancy] = useState(100);
+  // Which zone a placed marker overrides. Markers previously carried no zone,
+  // so the engine ignored every one of them.
+  const [spawnZone, setSpawnZone] = useState('food');
   const [addingSpawn, setAddingSpawn] = useState(false);
   const [spawnPoints, setSpawnPoints] = useState([]);
   const [stepIndex, setStepIndex] = useState(0);
@@ -70,6 +77,38 @@ export default function Simulation() {
 
   const currentPhase = phases.find((p) => p.value === phase) || phases[1];
   const zoneTotal = foodPct + crPct + exitPct;
+
+  // Event Close is an evacuation: everyone heads for a door, so a
+  // food/comfort/exit split is meaningless and the control is hidden.
+  const isEvacuationPhase = currentPhase.name === 'Event Close';
+
+  // RA 9514 occupant-load ceiling for this floor area, from the live rule set
+  // rather than a hardcoded constant.
+  const loadFactor = Number(
+    fireCodeRules.find((r) => r.Frcode_Metric === 'Occupant_Load_Factor')?.Frcode_CurrentValue
+  ) || 0.65;
+  const codeMax = Math.floor((bpWidth * bpHeight) / loadFactor) || null;
+
+  /* Adjust one destination share and rebalance the others proportionally, so
+     the split always totals 100. The previous UI made the user hit exactly
+     100 by hand before the Run button would unlock. */
+  const rebalance = (key, value) => {
+    const next = Math.max(0, Math.min(100, value));
+    const others = [
+      { key: 'food', val: foodPct, set: setFoodPct },
+      { key: 'comfort', val: crPct, set: setCrPct },
+      { key: 'exit', val: exitPct, set: setExitPct },
+    ].filter((o) => o.key !== key);
+    const remaining = 100 - next;
+    const otherTotal = others.reduce((sum, o) => sum + o.val, 0);
+    const shares = otherTotal > 0
+      ? others.map((o) => Math.round((o.val / otherTotal) * remaining))
+      : others.map(() => Math.round(remaining / others.length));
+    // Give any rounding remainder to the first slider so the total is exact.
+    shares[0] += remaining - shares.reduce((a, b) => a + b, 0);
+    ({ food: setFoodPct, comfort: setCrPct, exit: setExitPct })[key](next);
+    others.forEach((o, i) => o.set(Math.max(0, shares[i])));
+  };
   const run = analytics[currentRunId] || null;
 
   const applyPreset = (value) => {
@@ -119,6 +158,11 @@ export default function Simulation() {
   const offsetX = (canvasSize.w - totalW * scale) / 2 + 1.2 * scale;
   const offsetY = (canvasSize.h - totalH * scale) / 2 + 1.4 * scale;
 
+  // Seed the attendee count from the project once it loads.
+  useEffect(() => {
+    if (project?.Proj_Occupancy) setOccupancy(project.Proj_Occupancy);
+  }, [project?.Proj_Occupancy]);
+
   /* ---- Load placements + runs on mount; auto-select the latest run ---- */
   useEffect(() => {
     if (id) {
@@ -158,7 +202,7 @@ export default function Simulation() {
 
   /* ---- Run the engine ---- */
   const handleRun = async () => {
-    if (zoneTotal !== 100 || status === 'loading') return;
+    if (status === 'loading') return;
     try {
       const res = await dispatch(createRunAsync({
         projId: Number(id),
@@ -166,6 +210,7 @@ export default function Simulation() {
           Sim_EventPhase: currentPhase.name,
           Sim_ZoneDistribution: { food: foodPct, comfort: crPct, exit: exitPct },
           Sim_SpeedMultiplier: speedMult,
+          Sim_Occupancy: occupancy,
           Sim_SpawnPoints: spawnPoints,
           Sim_Hazard: scenario === 'none' && blockedExits.length === 0
             ? null
@@ -182,8 +227,15 @@ export default function Simulation() {
       const rsetNote = m.rset != null
         ? ` · RSET ${m.rset}s${m.rset_delay ? ` (${m.rset_travel}s travel + ${m.rset_delay}s delay)` : ''}`
         : '';
-      setToast(`Run complete — ${m.agent_count} agents · ${m.crowd_reach_percent}% reached${scenarioNote}${rsetNote}`);
-      setTimeout(() => setToast(''), 3200);
+      // A high ejection count means the crowd model broke down at this
+      // density, NOT that the venue failed. Saying so prevents a model limit
+      // being read as a capacity finding.
+      const ejected = m.ejected_count || 0;
+      const unreliable = ejected > m.agent_count * 0.1;
+      setToast(unreliable
+        ? `Result unreliable — ${ejected} of ${m.agent_count} agents were lost through the geometry at this density. Lower the attendee count.`
+        : `Run complete — ${m.agent_count} agents · ${m.crowd_reach_percent}% reached${scenarioNote}${rsetNote}`);
+      setTimeout(() => setToast(''), unreliable ? 6000 : 3200);
       dispatch(fetchNotifications());
     } catch (err) {
       // Tier gating is gone; a failure here is a real error.
@@ -200,7 +252,10 @@ export default function Simulation() {
     const mx = (pos.x - offsetX) / scale;
     const my = (pos.y - offsetY) / scale;
     if (mx < 0 || my < 0 || mx > bpWidth || my > bpHeight) return;
-    setSpawnPoints((prev) => [...prev, { x: Math.round(mx * 10) / 10, y: Math.round(my * 10) / 10 }]);
+    setSpawnPoints((prev) => [
+      ...prev.filter((sp) => sp.zone !== spawnZone),
+      { zone: spawnZone, x: Math.round(mx * 10) / 10, y: Math.round(my * 10) / 10 },
+    ]);
     setAddingSpawn(false);
   };
 
@@ -503,13 +558,48 @@ export default function Simulation() {
               </div>
             )}
 
-            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-2">Crowd Distribution</div>
-            <p className="text-[10.5px] text-venflo-text-soft leading-relaxed -mt-1 mb-2.5">Split must total 100% before you can play this phase.</p>
+            {/* ---- Attendees -------------------------------------------- */}
+            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-2">Attendees</div>
+            <div className="flex items-center gap-2 mb-1.5">
+              <input type="range" min="10" max={Math.max(600, codeMax || 600)} step="10"
+                value={occupancy} onChange={(e) => setOccupancy(parseInt(e.target.value, 10))}
+                className="flex-1 accent-venflo-blue" />
+              <input type="number" min="1" value={occupancy}
+                onChange={(e) => setOccupancy(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                className="w-[62px] border border-venflo-border rounded-lg px-2 py-1 text-[12.5px] font-bold text-venflo-text outline-none" />
+            </div>
+            <div className="flex items-center justify-between text-[10.5px] mb-1">
+              <span className="text-venflo-text-soft">
+                Project expects {project?.Proj_Occupancy ?? '—'}
+              </span>
+              {codeMax != null && (
+                <span className={occupancy > codeMax ? 'font-bold text-venflo-red' : 'text-venflo-text-soft'}>
+                  RA 9514 max {codeMax}
+                </span>
+              )}
+            </div>
+            {codeMax != null && occupancy > codeMax && (
+              <p className="text-[10.5px] text-venflo-red font-semibold mb-2.5">
+                Over the code maximum for this floor area — the compliance check will flag it.
+              </p>
+            )}
+            {occupancy > 600 && (
+              <p className="text-[10.5px] text-venflo-text-soft mb-2.5">
+                The engine simulates at most 600 agents; the run will report how many it placed.
+              </p>
+            )}
+
+            {/* ---- Destination split (only meaningful when people are NOT
+                    all heading for the door) -------------------------------- */}
+            {!isEvacuationPhase && (
+            <>
+            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mt-4 mb-2">Where people go</div>
+            <p className="text-[10.5px] text-venflo-text-soft leading-relaxed -mt-1 mb-2.5">Adjust one and the others rebalance automatically.</p>
 
             {[
-              { label: 'Food Area', val: foodPct, set: setFoodPct, swatch: 'bg-venflo-accent', accent: 'food' },
-              { label: 'Comfort Room', val: crPct, set: setCrPct, swatch: 'bg-venflo-blue' },
-              { label: 'Exit', val: exitPct, set: setExitPct, swatch: 'bg-venflo-red', accent: 'exit' },
+              { key: 'food', label: 'Food Area', val: foodPct, swatch: 'bg-venflo-accent', accent: 'food' },
+              { key: 'comfort', label: 'Comfort Room', val: crPct, swatch: 'bg-venflo-blue' },
+              { key: 'exit', label: 'Exit', val: exitPct, swatch: 'bg-venflo-red', accent: 'exit' },
             ].map((z) => (
               <div key={z.label} className="mb-3.5">
                 <div className="flex items-center justify-between mb-1.5">
@@ -519,26 +609,52 @@ export default function Simulation() {
                   <div className="text-[12.5px] font-bold text-venflo-text">{z.val}%</div>
                 </div>
                 <input type="range" min="0" max="100" value={z.val}
-                  onChange={(e) => z.set(parseInt(e.target.value, 10))}
+                  onChange={(e) => rebalance(z.key, parseInt(e.target.value, 10))}
                   className={`w-full h-1 accent-venflo-blue disabled:opacity-40 ${z.accent === 'food' ? '[&::-webkit-slider-thumb]:bg-venflo-accent' : z.accent === 'exit' ? '[&::-webkit-slider-thumb]:bg-venflo-red' : ''}`} />
               </div>
             ))}
 
-            <div className={`flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-bold mt-1 ${zoneTotal === 100 ? 'bg-venflo-green-tint text-venflo-green' : 'bg-venflo-red-tint text-venflo-red'}`}>
-              Total: {zoneTotal}%{zoneTotal === 100 ? ' — valid split' : ' — must equal 100% to play'}
+            </>
+            )}
+
+            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mt-4 mb-2">How people move</div>
+            <p className="text-[10.5px] text-venflo-text-soft leading-relaxed -mt-1 mb-2.5">
+              Baseline walking speed is 1.3 m/s. A hazard scenario slows this further.
+            </p>
+            <div className="grid grid-cols-2 gap-1.5">
+              {[
+                { v: 0.5, label: 'Queuing', hint: 'shuffling in line' },
+                { v: 1, label: 'Normal', hint: 'relaxed walking' },
+                { v: 1.5, label: 'Hurried', hint: 'purposeful' },
+                { v: 2, label: 'Rushing', hint: 'announcement rush' },
+              ].map((o) => (
+                <button key={o.v} onClick={() => setSpeedMult(o.v)}
+                  title={`${o.hint} · ${(1.3 * o.v).toFixed(1)} m/s`}
+                  className={`rounded-lg border py-1.5 text-[11px] font-bold transition-colors ${
+                    speedMult === o.v
+                      ? 'border-venflo-blue bg-venflo-navy-tint text-venflo-blue'
+                      : 'border-venflo-border text-venflo-text-soft hover:bg-[#F7F8FC]'
+                  }`}>
+                  {o.label}
+                  <span className="block text-[9.5px] font-semibold opacity-70">{(1.3 * o.v).toFixed(1)} m/s</span>
+                </button>
+              ))}
             </div>
 
-            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mt-4 mb-2">Speed Multiplier</div>
-            <p className="text-[10.5px] text-venflo-text-soft leading-relaxed -mt-1 mb-2.5">How fast people move during this phase — 2× for an announcement rush, 0.5× for a slow queue.</p>
-            <div className="flex items-center gap-2.5">
-              <input type="range" min="0.25" max="3" step="0.25" value={speedMult}
-                onChange={(e) => setSpeedMult(parseFloat(e.target.value))}
-                className="flex-1 accent-venflo-blue disabled:opacity-40" />
-              <span className="text-xs font-bold w-[38px] text-right flex-shrink-0 text-venflo-text">{speedMult}×</span>
+            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mt-4 mb-2">Zone locations</div>
+            <p className="text-[10.5px] text-venflo-text-soft leading-relaxed -mt-1 mb-2.5">
+              Optional. By default zones are found from your asset labels — place a marker only to
+              override where a zone sits.
+            </p>
+            <div className="grid grid-cols-4 gap-1 mb-2">
+              {['food', 'comfort', 'registration', 'stage'].map((z) => (
+                <button key={z} onClick={() => setSpawnZone(z)}
+                  className={`rounded-md border py-1 text-[10px] font-bold capitalize ${
+                    spawnZone === z ? 'border-venflo-blue bg-venflo-navy-tint text-venflo-blue'
+                                    : 'border-venflo-border text-venflo-text-soft'
+                  }`}>{z === 'registration' ? 'reg' : z}</button>
+              ))}
             </div>
-
-            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mt-4 mb-2">Spawn Points</div>
-            <p className="text-[10.5px] text-venflo-text-soft leading-relaxed -mt-1 mb-2.5">Click-to-place on the floor plan.</p>
             <div className="flex flex-col gap-1.5 mb-1.5">
               {spawnPoints.length === 0 && (
                 <div className="flex items-center gap-2 px-2.5 py-2 border border-venflo-border rounded-lg text-xs text-venflo-text-soft">
@@ -548,7 +664,7 @@ export default function Simulation() {
               {spawnPoints.map((sp, i) => (
                 <div key={i} className="flex items-center gap-2 px-2.5 py-2 border border-venflo-border rounded-lg text-xs">
                   <span className="w-2 h-2 rounded-full bg-venflo-blue flex-shrink-0" />
-                  <span className="flex-1 font-semibold text-venflo-text">Spawn {i + 1} — ({sp.x}m, {sp.y}m)</span>
+                  <span className="flex-1 font-semibold text-venflo-text capitalize">{sp.zone} — ({sp.x}m, {sp.y}m)</span>
                   <button
                     onClick={() => setSpawnPoints((prev) => prev.filter((_, j) => j !== i))}
                     className="text-venflo-text-soft cursor-pointer hover:text-venflo-red flex-shrink-0"
@@ -570,7 +686,7 @@ export default function Simulation() {
             {(
               <button
                 onClick={handleRun}
-                disabled={zoneTotal !== 100 || status === 'loading'}
+                disabled={status === 'loading'}
                 className="w-full bg-venflo-blue border border-venflo-blue rounded-lg py-2.5 text-[12.5px] font-bold text-white cursor-pointer flex items-center justify-center gap-[7px] hover:bg-[#132057] disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {status === 'loading' ? (

@@ -122,10 +122,16 @@ async def require_admin(current_user: User = Depends(get_current_user)) -> User:
 
 
 def require_premium(current_user: User = Depends(get_current_user)) -> User:
-    """Guard: only allow premium users. Raises 402 Payment Required."""
-    if current_user.User_Tier != "premium":
-        raise HTTPException(
-            status_code=402,
-            detail="Premium subscription required. Upgrade your plan to access this feature.",
-        )
+    """Tier gating is DISABLED — every feature is available to every account.
+
+    VenFlo is a fire-safety tool. Putting evacuation simulation and the BFP
+    compliance audit behind a paywall means the organisers who can least
+    afford it get the version that cannot check whether people can get out.
+    The subscription model stays in the Business Model Canvas as future
+    monetisation; it is not enforced in the product.
+
+    Kept as a pass-through rather than deleted so the gate has exactly one
+    place to be re-enabled, and so call sites keep documenting which features
+    were once premium.
+    """
     return current_user

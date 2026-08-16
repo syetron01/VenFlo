@@ -49,7 +49,6 @@ export default function Simulation() {
   const { currentUser } = useSelector((state) => state.auth);
   const { runs, analytics, currentRunId, status } = useSelector((state) => state.simulation);
 
-  const isFree = currentUser?.User_Tier === 'free';
   const project = projects.find((p) => String(p.Proj_ID) === String(id));
 
   const [phase, setPhase] = useState('lunch');
@@ -154,7 +153,7 @@ export default function Simulation() {
 
   /* ---- Run the engine ---- */
   const handleRun = async () => {
-    if (zoneTotal !== 100 || status === 'loading' || isFree) return;
+    if (zoneTotal !== 100 || status === 'loading') return;
     try {
       const res = await dispatch(createRunAsync({
         projId: Number(id),
@@ -416,13 +415,8 @@ export default function Simulation() {
             <div className="text-[13px] font-bold text-venflo-text">Event Config — {currentPhase.label.split(' — ')[1] || currentPhase.label}</div>
           </div>
           <div className="p-4 overflow-y-auto flex-1">
-            {isFree && (
-              <div className="bg-venflo-navy-tint border border-venflo-blue/20 rounded-lg p-3 mb-4 text-[11.5px] leading-relaxed">
-                <div className="font-bold text-venflo-blue mb-1">🔒 Premium feature</div>
-                <div className="text-venflo-text-soft">
-                  Crowd simulation and heatmaps are Premium-only. Upgrade to run live crowd trials.
-                </div>
-              </div>
+            {false && (
+              <div />
             )}
             <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-2">Crowd Distribution</div>
             <p className="text-[10.5px] text-venflo-text-soft leading-relaxed -mt-1 mb-2.5">Split must total 100% before you can play this phase.</p>
@@ -439,7 +433,7 @@ export default function Simulation() {
                   </div>
                   <div className="text-[12.5px] font-bold text-venflo-text">{z.val}%</div>
                 </div>
-                <input type="range" min="0" max="100" value={z.val} disabled={isFree}
+                <input type="range" min="0" max="100" value={z.val}
                   onChange={(e) => z.set(parseInt(e.target.value, 10))}
                   className={`w-full h-1 accent-venflo-blue disabled:opacity-40 ${z.accent === 'food' ? '[&::-webkit-slider-thumb]:bg-venflo-accent' : z.accent === 'exit' ? '[&::-webkit-slider-thumb]:bg-venflo-red' : ''}`} />
               </div>
@@ -452,7 +446,7 @@ export default function Simulation() {
             <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mt-4 mb-2">Speed Multiplier</div>
             <p className="text-[10.5px] text-venflo-text-soft leading-relaxed -mt-1 mb-2.5">How fast people move during this phase — 2× for an announcement rush, 0.5× for a slow queue.</p>
             <div className="flex items-center gap-2.5">
-              <input type="range" min="0.25" max="3" step="0.25" value={speedMult} disabled={isFree}
+              <input type="range" min="0.25" max="3" step="0.25" value={speedMult}
                 onChange={(e) => setSpeedMult(parseFloat(e.target.value))}
                 className="flex-1 accent-venflo-blue disabled:opacity-40" />
               <span className="text-xs font-bold w-[38px] text-right flex-shrink-0 text-venflo-text">{speedMult}×</span>
@@ -482,18 +476,13 @@ export default function Simulation() {
             </div>
             <button
               onClick={() => setAddingSpawn(!addingSpawn)}
-              disabled={isFree}
               className={`w-full border-[1.5px] border-dashed rounded-lg bg-none py-[9px] text-xs font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${addingSpawn ? 'bg-venflo-navy-tint border-venflo-blue text-venflo-blue' : 'border-venflo-border text-venflo-blue hover:bg-venflo-navy-tint hover:border-venflo-blue'}`}
             >
               {addingSpawn ? 'Click the floor plan to place…' : '+ Add Spawn Point'}
             </button>
           </div>
           <div className="px-4 py-3.5 border-t border-venflo-border flex flex-col gap-2">
-            {isFree ? (
-              <button disabled className="w-full bg-venflo-border rounded-lg py-2.5 text-[12.5px] font-bold text-venflo-text-soft cursor-not-allowed">
-                🔒 Run Simulation (Premium)
-              </button>
-            ) : (
+            {(
               <button
                 onClick={handleRun}
                 disabled={zoneTotal !== 100 || status === 'loading'}

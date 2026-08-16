@@ -17,7 +17,6 @@ from database import get_db
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
-FREE_TIER_LIMIT = 2
 
 
 # ---- List ----
@@ -61,20 +60,7 @@ async def create_project(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    # Enforce free tier limit
-    if current_user.User_Tier == "free":
-        count_q = select(func.count()).select_from(
-            select(Project).where(
-                Project.Owner_ID == current_user.User_ID,
-                Project.Proj_DeletedAt.is_(None),
-            ).subquery()
-        )
-        active_count = (await db.execute(count_q)).scalar() or 0
-        if active_count >= FREE_TIER_LIMIT:
-            raise HTTPException(
-                status_code=402,
-                detail=f"Free tier limited to {FREE_TIER_LIMIT} active projects. Upgrade to premium for unlimited projects.",
-            )
+    # No project cap: tier gating is disabled (see auth/middleware.require_premium).
 
     project = Project(
         Owner_ID=current_user.User_ID,

@@ -3,7 +3,7 @@
  * All functions return parsed JSON; errors throw with server detail.
  */
 
-import { apiFetch, apiFetchRaw } from './client';
+import { apiFetch, apiFetchRaw, apiDownload } from './client';
 
 // ================================================================
 // AUTH
@@ -26,8 +26,6 @@ export const authApi = {
   updatePreferences: (data) => apiFetch('/auth/me/preferences', { method: 'PUT', body: data }),
 
   updateEngineConfig: (data) => apiFetch('/auth/me/engine-config', { method: 'PUT', body: data }),
-
-  upgradeTier: () => apiFetch('/auth/me/upgrade-tier', { method: 'POST' }),
 
   listSessions: () => apiFetch('/auth/me/sessions'),
 
@@ -115,7 +113,8 @@ export const complianceApi = {
   nlpQuery: (projId, query) =>
     apiFetch(`/compliance/projects/${projId}/nlp-query`, { method: 'POST', body: { query } }),
 
-  exportAudit: (projId) => apiFetch(`/compliance/projects/${projId}/audit`),
+  // Streams a PDF attachment — must not go through apiFetch (JSON).
+  exportAudit: (projId) => apiDownload(`/compliance/projects/${projId}/audit`, 'BFP-Audit.pdf'),
 };
 
 // ================================================================

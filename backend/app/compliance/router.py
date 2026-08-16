@@ -8,14 +8,19 @@ every check reads the active FireCodeRule rows and the project's blueprint
 coordinates on the floor plan.
 """
 
+import io
 import json
 import math
 from datetime import datetime, timezone
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, delete
-from app.models import User, FireCodeRule, ComplianceViolation, Project, VenueType, AssetPlacement, Asset
+from app.compliance.audit_pdf import build_audit_pdf
+from app.models import (User, FireCodeRule, ComplianceViolation, Project, VenueType,
+                        AssetPlacement, Asset, FlowAnalyticsReport, SimulationRun)
 from app.schemas import FireCodeRuleOut, ViolationOut, NlpQueryRequest, NlpQueryResponse
 from app.auth.middleware import get_current_user, require_premium
 from app.ownership import get_owned_project
@@ -573,13 +578,106 @@ async def export_bfp_audit(
     current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
-    """Stub — PDF generation to be added in the reporting phase.
-    Will mirror BFP Form BFP-QSF-FSED-061 items (see COMPLIANCE-ENGINE.md §10)."""
-    await get_owned_project(proj_id, current_user.User_ID, db)
-    raise HTTPException(
-        status_code=501,
-        detail="BFP audit PDF export is not implemented yet.",
+    """Printable RA 9514 audit, structured after BFP Form BFP-QSF-FSED-061.
+
+    Runs the engine fresh rather than reading stored violations, so the
+    document can never describe a layout the planner has since changed.
+    """
+    project = await get_owned_project(proj_id, current_user.User_ID, db)
+
+    inputs = await _load_engine_inputs(proj_id, db)
+    violations, summary = await _run_engine(proj_id, db)
+
+    width, height = inputs["width"], inputs["height"]
+    rules = inputs["rules"]
+
+    # Per-door egress widths against the live rule value.
+    exit_rule = rules.get("Exit_Width_Min")
+    min_width = float(exit_rule.Frcode_Value) if exit_rule else 0.91
+    exits = []
+    for door in inputs["doors"]:
+        if str(door.get("type", "")).lower() not in ("entrance", "exit"):
+            continue
+        dw = float(door.get("width") or 0.0)
+        exits.append({
+            "wall": door.get("wall"), "type": door.get("type"),
+            "width_m": dw, "min_required": min_width,
+            "meets_min_width": dw >= min_width,
+        })
+
+    lf_rule = rules.get("Occupant_Load_Factor")
+    load_factor = float(lf_rule.Frcode_Value) if lf_rule else 0.65
+
+    # Map each violation back to the citation on its rule, so every finding in
+    # the document is traceable to a clause.
+    rules_by_id = {r.Frcode_ID: r for r in rules.values()}
+    findings = []
+    for v in violations:
+        rule = rules_by_id.get(v.get("Frcode_ID"))
+        findings.append({
+            "severity": v.get("Vltn_Severity"),
+            "description": v.get("Vltn_Description"),
+            "x": float(v["Vltn_X"]) if v.get("Vltn_X") is not None else None,
+            "y": float(v["Vltn_Y"]) if v.get("Vltn_Y") is not None else None,
+            # Frcode_Section carries the clause reference (there is no separate
+            # citation column); migration 004 backfilled these.
+            "citation": (getattr(rule, "Frcode_Section", None) or "RA 9514 RIRR 2019"),
+        })
+
+    evacuation = await _latest_evacuation(proj_id, db)
+
+    pdf_bytes = await anyio.to_thread.run_sync(build_audit_pdf, {
+        "project": {
+            "name": project.Proj_Name,
+            "venue_name": project.Proj_VenueName,
+            "event_date": project.Proj_EventDate.isoformat() if project.Proj_EventDate else None,
+            "width": width, "height": height,
+        },
+        "summary": {
+            "score": summary.get("score"),
+            "occupant_load": summary.get("occupant_load"),
+            "max_occupant_load": int(width * height / load_factor) if load_factor else None,
+        },
+        "checks": summary.get("checks", []),
+        "violations": findings,
+        "exits": exits,
+        "load_factor": load_factor,
+        "rule_count": len(rules),
+        "evacuation": evacuation,
+    })
+
+    filename = f"BFP-Audit-{_slug(project.Proj_Name)}.pdf"
+    return StreamingResponse(
+        io.BytesIO(pdf_bytes),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+async def _latest_evacuation(proj_id: int, db: AsyncSession) -> dict | None:
+    """RSET from the project's most recent simulation, if any."""
+    result = await db.execute(
+        select(FlowAnalyticsReport, SimulationRun)
+        .join(SimulationRun, SimulationRun.Sim_ID == FlowAnalyticsReport.Sim_ID)
+        .where(SimulationRun.Proj_ID == proj_id)
+        .order_by(FlowAnalyticsReport.Far_GeneratedAt.desc())
+        .limit(1)
+    )
+    row = result.first()
+    if not row:
+        return None
+    far, sim = row
+    return {
+        "rset_seconds": far.Far_Rset,
+        "phase": sim.Sim_EventPhase,
+        "engine": "Social Force Model",
+        "agent_count": far.Far_MaxCrowdCount,
+    }
+
+
+def _slug(name: str) -> str:
+    keep = [c if (c.isalnum() or c in "-_") else "-" for c in (name or "layout")]
+    return "".join(keep).strip("-")[:60] or "layout"
 
 
 # ========================================================================

@@ -218,7 +218,6 @@ export default function LayoutEditor() {
     return () => window.removeEventListener('resize', measure);
   }, []);
 
-  const isFree = currentUser?.User_Tier === 'free';
   /* Load the project's placements from the API when the editor mounts */
   useEffect(() => {
     if (id) dispatch(fetchPlacementsAsync(Number(id)));
@@ -360,7 +359,8 @@ export default function LayoutEditor() {
   const handleClearCanvas = () => { dispatch(clearCanvasAsync(Number(id))); setShowClearModal(false); setSelectedId(null); };
 
   const filteredAssets = assets.filter((a) => !assetSearch || a.Asset_Name.toLowerCase().includes(assetSearch.toLowerCase()) || a.Asset_Category.toLowerCase().includes(assetSearch.toLowerCase()));
-  const standardAssets = filteredAssets.filter((a) => !isFree || !a.Asset_IsPro);
+  // Whole library available — Asset_IsPro is a catalogue label, not a gate.
+  const standardAssets = filteredAssets;
 
   if (!project) {
     return (
@@ -939,7 +939,6 @@ export default function LayoutEditor() {
                           <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: asset.Asset_Color }} />
                         </div>
                         <span className="text-[10.5px] font-semibold leading-tight text-venflo-text">{asset.Asset_Name}</span>
-                        {asset.Asset_IsPro && <span className="text-[10px] bg-venflo-accent/20 text-venflo-accent px-1 rounded font-bold">PRO</span>}
                       </button>
                     ))}
                   </div>

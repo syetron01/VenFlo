@@ -101,14 +101,34 @@ Verified working — build the demo on these:
 - Crowd simulation: playback, heatmap, per-minute chart
 - Flow analytics CSV export
 
+- **Export BFP-Compliant Audit (PDF)** — a real 2-page document structured
+  after BFP Form BFP-QSF-FSED-061, with every finding carrying its measured
+  value, required value, coordinates and RA 9514 clause.
+- **Emergency Response Brief** — QR code → public responder view.
+
 Do **not** demo:
 
 - AI venue capture — an explicit placeholder; no Gemini, no OpenCV
-- BFP audit PDF export — returns 501
 - 2FA — no server-side implementation
 - **Any RSET-vs-ASET verdict.** ASET is `60 + 0.6 × floor area`, a placeholder
   with no heat release rate or fire growth curve. Show RSET alone; it comes
-  from validated simulation and will survive questions. ASET will not.
+  from validated simulation and will survive questions. ASET will not. The
+  audit PDF states this exclusion explicitly rather than printing a margin.
+
+## No subscription tiers
+
+Tier gating is disabled throughout. Every account has every feature: the full
+asset library, unlimited projects, crowd simulation, and the BFP audit export.
+
+This is deliberate and worth saying out loud if a judge asks about the business
+model. Putting evacuation simulation and the compliance audit behind a paywall
+means the organisers who can least afford it get the version that cannot check
+whether people can get out. The subscription model stays in the Business Model
+Canvas as future monetisation; it is not enforced in the product.
+
+`require_premium` in `backend/app/auth/middleware.py` is kept as a
+pass-through, so the gate has exactly one place to be re-enabled and the call
+sites still document which features were once premium.
 
 ## Pitch notes
 

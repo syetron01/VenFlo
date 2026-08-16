@@ -109,17 +109,7 @@ export const updateEngineConfigAsync = createAsyncThunk(
   }
 );
 
-export const upgradeTierAsync = createAsyncThunk(
-  'auth/upgradeTierAsync',
-  async (_, { rejectWithValue }) => {
-    try {
-      const data = await authApi.upgradeTier();
-      return data;
-    } catch (err) {
-      return rejectWithValue(err.message);
-    }
-  }
-);
+// upgradeTierAsync removed: VenFlo has no subscription tiers.
 
 const authSlice = createSlice({
   name: 'auth',
@@ -216,13 +206,6 @@ const authSlice = createSlice({
         state.currentUser.User_EngineConfig = { ...state.currentUser.User_EngineConfig, ...action.payload };
         const idx = state.users.findIndex((u) => u.User_ID === state.currentUser.User_ID);
         if (idx >= 0) state.users[idx].User_EngineConfig = state.currentUser.User_EngineConfig;
-      }
-    },
-    upgradeTier(state) {
-      if (state.currentUser) {
-        state.currentUser.User_Tier = 'premium';
-        const idx = state.users.findIndex((u) => u.User_ID === state.currentUser.User_ID);
-        if (idx >= 0) state.users[idx].User_Tier = 'premium';
       }
     },
     blockUser(state, action) {
@@ -328,12 +311,6 @@ const authSlice = createSlice({
         if (state.currentUser) {
           state.currentUser.User_EngineConfig = { ...state.currentUser.User_EngineConfig, ...action.payload };
         }
-      })
-      // upgradeTierAsync
-      .addCase(upgradeTierAsync.fulfilled, (state) => {
-        if (state.currentUser) {
-          state.currentUser.User_Tier = 'premium';
-        }
       });
   },
 });
@@ -341,7 +318,7 @@ const authSlice = createSlice({
 export const {
   login, verify2FA, register, logout,
   updateProfile, changePassword, updatePreferences,
-  updateEngineConfig, upgradeTier,
+  updateEngineConfig,
   blockUser, flagUser, deleteUser, revokeAllSessions,
 } = authSlice.actions;
 

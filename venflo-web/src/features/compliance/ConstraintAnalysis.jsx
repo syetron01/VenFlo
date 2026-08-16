@@ -6,6 +6,7 @@ import BlueprintVenue from '../canvas/BlueprintVenue';
 import DragMeasureOverlay from '../canvas/DragMeasureOverlay';
 import { fetchViolations, runCheckAsync, resolveViolationAsync, nlpQueryAsync } from '../../store/complianceSlice';
 import { fetchPlacementsAsync, updatePlacementAsync, updateProjectAsync } from '../../store/projectSlice';
+import { complianceApi } from '../../api/endpoints';
 
 const DEFAULT_BLUEPRINT = (w, h) => ({
   width: w,
@@ -213,10 +214,21 @@ export default function ConstraintAnalysis() {
     }
   };
 
-  const handleExportAudit = () => {
-    if (currentUser?.User_Tier !== 'premium') return;
-    setToast('BFP audit PDF export — coming in the reporting phase.');
-    setTimeout(() => setToast(''), 2800);
+  const [exporting, setExporting] = useState(false);
+  const handleExportAudit = async () => {
+    setExporting(true);
+    try {
+      // Downloads a real PDF structured after BFP Form BFP-QSF-FSED-061.
+      // The server re-runs the engine, so the document always describes the
+      // layout as it stands right now.
+      await complianceApi.exportAudit(id);
+      setToast('BFP audit downloaded.');
+    } catch (err) {
+      setToast(err.message || 'Could not generate the audit.');
+    } finally {
+      setExporting(false);
+      setTimeout(() => setToast(''), 2800);
+    }
   };
 
   if (!project) return <div className="text-center py-12"><p className="text-venflo-text-soft">Project not found.</p></div>;
@@ -265,10 +277,10 @@ export default function ConstraintAnalysis() {
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 20L14 4M14 4h6v6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
             {egressTrace ? 'Hide Egress Trace' : 'Trace Egress Travel Distance'}
           </button>
-          <button onClick={handleExportAudit} disabled={currentUser?.User_Tier !== 'premium'}
-            className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-[#132057] disabled:opacity-50 disabled:cursor-not-allowed">
+          <button onClick={handleExportAudit} disabled={exporting}
+            className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-[#132057] disabled:opacity-60">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="white" strokeWidth="1.6"/><path d="M9 13h6M9 17h6" stroke="white" strokeWidth="1.6" strokeLinecap="round"/></svg>
-            {currentUser?.User_Tier === 'premium' ? 'Export BFP-Compliant Audit (PDF)' : '🔒 Export BFP-Compliant Audit (Premium)'}
+            {exporting ? 'Generating…' : 'Export BFP-Compliant Audit (PDF)'}
           </button>
         </div>
       </div>
@@ -532,9 +544,7 @@ export default function ConstraintAnalysis() {
                 </span></div>
                 <div className="flex justify-between"><span className="text-venflo-text-soft">Position</span><span className="font-semibold text-venflo-text font-mono">({selectedPlacement.AsstP_X}m, {selectedPlacement.AsstP_Y}m)</span></div>
                 <div className="flex justify-between"><span className="text-venflo-text-soft">Rotation</span><span className="font-semibold text-venflo-text">{selectedPlacement.AsstP_Rotation || 0}°</span></div>
-                {selectedAsset.Asset_IsPro && (
-                  <div className="flex justify-between"><span className="text-venflo-text-soft">Type</span><span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-full bg-venflo-accent-light text-venflo-accent">PRO</span></div>
-                )}
+
               </div>
               <p className="text-[10px] text-venflo-text-soft mt-2.5 bg-venflo-bg rounded-md p-2 leading-relaxed">
                 Tip: edit this asset's properties in the Layout Editor.

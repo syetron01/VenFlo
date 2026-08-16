@@ -74,8 +74,6 @@ export default function Dashboard() {
     : null;
   const unreadNotifs = notifications.filter((n) => !n.Notif_IsRead && n.Notif_UserID === currentUser?.User_ID);
 
-  const isFree = currentUser?.User_Tier === 'free';
-  const projectLimit = isFree ? 2 : Infinity;
 
   const handleManualCreate = async () => {
     if (!name.trim()) return;
@@ -176,7 +174,6 @@ export default function Dashboard() {
           </div>
           <div className="flex items-baseline gap-2.5">
             <span className="text-[28px] font-bold tracking-[-0.01em] text-venflo-text">{activeProjects.length}</span>
-            {isFree && <span className="text-[11px] font-bold px-2 py-[3px] rounded-[20px] bg-venflo-green-tint text-venflo-green">of {projectLimit} max</span>}
           </div>
         </div>
         <div className="flex-1 bg-white border border-venflo-border rounded-xl p-[18px_20px]">
@@ -368,13 +365,11 @@ export default function Dashboard() {
                     <p className="text-[11.5px] text-venflo-text-soft mt-1 leading-snug">Answer a few questions — AI proposes a compliant layout.</p>
                   </button>
                   {/* 3. Snap-a-Photos — Premium */}
-                  <button onClick={() => !isFree && setCreateStep('ai')} disabled={isFree}
-                    className={`p-4 rounded-xl border-2 text-left transition-colors flex flex-col relative ${isFree ? 'border-venflo-border bg-venflo-gray-100 cursor-not-allowed opacity-60' : 'border-venflo-border hover:border-venflo-blue hover:bg-blue-50/40'}`}>
-                    <span className="absolute top-2.5 right-2.5 text-[9px] font-bold px-2 py-0.5 rounded-full bg-venflo-accent-light text-venflo-accent">PRO</span>
+                  <button onClick={() => setCreateStep('ai')}
+                    className="p-4 rounded-xl border-2 text-left transition-colors flex flex-col relative border-venflo-border hover:border-venflo-blue hover:bg-blue-50/40">
                     <div className="text-2xl mb-2">📸</div>
                     <h3 className="font-bold text-[13.5px] text-venflo-text">Snap-a-Photos</h3>
                     <p className="text-[11.5px] text-venflo-text-soft mt-1 leading-snug">Capture the venue&apos;s 4 corners — AI builds the floor plan.</p>
-                    {isFree && <p className="text-[11px] text-venflo-red mt-2 font-semibold">🔒 Premium feature</p>}
                   </button>
                 </div>
               </>

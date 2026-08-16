@@ -35,9 +35,8 @@ async def list_assets(
     query = select(Asset)
     if category:
         query = query.where(Asset.Asset_Category == category)
-    # Free tier: exclude Pro assets
-    if current_user.User_Tier != "premium":
-        query = query.where(Asset.Asset_IsPro == False)
+    # The whole asset library is available to every account — Asset_IsPro is
+    # retained as a catalogue label, not an access control.
     result = await db.execute(query.order_by(Asset.Asset_Category, Asset.Asset_Name))
     return [_asset_to_response(a) for a in result.scalars().all()]
 

@@ -17,20 +17,14 @@ export default function ProjectList() {
     return true;
   });
 
-  const isFree = currentUser?.User_Tier === 'free';
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-bold text-venflo-gray-900">Projects</h1>
         <Link
-          to={isFree && userProjects.length >= 2 ? '#' : '/planner?new=1'}
-          className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
-            isFree && userProjects.length >= 2
-              ? 'bg-venflo-gray-300 text-venflo-gray-500 cursor-not-allowed'
-              : 'bg-venflo-blue text-white hover:bg-venflo-blue-light'
-          }`}
-          onClick={(e) => { if (isFree && userProjects.length >= 2) e.preventDefault(); }}
+          to="/planner?new=1"
+          className="px-4 py-2 rounded-lg text-sm font-semibold transition-colors bg-venflo-blue text-white hover:bg-venflo-blue-light"
         >
           + New Project
         </Link>

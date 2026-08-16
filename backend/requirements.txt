@@ -19,5 +19,8 @@ jupedsim==1.4.2
 pedpy==1.5.1
 shapely>=2.0,<3
 
+# PDF export (BFP compliance audit)
+reportlab>=4.0,<6
+
 # Testing
 pytest>=8.0,<9

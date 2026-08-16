@@ -1,6 +1,11 @@
 # GOAL 2 — Database Design & Integration
 
-**Status:** Not Started
+**Status:** Done
+
+> Updated 2026-08-16 after a codebase audit; this file previously read
+> "Not Started" for work that was already built.
+>
+> PostgreSQL + PostGIS schema is built: 21 tables across 6 migrations (`backend/migrations/`), applied via `python init_db.py`. All 15 tables from the KB data dictionary exist. Note: the four PostGIS GEOMETRY columns are declared and indexed but no code reads or writes them — all geometry is plain Python float math.
 **Dependencies:** Requires GOAL 1 (frontend exists to be wired later)
 **Sprint alignment:** Sprint 5–6 (Admin foundations, DB work)
 

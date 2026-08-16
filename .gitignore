@@ -16,5 +16,10 @@ __pycache__/
 
 # Runtime simulation payloads + generated validation artifacts
 backend/storage/
-backend/validation/output/
 backend/validation/data/
+# Validation OUTPUT is defense evidence and is tracked, except the large
+# trajectory databases. SIMULATION-ENGINE.md cites these figures (RiMEA 6/12,
+# Wuppertal 2018, determinism), so the results must travel with the repo.
+backend/validation/output/*
+!backend/validation/output/*.json
+!backend/validation/output/*.md

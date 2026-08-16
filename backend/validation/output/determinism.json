@@ -1,0 +1,46 @@
+{
+  "engines": {
+    "jupedsim": {
+      "deterministic": true,
+      "contract_valid": true,
+      "engine": "jupedsim-1.4.2",
+      "metrics": {
+        "agent_count": 100,
+        "requested_occupancy": 100,
+        "spawn_failed_count": 0,
+        "ejected_count": 0,
+        "reached_count": 100,
+        "exited_count": 100,
+        "rset": 17.1,
+        "aset": 240.0,
+        "aset_model": "placeholder-linear-area",
+        "avg_time_to_zone": 7.11,
+        "crowd_reach_percent": 100.0,
+        "max_crowd_count": 45,
+        "nearest_exit_dist": 8.83,
+        "sim_seconds": 17.2
+      }
+    },
+    "builtin-sfm": {
+      "deterministic": true,
+      "contract_valid": true,
+      "engine": "builtin-sfm",
+      "metrics": {
+        "agent_count": 100,
+        "requested_occupancy": 100,
+        "spawn_failed_count": 0,
+        "ejected_count": 0,
+        "reached_count": 100,
+        "exited_count": 100,
+        "rset": 16.3,
+        "aset": 240.0,
+        "aset_model": "placeholder-linear-area",
+        "avg_time_to_zone": 10.2,
+        "crowd_reach_percent": 100.0,
+        "max_crowd_count": 70,
+        "nearest_exit_dist": 12.34,
+        "sim_seconds": 16.3
+      }
+    }
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "corner": {
+    "test": "RiMEA Test 6 \u2014 corner movement",
+    "agents": 20,
+    "all_exited": true,
+    "exit_time_s": {
+      "min": 10.08,
+      "median": 17.82,
+      "max": 24.56
+    },
+    "sim_seconds": 24.6,
+    "wall_seconds": 0.45,
+    "acceptance": "All agents navigated the 90\u00b0 corner and exited"
+  },
+  "double_bottleneck": {
+    "test": "RiMEA Test 12 \u2014 double bottleneck",
+    "agents": 150,
+    "all_exited": true,
+    "sim_seconds": 169.23,
+    "wall_seconds": 29.08,
+    "peak_flow_frame": {
+      "bottleneck_1": 2.0,
+      "bottleneck_2": 2.0
+    },
+    "mean_density": {
+      "bottleneck_1": 0.999,
+      "bottleneck_2": 0.723
+    },
+    "jam_first_bottleneck_only": true,
+    "acceptance": "Jam formed at the first bottleneck only"
+  }
+}

@@ -48,6 +48,13 @@ people") is the cited basis for the Flow Analytics density-warning threshold.
 
 ## Validation (defense evidence — `backend/validation/`)
 
+*Results are committed under `backend/validation/output/` (`*.json` / `*.md`)
+so the figures below can be checked against the repo. The multi-megabyte
+trajectory `.sqlite` files stay untracked — re-run the scripts to regenerate
+them. All four results below were re-verified after the run-integrity change
+above and are unchanged: that fix only affects runs whose physics actually
+failed.*
+
 - **RiMEA Test 6 (corner)**: 20/20 agents exit a 90° corner — PASS.
 - **RiMEA Test 12 (double bottleneck)**: 150/150 exit; the jam forms at the
   FIRST bottleneck only (density 1.00 vs 0.72 p/m²) — PASS.
@@ -115,10 +122,41 @@ Zone anchors resolve deterministically: user spawn points → placement label ma
 
 ## Metrics → FlowAnalyticsReport
 
+### Run integrity (added 2026-08-16)
+
+SFM's walls are soft: under extreme crowd pressure JuPedSim can push an agent
+through the geometry boundary and raise a `RuntimeError`. That is a **failure
+of the run**, not an outcome for the agent.
+
+The handler previously marked each ejected agent as having *arrived at its
+destination*, which fed straight into `crowd_reach_percent`. The effect was
+that 37 of 49 stored runs reported exactly **100.0%** crowd reach — including a
+250-agent Keynote Rush in which 168 agents were ejected in the first seconds
+and `avg_time_to_zone` came out at 2.42 s, a physically impossible figure for
+crossing a 20 m room.
+
+Ejected agents are now tracked separately, excluded from every success metric,
+and counted as *not reached* (the conservative reading for a safety tool). The
+same 250-agent scenario now reports **32.8%** with `ejected_count: 168`.
+
+Every payload therefore carries the run's own caveats:
+
+| Field | Meaning |
+|---|---|
+| `requested_occupancy` | occupants the project asked to simulate |
+| `agent_count` | agents actually placed in the simulation |
+| `spawn_failed_count` | agents never placed (minimum-spacing constraint, or never streamed in before the cap) |
+| `ejected_count` | agents lost through the geometry — simulation failures, excluded from success metrics |
+
+A run where these are non-zero is reported as such in the completion
+notification and the CSV export rather than presented as a clean result. A high
+`ejected_count` means the scenario is not physically simulable at those
+parameters and the result should not be trusted.
+
 | Metric | Column | Definition |
 |---|---|---|
 | RSET | `Far_Rset` | last exit time (evacuation phases; NULL when nobody evacuates) |
-| ASET | `Far_Aset` | v1 approximation: `60 + 0.6·(W·H)` s — 60 s detection + linear smoke-fill growth, 3 m ceiling |
+| ASET | `Far_Aset` | ⚠️ **placeholder, not a fire model.** `60 + 0.6·(W·H)` s — a linear function of floor area with no heat-release rate, ceiling height, or fire-growth coefficient. Reported as `aset_model: "placeholder-linear-area"`. Because it depends only on area, 47 of 49 stored runs share the identical value. **Do not present any RSET-vs-ASET verdict as fire engineering** until a t-squared growth model replaces it. |
 | Avg time to zone | `Far_AvgTimeToZone` | mean completion time of agents that reached their destination |
 | Crowd reach % | `Far_CrowdReachPercent` | `100 · reached / N` |
 | Max crowd count | `Far_MaxCrowdCount` | peak agents within 6 m of the primary zone anchor (any exit center for Event Close) |

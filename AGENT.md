@@ -89,6 +89,8 @@ For a given task, read the relevant KB file(s) before writing code or answering:
 - All AI outputs must be reviewable/adjustable by the planner ("Balanced Integration" principle)
 
 ### Agent isolation:
-- This project is NOT a git repository. Use the filesystem directly.
+- This project IS a git repository (remote: github.com/syetron01/VenFlo).
+  Work on the appropriate person branch (bryce/frontend, dariel/backend,
+  hansong/qa, marc/data) — see README_FOR_TEAM.md. Do not bypass version control.
 - Write to `D:\Development\VenFlo\` for any code output.
 - KB files in `venflo_knowledge_base\` are source-of-truth documents; do not modify them unless explicitly instructed.

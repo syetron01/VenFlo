@@ -1,0 +1,15 @@
+{
+  "experiment": "Wuppertal 2018 bottleneck (040_c_56_h)",
+  "dataset_doi": "10.34735/ped.2018.1",
+  "pedestrians": 75,
+  "evacuation_time_s": {
+    "experiment": 66.24,
+    "simulation": 69.04
+  },
+  "peak_flow_ped_per_frame": {
+    "experiment": 1.0,
+    "simulation": 1.0
+  },
+  "nt_curve_rmse_pedestrians": 2.27,
+  "simulation_wall_seconds": 11.14
+}

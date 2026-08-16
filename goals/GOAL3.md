@@ -1,6 +1,11 @@
 # GOAL 3 — Backend API & Logic
 
-**Status:** Not Started
+**Status:** Done
+
+> Updated 2026-08-16 after a codebase audit; this file previously read
+> "Not Started" for work that was already built.
+>
+> FastAPI backend is built: 66 endpoints across 8 routers (`backend/app/*/router.py`), SQLAlchemy 2.0 async + asyncpg. The React frontend calls them through `venflo-web/src/api/endpoints.js`. Express.js is deliberately NOT used — FastAPI only.
 **Dependencies:** Requires GOAL 2 (database schema exists)
 **Sprint alignment:** Sprints 5–7 (Admin foundations, Layout canvas backend, Compliance validation backend pieces)
 

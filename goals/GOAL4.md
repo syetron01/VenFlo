@@ -1,6 +1,13 @@
 # GOAL 4 — System Integration & Intelligent Features
 
-**Status:** Not Started
+**Status:** In Progress
+
+> Updated 2026-08-16 after a codebase audit; this file previously read
+> "Not Started" for work that was already built.
+>
+> Built: the RA 9514 compliance rule engine (10 checks, real geometry) and the crowd simulation (JuPedSim 1.4.2 primary + a from-scratch Social Force Model fallback), with RiMEA/Wuppertal validation under `backend/validation/`.
+> 
+> Not built: AI venue capture (Gemini + OpenCV), BFP audit PDF export, Space Syntax engine, and the NLP query box (a keyword matcher today, not Gemini).
 **Dependencies:** Requires GOAL 3 (API exists), GOAL 2 (DB), GOAL 1 (frontend)
 **Sprint alignment:** Sprints 7–10 (Compliance validation, Flow Analytics, KB, final integration)
 

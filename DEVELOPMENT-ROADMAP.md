@@ -4,12 +4,32 @@ Reference document for the build sequence from prototype to defense-ready system
 
 ## Current State
 
+*Last verified 2026-08-16 by a full codebase audit. This table previously read
+"Backend + Database: Not started" for a backend that was already built.*
+
 | Layer | Status |
 |---|---|
-| Planner web UI | ✅ Aligned with prototype — runs on mock data |
-| Admin web UI | 🟡 Pages exist, not aligned with prototype — mock data |
+| Backend + Database | ✅ Built — 66 endpoints / 8 routers, 21 tables / 6 migrations |
+| Compliance engine | ✅ Built — 10 RA 9514 checks over real geometry |
+| Simulation engine | ✅ Built — JuPedSim 1.4.2 + builtin SFM fallback, RiMEA/Wuppertal validated |
+| Planner web UI | 🟡 Core workflow (editor → compliance → simulation → analytics) on real API; some settings screens still thin |
+| Admin web UI | 🟡 Connected to the API; rule version history and log filters still incomplete |
+| AI venue capture | ❌ Not started — no Gemini, no OpenCV; the UI is an explicit placeholder |
 | Mobile app | ❌ Not started — prototype HTML exists (21 pages) |
-| Backend + Database | ❌ Not started |
+| Tests / CI / deploy | 🟡 Compliance geometry unit tests exist (`backend/tests/`); no CI, no Dockerfile |
+
+### Known gaps carried forward
+
+- **BFP audit PDF export** — returns 501; the headline premium feature is unbuilt.
+- **2FA** — no server-side implementation; the UI control is disabled.
+- **Password auth** — login authenticates on email alone via `/auth/dev-login`
+  (blocked when `ENV=production`). Firebase client SDK is not installed.
+- **Session tracking** — endpoints return 501 rather than fabricated sessions.
+- **ASET** — a placeholder linear function of floor area, not a fire model.
+  Reported as `aset_model: "placeholder-linear-area"`; do not present it as
+  fire engineering.
+- **PostGIS** — installed and indexed, but no query uses it.
+- **Space Syntax engine, Socket.io real-time sync** — spec'd, absent.
 
 ## Decision: Backend First
 

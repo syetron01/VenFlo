@@ -67,7 +67,12 @@ All geometry in meters; coordinates origin = top-left of the room.
 Coordinates in meters. Door opening = segment on its wall centered at `position` with length `width`.
 
 1. **fr1 Exit Width** — for every door: `width < 0.91` → violation at door position. Severity: critical (mandatory).
-2. **fr2 Aisle Width** — for every pair of placements, axis-aligned gap `g = max over axes of (separation − overlap)`; if `0 < g < 1.12` → violation at the gap midpoint. Severity: critical (mandatory) — raised from the manuscript's warning; width below code minimum on an egress aisle is a critical breach. *(Manuscript originally used warning; see §8 open questions.)*
+2. **fr2 Aisle Width** — for every pair of placements, the aisle width is the
+   separation on the axis where they are apart, and only when they overlap on
+   the other axis. Pairs separated on *both* axes (diagonal neighbours) have
+   open floor between them, not a passage, and are skipped — measuring them
+   produced large numbers of unfixable false "critical" violations. If
+   `0 < g < 1.12` → violation at the gap midpoint. Severity: critical (mandatory) — raised from the manuscript's warning; width below code minimum on an egress aisle is a critical breach. *(Manuscript originally used warning; see §8 open questions.)*
 3. **fr3 Exit Clearance** — distance from each placement's bounding box to each door opening segment `< 1.5 m` → violation at the placement. Critical.
 4. **fr4 Occupant Load** — `occupancy > floor_area / 0.65` → violation at room center; message states the computed max. Critical.
 5. **fr5 Travel Distance** — for each room corner, distance to the nearest door center; max > 30 m → violation at that corner. Critical.
@@ -109,7 +114,7 @@ Coordinates in meters. Door opening = segment on its wall centered at `position`
 | `GET /compliance/projects/{id}/violations` | Current violations |
 | `PATCH /compliance/violations/{id}/resolve` | Mark resolved |
 | `POST /compliance/projects/{id}/nlp-query` | Rule-grounded keyword answers (Gemini later) |
-| `GET /compliance/projects/{id}/audit` | BFP audit export (future: PDF/DXF) |
+| `GET /compliance/projects/{id}/audit` | **STUB — returns HTTP 501.** BFP audit export is not implemented (see §10). |
 
 ## 9. UI Mapping (Constraint Analysis page)
 

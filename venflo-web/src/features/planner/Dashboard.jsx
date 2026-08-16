@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { createProjectAsync, autoArrangeAsync } from '../../store/projectSlice';
 
 /* Inline SVG icons matching HTML prototype Dashboard */
@@ -29,6 +29,18 @@ export default function Dashboard() {
   const { venueTypes } = useSelector((state) => state.assets);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
+
+  // "+ New Project" on the Projects page links here with ?new=1. It used to
+  // point at /planner/projects/new, which has no route and silently bounced
+  // the user back to the dashboard with no modal.
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    if (searchParams.get('new') === '1') {
+      setShowCreateModal(true);
+      searchParams.delete('new');
+      setSearchParams(searchParams, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
   const [createStep, setCreateStep] = useState('choose');
   const [name, setName] = useState('');
   const [venueTypeId, setVenueTypeId] = useState('');
@@ -38,14 +50,28 @@ export default function Dashboard() {
   const [guests, setGuests] = useState(100);
   const [generating, setGenerating] = useState(false);
 
+  // Real activity + alerts, derived from the user's notifications.
+  const userNotifs = notifications
+    .filter((n) => n.Notif_UserID === currentUser?.User_ID)
+    .slice()
+    .sort((a, b) => new Date(b.Notif_CreatedAt || 0) - new Date(a.Notif_CreatedAt || 0));
+  const recentActivity = userNotifs.slice(0, 5);
+  const openAlerts = userNotifs
+    .filter((n) => !n.Notif_IsRead && (n.Notif_Type === 'critical' || n.Notif_Type === 'warning'))
+    .slice(0, 3);
+
   const userProjects = projects.filter((p) => p.Proj_UserID === currentUser?.User_ID);
   const activeProjects = userProjects.filter((p) => p.Proj_Status === 'active');
-  const avgCompliance = userProjects.length > 0
-    ? Math.round(userProjects.reduce((s, p) => s + p.Proj_ComplianceScore, 0) / userProjects.length)
-    : 0;
-  const avgOptimization = userProjects.length > 0
-    ? Math.round(userProjects.reduce((s, p) => s + p.Proj_OptimizationScore, 0) / userProjects.length)
-    : 0;
+  // Average across CHECKED projects only. Including never-checked projects as
+  // 0 dragged the figure down and misrepresented the portfolio.
+  const checkedProjects = userProjects.filter((p) => p.Proj_ComplianceScore != null);
+  const avgCompliance = checkedProjects.length > 0
+    ? Math.round(checkedProjects.reduce((s, p) => s + p.Proj_ComplianceScore, 0) / checkedProjects.length)
+    : null;
+  const optimizedProjects = userProjects.filter((p) => p.Proj_OptimizationScore != null);
+  const avgOptimization = optimizedProjects.length > 0
+    ? Math.round(optimizedProjects.reduce((s, p) => s + p.Proj_OptimizationScore, 0) / optimizedProjects.length)
+    : null;
   const unreadNotifs = notifications.filter((n) => !n.Notif_IsRead && n.Notif_UserID === currentUser?.User_ID);
 
   const isFree = currentUser?.User_Tier === 'free';
@@ -159,11 +185,24 @@ export default function Dashboard() {
             <div className="w-7 h-7 rounded-[7px] bg-venflo-navy-tint flex items-center justify-center"><IconShield /></div>
           </div>
           <div className="flex items-baseline gap-2.5">
-            <span className="text-[28px] font-bold tracking-[-0.01em] text-venflo-text">{avgCompliance}%</span>
-            <span className={`text-[11px] font-bold px-2 py-[3px] rounded-[20px] ${avgCompliance >= 80 ? 'bg-venflo-green-tint text-venflo-green' : 'bg-venflo-red-tint text-venflo-red'}`}>
-              {avgCompliance >= 80 ? 'High' : 'Needs Work'}
+            <span className="text-[28px] font-bold tracking-[-0.01em] text-venflo-text">
+              {avgCompliance == null ? '—' : `${avgCompliance}%`}
             </span>
+            {avgCompliance == null ? (
+              <span className="text-[11px] font-bold px-2 py-[3px] rounded-[20px] bg-venflo-gray-100 text-venflo-text-soft">
+                No checks yet
+              </span>
+            ) : (
+              <span className={`text-[11px] font-bold px-2 py-[3px] rounded-[20px] ${avgCompliance >= 80 ? 'bg-venflo-green-tint text-venflo-green' : 'bg-venflo-red-tint text-venflo-red'}`}>
+                {avgCompliance >= 80 ? 'High' : 'Needs Work'}
+              </span>
+            )}
           </div>
+          {avgCompliance != null && checkedProjects.length < userProjects.length && (
+            <p className="text-[10.5px] text-venflo-text-soft mt-1">
+              Based on {checkedProjects.length} of {userProjects.length} projects checked
+            </p>
+          )}
         </div>
         <div className="flex-1 bg-white border border-venflo-border rounded-xl p-[18px_20px]">
           <div className="flex items-center justify-between mb-3.5">
@@ -171,8 +210,13 @@ export default function Dashboard() {
             <div className="w-7 h-7 rounded-[7px] bg-venflo-navy-tint flex items-center justify-center"><IconChart /></div>
           </div>
           <div className="flex items-baseline gap-2.5">
-            <span className="text-[28px] font-bold tracking-[-0.01em] text-venflo-text">{avgOptimization}%</span>
+            <span className="text-[28px] font-bold tracking-[-0.01em] text-venflo-text">
+              {avgOptimization == null ? '—' : `${avgOptimization}%`}
+            </span>
           </div>
+          {avgOptimization == null && (
+            <p className="text-[10.5px] text-venflo-text-soft mt-1">Not yet measured</p>
+          )}
         </div>
       </div>
 
@@ -225,56 +269,74 @@ export default function Dashboard() {
             )}
           </div>
 
-          {/* Recent Activity */}
+          {/* Recent Activity — driven by the user's real notifications.
+              This was previously five hardcoded entries naming a teammate and
+              projects that do not exist in the database. */}
           <div className="bg-white border border-venflo-border rounded-xl p-5">
             <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-0">Recent Activity</p>
             <div className="space-y-0">
-              {[
-                { dot: 'green', text: <><b>Bryce Mendez</b> generated a compliance report for Wedding Event Floor Plan.</>, time: '10 min ago' },
-                { dot: 'red', text: <><b>Constraint Analysis</b> flagged an exit clearance violation in Global Tech Expo Center.</>, time: '42 min ago' },
-                { dot: 'navy', text: <><b>Bryce Mendez</b> created a new project — Barangay Fiesta 2026.</>, time: '1 hr ago' },
-                { dot: 'amber', text: <><b>Simulation</b> run completed for TechSummit — Hall B, Phase 2.</>, time: '3 hrs ago' },
-                { dot: 'green', text: <><b>Bryce Mendez</b> duplicated Wedding Event Floor Plan for a new date.</>, time: 'Yesterday' },
-              ].map((item, i) => (
-                <div key={i} className="flex items-start gap-3 py-3 border-b border-venflo-border last:border-b-0 last:pb-0">
+              {recentActivity.map((n) => (
+                <div key={n.Notif_ID} className="flex items-start gap-3 py-3 border-b border-venflo-border last:border-b-0 last:pb-0">
                   <div className={`w-2 h-2 rounded-full mt-[5px] flex-shrink-0 ${
-                    item.dot === 'green' ? 'bg-venflo-green' : item.dot === 'red' ? 'bg-venflo-red' : item.dot === 'amber' ? 'bg-venflo-accent' : 'bg-venflo-blue'
+                    n.Notif_Type === 'critical' ? 'bg-venflo-red'
+                      : n.Notif_Type === 'warning' ? 'bg-venflo-accent' : 'bg-venflo-blue'
                   }`} />
-                  <div className="text-[12.5px] leading-relaxed text-venflo-text flex-1">{item.text}</div>
-                  <div className="text-[11px] text-venflo-text-soft whitespace-nowrap ml-auto">{item.time}</div>
+                  <div className="text-[12.5px] leading-relaxed text-venflo-text flex-1">
+                    <b>{n.Notif_Title}</b> — {n.Notif_Message}
+                  </div>
+                  <div className="text-[11px] text-venflo-text-soft whitespace-nowrap ml-auto">
+                    {n.Notif_CreatedAt ? new Date(n.Notif_CreatedAt).toLocaleDateString() : ''}
+                  </div>
                 </div>
               ))}
+              {recentActivity.length === 0 && (
+                <p className="text-[12.5px] text-venflo-text-soft py-6 text-center">
+                  No activity yet. Create a project to get started.
+                </p>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Right column — AI Insight Feed */}
+        {/* Right column — Alerts.
+            Previously an "AI Insight Feed" of three hardcoded cards: an
+            invented "14% flow improvement" proposal, a fabricated Hall C fire
+            code violation, and a tip pointing at a PDF export that does not
+            exist. Nothing generated any of it. It now surfaces the user's real
+            unresolved alerts. */}
         <div className="bg-white border border-venflo-border rounded-xl p-5">
           <div className="flex items-center justify-between mb-3">
-            <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase">AI Insight Feed</p>
+            <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase">Alerts</p>
+            <Link to="/planner/notifications" className="text-[11px] font-bold text-venflo-blue hover:underline">View all</Link>
           </div>
 
-          <div className="bg-venflo-blue-tint rounded-lg p-3.5 mb-3">
-            <div className="flex items-center gap-2 text-[12.5px] font-bold text-venflo-blue mb-1.5">
-              <IconThunder size={13} />
-              Optimization suggested for TechSummit
+          {openAlerts.map((n) => {
+            const critical = n.Notif_Type === 'critical';
+            return (
+              <div key={n.Notif_ID}
+                className={`rounded-lg p-3.5 mb-3 ${critical ? 'bg-venflo-red-tint' : 'bg-venflo-blue-tint'}`}>
+                <div className={`flex items-center gap-2 text-[12.5px] font-bold mb-1.5 ${critical ? 'text-venflo-red' : 'text-venflo-blue'}`}>
+                  {critical ? <IconWarning size={13} /> : <IconThunder size={13} />}
+                  {n.Notif_Title}
+                </div>
+                <p className="text-xs text-venflo-text-soft leading-relaxed mb-2.5">{n.Notif_Message}</p>
+                {n.Notif_ActionLink && (
+                  <Link to={n.Notif_ActionLink}
+                    className={`text-xs font-bold ${critical ? 'text-venflo-red' : 'text-venflo-blue'}`}>
+                    {n.Notif_Action || 'View'} →
+                  </Link>
+                )}
+              </div>
+            );
+          })}
+
+          {openAlerts.length === 0 && (
+            <div className="bg-venflo-navy-tint rounded-lg p-3.5">
+              <p className="text-[11.5px] text-venflo-blue leading-relaxed">
+                No open alerts. Run a compliance check on a project to see findings here.
+              </p>
             </div>
-            <p className="text-xs text-venflo-text-soft leading-relaxed mb-2.5">Shifting Hall B's entry point 2 meters north could improve foot-traffic flow by an estimated 14%.</p>
-            <span className="text-xs font-bold text-venflo-blue cursor-pointer">View proposal →</span>
-          </div>
-
-          <div className="bg-venflo-red-tint rounded-lg p-3.5 mb-3">
-            <div className="flex items-center gap-2 text-[12.5px] font-bold text-venflo-red mb-1.5">
-              <IconWarning size={13} />
-              Fire code violation detected
-            </div>
-            <p className="text-xs text-venflo-text-soft leading-relaxed mb-2.5">Hall C emergency exit path is blocked, violating RA 9514 clearance requirements. Immediate action required.</p>
-            <span className="inline-block text-xs font-bold text-white bg-venflo-red rounded-md px-2.5 py-2 cursor-pointer">Remediate Now</span>
-          </div>
-
-          <div className="bg-venflo-navy-tint rounded-lg p-3.5">
-            <p className="text-[11.5px] text-venflo-blue leading-relaxed">Tip: you can export safety audit logs directly to PDF from Project Statistics &amp; Reports.</p>
-          </div>
+          )}
         </div>
       </div>
 

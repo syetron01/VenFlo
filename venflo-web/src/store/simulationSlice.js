@@ -1,5 +1,4 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
-import { mockSimulationRuns_p1, mockFlowAnalytics_p1 } from '../data/mockData';
 import { simulationApi } from '../api/endpoints';
 
 // NOTE: Unlike complianceSlice, there are no normalizers here. The engine and
@@ -8,8 +7,8 @@ import { simulationApi } from '../api/endpoints';
 // consume them directly.
 
 const initialState = {
-  runs: { p1: [...mockSimulationRuns_p1] }, // keyed by project id
-  analytics: { ...mockFlowAnalytics_p1 },  // keyed by run id
+  runs: {},        // hydrated by fetchRuns, keyed by project id
+  analytics: {},   // hydrated by fetchAnalytics, keyed by run id
   currentRunId: null,
   status: 'idle',
   error: null,

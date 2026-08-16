@@ -1,10 +1,9 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
-import { mockAssets, mockVenueTypes } from '../data/mockData';
 import { canvasApi } from '../api/endpoints';
 
 const initialState = {
-  assets: [...mockAssets],
-  venueTypes: [...mockVenueTypes],
+  assets: [],       // hydrated by fetchAssets
+  venueTypes: [],   // hydrated by fetchVenueTypes
   status: 'idle',
   error: null,
 };

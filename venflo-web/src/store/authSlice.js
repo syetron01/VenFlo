@@ -1,6 +1,5 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
-import { mockUsers, mockSessions } from '../data/mockData';
-import { authApi } from '../api/endpoints';
+import { authApi, adminApi } from '../api/endpoints';
 import { setToken, clearToken, getToken } from '../api/client';
 
 const initialState = {
@@ -8,8 +7,7 @@ const initialState = {
   isAuthenticated: false,
   is2FAVerified: false,
   is2FARequired: false,
-  users: [...mockUsers],
-  sessions: [...mockSessions],
+  users: [],        // hydrated by fetchUsers (admin screens)
   status: 'idle',      // 'idle' | 'loading' | 'succeeded' | 'failed'
   error: null,
 };
@@ -50,6 +48,39 @@ export const fetchProfile = createAsyncThunk(
     try {
       const user = await authApi.getMe();
       return user;
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const fetchUsers = createAsyncThunk(
+  'auth/fetchUsers',
+  async (params, { rejectWithValue }) => {
+    try {
+      return await adminApi.listUsers(params || {});
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const updateUserAsync = createAsyncThunk(
+  'auth/updateUserAsync',
+  async ({ userId, data }, { rejectWithValue }) => {
+    try {
+      return await adminApi.updateUser(userId, data);
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const updateProfileAsync = createAsyncThunk(
+  'auth/updateProfileAsync',
+  async (data, { rejectWithValue }) => {
+    try {
+      return await authApi.updateProfile(data);
     } catch (err) {
       return rejectWithValue(err.message);
     }
@@ -259,6 +290,34 @@ const authSlice = createSlice({
         clearToken();
       })
       // updatePreferencesAsync
+      .addCase(fetchUsers.pending, (state) => {
+        state.error = null;
+      })
+      .addCase(fetchUsers.fulfilled, (state, action) => {
+        // Replace unconditionally: an empty user list is a real answer, and
+        // falling back to mock data here is what kept the admin screens fake.
+        state.users = action.payload.map((u) => ({ ...u, User_Role: u.User_Type }));
+      })
+      .addCase(fetchUsers.rejected, (state, action) => {
+        state.error = action.payload || 'Failed to load users';
+      })
+      .addCase(updateUserAsync.fulfilled, (state, action) => {
+        const i = state.users.findIndex((u) => u.User_ID === action.payload.User_ID);
+        const next = { ...action.payload, User_Role: action.payload.User_Type };
+        if (i !== -1) state.users[i] = { ...state.users[i], ...next };
+      })
+      .addCase(updateUserAsync.rejected, (state, action) => {
+        state.error = action.payload || 'Failed to update user';
+      })
+      .addCase(updateProfileAsync.fulfilled, (state, action) => {
+        state.currentUser = { ...action.payload, User_Role: action.payload.User_Type };
+        // Keep the admin user list in sync with the edited record.
+        const i = state.users.findIndex((u) => u.User_ID === action.payload.User_ID);
+        if (i !== -1) state.users[i] = { ...state.users[i], ...action.payload };
+      })
+      .addCase(updateProfileAsync.rejected, (state, action) => {
+        state.error = action.payload || 'Failed to save profile';
+      })
       .addCase(updatePreferencesAsync.fulfilled, (state, action) => {
         if (state.currentUser) {
           state.currentUser.User_Preferences = { ...state.currentUser.User_Preferences, ...action.payload };

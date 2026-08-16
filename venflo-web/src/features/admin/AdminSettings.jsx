@@ -3,22 +3,15 @@ import { useSelector, useDispatch } from 'react-redux';
 import { updateAdminSettings, toggleMaintenanceMode, flushLogs } from '../../store/adminSlice';
 import { adminApi } from '../../api/endpoints';
 
-function ToggleSwitch({ checked, onChange }) {
+function ToggleSwitch({ checked, onChange, disabled = false }) {
   return (
     <label className="toggle-switch">
-      <input type="checkbox" checked={checked} onChange={onChange} />
+      <input type="checkbox" checked={checked} onChange={onChange} disabled={disabled} />
       <span className="toggle-bg" />
       <span className="toggle-knob" />
     </label>
   );
 }
-
-const ENGINE_LABELS = {
-  fireCodeConstraint: 'Fire Code Constraint Rules',
-  capacityOccupancy: 'Capacity & Occupancy Rules',
-  egressPath: 'Egress Path Simulation Rules',
-  signageDisplay: 'Signage & Display Placement Rules',
-};
 
 export default function AdminSettings() {
   const dispatch = useDispatch();
@@ -28,7 +21,6 @@ export default function AdminSettings() {
   const [showRotateKeys, setShowRotateKeys] = useState(false);
   const [showFlushModal, setShowFlushModal] = useState(false);
   const [flushText, setFlushText] = useState('');
-  const [diagnosticsRunning, setDiagnosticsRunning] = useState(false);
 
   const showToast = (msg) => {
     setToast(msg);
@@ -41,14 +33,6 @@ export default function AdminSettings() {
     showToast('Settings saved successfully.');
   };
 
-  const handleRunDiagnostics = () => {
-    setDiagnosticsRunning(true);
-    setTimeout(() => {
-      setDiagnosticsRunning(false);
-      showToast('Diagnostics complete. All engine modules healthy.');
-    }, 1200);
-  };
-
   const handleFlushConfirm = () => {
     if (flushText.trim().toUpperCase() !== 'FLUSH') return;
     dispatch(flushLogs());
@@ -58,8 +42,6 @@ export default function AdminSettings() {
     showToast('System logs flushed.');
   };
 
-  const healthyCount = Object.values(adminSettings.engineHealth || {}).filter((s) => s === 'healthy').length;
-  const totalModules = Object.keys(adminSettings.engineHealth || {}).length;
 
   return (
     <div className="space-y-5">
@@ -77,27 +59,14 @@ export default function AdminSettings() {
 
       {/* Stat cards */}
       <div className="grid grid-cols-3 gap-4">
+        {/* "Rule Set Version v4.2.1", "312 validations today / 99.4% passed"
+            and a hardcoded "Engine Status: Active" were invented figures with
+            no source. Only the live rule count is actually measurable today. */}
         <div className="bg-white rounded-xl border border-venflo-border p-5">
-          <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Rule Set Version</p>
+          <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Active Fire Code Rules</p>
           <div className="flex items-center gap-3 mt-1.5">
-            <p className="text-[28px] font-bold text-venflo-gray-900">v4.2.1</p>
-            <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-venflo-green-tint text-venflo-green">Up to date</span>
-          </div>
-        </div>
-        <div className="bg-white rounded-xl border border-venflo-border p-5">
-          <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Validations Today</p>
-          <div className="flex items-center gap-3 mt-1.5">
-            <p className="text-[28px] font-bold text-venflo-gray-900">312</p>
-            <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-venflo-green-tint text-venflo-green">99.4% passed</span>
-          </div>
-        </div>
-        <div className="bg-white rounded-xl border border-venflo-border p-5">
-          <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Engine Status</p>
-          <div className="flex items-center gap-3 mt-1.5">
-            <p className="text-[28px] font-bold text-venflo-gray-900">Active</p>
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full bg-venflo-green-tint text-venflo-green">
-              <span className="w-1.5 h-1.5 rounded-full bg-current" />running normally
-            </span>
+            <p className="text-[28px] font-bold text-venflo-gray-900">{fireCodeRules.length}</p>
+            <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-venflo-green-tint text-venflo-green">RA 9514</span>
           </div>
         </div>
       </div>
@@ -166,32 +135,28 @@ export default function AdminSettings() {
       <div className="bg-white rounded-xl border border-venflo-border p-6">
         <div className="flex items-center justify-between mb-1">
           <h2 className="text-[15px] font-bold text-venflo-gray-900">Rule Engine Health &amp; Diagnostics</h2>
-          <button onClick={handleRunDiagnostics} disabled={diagnosticsRunning}
-            className="px-4 py-2 bg-venflo-blue text-white rounded-lg text-[12px] font-bold hover:bg-venflo-blue-light disabled:opacity-60 transition-colors">
-            {diagnosticsRunning ? 'Running…' : 'Run Diagnostics'}
-          </button>
+          {/* "Run Diagnostics" removed: it was a 1.2s timer that always
+              reported "All engine modules healthy" without checking anything. */}
         </div>
-        <p className="text-[11.5px] text-venflo-text-soft mb-4">Preset, rule-based validation engine — status of each rule category ({healthyCount}/{totalModules} healthy).</p>
+        {/* Previously listed four hardcoded module statuses with invented
+            parameter counts and sync times ("64 active parameters", "last
+            synced 2 hours ago"). No health probe exists, so this now reports
+            only what is actually known: the live rule set. */}
+        <p className="text-[11.5px] text-venflo-text-soft mb-4">Deterministic, rule-based validation engine (RA 9514).</p>
         <div className="space-y-3">
-          {Object.entries(adminSettings.engineHealth || {}).map(([key, status]) => (
-            <div key={key} className="flex items-center gap-3">
-              <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${
-                status === 'healthy' ? 'bg-venflo-green' : status === 'degraded' ? 'bg-venflo-accent' : 'bg-venflo-red'
-              }`} />
-              <div className="flex-1">
-                <p className="text-[13.5px] font-semibold text-venflo-gray-900">{ENGINE_LABELS[key] || key}</p>
-                <p className="text-[11px] text-venflo-text-soft">
-                  {key === 'fireCodeConstraint' ? `${fireCodeRules.length} active parameters · last synced 2 hours ago` :
-                   key === 'capacityOccupancy' ? '64 active parameters · last synced 2 hours ago' :
-                   key === 'egressPath' ? '42 active parameters · flagged 3 low-confidence checks today' :
-                   '31 active parameters · last synced 2 hours ago'}
-                </p>
-              </div>
-              <span className={`text-[12px] font-bold ${
-                status === 'healthy' ? 'text-venflo-green' : status === 'degraded' ? 'text-venflo-accent' : 'text-venflo-red'
-              }`}>{status === 'healthy' ? 'Healthy' : status === 'degraded' ? 'Needs review' : 'Down'}</span>
+          <div className="flex items-center gap-3">
+            <span className="w-2.5 h-2.5 rounded-full flex-shrink-0 bg-venflo-green" />
+            <div className="flex-1">
+              <p className="text-[13.5px] font-semibold text-venflo-gray-900">Fire Code Rule Set</p>
+              <p className="text-[11px] text-venflo-text-soft">
+                {fireCodeRules.length} active {fireCodeRules.length === 1 ? 'rule' : 'rules'} loaded from the database
+              </p>
             </div>
-          ))}
+            <span className="text-[12px] font-bold text-venflo-green">Loaded</span>
+          </div>
+          <p className="text-[11px] text-venflo-text-soft pt-1">
+            Per-module health monitoring is not implemented yet.
+          </p>
         </div>
       </div>
 
@@ -200,12 +165,14 @@ export default function AdminSettings() {
         <h2 className="text-[15px] font-bold text-venflo-gray-900 mb-1">Security &amp; Access</h2>
         <p className="text-[11.5px] text-venflo-text-soft mb-4">Authentication policies and recovery credentials.</p>
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
+          {/* The 2FA toggle was removed: no two-factor flow exists on the
+              server, so an "enforced" switch overstated the security posture. */}
+          <div className="flex items-center justify-between opacity-60">
             <div>
               <p className="text-[13px] font-semibold text-venflo-gray-900">Require Two-Factor Authentication</p>
-              <p className="text-[11.5px] text-venflo-text-soft">Enforce 2FA for all admin accounts signing in to the web console.</p>
+              <p className="text-[11.5px] text-venflo-text-soft">Not available — two-factor authentication is not implemented yet.</p>
             </div>
-            <ToggleSwitch checked={adminSettings.mandatory2FA} onChange={(e) => handleChange('mandatory2FA', e.target.checked)} />
+            <ToggleSwitch checked={false} disabled onChange={() => {}} />
           </div>
           <div className="flex items-center justify-between">
             <div>

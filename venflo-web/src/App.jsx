@@ -1,8 +1,9 @@
 import { useEffect } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
-import { fetchProfile } from './store/authSlice';
-import { getToken } from './api/client';
+import { fetchProfile, logout } from './store/authSlice';
+import { getToken, setUnauthorizedHandler } from './api/client';
+import ErrorBoundary from './components/ErrorBoundary';
 import PlannerLayout from './layouts/PlannerLayout';
 import AdminLayout from './layouts/AdminLayout';
 import Landing from './features/auth/Landing';
@@ -55,6 +56,7 @@ function PublicRoute({ children }) {
 
 export default function App() {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
 
   // Restore session on refresh — if a token exists, fetch the user profile.
   useEffect(() => {
@@ -63,7 +65,19 @@ export default function App() {
     }
   }, [dispatch]);
 
+  // Sign out on any 401. Previously a stale token produced per-request errors
+  // forever while screens silently fell back to whatever was already in the
+  // store, so the user never learned their session had expired.
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      dispatch(logout());
+      navigate('/login', { replace: true });
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [dispatch, navigate]);
+
   return (
+    <ErrorBoundary>
     <Routes>
       {/* Public */}
       <Route path="/" element={<PublicRoute><Landing /></PublicRoute>} />
@@ -105,5 +119,6 @@ export default function App() {
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </ErrorBoundary>
   );
 }

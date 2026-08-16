@@ -1,6 +1,6 @@
 import { useSelector, useDispatch } from 'react-redux';
 import { Link } from 'react-router-dom';
-import { markRead, markAllRead, deleteNotification } from '../../store/notificationSlice';
+import { markReadAsync, markAllReadAsync, deleteNotificationAsync } from '../../store/notificationSlice';
 
 export default function Notifications() {
   const dispatch = useDispatch();
@@ -14,7 +14,7 @@ export default function Notifications() {
     <div className="max-w-3xl mx-auto space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-bold text-venflo-gray-900">Notifications</h1>
-        <button onClick={() => dispatch(markAllRead())}
+        <button onClick={() => dispatch(markAllReadAsync())}
           className="text-sm text-venflo-blue hover:underline">Mark All as Read</button>
       </div>
 
@@ -45,11 +45,11 @@ export default function Notifications() {
                       <Link to={n.Notif_ActionLink} className="text-xs text-venflo-blue font-semibold hover:underline">
                         {n.Notif_Action} →
                       </Link>
-                      <button onClick={() => dispatch(markRead(n.Notif_ID))}
+                      <button onClick={() => dispatch(markReadAsync(n.Notif_ID))}
                         className="text-xs text-venflo-gray-500 hover:text-venflo-gray-700">
                         Mark Read
                       </button>
-                      <button onClick={() => dispatch(deleteNotification(n.Notif_ID))}
+                      <button onClick={() => dispatch(deleteNotificationAsync(n.Notif_ID))}
                         className="text-xs text-venflo-red hover:text-red-700">
                         Delete
                       </button>

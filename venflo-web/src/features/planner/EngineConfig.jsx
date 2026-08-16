@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { updateEngineConfig } from '../../store/authSlice';
+import { updateEngineConfigAsync } from '../../store/authSlice';
 import { IconInfo } from '../../components/icons/Icons';
 
 const RECOMMENDED_DEFAULTS = {
@@ -13,15 +13,24 @@ const RECOMMENDED_DEFAULTS = {
 export default function EngineConfig() {
   const dispatch = useDispatch();
   const { currentUser } = useSelector((state) => state.auth);
+  const { fireCodeRules } = useSelector((state) => state.compliance);
+  // Derived from the live rule set rather than a hardcoded date.
+  const lastRuleUpdate = fireCodeRules.length
+    ? new Date(Math.max(...fireCodeRules.map((r) => new Date(r.Frcode_LastUpdated || 0).getTime())))
+        .toISOString().slice(0, 10)
+    : '—';
   const config = currentUser?.User_EngineConfig || {};
 
   /* Local state for controlled editing */
   const [localConfig, setLocalConfig] = useState({ ...config });
   const [saved, setSaved] = useState(false);
 
+  /* Re-sync whenever the profile loads or changes — see Preferences.jsx:
+     an empty dependency array left this form stale after a hard refresh. */
   useEffect(() => {
     setLocalConfig({ ...config });
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser?.User_ID, JSON.stringify(config)]);
 
   const isDirty = JSON.stringify(localConfig) !== JSON.stringify(config);
 
@@ -30,7 +39,7 @@ export default function EngineConfig() {
   };
 
   const handleSave = () => {
-    dispatch(updateEngineConfig(localConfig));
+    dispatch(updateEngineConfigAsync(localConfig));
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   };
@@ -155,7 +164,7 @@ export default function EngineConfig() {
         <div className="grid grid-cols-3 gap-4">
           <div className="border border-venflo-border rounded-lg p-4 text-center">
             <p className="text-[10px] font-bold text-venflo-text-soft tracking-wider uppercase mb-1.5">Rule Engine Version</p>
-            <p className="text-[22px] font-bold text-venflo-gray-900" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>v2.1</p>
+            <p className="text-[22px] font-bold text-venflo-gray-900" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>v1</p>
             <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-venflo-green mt-1">
               <span className="w-1.5 h-1.5 rounded-full bg-venflo-green" />
               Active
@@ -163,13 +172,13 @@ export default function EngineConfig() {
           </div>
           <div className="border border-venflo-border rounded-lg p-4 text-center">
             <p className="text-[10px] font-bold text-venflo-text-soft tracking-wider uppercase mb-1.5">Last Rule Update</p>
-            <p className="text-[16px] font-bold text-venflo-gray-900">2026-07-15</p>
-            <p className="text-[10.5px] text-venflo-text-soft mt-1">RA 9514 Amendment Sync</p>
+            <p className="text-[16px] font-bold text-venflo-gray-900">{lastRuleUpdate}</p>
+            <p className="text-[10.5px] text-venflo-text-soft mt-1">Latest rule change</p>
           </div>
           <div className="border border-venflo-border rounded-lg p-4 text-center">
             <p className="text-[10px] font-bold text-venflo-text-soft tracking-wider uppercase mb-1.5">Active Rule Count</p>
-            <p className="text-[22px] font-bold text-venflo-gray-900" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>7</p>
-            <p className="text-[10.5px] text-venflo-text-soft mt-1">Across 6 chapters</p>
+            <p className="text-[22px] font-bold text-venflo-gray-900" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>{fireCodeRules.length}</p>
+            <p className="text-[10.5px] text-venflo-text-soft mt-1">RA 9514 rule set</p>
           </div>
         </div>
       </div>

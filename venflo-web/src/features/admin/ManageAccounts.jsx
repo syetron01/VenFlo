@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { blockUser, flagUser } from '../../store/authSlice';
+import { flagUser, fetchUsers, updateUserAsync } from '../../store/authSlice';
 import { adminApi } from '../../api/endpoints';
 
 const PAGE_SIZE = 10;
@@ -53,6 +53,8 @@ export default function ManageAccounts() {
     setCreating(true);
     try {
       await adminApi.createUser(newAccountForm);
+      // Refetch: without this the created account never appeared in the table.
+      await dispatch(fetchUsers());
       setShowNewAccount(false);
       setNewAccountForm({ first_name: '', last_name: '', email: '', role: 'planner' });
     } catch (err) {
@@ -84,16 +86,16 @@ export default function ManageAccounts() {
           <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Total Users</p>
           <div className="flex items-center gap-3 mt-1.5">
             <p className="text-[28px] font-bold text-venflo-gray-900">{totalUsers}</p>
-            <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-venflo-green-tint text-venflo-green">+18 this week</span>
           </div>
         </div>
         <div className="bg-white rounded-xl border border-venflo-border p-5">
-          <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Active Sessions</p>
+          {/* Was a hardcoded "84 live now" — no session tracking exists.
+              Shows active (non-blocked) accounts instead, which is real. */}
+          <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Active Accounts</p>
           <div className="flex items-center gap-3 mt-1.5">
-            <p className="text-[28px] font-bold text-venflo-gray-900">84</p>
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full bg-venflo-green-tint text-venflo-green">
-              <span className="w-1.5 h-1.5 rounded-full bg-current" />live now
-            </span>
+            <p className="text-[28px] font-bold text-venflo-gray-900">
+              {users.filter((u) => u.User_Status === 'active').length}
+            </p>
           </div>
         </div>
         <div className="bg-white rounded-xl border border-venflo-border p-5">
@@ -110,9 +112,9 @@ export default function ManageAccounts() {
         <div className="bg-venflo-navy-tint border border-venflo-border rounded-lg px-4 py-3 flex items-center gap-3">
           <span className="text-[13px] font-semibold text-venflo-gray-900">{selectedIds.length} account(s) selected</span>
           <div className="flex gap-2 ml-auto">
-            <button onClick={() => { selectedIds.forEach((id) => { const u = users.find((x) => x.User_ID === id); if (u?.User_Status === 'blocked') dispatch(blockUser(id)); }); setSelectedIds([]); }}
+            <button onClick={() => { selectedIds.forEach((id) => { const u = users.find((x) => x.User_ID === id); if (u?.User_Status === 'blocked') dispatch(updateUserAsync({ userId: id, data: { User_Status: 'active' } })); }); setSelectedIds([]); }}
               className="px-3 py-1.5 bg-venflo-green-tint text-venflo-green rounded-lg text-[12px] font-bold">✓ Unblock Selected</button>
-            <button onClick={() => { selectedIds.forEach((id) => { const u = users.find((x) => x.User_ID === id); if (u?.User_Status !== 'blocked') dispatch(blockUser(id)); }); setSelectedIds([]); }}
+            <button onClick={() => { selectedIds.forEach((id) => { const u = users.find((x) => x.User_ID === id); if (u?.User_Status !== 'blocked') dispatch(updateUserAsync({ userId: id, data: { User_Status: 'blocked' } })); }); setSelectedIds([]); }}
               className="px-3 py-1.5 bg-venflo-red-tint text-venflo-red rounded-lg text-[12px] font-bold">⛔ Block Selected</button>
             <button onClick={() => setShowReassign(true)}
               className="px-3 py-1.5 bg-venflo-blue text-white rounded-lg text-[12px] font-bold">Reassign Role</button>
@@ -201,9 +203,9 @@ export default function ManageAccounts() {
                 <td className="px-4 py-3">
                   <div className="flex gap-3">
                     {u.User_Status === 'blocked' ? (
-                      <button onClick={() => dispatch(blockUser(u.User_ID))} className="text-[12px] font-semibold text-venflo-green hover:underline">Unblock</button>
+                      <button onClick={() => dispatch(updateUserAsync({ userId: u.User_ID, data: { User_Status: 'active' } }))} className="text-[12px] font-semibold text-venflo-green hover:underline">Unblock</button>
                     ) : (
-                      <button onClick={() => dispatch(blockUser(u.User_ID))} className="text-[12px] font-semibold text-venflo-red hover:underline">Block</button>
+                      <button onClick={() => dispatch(updateUserAsync({ userId: u.User_ID, data: { User_Status: 'blocked' } }))} className="text-[12px] font-semibold text-venflo-red hover:underline">Block</button>
                     )}
                     <button onClick={() => setAuditUser(u)} className="text-[12px] font-semibold text-venflo-blue hover:underline">Audit Trail</button>
                   </div>

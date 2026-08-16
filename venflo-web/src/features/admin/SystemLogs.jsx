@@ -147,22 +147,8 @@ export default function SystemLogs() {
 
       {/* Stat cards */}
       <div className="grid grid-cols-3 gap-4">
-        <div className="bg-white rounded-xl border border-venflo-border p-5">
-          <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Ingestion Rate</p>
-          <div className="flex items-center gap-3 mt-1.5">
-            <p className="text-[28px] font-bold text-venflo-gray-900">38</p>
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full bg-venflo-green-tint text-venflo-green">
-              <span className="w-1.5 h-1.5 rounded-full bg-current" />events/min
-            </span>
-          </div>
-        </div>
-        <div className="bg-white rounded-xl border border-venflo-border p-5">
-          <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">System Uptime</p>
-          <div className="flex items-center gap-3 mt-1.5">
-            <p className="text-[28px] font-bold text-venflo-gray-900">99.98%</p>
-            <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-venflo-green-tint text-venflo-green">Last 30 days</span>
-          </div>
-        </div>
+        {/* "Ingestion Rate: 38 events/min" and "System Uptime: 99.98%" were
+            hardcoded — no metrics pipeline exists to produce them. */}
         <div className="bg-white rounded-xl border border-venflo-border p-5">
           <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Events Today</p>
           <div className="flex items-center gap-3 mt-1.5">

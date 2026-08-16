@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { updatePreferences } from '../../store/authSlice';
+import { updatePreferencesAsync } from '../../store/authSlice';
 import { unmuteProject } from '../../store/complianceSlice';
 
 /* ─── Inline ToggleSwitch ─── */
@@ -24,10 +24,14 @@ export default function Preferences() {
   const [localPrefs, setLocalPrefs] = useState({ ...prefs });
   const [saved, setSaved] = useState(false);
 
-  /* Sync when user changes */
+  /* Re-sync whenever the profile loads or changes.
+     With an empty dependency array this ran once, before fetchProfile
+     resolved, so on a hard refresh the form stayed empty and "saving" wrote
+     blank preferences over the real ones. */
   useEffect(() => {
     setLocalPrefs({ ...prefs });
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser?.User_ID, JSON.stringify(prefs)]);
 
   const isDirty = JSON.stringify(localPrefs) !== JSON.stringify(prefs);
 
@@ -43,7 +47,7 @@ export default function Preferences() {
   };
 
   const handleSave = () => {
-    dispatch(updatePreferences(localPrefs));
+    dispatch(updatePreferencesAsync(localPrefs));
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   };

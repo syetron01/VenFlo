@@ -36,11 +36,16 @@ export default function ReviewConfirm() {
         </p>
       </div>
 
-      {/* Status banner */}
-      <div className="bg-green-50 border border-green-200 rounded-lg p-4 text-sm text-green-800">
+      {/* Status banner.
+          The photo variant previously read "✅ Layout generated from 4 photos.
+          Room outline detected successfully." unconditionally — no photo has
+          ever been processed, so that claim was always false. The assist
+          variant overstated the placement step too: auto-arrange applies a
+          parametric template scaled to the room, not a constraint solver. */}
+      <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 text-sm text-blue-900">
         {isAssist
-          ? '✅ AI layout proposed from your inputs. Assets placed by the heuristic constraint solver.'
-          : '✅ Layout generated from 4 photos. Room outline detected successfully.'}
+          ? 'Starting layout applied from a template scaled to your venue dimensions and occupancy. Review and adjust it, then run a compliance check.'
+          : 'Venue dimensions were entered manually. AI photo capture is not available yet.'}
       </div>
 
       {/* Venue Summary */}

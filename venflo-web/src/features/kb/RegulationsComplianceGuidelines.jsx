@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { toggleGuidelineItem } from '../../store/complianceSlice';
+import { toggleGuidelineItemAsync } from '../../store/complianceSlice';
 import { IconSearch, IconDownload, IconAward } from '../../components/icons/Icons';
 
 export default function RegulationsComplianceGuidelines() {
@@ -63,7 +63,12 @@ export default function RegulationsComplianceGuidelines() {
                 key={stage.id}
                 stage={stage}
                 index={idx + 1}
-                onToggleItem={(itemIdx) => dispatch(toggleGuidelineItem({ stageId: stage.id, itemIndex: itemIdx }))}
+                // The API keys items by CmpI_ID, not by position in the array.
+                onToggleItem={(itemIdx) => {
+                  const itemId = stage.items?.[itemIdx]?.itemId;
+                  if (itemId == null) return;
+                  dispatch(toggleGuidelineItemAsync({ stageId: stage.id, itemId }));
+                }}
               />
             ))}
             {filteredStages.length === 0 && (

@@ -1,9 +1,8 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
-import { mockNotifications } from '../data/mockData';
 import { notificationApi } from '../api/endpoints';
 
 const initialState = {
-  notifications: [...mockNotifications],
+  notifications: [],   // hydrated by fetchNotifications
   status: 'idle',
   error: null,
 };

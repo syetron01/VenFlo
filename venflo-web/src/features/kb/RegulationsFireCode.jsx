@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { togglePinArticle } from '../../store/complianceSlice';
+import { togglePinAsync } from '../../store/complianceSlice';
 import { IconSearch, IconBuilding, IconDoor, IconFireExtinguisher, IconThunder } from '../../components/icons/Icons';
 
 const FILTER_CHIPS = ['ALL CHAPTERS', 'LAYOUT & EGRESS', 'EQUIPMENT PLACEMENT', 'CLEARANCE'];
@@ -83,7 +83,7 @@ export default function RegulationsFireCode() {
               <h2 className="text-[11px] font-bold text-venflo-text-soft tracking-widest uppercase mb-2.5">📌 Pinned</h2>
               <div className="space-y-2.5">
                 {pinned.map((a) => (
-                  <ArticleCard key={a.id} article={a} onTogglePin={() => dispatch(togglePinArticle(a.id))} />
+                  <ArticleCard key={a.id} article={a} onTogglePin={() => dispatch(togglePinAsync(a.id))} />
                 ))}
               </div>
             </div>
@@ -94,7 +94,7 @@ export default function RegulationsFireCode() {
             <h2 className="text-[11px] font-bold text-venflo-text-soft tracking-widest uppercase mb-2.5">All References ({unpinned.length})</h2>
             <div className="space-y-2.5">
               {unpinned.map((a) => (
-                <ArticleCard key={a.id} article={a} onTogglePin={() => dispatch(togglePinArticle(a.id))} />
+                <ArticleCard key={a.id} article={a} onTogglePin={() => dispatch(togglePinAsync(a.id))} />
               ))}
             </div>
             {filtered.length === 0 && <p className="text-sm text-venflo-text-soft text-center py-8">No matching fire code references found.</p>}

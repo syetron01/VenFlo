@@ -1,12 +1,11 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
-import { mockProjects, mockPlacements_p1, mockProjectStats_p1 } from '../data/mockData';
 import { projectApi, canvasApi } from '../api/endpoints';
 
 const initialState = {
-  projects: [...mockProjects],
+  projects: [],     // hydrated by fetchProjects
   currentProject: null,
-  placements: { p1: [...mockPlacements_p1] },
-  projectStats: { p1: [...mockProjectStats_p1] },
+  placements: {},   // hydrated by fetchPlacementsAsync, keyed by project id
+  projectStats: {}, // no backend yet — GET /projects/{id}/stats returns [] until ProjectVersion rows are written
   status: 'idle',
   error: null,
 };
@@ -18,8 +17,14 @@ function normalizeProject(apiProject) {
     ...apiProject,
     Proj_UserID: apiProject.Owner_ID,
     Proj_VenueTypeID: apiProject.Vntyp_ID,
-    Proj_ComplianceScore: apiProject.Proj_ComplianceScore ?? 0,
-    Proj_OptimizationScore: apiProject.Proj_OptimizationScore ?? 0,
+    // Proj_SafetyScore is the data-dictionary name for the compliance
+    // percentage; the API returns null when a project has never been checked.
+    // Keep null rather than coercing to 0 — "not checked" and "0% compliant"
+    // are different claims, and defaulting to 0 made every project read as a
+    // failure on the dashboard.
+    Proj_ComplianceScore: apiProject.Proj_SafetyScore ?? null,
+    Proj_OptimizationScore: apiProject.Proj_OptimizationScore ?? null,
+    Proj_LastCheckedAt: apiProject.Proj_LastCheckedAt ?? null,
     Proj_Stability: apiProject.Proj_Stability ?? 'stable',
   };
 }

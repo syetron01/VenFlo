@@ -48,14 +48,12 @@ export default function AdminDashboard() {
           <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Active Users</p>
           <div className="flex items-center gap-3 mt-1.5">
             <p className="text-[28px] font-bold text-venflo-gray-900">{users.length}</p>
-            <LivePill>84 online</LivePill>
           </div>
         </div>
         <div className="bg-white rounded-xl border border-venflo-border p-5">
           <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Active Rules</p>
           <div className="flex items-center gap-3 mt-1.5">
             <p className="text-[28px] font-bold text-venflo-gray-900">{fireCodeRules.length}</p>
-            <LivePill>+3 this month</LivePill>
           </div>
         </div>
         <div className="bg-white rounded-xl border border-venflo-border p-5">
@@ -67,35 +65,17 @@ export default function AdminDashboard() {
         </div>
       </div>
 
-      {/* System Health Strip — 4 segments */}
+      {/* System Health Strip.
+          Uptime (99.98%), API latency (142 ms) and queue depth (3 pending)
+          were hardcoded literals — there is no metrics collector behind them.
+          Removed rather than left to imply monitoring that does not exist. */}
       <div className="bg-white rounded-xl border border-venflo-border p-5">
         <div className="grid grid-cols-4 gap-4">
           <div className="flex items-center gap-2.5">
             <StatusDot color="bg-venflo-green" />
             <div>
-              <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">System Status</p>
-              <p className="text-[13px] font-semibold text-venflo-gray-900">All Systems Operational</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <StatusDot color="bg-venflo-green" />
-            <div>
-              <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Uptime (30d)</p>
-              <p className="text-[13px] font-semibold text-venflo-gray-900">99.98%</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <StatusDot color="bg-venflo-green" />
-            <div>
-              <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">API Latency</p>
-              <p className="text-[13px] font-semibold text-venflo-gray-900">142 ms avg</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <StatusDot color="bg-venflo-accent" />
-            <div>
-              <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Queued Jobs</p>
-              <p className="text-[13px] font-semibold text-venflo-gray-900">3 pending</p>
+              <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">API</p>
+              <p className="text-[13px] font-semibold text-venflo-gray-900">Reachable</p>
             </div>
           </div>
         </div>

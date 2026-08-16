@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
-import { updateProfile, changePassword } from '../../store/authSlice';
+import { updateProfileAsync } from '../../store/authSlice';
 
 export default function AdminProfile() {
   const dispatch = useDispatch();
@@ -19,9 +19,14 @@ export default function AdminProfile() {
     setTimeout(() => setToast(''), 2800);
   };
 
-  const handleSave = () => {
-    dispatch(updateProfile({ User_FirstName: firstName, User_LastName: lastName, User_Email: email }));
-    showToast('Profile updated successfully.');
+  const handleSave = async () => {
+    // Report the server's actual outcome, not an assumed success.
+    const result = await dispatch(updateProfileAsync({
+      User_FirstName: firstName, User_LastName: lastName, User_Email: email,
+    }));
+    showToast(updateProfileAsync.rejected.match(result)
+      ? (result.payload || 'Could not update your profile.')
+      : 'Profile updated successfully.');
   };
 
   const validatePassword = () => {
@@ -39,11 +44,12 @@ export default function AdminProfile() {
       showToast(error);
       return;
     }
-    dispatch(changePassword(newPW));
+    // Password changes are handled by Firebase Auth, which is not wired up
+    // yet — the previous toast claimed a change that never happened.
     setCurrentPW('');
     setNewPW('');
     setConfirmPW('');
-    showToast('Password updated. Other sessions have been signed out.');
+    showToast('Password changes are not available yet — pending Firebase Auth setup.');
   };
 
   return (

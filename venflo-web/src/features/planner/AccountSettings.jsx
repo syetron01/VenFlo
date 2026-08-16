@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { updateProfile, changePassword, upgradeTier, revokeAllSessions } from '../../store/authSlice';
-import { IconUpload, IconTrash, IconLock, IconMonitor, IconSmartphone } from '../../components/icons/Icons';
+import { updateProfileAsync, upgradeTierAsync } from '../../store/authSlice';
+import { IconUpload, IconTrash, IconLock, IconMonitor } from '../../components/icons/Icons';
 
 export default function AccountSettings() {
   const dispatch = useDispatch();
-  const { currentUser, sessions } = useSelector((state) => state.auth);
+  const { currentUser } = useSelector((state) => state.auth);
 
   /* Local form state */
   const [firstName, setFirstName] = useState(currentUser?.User_FirstName || '');
@@ -30,8 +30,19 @@ export default function AccountSettings() {
     setCompany(origCompany);
   };
 
-  const handleSaveAll = () => {
-    dispatch(updateProfile({ User_FirstName: firstName, User_LastName: lastName, User_Email: email, User_Company: company }));
+  const [saveError, setSaveError] = useState('');
+
+  const handleSaveAll = async () => {
+    setSaveError('');
+    // Only report success once the server has actually accepted the change.
+    const result = await dispatch(updateProfileAsync({
+      User_FirstName: firstName, User_LastName: lastName,
+      User_Email: email, User_Company: company,
+    }));
+    if (updateProfileAsync.rejected.match(result)) {
+      setSaveError(result.payload || 'Could not save your changes.');
+      return;
+    }
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   };
@@ -46,6 +57,7 @@ export default function AccountSettings() {
   return (
     <div className="max-w-3xl mx-auto space-y-5">
       {saved && <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-sm text-green-800 font-medium">Changes saved successfully.</div>}
+      {saveError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800 font-medium">{saveError}</div>}
 
       {/* Page Header */}
       <div className="flex items-center justify-between">
@@ -141,33 +153,30 @@ export default function AccountSettings() {
         </div>
       </div>
 
-      {/* Current Sessions Card */}
+      {/* Current Sessions — pending real session tracking.
+          This previously listed a hardcoded device and location that were not
+          derived from any real session. */}
       <div className="bg-white rounded-xl border border-venflo-border p-6">
-        <h2 className="text-[15px] font-bold text-venflo-gray-900 mb-4">Current Session</h2>
-        <div className="space-y-3">
-          {sessions.map((s) => (
-            <div key={s.id} className="flex items-center gap-3.5 py-2">
-              {s.icon === 'monitor' ? <IconMonitor size={17} className="text-venflo-text-soft flex-shrink-0" /> : <IconSmartphone size={17} className="text-venflo-text-soft flex-shrink-0" />}
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-[13px] font-semibold text-venflo-gray-900">{s.device}</span>
-                  {s.isCurrent && <span className="status-chip this-device">This Device</span>}
-                </div>
-                <p className="text-[11.5px] text-venflo-text-soft">{s.location} &middot; {s.lastActive}</p>
-              </div>
-            </div>
-          ))}
+        <h2 className="text-[15px] font-bold text-venflo-gray-900 mb-2">Active Sessions</h2>
+        <div className="flex items-start gap-3 py-2">
+          <IconMonitor size={17} className="text-venflo-text-soft flex-shrink-0 mt-0.5" />
+          <p className="text-[12.5px] text-venflo-text-soft">
+            Session tracking is not available yet. Device and location history
+            will appear here once sign-in sessions are recorded.
+          </p>
         </div>
       </div>
 
-      {/* Danger Zone */}
-      <div className="bg-venflo-red-tint border border-[#F3C9C9] rounded-xl p-5 flex items-center justify-between">
+      {/* Danger Zone — disabled until session revocation is implemented
+          server-side; the button previously reported success without
+          revoking anything. */}
+      <div className="bg-venflo-gray-50 border border-venflo-border rounded-xl p-5 flex items-center justify-between">
         <div>
-          <h3 className="text-[14px] font-bold text-venflo-red">Revoke All Sessions</h3>
-          <p className="text-[12px] text-venflo-red/70 mt-0.5">Signs you out of every device, including this one. You will need to log in again.</p>
+          <h3 className="text-[14px] font-bold text-venflo-gray-700">Revoke All Sessions</h3>
+          <p className="text-[12px] text-venflo-text-soft mt-0.5">Signs you out of every device, including this one. Available once session tracking ships.</p>
         </div>
-        <button onClick={() => dispatch(revokeAllSessions())}
-          className="px-5 py-2.5 bg-venflo-red text-white rounded-lg text-[12px] font-bold hover:bg-red-700 transition-colors flex-shrink-0">
+        <button disabled title="Not implemented yet"
+          className="px-5 py-2.5 bg-venflo-gray-200 text-venflo-gray-500 rounded-lg text-[12px] font-bold flex-shrink-0 cursor-not-allowed">
           Revoke All Sessions
         </button>
       </div>
@@ -185,7 +194,7 @@ export default function AccountSettings() {
             </p>
           </div>
           {isFree ? (
-            <button onClick={() => dispatch(upgradeTier())}
+            <button onClick={() => dispatch(upgradeTierAsync())}
               className="px-6 py-2.5 bg-venflo-accent text-venflo-blue-dark rounded-lg text-[13px] font-bold hover:bg-venflo-accent-light transition-colors flex-shrink-0">
               Upgrade to Premium
             </button>

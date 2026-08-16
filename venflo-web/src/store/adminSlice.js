@@ -1,9 +1,8 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
-import { mockSystemLogs } from '../data/mockData';
 import { adminApi } from '../api/endpoints';
 
 const initialState = {
-  systemLogs: [...mockSystemLogs],
+  systemLogs: [],   // hydrated by fetchLogs
   logFilters: { severity: '', module: '', dateRange: '', preset: '' },
   adminSettings: {
     measurementUnits: 'metric',
@@ -12,16 +11,8 @@ const initialState = {
     sessionTimeout: 30,
     maintenanceMode: false,
     constraintViolationAlerts: true,
-    mandatory2FA: true,
     ipAllowlisting: false,
-    engineHealth: {
-      fireCodeConstraint: 'healthy',
-      capacityOccupancy: 'healthy',
-      egressPath: 'degraded',
-      signageDisplay: 'healthy',
-    },
     alertThreshold: { severity: 'critical', count: 5, window: 'Per hour', notify: 'Email + In-app' },
-    backup: { lastBackup: '2026-07-03T23:40:00Z', storageUsedGB: 62.4, storageTotalGB: 100 },
   },
   status: 'idle',
   error: null,

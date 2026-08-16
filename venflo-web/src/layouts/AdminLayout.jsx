@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Outlet, NavLink, useNavigate } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
-import { logout } from '../store/authSlice';
+import { logout, fetchUsers } from '../store/authSlice';
 import { fetchLogs, fetchAdminSettings } from '../store/adminSlice';
 
 /* ---------- Admin sidebar nav items (matches HTML prototype exactly) ---------- */
@@ -87,6 +87,7 @@ export default function AdminLayout() {
   useEffect(() => {
     dispatch(fetchLogs());
     dispatch(fetchAdminSettings());
+    dispatch(fetchUsers());
   }, [dispatch]);
 
   const handleLogout = () => {

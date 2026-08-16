@@ -8,6 +8,30 @@
 
 const TOKEN_KEY = 'venflo_token';
 
+/**
+ * API base URL.
+ *
+ * In dev, Vite proxies /api/* to the backend (see vite.config.js). A
+ * production build has no proxy, so the base must come from VITE_API_URL at
+ * build time — without it the bundle requested /api/* on its own origin and
+ * every call 404'd.
+ */
+const API_BASE = import.meta.env.VITE_API_URL || '/api';
+
+/** Called when the server rejects our credentials, so the app can sign out. */
+let onUnauthorized = null;
+export function setUnauthorizedHandler(fn) {
+  onUnauthorized = fn;
+}
+
+function handleUnauthorized(status, path) {
+  // Ignore 401s from the login endpoints themselves — those are ordinary
+  // "wrong credentials" responses, not an expired session.
+  if (status !== 401 || path.startsWith('/auth/dev-login') || path.startsWith('/auth/login')) return;
+  clearToken();
+  if (onUnauthorized) onUnauthorized();
+}
+
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY);
 }
@@ -32,11 +56,13 @@ export async function apiFetch(path, options = {}) {
     finalHeaders['Authorization'] = `Bearer ${token}`;
   }
 
-  const response = await fetch(`/api${path}`, {
+  const response = await fetch(`${API_BASE}${path}`, {
     ...rest,
     headers: finalHeaders,
     body: body !== undefined ? (body instanceof FormData ? body : JSON.stringify(body)) : undefined,
   });
+
+  handleUnauthorized(response.status, path);
 
   if (response.status === 204) {
     return null;
@@ -73,11 +99,13 @@ export async function apiFetchRaw(path, options = {}) {
     finalHeaders['Authorization'] = `Bearer ${token}`;
   }
 
-  const response = await fetch(`/api${path}`, {
+  const response = await fetch(`${API_BASE}${path}`, {
     ...rest,
     headers: finalHeaders,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
+
+  handleUnauthorized(response.status, path);
 
   const text = await response.text();
 

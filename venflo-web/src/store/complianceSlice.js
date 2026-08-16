@@ -1,26 +1,20 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
-import { mockFireCodeRules, mockViolations_p1, mockFireCodeArticles, mockComplianceChecklist, mockGuidelineStages, mockComplianceChecks, mockOccupancyFactors, mockMutedProjects } from '../data/mockData';
 import { complianceApi, kbApi } from '../api/endpoints';
 
 const initialState = {
-  fireCodeRules: [...mockFireCodeRules],
-  ruleVersionHistory: {
-    fr1: [
-      { version: 1, value: 0.81, updatedAt: '2026-06-20T08:00:00Z', updatedBy: 'u3' },
-      { version: 2, value: 0.91, updatedAt: '2026-07-15T10:00:00Z', updatedBy: 'u3' },
-    ],
-    fr2: [
-      { version: 1, value: 1.07, updatedAt: '2026-06-20T08:00:00Z', updatedBy: 'u3' },
-      { version: 2, value: 1.2, updatedAt: '2026-07-15T10:00:00Z', updatedBy: 'u3' },
-    ],
-  },
-  violations: { p1: [...mockViolations_p1] },
-  kbArticles: [...mockFireCodeArticles],
-  complianceChecklist: [...mockComplianceChecklist],
-  guidelineStages: [...mockGuidelineStages],
-  complianceChecks: [...mockComplianceChecks],
-  occupancyFactors: [...mockOccupancyFactors],
-  mutedProjects: [...mockMutedProjects],
+  fireCodeRules: [],   // hydrated by fetchRules
+  // Keyed by Frcode_ID (integer) to match the API. The previous seed was keyed
+  // by 'fr1'/'fr2' strings, so it could never match a real rule and the
+  // rollback dialog always looked at the wrong record.
+  ruleVersionHistory: {},
+  violations: {},      // hydrated by fetchViolations, keyed by project id
+  kbArticles: [],      // hydrated by fetchArticles
+  guidelineStages: [], // hydrated by fetchGuidelines
+  // No backend yet — these render empty states rather than mock content.
+  complianceChecklist: [],
+  complianceChecks: [],
+  occupancyFactors: [],
+  mutedProjects: [],
   pendingRuleChanges: null, // { ruleId, newValue, oldValue }
   nlpQueryHistory: [],
   checkSummary: {}, // keyed by project id — latest engine run summary

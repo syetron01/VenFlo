@@ -203,3 +203,30 @@ export const adminApi = {
 
   ruleHistory: (ruleId) => apiFetch(`/admin/rules/${ruleId}/history`),
 };
+
+// ================================================================
+// SHARE — Emergency Response Brief (tokenized, view-only)
+// ================================================================
+export const shareApi = {
+  // Owner-side
+  create: (projId, passcode) =>
+    apiFetch(`/share/projects/${projId}`, {
+      method: 'POST',
+      body: { passcode: passcode || null },
+    }),
+
+  list: (projId) => apiFetch(`/share/projects/${projId}`),
+
+  revoke: (projId, linkId) =>
+    apiFetch(`/share/projects/${projId}/links/${linkId}`, { method: 'DELETE' }),
+
+  // Public — no account required. `meta` reveals only whether a passcode is
+  // needed; `brief` returns the document itself.
+  meta: (token) => apiFetch(`/share/${token}/meta`),
+
+  brief: (token, passcode) =>
+    apiFetch(`/share/${token}/brief`, {
+      method: 'POST',
+      body: { passcode: passcode || null },
+    }),
+};

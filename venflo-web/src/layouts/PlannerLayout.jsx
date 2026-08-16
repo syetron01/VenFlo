@@ -33,7 +33,7 @@ const settingsSidebar = [
   { to: '/planner/settings/engine', label: 'Simulation & Compliance Engine', icon: 'cpu' },
 ];
 
-const workflowPaths = ['editor', 'compliance', 'simulation', 'flow-analytics'];
+const workflowPaths = ['editor', 'compliance', 'simulation', 'flow-analytics', 'share'];
 
 /* ---------- Inline SVG icon components matching the HTML prototype exactly ---------- */
 function IconOverview({ size = 16 }) {
@@ -148,7 +148,18 @@ function IconCpu({ size = 16 }) {
 }
 
 const iconMap = { overview: IconOverview, projects: IconProjects, bell: IconBell, flame: IconFlame, clipboard: IconClipboard, 'user-profile': IconUserProfile, sliders: IconSliders, cpu: IconCpu };
-const tileIconMap = { layout: IconLayout, compliance: IconCompliance, analytics: IconAnalytics, sim: IconSim };
+function IconShare({ size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <rect x="3" y="3" width="7" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
+      <rect x="14" y="3" width="7" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
+      <rect x="3" y="14" width="7" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
+      <path d="M14 14h3v3h-3zM19 19h2M17 21h-3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+const tileIconMap = { layout: IconLayout, compliance: IconCompliance, analytics: IconAnalytics, sim: IconSim, share: IconShare };
 
 export default function PlannerLayout() {
   const dispatch = useDispatch();
@@ -192,6 +203,9 @@ export default function PlannerLayout() {
     { to: id ? `/planner/projects/${id}/compliance` : '/planner/projects', label: 'Constraint\nAnalysis', sub: 'Verify', icon: 'compliance' },
     { to: id ? `/planner/projects/${id}/flow-analytics` : '/planner/projects', label: 'Flow\nAnalytics', sub: 'Analyze', icon: 'analytics' },
     { to: id ? `/planner/projects/${id}/simulation` : '/planner/projects', label: 'Simulation', sub: 'Simulate', icon: 'sim' },
+    // Final step: publish the venue's Emergency Response Brief so on-site
+    // responders can reach the plan without an account.
+    { to: id ? `/planner/projects/${id}/share` : '/planner/projects', label: 'Response\nBrief', sub: 'Deploy', icon: 'share' },
   ];
 
   const handleLogout = () => {

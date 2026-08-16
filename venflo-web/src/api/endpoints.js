@@ -162,6 +162,12 @@ export const simulationApi = {
     apiFetch(`/simulation/runs/${runId}/analytics${includeTimesteps ? '?include_timesteps=true' : ''}`),
 
   exportCsv: (runId) => apiFetchRaw(`/simulation/runs/${runId}/export?format=csv`),
+
+  // Hazard scenarios (fire / earthquake) and their default parameters.
+  scenarios: () => apiFetch('/simulation/scenarios'),
+
+  // Earthquake shelter-in-place coverage — a geometric check, not a flow model.
+  shelterCoverage: (projId) => apiFetch(`/simulation/projects/${projId}/shelter-coverage`),
 };
 
 // ================================================================

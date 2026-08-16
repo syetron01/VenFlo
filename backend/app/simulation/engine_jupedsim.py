@@ -42,6 +42,7 @@ from app.simulation.engine import (
     _centers_dist2, _door_inside_point, _empty_result, _grid_spawn, _jitter_around,
     _largest_remainder, _nearest_exit, _resolve_anchors,
 )
+from app.simulation.hazard import parse_hazard
 
 logger = logging.getLogger("simulation")
 
@@ -283,16 +284,20 @@ def run_simulation(inputs, config):
     dist = {k: max(0.0, float((config.get("zone_distribution") or {}).get(k) or 0.0))
             for k in ("food", "comfort", "exit")}
     mult = min(3.0, max(0.25, float(config.get("speed_multiplier") or 1.0)))
+    # ---- hazard scenario (fire / earthquake): configuration over this same
+    # engine, never a separate model. See app/simulation/hazard.py.
+    hazard = parse_hazard(config.get("hazard"))
+    mult = max(0.25, min(3.0, mult * hazard.speed_modifier))
     spawn_points = list(config.get("spawn_points") or [])
     requested_occupancy = max(int(inputs.get("occupancy") or 0), 0)
     n = min(requested_occupancy, MAX_AGENTS)
 
     gx, gy = max(1, int(math.ceil(w / CELL))), max(1, int(math.ceil(h / CELL)))
     anchors, exit_doors, exit_centers, entrance_center = _resolve_anchors(
-        w, h, doors, placements, spawn_points)
+        w, h, doors, placements, spawn_points, hazard.blocked_exits)
 
     if n == 0:
-        result = _empty_result(w, h, gx, gy, phase, anchors, exit_centers)
+        result = _empty_result(w, h, gx, gy, phase, anchors, exit_centers, hazard)
         result["engine"] = ENGINE_NAME
         result["engine_model"] = ENGINE_MODEL
         return result
@@ -734,7 +739,13 @@ def run_simulation(inputs, config):
             "ejected_count": len(ejected),
             "reached_count": len(finished),
             "exited_count": len(exited),
-            "rset": rset,
+            # Travel time only — what the model measured.
+            "rset_travel": rset,
+            # Fire engineering defines RSET as detection + alarm + pre-movement
+            # + travel. The engine measures travel; the hazard supplies the
+            # rest, and both are reported so neither hides inside the other.
+            "rset": round(rset + hazard.delay_seconds, 2) if rset is not None else None,
+            "rset_delay": hazard.delay_seconds,
             "aset": round(60 + 0.6 * w * h, 2),
             "aset_model": "placeholder-linear-area",  # NOT a fire model — see SIMULATION-ENGINE.md
             "avg_time_to_zone": avg_time,
@@ -745,6 +756,7 @@ def run_simulation(inputs, config):
             "nearest_exit_dist": nearest_exit,
             "sim_seconds": round(sim_seconds, 2),
         },
+        "hazard": hazard.to_dict(),
         "phase": phase,
         "engine": ENGINE_NAME,
         "engine_model": "social-force-model",

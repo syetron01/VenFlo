@@ -9,7 +9,7 @@
       "max": 24.56
     },
     "sim_seconds": 24.6,
-    "wall_seconds": 0.45,
+    "wall_seconds": 0.54,
     "acceptance": "All agents navigated the 90\u00b0 corner and exited"
   },
   "double_bottleneck": {
@@ -17,7 +17,7 @@
     "agents": 150,
     "all_exited": true,
     "sim_seconds": 169.23,
-    "wall_seconds": 29.08,
+    "wall_seconds": 26.73,
     "peak_flow_frame": {
       "bottleneck_1": 2.0,
       "bottleneck_2": 2.0

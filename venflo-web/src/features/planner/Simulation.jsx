@@ -8,6 +8,7 @@ import {
   createRunAsync, fetchRunsAsync, fetchAnalyticsAsync, setCurrentRun,
 } from '../../store/simulationSlice';
 import { fetchNotifications } from '../../store/notificationSlice';
+import { simulationApi } from '../../api/endpoints';
 
 const DEFAULT_BLUEPRINT = (w, h) => ({
   width: w,
@@ -58,6 +59,10 @@ export default function Simulation() {
   const [crPct, setCrPct] = useState(25);
   const [exitPct, setExitPct] = useState(15);
   const [speedMult, setSpeedMult] = useState(1);
+  // Hazard scenario — configuration over the same engine, never a second model.
+  const [scenario, setScenario] = useState('none');
+  const [blockedExits, setBlockedExits] = useState([]);
+  const [shelter, setShelter] = useState(null);
   const [addingSpawn, setAddingSpawn] = useState(false);
   const [spawnPoints, setSpawnPoints] = useState([]);
   const [stepIndex, setStepIndex] = useState(0);
@@ -162,18 +167,27 @@ export default function Simulation() {
           Sim_ZoneDistribution: { food: foodPct, comfort: crPct, exit: exitPct },
           Sim_SpeedMultiplier: speedMult,
           Sim_SpawnPoints: spawnPoints,
+          Sim_Hazard: scenario === 'none' && blockedExits.length === 0
+            ? null
+            : { scenario, blocked_exits: blockedExits },
         },
       })).unwrap();
       setStepIndex(0);
       setPlaying(true);
       const m = res.data.metrics;
-      setToast(`Run complete — ${m.agent_count} agents · ${m.crowd_reach_percent}% reached zone`);
+      const hz = res.data.hazard;
+      const scenarioNote = hz && hz.scenario !== 'none'
+        ? ` · ${hz.label}${hz.blocked_exits?.length ? ` (${hz.blocked_exits.length} exit blocked)` : ''}`
+        : '';
+      const rsetNote = m.rset != null
+        ? ` · RSET ${m.rset}s${m.rset_delay ? ` (${m.rset_travel}s travel + ${m.rset_delay}s delay)` : ''}`
+        : '';
+      setToast(`Run complete — ${m.agent_count} agents · ${m.crowd_reach_percent}% reached${scenarioNote}${rsetNote}`);
       setTimeout(() => setToast(''), 3200);
       dispatch(fetchNotifications());
     } catch (err) {
-      setToast(err?.status === 402
-        ? 'Premium subscription required to run simulations.'
-        : 'Simulation failed — is the backend running?');
+      // Tier gating is gone; a failure here is a real error.
+      setToast(err?.message || 'Simulation failed — is the backend running?');
       setTimeout(() => setToast(''), 2800);
     }
   };
@@ -415,9 +429,80 @@ export default function Simulation() {
             <div className="text-[13px] font-bold text-venflo-text">Event Config — {currentPhase.label.split(' — ')[1] || currentPhase.label}</div>
           </div>
           <div className="p-4 overflow-y-auto flex-1">
-            {false && (
-              <div />
+            {/* ---- Hazard scenario ------------------------------------- */}
+            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-2">Scenario</div>
+            <div className="grid grid-cols-3 gap-1.5 mb-2.5">
+              {[
+                { key: 'none', label: 'Normal', icon: '🚶' },
+                { key: 'fire', label: 'Fire', icon: '🔥' },
+                { key: 'earthquake', label: 'Quake', icon: '🌐' },
+              ].map((sc) => (
+                <button key={sc.key}
+                  onClick={() => { setScenario(sc.key); if (sc.key === 'none') setBlockedExits([]); }}
+                  className={`rounded-lg border py-2 text-[11px] font-bold transition-colors ${
+                    scenario === sc.key
+                      ? 'border-venflo-blue bg-venflo-navy-tint text-venflo-blue'
+                      : 'border-venflo-border text-venflo-text-soft hover:bg-[#F7F8FC]'
+                  }`}>
+                  <span className="block text-[13px] leading-none mb-1">{sc.icon}</span>
+                  {sc.label}
+                </button>
+              ))}
+            </div>
+
+            {scenario === 'fire' && (
+              <div className="mb-3 rounded-lg border border-venflo-border bg-[#FCFCFD] p-2.5">
+                <p className="text-[10.5px] text-venflo-text-soft leading-relaxed mb-2">
+                  Mark the doors the fire makes unusable. Occupants re-route to whatever is left —
+                  this is what exit separation (rule d2) exists to protect against.
+                </p>
+                {bpDoors.filter((d) => ['entrance', 'exit'].includes(String(d.type).toLowerCase())).map((d) => {
+                  const on = blockedExits.includes(d.id);
+                  return (
+                    <label key={d.id} className="flex items-center gap-2 py-1 cursor-pointer">
+                      <input type="checkbox" checked={on}
+                        onChange={(e) => setBlockedExits((prev) =>
+                          e.target.checked ? [...prev, d.id] : prev.filter((x) => x !== d.id))} />
+                      <span className={`text-[11.5px] ${on ? 'font-bold text-venflo-red' : 'text-venflo-text'}`}>
+                        {String(d.wall).charAt(0).toUpperCase() + String(d.wall).slice(1)} {d.type} · {d.width} m
+                      </span>
+                    </label>
+                  );
+                })}
+                <p className="text-[10px] text-venflo-text-soft mt-1.5">
+                  Adds a 60 s pre-movement delay. The last remaining exit cannot be blocked.
+                </p>
+              </div>
             )}
+
+            {scenario === 'earthquake' && (
+              <div className="mb-3 rounded-lg border border-venflo-border bg-[#FCFCFD] p-2.5">
+                <p className="text-[10.5px] text-venflo-text-soft leading-relaxed">
+                  Occupants shelter in place during ~45 s of shaking, then evacuate at reduced
+                  speed over debris. <b>Structural response is not modelled</b> and no
+                  survivability margin is implied.
+                </p>
+                <button
+                  onClick={async () => {
+                    try { setShelter(await simulationApi.shelterCoverage(id)); }
+                    catch { setShelter(null); }
+                  }}
+                  className="mt-2 w-full rounded-lg border border-venflo-blue bg-venflo-navy-tint py-1.5 text-[11px] font-bold text-venflo-blue">
+                  Check shelter coverage
+                </button>
+                {shelter && (
+                  <div className="mt-2 text-[10.5px] leading-relaxed">
+                    <div className={shelter.uncovered_percent > 30 ? 'text-venflo-red font-bold' : 'text-venflo-green font-bold'}>
+                      {shelter.covered_percent}% of open floor is within {shelter.reach_m} m of sturdy cover
+                    </div>
+                    <div className="text-venflo-text-soft">
+                      {shelter.shelter_count} table-like assets · advisory only, not an RA 9514 finding
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-2">Crowd Distribution</div>
             <p className="text-[10.5px] text-venflo-text-soft leading-relaxed -mt-1 mb-2.5">Split must total 100% before you can play this phase.</p>
 

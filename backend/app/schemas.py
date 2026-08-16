@@ -271,6 +271,11 @@ class SimulationCreate(BaseModel):
     Sim_ZoneDistribution: dict = {}
     Sim_SpeedMultiplier: float = 1.0
     Sim_SpawnPoints: list = []
+    # Hazard scenario: {"scenario": "fire"|"earthquake"|"none",
+    #                   "blocked_exits": [...], "speed_modifier": float,
+    #                   "pre_movement_seconds": float, "shelter_seconds": float}
+    # Validated and clamped by app/simulation/hazard.parse_hazard.
+    Sim_Hazard: Optional[dict] = None
 
 
 class SimulationRunOut(BaseModel):
@@ -280,6 +285,7 @@ class SimulationRunOut(BaseModel):
     Sim_ZoneDistribution: Any = {}
     Sim_SpeedMultiplier: float = 1.0
     Sim_SpawnPoints: Any = []
+    Sim_Hazard: Any = None
     Sim_RunAt: Optional[datetime] = None
 
     class Config:

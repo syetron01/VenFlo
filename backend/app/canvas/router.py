@@ -3,6 +3,8 @@ Canvas endpoints — Assets, Venue Types, Placements.
 Prefix: /canvas
 """
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -13,7 +15,10 @@ from app.schemas import (
     PlacementOut, PlacementCreate, PlacementUpdate,
 )
 from app.auth.middleware import get_current_user, require_admin, require_premium
+from app.ownership import get_owned_project
 from database import get_db
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/canvas", tags=["canvas"])
 
@@ -164,6 +169,7 @@ async def list_placements(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    await get_owned_project(proj_id, current_user.User_ID, db)
     result = await db.execute(
         select(AssetPlacement).where(AssetPlacement.Proj_ID == proj_id)
     )
@@ -177,6 +183,7 @@ async def add_placement(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    await get_owned_project(proj_id, current_user.User_ID, db)
     placement = AssetPlacement(
         Proj_ID=proj_id,
         Asset_ID=data.Asset_ID,
@@ -201,6 +208,7 @@ async def update_placement(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    await get_owned_project(proj_id, current_user.User_ID, db)
     result = await db.execute(
         select(AssetPlacement).where(
             AssetPlacement.AsstP_ID == placement_id,
@@ -224,6 +232,7 @@ async def remove_placement(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    await get_owned_project(proj_id, current_user.User_ID, db)
     result = await db.execute(
         select(AssetPlacement).where(
             AssetPlacement.AsstP_ID == placement_id,
@@ -244,6 +253,7 @@ async def clear_all_placements(
     db: AsyncSession = Depends(get_db),
 ):
     """Remove every placement from a project (Clear Canvas / Reset)."""
+    await get_owned_project(proj_id, current_user.User_ID, db)
     from sqlalchemy import delete as sa_delete
     await db.execute(sa_delete(AssetPlacement).where(AssetPlacement.Proj_ID == proj_id))
     await db.commit()
@@ -256,18 +266,25 @@ async def auto_arrange(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Heuristic constraint solver — arranges assets for a project based on the
-    venue template dimensions and expected occupancy, honoring RA 9514 basics:
-    stage along the top wall, buffet along a side wall, registration near the
-    entrance, tables on a grid with aisle spacing, extinguishers at corners,
-    exit signage at door positions.
+    Parametric starting layout — NOT a constraint solver.
+
+    This applies a fixed arrangement template scaled to the room's dimensions
+    and occupancy: stage along the top wall, buffet along a side wall,
+    registration near the entrance, tables on a grid with aisle spacing,
+    extinguishers at corners, and one exit sign per egress door. Only the
+    table count varies with occupancy; every other position is determined by
+    the template. There is no cost function, no constraint satisfaction, no
+    iteration, and no collision checking, so the output is a starting point
+    for the planner to refine — run a compliance check before trusting it.
     """
     # Load project + venue dimensions
-    proj_result = await db.execute(select(Project).where(Project.Proj_ID == proj_id))
-    project = proj_result.scalar_one_or_none()
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+    project = await get_owned_project(proj_id, current_user.User_ID, db)
 
+    # Dimension precedence must match the compliance engine and the Layout
+    # Editor (_load_engine_inputs in app/compliance/router.py): venue-type
+    # template first, then Proj_CustomDimensions overrides it. Reading only
+    # the template meant a planner who resized their room got a layout
+    # arranged for the *original* room — assets placed through the walls.
     width, height = 20.0, 15.0
     if project.Vntyp_ID:
         vt_result = await db.execute(select(VenueType).where(VenueType.Vntyp_ID == project.Vntyp_ID))
@@ -276,6 +293,12 @@ async def auto_arrange(
             dims = _parse_json(vt.Vntyp_Dimensions, {})
             width = float(dims.get("width", 20.0) or 20.0)
             height = float(dims.get("height", 15.0) or 15.0)
+    custom = _parse_json(project.Proj_CustomDimensions, {})
+    if custom:
+        if custom.get("width"):
+            width = float(custom["width"])
+        if custom.get("height"):
+            height = float(custom["height"])
 
     occupancy = project.Proj_Occupancy or 100
 
@@ -284,9 +307,33 @@ async def auto_arrange(
     for p in existing.scalars().all():
         await db.delete(p)
 
-    placements = []
+    # Resolve the assets this template needs by NAME, not by literal ID.
+    # Hardcoded IDs only worked against the pristine seed data — once an admin
+    # deleted or re-created a library asset, auto-arrange inserted rows with
+    # dangling Asset_IDs (FK violation) or silently placed the wrong object.
+    # Anything unresolvable is skipped rather than faked.
+    wanted = {
+        "stage": "Stage Platform (Small)",
+        "registration": "Registration Desk",
+        "buffet": "Buffet Station",
+        "table": "Round Table (6-seater)",
+        "extinguisher": "Fire Extinguisher Station",
+        "exit_sign": "Emergency Exit Sign",
+    }
+    asset_rows = await db.execute(
+        select(Asset).where(Asset.Asset_Name.in_(list(wanted.values())))
+    )
+    by_name = {a.Asset_Name: a.Asset_ID for a in asset_rows.scalars().all()}
+    ids = {key: by_name.get(name) for key, name in wanted.items()}
 
-    def place(asset_id, x, y, rotation, w, h, label):
+    placements = []
+    skipped = []
+
+    def place(asset_key, x, y, rotation, w, h, label):
+        asset_id = ids.get(asset_key)
+        if asset_id is None:
+            skipped.append(label)
+            return
         placements.append(AssetPlacement(
             Proj_ID=proj_id, Asset_ID=asset_id,
             AsstP_X=round(x, 2), AsstP_Y=round(y, 2),
@@ -295,16 +342,16 @@ async def auto_arrange(
             AsstP_Label=label,
         ))
 
-    # 1. Stage (asset 6, 4x3m) — centered along the top wall, 1m clearance
-    place(6, (width - 4.0) / 2, 1.0, 0, 4.0, 3.0, "Main Stage")
+    # 1. Stage (4x3m) — centered along the top wall, 1m clearance
+    place("stage", (width - 4.0) / 2, 1.0, 0, 4.0, 3.0, "Main Stage")
 
-    # 2. Registration desk (asset 9, 2x0.6m) — near the main entrance (bottom-left)
-    place(9, 1.0, height - 1.5, 0, 2.0, 0.6, "Registration")
+    # 2. Registration desk (2x0.6m) — near the main entrance (bottom-left)
+    place("registration", 1.0, height - 1.5, 0, 2.0, 0.6, "Registration")
 
-    # 3. Buffet station (asset 10, 3x0.8m) — top-right free zone, clear of stage & table rows
-    place(10, width - 4.0, 2.0, 0, 3.0, 0.8, "Buffet")
+    # 3. Buffet station (3x0.8m) — top-right free zone, clear of stage & table rows
+    place("buffet", width - 4.0, 2.0, 0, 3.0, 0.8, "Buffet")
 
-    # 4. Round tables (asset 1, 1.5m dia, 6 seats) — grid with 1.5m aisle spacing
+    # 4. Round tables (1.5m dia, 6 seats) — grid with 1.5m aisle spacing
     #    Clear zones: stage (top, 1.5m aisle below it), registration/entrance
     #    (bottom 2.5m), buffet lane (right). Tables that don't fit aren't placed.
     tables_needed = max(2, (occupancy + 5) // 6)
@@ -317,18 +364,45 @@ async def auto_arrange(
                 break
             tx = 2.0 + col * 3.0
             ty = 5.5 + row * 3.0
-            place(1, tx, ty, 0, 1.5, 1.5, f"Table {tables_placed + 1}")
+            place("table", tx, ty, 0, 1.5, 1.5, f"Table {tables_placed + 1}")
             tables_placed += 1
         if tables_placed >= tables_needed:
             break
 
-    # 5. Fire extinguishers (asset 12, 0.4x0.3m) — two corners, 23m coverage rule
-    place(12, 0.5, 0.5, 0, 0.4, 0.3, "Fire Ext. 1")
-    place(12, width - 0.9, height - 0.8, 0, 0.4, 0.3, "Fire Ext. 2")
+    # 5. Fire extinguishers (0.4x0.3m) — two corners, 23m coverage rule
+    place("extinguisher", 0.5, 0.5, 0, 0.4, 0.3, "Fire Ext. 1")
+    place("extinguisher", width - 0.9, height - 0.8, 0, 0.4, 0.3, "Fire Ext. 2")
 
-    # 6. Exit signage (asset 11, 0.3x0.2m) — at door positions (bottom-center + top-right)
-    place(11, width / 2 - 0.15, height - 0.2, 0, 0.3, 0.2, "Exit Sign A")
-    place(11, width - 0.5, 0.3, 0, 0.3, 0.2, "Exit Sign B")
+    # 6. Exit signage (asset 11, 0.3x0.2m) — one per egress door, at that
+    #    door's actual position. Previously these were fixed coordinates that
+    #    ignored the blueprint entirely, so the signs rarely sat near a door.
+    doors = custom.get("doors") or [
+        {"wall": "bottom", "position": width / 2, "width": 1.2, "type": "entrance"},
+        {"wall": "top", "position": width * 0.75, "width": 0.91, "type": "exit"},
+    ]
+    sign_n = 0
+    for door in doors:
+        if str(door.get("type", "")).lower() not in ("entrance", "exit"):
+            continue
+        wall = str(door.get("wall", "bottom")).lower()
+        pos = float(door.get("position") or 0.0)
+        if wall == "bottom":
+            sx, sy = pos - 0.15, height - 0.2
+        elif wall == "top":
+            sx, sy = pos - 0.15, 0.0
+        elif wall == "left":
+            sx, sy = 0.0, pos - 0.1
+        else:  # right
+            sx, sy = width - 0.3, pos - 0.1
+        sign_n += 1
+        place("exit_sign", max(0.0, min(sx, width - 0.3)), max(0.0, min(sy, height - 0.2)),
+              0, 0.3, 0.2, f"Exit Sign {chr(64 + sign_n)}")
+
+    if skipped:
+        logger.warning(
+            "auto-arrange project %s: %d item(s) skipped, missing from the asset "
+            "library: %s", proj_id, len(skipped), ", ".join(skipped)
+        )
 
     db.add_all(placements)
     await db.commit()
@@ -387,8 +461,8 @@ def _placement_to_response(p: AssetPlacement) -> dict:
         "AsstP_X": float(p.AsstP_X),
         "AsstP_Y": float(p.AsstP_Y),
         "AsstP_Rotation": p.AsstP_Rotation,
-        "AsstP_Width": float(p.AsstP_Width) if p.AsstP_Width else None,
-        "AsstP_Height": float(p.AsstP_Height) if p.AsstP_Height else None,
+        "AsstP_Width": float(p.AsstP_Width) if p.AsstP_Width is not None else None,
+        "AsstP_Height": float(p.AsstP_Height) if p.AsstP_Height is not None else None,
         "AsstP_Label": p.AsstP_Label,
         "AsstP_UpdatedAt": p.AsstP_UpdatedAt.isoformat() if p.AsstP_UpdatedAt else None,
     }

@@ -131,6 +131,10 @@ class ProjectOut(BaseModel):
     Proj_Version: int = 1
     Proj_Thumbnail: Optional[str] = None
     Proj_CustomDimensions: Optional[dict] = None
+    # NULL means "never checked" — clients must not render it as 0%.
+    Proj_SafetyScore: Optional[float] = None
+    Proj_OptimizationScore: Optional[float] = None
+    Proj_LastCheckedAt: Optional[datetime] = None
     Proj_CreatedAt: Optional[datetime] = None
     Proj_UpdatedAt: Optional[datetime] = None
 

@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.middleware import get_current_user, require_premium
 from app.models import (Asset, AssetPlacement, FlowAnalyticsReport, Notification,
                         Project, SimulationRun, User, VenueType)
+from app.ownership import get_owned_project, get_owned_run
 from app.schemas import SimulationCreate, SimulationRunOut
 from app.simulation.engine import ALLOWED_PHASES, run_simulation as run_simulation_builtin
 from database import get_db
@@ -157,6 +158,10 @@ async def create_simulation(
 ):
     """Run the deterministic SFM simulation, persist the run + analytics,
     store the playback/heatmap payload, and notify the project owner."""
+    # Ownership first: without this, a planner could run a simulation against
+    # someone else's project and the completion notification would be
+    # delivered to that other person.
+    await get_owned_project(proj_id, current_user.User_ID, db)
     phase = data.Sim_EventPhase
     if phase not in ALLOWED_PHASES:
         raise HTTPException(
@@ -210,15 +215,31 @@ async def create_simulation(
     )
     db.add(far)
 
+    # Integrity caveats travel with the result: a run that lost agents to the
+    # geometry, or that simulated fewer people than the venue holds, must say so
+    # rather than presenting a bare percentage as a clean outcome.
+    ejected = metrics.get("ejected_count") or 0
+    spawn_failed = metrics.get("spawn_failed_count") or 0
+    requested = metrics.get("requested_occupancy") or 0
+    simulated = metrics.get("agent_count") or 0
+    caveats = []
+    if simulated < requested:
+        caveats.append(f"only {simulated} of {requested} occupants were simulated")
+    if ejected:
+        caveats.append(f"{ejected} agent(s) lost to geometry and counted as not reached")
+    if spawn_failed:
+        caveats.append(f"{spawn_failed} agent(s) could not be placed")
+    caveat_text = f" Note: {'; '.join(caveats)}." if caveats else ""
+
     notif = Notification(
         User_ID=project.Owner_ID,
         Notif_Title="Simulation Completed",
         Notif_Type="simulation",
-        Notif_Severity="info",
+        Notif_Severity="warning" if caveats else "info",
         Notif_Message=(
             f"{project.Proj_Name}: {phase} flow simulation complete — "
             f"{round(metrics.get('crowd_reach_percent') or 0, 1)}% of the crowd reached their zone. "
-            f"(engine: {ENGINE_NAME})"
+            f"(engine: {ENGINE_NAME}){caveat_text}"
         ),
         Notif_Action="View Report",
         Notif_ActionLink=f"/planner/projects/{proj_id}/flow-analytics",
@@ -247,6 +268,7 @@ async def list_simulations(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    await get_owned_project(proj_id, current_user.User_ID, db)
     result = await db.execute(
         select(SimulationRun).where(SimulationRun.Proj_ID == proj_id).order_by(SimulationRun.Sim_RunAt.desc())
     )
@@ -256,7 +278,9 @@ async def list_simulations(
 # ========================================================================
 # FLOW ANALYTICS
 # ========================================================================
-async def _get_far(run_id, db):
+async def _get_far(run_id, db, user_id):
+    """Flow analytics for a run the caller owns (via the run's parent project)."""
+    await get_owned_run(run_id, user_id, db)
     result = await db.execute(
         select(FlowAnalyticsReport).where(FlowAnalyticsReport.Sim_ID == run_id)
     )
@@ -285,7 +309,7 @@ async def get_flow_analytics(
     db: AsyncSession = Depends(get_db),
 ):
     """FlowAnalyticsReport + heatmap + chart series (+ timesteps for replay)."""
-    far = await _get_far(run_id, db)
+    far = await _get_far(run_id, db, current_user.User_ID)
     payload = _load_payload(run_id)
     metrics = payload.get("metrics", {})
     response = _far_to_response(far)
@@ -295,6 +319,12 @@ async def get_flow_analytics(
         "zone_anchors": payload.get("zone_anchors"),
         "bottleneck": payload.get("bottleneck"),
         "agent_count": metrics.get("agent_count"),
+        # Run-integrity fields — the UI must be able to qualify the headline
+        # percentage rather than presenting it as an unconditional result.
+        "requested_occupancy": metrics.get("requested_occupancy"),
+        "spawn_failed_count": metrics.get("spawn_failed_count"),
+        "ejected_count": metrics.get("ejected_count"),
+        "aset_model": metrics.get("aset_model"),
         "phase": payload.get("phase"),
     })
     if include_timesteps:
@@ -309,7 +339,7 @@ async def get_heatmap_data(
     db: AsyncSession = Depends(get_db),
 ):
     """The heatmap grid referenced by Far_HeatmapURL."""
-    await _get_far(run_id, db)  # 404 if the run has no report
+    await _get_far(run_id, db, current_user.User_ID)  # 404 if the run has no report
     payload = _load_payload(run_id)
     if not payload.get("heatmap"):
         raise HTTPException(status_code=404, detail="Heatmap data not found for this run")
@@ -336,7 +366,7 @@ async def export_simulation(
     if format != "csv":
         raise HTTPException(status_code=400, detail="format must be 'csv' or 'pdf'")
 
-    await _get_far(run_id, db)  # 404 if the run has no report
+    await _get_far(run_id, db, current_user.User_ID)  # 404 if the run has no report
     payload = _load_payload(run_id)
     metrics = payload.get("metrics", {})
     config = payload.get("config", {})
@@ -349,13 +379,17 @@ async def export_simulation(
     writer.writerow(["Speed Multiplier", config.get("speed_multiplier", "")])
     writer.writerow([])
     writer.writerow(["Metric", "Value"])
+    writer.writerow(["Venue Occupancy (requested)", metrics.get("requested_occupancy", "")])
     writer.writerow(["Agents Simulated", metrics.get("agent_count", 0)])
+    writer.writerow(["Agents Not Placed", metrics.get("spawn_failed_count", 0)])
+    writer.writerow(["Agents Lost to Geometry", metrics.get("ejected_count", 0)])
     writer.writerow(["Crowd Reached Zone (%)", metrics.get("crowd_reach_percent", "")])
     writer.writerow(["Average Time to Zone (s)", metrics.get("avg_time_to_zone", "")])
     writer.writerow(["Max Crowd Count in Zone", metrics.get("max_crowd_count", 0)])
     writer.writerow(["Average Distance to Nearest Exit (m)", metrics.get("nearest_exit_dist", "")])
     writer.writerow(["RSET (s)", metrics.get("rset", "")])
     writer.writerow(["ASET (s)", metrics.get("aset", "")])
+    writer.writerow(["ASET Model", metrics.get("aset_model", "")])
     writer.writerow(["Simulation Duration (s)", metrics.get("sim_seconds", "")])
     if payload.get("bottleneck"):
         b = payload["bottleneck"]

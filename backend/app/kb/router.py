@@ -22,6 +22,7 @@ router = APIRouter(prefix="/kb", tags=["kb"])
 async def list_articles(
     search: str | None = Query(None),
     chapter: str | None = Query(None),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     query = select(FireCodeArticle)
@@ -59,6 +60,7 @@ async def toggle_pin(
 # ========================================================================
 @router.get("/guidelines", response_model=list[GuidelineStageOut])
 async def list_guidelines(
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     result = await db.execute(
@@ -93,6 +95,7 @@ async def list_guidelines(
 async def toggle_guideline_item(
     stage_id: int,
     item_id: int,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     result = await db.execute(select(GuidelineItem).where(GuidelineItem.CmpI_ID == item_id))

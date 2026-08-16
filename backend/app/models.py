@@ -89,6 +89,11 @@ class Project(Base):
     Proj_DeletedAt      = Column("Proj_DeletedAt", DateTime(timezone=True), nullable=True, quote=False)
     Proj_Boundary       = Column("Proj_Boundary", Geometry("POLYGON", 4326), nullable=True, quote=False)
     Proj_CustomDimensions = Column("Proj_CustomDimensions", JSONB, nullable=True, quote=False)
+    # Scores per the KB data dictionary. NULL means "never checked" — do not
+    # coerce to 0, which reads as a failing project.
+    Proj_SafetyScore       = Column("Proj_SafetyScore", Float, nullable=True, quote=False)
+    Proj_OptimizationScore = Column("Proj_OptimizationScore", Float, nullable=True, quote=False)
+    Proj_LastCheckedAt     = Column("Proj_LastCheckedAt", DateTime(timezone=True), nullable=True, quote=False)
 
     # Relationships
     owner           = relationship("User", back_populates="projects", foreign_keys=[Owner_ID])

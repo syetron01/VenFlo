@@ -284,7 +284,8 @@ def run_simulation(inputs, config):
             for k in ("food", "comfort", "exit")}
     mult = min(3.0, max(0.25, float(config.get("speed_multiplier") or 1.0)))
     spawn_points = list(config.get("spawn_points") or [])
-    n = min(max(int(inputs.get("occupancy") or 0), 0), MAX_AGENTS)
+    requested_occupancy = max(int(inputs.get("occupancy") or 0), 0)
+    n = min(requested_occupancy, MAX_AGENTS)
 
     gx, gy = max(1, int(math.ceil(w / CELL))), max(1, int(math.ceil(h / CELL)))
     anchors, exit_doors, exit_centers, entrance_center = _resolve_anchors(
@@ -338,7 +339,11 @@ def run_simulation(inputs, config):
 
     def add_agent_safe(jid, sid, pos):
         """add_agent with deterministic nudges around jupedsim's proximity
-        constraint ("too close to agent") — returns None if nothing fits."""
+        constraint ("too close to agent") — returns None if nothing fits.
+
+        Callers retry with further candidate positions, so a None here is not
+        a lost agent; the true shortfall is measured at the end as
+        `requested - len(tracker)`."""
         for dx, dy in NUDGE_OFFSETS:
             try:
                 return add_agent(jid, sid, pos)
@@ -514,14 +519,17 @@ def run_simulation(inputs, config):
         except RuntimeError:
             # SFM walls are soft: extreme crowd pressure can push an agent
             # through the geometry boundary, which jupedsim reports as an
-            # error. Remove the offending agent and continue.
+            # error. This is a SIMULATION FAILURE, not an outcome: the agent
+            # never reached anything. Mark it `ejected` and exclude it from
+            # every success metric — reporting it as "arrived" would inflate
+            # crowd_reach_percent to a meaningless 100%.
             removed_one = False
             for ag in list(sim.agents()):
                 if not walkable.covers(Point(ag.position)):
                     rec = tracker.get(ag.id)
                     if rec is not None and rec["arrived_at"] is None:
-                        rec["arrived_at"] = t
-                        rec["exited"] = rec["exit_center"] is not None
+                        rec["ejected"] = True
+                        rec["ejected_at"] = t
                         rec["post_done"] = True  # queue-mode records satisfy the break check
                     try:
                         sim.mark_agent_for_removal(ag.id)
@@ -531,13 +539,15 @@ def run_simulation(inputs, config):
             if not removed_one:
                 break  # unrecoverable — end the run at the cap-equivalent tick
 
-        # backup: removals reported by the engine (never double-count)
+        # backup: removals reported by the engine (never double-count).
+        # Agents we removed ourselves after a geometry ejection surface here
+        # too — they must NOT be reclassified as successful exits.
         for aid in sim.removed_agents():
             if aid in seen_removed:
                 continue
             seen_removed.add(aid)
             rec = tracker.get(aid)
-            if rec is not None and rec["arrived_at"] is None:
+            if rec is not None and rec["arrived_at"] is None and not rec.get("ejected"):
                 rec["arrived_at"] = t
                 rec["exited"] = True
 
@@ -561,7 +571,7 @@ def run_simulation(inputs, config):
         # silently dropped at an exit (only exit stages remove agents)
         present = {ag.id for ag in agents_now}
         for aid, rec in tracker.items():
-            if rec["arrived_at"] is None and aid not in present:
+            if rec["arrived_at"] is None and aid not in present and not rec.get("ejected"):
                 rec["arrived_at"] = t
                 rec["exited"] = True
                 rec["post_done"] = True
@@ -691,8 +701,14 @@ def run_simulation(inputs, config):
                       "zone": near, "step": writer.frame_ticks[best_cell[3]]}
 
     placed = len(tracker)  # honest count (proximity constraint may block a few spawns)
-    finished = [rec for rec in tracker.values() if rec["arrived_at"] is not None]
-    exited = [rec for rec in tracker.values() if rec["exited"]]
+    ejected = [rec for rec in tracker.values() if rec.get("ejected")]
+    # Success metrics are computed over agents the simulation actually resolved.
+    # Ejected agents (pushed through the geometry by SFM's soft walls) are a
+    # failure of the run, not an outcome for the agent — they are reported
+    # separately so the percentage below cannot be silently inflated to 100%.
+    resolved = [rec for rec in tracker.values() if not rec.get("ejected")]
+    finished = [rec for rec in resolved if rec["arrived_at"] is not None]
+    exited = [rec for rec in resolved if rec["exited"]]
     arrival_times = [rec["arrived_at"] for rec in finished]
 
     avg_time = round(sum(arrival_times) / len(arrival_times), 2) if arrival_times else None
@@ -710,11 +726,20 @@ def run_simulation(inputs, config):
         "bottleneck": bottleneck,
         "metrics": {
             "agent_count": placed,
+            "requested_occupancy": requested_occupancy,
+            # Agents the run intended to simulate but never got into the sim —
+            # blocked by the model's minimum spacing, or never streamed in
+            # before the time cap. Reported, not hidden.
+            "spawn_failed_count": max(0, n - placed),
+            "ejected_count": len(ejected),
             "reached_count": len(finished),
             "exited_count": len(exited),
             "rset": rset,
             "aset": round(60 + 0.6 * w * h, 2),
+            "aset_model": "placeholder-linear-area",  # NOT a fire model — see SIMULATION-ENGINE.md
             "avg_time_to_zone": avg_time,
+            # Denominator is every agent placed, so ejected agents count as
+            # "did not reach" — the conservative reading for a safety tool.
             "crowd_reach_percent": round(100.0 * len(finished) / placed, 2) if placed else None,
             "max_crowd_count": max_crowd,
             "nearest_exit_dist": nearest_exit,

@@ -183,6 +183,13 @@ async def flush_logs(
 # ========================================================================
 # ADMIN SETTINGS
 # ========================================================================
+# `engineHealth` and `backup` used to live here as static literals and were
+# served as live system state — including a permanent "egressPath: degraded"
+# alarm and a fixed backup timestamp. There is no health probe and no backup
+# system behind them, so they have been removed rather than left to imply
+# monitoring that does not exist. `mandatory2FA` is likewise gone: no 2FA is
+# implemented anywhere, and advertising the toggle overstated the system's
+# security posture.
 _DEFAULT_ADMIN_SETTINGS = {
     "measurementUnits": "metric",
     "timezone": "Asia/Manila",
@@ -190,19 +197,12 @@ _DEFAULT_ADMIN_SETTINGS = {
     "sessionTimeout": 30,
     "maintenanceMode": False,
     "constraintViolationAlerts": True,
-    "mandatory2FA": True,
     "ipAllowlisting": False,
-    "engineHealth": {
-        "fireCodeConstraint": "healthy",
-        "capacityOccupancy": "healthy",
-        "egressPath": "degraded",
-        "signageDisplay": "healthy",
-    },
     "alertThreshold": {"severity": "critical", "count": 5, "window": "Per hour", "notify": "Email + In-app"},
-    "backup": {"lastBackup": "2026-07-03T23:40:00Z", "storageUsedGB": 62.4, "storageTotalGB": 100},
 }
 
-# In-memory settings store (kept simple for capstone; replace with DB table if needed)
+# In-memory settings store — NOT persisted. Resets on restart and is not shared
+# across worker processes; move to a settings table before relying on it.
 _admin_settings_store = {**_DEFAULT_ADMIN_SETTINGS}
 
 

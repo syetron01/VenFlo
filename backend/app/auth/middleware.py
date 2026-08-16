@@ -18,24 +18,42 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.models import User
+from app.config import settings
 from database import get_db
 
 # Firebase Admin SDK — lazy init (works in dev without credentials for testing)
 _firebase_app = None
 
 def _get_firebase_auth():
-    """Lazy-init Firebase Admin SDK. Falls back to no-op in dev mode."""
+    """Lazy-init Firebase Admin SDK.
+
+    Falls back to a no-op in dev mode — but NEVER in production. The dev
+    fallback treats the bearer token as the user's UID verbatim, so allowing
+    it to engage in production would mean no authentication at all.
+    """
     global _firebase_app
     if _firebase_app is not None:
         return _firebase_app
 
-    creds_path = os.getenv("FIREBASE_CREDENTIALS", "")
+    # Read via pydantic-settings, NOT os.getenv: settings are loaded from the
+    # .env file into the Settings object and are never exported to os.environ,
+    # so os.getenv("FIREBASE_CREDENTIALS") always returned "" and silently
+    # forced every deployment into the dev bypass below.
+    creds_path = settings.FIREBASE_CREDENTIALS or os.getenv("FIREBASE_CREDENTIALS", "")
     if creds_path and os.path.exists(creds_path):
         import firebase_admin
-        from firebase_admin import credentials, auth
+        from firebase_admin import credentials
         cred = credentials.Certificate(creds_path)
         _firebase_app = firebase_admin.initialize_app(cred)
         return _firebase_app
+
+    if settings.ENV == "production":
+        raise RuntimeError(
+            "FIREBASE_CREDENTIALS is unset or points at a missing file "
+            f"({creds_path!r}) while ENV=production. Refusing to start the "
+            "dev authentication bypass, which would accept any bearer token "
+            "as a user ID."
+        )
 
     # Dev fallback — no Firebase, tokens are accepted as-is
     return None
@@ -60,14 +78,18 @@ async def get_current_user(
     token = credentials.credentials
     firebase_uid: str | None = None
 
+    # Outside the try: a production misconfiguration must surface as itself,
+    # not be laundered into a misleading "invalid token" 401.
+    fb = _get_firebase_auth()
+
     try:
-        fb = _get_firebase_auth()
         if fb is not None:
             from firebase_admin import auth as firebase_auth
             decoded = firebase_auth.verify_id_token(token)
             firebase_uid = decoded.get("uid")
         else:
-            # Dev mode — treat token as the Firebase UID directly
+            # Dev mode only (ENV != production, enforced above) — treat the
+            # token as the Firebase UID directly.
             firebase_uid = token
     except Exception:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
@@ -79,7 +101,12 @@ async def get_current_user(
     user = result.scalar_one_or_none()
 
     if user is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found in database")
+        # 401, not 404: a distinct "user not found" reply would let an
+        # unauthenticated caller probe which UIDs exist.
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired token",
+        )
 
     if user.User_Status == "blocked":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is blocked")

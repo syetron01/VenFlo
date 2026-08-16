@@ -12,6 +12,7 @@ from sqlalchemy.orm import selectinload
 from app.models import User, Project, ProjectVersion
 from app.schemas import ProjectCreate, ProjectUpdate, ProjectOut, ProjectListOut, ProjectVersionOut
 from app.auth.middleware import get_current_user
+from app.ownership import get_owned_project
 from database import get_db
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -182,17 +183,12 @@ async def get_project_stats(
 
 # ---- Helpers ----
 async def _get_owned_project(proj_id: int, user_id: int, db: AsyncSession) -> Project:
-    result = await db.execute(
-        select(Project).where(
-            Project.Proj_ID == proj_id,
-            Project.Owner_ID == user_id,
-            Project.Proj_DeletedAt.is_(None),
-        )
-    )
-    project = result.scalar_one_or_none()
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
-    return project
+    """Thin alias kept for this module's existing call sites.
+
+    The canonical implementation lives in app/ownership.py so that the canvas,
+    compliance, and simulation routers enforce the identical rule.
+    """
+    return await get_owned_project(proj_id, user_id, db)
 
 
 def _parse_json(value, default):
@@ -220,6 +216,9 @@ def _project_to_response(p: Project) -> dict:
         "Proj_Version": p.Proj_Version,
         "Proj_Thumbnail": p.Proj_Thumbnail,
         "Proj_CustomDimensions": _parse_json(p.Proj_CustomDimensions, None),
+        "Proj_SafetyScore": p.Proj_SafetyScore,
+        "Proj_OptimizationScore": p.Proj_OptimizationScore,
+        "Proj_LastCheckedAt": p.Proj_LastCheckedAt.isoformat() if p.Proj_LastCheckedAt else None,
         "Proj_CreatedAt": p.Proj_CreatedAt.isoformat() if p.Proj_CreatedAt else None,
         "Proj_UpdatedAt": p.Proj_UpdatedAt.isoformat() if p.Proj_UpdatedAt else None,
     }

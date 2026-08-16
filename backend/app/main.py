@@ -2,6 +2,9 @@
 VenFlo API — FastAPI application entry point.
 """
 
+import logging
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
@@ -16,11 +19,41 @@ from app.kb.router import router as kb_router
 from app.notifications.router import router as notifications_router
 from app.admin.router import router as admin_router
 
+logger = logging.getLogger("venflo")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Fail fast on an unsafe production configuration.
+
+    Catching this at startup — rather than per-request — means a
+    misconfigured deployment never accepts a single request, instead of
+    serving 500s that leak a traceback on every call.
+    """
+    if settings.ENV == "production":
+        from app.auth.middleware import _get_firebase_auth
+        _get_firebase_auth()          # raises if the dev bypass would engage
+        if settings.DEBUG:
+            raise RuntimeError(
+                "DEBUG must be false when ENV=production — debug mode returns "
+                "stack traces to clients."
+            )
+        logger.info("Startup checks passed (ENV=production).")
+    else:
+        logger.warning(
+            "ENV=%s — Firebase verification is bypassed and bearer tokens are "
+            "accepted as user IDs. Never expose this outside local development.",
+            settings.ENV,
+        )
+    yield
+
+
 app = FastAPI(
     title="VenFlo API",
     description="AI-powered spatial optimization and regulatory-compliance platform for event floor planning.",
     version="0.1.0",
     debug=settings.DEBUG,
+    lifespan=lifespan,
 )
 
 # CORS — allow the React dev server during development

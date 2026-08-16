@@ -10,12 +10,15 @@ coordinates on the floor plan.
 
 import json
 import math
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, delete
 from app.models import User, FireCodeRule, ComplianceViolation, Project, VenueType, AssetPlacement, Asset
 from app.schemas import FireCodeRuleOut, ViolationOut, NlpQueryRequest, NlpQueryResponse
 from app.auth.middleware import get_current_user, require_premium
+from app.ownership import get_owned_project
 from database import get_db
 
 router = APIRouter(prefix="/compliance", tags=["compliance"])
@@ -57,6 +60,7 @@ async def list_violations(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    await get_owned_project(proj_id, current_user.User_ID, db)
     result = await db.execute(
         select(ComplianceViolation).where(ComplianceViolation.Proj_ID == proj_id)
         .order_by(ComplianceViolation.Vltn_DetectedAt.desc())
@@ -113,11 +117,29 @@ def _corner_positions(w, h):
 
 
 def _rect_gap(ax, ay, aw, ah, bx, by, bw, bh):
-    """Axis-aligned passage gap between two rectangles, or None if they overlap both axes."""
+    """Width of the walkable aisle between two axis-aligned rectangles.
+
+    Returns None when the two rects do not form an aisle at all:
+      * they overlap on both axes (no gap), or
+      * they are separated on BOTH axes — i.e. diagonal neighbours. Two rects
+        offset diagonally have open floor between them on the diagonal, not a
+        constrained passage, so measuring a "gap" there is meaningless.
+
+    The previous version omitted the diagonal case and reported the smaller of
+    the two axis separations for every pair, which flagged large numbers of
+    diagonally-offset tables as aisle-width violations that a planner could
+    never resolve.
+    """
     gap_x = max(bx - (ax + aw), ax - (bx + bw))
     gap_y = max(by - (ay + ah), ay - (by + bh))
-    candidates = [g for g in (gap_x, gap_y) if g > 0]
-    return min(candidates) if candidates else None
+
+    # An aisle exists only when the rects overlap on one axis and are
+    # separated on the other: that separation is the passage width.
+    if gap_x > 0 and gap_y <= 0:
+        return gap_x
+    if gap_y > 0 and gap_x <= 0:
+        return gap_y
+    return None
 
 
 async def _load_engine_inputs(proj_id, db):
@@ -440,12 +462,27 @@ async def run_compliance_check(
 ):
     """Run the deterministic rule engine: replaces the project's violation set
     and returns violations + summary (score, findings, per-rule results)."""
+    project = await get_owned_project(proj_id, current_user.User_ID, db)
     violations, summary = await _run_engine(proj_id, db)
 
     # Replace the existing violation set
     await db.execute(delete(ComplianceViolation).where(ComplianceViolation.Proj_ID == proj_id))
     rows = [ComplianceViolation(**v) for v in violations]
     db.add_all(rows)
+
+    # Persist the score so the dashboard and project list can show it. Without
+    # this the API returned no score at all and every project rendered as 0%.
+    project.Proj_SafetyScore = summary.get("score")
+    project.Proj_LastCheckedAt = datetime.now(timezone.utc)
+    # Derive the layout status the KB defines for Proj_Status' sibling display
+    # (Safe / Warning / Violation) from the same run.
+    if any(v.get("Vltn_Severity") == "critical" for v in violations):
+        summary["status"] = "violation"
+    elif violations:
+        summary["status"] = "warning"
+    else:
+        summary["status"] = "safe"
+
     await db.commit()
     for r in rows:
         await db.refresh(r)
@@ -462,8 +499,16 @@ async def resolve_violation(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    # Join through Project so a planner can only resolve violations on their
+    # own layouts — the violation ID alone is a guessable integer.
     result = await db.execute(
-        select(ComplianceViolation).where(ComplianceViolation.Vltn_ID == violation_id)
+        select(ComplianceViolation)
+        .join(Project, Project.Proj_ID == ComplianceViolation.Proj_ID)
+        .where(
+            ComplianceViolation.Vltn_ID == violation_id,
+            Project.Owner_ID == current_user.User_ID,
+            Project.Proj_DeletedAt.is_(None),
+        )
     )
     violation = result.scalar_one_or_none()
     if not violation:
@@ -486,6 +531,7 @@ async def nlp_query(
 ):
     """Keyword-based rule lookup grounded in the live FireCodeRule values.
     (Gemini chat integration planned as future work — see COMPLIANCE-ENGINE.md.)"""
+    await get_owned_project(proj_id, current_user.User_ID, db)
     q = body.query.lower()
     rules_result = await db.execute(select(FireCodeRule).where(FireCodeRule.Frcode_IsActive == True))
     rules = {r.Frcode_Metric: r for r in rules_result.scalars().all()}
@@ -529,10 +575,11 @@ async def export_bfp_audit(
 ):
     """Stub — PDF generation to be added in the reporting phase.
     Will mirror BFP Form BFP-QSF-FSED-061 items (see COMPLIANCE-ENGINE.md §10)."""
-    return {
-        "detail": "BFP audit PDF generation stub — to be implemented.",
-        "project_id": proj_id,
-    }
+    await get_owned_project(proj_id, current_user.User_ID, db)
+    raise HTTPException(
+        status_code=501,
+        detail="BFP audit PDF export is not implemented yet.",
+    )
 
 
 # ========================================================================
@@ -561,8 +608,11 @@ def _violation_to_response(v: ComplianceViolation) -> dict:
         "Vltn_ID": v.Vltn_ID,
         "Proj_ID": v.Proj_ID,
         "Frcode_ID": v.Frcode_ID,
-        "Vltn_X": float(v.Vltn_X) if v.Vltn_X else None,
-        "Vltn_Y": float(v.Vltn_Y) if v.Vltn_Y else None,
+        # `is not None`, not a truthiness test: the engine emits violations at
+        # room corners including (0.0, 0.0), and `if v.Vltn_X` turned a real
+        # coordinate of 0 into null, dropping those pins off the blueprint.
+        "Vltn_X": float(v.Vltn_X) if v.Vltn_X is not None else None,
+        "Vltn_Y": float(v.Vltn_Y) if v.Vltn_Y is not None else None,
         "Vltn_Severity": v.Vltn_Severity,
         "Vltn_Description": v.Vltn_Description,
         "Vltn_ResolvedFlag": v.Vltn_ResolvedFlag,

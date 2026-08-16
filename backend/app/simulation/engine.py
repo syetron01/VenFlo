@@ -460,8 +460,11 @@ def _empty_result(w, h, gx, gy, phase, anchors, exit_centers):
         "zone_anchors": {**anchors, "exits": [list(c) for c in exit_centers]},
         "bottleneck": None,
         "metrics": {
-            "agent_count": 0, "reached_count": 0, "exited_count": 0,
+            "agent_count": 0, "requested_occupancy": 0,
+            "spawn_failed_count": 0, "ejected_count": 0,
+            "reached_count": 0, "exited_count": 0,
             "rset": None, "aset": round(60 + 0.6 * w * h, 2),
+            "aset_model": "placeholder-linear-area",
             "avg_time_to_zone": None, "crowd_reach_percent": None,
             "max_crowd_count": None, "nearest_exit_dist": None,
             "sim_seconds": 0.0,
@@ -490,7 +493,8 @@ def run_simulation(inputs, config):
             for k in ("food", "comfort", "exit")}
     mult = min(3.0, max(0.25, float(config.get("speed_multiplier") or 1.0)))
     spawn_points = list(config.get("spawn_points") or [])
-    n = min(max(int(inputs.get("occupancy") or 0), 0), MAX_AGENTS)
+    requested_occupancy = max(int(inputs.get("occupancy") or 0), 0)
+    n = min(requested_occupancy, MAX_AGENTS)
 
     speed = V0 * mult
     v_max = V_MAX_FACTOR * speed
@@ -767,10 +771,17 @@ def run_simulation(inputs, config):
         "bottleneck": bottleneck,
         "metrics": {
             "agent_count": n,
+            "requested_occupancy": requested_occupancy,
+            # Builtin engine spawns on a deterministic grid and has no soft-wall
+            # ejection path, so these are structurally zero — reported anyway so
+            # both engines return an identical contract.
+            "spawn_failed_count": 0,
+            "ejected_count": 0,
             "reached_count": reached,
             "exited_count": len(exited),
             "rset": rset,
             "aset": round(60 + 0.6 * w * h, 2),
+            "aset_model": "placeholder-linear-area",  # NOT a fire model — see SIMULATION-ENGINE.md
             "avg_time_to_zone": avg_time,
             "crowd_reach_percent": round(100.0 * reached / n, 2),
             "max_crowd_count": max_crowd,

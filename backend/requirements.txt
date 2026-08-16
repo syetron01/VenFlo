@@ -18,3 +18,6 @@ alembic>=1.13,<2
 jupedsim==1.4.2
 pedpy==1.5.1
 shapely>=2.0,<3
+
+# Testing
+pytest>=8.0,<9

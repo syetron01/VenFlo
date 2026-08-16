@@ -13,6 +13,7 @@ from app.schemas import (
     UserOut, UserUpdate, PreferencesUpdate, EngineConfigUpdate,
 )
 from app.auth.middleware import get_current_user
+from app.config import settings
 from database import get_db
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -99,7 +100,11 @@ async def dev_login(
 ):
     """DEV-ONLY: log in with just an email. Returns the user's Firebase UID as
     the bearer token — the middleware accepts raw UIDs when Firebase is not
-    configured. Must be disabled in production."""
+    configured. Disabled in production (enforced below, not just documented)."""
+    if settings.ENV == "production":
+        raise HTTPException(
+            status_code=404, detail="Not found."
+        )
     result = await db.execute(select(User).where(User.User_Email == body.email))
     user = result.scalar_one_or_none()
     if not user:
@@ -201,23 +206,42 @@ async def upgrade_tier(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Upgrade the current user from free to premium."""
+    """Upgrade the current user from free to premium.
+
+    DEV-ONLY self-service. There is no payment or approval step, so in
+    production this would let any free account defeat every `require_premium`
+    gate and the free-tier project cap with a single POST. Real billing must
+    land before this can be enabled outside development.
+    """
+    if settings.ENV == "production":
+        raise HTTPException(
+            status_code=501,
+            detail="Self-service upgrade is not available. Billing integration pending.",
+        )
     current_user.User_Tier = "premium"
     await db.commit()
     return {"detail": "Upgraded to premium", "tier": "premium"}
 
 
-# ---- Sessions (stub — real session management via Firebase) ----
+# ---- Sessions (not implemented — needs real session tracking via Firebase) ----
+# These previously returned a fabricated device and location ("Chrome on
+# Windows", "Mandaue City, PH") and a success message for a revoke that did
+# nothing. Inventing session data in a security surface is worse than having
+# none, so both now report their true state.
 @router.get("/me/sessions")
 async def list_sessions(current_user: User = Depends(get_current_user)):
-    return [
-        {"id": "s1", "device": "Chrome on Windows", "location": "Mandaue City, PH", "lastActive": "Active now", "isCurrent": True, "icon": "monitor"},
-    ]
+    raise HTTPException(
+        status_code=501,
+        detail="Session tracking is not implemented yet.",
+    )
 
 
 @router.delete("/me/sessions")
 async def revoke_sessions(current_user: User = Depends(get_current_user)):
-    return {"detail": "All other sessions revoked."}
+    raise HTTPException(
+        status_code=501,
+        detail="Session revocation is not implemented yet.",
+    )
 
 
 # ---- Helper ----

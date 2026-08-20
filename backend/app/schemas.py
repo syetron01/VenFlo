@@ -290,11 +290,6 @@ class SimulationCreate(BaseModel):
     # omitted; supplied per-run so a planner can ask "what if 300 show up?"
     # without editing the project.
     Sim_Occupancy: Optional[int] = None
-    # Hazard scenario: {"scenario": "fire"|"earthquake"|"none",
-    #                   "blocked_exits": [...], "speed_modifier": float,
-    #                   "pre_movement_seconds": float, "shelter_seconds": float}
-    # Validated and clamped by app/simulation/hazard.parse_hazard.
-    Sim_Hazard: Optional[dict] = None
 
 
 class SimulationRunOut(BaseModel):
@@ -304,7 +299,6 @@ class SimulationRunOut(BaseModel):
     Sim_ZoneDistribution: Any = {}
     Sim_SpeedMultiplier: float = 1.0
     Sim_SpawnPoints: Any = []
-    Sim_Hazard: Any = None
     Sim_RunAt: Optional[datetime] = None
 
     class Config:

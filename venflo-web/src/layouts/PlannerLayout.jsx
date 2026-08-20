@@ -219,7 +219,7 @@ export default function PlannerLayout() {
     { to: id ? `/planner/projects/${id}/editor` : '/planner/projects', label: 'Layout', sub: 'Design', icon: 'layout' },
     { to: id ? `/planner/projects/${id}/compliance` : '/planner/projects', label: 'Constraint\nAnalysis', sub: 'Verify', icon: 'compliance' },
     { to: id ? `/planner/projects/${id}/flow-analytics` : '/planner/projects', label: 'Flow\nAnalytics', sub: 'Analyze', icon: 'analytics' },
-    { to: id ? `/planner/projects/${id}/simulation` : '/planner/projects', label: 'Evacuation\nSimulation', sub: 'Evacuate', icon: 'sim' },
+    { to: id ? `/planner/projects/${id}/simulation` : '/planner/projects', label: 'Simulation', sub: 'Simulate', icon: 'sim' },
     // Final step: publish the venue's Emergency Response Brief so on-site
     // responders can reach the plan without an account.
     { to: id ? `/planner/projects/${id}/share` : '/planner/projects', label: 'Response\nBrief', sub: 'Deploy', icon: 'share' },

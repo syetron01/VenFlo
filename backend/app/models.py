@@ -295,8 +295,11 @@ class SimulationRun(Base):
     Sim_ZoneDistribution    = Column("Sim_ZoneDistribution", JSONB, nullable=False, default=dict, quote=False)
     Sim_SpeedMultiplier     = Column("Sim_SpeedMultiplier", Float, nullable=False, default=1.0, quote=False)
     Sim_SpawnPoints         = Column("Sim_SpawnPoints", JSONB, nullable=False, default=list, quote=False)
-    # Hazard scenario (fire / earthquake / none). NULL = normal egress.
-    Sim_Hazard              = Column("Sim_Hazard", JSONB, nullable=True, quote=False)
+    # Sim_Hazard (migration 014) is retained in the database but no longer
+    # mapped: hazard scenarios were a hackathon addition and are not part of
+    # the KB's simulation. The column stays nullable and unwritten rather than
+    # being dropped, so databases that already applied 014 stay consistent with
+    # the migration chain.
     Sim_RunAt               = Column("Sim_RunAt", DateTime(timezone=True), server_default=func.now(), quote=False)
 
     project             = relationship("Project", back_populates="simulations")

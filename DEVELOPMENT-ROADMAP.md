@@ -7,21 +7,24 @@ Reference document for the build sequence from prototype to defense-ready system
 *Last verified 2026-08-20, after merging `hackathon/resilient-systems` into
 `main`. That merge landed AI venue capture, the layout assistant, auto-resolve,
 occupancy classification, the extracted constraint solver, rewritten KB content,
-the BFP audit PDF, the Emergency Response Brief and hazard scenarios, so several
-rows below moved from red or 501 to built.*
+the BFP audit PDF and the Emergency Response Brief, so several rows below moved
+from red or 501 to built. The hackathon's fire/earthquake hazard scenarios were
+NOT kept: the KB's simulation screen configures an event phase, a crowd
+distribution, a speed multiplier and spawn points, and nothing else. That work
+is preserved on the `hackathon/resilient-systems` branch.*
 
 | Layer | Status |
 |---|---|
-| Backend + Database | ✅ Built — 92 endpoints / 11 routers, 22 tables / 14 migrations |
+| Backend + Database | ✅ Built — 90 endpoints / 11 routers, 22 tables / 14 migrations |
 | Compliance engine | ✅ Built — 10 RA 9514 checks over real geometry, occupancy-classified (A-1 / A-2) |
-| Simulation engine | ✅ Built — JuPedSim 1.4.2 + builtin SFM fallback, seated occupant model, fire/earthquake hazards, RiMEA/Wuppertal validated |
+| Simulation engine | ✅ Built — JuPedSim 1.4.2 + builtin SFM fallback, seated occupant model, RiMEA/Wuppertal validated |
 | Planner web UI | 🟡 Core workflow on real API, plus capture, layout assistant and auto-resolve; some settings screens still thin |
 | Admin web UI | 🟡 Connected to the API; rule version history and log filters still incomplete |
 | AI venue capture | ✅ Built — Gemini segmentation + OpenCV geometry, calibrated four-corner pipeline with hand-traced fallback |
 | BFP audit PDF | ✅ Built — 2-page export after BFP-QSF-FSED-061 |
 | Emergency Response Brief | ✅ Built — tokenised public QR view for responders (`/r/:token`) |
 | Mobile app | ❌ Not started — prototype HTML exists (21 pages) |
-| Tests / CI / deploy | 🟡 300 backend tests across 13 modules (`backend/tests/`); no CI, no Dockerfile |
+| Tests / CI / deploy | 🟡 282 backend tests across 12 modules (`backend/tests/`); no CI, no Dockerfile |
 
 ### Known gaps carried forward
 

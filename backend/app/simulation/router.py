@@ -30,6 +30,7 @@ from app.ownership import get_owned_project, get_owned_run
 from app.schemas import SimulationCreate, SimulationRunOut
 from app.simulation.engine import (ALLOWED_PHASES, PHASE_BUCKETS, parse_behavior_rules,
                                   run_simulation as run_simulation_builtin)
+from app.simulation.hazard import SCENARIOS, cover_assessment, parse_hazard
 from database import get_db
 
 logger = logging.getLogger("simulation")
@@ -162,6 +163,38 @@ async def _load_simulation_inputs(proj_id, db):
 
 
 # ========================================================================
+# HAZARD SCENARIOS
+# ========================================================================
+@router.get("/scenarios")
+async def list_scenarios(current_user: User = Depends(get_current_user)):
+    """Hazard scenarios the UI can offer, with their default parameters."""
+    return [{"value": key, **cfg} for key, cfg in SCENARIOS.items()]
+
+
+@router.get("/projects/{proj_id}/shelter-coverage")
+async def get_shelter_coverage(
+    proj_id: int,
+    reach_m: float = 2.0,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Earthquake shelter-in-place coverage for a layout.
+
+    During shaking the correct behaviour is Drop, Cover, Hold On, not
+    evacuation — so the useful question is whether occupants can reach sturdy
+    cover, which is a geometric check rather than a crowd-flow simulation.
+
+    Advisory only: RA 9514 is the Fire Code and specifies no seismic cover
+    requirement, so this must not sit alongside cited fire-code findings as
+    though it carried the same authority.
+    """
+    await get_owned_project(proj_id, current_user.User_ID, db)
+    inputs = await _load_simulation_inputs(proj_id, db)
+    reach = max(0.5, min(10.0, float(reach_m)))
+    return cover_assessment(inputs["width"], inputs["height"], inputs["placements"], reach)
+
+
+# ========================================================================
 # RUNS
 # ========================================================================
 @router.post("/projects/{proj_id}/runs", status_code=201)
@@ -206,11 +239,19 @@ async def create_simulation(
     inputs = await _load_simulation_inputs(proj_id, db)
     project = inputs["project"]
 
+    # Per-run attendee count. The engine caps at MAX_AGENTS and reports both
+    # requested_occupancy and agent_count, so an over-large value is surfaced
+    # rather than silently truncated.
+    if data.Sim_Occupancy is not None:
+        inputs["occupancy"] = max(0, min(int(data.Sim_Occupancy), 5000))
+
+    hazard = parse_hazard(data.Sim_Hazard)
     config = {
         "phase": phase,
         "zone_distribution": dist,
         "speed_multiplier": mult,
         "spawn_points": data.Sim_SpawnPoints or [],
+        "hazard": hazard.to_dict(),
     }
     # Offload to a worker thread: both engines are CPU-bound and must not
     # block the asyncio event loop.
@@ -223,6 +264,7 @@ async def create_simulation(
         Sim_ZoneDistribution=dist,
         Sim_SpeedMultiplier=mult,
         Sim_SpawnPoints=data.Sim_SpawnPoints or [],
+        Sim_Hazard=hazard.to_dict() if hazard.is_active else None,
     )
     db.add(run)
     await db.commit()
@@ -484,6 +526,10 @@ def _sim_to_response(r: SimulationRun) -> dict:
         "Sim_ZoneDistribution": _parse_json(r.Sim_ZoneDistribution, {}),
         "Sim_SpeedMultiplier": r.Sim_SpeedMultiplier,
         "Sim_SpawnPoints": _parse_json(r.Sim_SpawnPoints, []),
+        # Without the hazard a stored RSET cannot be interpreted: 94 s means
+        # nothing unless you know an exit was blocked and a 60 s pre-movement
+        # delay was applied.
+        "Sim_Hazard": _parse_json(r.Sim_Hazard, None),
         "Sim_RunAt": r.Sim_RunAt.isoformat() if r.Sim_RunAt else None,
     }
 

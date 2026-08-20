@@ -25,6 +25,8 @@ import AccountSettings from './features/planner/AccountSettings';
 import Preferences from './features/planner/Preferences';
 import EngineConfig from './features/planner/EngineConfig';
 import ProjectStatisticsReports from './features/planner/ProjectStatisticsReports';
+import ShareBrief from './features/share/ShareBrief';
+import ResponderBrief from './features/share/ResponderBrief';
 import AdminDashboard from './features/admin/AdminDashboard';
 import SystemLogs from './features/admin/SystemLogs';
 import ManageAccounts from './features/admin/ManageAccounts';
@@ -85,6 +87,11 @@ export default function App() {
       <Route path="/register" element={<PublicRoute><Register /></PublicRoute>} />
       <Route path="/2fa" element={<TwoFA />} />
 
+      {/* Emergency Response Brief — public by design. No auth guard of any
+          kind: a responder scanning a QR code at an incident has no account,
+          and an authenticated planner must still be able to preview it. */}
+      <Route path="/r/:token" element={<ResponderBrief />} />
+
       {/* Planner */}
       <Route path="/planner" element={<ProtectedRoute requiredRole="planner"><PlannerLayout /></ProtectedRoute>}>
         <Route index element={<Dashboard />} />
@@ -97,6 +104,7 @@ export default function App() {
         <Route path="projects/:id/simulation" element={<Simulation />} />
         <Route path="projects/:id/flow-analytics" element={<FlowAnalytics />} />
         <Route path="projects/:id/stats" element={<ProjectStatisticsReports />} />
+        <Route path="projects/:id/share" element={<ShareBrief />} />
         <Route path="notifications" element={<Notifications />} />
         <Route path="regulations/fire-codes" element={<RegulationsFireCode />} />
         <Route path="regulations/guidelines" element={<RegulationsComplianceGuidelines />} />

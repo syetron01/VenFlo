@@ -201,26 +201,8 @@ async def update_engine_config(
 
 
 # ---- Tier ----
-@router.post("/me/upgrade-tier")
-async def upgrade_tier(
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """Upgrade the current user from free to premium.
-
-    DEV-ONLY self-service. There is no payment or approval step, so in
-    production this would let any free account defeat every `require_premium`
-    gate and the free-tier project cap with a single POST. Real billing must
-    land before this can be enabled outside development.
-    """
-    if settings.ENV == "production":
-        raise HTTPException(
-            status_code=501,
-            detail="Self-service upgrade is not available. Billing integration pending.",
-        )
-    current_user.User_Tier = "premium"
-    await db.commit()
-    return {"detail": "Upgraded to premium", "tier": "premium"}
+# POST /auth/me/upgrade-tier was removed along with tier gating. Every account
+# has every feature; there is nothing to upgrade to.
 
 
 # ---- Sessions (not implemented — needs real session tracking via Firebase) ----

@@ -10,10 +10,7 @@ const initialState = {
   violations: {},      // hydrated by fetchViolations, keyed by project id
   kbArticles: [],      // hydrated by fetchArticles
   guidelineStages: [], // hydrated by fetchGuidelines
-  // No backend yet — these render empty states rather than mock content.
-  complianceChecklist: [],
-  complianceChecks: [],
-  occupancyFactors: [],
+  occupancyFactors: [], // hydrated by fetchOccupancyFactors (derived from live rules)
   mutedProjects: [],
   pendingRuleChanges: null, // { ruleId, newValue, oldValue }
   nlpQueryHistory: [],
@@ -57,6 +54,21 @@ function normalizeArticle(apiArticle) {
     compliance: apiArticle.FrcA_Compliance,
     ruleTag: apiArticle.FrcA_RuleTag,
     isPinned: apiArticle.FrcA_IsPinned,
+    // `metric` is the join to a compliance-check result, so the library can
+    // show the planner's own verdict beside the requirement. Null means the
+    // article is narrative and the step is manual.
+    metric: apiArticle.FrcA_Metric ?? null,
+    why: apiArticle.FrcA_Why ?? null,
+    howChecked: apiArticle.FrcA_HowChecked ?? null,
+    verification: apiArticle.FrcA_Verification ?? 'reference',
+    sourceUrl: apiArticle.FrcA_SourceUrl ?? null,
+    order: apiArticle.FrcA_Order ?? 100,
+    // Threshold in force right now, read off the linked rule rather than
+    // retyped into the article body.
+    threshold: apiArticle.FrcA_Threshold ?? null,
+    thresholdUnit: apiArticle.FrcA_ThresholdUnit ?? null,
+    thresholdOperator: apiArticle.FrcA_ThresholdOperator ?? null,
+    ruleVersion: apiArticle.FrcA_RuleVersion ?? null,
   };
 }
 
@@ -70,6 +82,10 @@ function normalizeGuidelineStage(apiStage) {
       text: item.CmpI_Text,
       done: item.CmpI_Done,
       itemId: item.CmpI_ID,
+      detail: item.CmpI_Detail ?? null,
+      owner: item.CmpI_Owner ?? null,
+      articleId: item.FrcA_ID ?? null,
+      articleTitle: item.FrcA_Title ?? null,
     })),
   };
 }
@@ -163,6 +179,17 @@ export const togglePinAsync = createAsyncThunk(
   }
 );
 
+export const fetchOccupancyFactors = createAsyncThunk(
+  'compliance/fetchOccupancyFactors',
+  async (_, { rejectWithValue }) => {
+    try {
+      return await kbApi.listOccupancyFactors();
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
 export const fetchGuidelines = createAsyncThunk(
   'compliance/fetchGuidelines',
   async (_, { rejectWithValue }) => {
@@ -248,11 +275,6 @@ const complianceSlice = createSlice({
     togglePinArticle(state, action) {
       const article = state.kbArticles.find((a) => a.id === action.payload);
       if (article) article.isPinned = !article.isPinned;
-    },
-    // Checklist
-    toggleChecklistStage(state, action) {
-      const stage = state.complianceChecklist[action.payload];
-      if (stage) stage.completed = !stage.completed;
     },
     // Guideline Stages
     toggleGuidelineItem(state, action) {
@@ -343,9 +365,16 @@ const complianceSlice = createSlice({
         const article = state.kbArticles.find((a) => a.id === articleId);
         if (article) article.isPinned = isPinned;
       })
+      // fetchOccupancyFactors
+      .addCase(fetchOccupancyFactors.fulfilled, (state, action) => {
+        state.occupancyFactors = action.payload;
+      })
       // fetchGuidelines
       .addCase(fetchGuidelines.fulfilled, (state, action) => {
         state.guidelineStages = action.payload;
+      })
+      .addCase(fetchGuidelines.rejected, (state, action) => {
+        state.error = action.payload || 'Failed to load compliance guidelines';
       })
       // toggleGuidelineItemAsync
       .addCase(toggleGuidelineItemAsync.fulfilled, (state, action) => {
@@ -354,6 +383,11 @@ const complianceSlice = createSlice({
         if (stage) {
           const item = stage.items.find((i) => i.itemId === itemId);
           if (item) item.done = done;
+          // Mirror the server's rollup so the stage chip moves with the tick
+          // instead of waiting for the next full fetch.
+          const total = stage.items.length;
+          const doneCount = stage.items.filter((i) => i.done).length;
+          stage.status = total === 0 ? 'todo' : doneCount === total ? 'complete' : doneCount ? 'progress' : 'todo';
         }
       });
   },
@@ -361,7 +395,7 @@ const complianceSlice = createSlice({
 
 export const {
   stageRuleChange, commitRuleChange, rollbackRule, discardRuleChange,
-  resolveViolation, togglePinArticle, toggleChecklistStage, toggleGuidelineItem,
+  resolveViolation, togglePinArticle, toggleGuidelineItem,
   unmuteProject, addMutedProject, addNlpQuery,
 } = complianceSlice.actions;
 

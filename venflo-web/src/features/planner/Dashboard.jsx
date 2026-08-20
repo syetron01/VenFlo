@@ -1,30 +1,206 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { createProjectAsync, autoArrangeAsync } from '../../store/projectSlice';
 
-/* Inline SVG icons matching HTML prototype Dashboard */
-function IconBox({ size = 14 }) {
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="14" rx="2" stroke="#1A2B6D" strokeWidth="1.6"/><path d="M3 9h18" stroke="#1A2B6D" strokeWidth="1.6"/></svg>;
+/**
+ * Planner dashboard.
+ *
+ * The job of this page is triage: which venue is not going to pass, and how
+ * do I get into it. Everything here is derived from what the engine has
+ * actually computed — a compliance figure that was never measured is drawn as
+ * unmeasured, never as a number, and never as a full green bar.
+ *
+ * Each venue card draws its own room from the project's real dimensions and
+ * door positions, so the aspect ratio and the openings on the thumbnail are
+ * the ones the compliance engine reads.
+ */
+
+/* ---------------------------------------------------------------- helpers */
+
+const CLEAR = 80;    /* the bands ProjectList already uses */
+const WATCH = 60;
+
+const band = (score) =>
+  score == null ? 'unchecked' : score >= CLEAR ? 'clear' : score >= WATCH ? 'watch' : 'fail';
+
+const BAND_TEXT = {
+  clear: 'text-venflo-green',
+  watch: 'text-venflo-accent',
+  fail: 'text-venflo-red',
+  unchecked: 'text-venflo-text-soft',
+};
+
+const BAND_BAR = {
+  clear: 'bg-venflo-green',
+  watch: 'bg-venflo-accent',
+  fail: 'bg-venflo-red',
+};
+
+const BAND_INK = {
+  clear: '#1E8E5A',
+  watch: '#E0A82E',
+  fail: '#D33B3B',
+  unchecked: '#9AA1B0',
+};
+
+/** Rank worst-first. An unmeasured venue outranks a passing one. */
+const risk = (p) => (p.Proj_ComplianceScore == null ? 70 : p.Proj_ComplianceScore);
+
+/**
+ * The room as the engine sees it: the project's own dimensions when it has
+ * them, otherwise its venue type's. Returns null rather than inventing a
+ * default room — a thumbnail of a venue nobody has measured is a lie.
+ */
+function roomOf(project, venueTypes) {
+  const custom = project.Proj_CustomDimensions || {};
+  const vt = venueTypes.find((v) => String(v.VenuT_ID) === String(project.Proj_VenueTypeID));
+  const dims = vt?.VenuT_Dimensions || {};
+  const width = Number(custom.width) || Number(dims.width) || 0;
+  const height = Number(custom.height) || Number(dims.height) || 0;
+  if (!width || !height) return null;
+  return { width, height, doors: Array.isArray(custom.doors) ? custom.doors : [] };
 }
-function IconShield({ size = 14 }) {
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none"><path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z" stroke="#1A2B6D" strokeWidth="1.6"/></svg>;
+
+/** Endpoints of an opening described as wall + position along that wall. */
+function doorSegment(door, W, H) {
+  const half = (Number(door.width) || 1) / 2;
+  const p = Number(door.position) || 0;
+  switch (door.wall) {
+    case 'top': return [p - half, 0, p + half, 0];
+    case 'bottom': return [p - half, H, p + half, H];
+    case 'left': return [0, p - half, 0, p + half];
+    case 'right': return [W, p - half, W, p + half];
+    default: return null;
+  }
 }
-function IconChart({ size = 14 }) {
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8" stroke="#1A2B6D" strokeWidth="1.6"/><path d="M12 12l4-3" stroke="#1A2B6D" strokeWidth="1.6" strokeLinecap="round"/></svg>;
+
+function ago(iso) {
+  if (!iso) return null;
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return null;
+  const s = Math.max(0, (Date.now() - then) / 1000);
+  if (s < 90) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
+  const d = Math.round(s / 86400);
+  if (d < 31) return `${d}d ago`;
+  return `${Math.round(d / 30)}mo ago`;
 }
-function IconThunder({ size = 13 }) {
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" stroke="#1A2B6D" strokeWidth="1.6" strokeLinejoin="round"/></svg>;
+
+/** Date-only strings are compared by their parts — parsing as UTC and reading
+    locally slides the event a day west of the meridian. */
+function daysUntil(iso) {
+  if (!iso) return null;
+  const [y, m, d] = String(iso).split('-').map(Number);
+  if (!y || !m || !d) return null;
+  const now = new Date();
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((Date.UTC(y, m - 1, d) - today) / 86400000);
 }
-function IconWarning({ size = 13 }) {
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none"><path d="M12 3l9 16H3l9-16z" stroke="#D33B3B" strokeWidth="1.6" strokeLinejoin="round"/><path d="M12 10v4" stroke="#D33B3B" strokeWidth="1.6" strokeLinecap="round"/><circle cx="12" cy="17" r="0.8" fill="#D33B3B"/></svg>;
+
+function whenLabel(days) {
+  if (days === 0) return 'today';
+  if (days === 1) return 'tomorrow';
+  if (days < 31) return `in ${days} days`;
+  const months = Math.round(days / 30);
+  return `in ${months} month${months === 1 ? '' : 's'}`;
 }
+
+function greeting() {
+  const h = new Date().getHours();
+  return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+}
+
+/* ------------------------------------------------------------------ marks */
+
+const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round' };
+
+function IconVenues({ size = 15 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="3" y="4.5" width="18" height="15" rx="1.5" {...stroke} />
+      <path d="M3 9.2h18M9.5 9.2v10.3" {...stroke} />
+    </svg>
+  );
+}
+
+function IconShield({ size = 15 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 3.2l7 2.9v4.9c0 4.4-2.9 7.3-7 8.8-4.1-1.5-7-4.4-7-8.8V6.1l7-2.9z" {...stroke} />
+      <path d="M9 11.8l2.2 2.2 4-4.4" {...stroke} />
+    </svg>
+  );
+}
+
+function IconUnmeasured({ size = 15 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M3.2 15.5h17.6M3.2 15.5V11m4.4 4.5V13m4.4 2.5V11m4.4 4.5V13m4.4 2.5V11" {...stroke} />
+      <path d="M6 6.5h12" {...stroke} strokeDasharray="2 3" />
+    </svg>
+  );
+}
+
+function IconDraw({ size = 22 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="3.5" y="3.5" width="17" height="17" rx="1.5" {...stroke} />
+      <path d="M3.5 8.5h17M8.5 3.5v17" {...stroke} strokeDasharray="2 2.5" />
+      <path d="M13 13.5h4.5v4h-4.5z" {...stroke} />
+    </svg>
+  );
+}
+
+function IconSolve({ size = 22 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" {...stroke} />
+      <circle cx="8.4" cy="10" r="1.9" {...stroke} />
+      <circle cx="15.6" cy="10" r="1.9" {...stroke} />
+      <circle cx="8.4" cy="15.4" r="1.9" {...stroke} />
+      <circle cx="15.6" cy="15.4" r="1.9" {...stroke} />
+    </svg>
+  );
+}
+
+function IconCapture({ size = 22 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 8.5V5.5a1.5 1.5 0 0 1 1.5-1.5h3M15.5 4h3A1.5 1.5 0 0 1 20 5.5v3M20 15.5v3a1.5 1.5 0 0 1-1.5 1.5h-3M8.5 20h-3A1.5 1.5 0 0 1 4 18.5v-3" {...stroke} />
+      <circle cx="12" cy="12" r="3.2" {...stroke} />
+    </svg>
+  );
+}
+
+function IconAlert({ size = 13 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 3.5L21 20H3l9-16.5z" {...stroke} />
+      <path d="M12 10v4" {...stroke} />
+      <circle cx="12" cy="17.2" r="1" fill="currentColor" />
+    </svg>
+  );
+}
+
+function IconInfo({ size = 13 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="8.8" {...stroke} />
+      <path d="M12 11v5.2" {...stroke} />
+      <circle cx="12" cy="7.9" r="1" fill="currentColor" />
+    </svg>
+  );
+}
+
+/* ------------------------------------------------------------------- page */
 
 export default function Dashboard() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { currentUser } = useSelector((state) => state.auth);
-  const { projects } = useSelector((state) => state.projects);
+  const { projects, status: projectStatus } = useSelector((state) => state.projects);
   const { notifications } = useSelector((state) => state.notifications);
   const { venueTypes } = useSelector((state) => state.assets);
 
@@ -41,16 +217,7 @@ export default function Dashboard() {
       setSearchParams(searchParams, { replace: true });
     }
   }, [searchParams, setSearchParams]);
-  const [createStep, setCreateStep] = useState('choose');
-  const [name, setName] = useState('');
-  const [venueTypeId, setVenueTypeId] = useState('');
-  const [venueName, setVenueName] = useState('');
-  const [eventDate, setEventDate] = useState('');
-  const [eventType, setEventType] = useState('Conference');
-  const [guests, setGuests] = useState(100);
-  const [generating, setGenerating] = useState(false);
 
-  // Real activity + alerts, derived from the user's notifications.
   const userNotifs = notifications
     .filter((n) => n.Notif_UserID === currentUser?.User_ID)
     .slice()
@@ -61,268 +228,175 @@ export default function Dashboard() {
     .slice(0, 3);
 
   const userProjects = projects.filter((p) => p.Proj_UserID === currentUser?.User_ID);
-  const activeProjects = userProjects.filter((p) => p.Proj_Status === 'active');
+  const active = userProjects.filter((p) => p.Proj_Status === 'active');
+
   // Average across CHECKED projects only. Including never-checked projects as
   // 0 dragged the figure down and misrepresented the portfolio.
-  const checkedProjects = userProjects.filter((p) => p.Proj_ComplianceScore != null);
-  const avgCompliance = checkedProjects.length > 0
-    ? Math.round(checkedProjects.reduce((s, p) => s + p.Proj_ComplianceScore, 0) / checkedProjects.length)
+  const checked = active.filter((p) => p.Proj_ComplianceScore != null);
+  const unchecked = active.filter((p) => p.Proj_ComplianceScore == null);
+  const attention = checked.filter((p) => p.Proj_ComplianceScore < CLEAR);
+  const avgCompliance = checked.length
+    ? Math.round(checked.reduce((s, p) => s + p.Proj_ComplianceScore, 0) / checked.length)
     : null;
-  const optimizedProjects = userProjects.filter((p) => p.Proj_OptimizationScore != null);
-  const avgOptimization = optimizedProjects.length > 0
-    ? Math.round(optimizedProjects.reduce((s, p) => s + p.Proj_OptimizationScore, 0) / optimizedProjects.length)
-    : null;
-  const unreadNotifs = notifications.filter((n) => !n.Notif_IsRead && n.Notif_UserID === currentUser?.User_ID);
 
-  const isFree = currentUser?.User_Tier === 'free';
-  const projectLimit = isFree ? 2 : Infinity;
+  const triaged = [...active].sort((a, b) => risk(a) - risk(b));
 
-  const handleManualCreate = async () => {
-    if (!name.trim()) return;
-    try {
-      const newProject = await dispatch(createProjectAsync({
-        name: name.trim(),
-        venueTypeId: venueTypeId || null,
-        venueName: venueName.trim() || 'Untitled Venue',
-        eventDate: eventDate || new Date().toISOString().split('T')[0],
-      })).unwrap();
-      setShowCreateModal(false);
-      resetForm();
-      navigate(`/planner/projects/${newProject.Proj_ID}/editor`);
-    } catch (err) {
-      alert(err || 'Failed to create project. Please try again.');
-    }
-  };
+  // The next event that has not happened yet — the deadline that actually
+  // governs the planner's week, and nothing on this page used to mention it.
+  const nextEvent = active
+    .map((p) => ({ project: p, days: daysUntil(p.Proj_EventDate) }))
+    .filter((e) => e.days != null && e.days >= 0)
+    .sort((a, b) => a.days - b.days)[0];
 
-  const handleCreateAndGo = async (path) => {
-    if (!name.trim()) return;
-    try {
-      const newProject = await dispatch(createProjectAsync({
-        name: name.trim(),
-        venueTypeId: venueTypeId || null,
-        venueName: venueName.trim() || 'Untitled Venue',
-        eventDate: eventDate || new Date().toISOString().split('T')[0],
-      })).unwrap();
-      setShowCreateModal(false);
-      resetForm();
-      navigate(path.replace('latest', newProject.Proj_ID));
-    } catch (err) {
-      alert(err || 'Failed to create project. Please try again.');
-    }
-  };
-
-  const handleAIAssisted = async () => {
-    if (!name.trim() || !venueTypeId || !guests) return;
-    setGenerating(true);
-    try {
-      // 1. Create the project with the questionnaire answers
-      const newProject = await dispatch(createProjectAsync({
-        name: name.trim(),
-        venueTypeId,
-        venueName: venueName.trim() || 'AI-Proposed Venue',
-        eventDate: eventDate || new Date().toISOString().split('T')[0],
-        occupancy: Number(guests),
-      })).unwrap();
-      // 2. Run the heuristic solver to propose a compliant layout
-      await dispatch(autoArrangeAsync(newProject.Proj_ID)).unwrap();
-      setShowCreateModal(false);
-      resetForm();
-      // 3. Navigate to Review & Confirm in AI-assisted mode
-      navigate(`/planner/projects/${newProject.Proj_ID}/review`, { state: { mode: 'assist' } });
-    } catch (err) {
-      alert(err || 'Failed to generate layout. Please try again.');
-    } finally {
-      setGenerating(false);
-    }
-  };
-
-  const resetForm = () => { setCreateStep('choose'); setName(''); setVenueTypeId(''); setVenueName(''); setEventDate(''); setEventType('Conference'); setGuests(100); };
+  const loading = projectStatus === 'loading' && projects.length === 0;
 
   return (
-    <div>
-      {/* ===== WELCOME BANNER — matching HTML prototype ===== */}
-      <div className="relative overflow-hidden rounded-xl mb-7" style={{ background: 'linear-gradient(135deg, #1A2B6D 0%, #132057 100%)', padding: '32px 36px', color: 'white' }}>
-        <div className="relative z-10 max-w-[520px]">
-          <h1 className="text-[22px] font-bold leading-tight mb-2">Welcome to VenFlo — plan smarter, build safer.</h1>
-          <p className="text-[13px] text-white/70 leading-relaxed mb-5">Automate asset placement, validate fire-code compliance against RA 9514, and visualize crowd density in minutes.</p>
-          <div className="relative inline-block">
-            <button
-              onClick={() => setShowCreateModal(!showCreateModal)}
-              className="bg-white text-venflo-blue border-none rounded-lg px-[18px] py-[11px] text-[13px] font-bold flex items-center gap-2 cursor-pointer hover:bg-[#EEF1FB]"
-            >
-              Create New Project
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2 6h8M6 2l4 4-4 4" stroke="#1A2B6D" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
-            </button>
-          </div>
-        </div>
-        {/* Decorative grid */}
-        <div className="absolute right-0 top-0 bottom-0 w-[280px] opacity-70"
-          style={{
-            backgroundImage: 'linear-gradient(rgba(255,255,255,0.07) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.07) 1px, transparent 1px)',
-            backgroundSize: '24px 24px',
-            maskImage: 'linear-gradient(to left, black, transparent)',
-            WebkitMaskImage: 'linear-gradient(to left, black, transparent)',
-          }}
-        />
-      </div>
-
-      {/* ===== STAT CARDS — matching HTML prototype ===== */}
-      <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-3">Overview</p>
-      <div className="flex gap-4 mb-7">
-        <div className="flex-1 bg-white border border-venflo-border rounded-xl p-[18px_20px]">
-          <div className="flex items-center justify-between mb-3.5">
-            <span className="text-[11px] font-bold text-venflo-text-soft tracking-[0.06em] uppercase">Active Projects</span>
-            <div className="w-7 h-7 rounded-[7px] bg-venflo-navy-tint flex items-center justify-center"><IconBox /></div>
-          </div>
-          <div className="flex items-baseline gap-2.5">
-            <span className="text-[28px] font-bold tracking-[-0.01em] text-venflo-text">{activeProjects.length}</span>
-            {isFree && <span className="text-[11px] font-bold px-2 py-[3px] rounded-[20px] bg-venflo-green-tint text-venflo-green">of {projectLimit} max</span>}
-          </div>
-        </div>
-        <div className="flex-1 bg-white border border-venflo-border rounded-xl p-[18px_20px]">
-          <div className="flex items-center justify-between mb-3.5">
-            <span className="text-[11px] font-bold text-venflo-text-soft tracking-[0.06em] uppercase">Safety Compliance</span>
-            <div className="w-7 h-7 rounded-[7px] bg-venflo-navy-tint flex items-center justify-center"><IconShield /></div>
-          </div>
-          <div className="flex items-baseline gap-2.5">
-            <span className="text-[28px] font-bold tracking-[-0.01em] text-venflo-text">
-              {avgCompliance == null ? '—' : `${avgCompliance}%`}
-            </span>
-            {avgCompliance == null ? (
-              <span className="text-[11px] font-bold px-2 py-[3px] rounded-[20px] bg-venflo-gray-100 text-venflo-text-soft">
-                No checks yet
-              </span>
-            ) : (
-              <span className={`text-[11px] font-bold px-2 py-[3px] rounded-[20px] ${avgCompliance >= 80 ? 'bg-venflo-green-tint text-venflo-green' : 'bg-venflo-red-tint text-venflo-red'}`}>
-                {avgCompliance >= 80 ? 'High' : 'Needs Work'}
-              </span>
-            )}
-          </div>
-          {avgCompliance != null && checkedProjects.length < userProjects.length && (
-            <p className="text-[10.5px] text-venflo-text-soft mt-1">
-              Based on {checkedProjects.length} of {userProjects.length} projects checked
+    <div className="pb-10">
+      {/* ===== Header: who you are, what needs you, and the way in ===== */}
+      <header className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-venflo-border pb-5">
+        <div className="min-w-0">
+          <h1 className="text-[24px] font-bold leading-tight text-venflo-text">
+            {greeting()}
+            {currentUser?.User_FirstName ? `, ${currentUser.User_FirstName}` : ''}.
+          </h1>
+          <p className="mt-1.5 text-[13.5px] leading-relaxed text-venflo-text-soft">
+            <Triage total={active.length} attention={attention.length} unchecked={unchecked.length} loading={loading} />
+          </p>
+          {nextEvent && (
+            <p className="mt-2 font-mono text-[11px] uppercase tracking-[0.1em] text-venflo-text-soft">
+              Next event · {nextEvent.project.Proj_Name} · {whenLabel(nextEvent.days)}
             </p>
           )}
         </div>
-        <div className="flex-1 bg-white border border-venflo-border rounded-xl p-[18px_20px]">
-          <div className="flex items-center justify-between mb-3.5">
-            <span className="text-[11px] font-bold text-venflo-text-soft tracking-[0.06em] uppercase">Avg. Optimization</span>
-            <div className="w-7 h-7 rounded-[7px] bg-venflo-navy-tint flex items-center justify-center"><IconChart /></div>
-          </div>
-          <div className="flex items-baseline gap-2.5">
-            <span className="text-[28px] font-bold tracking-[-0.01em] text-venflo-text">
-              {avgOptimization == null ? '—' : `${avgOptimization}%`}
-            </span>
-          </div>
-          {avgOptimization == null && (
-            <p className="text-[10.5px] text-venflo-text-soft mt-1">Not yet measured</p>
-          )}
-        </div>
+
+        <button
+          onClick={() => setShowCreateModal(true)}
+          className="flex shrink-0 items-center gap-2 rounded-lg bg-venflo-blue px-[18px] py-[11px] text-[13px] font-bold text-white transition-colors hover:bg-venflo-blue-light"
+        >
+          Create new project
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path d="M2 6h8M6 2l4 4-4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+      </header>
+
+      {/* ===== Overview ===== */}
+      <p className="mb-3 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-text-soft">
+        Overview
+      </p>
+      <div className="mb-7 grid gap-4 sm:grid-cols-3">
+        <Stat label="Active venues" icon={<IconVenues />} value={active.length}
+              sub={`${userProjects.length} in total`} />
+        <Stat
+          label="Avg. compliance"
+          icon={<IconShield />}
+          value={avgCompliance == null ? '—' : `${avgCompliance}%`}
+          sub={checked.length ? `across ${checked.length} of ${active.length} checked` : 'no checks run yet'}
+          tone={avgCompliance == null ? 'muted' : band(avgCompliance)}
+        />
+        <Stat
+          label="Never checked"
+          icon={<IconUnmeasured />}
+          value={unchecked.length}
+          sub={unchecked.length ? 'run a constraint analysis' : 'every venue is measured'}
+          tone={unchecked.length ? 'watch' : 'clear'}
+        />
       </div>
 
-      {/* ===== CONTENT GRID ===== */}
-      <div className="grid gap-5" style={{ gridTemplateColumns: '1fr 320px', alignItems: 'start' }}>
-        {/* Left column */}
-        <div>
-          {/* Active Floor Plans */}
-          <div className="flex items-center justify-between mb-3">
-            <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase">Active Floor Plans</p>
-            <div className="flex gap-2.5">
-              <button className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC]">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M4 5h16M7 12h10M10 19h4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
-                Filter
-              </button>
-              <Link to="/planner/projects" className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC]">View All</Link>
+      {/* ===== Venues, worst first ===== */}
+      <div className="mb-3 flex items-center justify-between">
+        <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-text-soft">
+          Venues · needing attention first
+        </p>
+        <Link to="/planner/projects"
+              className="rounded-lg border border-venflo-border bg-white px-3.5 py-2 text-xs font-semibold text-venflo-text hover:bg-[#F7F8FC]">
+          View all
+        </Link>
+      </div>
+
+      <div className="mb-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {loading && [0, 1, 2].map((i) => (
+          <div key={i} className="h-[290px] animate-pulse rounded-xl border border-venflo-border bg-white" />
+        ))}
+
+        {!loading && triaged.slice(0, 3).map((p) => (
+          <VenueCard key={p.Proj_ID} project={p} venueTypes={venueTypes} />
+        ))}
+
+        {!loading && triaged.length === 0 && (
+          <div className="rounded-xl border border-dashed border-venflo-gray-300 bg-white p-8 text-center sm:col-span-2 lg:col-span-3">
+            <p className="text-[14px] font-bold text-venflo-text">No active venues</p>
+            <p className="mx-auto mt-1.5 max-w-sm text-[12.5px] leading-relaxed text-venflo-text-soft">
+              Create a project to draw a room, place its assets, and have every move measured against
+              RA 9514 as you go.
+            </p>
+            <button
+              onClick={() => setShowCreateModal(true)}
+              className="mt-4 rounded-lg bg-venflo-blue px-5 py-2.5 text-[13px] font-bold text-white hover:bg-venflo-blue-light"
+            >
+              Create your first project
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* ===== Activity and alerts ===== */}
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+        {/* Driven by the user's real notifications. This was previously five
+            hardcoded entries naming a teammate and projects that do not exist
+            in the database. */}
+        <section className="rounded-xl border border-venflo-border bg-white p-5">
+          <p className="mb-1 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-text-soft">
+            Recent activity
+          </p>
+          {recentActivity.map((n) => (
+            <div key={n.Notif_ID} className="flex items-start gap-3 border-b border-venflo-border py-3 last:border-b-0 last:pb-0">
+              <span className={`mt-[6px] h-2 w-2 shrink-0 rounded-full ${
+                n.Notif_Type === 'critical' ? 'bg-venflo-red'
+                  : n.Notif_Type === 'warning' ? 'bg-venflo-accent' : 'bg-venflo-blue'
+              }`} />
+              <p className="flex-1 text-[12.5px] leading-relaxed text-venflo-text">
+                <b>{n.Notif_Title}</b> — {n.Notif_Message}
+              </p>
+              <span className="ml-auto shrink-0 font-mono text-[10.5px] text-venflo-text-soft">
+                {ago(n.Notif_CreatedAt) || ''}
+              </span>
             </div>
-          </div>
+          ))}
+          {recentActivity.length === 0 && (
+            <p className="py-6 text-center text-[12.5px] text-venflo-text-soft">
+              Nothing yet. Activity appears here as you check and simulate your venues.
+            </p>
+          )}
+        </section>
 
-          <div className="flex gap-4 mb-5">
-            {activeProjects.slice(0, 2).map((proj) => (
-              <Link key={proj.Proj_ID} to={`/planner/projects/${proj.Proj_ID}/editor`} className="flex-1 border border-venflo-border rounded-xl overflow-hidden bg-white hover:border-venflo-blue transition-colors">
-                <div className="bg-[#FBFBFD] h-[190px] flex items-center justify-center border-b border-venflo-border">
-                  <svg viewBox="0 0 220 150" fill="none" className="w-[92%] h-[92%]">
-                    <rect x="4" y="4" width="212" height="142" rx="2" stroke="#1B1D29" strokeWidth="2"/>
-                    <rect x="94" y="0" width="30" height="8" fill="#F5F6FA" stroke="#1B1D29" strokeWidth="1.4"/>
-                    {[...Array(6)].map((_, i) => (
-                      <circle key={i} cx={55 + (i % 3) * 50} cy={40 + Math.floor(i / 3) * 55} r="14" fill="none" stroke="#1B1D29" strokeWidth="1.2"/>
-                    ))}
-                    <rect x="10" y="120" width="24" height="18" stroke="#1B1D29" strokeWidth="1.2"/>
-                    <text x="12" y="132" fontSize="6" fill="#6B7280">STAGE</text>
-                  </svg>
-                </div>
-                <div className="p-4 pb-4">
-                  <div className="text-sm font-bold mb-2.5 leading-tight text-venflo-text">{proj.Proj_Name}</div>
-                  <div className="flex items-center justify-between text-xs mb-2">
-                    <span className="text-venflo-text-soft">Occupancy: {proj.Proj_Occupancy}</span>
-                    <span className={`font-bold ${proj.Proj_Stability === 'stable' ? 'text-venflo-green' : 'text-venflo-red'}`}>
-                      {proj.Proj_Stability === 'stable' ? 'Stable' : 'Violation'}
-                    </span>
-                  </div>
-                  <div className="h-1.5 rounded bg-venflo-border overflow-hidden">
-                    <div className={`h-full rounded ${proj.Proj_Stability === 'stable' ? 'bg-venflo-green' : 'bg-venflo-red'}`} style={{ width: proj.Proj_Stability === 'stable' ? '78%' : '96%' }} />
-                  </div>
-                </div>
-              </Link>
-            ))}
-            {activeProjects.length === 0 && (
-              <p className="text-venflo-text-soft text-sm py-8">No active projects. Create one to get started.</p>
-            )}
-          </div>
-
-          {/* Recent Activity — driven by the user's real notifications.
-              This was previously five hardcoded entries naming a teammate and
-              projects that do not exist in the database. */}
-          <div className="bg-white border border-venflo-border rounded-xl p-5">
-            <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-0">Recent Activity</p>
-            <div className="space-y-0">
-              {recentActivity.map((n) => (
-                <div key={n.Notif_ID} className="flex items-start gap-3 py-3 border-b border-venflo-border last:border-b-0 last:pb-0">
-                  <div className={`w-2 h-2 rounded-full mt-[5px] flex-shrink-0 ${
-                    n.Notif_Type === 'critical' ? 'bg-venflo-red'
-                      : n.Notif_Type === 'warning' ? 'bg-venflo-accent' : 'bg-venflo-blue'
-                  }`} />
-                  <div className="text-[12.5px] leading-relaxed text-venflo-text flex-1">
-                    <b>{n.Notif_Title}</b> — {n.Notif_Message}
-                  </div>
-                  <div className="text-[11px] text-venflo-text-soft whitespace-nowrap ml-auto">
-                    {n.Notif_CreatedAt ? new Date(n.Notif_CreatedAt).toLocaleDateString() : ''}
-                  </div>
-                </div>
-              ))}
-              {recentActivity.length === 0 && (
-                <p className="text-[12.5px] text-venflo-text-soft py-6 text-center">
-                  No activity yet. Create a project to get started.
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Right column — Alerts.
-            Previously an "AI Insight Feed" of three hardcoded cards: an
-            invented "14% flow improvement" proposal, a fabricated Hall C fire
-            code violation, and a tip pointing at a PDF export that does not
-            exist. Nothing generated any of it. It now surfaces the user's real
-            unresolved alerts. */}
-        <div className="bg-white border border-venflo-border rounded-xl p-5">
-          <div className="flex items-center justify-between mb-3">
-            <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase">Alerts</p>
-            <Link to="/planner/notifications" className="text-[11px] font-bold text-venflo-blue hover:underline">View all</Link>
+        {/* Previously an "AI Insight Feed" of three hardcoded cards: an invented
+            "14% flow improvement" proposal, a fabricated Hall C fire code
+            violation, and a tip pointing at a PDF export that does not exist.
+            Nothing generated any of it. */}
+        <section className="rounded-xl border border-venflo-border bg-white p-5">
+          <div className="mb-3 flex items-center justify-between">
+            <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-text-soft">
+              Alerts
+            </p>
+            <Link to="/planner/notifications" className="text-[11px] font-bold text-venflo-blue hover:underline">
+              View all
+            </Link>
           </div>
 
           {openAlerts.map((n) => {
             const critical = n.Notif_Type === 'critical';
             return (
               <div key={n.Notif_ID}
-                className={`rounded-lg p-3.5 mb-3 ${critical ? 'bg-venflo-red-tint' : 'bg-venflo-blue-tint'}`}>
-                <div className={`flex items-center gap-2 text-[12.5px] font-bold mb-1.5 ${critical ? 'text-venflo-red' : 'text-venflo-blue'}`}>
-                  {critical ? <IconWarning size={13} /> : <IconThunder size={13} />}
+                   className={`mb-3 rounded-lg p-3.5 last:mb-0 ${critical ? 'bg-venflo-red-tint' : 'bg-venflo-blue-tint'}`}>
+                <p className={`mb-1.5 flex items-center gap-2 text-[12.5px] font-bold ${critical ? 'text-venflo-red' : 'text-venflo-blue'}`}>
+                  {critical ? <IconAlert /> : <IconInfo />}
                   {n.Notif_Title}
-                </div>
-                <p className="text-xs text-venflo-text-soft leading-relaxed mb-2.5">{n.Notif_Message}</p>
+                </p>
+                <p className="mb-2.5 text-xs leading-relaxed text-venflo-text-soft">{n.Notif_Message}</p>
                 {n.Notif_ActionLink && (
                   <Link to={n.Notif_ActionLink}
-                    className={`text-xs font-bold ${critical ? 'text-venflo-red' : 'text-venflo-blue'}`}>
+                        className={`text-xs font-bold ${critical ? 'text-venflo-red' : 'text-venflo-blue'}`}>
                     {n.Notif_Action || 'View'} →
                   </Link>
                 )}
@@ -331,165 +405,467 @@ export default function Dashboard() {
           })}
 
           {openAlerts.length === 0 && (
-            <div className="bg-venflo-navy-tint rounded-lg p-3.5">
-              <p className="text-[11.5px] text-venflo-blue leading-relaxed">
-                No open alerts. Run a compliance check on a project to see findings here.
+            <div className="rounded-lg bg-venflo-navy-tint p-3.5">
+              <p className="text-[11.5px] leading-relaxed text-venflo-blue">
+                No open alerts. Run a compliance check on a venue and its findings land here.
               </p>
             </div>
           )}
-        </div>
+        </section>
       </div>
 
-      {/* ===== CREATE PROJECT MODAL — 3 modes per KB: Custom, AI-Assisted, Snap-a-Photos ===== */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
-          <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => { setShowCreateModal(false); resetForm(); }} />
-          <div className="relative bg-white rounded-2xl shadow-xl max-w-xl w-full mx-4 p-6 z-10">
-            <div className="flex items-center justify-between mb-1">
-              <h2 className="text-lg font-bold text-venflo-text">Create New Project</h2>
-              <button onClick={() => { setShowCreateModal(false); resetForm(); }} className="text-venflo-text-soft hover:text-venflo-text text-lg leading-none">✕</button>
-            </div>
-            {createStep === 'choose' && (
-              <>
-                <p className="text-[13px] text-venflo-text-soft mb-4">How would you like to set up your floor plan?</p>
-                <div className="grid grid-cols-3 gap-3">
-                  {/* 1. Custom — Manual Direct */}
-                  <button onClick={() => setCreateStep('manual')}
-                    className="p-4 rounded-xl border-2 border-venflo-border hover:border-venflo-blue hover:bg-blue-50/40 text-left transition-colors flex flex-col">
-                    <div className="text-2xl mb-2">✏️</div>
-                    <h3 className="font-bold text-[13.5px] text-venflo-text">Custom</h3>
-                    <p className="text-[11.5px] text-venflo-text-soft mt-1 leading-snug">Manual setup. Start from a blank canvas and place assets yourself.</p>
-                  </button>
-                  {/* 2. AI-Assisted — Manual Inputs */}
-                  <button onClick={() => setCreateStep('assist')}
-                    className="p-4 rounded-xl border-2 border-venflo-border hover:border-venflo-blue hover:bg-blue-50/40 text-left transition-colors flex flex-col">
-                    <div className="text-2xl mb-2">🤖</div>
-                    <h3 className="font-bold text-[13.5px] text-venflo-text">AI-Assisted</h3>
-                    <p className="text-[11.5px] text-venflo-text-soft mt-1 leading-snug">Answer a few questions — AI proposes a compliant layout.</p>
-                  </button>
-                  {/* 3. Snap-a-Photos — Premium */}
-                  <button onClick={() => !isFree && setCreateStep('ai')} disabled={isFree}
-                    className={`p-4 rounded-xl border-2 text-left transition-colors flex flex-col relative ${isFree ? 'border-venflo-border bg-venflo-gray-100 cursor-not-allowed opacity-60' : 'border-venflo-border hover:border-venflo-blue hover:bg-blue-50/40'}`}>
-                    <span className="absolute top-2.5 right-2.5 text-[9px] font-bold px-2 py-0.5 rounded-full bg-venflo-accent-light text-venflo-accent">PRO</span>
-                    <div className="text-2xl mb-2">📸</div>
-                    <h3 className="font-bold text-[13.5px] text-venflo-text">Snap-a-Photos</h3>
-                    <p className="text-[11.5px] text-venflo-text-soft mt-1 leading-snug">Capture the venue&apos;s 4 corners — AI builds the floor plan.</p>
-                    {isFree && <p className="text-[11px] text-venflo-red mt-2 font-semibold">🔒 Premium feature</p>}
-                  </button>
-                </div>
-              </>
-            )}
-            {createStep === 'manual' && (
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-[11.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Project Name *</label>
-                  <input type="text" value={name} onChange={(e) => setName(e.target.value)}
-                    className="w-full px-3.5 py-3 border border-venflo-border rounded-lg text-sm outline-none focus:ring-2 focus:ring-venflo-blue focus:border-transparent bg-white"
-                    placeholder="e.g., Tech Summit 2026" />
-                </div>
-                <div>
-                  <label className="block text-[11.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Venue Type</label>
-                  <select value={venueTypeId} onChange={(e) => setVenueTypeId(e.target.value)}
-                    className="w-full px-3.5 py-3 border border-venflo-border rounded-lg text-sm outline-none bg-white">
-                    <option value="">Select venue type...</option>
-                    {venueTypes.map((vt) => (
-                      <option key={vt.VenuT_ID} value={vt.VenuT_ID}>{vt.VenuT_Name} ({vt.VenuT_Area} sqm)</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[11.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Venue Name</label>
-                  <input type="text" value={venueName} onChange={(e) => setVenueName(e.target.value)}
-                    className="w-full px-3.5 py-3 border border-venflo-border rounded-lg text-sm outline-none focus:ring-2 focus:ring-venflo-blue focus:border-transparent bg-white"
-                    placeholder="e.g., SMX Convention Center — Function Room 1" />
-                </div>
-                <div>
-                  <label className="block text-[11.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Event Date</label>
-                  <input type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)}
-                    className="w-full px-3.5 py-3 border border-venflo-border rounded-lg text-sm outline-none focus:ring-2 focus:ring-venflo-blue focus:border-transparent bg-white" />
-                </div>
-                <div className="flex gap-3 pt-2">
-                  <button onClick={() => setCreateStep('choose')} className="px-4 py-2.5 border border-venflo-border rounded-lg text-sm font-semibold text-venflo-text hover:bg-[#F7F8FC]">Back</button>
-                  <button onClick={handleManualCreate} className="px-6 py-2.5 bg-venflo-blue text-white rounded-lg text-sm font-bold hover:bg-venflo-blue-light">Create &amp; Open Editor</button>
-                </div>
-              </div>
-            )}
-            {createStep === 'assist' && (
-              <div className="space-y-4">
-                <p className="text-sm text-venflo-text-soft">Answer a few questions and the AI will propose a compliant layout using the heuristic constraint solver.</p>
-                <div>
-                  <label className="block text-[11.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Project Name *</label>
-                  <input type="text" value={name} onChange={(e) => setName(e.target.value)}
-                    className="w-full px-3.5 py-3 border border-venflo-border rounded-lg text-sm outline-none focus:ring-2 focus:ring-venflo-blue focus:border-transparent bg-white"
-                    placeholder="e.g., Tech Summit 2026" />
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-[11.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Event Type</label>
-                    <select value={eventType} onChange={(e) => setEventType(e.target.value)}
-                      className="w-full px-3.5 py-3 border border-venflo-border rounded-lg text-sm outline-none bg-white">
-                      <option>Conference</option>
-                      <option>Trade Show / Exhibition</option>
-                      <option>Seminar</option>
-                      <option>Cocktail Reception</option>
-                      <option>Banquet</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[11.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Expected Guests *</label>
-                    <input type="number" min="10" max="2000" step="10" value={guests} onChange={(e) => setGuests(parseInt(e.target.value) || 100)}
-                      className="w-full px-3.5 py-3 border border-venflo-border rounded-lg text-sm outline-none focus:ring-2 focus:ring-venflo-blue focus:border-transparent bg-white" />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-[11.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Venue Type *</label>
-                  <select value={venueTypeId} onChange={(e) => setVenueTypeId(e.target.value)}
-                    className="w-full px-3.5 py-3 border border-venflo-border rounded-lg text-sm outline-none bg-white">
-                    <option value="">Select venue type...</option>
-                    {venueTypes.map((vt) => (
-                      <option key={vt.VenuT_ID} value={vt.VenuT_ID}>{vt.VenuT_Name} ({vt.VenuT_Area} sqm)</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[11.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Venue Name</label>
-                  <input type="text" value={venueName} onChange={(e) => setVenueName(e.target.value)}
-                    className="w-full px-3.5 py-3 border border-venflo-border rounded-lg text-sm outline-none focus:ring-2 focus:ring-venflo-blue focus:border-transparent bg-white"
-                    placeholder="e.g., SMX Convention Center — Function Room 1" />
-                </div>
-                <div>
-                  <label className="block text-[11.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Event Date</label>
-                  <input type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)}
-                    className="w-full px-3.5 py-3 border border-venflo-border rounded-lg text-sm outline-none focus:ring-2 focus:ring-venflo-blue focus:border-transparent bg-white" />
-                </div>
-                <div className="flex gap-3 pt-2">
-                  <button onClick={() => setCreateStep('choose')} disabled={generating}
-                    className="px-4 py-2.5 border border-venflo-border rounded-lg text-sm font-semibold text-venflo-text hover:bg-[#F7F8FC]">Back</button>
-                  <button onClick={handleAIAssisted} disabled={generating}
-                    className="px-6 py-2.5 bg-venflo-blue text-white rounded-lg text-sm font-bold hover:bg-venflo-blue-light disabled:opacity-60 disabled:cursor-wait">
-                    {generating ? 'Generating AI Layout…' : 'Generate AI Layout'}
-                  </button>
-                </div>
-              </div>
-            )}
-            {createStep === 'ai' && (
-              <div className="space-y-4">
-                <p className="text-sm text-venflo-text-soft">Enter a name for your project, then proceed to shoot the 4 corners of your venue.</p>
-                <div>
-                  <label className="block text-[11.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Project Name *</label>
-                  <input type="text" value={name} onChange={(e) => setName(e.target.value)}
-                    className="w-full px-3.5 py-3 border border-venflo-border rounded-lg text-sm outline-none focus:ring-2 focus:ring-venflo-blue focus:border-transparent bg-white"
-                    placeholder="e.g., Tech Summit 2026" />
-                </div>
-                <div className="flex gap-3 pt-2">
-                  <button onClick={() => setCreateStep('choose')} className="px-4 py-2.5 border border-venflo-border rounded-lg text-sm font-semibold text-venflo-text hover:bg-[#F7F8FC]">Back</button>
-                  <button onClick={() => handleCreateAndGo('/planner/projects/latest/upload')} className="px-6 py-2.5 bg-venflo-accent text-white rounded-lg text-sm font-bold hover:bg-[#d0992b]">Continue to Photo Capture →</button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
+        <CreateProjectModal
+          venueTypes={venueTypes}
+          onClose={() => setShowCreateModal(false)}
+          dispatch={dispatch}
+          navigate={navigate}
+        />
       )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ parts */
+
+function Triage({ total, attention, unchecked, loading }) {
+  if (loading) return <>Loading your venues…</>;
+  if (total === 0) {
+    return <>No venues yet. Create one and VenFlo starts measuring it against RA 9514 as you build.</>;
+  }
+  if (attention > 0) {
+    return (
+      <>
+        <b className="font-semibold text-venflo-red">{attention} of {total}</b> venues are below the
+        compliance threshold.
+        {unchecked > 0 && <> Another <b className="font-semibold text-venflo-accent">{unchecked}</b> {unchecked === 1 ? 'has' : 'have'} never been checked.</>}
+      </>
+    );
+  }
+  if (unchecked > 0) {
+    return (
+      <>
+        <b className="font-semibold text-venflo-accent">{unchecked} of {total}</b> venues
+        {unchecked === 1 ? ' has' : ' have'} never been checked against the fire code.
+      </>
+    );
+  }
+  return <>All <b className="font-semibold text-venflo-green">{total}</b> venues passed their last compliance check.</>;
+}
+
+function Stat({ label, icon, value, sub, tone = 'muted' }) {
+  const valueColor = tone === 'fail' ? 'text-venflo-red'
+    : tone === 'watch' ? 'text-venflo-accent'
+      : tone === 'clear' ? 'text-venflo-green'
+        : 'text-venflo-text';
+  return (
+    <div className="rounded-xl border border-venflo-border bg-white px-5 py-[18px]">
+      <div className="mb-3.5 flex items-center justify-between">
+        <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
+          {label}
+        </span>
+        <span className="flex h-7 w-7 items-center justify-center rounded-[7px] bg-venflo-navy-tint text-venflo-blue">
+          {icon}
+        </span>
+      </div>
+      <p className={`text-[28px] font-bold leading-none tracking-[-0.02em] ${valueColor}`}>{value}</p>
+      {sub && <p className="mt-2 font-mono text-[10.5px] text-venflo-text-soft">{sub}</p>}
+    </div>
+  );
+}
+
+/**
+ * The room, drawn from its own geometry. Walls are poché'd and openings are
+ * knocked out of the band, the way a plan is drawn — so the thumbnail says
+ * something true about the venue rather than being the same stock rectangle
+ * on every card.
+ */
+function MiniPlan({ width, height, doors, tone }) {
+  const t = Math.min(0.35, Math.min(width, height) / 26);   /* wall thickness, m */
+  const accent = BAND_INK[tone] || BAND_INK.unchecked;
+  const pad = Math.max(width, height) * 0.04;
+
+  return (
+    <svg
+      viewBox={`${-pad} ${-pad} ${width + pad * 2} ${height + pad * 2}`}
+      preserveAspectRatio="xMidYMid meet"
+      className="h-full w-full"
+      role="img"
+      aria-label={`Floor plan, ${width} by ${height} metres, with ${doors.length} recorded opening${doors.length === 1 ? '' : 's'}`}
+    >
+      <path
+        fillRule="evenodd"
+        fill="#DDE1EC"
+        d={`M0,0 H${width} V${height} H0 Z M${t},${t} H${width - t} V${height - t} H${t} Z`}
+      />
+      <rect x="0" y="0" width={width} height={height} fill="none"
+            stroke="#1B1D29" strokeWidth="1.4" vectorEffect="non-scaling-stroke" />
+      <rect x={t} y={t} width={width - t * 2} height={height - t * 2} fill="none"
+            stroke="#1B1D29" strokeWidth="0.9" vectorEffect="non-scaling-stroke" />
+
+      {doors.map((d, i) => {
+        const seg = doorSegment(d, width, height);
+        if (!seg) return null;
+        const [x1, y1, x2, y2] = seg;
+        return (
+          <g key={d.id ?? i}>
+            {/* knock the opening out of the wall band, then draw the leaf */}
+            <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#FBFBFD"
+                  strokeWidth="9" vectorEffect="non-scaling-stroke" />
+            <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={accent}
+                  strokeWidth="3.5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function VenueCard({ project, venueTypes }) {
+  const room = roomOf(project, venueTypes);
+  const score = project.Proj_ComplianceScore;
+  const tone = band(score);
+  const checkedAt = ago(project.Proj_LastCheckedAt);
+
+  return (
+    <Link
+      to={`/planner/projects/${project.Proj_ID}/editor`}
+      className="group block overflow-hidden rounded-xl border border-venflo-border bg-white transition-colors hover:border-venflo-blue"
+    >
+      <div className="relative h-[158px] border-b border-venflo-border bg-[#FBFBFD] p-4">
+        {room ? (
+          <>
+            <MiniPlan {...room} tone={tone} />
+            <span className="absolute bottom-2 left-4 font-mono text-[10px] text-venflo-text-soft">
+              {room.width.toFixed(1)} × {room.height.toFixed(1)} m
+            </span>
+          </>
+        ) : (
+          <p className="grid h-full place-items-center font-mono text-[10.5px] uppercase tracking-[0.12em] text-venflo-text-soft">
+            Geometry not set
+          </p>
+        )}
+      </div>
+
+      <div className="p-4">
+        <p className="truncate text-sm font-bold leading-tight text-venflo-text">{project.Proj_Name}</p>
+        <p className="mt-1 truncate text-[11.5px] text-venflo-text-soft">
+          {project.Proj_VenueName || 'No venue named'}
+        </p>
+
+        <div className="mt-3.5 flex items-baseline justify-between gap-2">
+          <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
+            Compliance
+          </span>
+          <span className={`font-mono text-[12.5px] font-bold ${BAND_TEXT[tone]}`}>
+            {score == null ? 'Not measured' : `${Math.round(score)}%`}
+          </span>
+        </div>
+
+        {/* An unmeasured venue gets hatching, not a bar. A filled track would
+            claim a reading the engine has never taken. */}
+        <div className="mt-1.5 h-1.5 overflow-hidden rounded bg-venflo-gray-100">
+          {score == null ? (
+            <div className="h-full w-full" style={{
+              backgroundImage: 'repeating-linear-gradient(45deg, #CDD1DC 0 3px, transparent 3px 7px)',
+            }} />
+          ) : (
+            <div className={`h-full rounded ${BAND_BAR[tone]}`}
+                 style={{ width: `${Math.max(2, Math.min(100, score))}%` }} />
+          )}
+        </div>
+
+        <p className="mt-2.5 font-mono text-[10px] text-venflo-text-soft">
+          {project.Proj_Occupancy ? `${project.Proj_Occupancy} guests` : 'occupancy not set'}
+          {' · '}
+          {checkedAt ? `checked ${checkedAt}` : 'never checked'}
+        </p>
+      </div>
+    </Link>
+  );
+}
+
+/* ----------------------------------------------------------------- modal */
+
+const MODES = [
+  {
+    id: 'manual',
+    icon: <IconDraw />,
+    title: 'Custom',
+    body: 'Start from a blank room and place every asset yourself.',
+  },
+  {
+    id: 'assist',
+    icon: <IconSolve />,
+    title: 'AI-assisted',
+    body: 'Answer a few questions and the constraint solver proposes a compliant layout.',
+  },
+  {
+    id: 'capture',
+    icon: <IconCapture />,
+    title: 'Snap-a-photos',
+    body: 'Shoot the venue’s four corners and VenFlo builds the scaled floor plan.',
+  },
+];
+
+function CreateProjectModal({ venueTypes, onClose, dispatch, navigate }) {
+  const [step, setStep] = useState('choose');
+  const [name, setName] = useState('');
+  const [venueTypeId, setVenueTypeId] = useState('');
+  const [venueName, setVenueName] = useState('');
+  const [eventDate, setEventDate] = useState('');
+  const [guests, setGuests] = useState(100);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const firstField = useRef(null);
+
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape' && !busy) onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose, busy]);
+
+  useEffect(() => { firstField.current?.focus(); }, [step]);
+
+  const create = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      return await dispatch(createProjectAsync({
+        name: name.trim(),
+        venueTypeId: venueTypeId || null,
+        venueName: venueName.trim() || 'Untitled venue',
+        eventDate: eventDate || new Date().toISOString().split('T')[0],
+        // Expected guests is the occupant load the RA 9514 occupancy check
+        // measures against. Every path collects it now — the manual form used
+        // to ship the untouched default of 100 with no field to change it.
+        occupancy: Number(guests),
+      })).unwrap();
+    } catch (err) {
+      setError(typeof err === 'string' ? err : 'Could not create the project. Try again.');
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const createAndOpen = async (path) => {
+    const project = await create();
+    if (project) navigate(path.replace(':id', project.Proj_ID));
+  };
+
+  const createAndSolve = async () => {
+    const project = await create();
+    if (!project) return;
+    setBusy(true);
+    try {
+      await dispatch(autoArrangeAsync(project.Proj_ID)).unwrap();
+      navigate(`/planner/projects/${project.Proj_ID}/review`, { state: { mode: 'assist' } });
+    } catch (err) {
+      // The project exists — say so, rather than implying nothing happened.
+      setError(`${typeof err === 'string' ? err : 'The solver failed'}. The project was created; open it and arrange it by hand.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /* One message naming the field that is actually holding the form up — a
+     disabled button with no reason was why the old "Create" silently did
+     nothing when the name was blank. */
+  const guestsOk = Number(guests) > 0;
+  const nameOk = name.trim().length > 0;
+  const blocker = !nameOk ? 'Give the project a name to continue.'
+    : !guestsOk ? 'Enter how many guests you expect.'
+      : null;
+  const assistBlocker = blocker
+    || (!venueTypeId ? 'Choose a venue type — the solver needs the room dimensions.' : null);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => !busy && onClose()} />
+
+      <div role="dialog" aria-modal="true" aria-labelledby="create-title"
+           className="relative z-10 max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+        <div className="mb-1 flex items-start justify-between gap-4">
+          <h2 id="create-title" className="text-lg font-bold text-venflo-text">Create new project</h2>
+          <button onClick={onClose} disabled={busy} aria-label="Close"
+                  className="rounded p-1 text-venflo-text-soft hover:bg-venflo-gray-50 hover:text-venflo-text">
+            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" {...stroke} strokeWidth="1.8" />
+            </svg>
+          </button>
+        </div>
+
+        {error && (
+          <p role="alert" className="mt-3 rounded-lg border border-venflo-red/25 bg-venflo-red-tint p-3 text-[12.5px] font-semibold text-venflo-red">
+            {error}
+          </p>
+        )}
+
+        {step === 'choose' && (
+          <>
+            <p className="mb-4 mt-1 text-[13px] text-venflo-text-soft">
+              How do you want to set up the floor plan?
+            </p>
+            <div className="grid gap-3 sm:grid-cols-3">
+              {MODES.map((m, i) => (
+                <button
+                  key={m.id}
+                  ref={i === 0 ? firstField : null}
+                  onClick={() => setStep(m.id)}
+                  className="flex flex-col rounded-xl border-2 border-venflo-border p-4 text-left transition-colors hover:border-venflo-blue hover:bg-venflo-navy-tint"
+                >
+                  <span className="mb-2.5 text-venflo-blue">{m.icon}</span>
+                  <span className="text-[13.5px] font-bold text-venflo-text">{m.title}</span>
+                  <span className="mt-1 text-[11.5px] leading-snug text-venflo-text-soft">{m.body}</span>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+
+        {step === 'manual' && (
+          <div className="mt-4 space-y-4">
+            <Field label="Project name" required>
+              <input ref={firstField} type="text" value={name} onChange={(e) => setName(e.target.value)}
+                     placeholder="e.g. Tech Summit 2026" className={inputClass} />
+            </Field>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Venue type">
+                <select value={venueTypeId} onChange={(e) => setVenueTypeId(e.target.value)} className={inputClass}>
+                  <option value="">Choose a venue type…</option>
+                  {venueTypes.map((vt) => (
+                    <option key={vt.VenuT_ID} value={vt.VenuT_ID}>{vt.VenuT_Name} ({vt.VenuT_Area} m²)</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Expected guests" required hint="Sets the occupant load the fire-code check measures.">
+                <input type="number" min="1" max="5000" step="10" value={guests}
+                       onChange={(e) => setGuests(e.target.value)} className={inputClass} />
+              </Field>
+            </div>
+            <Field label="Venue name">
+              <input type="text" value={venueName} onChange={(e) => setVenueName(e.target.value)}
+                     placeholder="e.g. SMX Convention Center — Function Room 1" className={inputClass} />
+            </Field>
+            <Field label="Event date">
+              <input type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} className={inputClass} />
+            </Field>
+            <Actions
+              onBack={() => setStep('choose')}
+              busy={busy}
+              disabled={Boolean(blocker)}
+              hint={blocker}
+              label="Create and open the editor"
+              busyLabel="Creating…"
+              onSubmit={() => createAndOpen('/planner/projects/:id/editor')}
+            />
+          </div>
+        )}
+
+        {step === 'assist' && (
+          <div className="mt-4 space-y-4">
+            <p className="text-[13px] leading-relaxed text-venflo-text-soft">
+              The heuristic constraint solver places assets and keeps aisles, exits and clearances
+              inside the RA 9514 limits. You review and adjust everything it proposes.
+            </p>
+            <Field label="Project name" required>
+              <input ref={firstField} type="text" value={name} onChange={(e) => setName(e.target.value)}
+                     placeholder="e.g. Tech Summit 2026" className={inputClass} />
+            </Field>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Venue type" required>
+                <select value={venueTypeId} onChange={(e) => setVenueTypeId(e.target.value)} className={inputClass}>
+                  <option value="">Choose a venue type…</option>
+                  {venueTypes.map((vt) => (
+                    <option key={vt.VenuT_ID} value={vt.VenuT_ID}>{vt.VenuT_Name} ({vt.VenuT_Area} m²)</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Expected guests" required>
+                <input type="number" min="1" max="5000" step="10" value={guests}
+                       onChange={(e) => setGuests(e.target.value)} className={inputClass} />
+              </Field>
+            </div>
+            <Field label="Venue name">
+              <input type="text" value={venueName} onChange={(e) => setVenueName(e.target.value)}
+                     placeholder="e.g. SMX Convention Center — Function Room 1" className={inputClass} />
+            </Field>
+            <Field label="Event date">
+              <input type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} className={inputClass} />
+            </Field>
+            <Actions
+              onBack={() => setStep('choose')}
+              busy={busy}
+              disabled={Boolean(assistBlocker)}
+              hint={assistBlocker}
+              label="Generate the layout"
+              busyLabel="Solving the layout…"
+              onSubmit={createAndSolve}
+            />
+          </div>
+        )}
+
+        {step === 'capture' && (
+          <div className="mt-4 space-y-4">
+            <p className="text-[13px] leading-relaxed text-venflo-text-soft">
+              Name the project, then shoot the four corners of the room. VenFlo returns a scaled 2D
+              plan with the walls and openings placed.
+            </p>
+            <Field label="Project name" required>
+              <input ref={firstField} type="text" value={name} onChange={(e) => setName(e.target.value)}
+                     placeholder="e.g. Tech Summit 2026" className={inputClass} />
+            </Field>
+            <Field label="Expected guests" required>
+              <input type="number" min="1" max="5000" step="10" value={guests}
+                     onChange={(e) => setGuests(e.target.value)} className={inputClass} />
+            </Field>
+            <Actions
+              onBack={() => setStep('choose')}
+              busy={busy}
+              disabled={Boolean(blocker)}
+              hint={blocker}
+              label="Continue to photo capture"
+              busyLabel="Creating…"
+              onSubmit={() => createAndOpen('/planner/projects/:id/upload')}
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const inputClass =
+  'w-full rounded-lg border border-venflo-border bg-white px-3.5 py-3 text-sm outline-none focus:border-transparent focus:ring-2 focus:ring-venflo-blue';
+
+function Field({ label, required, hint, children }) {
+  return (
+    <label className="block">
+      <span className="mb-1.5 block font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
+        {label}{required && ' *'}
+      </span>
+      {children}
+      {hint && <span className="mt-1.5 block text-[11px] leading-relaxed text-venflo-text-soft">{hint}</span>}
+    </label>
+  );
+}
+
+function Actions({ onBack, onSubmit, busy, disabled, hint, label, busyLabel }) {
+  return (
+    <div className="pt-2">
+      <div className="flex flex-wrap gap-3">
+        <button onClick={onBack} disabled={busy}
+                className="rounded-lg border border-venflo-border px-4 py-2.5 text-sm font-semibold text-venflo-text hover:bg-[#F7F8FC] disabled:opacity-50">
+          Back
+        </button>
+        <button onClick={onSubmit} disabled={busy || disabled}
+                className="rounded-lg bg-venflo-blue px-6 py-2.5 text-sm font-bold text-white hover:bg-venflo-blue-light disabled:cursor-not-allowed disabled:opacity-50">
+          {busy ? busyLabel : label}
+        </button>
+      </div>
+      {hint && !busy && <p className="mt-2 text-[11.5px] text-venflo-text-soft">{hint}</p>}
     </div>
   );
 }

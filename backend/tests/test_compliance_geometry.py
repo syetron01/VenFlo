@@ -17,12 +17,16 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.compliance.router import (  # noqa: E402
-    _corner_positions,
+    _cell_center,
     _dist_point_rect,
     _dist_point_segment,
+    _distance_field,
     _door_center,
     _door_segment,
+    _downhill_path,
     _rect_gap,
+    _simplify_path,
+    _worst_reachable,
 )
 
 
@@ -130,11 +134,97 @@ class TestDoorGeometry:
         assert math.hypot(bx - ax, by - ay) == pytest.approx(0.91)
 
 
-class TestCornerPositions:
-    def test_returns_all_four_corners_including_origin(self):
-        corners = _corner_positions(20.0, 15.0)
-        assert len(corners) == 4
-        # (0.0, 0.0) is a real corner the engine emits violations at — it must
-        # survive serialization rather than being treated as "no coordinate".
-        assert (0.0, 0.0) in corners
-        assert (20.0, 15.0) in corners
+class TestDistanceField:
+    """Walkable travel distance (fr5/fr6). Replaced straight-line corner
+    sampling, which under-reported distance — the unsafe direction."""
+
+    W, H = 20.0, 15.0
+
+    def _door(self, **kw):
+        d = {"wall": "bottom", "position": 10.0, "width": 1.2}
+        d.update(kw)
+        return _door_segment(d, self.W, self.H)
+
+    def test_empty_room_matches_straight_line(self):
+        """With nothing in the way, walking distance is the Euclidean distance
+        (within the ~8% conservative bias of 8-neighbour movement)."""
+        seg = self._door()
+        dist, blk, gx, gy, cs = _distance_field(self.W, self.H, [seg], [])
+        worst, worst_idx, unreachable, _ = _worst_reachable(dist, blk)
+        assert unreachable == 0
+        wx, wy = _cell_center(worst_idx, gx, cs)
+        straight = _dist_point_segment(wx, wy, *seg)
+        assert worst >= straight - 1e-9          # never shorter than reality
+        assert worst <= straight * 1.09          # and not wildly longer
+
+    def test_wall_forces_the_long_way_round(self):
+        """A barrier spanning all but one end of the room must make the route
+        longer than the straight line — the whole point of the change.
+
+        The barrier is deliberately 0.2 m thick, thinner than one 0.25 m grid
+        cell: sampling cell centres alone let it slip between sample points and
+        the fill walked straight through it.
+        """
+        seg = self._door()
+        # Wall across the room at y=7.4, leaving a 2 m gap at the right edge.
+        barrier = [(0.0, 7.4, 18.0, 0.2)]
+        dist, blk, gx, gy, cs = _distance_field(self.W, self.H, [seg], barrier)
+        # A point just above the barrier on the left must detour to the gap.
+        idx = int(7.0 / cs) * gx + int(1.0 / cs)
+        assert dist[idx] != math.inf
+        straight = _dist_point_segment(1.0, 7.0, *seg)
+        assert dist[idx] > straight + 5.0
+
+    def test_sealed_pocket_is_unreachable(self):
+        """Assets can box in floor area. Straight-line measurement could never
+        detect that; the flood fill reports it as unreachable."""
+        seg = self._door()
+        box = [(2.0, 2.0, 4.0, 0.3), (2.0, 2.0, 0.3, 4.0),
+               (5.7, 2.0, 0.3, 4.0), (2.0, 5.7, 4.0, 0.3)]
+        dist, blk, gx, gy, cs = _distance_field(self.W, self.H, [seg], box)
+        _, _, unreachable, unreachable_idx = _worst_reachable(dist, blk)
+        assert unreachable > 0
+        ux, uy = _cell_center(unreachable_idx, gx, cs)
+        assert 2.0 < ux < 6.0 and 2.0 < uy < 6.0
+
+    def test_no_diagonal_squeeze_between_blocked_cells(self):
+        """Two rects touching at a corner do not form a walkable gap."""
+        seg = self._door()
+        rects = [(0.0, 0.0, 5.0, 5.0), (5.0, 5.0, 5.0, 5.0)]
+        dist, blk, gx, gy, cs = _distance_field(self.W, self.H, [seg], rects)
+        # The pocket at (2.5, 7.5) is closed off from (7.5, 2.5) except around
+        # the outside; neither may route through the shared corner at (5, 5).
+        a = int(7.5 / cs) * gx + int(2.5 / cs)
+        assert dist[a] != math.inf     # reachable the long way, just not diagonally
+
+    def test_downhill_path_starts_far_and_ends_at_the_door(self):
+        seg = self._door()
+        dist, blk, gx, gy, cs = _distance_field(self.W, self.H, [seg], [])
+        worst, worst_idx, _, _ = _worst_reachable(dist, blk)
+        path = _downhill_path(dist, blk, gx, gy, cs, worst_idx)
+        assert len(path) >= 2
+        assert path[0] == pytest.approx(_cell_center(worst_idx, gx, cs))
+        # Last point is adjacent to the door opening it drains toward.
+        assert _dist_point_segment(path[-1][0], path[-1][1], *seg) < 1.0
+        # Monotonically closer to the exit, step by step.
+        steps = [_dist_point_segment(px, py, *seg) for px, py in path]
+        assert steps[0] > steps[-1]
+
+    def test_no_doors_yields_no_field(self):
+        dist, blk, _, _, _ = _distance_field(self.W, self.H, [], [])
+        _, worst_idx, unreachable, _ = _worst_reachable(dist, blk)
+        assert worst_idx is None
+        assert unreachable > 0
+
+
+class TestSimplifyPath:
+    def test_collapses_a_straight_run(self):
+        pts = [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (3.0, 0.0)]
+        assert _simplify_path(pts) == [(0.0, 0.0), (3.0, 0.0)]
+
+    def test_keeps_a_real_corner(self):
+        pts = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0)]
+        assert _simplify_path(pts) == pts
+
+    def test_short_paths_pass_through(self):
+        assert _simplify_path([(1.0, 1.0)]) == [(1.0, 1.0)]

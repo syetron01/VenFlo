@@ -1,0 +1,644 @@
+"""Gemini vision calls for venue capture (Module 3): detect and segment.
+
+The division of labour follows KB `26-chapter3-technology-stack-specifications.md`:
+Gemini classifies and segments, OpenCV extracts measurable geometry
+(app/capture/vision.py), and the metre arithmetic is deterministic
+(app/capture/measure.py, app/capture/references.py).
+
+Two calls live here, and both return OUTLINES, never lengths:
+
+  * `detect_references` — find objects with standardised real-world sizes
+    (door leaf, door frame, round banquet table) so the calibration scale can
+    be measured off one instead of asking the planner to count pixels. The
+    planner still confirms the object's real length — "Balanced Integration",
+    per the validation board: the AI suggests, the human confirms.
+  * `segment_walls`   — outline each visible wall plane so OpenCV can measure
+    its pixel span.
+
+WHY GEMINI IS NOT ASKED FOR ANY DIMENSION
+-----------------------------------------
+The feasibility prototype (Test PhotoSnap) settled this. Gemini painted each
+visible wall plane with a solid colour, OpenCV recovered the polygons from
+those fills, and the room size came out of pixel spans times a planner-
+confirmed scale. Every number was traceable to a measurement. A language
+model's guess at a length is unfalsifiable, and that number would flow straight
+into occupant load, travel distance and every compliance verdict downstream. A
+measurement can be wrong and be *shown* to be wrong; a guess cannot.
+
+NO KEY, NO GUESS
+----------------
+If GEMINI_API_KEY is unset or a placeholder, both calls raise
+CaptureUnavailable and the endpoint surfaces that verbatim, rather than falling
+back to a plausible-looking outline. Manual calibration by tapping still works
+without a key.
+"""
+
+import asyncio
+import base64
+import json
+import re
+
+import httpx
+
+from app.capture.measure import CORNER_TARGETS
+from app.capture.room_types import ROOM_TYPE_KEYS, ROOM_TYPES
+from app.capture.vision import downscale_for_upload
+from app.config import settings
+
+# Pinned, not "-latest": a compliance report has to be reproducible, and a
+# floating alias silently changes the room dimensions a saved audit was based
+# on. gemini-2.5-flash is retired for keys issued after its sunset and returns
+# 404 for them, so it cannot be the pin.
+MODEL = "gemini-3.7-flash"
+ENDPOINT = ("https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{MODEL}:generateContent")
+# Generous, because generate fans out to one call per corner at once and a
+# segmentation is slower than a text turn. Measured at ~15-25s per photo.
+TIMEOUT = 150.0
+
+# Exactly the values KB 24-chapter3-data-dictionary.md Table 14 defines for
+# Photo_CornerLabel, and the CHECK constraint in migration 001 enforces.
+CORNER_ORDER = ("Front-Left", "Front-Right", "Back-Right", "Back-Left")
+
+# The four wall names a rectangular room has. Gemini labels each segmented
+# plane with one of these so measure.py knows whether a span is a width or a
+# depth; anything else is discarded rather than guessed at.
+WALL_LABELS = ("front", "back", "left", "right")
+
+# How a wall sits relative to the camera. Only a plane roughly parallel to the
+# image plane can be measured by its pixel span — see measure.py.
+ORIENTATIONS = ("facing", "receding")
+
+# Gemini's detection vocabulary -> the calibration reference key whose standard
+# length the planner confirms (app/capture/references.py). Deliberately short:
+# only objects whose size is standardised enough to calibrate against. No
+# ceilings — assuming a ceiling height is exactly the discredited Method A from
+# the feasibility prototype (it measured a hall at 6.08 m that was plainly
+# longer).
+REFERENCE_TYPES = {
+    "door_leaf": "door",
+    "door_frame": "door_frame",
+    "round_table": "table",
+}
+
+
+class CaptureUnavailable(RuntimeError):
+    """Raised when the vision service cannot be used at all."""
+
+
+class CaptureFailed(RuntimeError):
+    """Raised when the service ran but could not produce a usable answer."""
+
+
+def _key():
+    key = (settings.GEMINI_API_KEY or "").strip()
+    if not key or re.search(r"your|placeholder|xxx|todo|change", key, re.I):
+        raise CaptureUnavailable(
+            "AI venue capture needs a Gemini API key. Set GEMINI_API_KEY in "
+            "backend/.env to a key from https://aistudio.google.com/apikey, "
+            "then restart the backend. Until then, enter the venue dimensions "
+            "directly in the Layout Editor."
+        )
+    return key
+
+
+# Coordinates follow Gemini's spatial convention throughout: [y, x], normalised
+# to 0-1000 against the image's own height and width. Mixing conventions is the
+# easy way to get a room that is silently transposed, so both prompts state it
+# once and vision.py denormalises in one place.
+WALL_PROMPT = """You are segmenting a photograph for a fire-safety floor-planning \
+tool. The planner stood in the {corner} corner of a single rectangular \
+function room and turned to face the {target} wall square-on.
+
+Identify every interior WALL PLANE that is visible in this photograph. For \
+each one, return its outline. Do not measure anything and do not state any \
+distance or length — the tool derives all measurements itself from your \
+outlines and a scale reference the planner supplied.
+
+Room orientation convention: the room's "front" wall is the one the \
+Front-Left and Front-Right corners sit against, "back" is opposite it, and \
+"left"/"right" are the two walls joining them.
+
+The {target} wall is the one this shot was framed on, so it is the one that \
+matters most — outline it as precisely as you can. If it is not actually \
+square-on in this photograph, mark it "receding" rather than "facing"; saying \
+"facing" when the wall is oblique makes the tool report a room smaller than it \
+is, which under-counts the occupants it has to be safe for.
+
+Return ONLY a JSON object, no prose and no code fence:
+{{
+  "walls": [
+    {{
+      "label": "front" | "back" | "left" | "right",
+      "orientation": "facing" | "receding",
+      "box_2d": [y0, x0, y1, x1],
+      "mask": "<base64 PNG segmentation mask for this wall>",
+      "polygon": [[y, x], [y, x], [y, x], [y, x]],
+      "confidence": "high" | "medium" | "low"
+    }}
+  ],
+  "floor_visible": <true|false>,
+  "rectangular": <true|false>,
+  "obstructions": ["<anything blocking a wall from view>"],
+  "warnings": ["<anything that makes this photograph unreliable>"]
+}}
+
+Rules you must follow:
+- All coordinates are [y, x], normalised to 0-1000 against this image's own \
+height and width.
+- "polygon" is REQUIRED and must trace the wall's visible outline, corner to \
+corner — not a bounding box. Four points for a plain wall; more if the outline \
+genuinely needs them. Include it even when you also return a mask.
+- "orientation" is "facing" when the wall is roughly parallel to the camera's \
+image plane, so its two ends are at similar distances from the camera. It is \
+"receding" when the wall runs away from the camera and is strongly \
+foreshortened. Judge this honestly — the tool measures facing walls and only \
+sanity-checks receding ones.
+- Segment the wall SURFACE, from the floor line up. Do not include the \
+ceiling, the floor, or furniture standing in front of the wall.
+- If the room is clearly not a simple rectangle, set rectangular=false and say \
+why in warnings; this tool does not support irregular rooms.
+- If a wall is too obscured to outline, leave it out and name it in \
+"obstructions" instead of guessing its extent."""
+
+
+REFERENCE_PROMPT = """You are finding a scale reference for a fire-safety \
+floor-planning tool in a photograph of a single-room function venue.
+
+Find every object in this photograph whose real-world size is standardised \
+well enough to calibrate a measurement against:
+
+- "door_leaf": a hinged door panel itself
+- "door_frame": the clear opening of a door frame
+- "round_table": a round banquet table
+
+Return the outline of each. Do not measure anything and do not state any \
+real-world size — the tool supplies the standard sizes and the planner \
+confirms or corrects them.
+
+Return ONLY a JSON object, no prose and no code fence:
+{
+  "objects": [
+    {
+      "type": "door_leaf" | "door_frame" | "round_table",
+      "box_2d": [y0, x0, y1, x1],
+      "polygon": [[y, x], [y, x], [y, x], [y, x]],
+      "oblique": <true|false>,
+      "confidence": "high" | "medium" | "low"
+    }
+  ],
+  "notes": ["<anything that limits how much these can be trusted>"]
+}
+
+Rules you must follow:
+- All coordinates are [y, x], normalised to 0-1000 against this image's own \
+height and width.
+- "polygon" is REQUIRED and must trace the object's visible outline tightly — \
+not a loose bounding box.
+- Only include an object whose FULL extent is visible. A door cropped by the \
+frame edge or half-hidden behind furniture measures short, and a short \
+reference corrupts every measurement calibrated from it.
+- Set "oblique": true when the object is viewed at a strong angle rather than \
+roughly face-on — a foreshortened reference also measures short.
+- If nothing usable is visible, return an empty "objects" list and say why in \
+"notes". Do not stretch a definition to include something else."""
+
+
+ESTIMATE_PROMPT = """You are establishing the scale of a photograph for a \
+fire-safety floor-planning tool. Nothing of known size could be found in this \
+venue, so the planner has asked you to estimate one.
+
+Find the ONE thing in this photograph whose real-world size you can judge most \
+reliably, and give the two endpoints of the length you are judging.
+
+Strongly prefer things with a PUBLISHED STANDARD dimension, and name the \
+standard. Examples of the reasoning wanted:
+- a basketball rim is 0.45 m across and its ring sits 3.05 m above the floor
+- a FIBA free-throw lane is 4.9 m wide; a full court is 28 m by 15 m
+- a volleyball court is 18 m by 9 m
+- a single door leaf is about 0.9 m wide and 2.03 m tall
+- a standard bleacher riser is about 0.4 m high
+- a stair riser is about 0.18 m; a handrail sits about 0.9 m above the tread
+
+Fall back on a common object of predictable size (a chair seat at 0.45 m, an \
+adult's height) only when nothing standardised is visible, and say so.
+
+Return ONLY a JSON object, no prose and no code fence:
+{
+  "reference": {
+    "label": "<short name, e.g. 'free-throw lane width'>",
+    "estimated_length_m": <number>,
+    "basis": "<the standard or rule of thumb the number comes from>",
+    "standard": <true|false>,
+    "from": [y, x],
+    "to": [y, x],
+    "confidence": "high" | "medium" | "low",
+    "reasoning": "<one or two sentences on what you used and what limits it>"
+  },
+  "alternatives": [
+    { "label": "...", "estimated_length_m": <number>, "basis": "...",
+      "standard": <true|false>, "from": [y, x], "to": [y, x],
+      "confidence": "high" | "medium" | "low", "reasoning": "..." }
+  ],
+  "notes": ["<anything that makes this photograph a poor basis for scale>"]
+}
+
+Rules you must follow:
+- All coordinates are [y, x], normalised to 0-1000 against this image's own \
+height and width.
+- "standard" is true ONLY when the length is fixed by a published standard or \
+building code — a code-mandated guardrail height, a regulation court marking, \
+a manufactured component built to spec. It is false for anything that merely \
+tends to be about that size: a person's height, a chair, a table, a vehicle. \
+The tool prefers standard-backed references, so answering true loosely will \
+push the planner onto a worse reference than they could have had.
+- "from" and "to" must be the two ends of the exact length you are quoting, \
+placed as precisely as you can. The tool measures the pixels between them, so \
+a sloppy endpoint is a scale error across the whole venue.
+- Quote a length that lies at roughly the same distance from the camera as the \
+walls being measured. A reference close to the lens makes the room read far \
+larger than it is.
+- Prefer a LONGER reference. A short one magnifies every placement error.
+- Give 1 to 3 alternatives so the planner can choose, ordered best first.
+- If nothing in this photograph can support an estimate, set "reference" to \
+null and explain in "notes". Do not invent a number to fill the field."""
+
+
+def _extract_json(text):
+    text = text.strip()
+    text = re.sub(r"^```(?:json)?|```$", "", text, flags=re.M).strip()
+    match = re.search(r"\{.*\}", text, re.S)
+    if not match:
+        raise CaptureFailed("The vision service did not return usable JSON.")
+    body = match.group(0)
+    try:
+        return json.loads(body)
+    except json.JSONDecodeError:
+        pass
+    # Observed in practice: a trailing comma before a closing brace or bracket.
+    # Repaired rather than rejected, because the alternative is failing a whole
+    # capture over a stray character in otherwise complete data. Only attempted
+    # after a strict parse has already failed, so valid JSON is never rewritten.
+    try:
+        return json.loads(re.sub(r",(\s*[}\]])", r"\1", body))
+    except json.JSONDecodeError as exc:
+        raise CaptureFailed(f"Could not parse the vision response: {exc}") from exc
+
+
+async def _generate_json(client, key, prompt, mime, data, context):
+    """One photo in, one JSON object out. Shared by both calls, so the error
+    vocabulary (bad key, no credits, retired model) is identical for each."""
+    # Sent downscaled. Four full-resolution phone photos in parallel is what
+    # times a generate out, and the model answers in normalised coordinates
+    # either way. The originals are what get measured.
+    small_mime, payload_bytes = downscale_for_upload(data)
+    body = {
+        "contents": [{"role": "user", "parts": [
+            {"text": prompt},
+            {"inline_data": {"mime_type": small_mime or mime or "image/jpeg",
+                             "data": base64.b64encode(payload_bytes).decode()}},
+        ]}],
+        # Temperature 0 to hold the outlines as steady as the API allows. It
+        # does not make them identical: the same photograph re-segmented has
+        # been measured drifting a few percent on the same wall. So the record
+        # of a capture is the numbers stored in Capture_Diagnostics at the time
+        # it was run, never "re-run it and see" — and the cross-corner
+        # agreement check in measure.py is what turns that drift into a
+        # confidence rating instead of hiding it.
+        "generationConfig": {"temperature": 0.0,
+                             "responseMimeType": "application/json"},
+    }
+
+    try:
+        resp = await client.post(ENDPOINT, params={"key": key}, json=body)
+    except httpx.HTTPError as exc:
+        raise CaptureFailed(f"Could not reach the vision service: {exc}") from exc
+
+    if resp.status_code == 400 and "API_KEY" in resp.text.upper():
+        raise CaptureUnavailable(
+            "The Gemini API key was rejected. Check GEMINI_API_KEY in backend/.env.")
+    if resp.status_code == 429:
+        # Quota and billing both land here. The key is fine; the project behind
+        # it cannot serve the call, which is not something a retry fixes.
+        raise CaptureUnavailable(
+            f"The Gemini project behind this key is out of quota or credits, so "
+            f"{MODEL} refused the request. Check billing at "
+            f"https://ai.studio/projects, or enter the venue dimensions directly "
+            f"in the Layout Editor.")
+    if resp.status_code == 404:
+        raise CaptureUnavailable(
+            f"Gemini no longer serves {MODEL} to this API key. Update MODEL in "
+            f"backend/app/capture/gemini.py to a model the key can reach.")
+    if resp.status_code != 200:
+        raise CaptureFailed(
+            f"Vision service returned {resp.status_code}: {resp.text[:300]}")
+
+    try:
+        text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+    except (KeyError, IndexError) as exc:
+        raise CaptureFailed(f"Vision response for {context} had no content.") from exc
+
+    return _extract_json(text)
+
+
+# ---------------------------------------------------------------------------
+# Wall segmentation
+# ---------------------------------------------------------------------------
+
+def _clean_wall(raw):
+    """Keep a wall only if it carries an outline we can actually measure.
+
+    A wall with a label but no geometry is worse than no wall at all: it looks
+    like a detection in the diagnostics while contributing nothing to the
+    measurement, so it is dropped here rather than downstream.
+    """
+    if not isinstance(raw, dict):
+        return None
+    label = str(raw.get("label", "")).strip().lower()
+    if label not in WALL_LABELS:
+        return None
+
+    orientation = str(raw.get("orientation", "")).strip().lower()
+    if orientation not in ORIENTATIONS:
+        # Unstated orientation is treated as receding: that path is only
+        # sanity-checked, never trusted for a dimension, so the cautious
+        # reading is the safe default.
+        orientation = "receding"
+
+    polygon = raw.get("polygon")
+    if not isinstance(polygon, list) or len(polygon) < 3:
+        polygon = None
+
+    mask = raw.get("mask")
+    if isinstance(mask, str):
+        mask = mask.split(",", 1)[-1].strip() or None   # tolerate a data: URI
+    else:
+        mask = None
+
+    box = raw.get("box_2d")
+    if not (isinstance(box, list) and len(box) == 4):
+        box = None
+    if mask and not box:
+        mask = None      # a mask without its box cannot be placed in the frame
+
+    if not polygon and not mask:
+        return None
+
+    return {"label": label, "orientation": orientation, "polygon": polygon,
+            "mask": mask, "box_2d": box,
+            "confidence": str(raw.get("confidence", "")).strip().lower() or "medium"}
+
+
+def _strings(value):
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        return [str(v) for v in value if v]
+    return []
+
+
+async def _segment_one(client, key, corner, mime, data):
+    """Segment a single corner photograph. One call per photo, because the
+    masks and polygons are in that photo's own coordinate space."""
+    prompt = WALL_PROMPT.format(corner=corner,
+                                target=CORNER_TARGETS.get(corner, "opposite"))
+    payload = await _generate_json(client, key, prompt, mime, data, corner)
+    walls = [w for w in (_clean_wall(x) for x in payload.get("walls") or []) if w]
+    return {
+        "corner": corner,
+        "walls": walls,
+        "floor_visible": bool(payload.get("floor_visible", True)),
+        "rectangular": bool(payload.get("rectangular", True)),
+        "obstructions": _strings(payload.get("obstructions")),
+        "warnings": _strings(payload.get("warnings")),
+        "model": MODEL,
+    }
+
+
+async def segment_walls(photos):
+    """Segment the visible wall planes in each corner photograph.
+
+    `photos` maps corner label -> (mime_type, image bytes). Returns a dict
+    keyed by corner label. Raises rather than inventing an outline.
+    """
+    key = _key()
+    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+        ordered = [c for c in CORNER_ORDER if c in photos]
+        results = await asyncio.gather(*[
+            _segment_one(client, key, corner, *photos[corner]) for corner in ordered
+        ])
+    return {r["corner"]: r for r in results}
+
+
+# ---------------------------------------------------------------------------
+# Calibration reference detection
+# ---------------------------------------------------------------------------
+
+def _clean_reference(raw):
+    """Keep a detection only when it is a known reference type with an outline."""
+    if not isinstance(raw, dict):
+        return None
+    key = REFERENCE_TYPES.get(str(raw.get("type", "")).strip().lower())
+    if key is None:
+        return None
+    polygon = raw.get("polygon")
+    if not isinstance(polygon, list) or len(polygon) < 3:
+        return None
+    box = raw.get("box_2d")
+    if not (isinstance(box, list) and len(box) == 4):
+        box = None
+    return {"key": key, "polygon": polygon, "box_2d": box,
+            "oblique": bool(raw.get("oblique", False)),
+            "confidence": str(raw.get("confidence", "")).strip().lower() or "medium"}
+
+
+async def _detect_one(client, key, corner, mime, data):
+    payload = await _generate_json(client, key, REFERENCE_PROMPT, mime, data, corner)
+    objects = [o for o in (_clean_reference(x) for x in payload.get("objects") or []) if o]
+    return {"corner": corner, "objects": objects,
+            "notes": _strings(payload.get("notes")), "model": MODEL}
+
+
+CLASSIFY_PROMPT = """You are identifying what kind of room a photograph shows, \
+for a floor-planning tool.
+
+Nothing of known size could be found in this venue, so the tool will fall back \
+on how large rooms of this kind usually are. Your job is the classification and \
+the outline — NOT the size. Do not state any dimension; the tool holds its own \
+table of typical sizes and will look yours up.
+
+Choose the single best match from this list, using the key exactly:
+{types}
+
+Then outline ONE wall whose full run is visible end to end, and say whether \
+that wall runs along the room's LONG side or its SHORT side.
+
+Return ONLY a JSON object, no prose and no code fence:
+{{
+  "room_type": "<one key from the list above, or null if none fit>",
+  "confidence": "high" | "medium" | "low",
+  "reasoning": "<one sentence on what makes it that kind of room>",
+  "wall": {{
+    "side": "long" | "short",
+    "full_run_visible": <true|false>,
+    "from": [y, x],
+    "to": [y, x]
+  }},
+  "notes": ["<anything that makes this classification shaky>"]
+}}
+
+Rules you must follow:
+- All coordinates are [y, x], normalised to 0-1000 against this image's own \
+height and width.
+- "from" and "to" are the two ends of that wall where it meets the floor, or \
+where it disappears out of the frame if it does.
+- "full_run_visible" is true only when BOTH ends of that wall are inside this \
+photograph. Set it false when the wall carries on past the edge of the \
+picture. Answer honestly rather than helpfully: a clipped wall is still worth \
+returning — the tool uses it as a lower bound on the room's size — but calling \
+a clipped wall complete would scale the whole venue down to fit.
+- Prefer a wall whose full run IS visible. Only fall back to a clipped one if \
+no wall in this photograph fits end to end.
+- The wall must be roughly square-on to the camera. A wall running away into \
+the distance is foreshortened and unusable for this.
+- Judge "side" by the room, not by the photograph: the long side is the room's \
+longer run even when it looks shorter from where you are standing.
+- If the room is not one of the listed kinds, set "room_type" to null rather \
+than forcing the nearest option. A wrong type scales the entire venue."""
+
+
+def _point(value):
+    """A [y, x] pair normalised 0-1000, or None."""
+    if not (isinstance(value, (list, tuple)) and len(value) >= 2):
+        return None
+    try:
+        y, x = float(value[0]), float(value[1])
+    except (TypeError, ValueError):
+        return None
+    if not (0 <= y <= 1000 and 0 <= x <= 1000):
+        return None
+    return [y, x]
+
+
+def _clean_estimate(raw):
+    """Keep an estimate only if it carries a length AND the span it applies to.
+
+    A length with no endpoints cannot be converted into a scale, and endpoints
+    with no length say nothing — either half alone is unusable, so a partial
+    answer is dropped rather than patched up.
+    """
+    if not isinstance(raw, dict):
+        return None
+    try:
+        length = float(raw.get("estimated_length_m"))
+    except (TypeError, ValueError):
+        return None
+    if not 0.05 <= length <= 200.0:
+        return None
+    start, end = _point(raw.get("from")), _point(raw.get("to"))
+    if not start or not end or start == end:
+        return None
+    return {
+        "label": (str(raw.get("label") or "Estimated reference").strip())[:80],
+        "estimated_length_m": round(length, 3),
+        "basis": (str(raw.get("basis") or "").strip())[:200],
+        "reasoning": (str(raw.get("reasoning") or "").strip())[:400],
+        "standard": bool(raw.get("standard")),
+        "from": start, "to": end,
+        "confidence": str(raw.get("confidence", "")).strip().lower() or "low",
+    }
+
+
+async def _estimate_one(client, key, corner, mime, data):
+    payload = await _generate_json(client, key, ESTIMATE_PROMPT, mime, data, corner)
+    proposals = [payload.get("reference")] + list(payload.get("alternatives") or [])
+    cleaned = [c for c in (_clean_estimate(p) for p in proposals) if c]
+    return {"corner": corner, "estimates": cleaned,
+            "notes": _strings(payload.get("notes")), "model": MODEL}
+
+
+async def estimate_reference(photos):
+    """Ask for an estimated scale reference in each photograph.
+
+    The fallback for venues where nothing of known size is in shot — a
+    gymnasium, a warehouse, a bare hall. Gemini still never states a room
+    dimension: it estimates ONE length and shows where it measured it, and
+    every metre downstream is still pixel arithmetic against that. The
+    uncertainty is concentrated in a single number the planner can see,
+    sanity-check and overwrite.
+    """
+    key = _key()
+    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+        ordered = [c for c in CORNER_ORDER if c in photos]
+        results = await asyncio.gather(*[
+            _estimate_one(client, key, corner, *photos[corner]) for corner in ordered
+        ])
+    return {r["corner"]: r for r in results}
+
+
+def _clean_classification(payload):
+    """Keep a classification only with a known type and a measurable wall."""
+    room_type = payload.get("room_type")
+    room_type = str(room_type).strip().lower() if room_type else None
+    if room_type not in ROOM_TYPE_KEYS:
+        return None
+    wall = payload.get("wall")
+    if not isinstance(wall, dict):
+        return None
+    side = str(wall.get("side", "")).strip().lower()
+    if side not in ("long", "short"):
+        return None
+    start, end = _point(wall.get("from")), _point(wall.get("to"))
+    if not start or not end or start == end:
+        return None
+    return {
+        "room_type": room_type, "side": side, "from": start, "to": end,
+        # Default False: a wall assumed complete when it is not scales the
+        # whole venue down, so silence has to mean "not verified".
+        "full_run_visible": bool(wall.get("full_run_visible")),
+        "confidence": str(payload.get("confidence", "")).strip().lower() or "low",
+        "reasoning": (str(payload.get("reasoning") or "").strip())[:400],
+    }
+
+
+async def _classify_one(client, key, corner, mime, data):
+    prompt = CLASSIFY_PROMPT.format(
+        types="\n".join(f"- {k}: {ROOM_TYPES[k]['label']}" for k in ROOM_TYPE_KEYS))
+    payload = await _generate_json(client, key, prompt, mime, data, corner)
+    return {"corner": corner, "classification": _clean_classification(payload),
+            "notes": _strings(payload.get("notes")), "model": MODEL}
+
+
+async def classify_room(photos):
+    """Identify the kind of room, for the typical-size fallback.
+
+    The weakest scale route in the module and deliberately the last one tried:
+    it substitutes how big rooms of this kind usually are for a measurement of
+    the room actually in front of the planner. Gemini is asked only to name the
+    type and outline a wall — never to state a size, which the tool looks up
+    itself from app/capture/room_types.py.
+    """
+    key = _key()
+    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+        ordered = [c for c in CORNER_ORDER if c in photos]
+        results = await asyncio.gather(*[
+            _classify_one(client, key, corner, *photos[corner]) for corner in ordered
+        ])
+    return {r["corner"]: r for r in results}
+
+
+async def detect_references(photos):
+    """Find standard-size objects in the uploaded photographs.
+
+    `photos` maps corner label -> (mime_type, image bytes). Returns a dict
+    keyed by corner label; each entry lists the detected objects with their
+    outlines. Never a length — the planner confirms that against the standard
+    sizes in app/capture/references.py.
+    """
+    key = _key()
+    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+        ordered = [c for c in CORNER_ORDER if c in photos]
+        results = await asyncio.gather(*[
+            _detect_one(client, key, corner, *photos[corner]) for corner in ordered
+        ])
+    return {r["corner"]: r for r in results}

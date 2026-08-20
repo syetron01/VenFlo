@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { updateProfileAsync, upgradeTierAsync } from '../../store/authSlice';
+import { updateProfileAsync } from '../../store/authSlice';
 import { IconUpload, IconTrash, IconLock, IconMonitor } from '../../components/icons/Icons';
 
 export default function AccountSettings() {
@@ -47,7 +47,6 @@ export default function AccountSettings() {
     setTimeout(() => setSaved(false), 2000);
   };
 
-  const isFree = currentUser?.User_Tier === 'free';
   const getInitials = () => {
     const f = currentUser?.User_FirstName?.[0] || '';
     const l = currentUser?.User_LastName?.[0] || '';
@@ -181,40 +180,11 @@ export default function AccountSettings() {
         </button>
       </div>
 
-      {/* Plan / Tier (keep existing enhancement) */}
-      <div className="bg-white rounded-xl border border-venflo-border p-6">
-        <h2 className="text-[15px] font-bold text-venflo-gray-900 mb-3">Plan</h2>
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="font-bold text-lg capitalize text-venflo-gray-900">{currentUser?.User_Tier} Plan</p>
-            <p className="text-[12.5px] text-venflo-text-soft">
-              {isFree
-                ? '2 projects max, standard assets, no simulation or BFP export.'
-                : 'Unlimited projects, AI capture, Pro assets, simulation, BFP export, offline sync.'}
-            </p>
-          </div>
-          {isFree ? (
-            <button onClick={() => dispatch(upgradeTierAsync())}
-              className="px-6 py-2.5 bg-venflo-accent text-venflo-blue-dark rounded-lg text-[13px] font-bold hover:bg-venflo-accent-light transition-colors flex-shrink-0">
-              Upgrade to Premium
-            </button>
-          ) : (
-            <span className="px-4 py-1.5 bg-venflo-accent/20 text-venflo-accent rounded-full text-xs font-semibold">PREMIUM</span>
-          )}
-        </div>
-        {isFree && (
-          <div className="grid grid-cols-2 gap-2 text-[12px] text-venflo-text-soft mt-4 pt-4 border-t border-venflo-border">
-            <div>✅ 2 Active Projects</div>
-            <div>✅ Standard Asset Library</div>
-            <div>✅ Real-Time Compliance</div>
-            <div>✅ Fire Code KB</div>
-            <div className="text-venflo-gray-300">🔒 AI Venue Capture</div>
-            <div className="text-venflo-gray-300">🔒 Pro Asset Library</div>
-            <div className="text-venflo-gray-300">🔒 Crowd Simulation</div>
-            <div className="text-venflo-gray-300">🔒 BFP Audit Export</div>
-          </div>
-        )}
-      </div>
+      {/* Plan / Tier section removed — VenFlo has no subscription tiers.
+          Every account has every feature. Gating evacuation simulation and the
+          BFP compliance audit behind a paywall would mean the organisers who
+          can least afford it get the version that cannot check whether people
+          can get out. Monetisation stays in the Business Model Canvas. */}
 
       {/* Footer Bar */}
       <div className="flex items-center justify-end gap-3 pt-1">

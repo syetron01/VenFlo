@@ -8,6 +8,7 @@ import {
   createRunAsync, fetchRunsAsync, fetchAnalyticsAsync, setCurrentRun,
 } from '../../store/simulationSlice';
 import { fetchNotifications } from '../../store/notificationSlice';
+import { simulationApi } from '../../api/endpoints';
 
 const DEFAULT_BLUEPRINT = (w, h) => ({
   width: w,
@@ -110,6 +111,10 @@ export default function Simulation() {
   const [addingAnchor, setAddingAnchor] = useState(false);
   const [anchorZone, setAnchorZone] = useState('food');
   const [zoneAnchors, setZoneAnchors] = useState([]);
+  // Hazard scenario — configuration over the same engine, never a second model.
+  const [scenario, setScenario] = useState('none');
+  const [blockedExits, setBlockedExits] = useState([]);
+  const [shelter, setShelter] = useState(null);
   const [stepIndex, setStepIndex] = useState(0);
   const [toast, setToast] = useState('');
 
@@ -225,13 +230,35 @@ export default function Simulation() {
           // Sim_SpawnPoints carries the zone-anchor overrides; each entry must
           // include its `zone` or the engine has nothing to match it against.
           Sim_SpawnPoints: zoneAnchors,
+          // Omitted entirely for a normal run so the stored run carries no
+          // hazard at all, rather than an explicit 'none' that reads like a
+          // scenario someone chose.
+          Sim_Hazard: scenario === 'none' && blockedExits.length === 0
+            ? null
+            : { scenario, blocked_exits: blockedExits },
         },
       })).unwrap();
       setStepIndex(0);
       setPlaying(true);
       const m = res.data.metrics;
-      setToast(`Run complete — ${m.agent_count} agents · ${m.crowd_reach_percent}% reached zone`);
-      setTimeout(() => setToast(''), 3200);
+      const hz = res.data.hazard;
+      const scenarioNote = hz && hz.scenario !== 'none'
+        ? ` · ${hz.label}${hz.blocked_exits?.length ? ` (${hz.blocked_exits.length} exit blocked)` : ''}`
+        : '';
+      // RSET is pre-movement + travel. Show the split whenever a hazard
+      // contributed a delay, so the delay never hides inside the total.
+      const rsetNote = m.rset != null
+        ? ` · RSET ${m.rset}s${m.rset_delay ? ` (${m.rset_travel}s travel + ${m.rset_delay}s delay)` : ''}`
+        : '';
+      // A high ejection count means the crowd model broke down at this
+      // density, NOT that the venue failed. Saying so prevents a model limit
+      // being read as a capacity finding.
+      const ejected = m.ejected_count || 0;
+      const unreliable = ejected > m.agent_count * 0.1;
+      setToast(unreliable
+        ? `Result unreliable — ${ejected} of ${m.agent_count} agents were lost through the geometry at this density. Lower the attendee count.`
+        : `Run complete — ${m.agent_count} agents · ${m.crowd_reach_percent}% reached zone${scenarioNote}${rsetNote}`);
+      setTimeout(() => setToast(''), unreliable ? 6000 : 3200);
       dispatch(fetchNotifications());
     } catch (err) {
       setToast(err?.status === 402
@@ -515,6 +542,80 @@ export default function Simulation() {
                 </div>
               </div>
             )}
+            {/* ---- Hazard scenario ------------------------------------- */}
+            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-2">Scenario</div>
+            <div className="grid grid-cols-3 gap-1.5 mb-2.5">
+              {[
+                { key: 'none', label: 'Normal', icon: '🚶' },
+                { key: 'fire', label: 'Fire', icon: '🔥' },
+                { key: 'earthquake', label: 'Quake', icon: '🌐' },
+              ].map((sc) => (
+                <button key={sc.key} disabled={isFree}
+                  onClick={() => { setScenario(sc.key); if (sc.key === 'none') setBlockedExits([]); }}
+                  className={`rounded-lg border py-2 text-[11px] font-bold transition-colors disabled:opacity-50 ${
+                    scenario === sc.key
+                      ? 'border-venflo-blue bg-venflo-navy-tint text-venflo-blue'
+                      : 'border-venflo-border text-venflo-text-soft hover:bg-[#F7F8FC]'
+                  }`}>
+                  <span className="block text-[13px] leading-none mb-1">{sc.icon}</span>
+                  {sc.label}
+                </button>
+              ))}
+            </div>
+
+            {scenario === 'fire' && (
+              <div className="mb-3 rounded-lg border border-venflo-border bg-[#FCFCFD] p-2.5">
+                <p className="text-[10.5px] text-venflo-text-soft leading-relaxed mb-2">
+                  Mark the doors the fire makes unusable. Occupants re-route to whatever is left —
+                  this is what exit separation (rule d2) exists to protect against.
+                </p>
+                {bpDoors.filter((d) => ['entrance', 'exit'].includes(String(d.type).toLowerCase())).map((d) => {
+                  const on = blockedExits.includes(d.id);
+                  return (
+                    <label key={d.id} className="flex items-center gap-2 py-1 cursor-pointer">
+                      <input type="checkbox" checked={on} disabled={isFree}
+                        onChange={(e) => setBlockedExits((prev) =>
+                          e.target.checked ? [...prev, d.id] : prev.filter((x) => x !== d.id))} />
+                      <span className={`text-[11.5px] ${on ? 'font-bold text-venflo-red' : 'text-venflo-text'}`}>
+                        {String(d.wall).charAt(0).toUpperCase() + String(d.wall).slice(1)} {d.type} · {d.width} m
+                      </span>
+                    </label>
+                  );
+                })}
+                <p className="text-[10px] text-venflo-text-soft mt-1.5">
+                  Adds a 60 s pre-movement delay. The last remaining exit cannot be blocked.
+                </p>
+              </div>
+            )}
+
+            {scenario === 'earthquake' && (
+              <div className="mb-3 rounded-lg border border-venflo-border bg-[#FCFCFD] p-2.5">
+                <p className="text-[10.5px] text-venflo-text-soft leading-relaxed">
+                  Occupants shelter in place during ~45 s of shaking, then evacuate at reduced
+                  speed over debris. <b>Structural response is not modelled</b> and no
+                  survivability margin is implied.
+                </p>
+                <button disabled={isFree}
+                  onClick={async () => {
+                    try { setShelter(await simulationApi.shelterCoverage(id)); }
+                    catch { setShelter(null); }
+                  }}
+                  className="mt-2 w-full rounded-lg border border-venflo-blue bg-venflo-navy-tint py-1.5 text-[11px] font-bold text-venflo-blue disabled:opacity-50">
+                  Check shelter coverage
+                </button>
+                {shelter && (
+                  <div className="mt-2 text-[10.5px] leading-relaxed">
+                    <div className={shelter.uncovered_percent > 30 ? 'text-venflo-red font-bold' : 'text-venflo-green font-bold'}>
+                      {shelter.covered_percent}% of open floor is within {shelter.reach_m} m of sturdy cover
+                    </div>
+                    <div className="text-venflo-text-soft">
+                      {shelter.shelter_count} table-like assets · advisory only, not an RA 9514 finding
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-2">Crowd Distribution</div>
             <p className="text-[10.5px] text-venflo-text-soft leading-relaxed -mt-1 mb-2.5">{currentPhase.note}</p>
 

@@ -49,10 +49,15 @@ from app.simulation.engine import (
     ARRIVAL_GROWTH, CELL, DT, FORCED_AFTER, MAX_AGENTS, MAX_STEPS, _append_seat,
     RECORD_BUDGET, RECORD_STRIDE, SEAT_ARRIVAL_RADIUS, SEAT_RADIUS, V0,
     WALL_MARGIN, ZONE_CROWD_RADIUS, ZONE_RADIUS,
+    # Queue model — imported rather than restated so the two engines cannot
+    # drift into simulating different crowds from the same inputs.
+    BALK_AFTER, QUEUE_SLOTS, QUEUE_SPACING,
+    SERVICE_FOOD, SERVICE_REGISTRATION,
     _centers_dist2, _door_inside_point, _empty_result, _grid_spawn, _jitter_around,
-    _nearest_exit, _resolve_anchors, _seat_ring,
+    _nearest_exit, _patience_factor, _resolve_anchors, _seat_ring,
     normalize_distribution, phase_buckets, seat_order,
 )
+from app.simulation.hazard import parse_hazard
 
 logger = logging.getLogger("simulation")
 
@@ -86,12 +91,8 @@ ENGINE_MODEL = "social-force-model"
 # parameters of VenFlo's Social Force Model"):
 #   Q7/Q9 (dominant 5-15 min dwell buckets)  → per-person service times
 #   Q15 (67.4% avoid long queues)            → balk after BALK_AFTER seconds
-SERVICE_REGISTRATION = 10.0   # s per person at the registration desk (Q7)
-SERVICE_FOOD = 12.0           # s per person at the buffet (Q9)
-QUEUE_SLOTS = 15              # visible line length; overflow balks (Q15)
-QUEUE_SPACING = 0.8           # m between queue positions — must exceed the SFM
-                              # repulsion equilibrium (~0.8 m) or the line jams
-BALK_AFTER = 90.0             # s approaching without joining → skip the line (Q15)
+# The values themselves live in app/simulation/engine.py and are imported
+# above, so the two engines cannot drift into different crowds.
 
 # deterministic position nudges when add_agent hits the proximity constraint
 NUDGE_OFFSETS = ((0.55, 0.0), (-0.55, 0.0), (0.0, 0.55), (0.0, -0.55),
@@ -375,16 +376,20 @@ def run_simulation(inputs, config):
         phase = "Event Close"
     dist = normalize_distribution(config.get("zone_distribution"))
     mult = min(3.0, max(0.25, float(config.get("speed_multiplier") or 1.0)))
+    # ---- hazard scenario (fire / earthquake): configuration over this same
+    # engine, never a separate model. See app/simulation/hazard.py.
+    hazard = parse_hazard(config.get("hazard"))
+    mult = max(0.25, min(3.0, mult * hazard.speed_modifier))
     spawn_points = list(config.get("spawn_points") or [])
     requested_occupancy = max(int(inputs.get("occupancy") or 0), 0)
     n = min(requested_occupancy, MAX_AGENTS)
 
     gx, gy = max(1, int(math.ceil(w / CELL))), max(1, int(math.ceil(h / CELL)))
     anchors, exit_doors, exit_centers, _entrance_center = _resolve_anchors(
-        w, h, doors, placements, spawn_points)
+        w, h, doors, placements, spawn_points, hazard.blocked_exits)
 
     if n == 0:
-        result = _empty_result(w, h, gx, gy, phase, anchors, exit_centers)
+        result = _empty_result(w, h, gx, gy, phase, anchors, exit_centers, hazard)
         result["engine"] = ENGINE_NAME
         result["engine_model"] = ENGINE_MODEL
         return result
@@ -607,6 +612,7 @@ def run_simulation(inputs, config):
                        "arrived_at": None, "exited": False, "spawn": pos,
                        "exit_center": None, "queue_id": queue_food_id,
                        "was_enqueued": False, "post_done": False,
+                       "patience": _patience_factor(i),
                        "post_targets": [seat if seat is not None else waypoints["comfort"]],
                        "seat": seat,
                        "post_jid": seat_journeys.get(i, jid_c),
@@ -673,7 +679,7 @@ def run_simulation(inputs, config):
                                 "wp_since": t, "arrived_at": None, "exited": False,
                                 "spawn": pos, "exit_center": None,
                                 "queue_id": queues[0]["stage"], "was_enqueued": False,
-                                "post_done": False,
+                                "post_done": False, "patience": _patience_factor(next_i),
                                 "post_targets": [seat if seat is not None else post_point],
                                 "seat": seat, "post_jid": post_jid, "post_sid": post_sid}
                 next_i += 1
@@ -755,7 +761,7 @@ def run_simulation(inputs, config):
                     rec["targets"] = rec["post_targets"]
                     rec["stage"] = 0
                     rec["wp_since"] = t
-                elif t - rec["wp_since"] >= BALK_AFTER:
+                elif t - rec["wp_since"] >= BALK_AFTER * rec.get("patience", 1.0):
                     # never accepted into the line — leave it (survey Q15) and
                     # head for this agent's own follow-on target (its seat when
                     # it has one), not a shared post point
@@ -928,7 +934,13 @@ def run_simulation(inputs, config):
             "occupant_load": placed + static_count,
             "reached_count": len(finished),
             "exited_count": len(exited),
-            "rset": rset,
+            # Travel time only — what the model measured.
+            "rset_travel": rset,
+            # Fire engineering defines RSET as detection + alarm + pre-movement
+            # + travel. The engine measures travel; the hazard supplies the
+            # rest, and both are reported so neither hides inside the other.
+            "rset": round(rset + hazard.delay_seconds, 2) if rset is not None else None,
+            "rset_delay": hazard.delay_seconds,
             "aset": round(60 + 0.6 * w * h, 2),
             "aset_model": "placeholder-linear-area",  # NOT a fire model — see SIMULATION-ENGINE.md
             "avg_time_to_zone": avg_time,
@@ -939,6 +951,7 @@ def run_simulation(inputs, config):
             "nearest_exit_dist": nearest_exit,
             "sim_seconds": round(sim_seconds, 2),
         },
+        "hazard": hazard.to_dict(),
         "phase": phase,
         "engine": ENGINE_NAME,
         "engine_model": "social-force-model",

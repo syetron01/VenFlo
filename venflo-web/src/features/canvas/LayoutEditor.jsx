@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { Stage, Layer, Rect, Group, Text } from 'react-konva';
-import { addPlacementAsync, updatePlacementAsync, removePlacementAsync, autoArrangeAsync, clearCanvasAsync, fetchPlacementsAsync, updateProjectAsync } from '../../store/projectSlice';
+import { addPlacementAsync, updatePlacementAsync, removePlacementAsync, autoArrangeAsync, clearCanvasAsync, fetchPlacementsAsync, updateProjectAsync, updatePlacement } from '../../store/projectSlice';
 import BlueprintVenue from './BlueprintVenue';
 import DragMeasureOverlay from './DragMeasureOverlay';
 
@@ -51,28 +51,11 @@ function IconSearch() {
   return <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="1.6"/><path d="M21 21l-4.3-4.3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>;
 }
 
-/* ---- Asset shape on Konva canvas ---- */
-function AssetShape({ placement, isSelected, onSelect, onChange, asset }) {
-  const w = (placement.AsstP_Width || asset?.Asset_Dimensions?.width || 1) * SCALE;
-  const h = (placement.AsstP_Height || asset?.Asset_Dimensions?.height || 1) * SCALE;
-  const x = placement.AsstP_X * SCALE;
-  const y = placement.AsstP_Y * SCALE;
-  const color = asset?.Asset_Color || '#888888';
-
-  return (
-    <Group x={x} y={y} draggable onClick={onSelect} onTap={onSelect}
-      onDragEnd={(e) => onChange({ AsstP_X: Math.round(e.target.x() / SCALE * 10) / 10, AsstP_Y: Math.round(e.target.y() / SCALE * 10) / 10 })}>
-      <Rect width={w} height={h} fill={color} stroke={isSelected ? '#1A2B6D' : '#333'} strokeWidth={isSelected ? 2 : 1} cornerRadius={2} opacity={0.85} />
-      <Text text={placement.AsstP_Label || asset?.Asset_Name || ''} fontSize={10} fill="white" width={w} height={h} align="center" verticalAlign="middle" wrap="char" />
-    </Group>
-  );
-}
-
 export default function LayoutEditor() {
   const { id } = useParams();
   const dispatch = useDispatch();
   const { currentUser } = useSelector((state) => state.auth);
-  const { projects, placements } = useSelector((state) => state.projects);
+  const { projects, placements, error: canvasError } = useSelector((state) => state.projects);
   const { assets, venueTypes } = useSelector((state) => state.assets);
 
   const project = projects.find((p) => String(p.Proj_ID) === String(id));
@@ -112,6 +95,10 @@ export default function LayoutEditor() {
   const [blueprint, setBlueprint] = useState(defaultBlueprint(20, 15));
   const [selectedElement, setSelectedElement] = useState(null); // { kind: 'door'|'window', id }
   const bpTimerRef = useRef(null);
+  const stageRef = useRef(null);
+  // Pan mode: while active, assets are not draggable so dragging anywhere
+  // moves the canvas. The toolbar's Pan button had no handler at all.
+  const [panMode, setPanMode] = useState(false);
 
   useEffect(() => {
     const custom = project?.Proj_CustomDimensions;
@@ -231,7 +218,6 @@ export default function LayoutEditor() {
     return () => window.removeEventListener('resize', measure);
   }, []);
 
-  const isFree = currentUser?.User_Tier === 'free';
   /* Load the project's placements from the API when the editor mounts */
   useEffect(() => {
     if (id) dispatch(fetchPlacementsAsync(Number(id)));
@@ -242,15 +228,139 @@ export default function LayoutEditor() {
 
   const categories = [...new Set(assets.map((a) => a.Asset_Category))];
 
-  const handleDropFromPalette = (asset) => {
-    dispatch(addPlacementAsync({ projectId: Number(id), placement: { AsstP_AssetID: asset.Asset_ID, AsstP_X: 1 + Math.random() * 5, AsstP_Y: 1 + Math.random() * 5, AsstP_Rotation: 0, AsstP_Width: asset.Asset_Dimensions.width, AsstP_Height: asset.Asset_Dimensions.height, AsstP_Label: asset.Asset_Name } }));
+  /* ---------------------------------------------------------------- helpers */
+
+  /** Clamp an asset's top-left corner so its footprint stays inside the room.
+   *  Uses the ROTATED bounding box, so a table turned 45° is still contained. */
+  const clampToRoom = (xM, yM, wM, hM, rotationDeg = 0) => {
+    const rad = ((rotationDeg || 0) * Math.PI) / 180;
+    const bw = Math.abs(Math.cos(rad)) * wM + Math.abs(Math.sin(rad)) * hM;
+    const bh = Math.abs(Math.sin(rad)) * wM + Math.abs(Math.cos(rad)) * hM;
+    // Overhang of the rotated box beyond the unrotated footprint.
+    const padX = (bw - wM) / 2;
+    const padY = (bh - hM) / 2;
+    return {
+      x: Math.min(Math.max(xM, padX), Math.max(padX, blueprint.width - wM - padX)),
+      y: Math.min(Math.max(yM, padY), Math.max(padY, blueprint.height - hM - padY)),
+    };
+  };
+
+  /** Optimistic local update + debounced server write.
+   *
+   *  The property panel previously dispatched a thunk on every keystroke, so
+   *  dragging the rotation slider fired ~100 PUTs with no ordering guarantee.
+   *  The local reducer keeps the input responsive; the network write lands
+   *  once the user pauses. */
+  const writeTimersRef = useRef({});
+  const commitPlacement = (placementId, updates, { immediate = false, delay = 350 } = {}) => {
+    dispatch(updatePlacement({ projectId: Number(id), placementId, updates }));
+    const key = `${placementId}:${Object.keys(updates).sort().join(',')}`;
+    if (writeTimersRef.current[key]) clearTimeout(writeTimersRef.current[key]);
+    const send = () => {
+      dispatch(updatePlacementAsync({ projectId: Number(id), placementId, updates }));
+      delete writeTimersRef.current[key];
+    };
+    if (immediate) send();
+    else writeTimersRef.current[key] = setTimeout(send, delay);
+  };
+
+  // Flush pending writes on unmount so a half-typed label is not lost, and so
+  // no timer fires against an unmounted component.
+  useEffect(() => {
+    const timers = writeTimersRef.current;
+    return () => {
+      Object.values(timers).forEach(clearTimeout);
+      if (bpTimerRef.current) clearTimeout(bpTimerRef.current);
+    };
+  }, []);
+
+  /** Add an asset at a specific point in metres (from a drop), or centred. */
+  const handleDropFromPalette = (asset, atX, atY) => {
+    const wM = asset.Asset_Dimensions?.width || 1;
+    const hM = asset.Asset_Dimensions?.height || 1;
+    // Drop point is the cursor, so centre the asset under it. With no point
+    // (keyboard/click add) fall back to the middle of the room — the old code
+    // used Math.random(), which scattered assets unpredictably.
+    const rawX = atX != null ? atX - wM / 2 : (blueprint.width - wM) / 2;
+    const rawY = atY != null ? atY - hM / 2 : (blueprint.height - hM) / 2;
+    const snap = (v) => Math.round(v * 2) / 2;
+    const { x, y } = clampToRoom(snap(rawX), snap(rawY), wM, hM, 0);
+    dispatch(addPlacementAsync({
+      projectId: Number(id),
+      placement: {
+        AsstP_AssetID: asset.Asset_ID,
+        AsstP_X: x, AsstP_Y: y, AsstP_Rotation: 0,
+        AsstP_Width: wM, AsstP_Height: hM,
+        AsstP_Label: asset.Asset_Name,
+      },
+    }));
+  };
+
+  /* ------------------------------------------------------------ undo/redo */
+  // Covers position and rotation changes — the interactions a user actually
+  // wants to take back. The toolbar buttons previously had no handler at all,
+  // so clicking Undo did nothing and made the whole canvas feel fake. They are
+  // now disabled when there is nothing to undo, which at least tells the truth.
+  const [history, setHistory] = useState([]);
+  const [future, setFuture] = useState([]);
+  const rotateBeforeRef = useRef(null);
+
+  const pushHistory = (entry) => {
+    setHistory((h) => [...h.slice(-49), entry]);   // bounded: last 50 actions
+    setFuture([]);
+  };
+
+  const undo = () => {
+    const entry = history[history.length - 1];
+    if (!entry) return;
+    setHistory((h) => h.slice(0, -1));
+    setFuture((f) => [...f, entry]);
+    setSelectedId(entry.placementId);
+    commitPlacement(entry.placementId, entry.before, { immediate: true });
+  };
+
+  const redo = () => {
+    const entry = future[future.length - 1];
+    if (!entry) return;
+    setFuture((f) => f.slice(0, -1));
+    setHistory((h) => [...h, entry]);
+    setSelectedId(entry.placementId);
+    commitPlacement(entry.placementId, entry.after, { immediate: true });
+  };
+
+  /* -------------------------------------------------------- export canvas */
+  const exportSnapshot = () => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    // pixelRatio 2 so the exported plan is legible when printed or pasted
+    // into a report.
+    const url = stage.toDataURL({ pixelRatio: 2, mimeType: 'image/png' });
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(project?.Proj_Name || 'venflo-layout').replace(/[^\w-]+/g, '-')}.png`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
+  /** Convert a browser drop event into room coordinates (metres). */
+  const dropPointToMetres = (evt) => {
+    const stage = stageRef.current;
+    if (!stage) return {};
+    const box = stage.container().getBoundingClientRect();
+    const scale = zoom / 100;
+    return {
+      x: (evt.clientX - box.left - stagePos.x) / scale / SCALE,
+      y: (evt.clientY - box.top - stagePos.y) / scale / SCALE,
+    };
   };
 
   const handleAutoArrange = () => { dispatch(autoArrangeAsync(Number(id))); setSelectedId(null); };
   const handleClearCanvas = () => { dispatch(clearCanvasAsync(Number(id))); setShowClearModal(false); setSelectedId(null); };
 
   const filteredAssets = assets.filter((a) => !assetSearch || a.Asset_Name.toLowerCase().includes(assetSearch.toLowerCase()) || a.Asset_Category.toLowerCase().includes(assetSearch.toLowerCase()));
-  const standardAssets = filteredAssets.filter((a) => !isFree || !a.Asset_IsPro);
+  // Whole library available — Asset_IsPro is a catalogue label, not a gate.
+  const standardAssets = filteredAssets;
 
   if (!project) {
     return (
@@ -263,6 +373,21 @@ export default function LayoutEditor() {
 
   return (
     <div className="flex flex-col h-full">
+      {/* Canvas write failures were previously silent: the optimistic change
+          stayed on screen and the user believed it had saved. */}
+      {canvasError && (
+        <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 flex-shrink-0">
+          <span className="text-[12.5px] font-medium text-red-800">
+            {canvasError} Your last change may not have been saved.
+          </span>
+          <button
+            onClick={() => dispatch(fetchPlacementsAsync(Number(id)))}
+            className="shrink-0 rounded-md border border-red-300 px-2.5 py-1 text-[11.5px] font-bold text-red-800 hover:bg-red-100"
+          >
+            Reload from server
+          </button>
+        </div>
+      )}
       {/* ===== PAGE HEADER ===== */}
       <div className="flex items-center justify-between mb-3.5 flex-shrink-0">
         <div className="flex flex-col gap-[3px]">
@@ -272,7 +397,8 @@ export default function LayoutEditor() {
           <div className="text-[19px] font-bold text-venflo-text">Layout Editor</div>
         </div>
         <div className="flex items-center gap-2.5">
-          <button className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC]">
+          <button onClick={exportSnapshot} title="Download the floor plan as a PNG"
+            className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC]">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="currentColor" strokeWidth="1.6"/></svg>
             Snapshot / Export
           </button>
@@ -287,14 +413,20 @@ export default function LayoutEditor() {
       <div className="bg-white border border-venflo-border rounded-xl px-3.5 py-2.5 flex items-center justify-between mb-3.5 flex-wrap gap-2.5 flex-shrink-0">
         <div className="flex items-center">
           <div className="flex items-center gap-1 px-2.5 border-r border-venflo-border">
-            <button className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center cursor-pointer text-venflo-text hover:bg-venflo-navy-tint" title="Undo"><IconUndo /></button>
-            <button className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center cursor-pointer text-venflo-text hover:bg-venflo-navy-tint" title="Redo"><IconRedo /></button>
+            <button onClick={undo} disabled={history.length === 0}
+              className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center text-venflo-text hover:bg-venflo-navy-tint disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+              title={history.length ? 'Undo' : 'Nothing to undo'}><IconUndo /></button>
+            <button onClick={redo} disabled={future.length === 0}
+              className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center text-venflo-text hover:bg-venflo-navy-tint disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+              title={future.length ? 'Redo' : 'Nothing to redo'}><IconRedo /></button>
           </div>
           <div className="flex items-center gap-1 px-2.5 border-r border-venflo-border">
             <button className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center cursor-pointer text-venflo-text hover:bg-venflo-navy-tint" title="Zoom out" onClick={() => setZoom(Math.max(50, zoom - 10))}><IconZoomOut /></button>
             <span className="text-xs font-bold text-venflo-text-soft w-11 text-center">{zoom}%</span>
             <button className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center cursor-pointer text-venflo-text hover:bg-venflo-navy-tint" title="Zoom in" onClick={() => setZoom(Math.min(200, zoom + 10))}><IconZoomIn /></button>
-            <button className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center cursor-pointer text-venflo-text hover:bg-venflo-navy-tint" title="Pan"><IconPan /></button>
+            <button onClick={() => setPanMode(!panMode)}
+              className={`w-8 h-8 rounded-[7px] border flex items-center justify-center cursor-pointer ${panMode ? 'bg-venflo-navy-tint text-venflo-blue border-venflo-blue' : 'bg-none border-transparent text-venflo-text hover:bg-venflo-navy-tint'}`}
+              title={panMode ? 'Pan mode on — assets are locked' : 'Pan mode'}><IconPan /></button>
             <button className={`w-8 h-8 rounded-[7px] border flex items-center justify-center cursor-pointer ${showGrid ? 'bg-venflo-navy-tint text-venflo-blue border-venflo-blue' : 'bg-none border-transparent text-venflo-text hover:bg-venflo-navy-tint'}`} title="Toggle grid" onClick={() => setShowGrid(!showGrid)}><IconGrid /></button>
           </div>
           <div className="flex items-center gap-1 px-2.5 border-r border-venflo-border last:border-r-0">
@@ -360,6 +492,18 @@ export default function LayoutEditor() {
         <div
           ref={canvasContainerRef}
           className="flex-1 bg-white border border-venflo-border rounded-xl relative overflow-hidden"
+          /* Real drop target. The palette advertised "Drag from the Asset
+             panel" but was wired to onClick, so dragging did nothing at all. */
+          onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }}
+          onDrop={(e) => {
+            e.preventDefault();
+            const assetId = e.dataTransfer.getData('application/venflo-asset');
+            if (!assetId) return;
+            const asset = assets.find((a) => String(a.Asset_ID) === String(assetId));
+            if (!asset) return;
+            const { x, y } = dropPointToMetres(e);
+            handleDropFromPalette(asset, x, y);
+          }}
         >
           {/* CSS grid background — synced with Konva pan position */}
           {showGrid && (
@@ -405,6 +549,7 @@ export default function LayoutEditor() {
           >
             {canvasSize.w > 0 && canvasSize.h > 0 && (
               <Stage
+                ref={stageRef}
                 width={canvasSize.w}
                 height={canvasSize.h}
                 x={stagePos.x}
@@ -455,34 +600,60 @@ export default function LayoutEditor() {
                     if (!asset) return null;
                     const layerName = asset.Asset_Name || p.AsstP_Label || 'Unknown';
                     if (hiddenLayers[layerName]) return null; // eye-toggled off in Layers panel
-                    const w = (p.AsstP_Width || asset.Asset_Dimensions?.width || 1) * SCALE;
-                    const h = (p.AsstP_Height || asset.Asset_Dimensions?.height || 1) * SCALE;
+                    const wPx = (p.AsstP_Width || asset.Asset_Dimensions?.width || 1) * SCALE;
+                    const hPx = (p.AsstP_Height || asset.Asset_Dimensions?.height || 1) * SCALE;
                     const color = asset.Asset_Color || '#888888';
                     const isSel = String(selectedId) === String(p.AsstP_ID);
                     return (
-                      <Group key={p.AsstP_ID} x={p.AsstP_X * SCALE} y={p.AsstP_Y * SCALE} draggable
+                      <Group key={p.AsstP_ID}
+                        /* Rotation is applied about the asset's CENTRE, so the
+                           group is positioned at the centre and offset back by
+                           half its size. AsstP_X/Y stay top-left in the data.
+                           Previously AsstP_Rotation was stored and edited but
+                           never rendered — the slider moved and nothing turned. */
+                        x={p.AsstP_X * SCALE + wPx / 2}
+                        y={p.AsstP_Y * SCALE + hPx / 2}
+                        offsetX={wPx / 2}
+                        offsetY={hPx / 2}
+                        rotation={p.AsstP_Rotation || 0}
+                        draggable={!panMode}
                         onClick={() => { setSelectedId(p.AsstP_ID); setRightTab('properties'); }}
                         onTap={() => { setSelectedId(p.AsstP_ID); setRightTab('properties'); }}
                         onDragStart={() => setIsPanning(false)}
                         onDragMove={(e) => {
-                          // Live measurement overlay: position + wall/asset distances
-                          setDragMeasure({
-                            id: p.AsstP_ID,
-                            x: e.target.x() / SCALE,
-                            y: e.target.y() / SCALE,
-                            w: (p.AsstP_Width || asset.Asset_Dimensions?.width || 1),
-                            h: (p.AsstP_Height || asset.Asset_Dimensions?.height || 1),
-                          });
+                          // Clamp during the drag so the asset cannot leave the
+                          // room at all — it used to sail through the wall and
+                          // persist with negative coordinates.
+                          const wM = p.AsstP_Width || asset.Asset_Dimensions?.width || 1;
+                          const hM = p.AsstP_Height || asset.Asset_Dimensions?.height || 1;
+                          const topLeft = clampToRoom(
+                            (e.target.x() - wPx / 2) / SCALE,
+                            (e.target.y() - hPx / 2) / SCALE,
+                            wM, hM, p.AsstP_Rotation || 0,
+                          );
+                          e.target.x(topLeft.x * SCALE + wPx / 2);
+                          e.target.y(topLeft.y * SCALE + hPx / 2);
+                          setDragMeasure({ id: p.AsstP_ID, x: topLeft.x, y: topLeft.y, w: wM, h: hM });
                         }}
                         onDragEnd={(e) => {
                           setDragMeasure(null);
-                          const snap = (v) => Math.round(v / SCALE * 2) / 2; // snap to 0.5m grid
-                          dispatch(updatePlacementAsync({ projectId: Number(id), placementId: p.AsstP_ID, updates: { AsstP_X: snap(e.target.x()), AsstP_Y: snap(e.target.y()) } }));
+                          const wM = p.AsstP_Width || asset.Asset_Dimensions?.width || 1;
+                          const hM = p.AsstP_Height || asset.Asset_Dimensions?.height || 1;
+                          const snap = (v) => Math.round(v * 2) / 2; // 0.5 m grid
+                          const topLeft = clampToRoom(
+                            snap((e.target.x() - wPx / 2) / SCALE),
+                            snap((e.target.y() - hPx / 2) / SCALE),
+                            wM, hM, p.AsstP_Rotation || 0,
+                          );
+                          pushHistory({ type: 'move', placementId: p.AsstP_ID,
+                                        before: { AsstP_X: p.AsstP_X, AsstP_Y: p.AsstP_Y },
+                                        after: { AsstP_X: topLeft.x, AsstP_Y: topLeft.y } });
+                          commitPlacement(p.AsstP_ID, { AsstP_X: topLeft.x, AsstP_Y: topLeft.y }, { immediate: true });
                         }}
                       >
-                        <Rect width={w} height={h} fill={color + '1F'} stroke={isSel ? '#1A2B6D' : '#1B1D29'}
+                        <Rect width={wPx} height={hPx} fill={color + '1F'} stroke={isSel ? '#1A2B6D' : '#1B1D29'}
                           strokeWidth={isSel ? 2.5 : 1.5} cornerRadius={2} />
-                        <Text text={p.AsstP_Label || asset.Asset_Name || ''} fontSize={9} fill="#1B1D29" width={w} height={h}
+                        <Text text={p.AsstP_Label || asset.Asset_Name || ''} fontSize={9} fill="#1B1D29" width={wPx} height={hPx}
                           align="center" verticalAlign="middle" wrap="char" fontStyle="bold" />
                       </Group>
                     );
@@ -752,14 +923,22 @@ export default function LayoutEditor() {
                   <div className="grid grid-cols-2 gap-2">
                     {standardAssets.filter((a) => a.Asset_Category === cat).map((asset) => (
                       <button key={asset.Asset_ID}
+                        draggable
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData('application/venflo-asset', String(asset.Asset_ID));
+                          e.dataTransfer.effectAllowed = 'copy';
+                        }}
+                        /* Click still works as a keyboard-accessible fallback;
+                           it drops the asset in the centre of the room rather
+                           than at a random point. */
                         onClick={() => handleDropFromPalette(asset)}
-                        className="border border-venflo-border rounded-lg p-2.5 flex flex-col items-center gap-1.5 cursor-grab text-center hover:border-venflo-blue hover:bg-venflo-navy-tint transition-colors"
+                        title={`Drag ${asset.Asset_Name} onto the plan, or click to place it in the centre`}
+                        className="border border-venflo-border rounded-lg p-2.5 flex flex-col items-center gap-1.5 cursor-grab active:cursor-grabbing text-center hover:border-venflo-blue hover:bg-venflo-navy-tint transition-colors"
                       >
                         <div className="w-[26px] h-[26px] rounded flex-shrink-0 flex items-center justify-center" style={{ backgroundColor: asset.Asset_Color + '20' }}>
                           <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: asset.Asset_Color }} />
                         </div>
                         <span className="text-[10.5px] font-semibold leading-tight text-venflo-text">{asset.Asset_Name}</span>
-                        {asset.Asset_IsPro && <span className="text-[10px] bg-venflo-accent/20 text-venflo-accent px-1 rounded font-bold">PRO</span>}
                       </button>
                     ))}
                   </div>
@@ -786,7 +965,7 @@ export default function LayoutEditor() {
 
                   <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Label</p>
                   <input type="text" value={selectedPlacement.AsstP_Label || ''}
-                    onChange={(e) => dispatch(updatePlacementAsync({ projectId: Number(id), placementId: selectedId, updates: { AsstP_Label: e.target.value } }))}
+                    onChange={(e) => commitPlacement(selectedId, { AsstP_Label: e.target.value })}
                     className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue mb-4" />
 
                   <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Dimensions</p>
@@ -794,13 +973,13 @@ export default function LayoutEditor() {
                     <div className="flex-1">
                       <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Width (m)</label>
                       <input type="number" step="0.1" value={selectedPlacement.AsstP_Width || selectedAsset.Asset_Dimensions.width}
-                        onChange={(e) => dispatch(updatePlacementAsync({ projectId: Number(id), placementId: selectedId, updates: { AsstP_Width: parseFloat(e.target.value) || 0 } }))}
+                        onChange={(e) => commitPlacement(selectedId, { AsstP_Width: parseFloat(e.target.value) || 0 })}
                         className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none" />
                     </div>
                     <div className="flex-1">
                       <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Height (m)</label>
                       <input type="number" step="0.1" value={selectedPlacement.AsstP_Height || selectedAsset.Asset_Dimensions.height}
-                        onChange={(e) => dispatch(updatePlacementAsync({ projectId: Number(id), placementId: selectedId, updates: { AsstP_Height: parseFloat(e.target.value) || 0 } }))}
+                        onChange={(e) => commitPlacement(selectedId, { AsstP_Height: parseFloat(e.target.value) || 0 })}
                         className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none" />
                     </div>
                   </div>
@@ -810,13 +989,23 @@ export default function LayoutEditor() {
                     <div className="flex-1">
                       <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">X (m)</label>
                       <input type="number" step="0.1" value={selectedPlacement.AsstP_X}
-                        onChange={(e) => dispatch(updatePlacementAsync({ projectId: Number(id), placementId: selectedId, updates: { AsstP_X: parseFloat(e.target.value) || 0 } }))}
+                        onChange={(e) => {
+                        const wM = selectedPlacement.AsstP_Width || selectedAsset.Asset_Dimensions.width;
+                        const hM = selectedPlacement.AsstP_Height || selectedAsset.Asset_Dimensions.height;
+                        const { x } = clampToRoom(parseFloat(e.target.value) || 0, selectedPlacement.AsstP_Y, wM, hM, selectedPlacement.AsstP_Rotation || 0);
+                        commitPlacement(selectedId, { AsstP_X: x });
+                      }}
                         className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none" />
                     </div>
                     <div className="flex-1">
                       <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Y (m)</label>
                       <input type="number" step="0.1" value={selectedPlacement.AsstP_Y}
-                        onChange={(e) => dispatch(updatePlacementAsync({ projectId: Number(id), placementId: selectedId, updates: { AsstP_Y: parseFloat(e.target.value) || 0 } }))}
+                        onChange={(e) => {
+                        const wM = selectedPlacement.AsstP_Width || selectedAsset.Asset_Dimensions.width;
+                        const hM = selectedPlacement.AsstP_Height || selectedAsset.Asset_Dimensions.height;
+                        const { y } = clampToRoom(selectedPlacement.AsstP_X, parseFloat(e.target.value) || 0, wM, hM, selectedPlacement.AsstP_Rotation || 0);
+                        commitPlacement(selectedId, { AsstP_Y: y });
+                      }}
                         className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none" />
                     </div>
                   </div>
@@ -824,7 +1013,18 @@ export default function LayoutEditor() {
                   <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Rotation</p>
                   <div className="flex items-center gap-2.5 mb-4">
                     <input type="range" min="0" max="360" value={selectedPlacement.AsstP_Rotation || 0}
-                      onChange={(e) => dispatch(updatePlacementAsync({ projectId: Number(id), placementId: selectedId, updates: { AsstP_Rotation: parseInt(e.target.value) || 0 } }))}
+                      onPointerDown={() => { rotateBeforeRef.current = selectedPlacement.AsstP_Rotation || 0; }}
+                      onPointerUp={() => {
+                        const beforeRot = rotateBeforeRef.current;
+                        const afterRot = selectedPlacement.AsstP_Rotation || 0;
+                        if (beforeRot != null && beforeRot !== afterRot) {
+                          pushHistory({ type: 'rotate', placementId: selectedId,
+                                        before: { AsstP_Rotation: beforeRot },
+                                        after: { AsstP_Rotation: afterRot } });
+                        }
+                        rotateBeforeRef.current = null;
+                      }}
+                      onChange={(e) => commitPlacement(selectedId, { AsstP_Rotation: parseInt(e.target.value) || 0 })}
                       className="flex-1 accent-venflo-blue" />
                     <span className="text-xs font-bold w-[38px] text-right text-venflo-text">{selectedPlacement.AsstP_Rotation || 0}°</span>
                   </div>

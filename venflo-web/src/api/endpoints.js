@@ -3,7 +3,7 @@
  * All functions return parsed JSON; errors throw with server detail.
  */
 
-import { apiFetch, apiFetchRaw } from './client';
+import { apiFetch, apiFetchRaw, apiDownload } from './client';
 
 // ================================================================
 // AUTH
@@ -26,8 +26,6 @@ export const authApi = {
   updatePreferences: (data) => apiFetch('/auth/me/preferences', { method: 'PUT', body: data }),
 
   updateEngineConfig: (data) => apiFetch('/auth/me/engine-config', { method: 'PUT', body: data }),
-
-  upgradeTier: () => apiFetch('/auth/me/upgrade-tier', { method: 'POST' }),
 
   listSessions: () => apiFetch('/auth/me/sessions'),
 
@@ -105,6 +103,11 @@ export const canvasApi = {
 export const complianceApi = {
   listRules: () => apiFetch('/compliance/rules'),
 
+  // Occupancy classifications with their live load factors. Served by the API
+  // rather than hardcoded, so the list can never offer a classification the
+  // rule engine has no factor for.
+  listOccupancyClasses: () => apiFetch('/compliance/occupancy-classes'),
+
   listViolations: (projId) => apiFetch(`/compliance/projects/${projId}/violations`),
 
   resolveViolation: (violationId) =>
@@ -112,10 +115,95 @@ export const complianceApi = {
 
   runCheck: (projId) => apiFetch(`/compliance/projects/${projId}/check`, { method: 'POST' }),
 
+  // Auto-resolve is a three-step contract on purpose: preview writes nothing,
+  // apply recomputes the plan server-side, and undo reverses it exactly.
+  // `include` selects which planned actions to score / apply. Omitted on the
+  // first call so the server decides the default (layout changes only).
+  previewAutoResolve: (projId, include) =>
+    apiFetch(`/compliance/projects/${projId}/auto-resolve/preview`, {
+      method: 'POST', body: include ? { include } : {},
+    }),
+
+  applyAutoResolve: (projId, include) =>
+    apiFetch(`/compliance/projects/${projId}/auto-resolve/apply`, {
+      method: 'POST', body: { include },
+    }),
+
+  undoAutoResolve: (projId, undo) =>
+    apiFetch(`/compliance/projects/${projId}/auto-resolve/undo`, { method: 'POST', body: { undo } }),
+
   nlpQuery: (projId, query) =>
     apiFetch(`/compliance/projects/${projId}/nlp-query`, { method: 'POST', body: { query } }),
 
-  exportAudit: (projId) => apiFetch(`/compliance/projects/${projId}/audit`),
+  // Streams a PDF attachment — must not go through apiFetch (JSON).
+  exportAudit: (projId) => apiDownload(`/compliance/projects/${projId}/audit`, 'BFP-Audit.pdf'),
+};
+
+// ================================================================
+// AI VENUE CAPTURE (4-corner photo → 2D floor plan)
+// ================================================================
+export const captureApi = {
+  listReferences: () => apiFetch('/capture/references'),
+
+  get: (projId) => apiFetch(`/capture/projects/${projId}`),
+
+  reset: (projId) => apiFetch(`/capture/projects/${projId}/session`, { method: 'POST' }),
+
+  // Gemini finds a known-size object (door, table) in the uploaded photos and
+  // OpenCV measures its pixel span; the planner confirms the real length.
+  detectReference: (projId) =>
+    apiFetch(`/capture/projects/${projId}/calibration/detect`, { method: 'POST' }),
+
+  // For venues with nothing of known size in shot: the model estimates one
+  // reference length and says what standard it is judging against.
+  estimateReference: (projId) =>
+    apiFetch(`/capture/projects/${projId}/calibration/estimate`, { method: 'POST' }),
+
+  setCalibration: (projId, body) =>
+    apiFetch(`/capture/projects/${projId}/calibration`, { method: 'PUT', body }),
+
+  // apiFetch passes FormData through untouched and leaves Content-Type to the
+  // browser, so multipart works without a second client.
+  uploadPhoto: (projId, corner, file) => {
+    const form = new FormData();
+    form.append('file', file);
+    return apiFetch(`/capture/projects/${projId}/photos/${corner}`, {
+      method: 'POST', body: form,
+    });
+  },
+
+  // Manual twin of segmentation: the planner traces the wall's corners when
+  // the model is unreachable. Polygon is [y, x] normalised 0-1000; pass null
+  // to clear a trace.
+  traceWall: (projId, corner, polygon) =>
+    apiFetch(`/capture/projects/${projId}/walls/${corner}`, {
+      method: 'PUT', body: { polygon },
+    }),
+
+  generate: (projId) => apiFetch(`/capture/projects/${projId}/generate`, { method: 'POST' }),
+
+  apply: (projId) => apiFetch(`/capture/projects/${projId}/apply`, { method: 'POST' }),
+};
+
+// ================================================================
+// LAYOUT ASSISTANT (chat over the heuristic constraint solver)
+// ================================================================
+export const assistantApi = {
+  // Geometry, current layout, engine verdict and starter prompts for the panel.
+  context: (projId) => apiFetch(`/assistant/projects/${projId}/context`),
+
+  // `focus` is the point the planner clicked on the plan, in metres — the only
+  // coordinate the assistant ever receives, and it comes from the planner.
+  // `previous` is the last turn's parsed command, so "add two more" knows what
+  // "more" means; the server keeps no session of its own.
+  chat: (projId, { message, history = [], focus = null, previous = null }) =>
+    apiFetch(`/assistant/projects/${projId}/chat`, {
+      method: 'POST', body: { message, history, focus, previous },
+    }),
+
+  // Reverses one turn using the inverse the server handed back with it.
+  undo: (projId, undo) =>
+    apiFetch(`/assistant/projects/${projId}/undo`, { method: 'POST', body: { undo } }),
 };
 
 // ================================================================
@@ -131,6 +219,10 @@ export const kbApi = {
   },
 
   togglePin: (articleId) => apiFetch(`/kb/articles/${articleId}/pin`, { method: 'PUT' }),
+
+  // Occupant-load quick reference, derived server-side from the rules in force
+  // so the table cannot disagree with the engine that reads them.
+  listOccupancyFactors: () => apiFetch('/kb/occupancy-factors'),
 
   listGuidelines: () => apiFetch('/kb/guidelines'),
 
@@ -163,6 +255,12 @@ export const simulationApi = {
     apiFetch(`/simulation/runs/${runId}/analytics${includeTimesteps ? '?include_timesteps=true' : ''}`),
 
   exportCsv: (runId) => apiFetchRaw(`/simulation/runs/${runId}/export?format=csv`),
+
+  // Hazard scenarios (fire / earthquake) and their default parameters.
+  scenarios: () => apiFetch('/simulation/scenarios'),
+
+  // Earthquake shelter-in-place coverage — a geometric check, not a flow model.
+  shelterCoverage: (projId) => apiFetch(`/simulation/projects/${projId}/shelter-coverage`),
 };
 
 // ================================================================
@@ -202,4 +300,31 @@ export const adminApi = {
   rollbackRule: (ruleId) => apiFetch(`/admin/rules/${ruleId}/rollback`, { method: 'POST' }),
 
   ruleHistory: (ruleId) => apiFetch(`/admin/rules/${ruleId}/history`),
+};
+
+// ================================================================
+// SHARE — Emergency Response Brief (tokenized, view-only)
+// ================================================================
+export const shareApi = {
+  // Owner-side
+  create: (projId, passcode) =>
+    apiFetch(`/share/projects/${projId}`, {
+      method: 'POST',
+      body: { passcode: passcode || null },
+    }),
+
+  list: (projId) => apiFetch(`/share/projects/${projId}`),
+
+  revoke: (projId, linkId) =>
+    apiFetch(`/share/projects/${projId}/links/${linkId}`, { method: 'DELETE' }),
+
+  // Public — no account required. `meta` reveals only whether a passcode is
+  // needed; `brief` returns the document itself.
+  meta: (token) => apiFetch(`/share/${token}/meta`),
+
+  brief: (token, passcode) =>
+    apiFetch(`/share/${token}/brief`, {
+      method: 'POST',
+      body: { passcode: passcode || null },
+    }),
 };

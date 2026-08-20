@@ -45,6 +45,8 @@ import json
 import math
 import re
 
+from app.simulation.hazard import Hazard, parse_hazard
+
 # ---------------------------------------------------------------------------
 # Constants (documented here for the capstone defense write-up)
 # ---------------------------------------------------------------------------
@@ -84,9 +86,18 @@ QUEUE_SLOTS = 15              # visible line length; overflow balks (Q15)
 QUEUE_SPACING = 0.8           # m between queue positions — must exceed the SFM
                               # repulsion equilibrium (~0.8 m) or the line jams
 BALK_AFTER = 90.0             # s approaching without joining → skip the line (Q15)
+BALK_QUEUED_AFTER = 240.0     # s waiting *in* the line before leaving it (Q15)
+BALK_SPREAD = 0.4         # ± fraction by which an individual’s patience varies.
+                          # Lunch Break spawns everyone at t=0, so a single
+                          # global threshold expired on the same tick for every
+                          # agent still waiting: the whole overflow abandoned the
+                          # buffet in one synchronized stampede, which no real
+                          # event produces. Derived per agent from the index, so
+                          # runs stay reproducible — no RNG enters the engine.
 MAX_AGENTS = 600          # hard cap derived from Proj_Occupancy
-SQ2 = 1.4142135624        # deterministic jitter constants (√2, √3 are linearly
-SQ3 = 1.7320508076        # independent, so (x, y) pairs do not collapse onto a line)
+SQ2 = 1.4142135624        # deterministic jitter constants (√2, √3, √5 are
+SQ3 = 1.7320508076        # linearly independent, so (x, y) pairs do not collapse
+SQ5 = 2.2360679775        # onto a line and patience does not track position)
 
 ALLOWED_PHASES = ("Registration", "Lunch Break", "Keynote Rush", "Event Close")
 
@@ -384,9 +395,23 @@ def seat_order(count):
     return [(i * step) % count for i in range(count)]
 
 
-def _resolve_anchors(width, height, doors, placements, spawn_points):
-    """Zone anchor resolution: spawn points → placement labels → geometric fallback."""
-    exit_doors = [d for d in doors if d.get("type") == "exit"] or doors
+def _resolve_anchors(width, height, doors, placements, spawn_points, blocked_exits=()):
+    """Zone anchor resolution: spawn points → placement labels → geometric fallback.
+
+    `blocked_exits` removes doors from the egress set without changing the
+    geometry — a fire-blocked door is still a hole in the wall, it just stops
+    being somewhere anyone can leave through.
+    """
+    blocked = {str(b) for b in (blocked_exits or [])}
+    usable = [d for d in doors if str(d.get("id")) not in blocked] or list(doors)
+    # Occupants evacuate through ANY egress door, not only ones labelled
+    # "exit" — most people leave the way they came in. This previously routed
+    # to type == "exit" alone, which disagreed with the compliance engine
+    # (it counts entrance + exit for the number-of-exits rule). A venue rated
+    # as having two exits was simulated with one, making RSET pessimistic and
+    # putting the predicted bottleneck at the wrong door.
+    exit_doors = [d for d in usable
+                  if str(d.get("type", "")).lower() in ("exit", "entrance")] or usable
     exit_centers = [_door_center(d, width, height) for d in exit_doors]
     entrance = next((d for d in doors if d.get("type") == "entrance"), (doors[0] if doors else None))
     entrance_center = _door_center(entrance, width, height) if entrance else (width / 2, height)
@@ -422,6 +447,16 @@ def _jitter_around(anchor, i, w, h, spread=3.0):
     dy = ((i + 1) * SQ3 % 1.0 - 0.5) * 2 * spread
     lo, hi = WALL_MARGIN + 0.3, -WALL_MARGIN - 0.3
     return min(max(ax + dx, lo), w + hi), min(max(ay + dy, lo), h + hi)
+
+
+def _patience_factor(i):
+    """Deterministic per-agent multiplier on the queue-patience thresholds.
+
+    Spread around 1.0 so a crowd that starts waiting together stops waiting
+    gradually. Uses √5 rather than the √2/√3 pair driving spawn jitter, so an
+    agent’s patience is not correlated with where it happens to stand.
+    """
+    return 1.0 + (((i + 1) * SQ5 % 1.0) - 0.5) * 2 * BALK_SPREAD
 
 
 def _grid_spawn(i, w, h):
@@ -500,9 +535,10 @@ def _queue_slots(service_point, w, h, rects):
 class _Agent:
     __slots__ = ("x", "y", "vx", "vy", "waypoints", "wi", "sx", "sy",
                  "zone", "wp_since", "done", "exited", "arrived_at",
-                 "q_skip_arrival", "seat", "seated", "passive", "post_wp")
+                 "q_skip_arrival", "seat", "seated", "passive", "post_wp",
+                 "patience")
 
-    def __init__(self, x, y, waypoints, wp_since=0):
+    def __init__(self, x, y, waypoints, wp_since=0, patience=1.0):
         self.x, self.y = x, y
         self.vx = self.vy = 0.0
         self.waypoints = waypoints  # (x, y, exit_door_index|None, zone_name)
@@ -520,6 +556,7 @@ class _Agent:
                                 # no density — drawn, and counted in occupant load
         self.passive = False    # never takes part in this phase transition
         self.post_wp = None     # where a served/balked queue agent goes next
+        self.patience = patience     # multiplier on the balk thresholds
 
 
 def _sit_down(ag):
@@ -701,7 +738,7 @@ def _zone_snapshot(agents, anchors, exit_centers, t):
     return {"t": round(t, 2), "active": active, "seated": seated, "zones": zone_counts}
 
 
-def _empty_result(w, h, gx, gy, phase, anchors, exit_centers):
+def _empty_result(w, h, gx, gy, phase, anchors, exit_centers, hazard=None):
     return {
         "heatmap": {"grid": [0.0] * (gx * gy), "gx": gx, "gy": gy, "cell": CELL, "max": 0.0},
         "timesteps": {"frames": [], "dt": DT, "stride": RECORD_STRIDE},
@@ -714,12 +751,15 @@ def _empty_result(w, h, gx, gy, phase, anchors, exit_centers):
             "seat_capacity": 0, "unseated_count": 0,
             "seated_static_count": 0, "participant_count": 0, "occupant_load": 0,
             "reached_count": 0, "exited_count": 0,
-            "rset": None, "aset": round(60 + 0.6 * w * h, 2),
+            "rset": None, "rset_travel": None,
+            "rset_delay": hazard.delay_seconds if hazard else 0.0,
+            "aset": round(60 + 0.6 * w * h, 2),
             "aset_model": "placeholder-linear-area",
             "avg_time_to_zone": None, "crowd_reach_percent": None,
             "max_crowd_count": None, "nearest_exit_dist": None,
             "sim_seconds": 0.0,
         },
+        "hazard": hazard.to_dict() if hazard else Hazard().to_dict(),
         "phase": phase,
     }
 
@@ -742,6 +782,10 @@ def run_simulation(inputs, config):
         phase = "Event Close"
     dist = normalize_distribution(config.get("zone_distribution"))
     mult = min(3.0, max(0.25, float(config.get("speed_multiplier") or 1.0)))
+    # ---- hazard scenario (fire / earthquake): configuration over this same
+    # engine, never a separate model. See app/simulation/hazard.py.
+    hazard = parse_hazard(config.get("hazard"))
+    mult = max(0.25, min(3.0, mult * hazard.speed_modifier))
     spawn_points = list(config.get("spawn_points") or [])
     requested_occupancy = max(int(inputs.get("occupancy") or 0), 0)
     n = min(requested_occupancy, MAX_AGENTS)
@@ -750,10 +794,11 @@ def run_simulation(inputs, config):
     v_max = V_MAX_FACTOR * speed
     gx, gy = max(1, int(math.ceil(w / CELL))), max(1, int(math.ceil(h / CELL)))
 
-    anchors, exit_doors, exit_centers, _entrance_center = _resolve_anchors(w, h, doors, placements, spawn_points)
+    anchors, exit_doors, exit_centers, _entrance_center = _resolve_anchors(
+        w, h, doors, placements, spawn_points, hazard.blocked_exits)
 
     if n == 0:
-        return _empty_result(w, h, gx, gy, phase, anchors, exit_centers)
+        return _empty_result(w, h, gx, gy, phase, anchors, exit_centers, hazard)
 
     rects = [(float(p["x"]), float(p["y"]), float(p["w"]), float(p["h"])) for p in placements]
     wall_segs = _wall_segments(w, h, doors)
@@ -797,7 +842,8 @@ def run_simulation(inputs, config):
                  "service": SERVICE_REGISTRATION, "zone": "registration"}
         for i in range(n):
             tx, ty = _jitter_around((bx, by), i, w, h, spread=0.6)
-            ag = _Agent(tx, ty, [(*queue_slots[0], None, "registration")])
+            ag = _Agent(tx, ty, [(*queue_slots[0], None, "registration")],
+                        patience=_patience_factor(i))
             ag.q_skip_arrival = True
             ag.seat = seat_for(i)
             ag.post_wp = ((*ag.seat, None, "seat") if ag.seat is not None
@@ -846,7 +892,7 @@ def run_simulation(inputs, config):
                 ex, ey, ei = _nearest_exit(x, y, exit_centers)
                 wps = [(ex, ey, ei, "exit")]
 
-            ag = _Agent(x, y, wps or [(x, y, None, "seat")])
+            ag = _Agent(x, y, wps or [(x, y, None, "seat")], patience=_patience_factor(i))
             ag.seat = seat
             if passive:
                 # Non-participants sit this transition out. They are terminal from
@@ -957,7 +1003,8 @@ def run_simulation(inputs, config):
                     continue
                 if st["joined"]:
                     # waited in line for 4+ min — leave it (survey Q15)
-                    if (tick - st.get("joined_at", tick)) * DT >= 240:
+                    if ((tick - st.get("joined_at", tick)) * DT
+                            >= BALK_QUEUED_AFTER * ag.patience):
                         st["balked"] = True
                         ag.q_skip_arrival = False
                         ag.wi = 0
@@ -966,7 +1013,7 @@ def run_simulation(inputs, config):
                         if ag in queue_list:
                             queue_list.remove(ag)
                     continue
-                if (tick - ag.wp_since) * DT >= BALK_AFTER:
+                if (tick - ag.wp_since) * DT >= BALK_AFTER * ag.patience:
                     # never accepted into the line — leave it (survey Q15)
                     st["balked"] = True
                     ag.q_skip_arrival = False
@@ -1097,7 +1144,13 @@ def run_simulation(inputs, config):
             "occupant_load": n,
             "reached_count": reached,
             "exited_count": len(exited),
-            "rset": rset,
+            # Travel time only — what the model measured.
+            "rset_travel": rset,
+            # Fire engineering defines RSET as detection + alarm + pre-movement
+            # + travel. The engine measures travel; the hazard supplies the rest,
+            # and both are reported so neither is hidden inside the other.
+            "rset": round(rset + hazard.delay_seconds, 2) if rset is not None else None,
+            "rset_delay": hazard.delay_seconds,
             "aset": round(60 + 0.6 * w * h, 2),
             "aset_model": "placeholder-linear-area",  # NOT a fire model — see SIMULATION-ENGINE.md
             "avg_time_to_zone": avg_time,
@@ -1107,5 +1160,6 @@ def run_simulation(inputs, config):
             "nearest_exit_dist": nearest_exit,
             "sim_seconds": round(sim_seconds, 2),
         },
+        "hazard": hazard.to_dict(),
         "phase": phase,
     }

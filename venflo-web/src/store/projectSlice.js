@@ -1,11 +1,12 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
-import { projectApi, canvasApi } from '../api/endpoints';
+import { projectApi, canvasApi, assistantApi } from '../api/endpoints';
 
 const initialState = {
   projects: [],     // hydrated by fetchProjects
   currentProject: null,
   placements: {},   // hydrated by fetchPlacementsAsync, keyed by project id
   projectStats: {}, // no backend yet — GET /projects/{id}/stats returns [] until ProjectVersion rows are written
+  solverResult: null, // last auto-arrange verdict: { projectId, summary, notes }
   status: 'idle',
   error: null,
 };
@@ -55,11 +56,14 @@ export const createProjectAsync = createAsyncThunk(
   'projects/createProjectAsync',
   async (payload, { rejectWithValue }) => {
     try {
-      // Coerce to int — server IDs are integers; guard against stale mock string IDs
+      // Coerce to int — server IDs are integers; guard against stale mock string IDs.
+      // Number(null) is 0, which is finite, so the old guard turned "no venue
+      // type selected" into Vntyp_ID 0 and the insert died on a foreign key.
+      // Venue type IDs are positive, so require that explicitly.
       const venueTypeId = Number(payload.venueTypeId);
       const created = await projectApi.create({
         Proj_Name: payload.name,
-        Vntyp_ID: Number.isFinite(venueTypeId) && payload.venueTypeId !== '' ? venueTypeId : null,
+        Vntyp_ID: Number.isInteger(venueTypeId) && venueTypeId > 0 ? venueTypeId : null,
         Proj_VenueName: payload.venueName,
         Proj_EventDate: payload.eventDate,
         Proj_Occupancy: payload.occupancy ? Number(payload.occupancy) : null,
@@ -167,8 +171,47 @@ export const autoArrangeAsync = createAsyncThunk(
   'projects/autoArrangeAsync',
   async (projectId, { rejectWithValue }) => {
     try {
-      const placements = await canvasApi.autoArrange(projectId);
-      return { projectId, placements: placements.map(normalizePlacement) };
+      // The solver returns its own compliance verdict and any seating it could
+      // not fit, alongside the placements — see canvas/router.auto_arrange.
+      const res = await canvasApi.autoArrange(projectId);
+      return {
+        projectId,
+        placements: (res.placements || []).map(normalizePlacement),
+        summary: res.summary || null,
+        notes: res.notes || null,
+      };
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const assistantChatAsync = createAsyncThunk(
+  'projects/assistantChatAsync',
+  async ({ projectId, message, history, focus, previous }, { rejectWithValue }) => {
+    try {
+      const res = await assistantApi.chat(projectId, { message, history, focus, previous });
+      return {
+        projectId,
+        ...res,
+        placements: (res.placements || []).map(normalizePlacement),
+      };
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const assistantUndoAsync = createAsyncThunk(
+  'projects/assistantUndoAsync',
+  async ({ projectId, undo }, { rejectWithValue }) => {
+    try {
+      const res = await assistantApi.undo(projectId, undo);
+      return {
+        projectId,
+        ...res,
+        placements: (res.placements || []).map(normalizePlacement),
+      };
     } catch (err) {
       return rejectWithValue(err.message);
     }
@@ -364,11 +407,51 @@ const projectSlice = createSlice({
       // autoArrangeAsync
       .addCase(autoArrangeAsync.fulfilled, (state, action) => {
         state.placements[action.payload.projectId] = action.payload.placements;
+        // Kept so Review & Confirm can report what the solver actually
+        // achieved instead of asserting success.
+        state.solverResult = {
+          projectId: action.payload.projectId,
+          summary: action.payload.summary,
+          notes: action.payload.notes,
+        };
       })
       // clearCanvasAsync
       .addCase(clearCanvasAsync.fulfilled, (state, action) => {
         state.placements[action.payload] = [];
-      });
+      })
+      // Layout Assistant — a chat turn and its undo both return the layout as
+      // stored plus the rule engine's fresh verdict on it, so the canvas, the
+      // review banner and the project's score stay in step with what the
+      // planner just asked for.
+      .addMatcher(
+        (action) => action.type === assistantChatAsync.fulfilled.type
+          || action.type === assistantUndoAsync.fulfilled.type,
+        (state, action) => {
+          const { projectId, placements, summary, changed } = action.payload;
+          if (placements) state.placements[projectId] = placements;
+          // A question changes nothing, so it must not overwrite the verdict
+          // the Review screen is showing for the generated layout.
+          if (summary && changed !== false) {
+            state.solverResult = { projectId, summary, notes: state.solverResult?.notes ?? null };
+            const proj = state.projects.find((p) => String(p.Proj_ID) === String(projectId));
+            if (proj) proj.Proj_ComplianceScore = summary.score ?? proj.Proj_ComplianceScore;
+          }
+        }
+      )
+      // Canvas writes previously had ONLY .fulfilled handlers, so a failed
+      // save left the optimistic change on screen and surfaced nothing — the
+      // user believed their layout was persisted when it was not. Any canvas
+      // write that fails now records the error, and the editor refetches from
+      // the server so the canvas reflects what is actually stored.
+      .addMatcher(
+        (action) =>
+          action.type.startsWith('projects/') &&
+          action.type.endsWith('/rejected') &&
+          /Placement|autoArrange|clearCanvas/.test(action.type),
+        (state, action) => {
+          state.error = action.payload || 'Could not save your canvas change.';
+        }
+      );
   },
 });
 

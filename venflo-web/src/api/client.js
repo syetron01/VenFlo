@@ -27,21 +27,35 @@ export function setUnauthorizedHandler(fn) {
 function handleUnauthorized(status, path) {
   // Ignore 401s from the login endpoints themselves — those are ordinary
   // "wrong credentials" responses, not an expired session.
-  if (status !== 401 || path.startsWith('/auth/dev-login') || path.startsWith('/auth/login')) return;
+  if (status !== 401) return;
+  // Login endpoints: a 401 is "wrong credentials", not an expired session.
+  // Share endpoints: a 401 is "wrong passcode" on a public page, and signing
+  // out a responder who has no account would be nonsense.
+  if (path.startsWith('/auth/dev-login') || path.startsWith('/auth/login')) return;
+  if (path.startsWith('/share/')) return;
   clearToken();
   if (onUnauthorized) onUnauthorized();
 }
 
 export function getToken() {
-  return localStorage.getItem(TOKEN_KEY);
+  return sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY);
 }
 
-export function setToken(token) {
-  localStorage.setItem(TOKEN_KEY, token);
+/**
+ * Store the session token.
+ *
+ * "Keep me signed in" is the difference between the two stores: remembered
+ * sessions survive a browser restart in localStorage, the rest end with the
+ * tab. Previously the checkbox on the login form changed nothing at all.
+ */
+export function setToken(token, { remember = true } = {}) {
+  clearToken();
+  (remember ? localStorage : sessionStorage).setItem(TOKEN_KEY, token);
 }
 
 export function clearToken() {
   localStorage.removeItem(TOKEN_KEY);
+  sessionStorage.removeItem(TOKEN_KEY);
 }
 
 export async function apiFetch(path, options = {}) {
@@ -122,4 +136,45 @@ export async function apiFetchRaw(path, options = {}) {
   }
 
   return text;
+}
+
+/**
+ * Fetch a binary attachment (PDF, image) and hand it to the browser as a
+ * download. apiFetchRaw returns text, which corrupts binary payloads.
+ */
+export async function apiDownload(path, fallbackName = 'download') {
+  const headers = {};
+  const token = getToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+
+  const response = await fetch(`${API_BASE}${path}`, { headers });
+  handleUnauthorized(response.status, path);
+
+  if (!response.ok) {
+    let detail = `Request failed with status ${response.status}`;
+    try {
+      detail = (await response.json())?.detail || detail;
+    } catch { /* non-JSON error body */ }
+    const error = new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
+    error.status = response.status;
+    throw error;
+  }
+
+  // Prefer the filename the server chose in Content-Disposition.
+  let filename = fallbackName;
+  const cd = response.headers.get('content-disposition') || '';
+  const match = cd.match(/filename="?([^"]+)"?/i);
+  if (match) filename = match[1];
+
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  // Revoke on the next tick so the click has definitely been handled.
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+  return filename;
 }

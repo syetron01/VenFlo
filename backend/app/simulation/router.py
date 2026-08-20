@@ -28,10 +28,15 @@ from app.models import (Asset, AssetPlacement, FlowAnalyticsReport, Notification
                         Project, SimulationRun, User, VenueType)
 from app.ownership import get_owned_project, get_owned_run
 from app.schemas import SimulationCreate, SimulationRunOut
-from app.simulation.engine import ALLOWED_PHASES, run_simulation as run_simulation_builtin
+from app.simulation.engine import (ALLOWED_PHASES, PHASE_BUCKETS, parse_behavior_rules,
+                                  run_simulation as run_simulation_builtin)
 from database import get_db
 
 logger = logging.getLogger("simulation")
+
+# Runs stored before the distribution became phase-specific used these three
+# keys for every phase; the engine still reads them (see `phase_buckets`).
+LEGACY_DISTRIBUTION_KEYS = {"food", "comfort", "exit"}
 
 router = APIRouter(prefix="/simulation", tags=["simulation"])
 
@@ -121,9 +126,16 @@ async def _load_simulation_inputs(proj_id, db):
         select(AssetPlacement, Asset)
         .join(Asset, AssetPlacement.Asset_ID == Asset.Asset_ID)
         .where(AssetPlacement.Proj_ID == proj_id)
+        # Explicit order: the seating plan is built in placement order, and a
+        # deterministic engine cannot be fed rows in whatever order the planner
+        # hands back.
+        .order_by(AssetPlacement.AsstP_ID)
     )
     placements = []
     for p, a in placements_result.all():
+        # Asset_BehaviorRules (KB Table 10) is what turns a placement from a
+        # bare obstacle into seating — a 10-seat round table used to be a wall.
+        behavior = parse_behavior_rules(a.Asset_BehaviorRules, a.Asset_Name)
         placements.append({
             "id": p.AsstP_ID,
             "x": float(p.AsstP_X),
@@ -133,6 +145,9 @@ async def _load_simulation_inputs(proj_id, db):
             "label": p.AsstP_Label or a.Asset_Name,
             "category": a.Asset_Category,
             "name": a.Asset_Name,
+            "seats": behavior["seats"],
+            "seat_radius": behavior["seat_radius"],
+            "behavior": behavior["type"],
         })
 
     return {
@@ -174,6 +189,17 @@ async def create_simulation(
         raise HTTPException(
             status_code=400,
             detail="Sim_ZoneDistribution percentages must total 100",
+        )
+    # The distribution means something different in each phase, so its keys are
+    # phase-specific. Reject a mismatched key set instead of accepting it and
+    # quietly simulating something the planner never asked for.
+    allowed = set(PHASE_BUCKETS[phase])
+    keys = {str(k) for k in dist}
+    if keys and not (keys <= allowed or keys <= LEGACY_DISTRIBUTION_KEYS):
+        raise HTTPException(
+            status_code=400,
+            detail=(f"Sim_ZoneDistribution for '{phase}' must use the keys "
+                    f"{sorted(allowed)}"),
         )
     mult = min(3.0, max(0.25, float(data.Sim_SpeedMultiplier or 1.0)))
 
@@ -222,20 +248,37 @@ async def create_simulation(
     spawn_failed = metrics.get("spawn_failed_count") or 0
     requested = metrics.get("requested_occupancy") or 0
     simulated = metrics.get("agent_count") or 0
-    caveats = []
+    unseated = metrics.get("unseated_count") or 0
+    still_seated = metrics.get("seated_static_count") or 0
+    # Integrity problems mean the run itself is suspect and raise the severity.
+    problems = []
     if simulated < requested:
-        caveats.append(f"only {simulated} of {requested} occupants were simulated")
+        problems.append(f"only {simulated} of {requested} occupants were simulated")
     if ejected:
-        caveats.append(f"{ejected} agent(s) lost to geometry and counted as not reached")
+        problems.append(f"{ejected} agent(s) lost to geometry and counted as not reached")
     if spawn_failed:
-        caveats.append(f"{spawn_failed} agent(s) could not be placed")
+        problems.append(f"{spawn_failed} agent(s) could not be placed")
+    # Seating notes describe what was simulated, not a fault in the simulation:
+    # a room with more attendees than chairs is an ordinary layout, and a share
+    # that stays put is exactly what the planner asked the distribution for.
+    notes = []
+    if unseated:
+        notes.append(
+            f"{unseated} occupant(s) had no seat (seating plan holds "
+            f"{metrics.get('seat_capacity') or 0}) and were simulated standing")
+    if still_seated:
+        notes.append(
+            f"{still_seated} occupant(s) stayed seated and did not evacuate"
+            if phase == "Event Close"
+            else f"{still_seated} occupant(s) stayed seated and took no part in this phase")
+    caveats = problems + notes
     caveat_text = f" Note: {'; '.join(caveats)}." if caveats else ""
 
     notif = Notification(
         User_ID=project.Owner_ID,
         Notif_Title="Simulation Completed",
         Notif_Type="simulation",
-        Notif_Severity="warning" if caveats else "info",
+        Notif_Severity="warning" if problems else "info",
         Notif_Message=(
             f"{project.Proj_Name}: {phase} flow simulation complete — "
             f"{round(metrics.get('crowd_reach_percent') or 0, 1)}% of the crowd reached their zone. "
@@ -324,6 +367,11 @@ async def get_flow_analytics(
         "requested_occupancy": metrics.get("requested_occupancy"),
         "spawn_failed_count": metrics.get("spawn_failed_count"),
         "ejected_count": metrics.get("ejected_count"),
+        "seat_capacity": metrics.get("seat_capacity"),
+        "unseated_count": metrics.get("unseated_count"),
+        "seated_static_count": metrics.get("seated_static_count"),
+        "participant_count": metrics.get("participant_count"),
+        "occupant_load": metrics.get("occupant_load"),
         "aset_model": metrics.get("aset_model"),
         "phase": payload.get("phase"),
     })
@@ -381,9 +429,15 @@ async def export_simulation(
     writer.writerow(["Metric", "Value"])
     writer.writerow(["Venue Occupancy (requested)", metrics.get("requested_occupancy", "")])
     writer.writerow(["Agents Simulated", metrics.get("agent_count", 0)])
+    writer.writerow(["Occupant Load (seated + walking)", metrics.get("occupant_load", "")])
+    writer.writerow(["Seat Capacity (placed assets)", metrics.get("seat_capacity", "")])
+    writer.writerow(["Occupants Without a Seat", metrics.get("unseated_count", 0)])
+    writer.writerow(["Occupants Who Stayed Seated", metrics.get("seated_static_count", 0)])
+    writer.writerow(["Occupants Taking Part in the Phase", metrics.get("participant_count", "")])
     writer.writerow(["Agents Not Placed", metrics.get("spawn_failed_count", 0)])
     writer.writerow(["Agents Lost to Geometry", metrics.get("ejected_count", 0)])
-    writer.writerow(["Crowd Reached Zone (%)", metrics.get("crowd_reach_percent", "")])
+    writer.writerow(["Crowd Reached Zone (%) — of participants",
+                     metrics.get("crowd_reach_percent", "")])
     writer.writerow(["Average Time to Zone (s)", metrics.get("avg_time_to_zone", "")])
     writer.writerow(["Max Crowd Count in Zone", metrics.get("max_crowd_count", 0)])
     writer.writerow(["Average Distance to Nearest Exit (m)", metrics.get("nearest_exit_dist", "")])
@@ -398,11 +452,12 @@ async def export_simulation(
             f"{b['count']} agents at ({b['cell'][0]}, {b['cell'][1]}) near {b['zone']} zone",
         ])
     writer.writerow([])
-    writer.writerow(["Time (s)", "Active Crowd", "Food", "Comfort", "Registration", "Stage", "Exit"])
+    writer.writerow(["Time (s)", "Walking Crowd", "Seated",
+                     "Food", "Comfort", "Registration", "Stage", "Exit"])
     for row in payload.get("per_minute", []):
         z = row.get("zones", {})
         writer.writerow([
-            row.get("t", ""), row.get("active", ""),
+            row.get("t", ""), row.get("active", ""), row.get("seated", 0),
             z.get("food", 0), z.get("comfort", 0), z.get("registration", 0),
             z.get("stage", 0), z.get("exit", 0),
         ])

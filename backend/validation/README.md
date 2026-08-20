@@ -10,6 +10,7 @@ cd backend
 .venv/Scripts/python -m validation.run_rimea       # RiMEA Test 6 + Test 12
 .venv/Scripts/python -m validation.run_wuppertal   # Wuppertal 2018 flow comparison
 .venv/Scripts/python -m validation.verify_determinism
+.venv/Scripts/python -m validation.verify_seating  # seating model + slider semantics
 ```
 
 `run_wuppertal.py` downloads the experiment data (~1 MB) into `validation/data/`
@@ -21,7 +22,8 @@ on first run; it skips gracefully when offline.
 |---|---|---|
 | `run_rimea.py` | `output/rimea_corner.{json,md}`, `rimea_double_bottleneck.{json,md}` (+ trajectory SQLite files) | **RiMEA Test 6** (20 agents, 2 m corridor, 90° corner): all agents exit, funnel-shaped corner behavior, no wall penetration. **RiMEA Test 12** (150 agents, two rooms joined by a 1 m corridor): the jam forms at the FIRST bottleneck only — flow/density at the second bottleneck stays below the first (the test's qualitative acceptance criterion). |
 | `run_wuppertal.py` | `output/wuppertal_flow.{json,md}` | **Quantitative validity**: sim vs experiment (75 pedestrians) cumulative N-t flow curves through the bottleneck — total evacuation time, peak flow, and RMSE. |
-| `verify_determinism.py` | stdout + `output/determinism.json` | The v1 determinism claim: two identical runs produce byte-identical payloads (both the JuPedSim adapter and the builtin SFM engine), plus contract-shape assertions. |
+| `verify_determinism.py` | stdout + `output/determinism.json` | The v1 determinism claim: two identical runs produce byte-identical payloads (both the JuPedSim adapter and the builtin SFM engine), plus contract-shape assertions. Three scenarios: a full evacuation, a seated Lunch Break, and an `unseated-legacy` project that declares no `Asset_BehaviorRules` and sends a pre-fix `{food, comfort, exit}` payload. |
+| `verify_seating.py` | stdout + `output/seating_model.json` | The occupant-state model: every phase's Crowd Distribution slider does what the UI promises (a destination/participation split, never an origin split) in **both** engines; a phase with no walkers produces an empty heatmap; seated occupants still hold the occupant load; and the seating plan is deterministic, non-overlapping and clear of the furniture. Runs that lose agents to the geometry are flagged as run-integrity warnings rather than passing quietly. |
 
 ## Citation chain
 

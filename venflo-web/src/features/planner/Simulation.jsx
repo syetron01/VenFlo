@@ -24,13 +24,63 @@ const DEFAULT_BLUEPRINT = (w, h) => ({
   ],
 });
 
-/* Event-phase presets → canonical KB Sim_EventPhase names for the engine */
+/* Event-phase presets → canonical KB Sim_EventPhase names for the engine.
+ *
+ * Crowd Distribution is a DESTINATION / PARTICIPATION split of the occupants,
+ * and it means something different in each phase — so each phase declares its
+ * own sliders and its own Sim_ZoneDistribution keys rather than reusing one set
+ * of three sliders whose meaning silently inverted from phase to phase.
+ *
+ * `derived: true` marks the residual share (100% minus the rest). It is shown
+ * read-only so the split always adds up without the planner balancing it. */
 const phases = [
-  { value: 'reg', label: '8:00 — Registration Queue', name: 'Registration', food: 5, cr: 15, exit: 80, speed: 0.5 },
-  { value: 'lunch', label: '1:30 — Lunch Break', name: 'Lunch Break', food: 60, cr: 25, exit: 15, speed: 1 },
-  { value: 'rush', label: '3:15 — Keynote Announcement Rush', name: 'Keynote Rush', food: 5, cr: 5, exit: 90, speed: 2 },
-  { value: 'close', label: '5:00 — Event Close / Egress', name: 'Event Close', food: 0, cr: 5, exit: 95, speed: 1 },
+  {
+    value: 'reg', label: 'Registration Queue', name: 'Registration', speed: 0.5,
+    distribution: null,
+    note: 'Everyone queues at the registration desk, then takes a seat — there is no split to set for this phase.',
+  },
+  {
+    value: 'lunch', label: 'Lunch Break', name: 'Lunch Break', speed: 1,
+    note: 'Where each seated guest goes during the break. Guests who queue at the buffet return to their own seat afterwards.',
+    distribution: [
+      { key: 'food', label: 'Queue at the buffet', value: 60, swatch: 'bg-venflo-accent' },
+      { key: 'comfort', label: 'Go to the comfort room', value: 25, swatch: 'bg-venflo-blue' },
+      { key: 'exit', label: 'Leave the venue', value: 15, swatch: 'bg-venflo-red' },
+    ],
+  },
+  {
+    value: 'rush', label: 'Keynote Announcement Rush', name: 'Keynote Rush', speed: 2,
+    note: 'Share of seated occupants who stand up and move to the stage. Everyone else stays in their seat.',
+    distribution: [
+      { key: 'stage', label: 'Rush the stage', value: 90, swatch: 'bg-venflo-blue' },
+      { key: 'seated', label: 'Stay seated', value: 10, swatch: 'bg-venflo-border', derived: true },
+    ],
+  },
+  {
+    value: 'close', label: 'Event Close / Egress', name: 'Event Close', speed: 1,
+    note: 'Share of seated occupants who evacuate. The rest stay seated and are reported as having not evacuated.',
+    distribution: [
+      { key: 'exit', label: 'Evacuate to the nearest exit', value: 95, swatch: 'bg-venflo-red' },
+      { key: 'seated', label: 'Stay seated', value: 5, swatch: 'bg-venflo-border', derived: true },
+    ],
+  },
 ];
+
+/* Zone anchors the planner can relocate by clicking the floor plan. These are
+ * NOT spawn points — they tell the engine where the buffet / stage / desk /
+ * comfort room actually is when the label match cannot find it. */
+const ANCHOR_ZONES = [
+  { key: 'food', label: 'Buffet / food area' },
+  { key: 'comfort', label: 'Comfort room' },
+  { key: 'registration', label: 'Registration desk' },
+  { key: 'stage', label: 'Stage' },
+];
+
+function defaultDistribution(phaseDef) {
+  const out = {};
+  (phaseDef.distribution || []).forEach((z) => { out[z.key] = z.value; });
+  return out;
+}
 
 const SPEED_FACTORS = { '0.5x': 0.5, '1x': 1, '2x': 2, '4x': 4 };
 
@@ -54,27 +104,36 @@ export default function Simulation() {
 
   const [phase, setPhase] = useState('lunch');
   const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState('1x');
-  const [foodPct, setFoodPct] = useState(60);
-  const [crPct, setCrPct] = useState(25);
-  const [exitPct, setExitPct] = useState(15);
+  const [playbackRate, setPlaybackRate] = useState('1x');
+  const [dist, setDist] = useState(() => defaultDistribution(phases[1]));
   const [speedMult, setSpeedMult] = useState(1);
-  const [addingSpawn, setAddingSpawn] = useState(false);
-  const [spawnPoints, setSpawnPoints] = useState([]);
+  const [addingAnchor, setAddingAnchor] = useState(false);
+  const [anchorZone, setAnchorZone] = useState('food');
+  const [zoneAnchors, setZoneAnchors] = useState([]);
   const [stepIndex, setStepIndex] = useState(0);
   const [toast, setToast] = useState('');
 
   const currentPhase = phases.find((p) => p.value === phase) || phases[1];
-  const zoneTotal = foodPct + crPct + exitPct;
   const run = analytics[currentRunId] || null;
+
+  /* Derived shares ("stay seated") are always the remainder, so a phase with a
+   * single participation slider can never be left at an invalid total. */
+  const sliders = currentPhase.distribution || [];
+  const editable = sliders.filter((z) => !z.derived);
+  const editableTotal = editable.reduce((sum, z) => sum + (dist[z.key] ?? 0), 0);
+  const effectiveDist = { ...dist };
+  sliders.filter((z) => z.derived).forEach((z) => {
+    effectiveDist[z.key] = Math.max(0, 100 - editableTotal);
+  });
+  const zoneTotal = sliders.length
+    ? sliders.reduce((sum, z) => sum + (effectiveDist[z.key] ?? 0), 0)
+    : 100;
 
   const applyPreset = (value) => {
     const p = phases.find((ph) => ph.value === value);
     if (!p) return;
     setPhase(value);
-    setFoodPct(p.food);
-    setCrPct(p.cr);
-    setExitPct(p.exit);
+    setDist(defaultDistribution(p));
     setSpeedMult(p.speed);
   };
 
@@ -141,7 +200,7 @@ export default function Simulation() {
     if (!playing || !timesteps?.frames?.length) return undefined;
     const interval = setInterval(() => {
       setStepIndex((prev) => {
-        const next = prev + (SPEED_FACTORS[speed] || 1);
+        const next = prev + (SPEED_FACTORS[playbackRate] || 1);
         if (next >= timesteps.frames.length - 1) {
           setPlaying(false);
           return timesteps.frames.length - 1;
@@ -150,7 +209,7 @@ export default function Simulation() {
       });
     }, 50);
     return () => clearInterval(interval);
-  }, [playing, speed, timesteps]);
+  }, [playing, playbackRate, timesteps]);
 
   /* ---- Run the engine ---- */
   const handleRun = async () => {
@@ -160,9 +219,12 @@ export default function Simulation() {
         projId: Number(id),
         config: {
           Sim_EventPhase: currentPhase.name,
-          Sim_ZoneDistribution: { food: foodPct, comfort: crPct, exit: exitPct },
+          // Phase-specific keys — see `phases` above
+          Sim_ZoneDistribution: sliders.length ? effectiveDist : {},
           Sim_SpeedMultiplier: speedMult,
-          Sim_SpawnPoints: spawnPoints,
+          // Sim_SpawnPoints carries the zone-anchor overrides; each entry must
+          // include its `zone` or the engine has nothing to match it against.
+          Sim_SpawnPoints: zoneAnchors,
         },
       })).unwrap();
       setStepIndex(0);
@@ -179,22 +241,23 @@ export default function Simulation() {
     }
   };
 
-  /* ---- Spawn point click-to-place ---- */
+  /* ---- Zone anchor click-to-place (one override per zone) ---- */
   const handleCanvasClick = (e) => {
-    if (!addingSpawn) return;
+    if (!addingAnchor) return;
     if (e.target !== e.target.getStage()) return;
     const pos = e.target.getStage().getPointerPosition();
     const mx = (pos.x - offsetX) / scale;
     const my = (pos.y - offsetY) / scale;
     if (mx < 0 || my < 0 || mx > bpWidth || my > bpHeight) return;
-    setSpawnPoints((prev) => [...prev, { x: Math.round(mx * 10) / 10, y: Math.round(my * 10) / 10 }]);
-    setAddingSpawn(false);
+    const point = { zone: anchorZone, x: Math.round(mx * 10) / 10, y: Math.round(my * 10) / 10 };
+    setZoneAnchors((prev) => [...prev.filter((a) => a.zone !== anchorZone), point]);
+    setAddingAnchor(false);
   };
 
   const clearCrowd = () => {
     setStepIndex(0);
     setPlaying(false);
-    setSpawnPoints([]);
+    setZoneAnchors([]);
   };
 
   if (!project) return <div className="text-center py-12"><p className="text-venflo-text-soft">Project not found.</p></div>;
@@ -212,6 +275,30 @@ export default function Simulation() {
   const activeDots = frame.length / 2;
   const simSeconds = stepIndex * (timesteps?.stride || 5) * (timesteps?.dt || 0.1);
   const totalFrames = Math.max(1, (timesteps?.frames?.length || 1) - 1);
+  const runSeconds = totalFrames * (timesteps?.stride || 5) * (timesteps?.dt || 0.1);
+  /* Seated occupants are drawn but are not walkers, so the on-canvas counter
+     reads the nearest chart snapshot rather than implying every dot is moving. */
+  const snapshot = (run?.perMinute || []).reduce(
+    (best, r) => (best === null || Math.abs(r.t - simSeconds) < Math.abs(best.t - simSeconds) ? r : best),
+    null
+  );
+  const integrity = run?.integrity || {};
+  const runCaveats = [
+    integrity.unseatedCount
+      ? `${integrity.unseatedCount} occupant(s) had no seat and were simulated standing`
+      : null,
+    integrity.seatedStaticCount
+      ? (run?.phase === 'Event Close'
+        ? `${integrity.seatedStaticCount} occupant(s) stayed seated and did not evacuate`
+        : `${integrity.seatedStaticCount} occupant(s) stayed seated and took no part in this phase`)
+      : null,
+    integrity.ejectedCount
+      ? `${integrity.ejectedCount} agent(s) lost to the geometry — excluded from the results`
+      : null,
+    integrity.spawnFailedCount
+      ? `${integrity.spawnFailedCount} agent(s) could not be placed`
+      : null,
+  ].filter(Boolean);
 
   const drawCrowd = (ctx) => {
     for (let i = 0; i < frame.length; i += 2) {
@@ -256,7 +343,7 @@ export default function Simulation() {
       <div className="bg-white border border-venflo-border rounded-xl px-4 py-2.5 flex items-center justify-between mb-3.5 flex-wrap gap-3.5">
         <div className="flex items-center gap-4 flex-wrap">
           <div className="flex flex-col gap-[5px]">
-            <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Event Type / Phase</label>
+            <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Event Phase</label>
             <select value={phase} onChange={(e) => applyPreset(e.target.value)} className="border border-venflo-border rounded-lg px-2.5 py-2 text-[12.5px] text-venflo-text bg-white min-w-[230px]">
               {phases.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
             </select>
@@ -269,7 +356,7 @@ export default function Simulation() {
         </div>
         <div className={`flex items-center gap-[7px] text-[11.5px] font-bold py-[7px] px-3 rounded-[20px] ${playing ? 'bg-venflo-green-tint text-venflo-green' : 'bg-venflo-accent-light text-[#8A6413]'}`}>
           <span className={`w-[7px] h-[7px] rounded-full ${playing ? 'bg-venflo-green animate-pulse' : 'bg-venflo-accent'}`} />
-          {playing ? 'Simulating — playback running' : 'Paused — playback stopped'}
+          {playing ? 'Playing back' : 'Paused'}
         </div>
       </div>
 
@@ -284,14 +371,14 @@ export default function Simulation() {
               backgroundSize: '24px 24px',
             }} />
             <div className="absolute top-4 left-1/2 -translate-x-1/2 text-[11px] font-bold text-venflo-text-soft tracking-[0.04em] whitespace-nowrap">
-              {project.Proj_VenueName || 'VENUE'} — LIVE SIMULATION
+              {project.Proj_VenueName || 'VENUE'} — CROWD PLAYBACK
             </div>
 
             {canvasSize.w > 0 && (
               <Stage width={canvasSize.w} height={canvasSize.h}
                 onClick={handleCanvasClick}
                 onTap={handleCanvasClick}
-                style={{ cursor: addingSpawn ? 'crosshair' : 'default' }}
+                style={{ cursor: addingAnchor ? 'crosshair' : 'default' }}
               >
                 <Layer>
                   <Group x={offsetX} y={offsetY}>
@@ -316,11 +403,13 @@ export default function Simulation() {
                         </Group>
                       );
                     })}
-                    {/* Spawn point markers */}
-                    {spawnPoints.map((sp, i) => (
-                      <Group key={i} x={sp.x * scale} y={sp.y * scale} listening={false}>
+                    {/* Zone anchor overrides */}
+                    {zoneAnchors.map((sp) => (
+                      <Group key={sp.zone} x={sp.x * scale} y={sp.y * scale} listening={false}>
                         <Circle radius={7} fill="#1A2B6D" />
                         <Circle radius={12} stroke="#1A2B6D" strokeWidth={1.2} dash={[2, 2]} />
+                        <Text text={sp.zone} fontSize={9} fill="#1A2B6D" fontStyle="bold"
+                          x={14} y={-5} />
                       </Group>
                     ))}
                     {/* Crowd dots — one Shape pass for 600 dots */}
@@ -334,37 +423,34 @@ export default function Simulation() {
 
             {/* Crowd count */}
             <div className="absolute bottom-3.5 left-3.5 bg-white border border-venflo-border rounded-lg shadow-[0_6px_18px_rgba(10,15,40,0.10)] px-3 py-2 flex items-center gap-2 text-[11.5px] font-bold text-venflo-text">
-              <span className="w-2 h-2 rounded-full bg-venflo-green" /> {activeDots} in room · {run?.agentCount ?? 0} agents in run
+              <span className="w-2 h-2 rounded-full bg-venflo-green" />
+              {activeDots} in room
+              {snapshot ? <> · <b>{snapshot.active}</b> walking · {snapshot.seated ?? 0} seated</> : null}
+              · {run?.agentCount ?? 0} occupants simulated
             </div>
 
-            {/* Spawn hint */}
-            {addingSpawn && (
+            {/* Zone anchor hint */}
+            {addingAnchor && (
               <div className="absolute top-12 left-1/2 -translate-x-1/2 bg-venflo-blue text-white text-[11px] font-bold px-3 py-1.5 rounded-lg shadow-lg">
-                Click the floor plan to place the spawn point
+                Click the floor plan to set the {ANCHOR_ZONES.find((z) => z.key === anchorZone)?.label} anchor
               </div>
             )}
           </div>
 
-          {/* Timeline */}
+          {/* Playback — one phase's recorded run, not an agenda for the day */}
           <div className="bg-white border border-venflo-border rounded-xl px-4 py-3.5">
-            <div className="flex items-center justify-between mb-2.5">
-              <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Event Timeline</div>
-              <div className="text-[13px] font-bold text-venflo-blue">{formatSimTime(simSeconds)} <span className="text-venflo-text-soft font-semibold">/ {formatSimTime(totalFrames * (timesteps?.stride || 5) * (timesteps?.dt || 0.1))}</span></div>
+            <div className="flex items-center justify-between mb-1">
+              <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Playback</div>
+              <div className="text-[13px] font-bold text-venflo-blue">{formatSimTime(simSeconds)} <span className="text-venflo-text-soft font-semibold">/ {formatSimTime(runSeconds)}</span></div>
             </div>
-            <div className="relative h-[34px]">
-              <div className="absolute top-[15px] left-0 right-0 h-1 bg-venflo-border rounded" />
-              <div className="absolute top-[15px] left-0 h-1 bg-venflo-blue rounded" style={{ width: `${totalFrames ? (stepIndex / totalFrames) * 100 : 0}%` }} />
-              {[
-                { left: '5%', label: '8:00 Reg' },
-                { left: '38%', label: '1:30 Lunch' },
-                { left: '70%', label: '3:15 Rush' },
-                { left: '95%', label: '5:00 Close' },
-              ].map((p, i) => (
-                <div key={i} className="absolute top-0 -translate-x-1/2 flex flex-col items-center gap-1" style={{ left: p.left }}>
-                  <div className="w-0.5 h-3.5 mt-1.5 bg-venflo-border" />
-                  <div className="text-[9.5px] font-bold whitespace-nowrap text-venflo-text-soft">{p.label}</div>
-                </div>
-              ))}
+            <p className="text-[10.5px] text-venflo-text-soft mb-2">
+              {run
+                ? <>Recorded run of the <b className="text-venflo-text">{run.phase}</b> phase — {formatSimTime(runSeconds)} of simulated time. Each phase is simulated on its own; this bar is not an event-day agenda.</>
+                : 'Run a phase to record a playback.'}
+            </p>
+            <div className="relative h-[18px]">
+              <div className="absolute top-[8px] left-0 right-0 h-1 bg-venflo-border rounded" />
+              <div className="absolute top-[8px] left-0 h-1 bg-venflo-blue rounded" style={{ width: `${totalFrames ? (stepIndex / totalFrames) * 100 : 0}%` }} />
               <input
                 type="range" min="0" max={totalFrames} step="1"
                 value={Math.min(Math.round(stepIndex), totalFrames)}
@@ -372,6 +458,11 @@ export default function Simulation() {
                 className="absolute top-0 left-0 w-full h-full opacity-0 cursor-pointer"
               />
             </div>
+            {runCaveats.length > 0 && (
+              <ul className="mt-2.5 pt-2.5 border-t border-venflo-border text-[10.5px] text-venflo-text-soft leading-relaxed list-disc pl-4">
+                {runCaveats.map((c) => <li key={c}>{c}</li>)}
+              </ul>
+            )}
           </div>
 
           {/* Playback bar */}
@@ -397,11 +488,11 @@ export default function Simulation() {
               </button>
             </div>
             <div className="flex items-center gap-2">
-              <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Playback Speed</label>
+              <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase" title="How fast the recording is replayed. Does not change the simulation.">Playback Rate</label>
               <div className="flex border border-venflo-border rounded-lg overflow-hidden">
                 {['0.5x', '1x', '2x', '4x'].map((s) => (
-                  <button key={s} onClick={() => setSpeed(s)}
-                    className={`px-3 py-[7px] text-[11.5px] font-bold cursor-pointer border-r border-venflo-border last:border-r-0 ${speed === s ? 'bg-venflo-blue text-white' : 'text-venflo-text-soft'}`}>
+                  <button key={s} onClick={() => setPlaybackRate(s)}
+                    className={`px-3 py-[7px] text-[11.5px] font-bold cursor-pointer border-r border-venflo-border last:border-r-0 ${playbackRate === s ? 'bg-venflo-blue text-white' : 'text-venflo-text-soft'}`}>
                     {s}
                   </button>
                 ))}
@@ -413,7 +504,7 @@ export default function Simulation() {
         {/* RIGHT: EVENT CONFIG PANEL (312px) */}
         <div className="w-[312px] min-w-[312px] bg-white border border-venflo-border rounded-xl flex flex-col overflow-hidden">
           <div className="px-4 py-3.5 border-b border-venflo-border flex items-center justify-between">
-            <div className="text-[13px] font-bold text-venflo-text">Event Config — {currentPhase.label.split(' — ')[1] || currentPhase.label}</div>
+            <div className="text-[13px] font-bold text-venflo-text">Event Config — {currentPhase.label}</div>
           </div>
           <div className="p-4 overflow-y-auto flex-1">
             {isFree && (
@@ -425,32 +516,38 @@ export default function Simulation() {
               </div>
             )}
             <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-2">Crowd Distribution</div>
-            <p className="text-[10.5px] text-venflo-text-soft leading-relaxed -mt-1 mb-2.5">Split must total 100% before you can play this phase.</p>
+            <p className="text-[10.5px] text-venflo-text-soft leading-relaxed -mt-1 mb-2.5">{currentPhase.note}</p>
 
-            {[
-              { label: 'Food Area', val: foodPct, set: setFoodPct, swatch: 'bg-venflo-accent', accent: 'food' },
-              { label: 'Comfort Room', val: crPct, set: setCrPct, swatch: 'bg-venflo-blue' },
-              { label: 'Exit', val: exitPct, set: setExitPct, swatch: 'bg-venflo-red', accent: 'exit' },
-            ].map((z) => (
-              <div key={z.label} className="mb-3.5">
+            {sliders.map((z) => (
+              <div key={z.key} className="mb-3.5">
                 <div className="flex items-center justify-between mb-1.5">
                   <div className="flex items-center gap-[7px] text-[12.5px] font-semibold text-venflo-text">
                     <span className={`w-[9px] h-[9px] rounded-[3px] flex-shrink-0 ${z.swatch}`} />{z.label}
                   </div>
-                  <div className="text-[12.5px] font-bold text-venflo-text">{z.val}%</div>
+                  <div className="text-[12.5px] font-bold text-venflo-text">{effectiveDist[z.key] ?? 0}%</div>
                 </div>
-                <input type="range" min="0" max="100" value={z.val} disabled={isFree}
-                  onChange={(e) => z.set(parseInt(e.target.value, 10))}
-                  className={`w-full h-1 accent-venflo-blue disabled:opacity-40 ${z.accent === 'food' ? '[&::-webkit-slider-thumb]:bg-venflo-accent' : z.accent === 'exit' ? '[&::-webkit-slider-thumb]:bg-venflo-red' : ''}`} />
+                {z.derived ? (
+                  <div className="text-[10.5px] text-venflo-text-soft">Whatever is left over — no chair is vacated.</div>
+                ) : (
+                  <input type="range" min="0" max="100" value={dist[z.key] ?? 0} disabled={isFree}
+                    onChange={(e) => setDist((prev) => ({ ...prev, [z.key]: parseInt(e.target.value, 10) }))}
+                    className={`w-full h-1 accent-venflo-blue disabled:opacity-40 ${z.key === 'food' ? '[&::-webkit-slider-thumb]:bg-venflo-accent' : z.key === 'exit' ? '[&::-webkit-slider-thumb]:bg-venflo-red' : ''}`} />
+                )}
               </div>
             ))}
 
-            <div className={`flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-bold mt-1 ${zoneTotal === 100 ? 'bg-venflo-green-tint text-venflo-green' : 'bg-venflo-red-tint text-venflo-red'}`}>
-              Total: {zoneTotal}%{zoneTotal === 100 ? ' — valid split' : ' — must equal 100% to play'}
-            </div>
+            {sliders.length === 0 ? (
+              <div className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-venflo-navy-tint text-[11.5px] text-venflo-text-soft leading-relaxed">
+                No distribution for this phase.
+              </div>
+            ) : editable.length > 1 ? (
+              <div className={`flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-bold mt-1 ${zoneTotal === 100 ? 'bg-venflo-green-tint text-venflo-green' : 'bg-venflo-red-tint text-venflo-red'}`}>
+                Total: {zoneTotal}%{zoneTotal === 100 ? ' — valid split' : ' — must equal 100% to play'}
+              </div>
+            ) : null}
 
-            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mt-4 mb-2">Speed Multiplier</div>
-            <p className="text-[10.5px] text-venflo-text-soft leading-relaxed -mt-1 mb-2.5">How fast people move during this phase — 2× for an announcement rush, 0.5× for a slow queue.</p>
+            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mt-4 mb-2">Crowd Walking Speed</div>
+            <p className="text-[10.5px] text-venflo-text-soft leading-relaxed -mt-1 mb-2.5">How fast people move inside the simulation — 2× for an announcement rush, 0.5× for a slow queue. This is the only control that changes the physics; Playback Rate only changes how fast you watch it.</p>
             <div className="flex items-center gap-2.5">
               <input type="range" min="0.25" max="3" step="0.25" value={speedMult} disabled={isFree}
                 onChange={(e) => setSpeedMult(parseFloat(e.target.value))}
@@ -458,20 +555,24 @@ export default function Simulation() {
               <span className="text-xs font-bold w-[38px] text-right flex-shrink-0 text-venflo-text">{speedMult}×</span>
             </div>
 
-            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mt-4 mb-2">Spawn Points</div>
-            <p className="text-[10.5px] text-venflo-text-soft leading-relaxed -mt-1 mb-2.5">Click-to-place on the floor plan.</p>
+            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mt-4 mb-2">Zone Anchors</div>
+            <p className="text-[10.5px] text-venflo-text-soft leading-relaxed -mt-1 mb-2.5">
+              The engine finds each zone from the placed asset labels. Set an anchor here to override where a zone is when the label match gets it wrong. Occupants start from their seats, not from these points.
+            </p>
             <div className="flex flex-col gap-1.5 mb-1.5">
-              {spawnPoints.length === 0 && (
+              {zoneAnchors.length === 0 && (
                 <div className="flex items-center gap-2 px-2.5 py-2 border border-venflo-border rounded-lg text-xs text-venflo-text-soft">
-                  Default spawn anchors in use (zone-based).
+                  Zones resolved from asset labels (default).
                 </div>
               )}
-              {spawnPoints.map((sp, i) => (
-                <div key={i} className="flex items-center gap-2 px-2.5 py-2 border border-venflo-border rounded-lg text-xs">
+              {zoneAnchors.map((sp) => (
+                <div key={sp.zone} className="flex items-center gap-2 px-2.5 py-2 border border-venflo-border rounded-lg text-xs">
                   <span className="w-2 h-2 rounded-full bg-venflo-blue flex-shrink-0" />
-                  <span className="flex-1 font-semibold text-venflo-text">Spawn {i + 1} — ({sp.x}m, {sp.y}m)</span>
+                  <span className="flex-1 font-semibold text-venflo-text">
+                    {ANCHOR_ZONES.find((z) => z.key === sp.zone)?.label || sp.zone} — ({sp.x}m, {sp.y}m)
+                  </span>
                   <button
-                    onClick={() => setSpawnPoints((prev) => prev.filter((_, j) => j !== i))}
+                    onClick={() => setZoneAnchors((prev) => prev.filter((a) => a.zone !== sp.zone))}
                     className="text-venflo-text-soft cursor-pointer hover:text-venflo-red flex-shrink-0"
                     title="Remove"
                   >
@@ -480,12 +581,20 @@ export default function Simulation() {
                 </div>
               ))}
             </div>
-            <button
-              onClick={() => setAddingSpawn(!addingSpawn)}
+            <select
+              value={anchorZone}
+              onChange={(e) => setAnchorZone(e.target.value)}
               disabled={isFree}
-              className={`w-full border-[1.5px] border-dashed rounded-lg bg-none py-[9px] text-xs font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${addingSpawn ? 'bg-venflo-navy-tint border-venflo-blue text-venflo-blue' : 'border-venflo-border text-venflo-blue hover:bg-venflo-navy-tint hover:border-venflo-blue'}`}
+              className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-xs text-venflo-text bg-white mb-1.5 disabled:opacity-40"
             >
-              {addingSpawn ? 'Click the floor plan to place…' : '+ Add Spawn Point'}
+              {ANCHOR_ZONES.map((z) => <option key={z.key} value={z.key}>{z.label}</option>)}
+            </select>
+            <button
+              onClick={() => setAddingAnchor(!addingAnchor)}
+              disabled={isFree}
+              className={`w-full border-[1.5px] border-dashed rounded-lg bg-none py-[9px] text-xs font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${addingAnchor ? 'bg-venflo-navy-tint border-venflo-blue text-venflo-blue' : 'border-venflo-border text-venflo-blue hover:bg-venflo-navy-tint hover:border-venflo-blue'}`}
+            >
+              {addingAnchor ? 'Click the floor plan to place…' : 'Set Zone Anchor'}
             </button>
           </div>
           <div className="px-4 py-3.5 border-t border-venflo-border flex flex-col gap-2">

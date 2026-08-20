@@ -22,7 +22,90 @@ zone anchors project out of placement holes for waypoint routing; arrival
 tracking with a growing radius + forced completion mirrors the builtin semantics;
 SFM's soft walls are guarded by an out-of-bounds recovery handler.
 
+## Occupant state: seated vs. walking (added 2026-08-20)
+
+Every occupant is either **seated** or **walking**, and the two are counted
+differently. Before this, every occupant was a walking particle for the whole
+run and a 10-seat banquet table was a wall — so a 250-person Lunch Break
+simulated 250 people walking at once, and every density figure and heatmap
+hotspot was inflated by the ~80% of the room that should have been sitting.
+
+**Where seats come from.** `Asset_BehaviorRules` (KB Table 10, TEXT,
+*"Interaction/proximity rules for the solver"*) holds JSON:
+
+| Value | Meaning |
+|---|---|
+| `{"seats": 10, "seat_radius": 0.55}` | seating: 10 seat points ringing the asset, 0.55 m outside its footprint |
+| `{"type": "booth", "dwell_s": 120}` | exhibition booth. **v1: obstacle only** — `dwell_s` round-trips but no phase consumes it (the trade-exhibition browsing phase is not built) |
+| `{"type": "barrier"}` | stage / desk / signage — obstacle only, as every placement used to be |
+
+No rules? The loader falls back to an explicit `N-seater` in `Asset_Name` (the
+shipped catalog names them that way), then to obstacle-only. A project whose
+assets declare nothing therefore simulates exactly as it did before — see the
+`unseated-legacy` scenario in `validation/verify_determinism.py`.
+
+**Seat geometry.** `_seat_ring()` spaces N points evenly around the rect
+perimeter, offset outward by `seat_radius`. Zero RNG: the ring's starting
+offset is a fraction of the perimeter derived from the rect origin through the
+same SQ2/SQ3 fractional sequence the spawn jitter uses. Seats closer than
+`SEAT_MIN_SPACING` (0.5 m) to an already-emitted seat are dropped, so an
+over-wide `seat_radius` or shoulder-to-shoulder tables honestly *reduce
+capacity* instead of producing a plan nobody can sit in. Occupants are matched
+to seats through a co-prime-stride permutation so the distribution's buckets
+spread across the whole seating plan rather than filling the first table.
+
+**What "seated" costs and buys.**
+
+| | Seated occupant | Walking occupant |
+|---|---|---|
+| Physics | excluded (builtin: dropped from the spatial hash; jupedsim: never added to / removed from the C++ core) | full SFM |
+| Heatmap + bottleneck + `Far_MaxCrowdCount` | **not counted** | counted |
+| Playback frames | drawn, clustered at the tables | drawn |
+| Occupant load (RA 9514) | **counted** | counted |
+| `crowd_reach_percent` / `Far_AvgTimeToZone` | excluded when it never took part (`seated_static_count`) | counted |
+
+Modelling seated people as static rather than as slow agents is a v1
+simplification: they do not repel walkers. Both engines do it the same way,
+which is what keeps the identical `run_simulation(inputs, config)` contract
+honest — jupedsim cannot hold a crowd of agents motionless on their chairs
+without SFM shoving them off.
+
+**Overflow.** When occupancy exceeds seat capacity the surplus stands. In the
+builtin engine they take the deterministic grid, projected clear of the
+furniture (they used to spawn *inside* tables and get shoved out on tick 1 — an
+artifact, not congestion). In the jupedsim adapter they come from the seeded
+packer with candidates that would land on a seated occupant rejected; without
+that rejection the add-time nudge walks them into the furniture and SFM ejects
+them (45 of 100 in a furnished 20x15 m test room). The surplus is reported as
+`unseated_count`, a non-fatal finding in the same family as
+`spawn_failed_count` and `ejected_count`.
+
+## Sim_ZoneDistribution: a destination/participation split
+
+The distribution is **always** a split of what occupants *do*. It never decides
+where anybody starts — origins come from the seating plan. Its keys are
+phase-specific, because one set of three sliders previously meant four
+different things (ignored in Registration, destinations in Lunch Break,
+*origins* in Keynote Rush and Event Close) with nothing in the UI to say so.
+
+| Phase | Keys | Meaning |
+|---|---|---|
+| `Registration` | — | ignored; everyone queues at the desk, then takes a seat. The UI says so instead of showing a live-looking slider. |
+| `Lunch Break` | `{food, comfort, exit}` | where each seated occupant goes. The food share queues at the buffet and returns to **its own seat**. |
+| `Keynote Rush` | `{stage, seated}` | share that stands up and rushes the stage; the rest stay in their chairs. |
+| `Event Close` | `{exit, seated}` | share that evacuates; the rest stay seated and are reported as **not evacuated** — a safety finding, not a bug. |
+
+Runs stored before this change used `{food, comfort, exit}` for every phase. In
+Keynote Rush and Event Close those keys encoded origins and the whole room took
+part, so a legacy payload maps to 100% participation — the honest reproduction
+of what those runs actually simulated. `Sim_ZoneDistribution` is still a
+percentage split in a TEXT column; no schema change (Table 17/18 untouched).
+
 ## Queue / line-up behavior (survey-calibrated)
+
+Served and balked attendees now walk to **their own seat** rather than to a
+shared post point (Registration) or to the comfort room (Lunch food share);
+occupants with no seat still step aside to the post point and stay standing.
 
 Registration and Lunch food zones form **single-file queues at the placed
 asset** (native JuPedSim `QueueStage`; FIFO state machine in the builtin
@@ -61,8 +144,26 @@ failed.*
 - **Wuppertal 2018 bottleneck (DOI 10.34735/ped.2018.1)**: simulation
   evacuation time **69.0 s vs experiment 66.2 s (4% deviation)**, N-t flow
   curve RMSE 2.3 pedestrians.
+- **Seating model / slider semantics**: `validation/verify_seating.py` asserts,
+  for both engines, that every phase's distribution does what the UI says
+  (participation and destination counts match the promise), that a phase with
+  no walkers produces an empty heatmap, that seated occupants still hold the
+  occupant load, and that the seating plan is deterministic, non-overlapping
+  and clear of the furniture — PASS.
 - **Determinism**: both engines byte-identical across repeated runs
-  (`validation/verify_determinism.py`).
+  (`validation/verify_determinism.py`), over three scenarios — a full
+  evacuation, a seated Lunch Break, and an `unseated-legacy` project with no
+  `Asset_BehaviorRules` and a pre-fix `{food, comfort, exit}` payload.
+
+*Re-verified on 2026-08-20 after the seating model landed: RiMEA 6 (20/20,
+median 17.82 s), RiMEA 12 (150/150, density 0.999 vs 0.723, jam at the first
+bottleneck), and Wuppertal (69.04 s vs 66.24 s, RMSE 2.27) are unchanged to the
+last decimal — those scripts drive jupedsim directly and never touch
+`app/simulation/`. The jupedsim `unseated-legacy` figures (RSET 17.1 s, 100%
+reach) also reproduce the committed baseline exactly. The builtin engine's
+Event Close numbers do move (RSET 16.3 s → 19.7 s) because its origins changed
+on purpose: occupants no longer start jittered around three anchors chosen by
+the distribution, so the farthest occupant is genuinely farther from an exit.*
 
 ---
 
@@ -100,10 +201,10 @@ percentage splits use largest-remainder rounding.
 
 | Phase | Behavior |
 |---|---|
-| `Registration` | Attendees stream in through the entrance door (~12/s) toward the registration zone |
-| `Lunch Break` | Everyone spawned across the venue at t=0; food → comfort chains, comfort, or nearest exit per zone distribution |
-| `Keynote Rush` | Everyone spawned at food/comfort/entrance anchors; rush the stage |
-| `Event Close` | Everyone spawned at anchors; evacuate to the nearest exit door → RSET |
+| `Registration` | Attendees stream in through the entrance door (~12/s), queue at the desk, and sit down once served |
+| `Lunch Break` | Everyone starts seated; the food share queues at the buffet and returns to its seat, the rest walk to the comfort room or leave, per the distribution |
+| `Keynote Rush` | Everyone starts seated; the `stage` share stands up and rushes the platform, the rest stay seated |
+| `Event Close` | Everyone starts seated; the `exit` share evacuates to the nearest exit door → RSET, the rest stay seated and are reported as not evacuated |
 
 Zone anchors resolve deterministically: user spawn points → placement label match
 (`buffet|food|catering`, `restroom|comfort|toilet`, `registration|reception|check-in`,
@@ -144,7 +245,12 @@ Every payload therefore carries the run's own caveats:
 | Field | Meaning |
 |---|---|
 | `requested_occupancy` | occupants the project asked to simulate |
-| `agent_count` | agents actually placed in the simulation |
+| `agent_count` | occupants actually in the room (walking + seated) |
+| `occupant_load` | same head count, named for the RA 9514 / occupancy reading: seated occupants count here even though they never count toward density |
+| `seat_capacity` | seats the placed assets declare, after the min-spacing filter |
+| `unseated_count` | occupants with no seat — simulated standing, not an error |
+| `seated_static_count` | occupants that took no part in this phase (for Event Close: did not evacuate) |
+| `participant_count` | occupants that took part — the denominator of `crowd_reach_percent` |
 | `spawn_failed_count` | agents never placed (minimum-spacing constraint, or never streamed in before the cap) |
 | `ejected_count` | agents lost through the geometry — simulation failures, excluded from success metrics |
 
@@ -158,13 +264,34 @@ parameters and the result should not be trusted.
 | RSET | `Far_Rset` | last exit time (evacuation phases; NULL when nobody evacuates) |
 | ASET | `Far_Aset` | ⚠️ **placeholder, not a fire model.** `60 + 0.6·(W·H)` s — a linear function of floor area with no heat-release rate, ceiling height, or fire-growth coefficient. Reported as `aset_model: "placeholder-linear-area"`. Because it depends only on area, 47 of 49 stored runs share the identical value. **Do not present any RSET-vs-ASET verdict as fire engineering** until a t-squared growth model replaces it. |
 | Avg time to zone | `Far_AvgTimeToZone` | mean completion time of agents that reached their destination |
-| Crowd reach % | `Far_CrowdReachPercent` | `100 · reached / N` |
-| Max crowd count | `Far_MaxCrowdCount` | peak agents within 6 m of the primary zone anchor (any exit center for Event Close) |
+| Crowd reach % | `Far_CrowdReachPercent` | `100 · reached / participants`, where *reached* = completed the destination the distribution assigned it (not arrival at one primary zone — with a per-occupant destination split those differ, and the two engines disagreed 2% vs 100% on the same run because of it). Occupants that sat the phase out are neither successes nor failures; they are reported as `seated_static_count`. |
+| Max crowd count | `Far_MaxCrowdCount` | peak **walking** agents within 6 m of the primary zone anchor (any exit center for Event Close) |
 | Nearest exit dist | `Far_NearestExitDist` | mean straight-line spawn→nearest-exit distance |
 | Bottleneck | `Far_Bottleneck` | `{cell, count, zone, step}` — highest simultaneous 1 m² cell occupancy |
 
-Per-minute chart series = crowd snapshots every 5 s of sim time. Heatmap =
-time-averaged density per 1 m² cell, normalized for the frontend ramp.
+Per-minute chart series = crowd snapshots every 5 s of sim time, carrying the
+walking crowd (`active`), the seated head count (`seated`), and per-zone
+counts of walkers only. Heatmap = time-averaged density per 1 m² cell over
+**walking** agents, normalized for the frontend ramp.
+
+## Known open issue: Registration under the JuPedSim engine
+
+On a furnished room, streaming ~100 attendees at 12/s into a 15-slot line
+presses the whole arriving crowd against the desk and SFM's soft walls eject
+most of it: 90 of 100 agents lost, `crowd_reach_percent` 10%. The builtin
+engine, whose walls are hard, completes the same scenario at 94%.
+
+This predates the seating model — HEAD ejected 93 of 100 on the identical
+layout — and it is **reported, not hidden**: `ejected_count` excludes those
+agents from every success metric, the completion notification carries the
+caveat, and `validation/verify_seating.py` raises a run-integrity warning.
+Reducing the streaming spawn to a rotating set of 12 entry points (rather than
+packing all N into a 2×2 m box, where the packer gave up and stacked them)
+improved an unfurnished room from 20% to 42% reach, but the real fix is a
+dispersed holding area for attendees who cannot join the line — a separate
+change to the queue model, not to the seating model. **Until then, treat
+JuPedSim Registration results on a furnished venue as unusable and read the
+builtin figures instead.**
 
 ## Performance
 

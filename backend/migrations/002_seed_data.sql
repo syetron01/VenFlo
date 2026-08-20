@@ -41,21 +41,26 @@ VALUES
 SELECT setval(pg_get_serial_sequence('project', 'proj_id'), 5);
 
 -- Assets
-INSERT INTO Asset (Asset_ID, Asset_Name, Asset_Category, Asset_Width, Asset_Length, Asset_Color, Asset_IsPro, Asset_CreatedBy)
+-- Asset_BehaviorRules (KB Table 10) is what the crowd engine reads to build the
+-- seating plan: {"seats": N, "seat_radius": m} seats occupants around the
+-- asset, {"type": "barrier"} / {"type": "booth"} makes it an obstacle only.
+-- Without it every placement is a wall and every occupant is a walker, which is
+-- what used to inflate Module 5's density figures.
+INSERT INTO Asset (Asset_ID, Asset_Name, Asset_Category, Asset_Width, Asset_Length, Asset_Color, Asset_IsPro, Asset_BehaviorRules, Asset_CreatedBy)
 VALUES
-(1,  'Round Table (6-seater)',    'Furniture & Seating', 1.5,  1.5,  '#8B4513', false, 3),
-(2,  'Rectangular Table (8-seater)', 'Furniture & Seating', 2.4, 0.9, '#A0522D', false, 3),
-(3,  'Folding Chair',             'Furniture & Seating', 0.45, 0.45, '#555555', false, 3),
-(4,  'VIP Lounge Sofa',           'Furniture & Seating', 2.0,  0.8,  '#8B0000', true,  3),
-(5,  'Cocktail High Table',       'Furniture & Seating', 0.8,  0.8,  '#DAA520', true,  3),
-(6,  'Stage Platform (Small)',    'Structures',          4.0,  3.0,  '#696969', false, 3),
-(7,  'Stage Platform (Large)',    'Structures',          8.0,  4.0,  '#808080', true,  3),
-(8,  'Exhibition Booth (3x3m)',   'Structures',          3.0,  3.0,  '#4169E1', false, 3),
-(9,  'Registration Desk',         'Structures',          2.0,  0.6,  '#2E8B57', false, 3),
-(10, 'Buffet Station',            'Structures',          3.0,  0.8,  '#CD853F', false, 3),
-(11, 'Emergency Exit Sign',       'Signage & Safety',    0.3,  0.2,  '#00FF00', false, 3),
-(12, 'Fire Extinguisher Station', 'Signage & Safety',    0.4,  0.3,  '#FF0000', false, 3),
-(13, 'Directional Signage',       'Signage & Safety',    0.3,  0.1,  '#0000FF', false, 3);
+(1,  'Round Table (6-seater)',    'Furniture & Seating', 1.5,  1.5,  '#8B4513', false, '{"seats": 6, "seat_radius": 0.55}', 3),
+(2,  'Rectangular Table (8-seater)', 'Furniture & Seating', 2.4, 0.9, '#A0522D', false, '{"seats": 8, "seat_radius": 0.55}', 3),
+(3,  'Folding Chair',             'Furniture & Seating', 0.45, 0.45, '#555555', false, '{"seats": 1, "seat_radius": 0.2}',  3),
+(4,  'VIP Lounge Sofa',           'Furniture & Seating', 2.0,  0.8,  '#8B0000', true,  '{"seats": 3, "seat_radius": 0.5}',  3),
+(5,  'Cocktail High Table',       'Furniture & Seating', 0.8,  0.8,  '#DAA520', true,  '{"seats": 4, "seat_radius": 0.5}',  3),
+(6,  'Stage Platform (Small)',    'Structures',          4.0,  3.0,  '#696969', false, '{"type": "barrier"}', 3),
+(7,  'Stage Platform (Large)',    'Structures',          8.0,  4.0,  '#808080', true,  '{"type": "barrier"}', 3),
+(8,  'Exhibition Booth (3x3m)',   'Structures',          3.0,  3.0,  '#4169E1', false, '{"type": "booth", "dwell_s": 120}', 3),
+(9,  'Registration Desk',         'Structures',          2.0,  0.6,  '#2E8B57', false, '{"type": "barrier"}', 3),
+(10, 'Buffet Station',            'Structures',          3.0,  0.8,  '#CD853F', false, '{"type": "barrier"}', 3),
+(11, 'Emergency Exit Sign',       'Signage & Safety',    0.3,  0.2,  '#00FF00', false, '{"type": "barrier"}', 3),
+(12, 'Fire Extinguisher Station', 'Signage & Safety',    0.4,  0.3,  '#FF0000', false, '{"type": "barrier"}', 3),
+(13, 'Directional Signage',       'Signage & Safety',    0.3,  0.1,  '#0000FF', false, '{"type": "barrier"}', 3);
 
 SELECT setval(pg_get_serial_sequence('asset', 'asset_id'), 13);
 

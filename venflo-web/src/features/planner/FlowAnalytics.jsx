@@ -469,7 +469,7 @@ export default function FlowAnalytics() {
             <div className="p-4 overflow-y-auto flex-1">
               <div className="mb-1.5">
                 <div className="flex items-center justify-between mb-2.5">
-                  <div className="text-xs font-bold text-venflo-text">Crowd Count Over Time</div>
+                  <div className="text-xs font-bold text-venflo-text" title="Occupants on their feet. Seated occupants count toward the occupant load but not toward congestion.">Walking Crowd Over Time</div>
                   {peakPoint && (
                     <div className="text-[10.5px] font-bold text-venflo-red bg-venflo-red-tint px-[7px] py-[3px] rounded-xl">
                       Peak: {peakPoint.active} @ {formatSeconds(peakPoint.t)}

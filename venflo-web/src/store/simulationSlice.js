@@ -71,6 +71,19 @@ function payloadToAnalytics(data) {
     phase: data.phase || null,
     // POST nests it under `metrics`; GET exposes `agent_count` at the top level
     agentCount: data.agent_count ?? data.metrics?.agent_count ?? null,
+    // Run integrity + seating plan. A run that could not seat, place or keep
+    // every occupant has to be able to say so on screen rather than presenting
+    // a bare percentage as a clean result.
+    integrity: {
+      requestedOccupancy: data.requested_occupancy ?? data.metrics?.requested_occupancy ?? null,
+      spawnFailedCount: data.spawn_failed_count ?? data.metrics?.spawn_failed_count ?? null,
+      ejectedCount: data.ejected_count ?? data.metrics?.ejected_count ?? null,
+      seatCapacity: data.seat_capacity ?? data.metrics?.seat_capacity ?? null,
+      unseatedCount: data.unseated_count ?? data.metrics?.unseated_count ?? null,
+      seatedStaticCount: data.seated_static_count ?? data.metrics?.seated_static_count ?? null,
+      participantCount: data.participant_count ?? data.metrics?.participant_count ?? null,
+      occupantLoad: data.occupant_load ?? data.metrics?.occupant_load ?? null,
+    },
     report: {
       Far_ID: data.Far_ID,
       Sim_ID: data.Sim_ID,

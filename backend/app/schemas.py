@@ -160,6 +160,11 @@ class AssetOut(BaseModel):
     Asset_Length: float
     Asset_Color: Optional[str] = None
     Asset_IsPro: bool = False
+    # KB Table 10 "Interaction/proximity rules for the solver" — JSON text.
+    # The simulation reads {"seats": N, "seat_radius": m} from it to build the
+    # seating plan, so it has to reach the client, not just the database.
+    Asset_BehaviorRules: Optional[str] = None
+    Asset_Constraints: Optional[str] = None
     Asset_CreatedBy: int
     Asset_CreatedAt: Optional[datetime] = None
 
@@ -174,6 +179,8 @@ class AssetCreate(BaseModel):
     Asset_Length: float
     Asset_Color: Optional[str] = None
     Asset_IsPro: bool = False
+    Asset_BehaviorRules: Optional[str] = None
+    Asset_Constraints: Optional[str] = None
 
 
 class AssetUpdate(BaseModel):
@@ -183,6 +190,8 @@ class AssetUpdate(BaseModel):
     Asset_Length: Optional[float] = None
     Asset_Color: Optional[str] = None
     Asset_IsPro: Optional[bool] = None
+    Asset_BehaviorRules: Optional[str] = None
+    Asset_Constraints: Optional[str] = None
 
 
 # ============================================================================

@@ -23,3 +23,8 @@ backend/validation/data/
 backend/validation/output/*
 !backend/validation/output/*.json
 !backend/validation/output/*.md
+
+# Agent tooling (vendored skills, not project source)
+.agents/
+.claude/skills/
+skills-lock.json

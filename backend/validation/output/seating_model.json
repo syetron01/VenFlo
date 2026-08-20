@@ -1,0 +1,337 @@
+{
+  "seating_plan": {
+    "seat_count": 80,
+    "min_seat_spacing_m": 0.821,
+    "seats_inside_furniture": 0,
+    "deterministic": true
+  },
+  "distribution_semantics": [
+    {
+      "phase": "Keynote Rush",
+      "distribution": {
+        "stage": 100,
+        "seated": 0
+      },
+      "ui_promise": "every seated occupant stands up and rushes the stage",
+      "engines": {
+        "jupedsim": {
+          "participant_count": 100,
+          "seated_static_count": 0,
+          "exited_count": 0,
+          "crowd_reach_percent": 100.0,
+          "unseated_count": 20,
+          "seat_capacity": 80,
+          "ejected_count": 0,
+          "occupant_load": 100,
+          "heatmap_max": 2.73
+        },
+        "builtin-sfm": {
+          "participant_count": 100,
+          "seated_static_count": 0,
+          "exited_count": 0,
+          "crowd_reach_percent": 100.0,
+          "unseated_count": 20,
+          "seat_capacity": 80,
+          "ejected_count": 0,
+          "occupant_load": 100,
+          "heatmap_max": 6.47
+        }
+      }
+    },
+    {
+      "phase": "Keynote Rush",
+      "distribution": {
+        "stage": 40,
+        "seated": 60
+      },
+      "ui_promise": "40% rush the stage, 60% stay in their chairs",
+      "engines": {
+        "jupedsim": {
+          "participant_count": 40,
+          "seated_static_count": 60,
+          "exited_count": 0,
+          "crowd_reach_percent": 100.0,
+          "unseated_count": 20,
+          "seat_capacity": 80,
+          "ejected_count": 0,
+          "occupant_load": 100,
+          "heatmap_max": 1.92
+        },
+        "builtin-sfm": {
+          "participant_count": 40,
+          "seated_static_count": 60,
+          "exited_count": 0,
+          "crowd_reach_percent": 100.0,
+          "unseated_count": 20,
+          "seat_capacity": 80,
+          "ejected_count": 0,
+          "occupant_load": 100,
+          "heatmap_max": 4.4
+        }
+      }
+    },
+    {
+      "phase": "Keynote Rush",
+      "distribution": {
+        "stage": 0,
+        "seated": 100
+      },
+      "ui_promise": "nobody takes part: no walkers, and therefore no density at all",
+      "engines": {
+        "jupedsim": {
+          "participant_count": 0,
+          "seated_static_count": 100,
+          "exited_count": 0,
+          "crowd_reach_percent": null,
+          "unseated_count": 20,
+          "seat_capacity": 80,
+          "ejected_count": 0,
+          "occupant_load": 100,
+          "heatmap_max": 0.0
+        },
+        "builtin-sfm": {
+          "participant_count": 0,
+          "seated_static_count": 100,
+          "exited_count": 0,
+          "crowd_reach_percent": null,
+          "unseated_count": 20,
+          "seat_capacity": 80,
+          "ejected_count": 0,
+          "occupant_load": 100,
+          "heatmap_max": 0.0
+        }
+      }
+    },
+    {
+      "phase": "Event Close",
+      "distribution": {
+        "exit": 100,
+        "seated": 0
+      },
+      "ui_promise": "the whole room evacuates",
+      "engines": {
+        "jupedsim": {
+          "participant_count": 100,
+          "seated_static_count": 0,
+          "exited_count": 100,
+          "crowd_reach_percent": 100.0,
+          "unseated_count": 20,
+          "seat_capacity": 80,
+          "ejected_count": 0,
+          "occupant_load": 100,
+          "heatmap_max": 1.71
+        },
+        "builtin-sfm": {
+          "participant_count": 100,
+          "seated_static_count": 0,
+          "exited_count": 98,
+          "crowd_reach_percent": 98.0,
+          "unseated_count": 20,
+          "seat_capacity": 80,
+          "ejected_count": 0,
+          "occupant_load": 100,
+          "heatmap_max": 1.01
+        }
+      }
+    },
+    {
+      "phase": "Event Close",
+      "distribution": {
+        "exit": 50,
+        "seated": 50
+      },
+      "ui_promise": "half evacuate; the other half stay seated and are reported as not evacuated",
+      "engines": {
+        "jupedsim": {
+          "participant_count": 50,
+          "seated_static_count": 50,
+          "exited_count": 50,
+          "crowd_reach_percent": 100.0,
+          "unseated_count": 20,
+          "seat_capacity": 80,
+          "ejected_count": 0,
+          "occupant_load": 100,
+          "heatmap_max": 1.18
+        },
+        "builtin-sfm": {
+          "participant_count": 50,
+          "seated_static_count": 50,
+          "exited_count": 49,
+          "crowd_reach_percent": 98.0,
+          "unseated_count": 20,
+          "seat_capacity": 80,
+          "ejected_count": 0,
+          "occupant_load": 100,
+          "heatmap_max": 0.99
+        }
+      }
+    },
+    {
+      "phase": "Lunch Break",
+      "distribution": {
+        "food": 100,
+        "comfort": 0,
+        "exit": 0
+      },
+      "ui_promise": "everyone queues at the buffet, then returns to their own seat",
+      "engines": {
+        "jupedsim": {
+          "participant_count": 100,
+          "seated_static_count": 0,
+          "exited_count": 0,
+          "crowd_reach_percent": 100.0,
+          "unseated_count": 20,
+          "seat_capacity": 80,
+          "ejected_count": 0,
+          "occupant_load": 100,
+          "heatmap_max": 2.95
+        },
+        "builtin-sfm": {
+          "participant_count": 100,
+          "seated_static_count": 0,
+          "exited_count": 0,
+          "crowd_reach_percent": 97.0,
+          "unseated_count": 20,
+          "seat_capacity": 80,
+          "ejected_count": 0,
+          "occupant_load": 100,
+          "heatmap_max": 3.41
+        }
+      }
+    },
+    {
+      "phase": "Lunch Break",
+      "distribution": {
+        "food": 0,
+        "comfort": 100,
+        "exit": 0
+      },
+      "ui_promise": "everyone walks to the comfort room",
+      "engines": {
+        "jupedsim": {
+          "participant_count": 100,
+          "seated_static_count": 0,
+          "exited_count": 0,
+          "crowd_reach_percent": 100.0,
+          "unseated_count": 20,
+          "seat_capacity": 80,
+          "ejected_count": 0,
+          "occupant_load": 100,
+          "heatmap_max": 3.06
+        },
+        "builtin-sfm": {
+          "participant_count": 100,
+          "seated_static_count": 0,
+          "exited_count": 0,
+          "crowd_reach_percent": 100.0,
+          "unseated_count": 20,
+          "seat_capacity": 80,
+          "ejected_count": 0,
+          "occupant_load": 100,
+          "heatmap_max": 5.87
+        }
+      }
+    },
+    {
+      "phase": "Lunch Break",
+      "distribution": {
+        "food": 0,
+        "comfort": 0,
+        "exit": 100
+      },
+      "ui_promise": "everyone leaves the venue",
+      "engines": {
+        "jupedsim": {
+          "participant_count": 100,
+          "seated_static_count": 0,
+          "exited_count": 100,
+          "crowd_reach_percent": 100.0,
+          "unseated_count": 20,
+          "seat_capacity": 80,
+          "ejected_count": 0,
+          "occupant_load": 100,
+          "heatmap_max": 1.66
+        },
+        "builtin-sfm": {
+          "participant_count": 100,
+          "seated_static_count": 0,
+          "exited_count": 98,
+          "crowd_reach_percent": 100.0,
+          "unseated_count": 20,
+          "seat_capacity": 80,
+          "ejected_count": 0,
+          "occupant_load": 100,
+          "heatmap_max": 1.02
+        }
+      }
+    },
+    {
+      "phase": "Registration",
+      "distribution": {},
+      "ui_promise": "the distribution is unused: everyone queues at the desk, then sits down",
+      "engines": {
+        "jupedsim": {
+          "participant_count": 100,
+          "seated_static_count": 0,
+          "exited_count": 0,
+          "crowd_reach_percent": 10.0,
+          "unseated_count": 20,
+          "seat_capacity": 80,
+          "ejected_count": 90,
+          "occupant_load": 100,
+          "heatmap_max": 1.18
+        },
+        "builtin-sfm": {
+          "participant_count": 100,
+          "seated_static_count": 0,
+          "exited_count": 0,
+          "crowd_reach_percent": 94.0,
+          "unseated_count": 20,
+          "seat_capacity": 80,
+          "ejected_count": 0,
+          "occupant_load": 100,
+          "heatmap_max": 3.33
+        }
+      }
+    },
+    {
+      "phase": "Registration",
+      "distribution": {
+        "food": 90,
+        "comfort": 5,
+        "exit": 5
+      },
+      "ui_promise": "identical to the empty distribution - the slider really is inert here",
+      "engines": {
+        "jupedsim": {
+          "participant_count": 100,
+          "seated_static_count": 0,
+          "exited_count": 0,
+          "crowd_reach_percent": 10.0,
+          "unseated_count": 20,
+          "seat_capacity": 80,
+          "ejected_count": 90,
+          "occupant_load": 100,
+          "heatmap_max": 1.18
+        },
+        "builtin-sfm": {
+          "participant_count": 100,
+          "seated_static_count": 0,
+          "exited_count": 0,
+          "crowd_reach_percent": 94.0,
+          "unseated_count": 20,
+          "seat_capacity": 80,
+          "ejected_count": 0,
+          "occupant_load": 100,
+          "heatmap_max": 3.33
+        }
+      }
+    }
+  ],
+  "registration_distribution_inert": true,
+  "failures": [],
+  "run_integrity_warnings": [
+    "Registration [jupedsim] lost 90 agent(s) to the geometry - the run is not physically simulable at these parameters",
+    "Registration [jupedsim] lost 90 agent(s) to the geometry - the run is not physically simulable at these parameters"
+  ]
+}

@@ -1,7 +1,7 @@
 """VenFlo database bootstrap — one command for new developers.
 
 Creates the database role + database (PostgreSQL with PostGIS) and applies
-migrations/001..005 in order. Safe to re-run: applied migrations are tracked
+migrations/001..007 in order. Safe to re-run: applied migrations are tracked
 in the `schema_migrations` table, and an existing untracked schema is
 backfilled so the script is a no-op on databases set up before tracking.
 

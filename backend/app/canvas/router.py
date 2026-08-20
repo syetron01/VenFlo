@@ -55,6 +55,8 @@ async def create_asset(
         Asset_Length=data.Asset_Length,
         Asset_Color=data.Asset_Color,
         Asset_IsPro=data.Asset_IsPro,
+        Asset_BehaviorRules=data.Asset_BehaviorRules,
+        Asset_Constraints=data.Asset_Constraints,
         Asset_CreatedBy=current_user.User_ID,
     )
     db.add(asset)
@@ -424,6 +426,8 @@ def _asset_to_response(a: Asset) -> dict:
         "Asset_Length": float(a.Asset_Length),
         "Asset_Color": a.Asset_Color,
         "Asset_IsPro": a.Asset_IsPro,
+        "Asset_BehaviorRules": a.Asset_BehaviorRules,
+        "Asset_Constraints": a.Asset_Constraints,
         "Asset_CreatedBy": a.Asset_CreatedBy,
         "Asset_CreatedAt": a.Asset_CreatedAt.isoformat() if a.Asset_CreatedAt else None,
     }

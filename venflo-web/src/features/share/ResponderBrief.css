@@ -1,0 +1,538 @@
+/* ==========================================================================
+   Emergency Response Brief — the public placard.
+
+   Read standing up, one-handed, by someone in a doorway who may be in poor
+   light and in a hurry. That audience sets every rule here:
+
+     - nothing below 4.5:1 against the ground, at any size. The old page used
+       white at 25–45% opacity for its provenance line, which measured around
+       2:1 — unreadable in daylight on a phone.
+     - the verdict comes before the data. A responder needs to know whether
+       there is anything wrong before they need to know what it is.
+     - meaning is never carried by colour alone. Every red thing also says
+       what is wrong in words.
+     - the three safety colours are the ones already used on signage:
+       green for egress, red for a hazard, amber for caution.
+
+   Scoped under `.rb` — this page is served outside the app shell.
+   ========================================================================== */
+
+.rb {
+  --rb-ground: #0A0C10;
+  --rb-panel: #14171E;
+  --rb-panel-2: #1B1F28;
+  --rb-line: #2A3040;
+
+  --rb-text: #FFFFFF;       /* 18.9:1 */
+  --rb-text-2: #B8C0CC;     /* 10.7:1 */
+  --rb-text-3: #8A93A3;     /*  6.3:1 — the floor, never go quieter */
+
+  --rb-danger: #FF5B5B;     /*  6.4:1 */
+  --rb-safe: #35D28A;       /* 10.1:1 */
+  --rb-warn: #FFB020;       /* 10.6:1 */
+
+  --rb-display: 'Archivo', 'Inter', system-ui, sans-serif;
+  --rb-body: 'Inter', system-ui, sans-serif;
+  --rb-mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--rb-ground);
+  color: var(--rb-text);
+  font-family: var(--rb-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+.rb *,
+.rb *::before,
+.rb *::after { box-sizing: border-box; }
+
+.rb h1, .rb h2 { font-family: var(--rb-display); margin: 0; }
+.rb p, .rb ul, .rb dl { margin: 0; }
+.rb ul { padding: 0; list-style: none; }
+
+.rb :focus-visible {
+  outline: 2px solid var(--rb-warn);
+  outline-offset: 2px;
+}
+
+/* --- Identification strip ------------------------------------------------- */
+
+.rb-bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 16px;
+  background: var(--rb-ground);
+  border-bottom: 1px solid var(--rb-line);
+}
+
+.rb-bar-title {
+  font-family: var(--rb-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--rb-text-2);
+}
+
+.rb-bar-cite {
+  font-family: var(--rb-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: var(--rb-text-3);
+  white-space: nowrap;
+}
+
+.rb-page {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 16px 16px 40px;
+}
+
+/* --- Shared label --------------------------------------------------------- */
+
+.rb-label {
+  font-family: var(--rb-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--rb-text-3);
+}
+
+/* --- The verdict ---------------------------------------------------------- */
+
+/* Document order is venue → verdict (sound heading order, and a screen
+   reader says where you are before what is wrong). Visual order is the
+   reverse, because a glance lands on the verdict. */
+.rb-lede { display: flex; flex-direction: column; }
+.rb-lede .rb-verdict { order: 1; }
+.rb-lede .rb-venue { order: 2; }
+
+.rb-verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+  padding: 16px;
+  border: 1px solid;
+  border-radius: 12px;
+  margin-bottom: 18px;
+}
+
+.rb-verdict-mark {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  margin-top: 1px;
+}
+
+.rb-verdict-head {
+  display: block;
+  font-family: var(--rb-display);
+  font-size: clamp(19px, 5.6vw, 23px);
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  line-height: 1.12;
+}
+
+.rb-verdict-sub {
+  display: block;
+  margin-top: 5px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--rb-text-2);
+}
+
+.rb-verdict--alarm { border-color: rgba(255, 91, 91, 0.5); background: rgba(255, 91, 91, 0.12); }
+.rb-verdict--alarm .rb-verdict-head { color: var(--rb-danger); }
+
+.rb-verdict--clear { border-color: rgba(53, 210, 138, 0.45); background: rgba(53, 210, 138, 0.1); }
+.rb-verdict--clear .rb-verdict-head { color: var(--rb-safe); }
+
+.rb-verdict--unknown { border-color: rgba(255, 176, 32, 0.5); background: rgba(255, 176, 32, 0.11); }
+.rb-verdict--unknown .rb-verdict-head { color: var(--rb-warn); }
+
+/* --- Venue identity ------------------------------------------------------- */
+
+.rb-venue { margin-bottom: 18px; }
+
+.rb-venue h1 {
+  font-size: clamp(24px, 7vw, 30px);
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: -0.022em;
+  text-wrap: balance;
+}
+
+.rb-venue-meta {
+  margin-top: 6px;
+  font-family: var(--rb-mono);
+  font-size: 12.5px;
+  color: var(--rb-text-2);
+}
+
+/* --- Hazard list ---------------------------------------------------------- */
+
+.rb-hazards {
+  border: 1px solid rgba(255, 91, 91, 0.4);
+  border-radius: 12px;
+  background: rgba(255, 91, 91, 0.07);
+  padding: 14px 16px;
+  margin-bottom: 18px;
+}
+
+.rb-hazards li {
+  display: flex;
+  gap: 11px;
+  padding: 9px 0;
+  border-bottom: 1px solid rgba(255, 91, 91, 0.18);
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: var(--rb-text);
+}
+.rb-hazards li:last-child { border-bottom: 0; padding-bottom: 0; }
+.rb-hazards li:first-of-type { padding-top: 10px; }
+
+.rb-hazards b {
+  flex: none;
+  font-family: var(--rb-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--rb-danger);
+  padding-top: 2px;
+  min-width: 18px;
+}
+
+/* --- The three decision numbers ------------------------------------------- */
+
+.rb-figures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.rb-figure {
+  border: 1px solid var(--rb-line);
+  border-radius: 12px;
+  background: var(--rb-panel);
+  padding: 12px 10px 13px;
+  text-align: center;
+  min-width: 0;
+}
+
+.rb-figure dt {
+  font-family: var(--rb-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--rb-text-3);
+}
+
+.rb-figure-value {
+  margin: 7px 0 0;
+  font-family: var(--rb-display);
+  font-size: clamp(30px, 9.5vw, 40px);
+  font-weight: 800;
+  line-height: 0.95;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--rb-text);
+}
+
+.rb-figure-sub {
+  margin: 7px 0 0;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--rb-text-2);
+}
+
+.rb-figure--alarm { border-color: rgba(255, 91, 91, 0.45); background: rgba(255, 91, 91, 0.09); }
+.rb-figure--alarm .rb-figure-value { color: var(--rb-danger); }
+.rb-figure--safe .rb-figure-value { color: var(--rb-safe); }
+
+/* --- Cards ---------------------------------------------------------------- */
+
+.rb-card {
+  border: 1px solid var(--rb-line);
+  border-radius: 12px;
+  background: var(--rb-panel);
+  padding: 14px 16px 16px;
+  margin-bottom: 14px;
+}
+
+.rb-card > .rb-label { display: block; margin-bottom: 11px; }
+
+.rb-note {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--rb-text-2);
+}
+
+.rb-card-note {
+  margin-top: 12px;
+  padding-top: 11px;
+  border-top: 1px solid var(--rb-line);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--rb-text-3);
+}
+
+/* --- Floor plan ----------------------------------------------------------- */
+
+.rb-plan {
+  width: 100%;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #11151C;
+}
+
+.rb-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-top: 11px;
+}
+
+.rb-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--rb-text-2);
+}
+
+.rb-legend i {
+  width: 14px;
+  height: 4px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.rb-legend i.dot { width: 9px; height: 9px; border-radius: 50%; }
+
+/* --- Exit inventory ------------------------------------------------------- */
+
+.rb-exit {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--rb-line);
+}
+.rb-exit:last-child { border-bottom: 0; padding-bottom: 0; }
+
+/* The badge is the whole point: the letter on the drawing and the letter in
+   this list are the same exit, so "B is undersized" is findable on the plan. */
+.rb-key {
+  flex: none;
+  width: 27px;
+  height: 27px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-family: var(--rb-mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: #06210F;
+  background: var(--rb-safe);
+}
+
+.rb-key--bad { background: var(--rb-danger); color: #2A0505; }
+
+.rb-exit-body { flex: 1; min-width: 0; }
+
+.rb-exit-name {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--rb-text);
+}
+
+.rb-exit-meta {
+  margin-top: 2px;
+  font-family: var(--rb-mono);
+  font-size: 11.5px;
+  color: var(--rb-text-3);
+}
+
+.rb-exit-width {
+  flex: none;
+  text-align: right;
+}
+
+.rb-exit-width b {
+  display: block;
+  font-family: var(--rb-display);
+  font-size: 17px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--rb-safe);
+}
+
+.rb-exit-width span {
+  display: block;
+  margin-top: 1px;
+  font-family: var(--rb-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--rb-text-3);
+}
+
+.rb-exit--bad .rb-exit-width b { color: var(--rb-danger); }
+.rb-exit--bad .rb-exit-width span { color: var(--rb-danger); }
+
+.rb-empty {
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--rb-danger);
+  font-weight: 600;
+}
+
+/* --- Label / value rows --------------------------------------------------- */
+
+.rb-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--rb-line);
+}
+.rb-row:last-of-type { border-bottom: 0; }
+
+.rb-row dt { font-size: 13px; color: var(--rb-text-2); }
+
+.rb-row dd {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--rb-text);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Footer --------------------------------------------------------------- */
+
+.rb-foot {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--rb-line);
+  text-align: center;
+}
+
+.rb-foot p {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--rb-text-3);
+}
+
+.rb-foot p + p { margin-top: 3px; }
+
+/* --- Gate: passcode, error, loading --------------------------------------- */
+
+.rb-gate {
+  border: 1px solid var(--rb-line);
+  border-radius: 12px;
+  background: var(--rb-panel);
+  padding: 22px 18px 20px;
+  margin-top: 8px;
+}
+
+.rb-gate h1 {
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.rb-gate p {
+  margin-top: 7px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--rb-text-2);
+}
+
+.rb-gate-mark { width: 34px; height: 34px; margin-bottom: 12px; }
+
+.rb-gate label { display: block; margin: 20px 0 7px; }
+
+.rb-code {
+  width: 100%;
+  padding: 14px 12px;
+  border: 1px solid var(--rb-line);
+  border-radius: 10px;
+  background: var(--rb-ground);
+  color: var(--rb-text);
+  font-family: var(--rb-mono);
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: 0.34em;
+  text-align: center;
+  text-indent: 0.34em;    /* re-centre: tracking pads the right edge only */
+  outline: none;
+}
+
+.rb-code:focus { border-color: var(--rb-warn); }
+
+.rb-gate-error {
+  margin-top: 11px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--rb-danger);
+}
+
+.rb-btn {
+  width: 100%;
+  margin-top: 18px;
+  padding: 15px 18px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--rb-text);
+  color: var(--rb-ground);
+  font-family: var(--rb-body);
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.rb-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+.rb-hint {
+  margin-top: 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--rb-text-3);
+  text-align: center;
+}
+
+/* --- Loading skeleton ----------------------------------------------------- */
+
+.rb-skel {
+  border-radius: 12px;
+  background: var(--rb-panel);
+  animation: rb-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes rb-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rb-skel { animation: none; }
+}
+
+/* --- Very small phones ---------------------------------------------------- */
+
+@media (max-width: 340px) {
+  .rb-figures { gap: 6px; }
+  .rb-figure { padding: 10px 6px 11px; }
+  .rb-bar-cite { display: none; }
+}

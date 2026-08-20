@@ -1,0 +1,69 @@
+"""Photo storage for venue capture.
+
+KB `26-chapter3-technology-stack-specifications.md` puts captured photos in
+Google Cloud Storage. That needs a bucket and credentials this checkout does
+not have, so files land on local disk under a configurable root and the stored
+Photo_URL is a path this API serves. The interface is deliberately the two
+functions a GCS backend would also implement, so swapping is a change here and
+nowhere else.
+
+Photos are content-addressed by project and corner, so re-shooting a corner
+overwrites it rather than accumulating orphans.
+"""
+
+import os
+import re
+from pathlib import Path
+
+ROOT = Path(os.getenv("VENFLO_MEDIA_ROOT", "media")).resolve()
+ALLOWED = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+MAX_BYTES = 12 * 1024 * 1024        # a phone photo; anything larger is a mistake
+
+_SAFE = re.compile(r"[^a-z0-9_-]+")
+
+
+def _safe(part):
+    return _SAFE.sub("-", str(part).lower()).strip("-") or "x"
+
+
+def validate(content_type, size):
+    """Reject what cannot be a corner photo before any of it is written."""
+    if content_type not in ALLOWED:
+        raise ValueError(
+            f"Unsupported image type '{content_type}'. Use JPEG, PNG or WebP.")
+    if size <= 0:
+        raise ValueError("The uploaded file was empty.")
+    if size > MAX_BYTES:
+        raise ValueError(
+            f"Image is {size // (1024 * 1024)} MB; the limit is {MAX_BYTES // (1024 * 1024)} MB.")
+
+
+def save(proj_id, corner, content_type, data):
+    """Write one corner photo, replacing any previous shot of that corner."""
+    validate(content_type, len(data))
+    folder = ROOT / f"project-{_safe(proj_id)}" / "capture"
+    folder.mkdir(parents=True, exist_ok=True)
+    # Drop older shots of this corner regardless of their extension.
+    for old in folder.glob(f"{_safe(corner)}.*"):
+        old.unlink(missing_ok=True)
+    path = folder / f"{_safe(corner)}{ALLOWED[content_type]}"
+    path.write_bytes(data)
+    return f"/capture/media/project-{_safe(proj_id)}/capture/{path.name}"
+
+
+def read(url):
+    """Load bytes back for a stored photo URL, or None if it has gone."""
+    rel = url.split("/capture/media/", 1)[-1]
+    path = (ROOT / rel).resolve()
+    # Containment check: a stored URL must never escape the media root.
+    if not str(path).startswith(str(ROOT)) or not path.is_file():
+        return None
+    return path.read_bytes()
+
+
+def resolve(relative):
+    """Absolute path for a media-relative URL, or None if it escapes the root."""
+    path = (ROOT / relative).resolve()
+    if not str(path).startswith(str(ROOT)) or not path.is_file():
+        return None
+    return path

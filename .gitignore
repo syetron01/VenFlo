@@ -9,6 +9,9 @@ dist-ssr/
 Thumbs.db
 *.log
 
+# Firecrawl CLI scratch output
+.firecrawl/
+
 # Python backend
 backend/.venv/
 __pycache__/
@@ -16,6 +19,9 @@ __pycache__/
 
 # Runtime simulation payloads + generated validation artifacts
 backend/storage/
+# Uploaded venue-capture photos. Keyed by project ID, so a dump from one
+# database is meaningless against another; re-capture rather than copy.
+backend/media/
 backend/validation/data/
 # Validation OUTPUT is defense evidence and is tracked, except the large
 # trajectory databases. SIMULATION-ENGINE.md cites these figures (RiMEA 6/12,

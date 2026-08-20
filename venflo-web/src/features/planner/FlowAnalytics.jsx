@@ -224,7 +224,7 @@ export default function FlowAnalytics() {
             )}
           </div>
           <Link to={`/planner/projects/${id}/simulation`} className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-[#132057]">
-            Back to Simulation
+            Back to Evacuation Simulation
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M10 6H2M6 2L2 6l4 4" stroke="white" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
           </Link>
         </div>
@@ -288,10 +288,10 @@ export default function FlowAnalytics() {
                 <div className="text-3xl mb-2">📊</div>
                 <div className="text-[13.5px] font-bold text-venflo-text mb-1.5">No simulation runs yet</div>
                 <p className="text-[11.5px] text-venflo-text-soft leading-relaxed mb-3">
-                  Run a crowd simulation from the Simulation screen, then come back here to inspect the heatmap and flow metrics.
+                  Run a crowd simulation from the Evacuation Simulation screen, then come back here to inspect the heatmap and flow metrics.
                 </p>
                 <Link to={`/planner/projects/${id}/simulation`} className="inline-block bg-venflo-blue text-white text-[11.5px] font-bold px-4 py-2 rounded-lg hover:bg-[#132057]">
-                  Go to Simulation →
+                  Go to Evacuation Simulation →
                 </Link>
               </div>
             </div>

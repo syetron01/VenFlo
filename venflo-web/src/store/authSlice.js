@@ -16,10 +16,10 @@ const initialState = {
 
 export const loginUser = createAsyncThunk(
   'auth/loginUser',
-  async ({ email }, { rejectWithValue }) => {
+  async ({ email, remember = false }, { rejectWithValue }) => {
     try {
       const data = await authApi.devLogin(email);
-      setToken(data.token);
+      setToken(data.token, { remember });
       return data.user;
     } catch (err) {
       return rejectWithValue(err.message);

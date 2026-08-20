@@ -9,9 +9,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from sqlalchemy.orm import selectinload
-from app.models import User, Project, ProjectVersion
+from app.models import User, Project, ProjectVersion, VenueType
 from app.schemas import ProjectCreate, ProjectUpdate, ProjectOut, ProjectListOut, ProjectVersionOut
 from app.auth.middleware import get_current_user
+from app.occupancy import normalize_occupancy_class
 from app.ownership import get_owned_project
 from database import get_db
 
@@ -62,6 +63,18 @@ async def create_project(
 ):
     # No project cap: tier gating is disabled (see auth/middleware.require_premium).
 
+    # Validate the venue type before inserting. A dangling Vntyp_ID used to
+    # surface as an unhandled ForeignKeyViolationError — a 500 that told the
+    # planner nothing and looked like the server was broken.
+    if data.Vntyp_ID is not None:
+        exists = await db.execute(
+            select(VenueType.Vntyp_ID).where(VenueType.Vntyp_ID == data.Vntyp_ID))
+        if exists.scalar_one_or_none() is None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Venue type {data.Vntyp_ID} does not exist. "
+                       f"Pick one from the venue type list, or leave it unset.")
+
     project = Project(
         Owner_ID=current_user.User_ID,
         Proj_Name=data.Proj_Name,
@@ -69,6 +82,7 @@ async def create_project(
         Proj_VenueName=data.Proj_VenueName,
         Proj_EventDate=data.Proj_EventDate,
         Proj_Occupancy=data.Proj_Occupancy,
+        Proj_OccupancyClass=normalize_occupancy_class(data.Proj_OccupancyClass),
     )
     db.add(project)
     await db.commit()
@@ -97,6 +111,10 @@ async def update_project(
 ):
     project = await _get_owned_project(proj_id, current_user.User_ID, db)
     for key, val in data.model_dump(exclude_unset=True).items():
+        # An unknown classification would leave the engine with no load-factor
+        # rule to read, so it is coerced rather than stored as-is.
+        if key == "Proj_OccupancyClass":
+            val = normalize_occupancy_class(val)
         setattr(project, key, val)
     await db.commit()
     await db.refresh(project)
@@ -130,6 +148,7 @@ async def duplicate_project(
         Proj_VenueName=source.Proj_VenueName,
         Proj_EventDate=source.Proj_EventDate,
         Proj_Occupancy=source.Proj_Occupancy,
+        Proj_OccupancyClass=source.Proj_OccupancyClass,
         Proj_Version=1,
     )
     db.add(clone)
@@ -199,6 +218,7 @@ def _project_to_response(p: Project) -> dict:
         "Proj_EventDate": p.Proj_EventDate.isoformat() if p.Proj_EventDate else None,
         "Proj_Status": p.Proj_Status,
         "Proj_Occupancy": p.Proj_Occupancy,
+        "Proj_OccupancyClass": normalize_occupancy_class(p.Proj_OccupancyClass),
         "Proj_Version": p.Proj_Version,
         "Proj_Thumbnail": p.Proj_Thumbnail,
         "Proj_CustomDimensions": _parse_json(p.Proj_CustomDimensions, None),

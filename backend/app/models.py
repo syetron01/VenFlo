@@ -82,6 +82,10 @@ class Project(Base):
     Proj_EventDate      = Column("Proj_EventDate", Date, nullable=True, quote=False)
     Proj_Status         = Column("Proj_Status", String(50), nullable=False, default="active", quote=False)
     Proj_Occupancy      = Column("Proj_Occupancy", Integer, nullable=True, quote=False)
+    # Which RA 9514 occupancy classification the layout is checked against.
+    # Selects the Occupant_Load_Factor rule — A-1 (concentrated, 0.65 sqm/person)
+    # vs A-2 (tables and chairs, 1.40) is a 2.15x swing in permitted occupancy.
+    Proj_OccupancyClass = Column("Proj_OccupancyClass", String(50), nullable=False, default="A-1", quote=False)
     Proj_Version        = Column("Proj_Version", Integer, nullable=False, default=1, quote=False)
     Proj_Thumbnail      = Column("Proj_Thumbnail", Text, nullable=True, quote=False)
     Proj_CreatedAt      = Column("Proj_CreatedAt", DateTime(timezone=True), server_default=func.now(), quote=False)
@@ -167,6 +171,22 @@ class VenueCapture(Base):
     Capture_OverallConfidence   = Column("Capture_OverallConfidence", String(20), nullable=True, quote=False)
     Capture_Status              = Column("Capture_Status", String(30), nullable=False, default="Pending Review", quote=False)
     Capture_CreatedAt           = Column("Capture_CreatedAt", DateTime(timezone=True), server_default=func.now(), quote=False)
+    # Calibration (migration 009). Photographs give shape but not size, so the
+    # reference length AND the pixel span it was measured across are both
+    # stored — that pair is what makes a derived dimension auditable.
+    Capture_RefLengthM          = Column("Capture_RefLengthM", Float, nullable=True, quote=False)
+    Capture_RefPixels           = Column("Capture_RefPixels", Float, nullable=True, quote=False)
+    Capture_RefImageWidth       = Column("Capture_RefImageWidth", Integer, nullable=True, quote=False)
+    # TRUE when the reference length was the model's estimate rather than a
+    # confirmed standard (migration 013). Caps the derived confidence.
+    Capture_RefEstimated        = Column("Capture_RefEstimated", Boolean, nullable=False, default=False, server_default="false", quote=False)
+    Capture_RefLabel            = Column("Capture_RefLabel", String(100), nullable=True, quote=False)
+    Capture_DerivedWidth        = Column("Capture_DerivedWidth", Float, nullable=True, quote=False)
+    Capture_DerivedHeight       = Column("Capture_DerivedHeight", Float, nullable=True, quote=False)
+    Capture_Diagnostics         = Column("Capture_Diagnostics", JSONB, nullable=True, quote=False)
+    # Wall outlines traced by the planner when the segmentation model is
+    # unreachable (migration 012). Same polygons, same measurement path.
+    Capture_ManualWalls         = Column("Capture_ManualWalls", JSONB, nullable=True, quote=False)
 
     project = relationship("Project", back_populates="venue_captures")
     photos  = relationship("CapturedPhoto", back_populates="capture", cascade="all, delete-orphan")
@@ -185,6 +205,11 @@ class CapturedPhoto(Base):
     Photo_ConfidenceScore   = Column("Photo_ConfidenceScore", Float, nullable=True, quote=False)
     Photo_ReferenceUsed     = Column("Photo_ReferenceUsed", String(100), nullable=True, quote=False)
     Photo_UploadedAt        = Column("Photo_UploadedAt", DateTime(timezone=True), server_default=func.now(), quote=False)
+    # Vision quality report (migration 009) — blur, exposure, resolution and
+    # the warnings shown to the planner, so a bad corner can be named.
+    Photo_Quality           = Column("Photo_Quality", JSONB, nullable=True, quote=False)
+    Photo_Width             = Column("Photo_Width", Integer, nullable=True, quote=False)
+    Photo_Height            = Column("Photo_Height", Integer, nullable=True, quote=False)
 
     capture = relationship("VenueCapture", back_populates="photos")
 
@@ -209,6 +234,9 @@ class FireCodeRule(Base):
     Frcode_UpdatedBy        = Column("Frcode_UpdatedBy", Integer, ForeignKey('User.User_ID'), nullable=False, quote=False)
     Frcode_UpdatedAt        = Column("Frcode_UpdatedAt", DateTime(timezone=True), server_default=func.now(), quote=False)
     Frcode_IsActive         = Column("Frcode_IsActive", Boolean, nullable=False, default=True, quote=False)
+    # Occupancy classification this rule is scoped to. NULL = applies to every
+    # classification (the case for every rule except the occupant load factor).
+    Frcode_OccupancyClass   = Column("Frcode_OccupancyClass", String(50), nullable=True, quote=False)
 
     updated_by_user = relationship("User", back_populates="firecode_rules", foreign_keys=[Frcode_UpdatedBy])
     violations      = relationship("ComplianceViolation", back_populates="rule")
@@ -384,6 +412,19 @@ class FireCodeArticle(Base):
     FrcA_Compliance     = Column("FrcA_Compliance", String(20), nullable=False, default="mandatory", quote=False)
     FrcA_RuleTag        = Column("FrcA_RuleTag", String(100), nullable=True, quote=False)
     FrcA_IsPinned       = Column("FrcA_IsPinned", Boolean, nullable=False, default=False, quote=False)
+    # Engine metric this article governs, matching the `metric` field of a
+    # compliance-check result. NULL means the article is narrative — the code
+    # requires it but VenFlo does not evaluate it, which the UI has to say
+    # plainly rather than leave a manual step looking covered.
+    FrcA_Metric         = Column("FrcA_Metric", String(80), nullable=True, quote=False)
+    FrcA_Why            = Column("FrcA_Why", Text, nullable=True, quote=False)
+    FrcA_HowChecked     = Column("FrcA_HowChecked", Text, nullable=True, quote=False)
+    # confirmed | partial | design-rule | unverified | reference — mirrors the
+    # verification_status block of backend/reference/bfp_ra9514_rules.json so a
+    # conservative in-house figure never reads as statute.
+    FrcA_Verification   = Column("FrcA_Verification", String(20), nullable=False, default="reference", quote=False)
+    FrcA_SourceUrl      = Column("FrcA_SourceUrl", Text, nullable=True, quote=False)
+    FrcA_Order          = Column("FrcA_Order", Integer, nullable=False, default=100, quote=False)
     FrcA_CreatedAt      = Column("FrcA_CreatedAt", DateTime(timezone=True), server_default=func.now(), quote=False)
     FrcA_UpdatedAt      = Column("FrcA_UpdatedAt", DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), quote=False)
 
@@ -416,8 +457,14 @@ class GuidelineItem(Base):
     CmpI_Text           = Column("CmpI_Text", Text, nullable=False, quote=False)
     CmpI_Done           = Column("CmpI_Done", Boolean, nullable=False, default=False, quote=False)
     CmpI_Order          = Column("CmpI_Order", Integer, nullable=False, default=0, quote=False)
+    CmpI_Detail         = Column("CmpI_Detail", Text, nullable=True, quote=False)
+    # Planner | Venue engineer | BFP — half a filing checklist is not the
+    # planner's own work, and a step with no owner does not get done.
+    CmpI_Owner          = Column("CmpI_Owner", String(60), nullable=True, quote=False)
+    FrcA_ID             = Column("FrcA_ID", Integer, ForeignKey('firecodearticle.FrcA_ID', ondelete="SET NULL"), nullable=True, quote=False)
 
     guideline = relationship("ComplianceGuideline", back_populates="items")
+    article   = relationship("FireCodeArticle")
 
 
 # ============================================================================

@@ -107,6 +107,8 @@ class ProjectCreate(BaseModel):
     Proj_VenueName: Optional[str] = None
     Proj_EventDate: Optional[date] = None
     Proj_Occupancy: Optional[int] = None
+    # RA 9514 occupancy classification — picks the occupant load factor.
+    Proj_OccupancyClass: Optional[str] = None
 
 
 class ProjectUpdate(BaseModel):
@@ -115,7 +117,7 @@ class ProjectUpdate(BaseModel):
     Proj_EventDate: Optional[date] = None
     Proj_Status: Optional[str] = None
     Proj_Occupancy: Optional[int] = None
-    Proj_CustomDimensions: Optional[dict] = None
+    Proj_OccupancyClass: Optional[str] = None
     Proj_CustomDimensions: Optional[dict] = None
 
 
@@ -128,6 +130,7 @@ class ProjectOut(BaseModel):
     Proj_EventDate: Optional[date] = None
     Proj_Status: str
     Proj_Occupancy: Optional[int] = None
+    Proj_OccupancyClass: Optional[str] = None
     Proj_Version: int = 1
     Proj_Thumbnail: Optional[str] = None
     Proj_CustomDimensions: Optional[dict] = None
@@ -232,6 +235,9 @@ class FireCodeRuleOut(BaseModel):
     Frcode_Section: Optional[str] = None
     Frcode_Title: str
     Frcode_Metric: str
+    # NULL = applies to every occupancy classification. Only the occupant load
+    # factor is currently scoped (A-1 vs A-2).
+    Frcode_OccupancyClass: Optional[str] = None
     Frcode_Value: float
     Frcode_Unit: Optional[str] = None
     Frcode_Operator: Optional[str] = None
@@ -326,6 +332,20 @@ class FireCodeArticleOut(BaseModel):
     FrcA_Compliance: str = "mandatory"
     FrcA_RuleTag: Optional[str] = None
     FrcA_IsPinned: bool = False
+    FrcA_Metric: Optional[str] = None
+    FrcA_Why: Optional[str] = None
+    FrcA_HowChecked: Optional[str] = None
+    FrcA_Verification: str = "reference"
+    FrcA_SourceUrl: Optional[str] = None
+    FrcA_Order: int = 100
+    # Denormalised from the linked FireCodeRule so the reference library can
+    # show the threshold the engine is actually enforcing today — the two drifted
+    # apart once already (migration 004 moved the aisle minimum, the article
+    # kept quoting the old figure).
+    FrcA_Threshold: Optional[float] = None
+    FrcA_ThresholdUnit: Optional[str] = None
+    FrcA_ThresholdOperator: Optional[str] = None
+    FrcA_RuleVersion: Optional[int] = None
 
     class Config:
         from_attributes = True
@@ -337,6 +357,12 @@ class GuidelineItemOut(BaseModel):
     CmpI_Text: str
     CmpI_Done: bool = False
     CmpI_Order: int = 0
+    CmpI_Detail: Optional[str] = None
+    CmpI_Owner: Optional[str] = None
+    FrcA_ID: Optional[int] = None
+    # Article title carried alongside the id so the checklist can label the link
+    # without the client holding the whole article list.
+    FrcA_Title: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -346,12 +372,29 @@ class GuidelineStageOut(BaseModel):
     CmpG_ID: int
     CmpG_Stage: str
     CmpG_Description: Optional[str] = None
+    # Rolled up from the items on read, never trusted from the column alone.
     CmpG_Status: str = "todo"
     CmpG_Order: int = 0
     items: list[GuidelineItemOut] = []
 
     class Config:
         from_attributes = True
+
+
+class OccupancyFactorOut(BaseModel):
+    """A row of the occupant-load quick reference, derived from live rules.
+
+    Every field comes from a FireCodeRule the engine reads, so the table cannot
+    quietly disagree with the check that uses it.
+    """
+    code: str
+    label: str
+    description: str
+    areaPerPerson: float
+    exitWidthMm: Optional[int] = None
+    section: Optional[str] = None
+    complianceLevel: str = "mandatory"
+    ruleVersion: Optional[int] = None
 
 
 # ============================================================================
@@ -400,3 +443,29 @@ class NlpQueryRequest(BaseModel):
 class NlpQueryResponse(BaseModel):
     query: str
     response: str
+
+
+# ============================================================================
+# LAYOUT ASSISTANT (chat over the heuristic constraint solver)
+# ============================================================================
+class AssistantTurn(BaseModel):
+    role: str                       # "user" | "assistant"
+    content: str
+
+
+class AssistantChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=1000)
+    # Prior turns, sent by the client — the assistant keeps no server-side
+    # session, so a reload starts a clean conversation rather than resuming a
+    # half-remembered one.
+    history: list[AssistantTurn] = []
+    # The point the planner clicked on the floor plan, in metres. This is the
+    # only place a coordinate may enter the assistant, and it comes from the
+    # planner, never from the language model.
+    focus: Optional[list[float]] = None
+    # The previous turn's command, so "four more" knows what "more" refers to.
+    previous: Optional[dict] = None
+
+
+class AssistantUndoRequest(BaseModel):
+    undo: list[dict] = []

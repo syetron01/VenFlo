@@ -38,15 +38,24 @@ function handleUnauthorized(status, path) {
 }
 
 export function getToken() {
-  return localStorage.getItem(TOKEN_KEY);
+  return sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY);
 }
 
-export function setToken(token) {
-  localStorage.setItem(TOKEN_KEY, token);
+/**
+ * Store the session token.
+ *
+ * "Keep me signed in" is the difference between the two stores: remembered
+ * sessions survive a browser restart in localStorage, the rest end with the
+ * tab. Previously the checkbox on the login form changed nothing at all.
+ */
+export function setToken(token, { remember = true } = {}) {
+  clearToken();
+  (remember ? localStorage : sessionStorage).setItem(TOKEN_KEY, token);
 }
 
 export function clearToken() {
   localStorage.removeItem(TOKEN_KEY);
+  sessionStorage.removeItem(TOKEN_KEY);
 }
 
 export async function apiFetch(path, options = {}) {

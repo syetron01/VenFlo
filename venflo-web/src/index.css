@@ -153,6 +153,46 @@ h1, h2, h3, h4 {
   font-size: 10px;
 }
 
+/* ── Regulations section ──
+   The reference pages read as a marked-up document: every figure and
+   citation is quoted, so they are set in the mono face with tabular
+   figures to keep the gauge column aligned down a whole chapter. */
+.font-mono {
+  font-variant-numeric: tabular-nums;
+}
+
+.reg-chevron {
+  transition: transform 0.15s ease;
+}
+
+.reg-bar {
+  transition: width 0.45s ease;
+}
+
+.reg-pulse {
+  animation: reg-pulse 1.4s ease-in-out infinite;
+}
+@keyframes reg-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+/* Disclosure summaries carry their own chevron */
+summary::-webkit-details-marker { display: none; }
+summary::marker { content: ''; }
+
+/* Motion is an accent here, never load-bearing — drop it on request. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 /* Konva.js transparent canvas */
 .konvajs-content {
   background: transparent !important;

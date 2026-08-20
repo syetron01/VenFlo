@@ -45,6 +45,7 @@ from app.models import (
     SimulationRun,
     User,
 )
+from app.occupancy import normalize_occupancy_class
 from app.ownership import get_owned_project
 from app.share.security import generate_token, hash_passcode, verify_passcode
 from database import get_db
@@ -237,13 +238,19 @@ async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
     occupancy = int(project.Proj_Occupancy or 0)
     floor_area = width * height
     load_factor = 0.65
+    # There is one load-factor rule per occupancy classification (A-1 at 0.65,
+    # A-2 at 1.40), so this must select by the project's classification —
+    # scalar_one_or_none() over the whole metric would raise on the second row.
+    occ_class = normalize_occupancy_class(project.Proj_OccupancyClass)
     lf_rule = await db.execute(
         select(FireCodeRule).where(
             FireCodeRule.Frcode_Metric == "Occupant_Load_Factor",
             FireCodeRule.Frcode_IsActive == True,  # noqa: E712
         )
     )
-    lf = lf_rule.scalar_one_or_none()
+    rows = lf_rule.scalars().all()
+    lf = (next((r for r in rows if r.Frcode_OccupancyClass == occ_class), None)
+          or next((r for r in rows if r.Frcode_OccupancyClass is None), None))
     if lf:
         load_factor = float(lf.Frcode_Value) or 0.65
     max_occupancy = int(floor_area / load_factor) if load_factor else None

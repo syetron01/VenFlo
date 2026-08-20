@@ -1,267 +1,759 @@
-import { useState } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { togglePinAsync } from '../../store/complianceSlice';
-import { IconSearch, IconBuilding, IconDoor, IconFireExtinguisher, IconThunder } from '../../components/icons/Icons';
+import { Link, useSearchParams } from 'react-router-dom';
+import { togglePinAsync, runCheckAsync } from '../../store/complianceSlice';
+import {
+  IconBuilding, IconDoor, IconFireExtinguisher,
+  IconDocument, IconUser, IconArrowRight,
+} from '../../components/icons/Icons';
+import {
+  PageHeader, SearchField, TabStrip, Sheet, SheetHead, SheetSkeleton,
+  Gauge, StatusMargin, DotLabel, Pill, Chevron, Empty, Disclosure, useSlashFocus,
+} from './regParts';
 
-const FILTER_CHIPS = ['ALL CHAPTERS', 'LAYOUT & EGRESS', 'EQUIPMENT PLACEMENT', 'CLEARANCE'];
+/* ─────────────────────────────────────────────────────────────
+   A code library is only useful if it answers the question the
+   planner actually has: "and does my room pass this?"
 
-const ARTICLE_ICON_MAP = {
-  'Building Design': IconBuilding,
-  'Occupancy': IconBuilding,
+   So the page is built as an inspection sheet rather than a feed:
+   every rule leads with the figure in force, set in the mono face
+   at a size you can scan a whole chapter by, with the engine's
+   verdict painted into the margin beside it. Rules the engine does
+   not evaluate carry a hollow plate reading "site check" — a manual
+   step must never read as covered.
+   ───────────────────────────────────────────────────────────── */
+
+const CHAPTER_ICON = {
   'Egress': IconDoor,
+  'Building Design': IconBuilding,
+  'Occupancy': IconUser,
   'Fire Systems': IconFireExtinguisher,
+  'Permits & Filing': IconDocument,
 };
+
+/* How well each figure is verified against RA 9514 RIRR 2019.
+   Mirrors backend/reference/bfp_ra9514_rules.json — a conservative
+   in-house rule should never be mistaken for statute. */
+const VERIFICATION = {
+  confirmed: {
+    label: 'Verified',
+    dot: '#1E8E5A',
+    chip: 'bg-venflo-green-tint text-venflo-green',
+    note: 'Figure confirmed against RA 9514 RIRR 2019.',
+  },
+  partial: {
+    label: 'Partly verified',
+    dot: '#E0A82E',
+    chip: 'bg-[#FDF3E0] text-[#B87A14]',
+    note: 'The legal minimum and the figure VenFlo enforces differ — read the article before relying on either.',
+  },
+  'design-rule': {
+    label: 'VenFlo design rule',
+    dot: '#1A2B6D',
+    chip: 'bg-venflo-blue-tint text-venflo-blue',
+    note: 'RA 9514 states the requirement without fixing a number. This threshold is VenFlo’s conservative reading of it.',
+  },
+  unverified: {
+    label: 'Pending verification',
+    dot: '#D33B3B',
+    chip: 'bg-venflo-red-tint text-venflo-red',
+    note: 'Not yet confirmed against the full RIRR text. Check it with your fire station before filing.',
+  },
+  reference: {
+    label: 'Reference',
+    dot: '#CDD1DC',
+    chip: 'bg-venflo-bg text-venflo-text-soft',
+    note: 'Background reference — no numeric threshold to enforce.',
+  },
+};
+
+const VERDICT = {
+  pass: { label: 'Passing', tone: 'pass' },
+  warn: { label: 'Warning', tone: 'warn' },
+  fail: { label: 'Failing', tone: 'fail' },
+};
+
+const OPERATOR = { '>=': '≥', '<=': '≤', '>': '>', '<': '<', '=': '=' };
+const UNIT = { meters: 'm', metres: 'm', 'sqm/person': 'sqm/pax' };
+
+/* Which of the three plates this rule earns. `metric` is the join to an engine
+   check, so it — not the presence of a number — decides whether the rule is
+   covered. A rule like the exit count is enforced without a single figure: its
+   requirement scales with occupant load. */
+function gaugeParts(article) {
+  const automated = !!article.metric;
+  if (article.threshold == null) {
+    return { state: automated ? 'derived' : 'site' };
+  }
+  // Two decimals for anything fractional, so the column aligns down a chapter
+  // instead of stepping in and out (0.90 / 1.12 / 22.70 / 45).
+  const raw = Number(article.threshold);
+  return {
+    state: 'figure',
+    operator: OPERATOR[article.thresholdOperator] || article.thresholdOperator || '',
+    value: Number.isInteger(raw) ? raw : raw.toFixed(2),
+    unit: UNIT[article.thresholdUnit] || article.thresholdUnit || '',
+  };
+}
 
 export default function RegulationsFireCode() {
   const dispatch = useDispatch();
-  const { kbArticles, complianceChecks } = useSelector((state) => state.compliance);
-  const { currentUser } = useSelector((state) => state.auth);
+  const { kbArticles, occupancyFactors, checkSummary, status, error } = useSelector((s) => s.compliance);
+  const { projects } = useSelector((s) => s.projects);
+
   const [search, setSearch] = useState('');
-  const [activeFilter, setActiveFilter] = useState('ALL CHAPTERS');
+  const [chapter, setChapter] = useState('All');
+  const [projectId, setProjectId] = useState(null);
+  // Local, not the slice's shared `status`: that flag is set by every compliance
+  // thunk, so the Run button would sit disabled during unrelated page loads.
+  const [running, setRunning] = useState(false);
 
-  /* -- Filtering -- */
-  const chapterMap = {
-    'ALL CHAPTERS': null,
-    'LAYOUT & EGRESS': ['Building Design', 'Egress'],
-    'EQUIPMENT PLACEMENT': ['Fire Systems'],
-    'CLEARANCE': ['Building Design', 'Occupancy'],
-  };
+  const searchRef = useRef(null);
+  useSlashFocus(searchRef);
 
-  const filtered = kbArticles.filter((a) => {
-    if (search && !a.title.toLowerCase().includes(search.toLowerCase()) && !a.section.toLowerCase().includes(search.toLowerCase())) return false;
-    const allowed = chapterMap[activeFilter];
-    if (allowed && !allowed.includes(a.chapter)) return false;
-    return true;
-  });
+  // The Compliance Guidelines checklist links straight to the article behind a
+  // step (?article=12). Landing on a list of seventeen rules would waste that,
+  // so the target opens and scrolls itself into view.
+  const [searchParams] = useSearchParams();
+  const focusId = Number(searchParams.get('article')) || null;
+
+  /* Default to the project most likely to be on the planner's desk: the
+     active one touched last. Only set once, so switching does not snap back. */
+  useEffect(() => {
+    if (projectId != null || projects.length === 0) return;
+    const active = projects.filter((p) => p.Proj_Status === 'active');
+    const pool = active.length ? active : projects;
+    // Tie-break on id: several projects can share a null timestamp, and a sort
+    // that leaves those ties to list order picks a different default on every
+    // load, which reads as the page forgetting your choice.
+    const newest = [...pool].sort((a, b) => {
+      const diff = new Date(b.Proj_UpdatedAt || 0) - new Date(a.Proj_UpdatedAt || 0);
+      return diff !== 0 ? diff : b.Proj_ID - a.Proj_ID;
+    })[0];
+    setProjectId(newest?.Proj_ID ?? null);
+  }, [projects, projectId]);
+
+  const project = projects.find((p) => p.Proj_ID === projectId) || null;
+  const summary = projectId != null ? checkSummary[projectId] : null;
+
+  /* metric -> the engine's verdict on this project, for the margin on each row */
+  const verdictByMetric = useMemo(() => {
+    const map = {};
+    (summary?.checks || []).forEach((c) => { map[c.metric] = c; });
+    return map;
+  }, [summary]);
+
+  /* ---- Chapters, in the curated order the API returns ---- */
+  const chapters = useMemo(() => {
+    const seen = [];
+    kbArticles.forEach((a) => { if (!seen.includes(a.chapter)) seen.push(a.chapter); });
+    return seen.map((name) => ({
+      name,
+      count: kbArticles.filter((a) => a.chapter === name).length,
+    }));
+  }, [kbArticles]);
+
+  /* ---- Filtering ---- */
+  const query = search.trim().toLowerCase();
+  const filtered = useMemo(() => kbArticles.filter((a) => {
+    if (chapter !== 'All' && a.chapter !== chapter) return false;
+    if (!query) return true;
+    return [a.title, a.section, a.plainText, a.why, a.ruleTag, a.metric]
+      .some((f) => f && f.toLowerCase().includes(query));
+  }), [kbArticles, chapter, query]);
 
   const pinned = filtered.filter((a) => a.isPinned);
-  const unpinned = filtered.filter((a) => !a.isPinned);
+  const rest = filtered.filter((a) => !a.isPinned);
 
-  /* -- Score calculation -- */
-  const okCount = complianceChecks.filter((c) => c.status === 'ok').length;
-  const totalCount = complianceChecks.length;
-  const score = Math.round((okCount / totalCount) * 100);
-  const passedText = `${okCount} of ${totalCount} checks passed`;
+  /* Group the unpinned rules by chapter so the library reads as a walk
+     through egress design rather than a flat list. */
+  const grouped = useMemo(() => {
+    const out = [];
+    rest.forEach((a) => {
+      const group = out.find((g) => g.chapter === a.chapter);
+      if (group) group.articles.push(a);
+      else out.push({ chapter: a.chapter, articles: [a] });
+    });
+    return out;
+  }, [rest]);
+
+  const loading = status === 'loading' && kbArticles.length === 0;
+  const isFiltered = query !== '' || chapter !== 'All';
+  const clearFilters = () => { setSearch(''); setChapter('All'); };
+
+  const runCheck = async () => {
+    if (projectId == null || running) return;
+    setRunning(true);
+    try { await dispatch(runCheckAsync(projectId)); } finally { setRunning(false); }
+  };
+
+  const hint = kbArticles.length === 0
+    ? null
+    : isFiltered
+      ? `${filtered.length} of ${kbArticles.length} rules match`
+      : `${kbArticles.length} rules · ${kbArticles.filter((a) => a.metric).length} checked automatically`;
+
+  const tabs = [
+    { key: 'All', label: 'All chapters', count: kbArticles.length },
+    ...chapters.map((c) => ({ key: c.name, label: c.name, count: c.count })),
+  ];
 
   return (
     <div className="space-y-5">
-      {/* Badge + Title */}
-      <div>
-        <span className="inline-flex bg-venflo-blue text-white text-[11px] font-bold tracking-wider px-2.5 py-1 rounded-md mb-2">RA 9514</span>
-        <h1 className="text-[22px] font-bold text-venflo-gray-900" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Fire Code for Event Floor Plans: RA 9514 &amp; NFPA 101 Reference</h1>
-        <p className="text-[13px] text-venflo-text-soft mt-1">Specialized compliance guidelines for assembly occupancy, event layouts, and temporary structures under the Philippine Fire Code.</p>
+      <PageHeader
+        eyebrow="RA 9514 · RIRR 2019 · NFPA 101"
+        title="Fire Code References"
+        lede="What the code asks for, why it asks, and the figure VenFlo enforces — in plain language. Pick a
+          project and each rule shows how your own layout measures up."
+        aside={
+          <ProjectPicker
+            projects={projects}
+            projectId={projectId}
+            onSelect={setProjectId}
+            summary={summary}
+            running={running}
+            onRun={runCheck}
+          />
+        }
+      />
+
+      <div className="space-y-3.5">
+        <SearchField
+          inputRef={searchRef}
+          value={search}
+          onChange={setSearch}
+          label="Search fire code references"
+          placeholder="Search by rule, section, or what you are trying to fix — “aisle”, “exit width”, “how many exits”"
+          hint={hint}
+        />
+        {chapters.length > 0 && (
+          <TabStrip tabs={tabs} active={chapter} onSelect={setChapter} ariaLabel="Filter by chapter" />
+        )}
       </div>
 
-      {/* Search */}
-      <div className="bg-white rounded-lg border border-venflo-border flex items-center gap-2.5 px-3.5 py-3">
-        <IconSearch size={15} className="text-venflo-text-soft" />
-        <input type="text" value={search} onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search by Article, Section, Keyword..." className="flex-1 outline-none text-[13px] text-venflo-text placeholder:text-venflo-text-soft" />
-      </div>
-
-      {/* Filter Chips */}
-      <div className="flex gap-2 flex-wrap">
-        {FILTER_CHIPS.map((chip) => (
-          <button key={chip} onClick={() => setActiveFilter(chip)}
-            className={`px-4 py-2 rounded-lg text-[12px] font-bold border transition-colors ${
-              activeFilter === chip
-                ? 'bg-venflo-blue text-white border-venflo-blue'
-                : 'bg-white text-venflo-text-soft border-venflo-border hover:bg-[#F7F8FC]'
-            }`}>
-            {chip}
-          </button>
-        ))}
-      </div>
-
-      {/* Two-Column Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-5">
-        {/* Left Column */}
+      <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5 items-start">
         <div className="space-y-4">
-          {/* Pinned Section */}
+          {loading && <SheetSkeleton />}
+
+          {!loading && kbArticles.length === 0 && (
+            <Empty
+              title="No references loaded"
+              body={error || 'The knowledge base is empty. Run the database migrations to seed the RA 9514 reference set.'}
+            />
+          )}
+
+          {!loading && kbArticles.length > 0 && filtered.length === 0 && (
+            <Empty
+              title="Nothing matches that"
+              body={`No rule mentions “${search || chapter}”. Try a shorter term, or open a different chapter.`}
+              action={
+                <button
+                  onClick={clearFilters}
+                  className="text-[12.5px] font-bold text-venflo-blue hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue rounded"
+                >
+                  Show every chapter
+                </button>
+              }
+            />
+          )}
+
           {pinned.length > 0 && (
-            <div>
-              <h2 className="text-[11px] font-bold text-venflo-text-soft tracking-widest uppercase mb-2.5">📌 Pinned</h2>
-              <div className="space-y-2.5">
-                {pinned.map((a) => (
-                  <ArticleCard key={a.id} article={a} onTogglePin={() => dispatch(togglePinAsync(a.id))} />
-                ))}
-              </div>
-            </div>
+            <Sheet className="ring-1 ring-venflo-accent/25">
+              <SheetHead icon={IconPinSolid} title="Pinned" meta={`${pinned.length}`} />
+              <RuleList
+                articles={pinned}
+                verdictByMetric={verdictByMetric}
+                hasProject={!!project}
+                focusId={focusId}
+                onTogglePin={(id) => dispatch(togglePinAsync(id))}
+              />
+            </Sheet>
           )}
 
-          {/* All Articles */}
-          <div>
-            <h2 className="text-[11px] font-bold text-venflo-text-soft tracking-widest uppercase mb-2.5">All References ({unpinned.length})</h2>
-            <div className="space-y-2.5">
-              {unpinned.map((a) => (
-                <ArticleCard key={a.id} article={a} onTogglePin={() => dispatch(togglePinAsync(a.id))} />
-              ))}
-            </div>
-            {filtered.length === 0 && <p className="text-sm text-venflo-text-soft text-center py-8">No matching fire code references found.</p>}
-          </div>
-
-          {/* Quick Reference Table */}
-          <QuickReferenceTable />
-        </div>
-
-        {/* Right Side Panel */}
-        <div className="lg:sticky lg:top-6 self-start space-y-4">
-          <ScorePanel score={score} passedText={passedText} checks={complianceChecks} />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ───────── Article Card ───────── */
-function ArticleCard({ article, onTogglePin }) {
-  const [expanded, setExpanded] = useState(false);
-  const IconComp = ARTICLE_ICON_MAP[article.chapter] || IconBuilding;
-
-  return (
-    <div className="bg-white rounded-xl border border-venflo-border p-4">
-      <div className="flex gap-3.5">
-        {/* Icon square */}
-        <div className="w-[38px] h-[38px] rounded-[9px] bg-venflo-navy-tint flex items-center justify-center flex-shrink-0 text-venflo-blue">
-          <IconComp size={18} />
-        </div>
-        {/* Body */}
-        <div className="flex-1 min-w-0">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h3 className="text-[15px] font-bold text-venflo-gray-900 leading-tight">{article.title}</h3>
-              <p className="text-[11.5px] text-venflo-text-soft mt-0.5">{article.section}</p>
-            </div>
-            <button onClick={onTogglePin} className={`text-sm flex-shrink-0 mt-0.5 ${article.isPinned ? 'text-venflo-accent' : 'text-venflo-text-soft hover:text-venflo-accent'}`} title={article.isPinned ? 'Unpin' : 'Pin'}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill={article.isPinned ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8">
-                <path d="M12 2L3 7v6c0 5 4 8.5 9 9 5-.5 9-4 9-9V7l-9-5z" />
-              </svg>
-            </button>
-          </div>
-          {expanded && (
-            <p className="text-[12.5px] text-venflo-text-soft mt-2.5 leading-relaxed">{article.plainText}</p>
-          )}
-          {/* Footer: compliance tag + rule tag */}
-          <div className="flex items-center gap-2.5 mt-2.5">
-            <span className={`inline-flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wide ${
-              article.compliance === 'mandatory' ? 'text-venflo-red' : 'text-venflo-blue'
-            }`}>
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none"><path d="M12 3l9 16H3l9-16z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"/></svg>
-              {article.compliance}
-            </span>
-            {article.ruleTag && (
-              <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-venflo-text-soft bg-venflo-bg px-2 py-0.5 rounded-full">
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="8" r="3.5" stroke="currentColor" strokeWidth="1.6"/><path d="M5 20c1.2-3.5 4-5.5 7-5.5s5.8 2 7 5.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>
-                {article.ruleTag}
-              </span>
-            )}
-          </div>
-          <button onClick={() => setExpanded(!expanded)}
-            className="text-[11.5px] text-venflo-blue hover:underline font-semibold mt-2">
-            {expanded ? 'Show Less' : 'Read More'}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ───────── Quick Reference Table ───────── */
-function QuickReferenceTable() {
-  const { occupancyFactors } = useSelector((state) => state.compliance);
-
-  return (
-    <div className="bg-white rounded-xl border border-venflo-border overflow-hidden">
-      <div className="px-5 py-4 border-b border-venflo-border">
-        <h3 className="text-[14px] font-bold text-venflo-gray-900">Quick Reference: Occupancy Load Factors</h3>
-      </div>
-      <table className="w-full text-[12.5px]">
-        <thead>
-          <tr className="bg-venflo-bg text-venflo-text-soft text-[11px] font-bold tracking-wider uppercase">
-            <td className="px-5 py-2.5">Occupancy Type</td>
-            <td className="px-5 py-2.5">Area / Person (sqm)</td>
-            <td className="px-5 py-2.5">Exit Width (mm)</td>
-            <td className="px-5 py-2.5">Status</td>
-          </tr>
-        </thead>
-        <tbody>
-          {occupancyFactors.map((row, i) => (
-            <tr key={i} className="border-t border-venflo-border">
-              <td className="px-5 py-3 font-semibold text-venflo-gray-900">{row.type}</td>
-              <td className="px-5 py-3 text-venflo-text-soft">{row.areaPerPerson.toFixed(2)}</td>
-              <td className="px-5 py-3 text-venflo-text-soft">{row.exitWidth}</td>
-              <td className="px-5 py-3">
-                <span className={`status-chip ${row.status}`}>{row.status}</span>
-              </td>
-            </tr>
+          {grouped.map((group) => (
+            <Sheet key={group.chapter}>
+              <SheetHead
+                icon={CHAPTER_ICON[group.chapter] || IconDocument}
+                title={group.chapter}
+                meta={`${group.articles.length} ${group.articles.length === 1 ? 'rule' : 'rules'}`}
+              />
+              <RuleList
+                articles={group.articles}
+                verdictByMetric={verdictByMetric}
+                hasProject={!!project}
+                focusId={focusId}
+                onTogglePin={(id) => dispatch(togglePinAsync(id))}
+              />
+            </Sheet>
           ))}
-        </tbody>
-      </table>
+
+          {/* Not while the library itself is empty — a populated quick reference
+              under "No references loaded" reads as a half-broken page. */}
+          {!isFiltered && !loading && kbArticles.length > 0 && (
+            <OccupancyReference rows={occupancyFactors} />
+          )}
+        </div>
+
+        {/* ── Right rail ──
+            The rail scrolls as one region rather than nesting a capped list
+            inside a pinned panel: a sticky block taller than the viewport puts
+            its own footer out of reach. */}
+        <div className="lg:sticky lg:top-6 self-start space-y-4 lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto lg:pr-0.5">
+          <VerdictPanel
+            projects={projects}
+            project={project}
+            summary={summary}
+            running={running}
+            onRun={runCheck}
+          />
+          <VerificationLegend />
+        </div>
+      </div>
     </div>
   );
 }
 
-/* ───────── Score Panel (Right Column) ───────── */
-function ScorePanel({ score, passedText, checks }) {
-  const size = 140;
-  const strokeWidth = 12;
-  const radius = (size - strokeWidth) / 2;
-  const circumference = 2 * Math.PI * radius;
-  const offset = circumference - (score / 100) * circumference;
+/* ───────── Header control ─────────
+   The project sits in the header because it changes what every row on
+   the page means — it is not a rail-level preference. */
+function ProjectPicker({ projects, projectId, onSelect, summary, running, onRun }) {
+  if (projects.length === 0) {
+    return (
+      <div className="bg-white border border-venflo-border rounded-xl px-4 py-3.5 lg:w-[300px]">
+        <p className="text-[12.5px] font-bold text-venflo-gray-900">No project to measure yet</p>
+        <p className="text-[11.5px] text-venflo-text-soft mt-1 leading-relaxed">
+          Lay out a room and every rule here reports your own figures beside the code&rsquo;s.
+        </p>
+        <Link
+          to="/planner/projects"
+          className="inline-flex items-center gap-1.5 text-[12px] font-bold text-venflo-blue hover:underline mt-2"
+        >
+          Go to projects <IconArrowRight size={12} />
+        </Link>
+      </div>
+    );
+  }
 
   return (
-    <div className="bg-white rounded-xl border border-venflo-border p-5 space-y-4">
-      <div>
-        <h3 className="text-[15px] font-bold text-venflo-gray-900">Overall Compliance Score</h3>
-        <p className="text-[11.5px] text-venflo-text-soft mt-0.5">Tech Summit 2026 — Floor Plan v3</p>
-      </div>
-
-      {/* Score Ring */}
-      <div className="flex flex-col items-center">
-        <div className="relative flex flex-col items-center">
-          <svg width={size} height={size}>
-            <circle cx={size / 2} cy={size / 2} r={radius} stroke="#E2E5EE" strokeWidth={strokeWidth} fill="none" />
-            <circle cx={size / 2} cy={size / 2} r={radius} stroke="#1E8E5A" strokeWidth={strokeWidth} fill="none"
-              strokeDasharray={circumference} strokeDashoffset={offset} strokeLinecap="round"
-              transform={`rotate(-90 ${size / 2} ${size / 2})`} />
-          </svg>
-          <div className="absolute inset-0 flex flex-col items-center justify-center">
-            <span className="text-[28px] font-bold text-venflo-green" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>{score}%</span>
-            <span className="text-[11px] text-venflo-text-soft font-semibold">{passedText}</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Check List */}
-      <div className="space-y-2">
-        {checks.map((check) => (
-          <div key={check.id} className="flex items-center gap-2.5">
-            {check.status === 'ok' ? (
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="#1E8E5A" strokeWidth="1.4"/><path d="M8 12l3 3 5-5" stroke="#1E8E5A" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
-            ) : check.status === 'warn' ? (
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M12 3l9 16H3l9-16z" stroke="#E0A82E" strokeWidth="1.6" strokeLinejoin="round"/><circle cx="12" cy="17.5" r="1" fill="#E0A82E"/><path d="M12 10v4" stroke="#E0A82E" strokeWidth="1.6" strokeLinecap="round"/></svg>
-            ) : (
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="#CBD0DE" strokeWidth="1.4"/></svg>
-            )}
-            <div>
-              <p className="text-[13px] font-semibold text-venflo-gray-900 leading-tight">{check.label}</p>
-              <p className="text-[11px] text-venflo-text-soft">{check.detail}</p>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* CTA */}
-      <div className="bg-venflo-blue rounded-lg p-4 text-white space-y-2.5">
-        <div className="flex items-center gap-2">
-          <IconThunder size={15} />
-          <span className="text-[13px] font-bold">Run Compliance Check</span>
-        </div>
-        <p className="text-[11.5px] text-white/70 leading-relaxed">Re-scan the current floor plan against this chapter.</p>
-        <button className="w-full bg-white text-venflo-blue text-[13px] font-bold py-2.5 rounded-lg hover:bg-white/95 transition-colors">
-          Run Check Now
+    <div className="bg-white border border-venflo-border rounded-xl p-3.5 lg:w-[300px]">
+      <label
+        htmlFor="verdict-project"
+        className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.16em] text-venflo-text-soft"
+      >
+        Measuring against
+      </label>
+      <div className="flex gap-2 mt-1.5">
+        <select
+          id="verdict-project"
+          value={projectId ?? ''}
+          onChange={(e) => onSelect(Number(e.target.value))}
+          className="flex-1 min-w-0 bg-white border border-venflo-border rounded-lg px-2.5 h-9 text-[13px] font-semibold text-venflo-text outline-none focus:border-venflo-blue transition-colors"
+        >
+          {projects.map((p) => (
+            <option key={p.Proj_ID} value={p.Proj_ID}>{p.Proj_Name}</option>
+          ))}
+        </select>
+        <button
+          onClick={onRun}
+          disabled={running || projectId == null}
+          className="flex-shrink-0 bg-venflo-blue text-white text-[12.5px] font-bold px-3.5 h-9 rounded-lg hover:bg-venflo-blue-light disabled:opacity-60 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue focus-visible:ring-offset-1"
+        >
+          {running ? 'Checking…' : summary ? 'Re-check' : 'Run check'}
         </button>
       </div>
     </div>
+  );
+}
+
+/* ───────── The ledger ───────── */
+function RuleList({ articles, verdictByMetric, hasProject, focusId, onTogglePin }) {
+  return (
+    <div className="divide-y divide-venflo-border">
+      {articles.map((a) => (
+        <RuleRow
+          key={a.id}
+          article={a}
+          verdict={verdictByMetric[a.metric]}
+          hasProject={hasProject}
+          focused={a.id === focusId}
+          onTogglePin={() => onTogglePin(a.id)}
+        />
+      ))}
+    </div>
+  );
+}
+
+/* Collapsed: the figure in force, what the rule is, and where this layout
+   stands on it. Expanded: the requirement, why it exists, how it is measured. */
+function RuleRow({ article, verdict, hasProject, focused, onTogglePin }) {
+  const [open, setOpen] = useState(!!focused);
+  const ref = useRef(null);
+  const verification = VERIFICATION[article.verification] || VERIFICATION.reference;
+  const gauge = gaugeParts(article);
+  const automated = !!article.metric;
+  const marginStatus = automated && hasProject ? verdict?.status : null;
+
+  useEffect(() => {
+    if (!focused || !ref.current) return;
+    // The CSS reduced-motion guard cannot reach a scripted scroll, so honour it here.
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    ref.current.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' });
+  }, [focused]);
+
+  return (
+    <article
+      ref={ref}
+      className={`group/row relative transition-colors ${focused ? 'bg-venflo-blue-tint/40' : 'hover:bg-[#FBFCFE]'}`}
+    >
+      <StatusMargin status={marginStatus} />
+      <div className="flex">
+        <Gauge {...gauge} />
+
+        <div className="flex-1 min-w-0 px-3.5 sm:px-4 py-3">
+          <div className="flex items-start justify-between gap-2.5">
+            <button
+              onClick={() => setOpen(!open)}
+              aria-expanded={open}
+              className="min-w-0 text-left group focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue rounded"
+            >
+              <h3 className="text-[14.5px] font-bold text-venflo-gray-900 leading-snug group-hover:text-venflo-blue transition-colors">
+                {article.title}
+              </h3>
+            </button>
+
+            <div className="flex items-center gap-2 flex-shrink-0">
+              <VerdictTag automated={automated} verdict={verdict} hasProject={hasProject} />
+              <button
+                onClick={onTogglePin}
+                aria-pressed={article.isPinned}
+                aria-label={article.isPinned ? `Unpin ${article.title}` : `Pin ${article.title}`}
+                /* Quiet until you reach for it — but hover is not a thing on
+                   touch, so below `sm` it stays put. */
+                className={`p-1 -m-0.5 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue transition-opacity ${
+                  article.isPinned
+                    ? 'text-venflo-accent'
+                    : 'text-venflo-gray-300 hover:text-venflo-accent opacity-0 max-sm:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100'
+                }`}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill={article.isPinned ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8">
+                  <path d="M12 2L3 7v6c0 5 4 8.5 9 9 5-.5 9-4 9-9V7l-9-5z" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          {/* Citation line: everything quoted, set in the mono face */}
+          <div className="flex items-center gap-x-3 gap-y-1 mt-1.5 flex-wrap">
+            <span className="font-mono text-[10.5px] text-venflo-text-soft tabular-nums">{article.section}</span>
+            <span
+              className={`text-[10.5px] font-bold uppercase tracking-[0.08em] ${
+                article.compliance === 'mandatory' ? 'text-venflo-red' : 'text-venflo-blue'
+              }`}
+            >
+              {article.compliance}
+            </span>
+            <DotLabel color={verification.dot} title={verification.note}>
+              {verification.label}
+            </DotLabel>
+          </div>
+
+          {verdict?.detail && hasProject && automated && (
+            <p className="text-[11.5px] text-venflo-text-soft mt-1.5 leading-snug">{verdict.detail}</p>
+          )}
+
+          <button
+            onClick={() => setOpen(!open)}
+            aria-expanded={open}
+            className="inline-flex items-center gap-1 text-[11.5px] font-bold text-venflo-blue hover:underline mt-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue rounded"
+          >
+            {open ? 'Show less' : 'Read the rule'}
+            <Chevron open={open} size={12} />
+          </button>
+        </div>
+      </div>
+
+      {open && (
+        <div className="border-t border-venflo-border bg-[#FAFBFD] px-3.5 sm:pl-[104px] sm:pr-5 py-4 space-y-3.5">
+          <p className="text-[12.5px] text-venflo-text leading-relaxed max-w-[70ch]">{article.plainText}</p>
+
+          {article.why && <Detail label="Why it exists">{article.why}</Detail>}
+          {article.howChecked && (
+            <Detail label={automated ? 'How VenFlo measures it' : 'Not automated in v1'}>
+              {article.howChecked}
+            </Detail>
+          )}
+
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-0.5">
+            {article.ruleTag && (
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-venflo-text-soft bg-white border border-venflo-border rounded px-1.5 py-0.5">
+                {article.ruleTag}
+              </span>
+            )}
+            {article.ruleVersion != null && (
+              <span className="font-mono text-[10px] text-venflo-text-soft tabular-nums">
+                rule v{article.ruleVersion}
+              </span>
+            )}
+          </div>
+
+          <p className="text-[11px] text-venflo-text-soft leading-relaxed border-t border-venflo-border pt-3">
+            {verification.note}
+            {article.sourceUrl && (
+              <>
+                {' '}
+                <a
+                  href={article.sourceUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-venflo-blue font-semibold hover:underline"
+                >
+                  Open the source document &rarr;
+                </a>
+              </>
+            )}
+          </p>
+        </div>
+      )}
+    </article>
+  );
+}
+
+function Detail({ label, children }) {
+  return (
+    <div>
+      <p className="font-mono text-[9.5px] font-semibold text-venflo-text-soft tracking-[0.16em] uppercase mb-1.5">
+        {label}
+      </p>
+      <p className="text-[12.5px] text-venflo-text-soft leading-relaxed max-w-[70ch]">{children}</p>
+    </div>
+  );
+}
+
+/* Four honest states, never a green tick the layout did not earn. */
+function VerdictTag({ automated, verdict, hasProject }) {
+  if (!automated) {
+    return (
+      <span
+        className="hidden sm:inline-flex items-center font-mono text-[9.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft"
+        title="VenFlo does not evaluate this rule — verify it on site."
+      >
+        manual
+      </span>
+    );
+  }
+  if (!hasProject) return null;
+  if (!verdict) {
+    return (
+      <span className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.12em] text-venflo-gray-300 whitespace-nowrap">
+        not checked
+      </span>
+    );
+  }
+  const meta = VERDICT[verdict.status] || VERDICT.warn;
+  return <Pill tone={meta.tone} title={verdict.detail}>{meta.label}</Pill>;
+}
+
+function IconPinSolid({ size = 14, className = '' }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" className={className}>
+      <path d="M12 2L3 7v6c0 5 4 8.5 9 9 5-.5 9-4 9-9V7l-9-5z" />
+    </svg>
+  );
+}
+
+/* ───────── Occupant load quick reference ─────────
+   Rows come from the rules the engine reads, so an admin who edits a
+   load factor moves this table with it. */
+function OccupancyReference({ rows }) {
+  if (!rows || rows.length === 0) return null;
+  return (
+    <Sheet>
+      <div className="px-4 sm:px-5 py-4 border-b border-venflo-border">
+        <h2 className="text-[14px] font-bold text-venflo-gray-900">Occupant load at a glance</h2>
+        <p className="text-[11.5px] text-venflo-text-soft mt-1 leading-relaxed max-w-[68ch]">
+          How the room is used decides the factor, not how big it is. These are the rules in force — edit
+          them in Fire Code Rules and this table moves with them.
+        </p>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-[12.5px] min-w-[520px]">
+          <thead>
+            <tr className="bg-[#FAFBFD] text-venflo-text-soft text-left border-b border-venflo-border">
+              <th className="px-5 py-2.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.14em]">Classification</th>
+              <th className="px-5 py-2.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.14em] text-right">Floor area / person</th>
+              <th className="px-5 py-2.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.14em] text-right">Exit width</th>
+              <th className="px-5 py-2.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.14em]">Level</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-venflo-border">
+            {rows.map((row) => (
+              <tr key={row.code} className="align-top hover:bg-[#FBFCFE] transition-colors">
+                <td className="px-5 py-3">
+                  <p className="font-semibold text-venflo-gray-900">{row.label}</p>
+                  <p className="text-[11.5px] text-venflo-text-soft mt-0.5 max-w-[38ch] leading-relaxed">{row.description}</p>
+                </td>
+                <td className="px-5 py-3 font-mono tabular-nums text-venflo-gray-900 font-semibold whitespace-nowrap text-right">
+                  {row.areaPerPerson.toFixed(2)} <span className="text-venflo-text-soft font-normal">sqm</span>
+                </td>
+                <td className="px-5 py-3 font-mono tabular-nums text-venflo-text-soft whitespace-nowrap text-right">
+                  {row.exitWidthMm != null ? `${row.exitWidthMm} mm` : '—'}
+                </td>
+                <td className="px-5 py-3">
+                  {/* Obligation, not a verdict — the tinted verdict colours are
+                      reserved for what the engine actually found. */}
+                  <Pill tone={row.complianceLevel === 'mandatory' ? 'neutral' : 'quiet'}>
+                    {row.complianceLevel}
+                  </Pill>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Sheet>
+  );
+}
+
+/* ───────── Right rail: this layout's verdict ───────── */
+function VerdictPanel({ projects, project, summary, running, onRun }) {
+  if (projects.length === 0) return null;
+
+  const score = summary?.score ?? project?.Proj_ComplianceScore ?? null;
+  const checks = summary?.checks || [];
+  const failing = checks.filter((c) => c.status === 'fail').length;
+  const warning = checks.filter((c) => c.status === 'warn').length;
+  const passing = checks.length - failing - warning;
+
+  if (score == null) {
+    return (
+      <div className="bg-venflo-blue rounded-xl p-5 text-white">
+        <p className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.16em] text-white/55">
+          Never checked
+        </p>
+        <h2 className="text-[15px] font-bold mt-2 leading-snug">
+          Measure {project?.Proj_Name || 'this layout'} against the code
+        </h2>
+        <p className="text-[11.5px] text-white/70 leading-relaxed mt-2">
+          The engine reports on every rule on this page and paints its verdict into the margin beside each one.
+        </p>
+        <button
+          onClick={onRun}
+          disabled={running}
+          className="w-full bg-white text-venflo-blue text-[13px] font-bold h-10 rounded-lg hover:bg-white/90 disabled:opacity-60 disabled:cursor-not-allowed transition-colors mt-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+        >
+          {running ? 'Checking…' : 'Run check'}
+        </button>
+      </div>
+    );
+  }
+
+  const scoreColor = score >= 90 ? '#1E8E5A' : score >= 70 ? '#E0A82E' : '#D33B3B';
+
+  return (
+    <div className="bg-white rounded-xl border border-venflo-border overflow-hidden">
+      <div className="px-5 pt-4 pb-4 border-b border-venflo-border">
+        <p className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.16em] text-venflo-text-soft">
+          Compliance score
+        </p>
+        <div className="flex items-baseline gap-1.5 mt-1.5">
+          <span
+            className="font-display text-[34px] font-bold leading-none tabular-nums"
+            style={{ color: scoreColor }}
+          >
+            {Math.round(score)}
+          </span>
+          <span className="text-[15px] font-bold" style={{ color: scoreColor }}>%</span>
+        </div>
+        <div className="w-full bg-venflo-gray-100 rounded-full h-1.5 overflow-hidden mt-3"
+          role="progressbar" aria-valuenow={Math.round(score)} aria-valuemin={0} aria-valuemax={100}
+          aria-label="Compliance score">
+          <div className="h-1.5 rounded-full reg-bar" style={{ width: `${Math.max(0, Math.min(100, score))}%`, backgroundColor: scoreColor }} />
+        </div>
+
+        {checks.length > 0 ? (
+          <div className="flex items-center gap-3.5 mt-3 font-mono text-[10.5px] tabular-nums">
+            <Tally count={passing} label="passing" color="#1E8E5A" />
+            <Tally count={warning} label="warning" color="#E0A82E" />
+            <Tally count={failing} label="failing" color="#D33B3B" />
+          </div>
+        ) : (
+          <p className="text-[11px] text-venflo-text-soft mt-2.5 leading-snug">
+            From the last saved check. Run it again for the per-rule breakdown.
+          </p>
+        )}
+      </div>
+
+      {checks.length > 0 && (
+        <ul className="divide-y divide-venflo-border">
+          {[...checks].sort((a, b) => rank(a.status) - rank(b.status)).map((c) => (
+            <li key={c.rule_id} className="relative px-5 py-2.5 pl-[18px]">
+              <StatusMargin status={c.status} />
+              <p className="text-[12px] font-semibold text-venflo-gray-900 leading-tight">{c.title}</p>
+              <p className="text-[11px] text-venflo-text-soft leading-snug mt-0.5">{c.detail}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="px-5 py-4 border-t border-venflo-border space-y-2.5">
+        <button
+          onClick={onRun}
+          disabled={running}
+          className="w-full bg-venflo-blue text-white text-[12.5px] font-bold h-9 rounded-lg hover:bg-venflo-blue-light disabled:opacity-60 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue focus-visible:ring-offset-1"
+        >
+          {running ? 'Checking…' : 'Run check again'}
+        </button>
+        {project && (
+          <Link
+            to={`/planner/projects/${project.Proj_ID}/compliance`}
+            className="flex items-center justify-center gap-1.5 text-[12px] font-semibold text-venflo-blue hover:underline"
+          >
+            Open Constraint Analysis <IconArrowRight size={12} />
+          </Link>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Tally({ count, label, color }) {
+  return (
+    <span className="inline-flex items-center gap-1.5" style={{ color: count > 0 ? color : '#CDD1DC' }}>
+      <span className="font-semibold">{count}</span>
+      <span className="text-venflo-text-soft">{label}</span>
+    </span>
+  );
+}
+
+function rank(status) {
+  return status === 'fail' ? 0 : status === 'warn' ? 1 : 2;
+}
+
+/* ───────── Provenance legend ─────────
+   The library carries figures of four different standings. Saying which is
+   which is the difference between a reference and an assertion — but it is
+   reference material, so it opens on demand rather than holding the rail. */
+function VerificationLegend() {
+  const order = ['confirmed', 'partial', 'design-rule', 'unverified'];
+  return (
+    <Disclosure summary="Where these figures come from">
+      <p className="text-[11.5px] text-venflo-text-soft leading-relaxed mt-2.5">
+        Every rule carries one of these standings. Not all of them are statute.
+      </p>
+      <ul className="mt-3 space-y-3">
+        {order.map((key) => (
+          <li key={key} className="flex gap-2.5">
+            <span
+              className="w-[6px] h-[6px] rounded-full flex-shrink-0 mt-[5px]"
+              style={{ backgroundColor: VERIFICATION[key].dot }}
+            />
+            <div>
+              <p className="text-[11.5px] font-bold text-venflo-gray-900">{VERIFICATION[key].label}</p>
+              <p className="text-[11px] text-venflo-text-soft leading-relaxed mt-0.5">{VERIFICATION[key].note}</p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Disclosure>
   );
 }

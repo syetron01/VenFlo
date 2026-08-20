@@ -258,156 +258,87 @@ async def clear_all_placements(
     await db.commit()
 
 
-@router.post("/projects/{proj_id}/auto-arrange", response_model=list[PlacementOut])
+@router.post("/projects/{proj_id}/auto-arrange")
 async def auto_arrange(
     proj_id: int,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """
-    Parametric starting layout — NOT a constraint solver.
+    """Heuristic Constraint Solver — generate a compliant starting layout.
 
-    This applies a fixed arrangement template scaled to the room's dimensions
-    and occupancy: stage along the top wall, buffet along a side wall,
-    registration near the entrance, tables on a grid with aisle spacing,
-    extinguishers at corners, and one exit sign per egress door. Only the
-    table count varies with occupancy; every other position is determined by
-    the template. There is no cost function, no constraint satisfaction, no
-    iteration, and no collision checking, so the output is a starting point
-    for the planner to refine — run a compliance check before trusting it.
+    Replaces the previous parametric template, which had no cost function, no
+    constraint satisfaction and no collision checking, and so routinely emitted
+    overlapping or non-compliant layouts. The solver in app/canvas/solver.py
+    only emits positions that already satisfy the RA 9514 aisle, clearance and
+    extinguisher-coverage predicates, and the result is re-scored here with the
+    real rule engine so the response reports a verdict rather than a claim.
+
+    Existing placements are replaced — this generates a layout, it does not
+    merge into one.
     """
-    # Load project + venue dimensions
+    from app.canvas.solver import solve_layout
+    from app.compliance.router import _load_engine_inputs, _evaluate
+
     project = await get_owned_project(proj_id, current_user.User_ID, db)
 
-    # Dimension precedence must match the compliance engine and the Layout
-    # Editor (_load_engine_inputs in app/compliance/router.py): venue-type
-    # template first, then Proj_CustomDimensions overrides it. Reading only
-    # the template meant a planner who resized their room got a layout
-    # arranged for the *original* room — assets placed through the walls.
-    width, height = 20.0, 15.0
-    if project.Vntyp_ID:
-        vt_result = await db.execute(select(VenueType).where(VenueType.Vntyp_ID == project.Vntyp_ID))
-        vt = vt_result.scalar_one_or_none()
-        if vt:
-            dims = _parse_json(vt.Vntyp_Dimensions, {})
-            width = float(dims.get("width", 20.0) or 20.0)
-            height = float(dims.get("height", 15.0) or 15.0)
-    custom = _parse_json(project.Proj_CustomDimensions, {})
-    if custom:
-        if custom.get("width"):
-            width = float(custom["width"])
-        if custom.get("height"):
-            height = float(custom["height"])
-
+    # Geometry + live rules come from the compliance engine's own loader, so
+    # the solver is constrained by exactly what the checker will measure.
+    inputs = await _load_engine_inputs(proj_id, db)
+    width, height = inputs["width"], inputs["height"]
     occupancy = project.Proj_Occupancy or 100
 
-    # Clear existing placements
+    asset_rows = await db.execute(select(Asset))
+    assets_by_name = {
+        a.Asset_Name: (a.Asset_ID, float(a.Asset_Width), float(a.Asset_Length),
+                       a.Asset_Category)
+        for a in asset_rows.scalars().all()
+    }
+
+    solved, notes = solve_layout(
+        width, height, inputs["doors"], occupancy, assets_by_name, inputs["rules"])
+
+    if notes.get("skipped"):
+        logger.warning("auto-arrange project %s: skipped %s", proj_id, notes["skipped"])
+
+    # Clear the canvas only once the solver has actually produced something,
+    # so a failed solve never leaves the planner with an empty project.
     existing = await db.execute(select(AssetPlacement).where(AssetPlacement.Proj_ID == proj_id))
     for p in existing.scalars().all():
         await db.delete(p)
 
-    # Resolve the assets this template needs by NAME, not by literal ID.
-    # Hardcoded IDs only worked against the pristine seed data — once an admin
-    # deleted or re-created a library asset, auto-arrange inserted rows with
-    # dangling Asset_IDs (FK violation) or silently placed the wrong object.
-    # Anything unresolvable is skipped rather than faked.
-    wanted = {
-        "stage": "Stage Platform (Small)",
-        "registration": "Registration Desk",
-        "buffet": "Buffet Station",
-        "table": "Round Table (6-seater)",
-        "extinguisher": "Fire Extinguisher Station",
-        "exit_sign": "Emergency Exit Sign",
-    }
-    asset_rows = await db.execute(
-        select(Asset).where(Asset.Asset_Name.in_(list(wanted.values())))
-    )
-    by_name = {a.Asset_Name: a.Asset_ID for a in asset_rows.scalars().all()}
-    ids = {key: by_name.get(name) for key, name in wanted.items()}
-
-    placements = []
-    skipped = []
-
-    def place(asset_key, x, y, rotation, w, h, label):
-        asset_id = ids.get(asset_key)
-        if asset_id is None:
-            skipped.append(label)
-            return
-        placements.append(AssetPlacement(
-            Proj_ID=proj_id, Asset_ID=asset_id,
-            AsstP_X=round(x, 2), AsstP_Y=round(y, 2),
-            AsstP_Rotation=rotation,
-            AsstP_Width=w, AsstP_Height=h,
-            AsstP_Label=label,
-        ))
-
-    # 1. Stage (4x3m) — centered along the top wall, 1m clearance
-    place("stage", (width - 4.0) / 2, 1.0, 0, 4.0, 3.0, "Main Stage")
-
-    # 2. Registration desk (2x0.6m) — near the main entrance (bottom-left)
-    place("registration", 1.0, height - 1.5, 0, 2.0, 0.6, "Registration")
-
-    # 3. Buffet station (3x0.8m) — top-right free zone, clear of stage & table rows
-    place("buffet", width - 4.0, 2.0, 0, 3.0, 0.8, "Buffet")
-
-    # 4. Round tables (1.5m dia, 6 seats) — grid with 1.5m aisle spacing
-    #    Clear zones: stage (top, 1.5m aisle below it), registration/entrance
-    #    (bottom 2.5m), buffet lane (right). Tables that don't fit aren't placed.
-    tables_needed = max(2, (occupancy + 5) // 6)
-    max_cols = max(1, int((width - 9.0) // 3.0))
-    max_rows = max(1, int((height - 8.0) // 3.0))
-    tables_placed = 0
-    for row in range(max_rows):
-        for col in range(max_cols):
-            if tables_placed >= tables_needed:
-                break
-            tx = 2.0 + col * 3.0
-            ty = 5.5 + row * 3.0
-            place("table", tx, ty, 0, 1.5, 1.5, f"Table {tables_placed + 1}")
-            tables_placed += 1
-        if tables_placed >= tables_needed:
-            break
-
-    # 5. Fire extinguishers (0.4x0.3m) — two corners, 23m coverage rule
-    place("extinguisher", 0.5, 0.5, 0, 0.4, 0.3, "Fire Ext. 1")
-    place("extinguisher", width - 0.9, height - 0.8, 0, 0.4, 0.3, "Fire Ext. 2")
-
-    # 6. Exit signage (asset 11, 0.3x0.2m) — one per egress door, at that
-    #    door's actual position. Previously these were fixed coordinates that
-    #    ignored the blueprint entirely, so the signs rarely sat near a door.
-    doors = custom.get("doors") or [
-        {"wall": "bottom", "position": width / 2, "width": 1.2, "type": "entrance"},
-        {"wall": "top", "position": width * 0.75, "width": 0.91, "type": "exit"},
-    ]
-    sign_n = 0
-    for door in doors:
-        if str(door.get("type", "")).lower() not in ("entrance", "exit"):
-            continue
-        wall = str(door.get("wall", "bottom")).lower()
-        pos = float(door.get("position") or 0.0)
-        if wall == "bottom":
-            sx, sy = pos - 0.15, height - 0.2
-        elif wall == "top":
-            sx, sy = pos - 0.15, 0.0
-        elif wall == "left":
-            sx, sy = 0.0, pos - 0.1
-        else:  # right
-            sx, sy = width - 0.3, pos - 0.1
-        sign_n += 1
-        place("exit_sign", max(0.0, min(sx, width - 0.3)), max(0.0, min(sy, height - 0.2)),
-              0, 0.3, 0.2, f"Exit Sign {chr(64 + sign_n)}")
-
-    if skipped:
-        logger.warning(
-            "auto-arrange project %s: %d item(s) skipped, missing from the asset "
-            "library: %s", proj_id, len(skipped), ", ".join(skipped)
+    placements = [
+        AssetPlacement(
+            Proj_ID=proj_id, Asset_ID=item["asset_id"],
+            AsstP_X=item["x"], AsstP_Y=item["y"], AsstP_Rotation=0,
+            AsstP_Width=item["w"], AsstP_Height=item["h"], AsstP_Label=item["label"],
         )
-
+        for item in solved
+    ]
     db.add_all(placements)
     await db.commit()
     for p in placements:
         await db.refresh(p)
-    return [_placement_to_response(p) for p in placements]
+
+    # Score the generated layout with the real rule engine. The solver claims
+    # compliance by construction; this is the claim being checked rather than
+    # asserted, and it is what the Review screen shows the planner.
+    _, summary = _evaluate(proj_id, {**inputs, "placements": [
+        {"id": p.AsstP_ID, "x": float(p.AsstP_X), "y": float(p.AsstP_Y),
+         "w": float(p.AsstP_Width), "h": float(p.AsstP_Height),
+         "label": p.AsstP_Label, "category": item["category"], "name": item["name"]}
+        for p, item in zip(placements, solved)
+    ]})
+
+    return {
+        "placements": [_placement_to_response(p) for p in placements],
+        "summary": {"score": summary["score"], "status": summary.get("status"),
+                    "max_occupant_load": summary.get("max_occupant_load"),
+                    "checks": summary["checks"]},
+        # Seats the room could not take. A 12x9 m room physically cannot hold
+        # ten banquet rounds with legal aisles; saying so is more use to the
+        # planner than silently seating fewer people than they asked for.
+        "notes": notes,
+    }
 
 
 # ========================================================================

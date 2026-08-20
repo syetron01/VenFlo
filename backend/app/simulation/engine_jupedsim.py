@@ -39,8 +39,12 @@ from app.simulation.engine import (
     ALLOWED_PHASES, PRIMARY_ZONE,
     ARRIVAL_GROWTH, CELL, DT, FORCED_AFTER, MAX_AGENTS, MAX_STEPS,
     RECORD_BUDGET, RECORD_STRIDE, V0, WALL_MARGIN, ZONE_CROWD_RADIUS, ZONE_RADIUS,
+    # Queue model — imported rather than restated so the two engines cannot
+    # drift into simulating different crowds from the same inputs.
+    BALK_AFTER, BALK_QUEUED_AFTER, QUEUE_SLOTS, QUEUE_SPACING,
+    SERVICE_FOOD, SERVICE_REGISTRATION,
     _centers_dist2, _door_inside_point, _empty_result, _grid_spawn, _jitter_around,
-    _largest_remainder, _nearest_exit, _resolve_anchors,
+    _largest_remainder, _nearest_exit, _patience_factor, _resolve_anchors,
 )
 from app.simulation.hazard import parse_hazard
 
@@ -59,17 +63,10 @@ EXIT_RADIUS = 1.0          # m from the exit-stage center → agent has evacuate
                            # radius must exceed that to catch it before the wall)
 ENGINE_MODEL = "social-force-model"
 
-# Queue model — calibrated from the Event Attendees Survey (n = 46,
-# KB appendix 32: "dwell times at entrances/food areas ... directly inform the
-# parameters of VenFlo's Social Force Model"):
-#   Q7/Q9 (dominant 5-15 min dwell buckets)  → per-person service times
-#   Q15 (67.4% avoid long queues)            → balk after BALK_AFTER seconds
-SERVICE_REGISTRATION = 10.0   # s per person at the registration desk (Q7)
-SERVICE_FOOD = 12.0           # s per person at the buffet (Q9)
-QUEUE_SLOTS = 15              # visible line length; overflow balks (Q15)
-QUEUE_SPACING = 0.8           # m between queue positions — must exceed the SFM
-                              # repulsion equilibrium (~0.8 m) or the line jams
-BALK_AFTER = 90.0             # s approaching without joining → skip the line (Q15)
+# The queue model (service times, line length, spacing, balk thresholds and the
+# per-agent patience spread) lives in app/simulation/engine.py and is imported
+# above. It is calibrated from the Event Attendees Survey (n = 46, KB appendix
+# 32) and must stay identical across both engines.
 
 # deterministic position nudges when add_agent hits the proximity constraint
 NUDGE_OFFSETS = ((0.55, 0.0), (-0.55, 0.0), (0.0, 0.55), (0.0, -0.55),
@@ -475,6 +472,7 @@ def run_simulation(inputs, config):
                        "arrived_at": None, "exited": False, "spawn": pos,
                        "exit_center": None, "queue_id": queue_food_id,
                        "was_enqueued": False, "post_done": False,
+                       "patience": _patience_factor(i),
                        "post_targets": [waypoints["comfort"]]}
             elif i < counts.get("food", 0) + counts.get("comfort", 0):
                 jid, sid = jid_c, wp_ids["comfort"]
@@ -516,7 +514,8 @@ def run_simulation(inputs, config):
                                 "wp_since": t, "arrived_at": None, "exited": False,
                                 "spawn": pos, "exit_center": None,
                                 "queue_id": queues[0]["stage"], "was_enqueued": False,
-                                "post_done": False, "post_targets": [post_point]}
+                                "post_done": False, "patience": _patience_factor(next_i),
+                                "post_targets": [post_point]}
                 next_i += 1
 
         try:
@@ -596,7 +595,7 @@ def run_simulation(inputs, config):
                     rec["targets"] = rec["post_targets"]
                     rec["stage"] = 0
                     rec["wp_since"] = t
-                elif t - rec["wp_since"] >= BALK_AFTER:
+                elif t - rec["wp_since"] >= BALK_AFTER * rec.get("patience", 1.0):
                     # never accepted into the line — leave it (survey Q15)
                     rec["arrived_at"] = t
                     rec["mode"] = "post"

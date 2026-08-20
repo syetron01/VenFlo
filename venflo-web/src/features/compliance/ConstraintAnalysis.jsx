@@ -7,6 +7,7 @@ import DragMeasureOverlay from '../canvas/DragMeasureOverlay';
 import { fetchViolations, runCheckAsync, resolveViolationAsync, nlpQueryAsync } from '../../store/complianceSlice';
 import { fetchPlacementsAsync, updatePlacementAsync, updateProjectAsync } from '../../store/projectSlice';
 import { complianceApi } from '../../api/endpoints';
+import AutoResolveModal from './AutoResolveModal';
 
 const DEFAULT_BLUEPRINT = (w, h) => ({
   width: w,
@@ -48,6 +49,106 @@ export default function ConstraintAnalysis() {
   const [dragMeasure, setDragMeasure] = useState(null);
   const [egressTrace, setEgressTrace] = useState(null);   // travel-distance trace overlay
   const [focusMode, setFocusMode] = useState(null);       // 'clearance' highlights clearance pins
+  // Occupancy classifications come from the API with their live load factors,
+  // so the picker can only ever offer one the rule engine can check against.
+  const [occClasses, setOccClasses] = useState([]);
+  const occClass = project?.Proj_OccupancyClass || 'A-1';
+  // Expected occupancy was set once at project creation and never editable
+  // again, so an occupant-load violation named a number the planner had no way
+  // to change. Edited here, where the violation surfaces.
+  const [showAutoResolve, setShowAutoResolve] = useState(false);
+  // Inverse of the last applied plan, kept only for this visit. Auto-resolve
+  // can move a dozen items at once; putting that back by hand is not something
+  // a planner should have to do to change their mind.
+  const [lastUndo, setLastUndo] = useState(null);
+  const [undoing, setUndoing] = useState(false);
+  const [occupancyDraft, setOccupancyDraft] = useState('');
+  useEffect(() => {
+    setOccupancyDraft(project?.Proj_Occupancy != null ? String(project.Proj_Occupancy) : '');
+  }, [project?.Proj_Occupancy]);
+
+  useEffect(() => {
+    complianceApi.listOccupancyClasses()
+      .then(setOccClasses)
+      .catch(() => setOccClasses([]));   // picker falls back to read-only
+  }, []);
+
+  /* Occupancy classification decides the occupant load factor, so changing it
+     changes the compliance verdict — persist it, then re-run the engine. */
+  const changeOccupancyClass = async (code) => {
+    if (code === occClass) return;
+    try {
+      await dispatch(updateProjectAsync({
+        projectId: Number(id),
+        updates: { Proj_OccupancyClass: code },
+      })).unwrap();
+      const picked = occClasses.find((c) => c.code === code);
+      setToast(picked
+        ? `Occupancy classification set to ${picked.label} — ${picked.load_factor} ${picked.unit}. Re-checking.`
+        : 'Occupancy classification updated. Re-checking.');
+      setTimeout(() => setToast(''), 3200);
+      await runCheck();
+    } catch {
+      setToast('Could not change the occupancy classification.');
+      setTimeout(() => setToast(''), 2800);
+    }
+  };
+
+  /* Auto-resolve applied: refresh the canvas and violations from the server,
+     and hold on to the inverse actions so the planner can back it out. */
+  const handleAutoResolveApplied = async (res) => {
+    setShowAutoResolve(false);
+    setLastUndo(res.undo?.length ? res.undo : null);
+    await Promise.all([
+      dispatch(fetchPlacementsAsync(Number(id))),
+      dispatch(fetchViolations(Number(id))),
+    ]);
+    await runCheck();
+    setToast(`Auto-resolve applied ${res.applied} change${res.applied === 1 ? '' : 's'} — score ${res.summary?.score ?? '—'}%.`);
+    setTimeout(() => setToast(''), 4000);
+  };
+
+  const handleUndoAutoResolve = async () => {
+    if (!lastUndo) return;
+    setUndoing(true);
+    try {
+      await complianceApi.undoAutoResolve(Number(id), lastUndo);
+      setLastUndo(null);
+      await Promise.all([
+        dispatch(fetchPlacementsAsync(Number(id))),
+        dispatch(fetchViolations(Number(id))),
+      ]);
+      await runCheck();
+      setToast('Auto-resolve reverted — the layout is back where it was.');
+      setTimeout(() => setToast(''), 3200);
+    } catch {
+      setToast('Could not undo the auto-resolve.');
+      setTimeout(() => setToast(''), 2800);
+    } finally {
+      setUndoing(false);
+    }
+  };
+
+  /* Commit the expected occupancy on blur/Enter rather than per keystroke —
+     each change writes to the project and re-runs the whole rule engine. */
+  const commitOccupancy = async () => {
+    const next = parseInt(occupancyDraft, 10);
+    if (!Number.isFinite(next) || next < 1) {
+      setOccupancyDraft(project?.Proj_Occupancy != null ? String(project.Proj_Occupancy) : '');
+      return;
+    }
+    if (next === project?.Proj_Occupancy) return;
+    try {
+      await dispatch(updateProjectAsync({
+        projectId: Number(id),
+        updates: { Proj_Occupancy: next },
+      })).unwrap();
+      await runCheck();
+    } catch {
+      setToast('Could not update the expected occupancy.');
+      setTimeout(() => setToast(''), 2800);
+    }
+  };
 
   /* ---- Blueprint geometry from project (doors/windows editable by mouse) ---- */
   const venueType = project?.Proj_VenueTypeID
@@ -175,7 +276,7 @@ export default function ConstraintAnalysis() {
       const trace = res.summary?.travel_trace;
       if (trace) {
         setEgressTrace(trace);
-        setToast(`Egress travel trace: ${trace.distance}m from the farthest point to the nearest exit (limit ${trace.max_allowed}m).`);
+        setToast(`Egress travel trace: ${trace.distance}m of walking distance from the farthest point to the nearest exit (limit ${trace.max_allowed}m).`);
       } else {
         setToast('No egress doors placed — nothing to trace.');
       }
@@ -277,6 +378,19 @@ export default function ConstraintAnalysis() {
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 20L14 4M14 4h6v6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
             {egressTrace ? 'Hide Egress Trace' : 'Trace Egress Travel Distance'}
           </button>
+          {lastUndo ? (
+            <button onClick={handleUndoAutoResolve} disabled={undoing}
+              className="bg-white border border-venflo-accent rounded-lg px-3.5 py-2 text-xs font-semibold text-[#8A6413] flex items-center gap-1.5 hover:bg-venflo-accent-light disabled:opacity-60">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 12a8 8 0 118 8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><path d="M4 6v6h6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
+              {undoing ? 'Reverting…' : 'Undo Auto-Resolve'}
+            </button>
+          ) : (
+            <button onClick={() => setShowAutoResolve(true)} disabled={checking}
+              className="bg-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-blue flex items-center gap-1.5 hover:bg-venflo-navy-tint disabled:opacity-60">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M13 2L4.5 13H11l-1 9 8.5-11H12l1-9z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/></svg>
+              Auto-Resolve
+            </button>
+          )}
           <button onClick={handleExportAudit} disabled={exporting}
             className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-[#132057] disabled:opacity-60">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="white" strokeWidth="1.6"/><path d="M9 13h6M9 17h6" stroke="white" strokeWidth="1.6" strokeLinecap="round"/></svg>
@@ -290,12 +404,49 @@ export default function ConstraintAnalysis() {
         <div className="flex items-center gap-[22px] flex-wrap">
           <div className="flex flex-col gap-[5px]">
             <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Occupancy Classification</label>
-            <select className="border border-venflo-border rounded-lg px-2.5 py-2 text-[12.5px] text-venflo-text bg-white min-w-[230px]">
-              <option>Assembly — Concentrated (A-1)</option>
-              <option>Assembly — Less Concentrated (A-2)</option>
-              <option>Mercantile (M)</option>
-              <option>Business (B)</option>
+            <select
+              value={occClass}
+              disabled={!occClasses.length || checking}
+              onChange={(e) => changeOccupancyClass(e.target.value)}
+              className="border border-venflo-border rounded-lg px-2.5 py-2 text-[12.5px] text-venflo-text bg-white min-w-[230px] disabled:opacity-60"
+            >
+              {occClasses.length
+                ? occClasses.map((c) => <option key={c.code} value={c.code}>{c.label}</option>)
+                : <option value={occClass}>Loading classifications…</option>}
             </select>
+            {/* The factor is the whole point of the choice — show what it costs
+                in permitted occupancy rather than leaving the label opaque. */}
+            {summary?.load_factor != null && (
+              <div className="text-[10.5px] text-venflo-text-soft">
+                {summary.load_factor} sqm/person
+                {summary.max_occupant_load != null && <> · max {summary.max_occupant_load} persons</>}
+              </div>
+            )}
+          </div>
+
+          {/* Expected occupancy — the other half of the occupant-load check,
+              and the half the planner can actually act on. */}
+          <div className="flex flex-col gap-[5px]">
+            <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Expected Occupancy</label>
+            <input
+              type="number" min="1" step="10"
+              value={occupancyDraft}
+              disabled={checking}
+              onChange={(e) => setOccupancyDraft(e.target.value)}
+              onBlur={commitOccupancy}
+              onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+              placeholder="—"
+              className={`border rounded-lg px-2.5 py-2 text-[12.5px] bg-white w-[120px] disabled:opacity-60 ${
+                summary?.max_occupant_load != null && occupantLoad > summary.max_occupant_load
+                  ? 'border-venflo-red text-venflo-red font-bold'
+                  : 'border-venflo-border text-venflo-text'
+              }`}
+            />
+            {summary?.max_occupant_load != null && occupantLoad > summary.max_occupant_load && (
+              <div className="text-[10.5px] font-semibold text-venflo-red">
+                {occupantLoad - summary.max_occupant_load} over the code maximum
+              </div>
+            )}
           </div>
           <div className="flex flex-col gap-[5px]">
             <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">&nbsp;</label>
@@ -467,14 +618,27 @@ export default function ConstraintAnalysis() {
                   {/* Egress travel-distance trace overlay */}
                   {egressTrace && (
                     <Group listening={false}>
+                      {/* The engine returns the walkable route around placed
+                          assets, so draw every vertex of it. `path` is absent
+                          only for a run from an older backend. */}
                       <Line
-                        points={[egressTrace.from[0] * scale, egressTrace.from[1] * scale, egressTrace.to[0] * scale, egressTrace.to[1] * scale]}
+                        points={(egressTrace.path?.length
+                          ? egressTrace.path
+                          : [egressTrace.from, egressTrace.to]
+                        ).flatMap(([px, py]) => [px * scale, py * scale])}
                         stroke="#D33B3B" strokeWidth={1.5} dash={[6, 4]}
+                        lineJoin="round" lineCap="round"
                       />
                       <Circle x={egressTrace.from[0] * scale} y={egressTrace.from[1] * scale} radius={4} fill="#D33B3B" />
                       <Circle x={egressTrace.to[0] * scale} y={egressTrace.to[1] * scale} radius={4} fill="#D33B3B" />
-                      <Group x={(egressTrace.from[0] + egressTrace.to[0]) / 2 * scale - 30}
-                        y={(egressTrace.from[1] + egressTrace.to[1]) / 2 * scale - 8}>
+                      {/* Label rides the middle of the actual route, not the
+                          midpoint of a straight line that isn't drawn. */}
+                      <Group x={(egressTrace.path?.length
+                        ? egressTrace.path[Math.floor(egressTrace.path.length / 2)][0]
+                        : (egressTrace.from[0] + egressTrace.to[0]) / 2) * scale - 30}
+                        y={(egressTrace.path?.length
+                          ? egressTrace.path[Math.floor(egressTrace.path.length / 2)][1]
+                          : (egressTrace.from[1] + egressTrace.to[1]) / 2) * scale - 8}>
                         <Rect width={60} height={16} fill="white" opacity={0.9} cornerRadius={3} />
                         <Text width={60} height={16} align="center" verticalAlign="middle"
                           text={`${egressTrace.distance}m`} fontSize={9} fill="#D33B3B" fontStyle="bold" />
@@ -611,6 +775,14 @@ export default function ConstraintAnalysis() {
           </div>
         </div>
       </div>
+
+      {showAutoResolve && (
+        <AutoResolveModal
+          projectId={Number(id)}
+          onClose={() => setShowAutoResolve(false)}
+          onApplied={handleAutoResolveApplied}
+        />
+      )}
 
       {/* Toast */}
       {toast && (

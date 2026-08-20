@@ -1,0 +1,673 @@
+/* ==========================================================================
+   Auth — "signing the sheet".
+
+   The landing page presents VenFlo as an architectural sheet: cyanotype
+   ground, chalk linework, mono annotation. Signing in is the moment a person
+   puts their name on one, so the form is drawn as a title block — the panel
+   on a real drawing that records who drew the sheet, for which organisation,
+   on what date. Hairline cells, a mono caption per field, the value written
+   straight onto the sheet.
+
+   Two colors keep the meaning they carry everywhere else in the product:
+     --au-brass   = cleared / the primary action
+     --au-redline = a plan-review markup, which is exactly what a field
+                    error is
+
+   Everything is scoped under `.au` so none of it reaches the app shell,
+   which keeps its own navy-on-light-gray system.
+   ========================================================================== */
+
+.au {
+  --au-ink: #0B1533;        /* sheet ground */
+  --au-ink-2: #101E45;      /* title-block plane */
+  --au-field: #0C1737;      /* an inset cell */
+  --au-rule: #1E2F66;       /* hairlines */
+  --au-chalk: #EDF1FB;      /* linework + primary text */
+  --au-graphite: #8494C0;   /* annotation + secondary text */
+  --au-brass: #E0A82E;      /* cleared / primary action */
+  --au-redline: #FF5A5A;    /* plan-review markup */
+
+  --au-display: 'Archivo', 'Inter', system-ui, sans-serif;
+  --au-body: 'Inter', system-ui, sans-serif;
+  --au-mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--au-ink);
+  color: var(--au-chalk);
+  font-family: var(--au-body);
+}
+
+.au *,
+.au *::before,
+.au *::after { box-sizing: border-box; }
+
+.au h1 {
+  font-family: var(--au-display);
+  font-variation-settings: 'wdth' 118;
+  margin: 0;
+}
+
+.au p { margin: 0; }
+.au a { color: inherit; text-decoration: none; }
+
+.au :focus-visible {
+  outline: 2px solid var(--au-brass);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+/* --- Shared annotation type ---------------------------------------------- */
+
+.au-tag {
+  font-family: var(--au-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--au-graphite);
+}
+
+.au-wordmark {
+  font-family: var(--au-display);
+  font-variation-settings: 'wdth' 118;
+  font-weight: 800;
+  font-size: 21px;
+  letter-spacing: -0.015em;
+  color: var(--au-chalk);
+}
+
+/* --- Left: the sheet ------------------------------------------------------ */
+
+.au-sheet {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 40px;
+  padding: clamp(28px, 4vw, 52px);
+  overflow: hidden;
+  /* A plotted grid, at two densities — the ground a plan gets drawn on. */
+  background-image:
+    linear-gradient(to right, rgba(132, 148, 192, 0.13) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(132, 148, 192, 0.13) 1px, transparent 1px),
+    linear-gradient(to right, rgba(132, 148, 192, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(132, 148, 192, 0.05) 1px, transparent 1px);
+  background-size: 152px 152px, 152px 152px, 38px 38px, 38px 38px;
+}
+
+/* Registration marks, the way a plotted sheet is trimmed. */
+.au-sheet::before,
+.au-sheet::after {
+  content: '';
+  position: absolute;
+  width: 15px;
+  height: 15px;
+  border: 1px solid var(--au-graphite);
+  opacity: 0.45;
+}
+.au-sheet::before { top: 16px; left: 16px; border-right: 0; border-bottom: 0; }
+.au-sheet::after { bottom: 16px; left: 16px; border-right: 0; border-top: 0; }
+
+.au-brand {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  min-width: 0;
+}
+
+.au-brand .au-tag { white-space: nowrap; }
+
+.au-sheet-body { max-width: 46ch; }
+
+.au-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 22px;
+}
+
+.au-eyebrow::before {
+  content: '';
+  width: 26px;
+  height: 1px;
+  background: var(--au-brass);
+}
+
+.au-h1 {
+  font-size: clamp(32px, 3.4vw, 48px);
+  font-weight: 800;
+  line-height: 1.02;
+  letter-spacing: -0.028em;
+  text-wrap: balance;
+  max-width: 15ch;
+}
+
+.au-h1 em {
+  font-style: normal;
+  color: var(--au-brass);
+}
+
+.au-deck {
+  margin-top: 20px;
+  font-size: 15.5px;
+  line-height: 1.62;
+  color: var(--au-graphite);
+  max-width: 44ch;
+}
+
+/* The sheet's own title-block fields — what governs this drawing. */
+.au-sheet-foot {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--au-rule);
+  border: 1px solid var(--au-rule);
+  border-radius: 3px;
+  max-width: 460px;
+}
+
+.au-field {
+  background: var(--au-ink);
+  padding: 15px 18px 16px;
+  min-width: 0;
+}
+
+.au-field dt {
+  font-family: var(--au-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--au-graphite);
+  margin-bottom: 7px;
+}
+
+.au-field dd {
+  margin: 0;
+  font-family: var(--au-mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--au-chalk);
+}
+
+.au-field--sheet dd { color: var(--au-brass); }
+
+/* --- Right: the title block ----------------------------------------------- */
+
+.au-plate {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(32px, 4vw, 56px) clamp(20px, 4vw, 56px);
+  background: var(--au-ink-2);
+  border-left: 1px solid var(--au-rule);
+}
+
+.au-form {
+  width: 100%;
+  max-width: 430px;
+}
+
+.au-head { margin-bottom: 26px; }
+
+.au-head h2 {
+  font-family: var(--au-display);
+  font-variation-settings: 'wdth' 112;
+  font-size: 25px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin: 0 0 8px;
+}
+
+.au-head p {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--au-graphite);
+}
+
+.au-head a {
+  color: var(--au-brass);
+  border-bottom: 1px solid rgba(224, 168, 46, 0.35);
+  padding-bottom: 1px;
+}
+.au-head a:hover { border-bottom-color: var(--au-brass); }
+
+/* --- Field cells: the title block proper ---------------------------------- */
+
+.au-block {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--au-rule);
+  border: 1px solid var(--au-rule);
+  border-radius: 3px;
+}
+
+.au-cell {
+  position: relative;
+  grid-column: 1 / -1;
+  background: var(--au-field);
+  padding: 11px 14px 12px;
+  min-width: 0;
+  transition: background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.au-cell--half { grid-column: span 1; }
+
+.au-cell:focus-within {
+  background: rgba(224, 168, 46, 0.05);
+  box-shadow: inset 0 0 0 2px var(--au-brass);
+}
+
+.au-cell--invalid { box-shadow: inset 0 0 0 1px var(--au-redline); }
+.au-cell--invalid:focus-within { box-shadow: inset 0 0 0 2px var(--au-redline); }
+
+.au-cell-label {
+  display: block;
+  font-family: var(--au-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--au-graphite);
+  margin-bottom: 5px;
+  transition: color 0.16s ease;
+}
+
+.au-cell:focus-within .au-cell-label { color: var(--au-brass); }
+.au-cell--invalid .au-cell-label,
+.au-cell--invalid:focus-within .au-cell-label { color: var(--au-redline); }
+
+.au-cell-label span {
+  color: var(--au-graphite);
+  opacity: 0.7;
+  letter-spacing: 0.08em;
+}
+
+.au-cell-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.au-input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--au-chalk);
+  font-family: var(--au-body);
+  font-size: 15px;
+  line-height: 24px;
+  outline: none;
+}
+
+.au-input::placeholder { color: var(--au-graphite); opacity: 0.85; }
+
+/* The browser's autofill chip repaints the cell white — hold the sheet. */
+.au-input:-webkit-autofill,
+.au-input:-webkit-autofill:hover,
+.au-input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--au-chalk);
+  -webkit-box-shadow: 0 0 0 60px var(--au-field) inset;
+  caret-color: var(--au-chalk);
+}
+
+.au-reveal {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 7px;
+  border: 1px solid var(--au-rule);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--au-graphite);
+  font-family: var(--au-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color 0.16s ease, border-color 0.16s ease;
+}
+.au-reveal:hover { color: var(--au-chalk); border-color: var(--au-graphite); }
+
+/* A redline note, attached to the cell that earned it. */
+.au-note {
+  display: block;
+  margin-top: 7px;
+  font-family: var(--au-mono);
+  font-size: 10.5px;
+  line-height: 1.45;
+  letter-spacing: 0.02em;
+  color: var(--au-redline);
+}
+
+.au-note--quiet { color: var(--au-graphite); }
+.au-note--ok { color: var(--au-brass); }
+
+/* --- Password strength: a measured reading -------------------------------- */
+
+.au-meter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 9px;
+}
+
+.au-meter-bars {
+  display: flex;
+  gap: 3px;
+  flex: none;
+}
+
+.au-meter-bars i {
+  display: block;
+  width: 22px;
+  height: 3px;
+  background: var(--au-rule);
+  transition: background-color 0.2s ease;
+}
+
+.au-meter-bars i.on { background: var(--au-brass); }
+.au-meter-bars i.weak { background: var(--au-redline); }
+
+.au-meter-read {
+  font-family: var(--au-mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--au-graphite);
+  min-width: 0;
+}
+
+/* --- The rejection stamp -------------------------------------------------- */
+
+.au-stamp {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 11px 13px;
+  margin-bottom: 16px;
+  border: 1px solid rgba(255, 90, 90, 0.42);
+  background: rgba(255, 90, 90, 0.09);
+  border-radius: 2px;
+}
+
+.au-stamp-mark {
+  flex: none;
+  width: 21px;
+  height: 21px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--au-redline);
+  color: var(--au-ink);
+  font-family: var(--au-mono);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.au-stamp-title {
+  display: block;
+  font-family: var(--au-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--au-redline);
+  line-height: 1.35;
+}
+
+.au-stamp-note {
+  display: block;
+  margin-top: 3px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--au-chalk);
+}
+
+/* --- Controls under the block --------------------------------------------- */
+
+.au-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.au-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--au-graphite);
+  cursor: pointer;
+}
+
+.au-check input {
+  flex: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  margin: 3px 0 0;
+  border: 1px solid var(--au-graphite);
+  border-radius: 2px;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+/* The tick is drawn, not typed — a glyph would inherit the body face and
+   sit off-center at 15px. */
+.au-check input:checked {
+  border-color: var(--au-brass);
+  background-color: var(--au-brass);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.4 5.2 3.9 7.8 8.6 2.4' fill='none' stroke='%230B1533' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 10px 10px;
+}
+
+.au-check label { cursor: pointer; }
+
+.au-check a {
+  color: var(--au-chalk);
+  border-bottom: 1px solid var(--au-rule);
+}
+.au-check a:hover { border-bottom-color: var(--au-graphite); }
+
+.au-consent { margin-top: 18px; }
+.au-consent .au-note { margin-left: 24px; }
+
+.au-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-family: var(--au-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--au-graphite);
+  cursor: pointer;
+  transition: color 0.16s ease;
+}
+.au-link:hover { color: var(--au-chalk); }
+
+.au-reset {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--au-rule);
+  border-radius: 2px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--au-graphite);
+}
+
+/* --- Submit --------------------------------------------------------------- */
+
+.au-submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: 20px;
+  padding: 15px 22px;
+  border: 1px solid var(--au-brass);
+  border-radius: 2px;
+  background: var(--au-brass);
+  color: #241A02;
+  font-family: var(--au-mono);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.au-submit:hover:not(:disabled) { background: #F0BC48; border-color: #F0BC48; }
+
+.au-submit:disabled { cursor: wait; opacity: 0.6; }
+
+.au-spin {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  border: 2px solid rgba(36, 26, 2, 0.28);
+  border-top-color: #241A02;
+  border-radius: 50%;
+  animation: au-spin 0.7s linear infinite;
+}
+
+@keyframes au-spin { to { transform: rotate(360deg); } }
+
+/* --- Demo access ---------------------------------------------------------- */
+
+.au-demo {
+  margin-top: 26px;
+  padding-top: 18px;
+  border-top: 1px solid var(--au-rule);
+}
+
+.au-demo-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-bottom: 11px;
+}
+
+.au-demo-note {
+  font-family: var(--au-mono);
+  font-size: 10px;
+  color: var(--au-graphite);
+}
+
+.au-demo-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.au-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 7px 11px;
+  border: 1px solid var(--au-rule);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--au-chalk);
+  font-family: var(--au-body);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.au-chip:hover { border-color: var(--au-graphite); background: rgba(237, 241, 251, 0.045); }
+
+.au-chip b {
+  font-weight: 500;
+}
+
+.au-chip span {
+  font-family: var(--au-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--au-graphite);
+}
+
+.au-chip[aria-pressed='true'] {
+  border-color: var(--au-brass);
+  background: rgba(224, 168, 46, 0.08);
+}
+.au-chip[aria-pressed='true'] span { color: var(--au-brass); }
+
+/* --- Load sequence: the sheet inks in, then the block settles ------------- */
+
+.au-rise {
+  animation: au-rise 0.5s cubic-bezier(0.22, 0.8, 0.28, 1) backwards;
+}
+.au-rise-1 { animation-delay: 0.04s; }
+.au-rise-2 { animation-delay: 0.11s; }
+.au-rise-3 { animation-delay: 0.18s; }
+
+@keyframes au-rise {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* --- Responsive ----------------------------------------------------------- */
+
+@media (max-width: 1040px) {
+  .au {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+
+  /* The sheet stops carrying the pitch and becomes a header, so the form is
+     the first thing on screen — the only reason anyone opens this page. */
+  .au-sheet {
+    gap: 0;
+    padding: 18px clamp(20px, 5vw, 40px);
+    border-bottom: 1px solid var(--au-rule);
+  }
+  .au-sheet::before,
+  .au-sheet::after { display: none; }
+  .au-sheet-body,
+  .au-sheet-foot { display: none; }
+
+  .au-plate { border-left: 0; }
+}
+
+@media (max-width: 480px) {
+  .au-brand .au-tag { display: none; }
+  .au-plate { padding: 30px 20px 44px; }
+  .au-block { grid-template-columns: minmax(0, 1fr); }
+  .au-cell--half { grid-column: 1 / -1; }
+  .au-meter-bars i { width: 18px; }
+}
+
+/* --- Reduced motion ------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .au-rise { animation: none; }
+  .au-spin { animation-duration: 1.6s; }
+  .au * { transition-duration: 0.01ms !important; }
+}

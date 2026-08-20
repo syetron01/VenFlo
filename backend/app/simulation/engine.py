@@ -67,9 +67,18 @@ QUEUE_SLOTS = 15              # visible line length; overflow balks (Q15)
 QUEUE_SPACING = 0.8           # m between queue positions — must exceed the SFM
                               # repulsion equilibrium (~0.8 m) or the line jams
 BALK_AFTER = 90.0             # s approaching without joining → skip the line (Q15)
+BALK_QUEUED_AFTER = 240.0     # s waiting *in* the line before leaving it (Q15)
+BALK_SPREAD = 0.4         # ± fraction by which an individual's patience varies.
+                          # Lunch Break spawns everyone at t=0, so a single
+                          # global threshold expired on the same tick for every
+                          # agent still waiting: the whole overflow abandoned the
+                          # buffet in one synchronized stampede, which no real
+                          # event produces. Derived per agent from the index, so
+                          # runs stay reproducible — no RNG enters the engine.
 MAX_AGENTS = 600          # hard cap derived from Proj_Occupancy
-SQ2 = 1.4142135624        # deterministic jitter constants (√2, √3 are linearly
-SQ3 = 1.7320508076        # independent, so (x, y) pairs do not collapse onto a line)
+SQ2 = 1.4142135624        # deterministic jitter constants (√2, √3, √5 are
+SQ3 = 1.7320508076        # linearly independent, so (x, y) pairs do not collapse
+SQ5 = 2.2360679775        # onto a line and patience does not track position)
 
 ALLOWED_PHASES = ("Registration", "Lunch Break", "Keynote Rush", "Event Close")
 
@@ -219,6 +228,16 @@ def _jitter_around(anchor, i, w, h, spread=3.0):
     return min(max(ax + dx, lo), w + hi), min(max(ay + dy, lo), h + hi)
 
 
+def _patience_factor(i):
+    """Deterministic per-agent multiplier on the queue-patience thresholds.
+
+    Spread around 1.0 so a crowd that starts waiting together stops waiting
+    gradually. Uses √5 rather than the √2/√3 pair driving spawn jitter, so an
+    agent's patience is not correlated with where it happens to stand.
+    """
+    return 1.0 + (((i + 1) * SQ5 % 1.0) - 0.5) * 2 * BALK_SPREAD
+
+
 def _grid_spawn(i, w, h):
     """Deterministic grid spawn across the whole venue (Lunch Break)."""
     stride = 1.2
@@ -295,9 +314,9 @@ def _queue_slots(service_point, w, h, rects):
 class _Agent:
     __slots__ = ("x", "y", "vx", "vy", "waypoints", "wi", "sx", "sy",
                  "zone", "wp_since", "done", "exited", "arrived_at", "reached_primary",
-                 "q_skip_arrival")
+                 "q_skip_arrival", "patience")
 
-    def __init__(self, x, y, waypoints, wp_since=0):
+    def __init__(self, x, y, waypoints, wp_since=0, patience=1.0):
         self.x, self.y = x, y
         self.vx = self.vy = 0.0
         self.waypoints = waypoints  # (x, y, exit_door_index|None, zone_name)
@@ -310,6 +329,7 @@ class _Agent:
         self.arrived_at = None  # sim seconds at completion (done or exited)
         self.reached_primary = False
         self.q_skip_arrival = False  # queue-bound: waypoint arrival is queue-managed
+        self.patience = patience     # multiplier on the balk thresholds
 
 
 def _step_agent(ag, w, h, speed, v_max, wall_segs, rects, buckets, exit_doors, tick):
@@ -552,7 +572,8 @@ def run_simulation(inputs, config):
                  "service": SERVICE_REGISTRATION, "zone": "registration"}
         for i in range(n):
             tx, ty = _jitter_around((bx, by), i, w, h, spread=0.6)
-            ag = _Agent(tx, ty, [(*queue_slots[0], None, "registration")])
+            ag = _Agent(tx, ty, [(*queue_slots[0], None, "registration")],
+                        patience=_patience_factor(i))
             ag.q_skip_arrival = True
             pending.append((int(i * 1.2), ag))
             qstate[id(ag)] = {"joined": False, "served": False, "balked": False}
@@ -596,7 +617,7 @@ def run_simulation(inputs, config):
                 x, y = _jitter_around(anchor, i, w, h)
                 ex, ey, ei = _nearest_exit(x, y, exit_centers)
                 wps = [(ex, ey, ei, "exit")]
-            ag = _Agent(x, y, wps)
+            ag = _Agent(x, y, wps, patience=_patience_factor(i))
             if phase == "Lunch Break" and bucket == "food":
                 ag.q_skip_arrival = True
                 qstate[id(ag)] = {"joined": False, "served": False, "balked": False}
@@ -688,8 +709,8 @@ def run_simulation(inputs, config):
                 if st is None or st["served"] or st["balked"]:
                     continue
                 if st["joined"]:
-                    # waited in line for 4+ min — leave it (survey Q15)
-                    if (tick - st.get("joined_at", tick)) * DT >= 240:
+                    # waited in line for ~4 min — leave it (survey Q15)
+                    if (tick - st.get("joined_at", tick)) * DT >= BALK_QUEUED_AFTER * ag.patience:
                         st["balked"] = True
                         ag.q_skip_arrival = False
                         ag.wi = 0
@@ -698,7 +719,7 @@ def run_simulation(inputs, config):
                         if ag in queue_list:
                             queue_list.remove(ag)
                     continue
-                if (tick - ag.wp_since) * DT >= BALK_AFTER:
+                if (tick - ag.wp_since) * DT >= BALK_AFTER * ag.patience:
                     # never accepted into the line — leave it (survey Q15)
                     st["balked"] = True
                     ag.q_skip_arrival = False

@@ -4,58 +4,54 @@ import { useSelector, useDispatch } from 'react-redux';
 import { logout } from '../store/authSlice';
 import { fetchProjects } from '../store/projectSlice';
 import { fetchAssets, fetchVenueTypes } from '../store/assetSlice';
-import { fetchRules, fetchArticles, fetchGuidelines } from '../store/complianceSlice';
+import { fetchRules, fetchArticles, fetchGuidelines, fetchOccupancyFactors } from '../store/complianceSlice';
 import { fetchNotifications } from '../store/notificationSlice';
 
-/* ---------- HTML prototype topnav links ---------- */
+/* ---------- Top navbar: the three top-level destinations ---------- */
 const topnavLinks = [
   { to: '/planner/dashboard', label: 'Dashboard', matchPrefix: null },
-  { to: '/planner/projects', label: 'Projects', matchPrefix: null },
   { to: '/planner/regulations/fire-codes', label: 'Regulations', matchPrefix: '/planner/regulations/' },
-  { to: '/planner/settings/account', label: 'Settings', matchPrefix: '/planner/settings/' },
+  { to: '/planner/notifications', label: 'Notifications', matchPrefix: null },
 ];
 
-/* ---------- HTML prototype sidebar menu items (standard 220px sidebar) ---------- */
+/* ---------- Side navbar: the persistent menu, shown on every page ---------- */
 const sidebarMenu = [
-  { to: '/planner/dashboard', label: 'Overview', icon: 'overview' },
-  { to: '/planner/projects', label: 'Project List', icon: 'projects' },
-  { to: '/planner/notifications', label: 'Notifications', icon: 'bell' },
+  { to: '/planner/dashboard', label: 'Home', icon: 'home' },
+  { to: '/planner/projects', label: 'Projects', icon: 'projects' },
+  { to: '/planner/settings/account', label: 'Settings', icon: 'gear' },
 ];
 
-const regulationsSidebar = [
-  { to: '/planner/regulations/fire-codes', label: 'Fire Code References', icon: 'flame' },
-  { to: '/planner/regulations/guidelines', label: 'Compliance Guidelines', icon: 'clipboard' },
-];
+/* Sections with sub-pages append their own group below the menu rather than
+   replacing it — swapping the sidebar out left Home and Projects unreachable
+   from inside Regulations or Settings. */
+const sectionSidebars = {
+  regulations: {
+    label: 'Regulations',
+    items: [
+      { to: '/planner/regulations/fire-codes', label: 'Fire Code References', icon: 'flame' },
+      { to: '/planner/regulations/guidelines', label: 'Compliance Guidelines', icon: 'clipboard' },
+    ],
+  },
+  settings: {
+    label: 'Settings',
+    items: [
+      { to: '/planner/settings/account', label: 'Account', icon: 'user-profile' },
+      { to: '/planner/settings/preferences', label: 'Preferences', icon: 'sliders' },
+      { to: '/planner/settings/engine', label: 'Simulation & Compliance Engine', icon: 'cpu' },
+    ],
+  },
+};
 
-const settingsSidebar = [
-  { to: '/planner/settings/account', label: 'Account Settings', icon: 'user-profile' },
-  { to: '/planner/settings/preferences', label: 'Preferences', icon: 'sliders' },
-  { to: '/planner/settings/engine', label: 'Simulation & Compliance Engine', icon: 'cpu' },
-];
-
-const workflowPaths = ['editor', 'compliance', 'simulation', 'flow-analytics', 'share'];
+// Pages that trade the 220px menu for the narrow workflow rail. Review &
+// Confirm joined them when it became a working screen — a floor plan and a
+// chat panel side by side need the width.
+const workflowPaths = ['editor', 'compliance', 'simulation', 'flow-analytics', 'share', 'review'];
 
 /* ---------- Inline SVG icon components matching the HTML prototype exactly ---------- */
-function IconOverview({ size = 16 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <rect x="4" y="4" width="16" height="16" rx="2" stroke="currentColor" strokeWidth="1.6" />
-      <path d="M8 9h8M8 13h8M8 17h5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-    </svg>
-  );
-}
 function IconProjects({ size = 16 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-    </svg>
-  );
-}
-function IconBell({ size = 16 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M13.7 21a2 2 0 01-3.4 0" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
     </svg>
   );
 }
@@ -86,13 +82,6 @@ function IconSim({ size = 20 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <polygon points="6,4 20,12 6,20" fill="currentColor" />
-    </svg>
-  );
-}
-function IconChevronDown({ size = 10 }) {
-  return (
-    <svg width={size} height={size / 2} viewBox="0 0 10 6" fill="none">
-      <path d="M1 1l4 4 4-4" stroke="currentColor" strokeWidth="1.4" />
     </svg>
   );
 }
@@ -147,7 +136,31 @@ function IconCpu({ size = 16 }) {
   );
 }
 
-const iconMap = { overview: IconOverview, projects: IconProjects, bell: IconBell, flame: IconFlame, clipboard: IconClipboard, 'user-profile': IconUserProfile, sliders: IconSliders, cpu: IconCpu };
+function IconHome({ size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <path d="M4 10.5L12 4l8 6.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M6 9.5V20h12V9.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M10 20v-5h4v5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+/* The ring is what makes this read as a cog — teeth radiating off a bare
+   centre just look like a sun at 16px. */
+function IconGear({ size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <circle cx="12" cy="12" r="7.1" stroke="currentColor" strokeWidth="1.5" />
+      <circle cx="12" cy="12" r="2.6" stroke="currentColor" strokeWidth="1.5" />
+      <path
+        d="M18.2 12h2.4M3.4 12h2.4M12 18.2v2.4M12 3.4v2.4M16.4 16.4l1.7 1.7M5.9 5.9l1.7 1.7M16.4 7.6l1.7-1.7M5.9 18.1l1.7-1.7"
+        stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+const iconMap = { home: IconHome, gear: IconGear, projects: IconProjects, flame: IconFlame, clipboard: IconClipboard, 'user-profile': IconUserProfile, sliders: IconSliders, cpu: IconCpu };
 function IconShare({ size = 16 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -172,19 +185,22 @@ export default function PlannerLayout() {
 
   const isWorkflowPage = workflowPaths.some((p) => location.pathname.includes(p));
 
-  /* Sidebar context: regulations / settings / default */
-  const sidebarContext = location.pathname.includes('/regulations/')
-    ? 'regulations'
+  /* The menu is always there; a section with sub-pages adds its own group. */
+  const section = location.pathname.includes('/regulations/')
+    ? sectionSidebars.regulations
     : location.pathname.includes('/settings/')
-    ? 'settings'
-    : 'default';
+    ? sectionSidebars.settings
+    : null;
 
-  const activeSidebar =
-    sidebarContext === 'regulations' ? regulationsSidebar :
-    sidebarContext === 'settings' ? settingsSidebar :
-    sidebarMenu;
-
-  const sidebarLabel = sidebarContext === 'settings' ? 'SETTINGS' : 'MENU';
+  /* Home and Settings both live under a parent route with children, so an
+     exact NavLink match never fires on them. Decide active here instead. */
+  const isMenuItemActive = (to) => (
+    to === '/planner/dashboard'
+      ? location.pathname === '/planner' || location.pathname.startsWith('/planner/dashboard')
+      : to === '/planner/settings/account'
+        ? location.pathname.startsWith('/planner/settings/')
+        : location.pathname.startsWith('/planner/projects')
+  );
 
   /* Hydrate store from the API on mount (falls back to seeded mock data if the backend is offline) */
   useEffect(() => {
@@ -195,6 +211,7 @@ export default function PlannerLayout() {
     dispatch(fetchRules());
     dispatch(fetchArticles());
     dispatch(fetchGuidelines());
+    dispatch(fetchOccupancyFactors());
   }, [dispatch]);
 
   /* Build workflow tile routes using the current project ID */
@@ -202,7 +219,7 @@ export default function PlannerLayout() {
     { to: id ? `/planner/projects/${id}/editor` : '/planner/projects', label: 'Layout', sub: 'Design', icon: 'layout' },
     { to: id ? `/planner/projects/${id}/compliance` : '/planner/projects', label: 'Constraint\nAnalysis', sub: 'Verify', icon: 'compliance' },
     { to: id ? `/planner/projects/${id}/flow-analytics` : '/planner/projects', label: 'Flow\nAnalytics', sub: 'Analyze', icon: 'analytics' },
-    { to: id ? `/planner/projects/${id}/simulation` : '/planner/projects', label: 'Simulation', sub: 'Simulate', icon: 'sim' },
+    { to: id ? `/planner/projects/${id}/simulation` : '/planner/projects', label: 'Evacuation\nSimulation', sub: 'Evacuate', icon: 'sim' },
     // Final step: publish the venue's Emergency Response Brief so on-site
     // responders can reach the plan without an account.
     { to: id ? `/planner/projects/${id}/share` : '/planner/projects', label: 'Response\nBrief', sub: 'Deploy', icon: 'share' },
@@ -226,29 +243,48 @@ export default function PlannerLayout() {
         /* Standard sidebar — 220px, white, Dashboard/Projects/Notifications pages */
         <aside className="w-[220px] min-w-[220px] bg-white border-r border-venflo-border flex flex-col justify-between" style={{ minHeight: '100vh' }}>
           <div style={{ padding: '24px 16px 0' }}>
-            <p className="text-[11px] font-bold text-venflo-text-soft tracking-widest uppercase px-2.5 pb-2.5">{sidebarLabel}</p>
-            {activeSidebar.map((item) => {
+            <p className="text-[11px] font-bold text-venflo-text-soft tracking-widest uppercase px-2.5 pb-2.5">Menu</p>
+            {sidebarMenu.map((item) => {
               const IconComp = iconMap[item.icon];
+              const active = isMenuItemActive(item.to);
               return (
                 <NavLink
                   key={item.to}
                   to={item.to}
-                  className={({ isActive }) =>
-                    `flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg text-sm font-semibold mb-1 transition-colors ${
-                      isActive ? 'bg-venflo-navy-tint text-venflo-blue' : 'text-venflo-text hover:bg-[#F7F8FC]'
-                    }`
-                  }
+                  className={`flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg text-sm font-semibold mb-1 transition-colors ${
+                    active ? 'bg-venflo-navy-tint text-venflo-blue' : 'text-venflo-text hover:bg-[#F7F8FC]'
+                  }`}
                 >
                   <IconComp size={16} />
                   <span>{item.label}</span>
-                  {item.label === 'Notifications' && unreadCount > 0 && (
-                    <span className="ml-auto bg-venflo-red text-white text-[10px] font-bold rounded-full w-5 h-5 flex items-center justify-center">
-                      {unreadCount}
-                    </span>
-                  )}
                 </NavLink>
               );
             })}
+
+            {section && (
+              <div className="mt-6">
+                <p className="text-[11px] font-bold text-venflo-text-soft tracking-widest uppercase px-2.5 pb-2.5">
+                  {section.label}
+                </p>
+                {section.items.map((item) => {
+                  const IconComp = iconMap[item.icon];
+                  return (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      className={({ isActive }) =>
+                        `flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg text-[13px] font-semibold mb-1 leading-tight transition-colors ${
+                          isActive ? 'bg-venflo-navy-tint text-venflo-blue' : 'text-venflo-text hover:bg-[#F7F8FC]'
+                        }`
+                      }
+                    >
+                      <IconComp size={16} />
+                      <span>{item.label}</span>
+                    </NavLink>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Profile */}
@@ -334,7 +370,13 @@ export default function PlannerLayout() {
                   }}
                 >
                   {link.label}
-                  {link.label === 'Projects' && <IconChevronDown size={10} />}
+                  {/* The unread count came up from the sidebar with the link —
+                      it is the only reason to look at Notifications at all. */}
+                  {link.label === 'Notifications' && unreadCount > 0 && (
+                    <span className="ml-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-venflo-red px-1 text-[10px] font-bold leading-none text-white">
+                      {unreadCount > 99 ? '99+' : unreadCount}
+                    </span>
+                  )}
                 </NavLink>
               ))}
             </nav>

@@ -19,6 +19,8 @@ from app.kb.router import router as kb_router
 from app.notifications.router import router as notifications_router
 from app.admin.router import router as admin_router
 from app.share.router import router as share_router
+from app.capture.router import router as capture_router
+from app.assistant.router import router as assistant_router
 
 logger = logging.getLogger("venflo")
 
@@ -76,6 +78,8 @@ app.include_router(kb_router)
 app.include_router(notifications_router)
 app.include_router(admin_router)
 app.include_router(share_router)
+app.include_router(capture_router)
+app.include_router(assistant_router)
 
 
 @app.get("/")

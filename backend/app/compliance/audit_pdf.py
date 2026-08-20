@@ -144,10 +144,14 @@ def build_audit_pdf(data: dict) -> bytes:
     story.append(Paragraph("3. Occupant load", st["h2"]))
     occ = summary.get("occupant_load")
     max_occ = summary.get("max_occupant_load")
+    # The classification is what makes the code maximum verifiable — the same
+    # room legitimately allows 461 or 214 people depending on it — so it is
+    # stated above the number it produced.
     story.append(_kv_table([
+        ["Occupancy classification", summary.get("occupancy_class_label") or "—"],
+        ["Load factor", f"{data.get('load_factor', 0.65)} m² per person"],
         ["Expected occupancy", f"{occ} persons" if occ is not None else "—"],
         ["Code maximum", f"{max_occ} persons" if max_occ is not None else "—"],
-        ["Load factor", f"{data.get('load_factor', 0.65)} m² per person"],
         ["Status", "WITHIN LIMIT" if (max_occ and occ and occ <= max_occ) else
                    "EXCEEDS LIMIT" if (max_occ and occ) else "—"],
     ], [38 * mm, 130 * mm]))

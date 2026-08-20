@@ -8,6 +8,7 @@ every check reads the active FireCodeRule rows and the project's blueprint
 coordinates on the floor plan.
 """
 
+import heapq
 import io
 import json
 import math
@@ -23,6 +24,8 @@ from app.models import (User, FireCodeRule, ComplianceViolation, Project, VenueT
                         AssetPlacement, Asset, FlowAnalyticsReport, SimulationRun)
 from app.schemas import FireCodeRuleOut, ViolationOut, NlpQueryRequest, NlpQueryResponse
 from app.auth.middleware import get_current_user, require_premium
+from app.occupancy import (OCCUPANCY_CLASSES, normalize_occupancy_class,
+                           occupancy_label)
 from app.ownership import get_owned_project
 from database import get_db
 
@@ -54,6 +57,40 @@ async def list_rules(
         query = query.where(FireCodeRule.Frcode_IsActive == True)
     result = await db.execute(query.order_by(FireCodeRule.Frcode_Category, FireCodeRule.Frcode_Title))
     return [_rule_to_response(r) for r in result.scalars().all()]
+
+
+@router.get("/occupancy-classes")
+async def list_occupancy_classes(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Occupancy classifications the engine can actually check against.
+
+    Each entry carries the live load factor from its FireCodeRule, so the UI can
+    show a planner what the choice costs them in permitted occupancy instead of
+    presenting four opaque labels. A classification with no active rule behind
+    it is omitted rather than offered — an option nothing reads is how the
+    original dropdown ended up inert.
+    """
+    result = await db.execute(
+        select(FireCodeRule).where(
+            FireCodeRule.Frcode_IsActive == True,
+            FireCodeRule.Frcode_Metric == "Occupant_Load_Factor",
+        )
+    )
+    factors = {r.Frcode_OccupancyClass: r for r in result.scalars().all()}
+    out = []
+    for code, meta in OCCUPANCY_CLASSES.items():
+        rule = factors.get(code) or factors.get(None)
+        if rule is None:
+            continue
+        out.append({
+            **meta,
+            "load_factor": float(rule.Frcode_Value),
+            "unit": rule.Frcode_Unit,
+            "citation": rule.Frcode_Section,
+        })
+    return out
 
 
 # ========================================================================
@@ -117,8 +154,161 @@ def _door_segment(door, w, h):
     return (w, p - half, w, p + half)
 
 
-def _corner_positions(w, h):
-    return [(0.0, 0.0), (w, 0.0), (0.0, h), (w, h)]
+# ---- Travel-distance grid -------------------------------------------------
+# 0.25 m cells: the narrowest legal aisle (1.12 m, fr2) is still four cells
+# across, so the flood fill can path through any passage a person could
+# actually use, and a 20x15 m room is only 80x60 = 4,800 cells.
+TRAVEL_CELL = 0.25
+
+# Placement categories that physically block walking. Wall-mounted signage and
+# safety equipment do not obstruct a route — same rule fr2 and fr3 apply.
+BLOCKING_CATEGORIES = ("Furniture & Seating", "Structures")
+
+_NEIGHBOURS = ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1))
+
+
+def _distance_field(w, h, sources, rects, cell=TRAVEL_CELL):
+    """Walking distance from every walkable point to the nearest source.
+
+    RA 9514 s 10.2.6 measures travel distance along the *path of travel*, so a
+    route that has to wrap around a stage must be measured the long way round.
+    Straight-line distance always under-reports, which is the unsafe direction
+    for a life-safety check: it passes layouts a real inspection would fail.
+
+    `sources` are segments (x1, y1, x2, y2) — a door opening, or a degenerate
+    point segment for something like an extinguisher.
+
+    8-neighbour Dijkstra over a uniform grid, diagonal steps costing
+    cell*sqrt(2). That overestimates a true Euclidean path by at most ~8% on a
+    long diagonal run. The bias is conservative — it never reports a route as
+    shorter than it is — which is the safe direction to be wrong in here.
+
+    Returns (dist, blocked, gx, gy, cell). `dist` and `blocked` are flat gx*gy
+    lists; dist holds metres, or math.inf where the cell is blocked or walled
+    off from every source.
+    """
+    gx = max(1, int(math.ceil(w / cell)))
+    gy = max(1, int(math.ceil(h / cell)))
+    dist = [math.inf] * (gx * gy)
+    blocked = [False] * (gx * gy)
+    heap = []
+    for j in range(gy):
+        cy = (j + 0.5) * cell
+        y0, y1 = j * cell, (j + 1) * cell
+        for i in range(gx):
+            cx = (i + 0.5) * cell
+            x0, x1 = i * cell, (i + 1) * cell
+            idx = j * gx + i
+            # Block on cell/rect *overlap*, not on the centre point being inside.
+            # A partition thinner than one cell (a booth wall, a stage edge)
+            # sits between sample points and would otherwise be invisible to
+            # the fill. Over-blocking by up to half a cell is the conservative
+            # direction, and the narrowest legal aisle still stays passable.
+            if any(rx < x1 and rx + rw > x0 and ry < y1 and ry + rh > y0
+                   for (rx, ry, rw, rh) in rects):
+                blocked[idx] = True
+                continue
+            if sources:
+                # Seed every cell touching a source. The seed value is the real
+                # offset from it, so the field starts out unbiased.
+                d0 = min(_dist_point_segment(cx, cy, *s) for s in sources)
+                if d0 <= cell * 1.5:
+                    dist[idx] = d0
+                    heap.append((d0, idx))
+    heapq.heapify(heap)
+    diag = cell * math.sqrt(2)
+    while heap:
+        d, idx = heapq.heappop(heap)
+        if d > dist[idx]:
+            continue
+        i, j = idx % gx, idx // gx
+        for di, dj in _NEIGHBOURS:
+            ni, nj = i + di, j + dj
+            if not (0 <= ni < gx and 0 <= nj < gy):
+                continue
+            nidx = nj * gx + ni
+            if blocked[nidx]:
+                continue
+            # No squeezing diagonally between two blocked cells.
+            if di and dj and (blocked[j * gx + ni] or blocked[nj * gx + i]):
+                continue
+            nd = d + (diag if di and dj else cell)
+            if nd < dist[nidx]:
+                dist[nidx] = nd
+                heapq.heappush(heap, (nd, nidx))
+    return dist, blocked, gx, gy, cell
+
+
+def _cell_center(idx, gx, cell):
+    return (((idx % gx) + 0.5) * cell, ((idx // gx) + 0.5) * cell)
+
+
+def _worst_reachable(dist, blocked):
+    """Farthest walkable cell from the source set, and any walled-off area.
+
+    Sampling only the four room corners misses the point that actually matters
+    once furniture is in the way: an alcove behind a stage is routinely farther
+    from an exit than any corner is. This scans every walkable cell instead.
+
+    Returns (worst_distance, worst_idx, unreachable_count, unreachable_idx).
+    """
+    worst, worst_idx = 0.0, None
+    unreachable, unreachable_idx = 0, None
+    for idx, d in enumerate(dist):
+        if blocked[idx]:
+            continue
+        if d == math.inf:
+            unreachable += 1
+            if unreachable_idx is None:
+                unreachable_idx = idx
+            continue
+        if d > worst:
+            worst, worst_idx = d, idx
+    return worst, worst_idx, unreachable, unreachable_idx
+
+
+def _downhill_path(dist, blocked, gx, gy, cell, start_idx):
+    """Trace the actual egress route by walking the distance field downhill."""
+    path, idx, seen = [], start_idx, set()
+    while idx is not None and idx not in seen:
+        seen.add(idx)
+        path.append(_cell_center(idx, gx, cell))
+        i, j = idx % gx, idx // gx
+        best, best_idx = dist[idx], None
+        for di, dj in _NEIGHBOURS:
+            ni, nj = i + di, j + dj
+            if not (0 <= ni < gx and 0 <= nj < gy):
+                continue
+            nidx = nj * gx + ni
+            if blocked[nidx] or dist[nidx] == math.inf:
+                continue
+            if dist[nidx] < best:
+                best, best_idx = dist[nidx], nidx
+        idx = best_idx
+    return path
+
+
+def _simplify_path(points, tol=0.12):
+    """Thin the traced route to a handful of vertices instead of one per cell.
+
+    Ramer-Douglas-Peucker, not a local three-point filter: the route around an
+    obstacle is often a gradual arc whose every individual vertex sits close to
+    the line through its immediate neighbours. A local filter collapses that to
+    a straight line that cuts through the very asset the detour avoided. RDP
+    measures against the whole chord, so the arc survives.
+    """
+    if len(points) <= 2:
+        return list(points)
+    ax, ay = points[0]
+    bx, by = points[-1]
+    worst, wi = 0.0, 0
+    for i in range(1, len(points) - 1):
+        d = _dist_point_segment(points[i][0], points[i][1], ax, ay, bx, by)
+        if d > worst:
+            worst, wi = d, i
+    if worst <= tol:
+        return [points[0], points[-1]]
+    return _simplify_path(points[:wi + 1], tol)[:-1] + _simplify_path(points[wi:], tol)
 
 
 def _rect_gap(ax, ay, aw, ah, bx, by, bw, bh):
@@ -145,6 +335,25 @@ def _rect_gap(ax, ay, aw, ah, bx, by, bw, bh):
     if gap_y > 0 and gap_x <= 0:
         return gap_y
     return None
+
+
+def _rules_for_class(rows, occ_class):
+    """Index active rules by metric, resolving occupancy-classification scope.
+
+    A metric can carry one row per classification — Occupant_Load_Factor does
+    (A-1 concentrated 0.65 sqm/person vs A-2 tables-and-chairs 1.40). Prefer the
+    row scoped to this project's classification, fall back to the unscoped
+    catch-all, so which rule applies is never decided by row ordering.
+    """
+    rules = {}
+    for r in rows:
+        scope = r.Frcode_OccupancyClass
+        if scope is not None and scope != occ_class:
+            continue
+        current = rules.get(r.Frcode_Metric)
+        if current is None or (current.Frcode_OccupancyClass is None and scope is not None):
+            rules[r.Frcode_Metric] = r
+    return rules
 
 
 async def _load_engine_inputs(proj_id, db):
@@ -184,7 +393,8 @@ async def _load_engine_inputs(proj_id, db):
         ]
 
     rules_result = await db.execute(select(FireCodeRule).where(FireCodeRule.Frcode_IsActive == True))
-    rules = {r.Frcode_Metric: r for r in rules_result.scalars().all()}
+    occ_class = normalize_occupancy_class(project.Proj_OccupancyClass)
+    rules = _rules_for_class(rules_result.scalars().all(), occ_class)
 
     placements_result = await db.execute(
         select(AssetPlacement, Asset)
@@ -212,22 +422,38 @@ async def _load_engine_inputs(proj_id, db):
         "windows": windows,
         "rules": rules,
         "placements": placements,
+        # Kept as its own key so a hypothetical layout can be scored with a
+        # different headcount without inventing a fake Project row.
+        "occupancy": project.Proj_Occupancy or 0,
     }
 
 
 async def _run_engine(proj_id, db):
-    inputs = await _load_engine_inputs(proj_id, db)
+    return _evaluate(proj_id, await _load_engine_inputs(proj_id, db))
+
+
+def _evaluate(proj_id, inputs):
+    """Score a layout. Pure — takes loaded inputs, touches no database.
+
+    Split out from _run_engine so a *hypothetical* layout can be scored the
+    same way a stored one is. Auto-resolve relies on that: its projected score
+    is this engine's verdict on the proposed placements, not an estimate of
+    what the engine might say.
+    """
     W = inputs["width"]
     H = inputs["height"]
     doors = inputs["doors"]
     rules = inputs["rules"]
     placements = inputs["placements"]
-    occupancy = inputs["project"].Proj_Occupancy or 0
+    occupancy = inputs.get("occupancy", inputs["project"].Proj_Occupancy or 0)
 
     violations = []  # dicts to insert
     checks = []      # summary entries
     diagonal = math.hypot(W, H)
     exit_doors = [d for d in doors if d.get("type") in ("entrance", "exit")]
+    # Solid obstructions a person has to walk around (fr5, fr6 path finding).
+    blocking_rects = [(p["x"], p["y"], p["w"], p["h"]) for p in placements
+                      if p["category"] in BLOCKING_CATEGORIES]
 
     def emit(rule, severity, x, y, description, frcode_id=None):
         violations.append({
@@ -320,31 +546,48 @@ async def _run_engine(proj_id, db):
         checks.append({"rule_id": "fr4", "metric": "Occupant_Load_Factor", "title": "Occupant Load Factor", "status": "pass", "detail": "Rule not configured."})
 
     # ---- 5. fr5 Travel Distance ----
+    # Measured along the walkable path around placed assets, not as the crow
+    # flies. See _distance_field for why straight-line measurement is unsafe.
     rule = rules.get("Travel_Dist_Max")
     travel_trace = None
     if rule:
         required = float(rule.Frcode_Value)
-        worst, worst_pos, nearest_door = 0.0, (W / 2, H / 2), None
-        door_centers = [_door_center(d, W, H) for d in doors]
-        if door_centers:
-            for cx, cy in _corner_positions(W, H):
-                best_i = min(range(len(door_centers)), key=lambda i: math.hypot(cx - door_centers[i][0], cy - door_centers[i][1]))
-                d = math.hypot(cx - door_centers[best_i][0], cy - door_centers[best_i][1])
-                if d > worst:
-                    worst, worst_pos, nearest_door = d, (cx, cy), door_centers[best_i]
-            if worst > required:
-                emit(rule, level_of(rule), worst_pos[0], worst_pos[1],
-                     f"Farthest point is {worst:.1f}m from the nearest exit — exceeds the {required}m maximum travel distance ({rule.Frcode_Section}).")
-        if nearest_door:
-            travel_trace = {
-                "from": [round(worst_pos[0], 2), round(worst_pos[1], 2)],
-                "to": [round(nearest_door[0], 2), round(nearest_door[1], 2)],
-                "distance": round(worst, 2),
-                "max_allowed": required,
-            }
+        # Occupants leave through any egress door — entrances included, matching
+        # the Number of Exits check and the simulation engine.
+        egress_segs = [_door_segment(d, W, H) for d in (exit_doors or doors)]
+        if egress_segs:
+            dist, blk, gx, gy, cs = _distance_field(W, H, egress_segs, blocking_rects)
+            worst, worst_idx, unreachable, unreachable_idx = _worst_reachable(dist, blk)
+            if worst > required and worst_idx is not None:
+                wx, wy = _cell_center(worst_idx, gx, cs)
+                emit(rule, level_of(rule), wx, wy,
+                     f"Farthest point is {worst:.1f}m of walking distance from the nearest exit "
+                     f"— exceeds the {required}m maximum travel distance ({rule.Frcode_Section}).")
+            # A pocket of floor with no route out at all is a worse finding than
+            # a long one, and straight-line measurement could never detect it.
+            if unreachable and unreachable_idx is not None:
+                ux, uy = _cell_center(unreachable_idx, gx, cs)
+                emit(rule, "critical", ux, uy,
+                     f"{unreachable * cs * cs:.1f} sqm of floor area has no walkable route to any exit "
+                     f"— placed assets have sealed it off ({rule.Frcode_Section}).")
+            if worst_idx is not None:
+                path = _simplify_path(_downhill_path(dist, blk, gx, gy, cs, worst_idx))
+                travel_trace = {
+                    "from": [round(path[0][0], 2), round(path[0][1], 2)],
+                    "to": [round(path[-1][0], 2), round(path[-1][1], 2)],
+                    "path": [[round(px, 2), round(py, 2)] for px, py in path],
+                    "distance": round(worst, 2),
+                    "max_allowed": required,
+                }
+            detail = f"Max walking distance {worst:.1f}m"
+            if unreachable:
+                detail += f"; {unreachable * cs * cs:.1f} sqm unreachable"
+            status = "fail" if (worst > required or unreachable) else "pass"
+        else:
+            worst, unreachable = 0.0, 0
+            detail, status = "No doors placed.", "pass"
         checks.append({"rule_id": "fr5", "metric": "Travel_Dist_Max", "title": rule.Frcode_Title,
-                       "status": "fail" if worst > required else "pass",
-                       "detail": f"Max travel distance {worst:.1f}m" if door_centers else "No doors placed."})
+                       "status": status, "detail": detail})
     else:
         checks.append({"rule_id": "fr5", "metric": "Travel_Dist_Max", "title": "Maximum Travel Distance", "status": "pass", "detail": "Rule not configured."})
 
@@ -355,17 +598,26 @@ async def _run_engine(proj_id, db):
         extinguishers = [p for p in placements
                          if p["category"] == "Signage & Safety" and "extinguisher" in p["name"].lower()]
         if extinguishers:
-            worst, worst_pos = 0.0, None
-            for cx, cy in _corner_positions(W, H):
-                d = min(math.hypot(cx - (e["x"] + e["w"] / 2), cy - (e["y"] + e["h"] / 2)) for e in extinguishers)
-                if d > worst:
-                    worst, worst_pos = d, (cx, cy)
-            if worst > required:
-                emit(rule, level_of(rule), worst_pos[0], worst_pos[1],
-                     f"Fire extinguisher coverage gap: farthest corner is {worst:.1f}m from the nearest extinguisher (limit {required}m, {rule.Frcode_Section}).")
+            # NFPA 10 measures extinguisher spacing as travel distance too, so
+            # this reuses the same walkable-path field seeded at each unit.
+            ext_points = [(e["x"] + e["w"] / 2, e["y"] + e["h"] / 2) for e in extinguishers]
+            dist, blk, gx, gy, cs = _distance_field(
+                W, H, [(px, py, px, py) for px, py in ext_points], blocking_rects)
+            worst, worst_idx, unreachable, unreachable_idx = _worst_reachable(dist, blk)
+            if worst > required and worst_idx is not None:
+                wx, wy = _cell_center(worst_idx, gx, cs)
+                emit(rule, level_of(rule), wx, wy,
+                     f"Fire extinguisher coverage gap: farthest floor point is {worst:.1f}m of walking "
+                     f"distance from the nearest extinguisher (limit {required}m, {rule.Frcode_Section}).")
+            if unreachable and unreachable_idx is not None:
+                ux, uy = _cell_center(unreachable_idx, gx, cs)
+                emit(rule, level_of(rule), ux, uy,
+                     f"{unreachable * cs * cs:.1f} sqm of floor area cannot reach any fire extinguisher "
+                     f"({rule.Frcode_Section}).")
             checks.append({"rule_id": "fr6", "metric": "Extinguisher_Spacing_Max", "title": rule.Frcode_Title,
-                           "status": "fail" if worst > required else "pass",
-                           "detail": f"Worst coverage {worst:.1f}m"})
+                           "status": "fail" if (worst > required or unreachable) else "pass",
+                           "detail": f"Worst coverage {worst:.1f}m"
+                                     + (f"; {unreachable * cs * cs:.1f} sqm uncovered" if unreachable else "")})
         else:
             emit(rule, level_of(rule), W / 2, H / 2,
                  f"No fire extinguishers placed — maximum {required}m travel distance cannot be met ({rule.Frcode_Section}).")
@@ -448,9 +700,17 @@ async def _run_engine(proj_id, db):
     warning = sum(1 for v in violations if v["Vltn_Severity"] == "warning")
     score = max(0, 100 - (critical * 15 + warning * 5))
 
+    # The occupant-load numbers are meaningless without the classification they
+    # were computed under, so they always travel together.
+    occ_class = normalize_occupancy_class(inputs["project"].Proj_OccupancyClass)
+    load_rule = rules.get("Occupant_Load_Factor")
     summary = {
         "total_exits": exit_count,
         "occupant_load": occupancy,
+        "occupancy_class": occ_class,
+        "occupancy_class_label": occupancy_label(occ_class),
+        "load_factor": float(load_rule.Frcode_Value) if load_rule else None,
+        "max_occupant_load": int((W * H) / float(load_rule.Frcode_Value)) if load_rule else None,
         "obstructions": len(violations),
         "score": score,
         "checks": checks,
@@ -459,26 +719,22 @@ async def _run_engine(proj_id, db):
     return violations, summary
 
 
-@router.post("/projects/{proj_id}/check")
-async def run_compliance_check(
-    proj_id: int,
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """Run the deterministic rule engine: replaces the project's violation set
-    and returns violations + summary (score, findings, per-rule results)."""
-    project = await get_owned_project(proj_id, current_user.User_ID, db)
-    violations, summary = await _run_engine(proj_id, db)
+async def _persist_check(proj_id, violations, summary, db):
+    """Replace the project's violation set and store the resulting score.
 
-    # Replace the existing violation set
+    Shared by the check endpoint and auto-resolve, so a layout changed by
+    auto-resolve leaves exactly the same stored state as one checked by hand.
+    """
+    project = await db.get(Project, proj_id)
     await db.execute(delete(ComplianceViolation).where(ComplianceViolation.Proj_ID == proj_id))
     rows = [ComplianceViolation(**v) for v in violations]
     db.add_all(rows)
 
     # Persist the score so the dashboard and project list can show it. Without
     # this the API returned no score at all and every project rendered as 0%.
-    project.Proj_SafetyScore = summary.get("score")
-    project.Proj_LastCheckedAt = datetime.now(timezone.utc)
+    if project is not None:
+        project.Proj_SafetyScore = summary.get("score")
+        project.Proj_LastCheckedAt = datetime.now(timezone.utc)
     # Derive the layout status the KB defines for Proj_Status' sibling display
     # (Safe / Warning / Violation) from the same run.
     if any(v.get("Vltn_Severity") == "critical" for v in violations):
@@ -491,6 +747,20 @@ async def run_compliance_check(
     await db.commit()
     for r in rows:
         await db.refresh(r)
+    return rows
+
+
+@router.post("/projects/{proj_id}/check")
+async def run_compliance_check(
+    proj_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Run the deterministic rule engine: replaces the project's violation set
+    and returns violations + summary (score, findings, per-rule results)."""
+    await get_owned_project(proj_id, current_user.User_ID, db)
+    violations, summary = await _run_engine(proj_id, db)
+    rows = await _persist_check(proj_id, violations, summary, db)
 
     return {
         "violations": [_violation_to_response(v) for v in rows],
@@ -535,11 +805,17 @@ async def nlp_query(
     db: AsyncSession = Depends(get_db),
 ):
     """Keyword-based rule lookup grounded in the live FireCodeRule values.
-    (Gemini chat integration planned as future work — see COMPLIANCE-ENGINE.md.)"""
-    await get_owned_project(proj_id, current_user.User_ID, db)
+
+    Answers about rules only. Questions about *this layout*, and instructions
+    that change it, are served by the Layout Assistant (app/assistant/), which
+    adds Gemini phrasing on top of the same rule engine."""
+    project = await get_owned_project(proj_id, current_user.User_ID, db)
     q = body.query.lower()
     rules_result = await db.execute(select(FireCodeRule).where(FireCodeRule.Frcode_IsActive == True))
-    rules = {r.Frcode_Metric: r for r in rules_result.scalars().all()}
+    # Answer with the rules that actually govern THIS project, so asking about
+    # occupant load returns the factor its classification is checked against.
+    rules = _rules_for_class(rules_result.scalars().all(),
+                             normalize_occupancy_class(project.Proj_OccupancyClass))
 
     def rule_answer(metric, extra=""):
         r = rules.get(metric)
@@ -567,6 +843,209 @@ async def nlp_query(
         resp = "I do not have a specific rule matching your query. Try keywords like aisle, exit, clearance, capacity, extinguisher, or travel distance — or check the Fire Code References page."
 
     return NlpQueryResponse(query=body.query, response=resp)
+
+
+# ========================================================================
+# AUTO-RESOLVE
+# ========================================================================
+async def _build_resolution(proj_id, db, include=None):
+    """Compute the remediation plan and score it with the real rule engine.
+
+    `include` is a set of action ids to score; None means "everything the
+    layout pass produced", which is what the modal opens with. Nothing is
+    written, so this backs both the preview and the apply path.
+
+    Returns (plan_dict, inputs, selected_actions).
+    """
+    from app.compliance.autoresolve import (
+        EXTINGUISHER_NAME, apply_to_inputs, plan_resolution, plan_venue_and_event)
+
+    inputs = await _load_engine_inputs(proj_id, db)
+    ext_row = await db.execute(select(Asset).where(Asset.Asset_Name == EXTINGUISHER_NAME))
+    ext_asset = ext_row.scalars().first()
+    inputs["extinguisher_asset_id"] = ext_asset.Asset_ID if ext_asset else None
+
+    _, before = _evaluate(proj_id, inputs)
+
+    # Layout first, then plan venue/event changes against the corrected room —
+    # a door is only proposed for widening if moving furniture did not already
+    # settle the rule that flagged it.
+    layout, stuck = plan_resolution(inputs, before["checks"], before)
+    after_layout = apply_to_inputs(inputs, layout)
+    _, mid = _evaluate(proj_id, after_layout)
+    consequential = plan_venue_and_event(after_layout, mid["checks"], mid)
+
+    actions = layout + consequential
+    by_id = {a["id"]: a for a in actions}
+    default_ids = [a["id"] for a in layout]
+    selected_ids = default_ids if include is None else [
+        a["id"] for a in actions if a["id"] in set(include)]
+    selected = [by_id[i] for i in selected_ids]
+
+    # The projected score is this engine's verdict on the selected changes, not
+    # an estimate. If the selection does not actually help, the number says so.
+    _, after = _evaluate(proj_id, apply_to_inputs(inputs, selected))
+    _, full = _evaluate(proj_id, apply_to_inputs(inputs, actions))
+
+    fails_before = {c["rule_id"] for c in before["checks"] if c["status"] == "fail"}
+    plan = {
+        "current_score": before["score"],
+        "projected_score": after["score"],
+        "reaches_full_compliance": after["score"] == 100,
+        # What ticking everything would achieve — lets the UI offer a
+        # "Reach 100%" control, and say so honestly when it cannot.
+        "max_achievable_score": full["score"],
+        "full_compliance_possible": full["score"] == 100,
+        "actions": actions,
+        "selected": selected_ids,
+        "default_selected": default_ids,
+        "unplaceable": stuck,
+        "resolved_rules": sorted(
+            fails_before - {c["rule_id"] for c in after["checks"] if c["status"] == "fail"}),
+        "remaining_rules": sorted(
+            {c["rule_id"] for c in full["checks"] if c["status"] == "fail"}),
+    }
+    return plan, inputs, selected
+
+
+@router.post("/projects/{proj_id}/auto-resolve/preview")
+async def preview_auto_resolve(
+    proj_id: int,
+    body: dict | None = None,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Dry run: every change auto-resolve can make, and what each one claims.
+
+    Writes nothing. Pass {"include": [action_id, ...]} to score a particular
+    selection; omit it for the default (layout changes only). The planner
+    reviews this before anything moves — the validation board's "Balanced
+    Integration" finding was that planners want suggestions they can refine,
+    not automation they cannot see.
+    """
+    await get_owned_project(proj_id, current_user.User_ID, db)
+    include = (body or {}).get("include")
+    plan, _, _ = await _build_resolution(proj_id, db, include=include)
+    return plan
+
+
+@router.post("/projects/{proj_id}/auto-resolve/apply")
+async def apply_auto_resolve(
+    proj_id: int,
+    body: dict | None = None,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Apply the selected actions and re-run the check.
+
+    The plan is recomputed here and the request's `include` list only *selects*
+    from it, so what gets applied is always a plan this engine just produced
+    against the layout as it stands right now — a client cannot inject a change
+    of its own. Returns `undo`, the inverse of everything applied.
+    """
+    project = await get_owned_project(proj_id, current_user.User_ID, db)
+    include = (body or {}).get("include")
+    plan, inputs, actions = await _build_resolution(proj_id, db, include=include)
+
+    by_id = {p["id"]: p for p in inputs["placements"]}
+    doors = [dict(d) for d in inputs["doors"]]
+    doors_by_id = {d.get("id"): d for d in doors}
+    undo = []
+    created = []
+    doors_touched = False
+
+    for act in actions:
+        kind = act["kind"]
+        if kind == "move_placement":
+            row = await db.get(AssetPlacement, act["placement_id"])
+            if row is None or row.Proj_ID != proj_id:
+                continue          # deleted mid-flight; skip rather than fail
+            prev = by_id.get(act["placement_id"])
+            undo.append({"kind": "move_placement", "placement_id": row.AsstP_ID,
+                         "to": [float(prev["x"]), float(prev["y"])]})
+            row.AsstP_X, row.AsstP_Y = act["to"][0], act["to"][1]
+        elif kind == "add_placement":
+            row = AssetPlacement(
+                Proj_ID=proj_id, Asset_ID=act["asset_id"],
+                AsstP_X=act["to"][0], AsstP_Y=act["to"][1], AsstP_Rotation=0,
+                AsstP_Width=act["width"], AsstP_Height=act["height"],
+                AsstP_Label=act["label"],
+            )
+            db.add(row)
+            created.append(row)
+        elif kind == "set_door_width":
+            d = doors_by_id.get(act["door_id"])
+            if d:
+                d["width"] = act["to"]
+                doors_touched = True
+        elif kind == "move_door":
+            d = doors_by_id.get(act["door_id"])
+            if d:
+                d["position"] = act["to"]
+                doors_touched = True
+        elif kind == "add_door":
+            doors.append({"id": f"auto-{act['wall']}", "wall": act["wall"],
+                          "position": act["position"], "width": act["width"],
+                          "type": "exit", "hinge": "left", "swing": "outward"})
+            doors_touched = True
+        elif kind == "set_occupancy":
+            undo.append({"kind": "set_occupancy", "to": project.Proj_Occupancy})
+            project.Proj_Occupancy = act["to"]
+
+    if doors_touched:
+        # One undo entry for the whole blueprint: door edits are interdependent
+        # (an added door shifts what "the other exit" means), so restoring them
+        # piecemeal could leave a state neither before nor after.
+        custom = dict(_parse_json(project.Proj_CustomDimensions, {}) or {})
+        undo.append({"kind": "restore_doors", "doors": custom.get("doors") or inputs["doors"]})
+        custom.setdefault("width", inputs["width"])
+        custom.setdefault("height", inputs["height"])
+        custom["doors"] = doors
+        project.Proj_CustomDimensions = custom
+
+    await db.commit()
+    for row in created:
+        await db.refresh(row)
+        undo.append({"kind": "remove_placement", "placement_id": row.AsstP_ID})
+
+    # Re-run so stored violations and the project score match the new layout.
+    violations, summary = await _run_engine(proj_id, db)
+    await _persist_check(proj_id, violations, summary, db)
+
+    return {"applied": len(actions), "undo": undo, "summary": summary, "plan": plan}
+
+
+@router.post("/projects/{proj_id}/auto-resolve/undo")
+async def undo_auto_resolve(
+    proj_id: int,
+    body: dict,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Reverse an applied plan using the inverse actions `apply` handed back."""
+    project = await get_owned_project(proj_id, current_user.User_ID, db)
+    for act in (body.get("undo") or []):
+        kind = act.get("kind")
+        if kind == "set_occupancy":
+            project.Proj_Occupancy = act.get("to")
+            continue
+        if kind == "restore_doors":
+            custom = dict(_parse_json(project.Proj_CustomDimensions, {}) or {})
+            custom["doors"] = act.get("doors") or []
+            project.Proj_CustomDimensions = custom
+            continue
+        row = await db.get(AssetPlacement, act.get("placement_id"))
+        if row is None or row.Proj_ID != proj_id:
+            continue
+        if kind == "move_placement":
+            row.AsstP_X, row.AsstP_Y = act["to"][0], act["to"][1]
+        elif kind == "remove_placement":
+            await db.delete(row)
+    await db.commit()
+
+    violations, summary = await _run_engine(proj_id, db)
+    await _persist_check(proj_id, violations, summary, db)
+    return {"summary": summary}
 
 
 # ========================================================================
@@ -637,6 +1116,10 @@ async def export_bfp_audit(
             "score": summary.get("score"),
             "occupant_load": summary.get("occupant_load"),
             "max_occupant_load": int(width * height / load_factor) if load_factor else None,
+            # Without the classification, the maximum occupant load is a number
+            # an inspector cannot check. It is the input that produced it.
+            "occupancy_class": summary.get("occupancy_class"),
+            "occupancy_class_label": summary.get("occupancy_class_label"),
         },
         "checks": summary.get("checks", []),
         "violations": findings,
@@ -690,6 +1173,9 @@ def _rule_to_response(r: FireCodeRule) -> dict:
         "Frcode_Section": r.Frcode_Section,
         "Frcode_Title": r.Frcode_Title,
         "Frcode_Metric": r.Frcode_Metric,
+        # Two rules can share a metric and differ only by classification, so the
+        # admin rule list has to show which one it is looking at.
+        "Frcode_OccupancyClass": r.Frcode_OccupancyClass,
         "Frcode_Value": float(r.Frcode_Value),
         "Frcode_Unit": r.Frcode_Unit,
         "Frcode_Operator": r.Frcode_Operator,

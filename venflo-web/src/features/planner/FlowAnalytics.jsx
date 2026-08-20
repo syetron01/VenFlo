@@ -5,6 +5,7 @@ import { Stage, Layer, Group, Rect, Text, Circle } from 'react-konva';
 import BlueprintVenue from '../canvas/BlueprintVenue';
 import { fetchPlacementsAsync } from '../../store/projectSlice';
 import { fetchRunsAsync, fetchAnalyticsAsync, exportRunAsync } from '../../store/simulationSlice';
+import PremiumGate from '../../components/PremiumGate';
 
 const DEFAULT_BLUEPRINT = (w, h) => ({
   width: w,
@@ -53,6 +54,8 @@ function formatRunTime(iso) {
 export default function FlowAnalytics() {
   const { id } = useParams();
   const dispatch = useDispatch();
+  const { currentUser } = useSelector((state) => state.auth);
+  const isFree = currentUser?.User_Tier === 'free';
   const { projects, placements } = useSelector((state) => state.projects);
   const { assets, venueTypes } = useSelector((state) => state.assets);
   const { runs, analytics, status } = useSelector((state) => state.simulation);
@@ -184,6 +187,18 @@ export default function FlowAnalytics() {
     : '';
 
   const zoneLabel = (z) => ({ food: 'Food Area', comfort: 'Comfort Room', exit: 'Exit' }[z] || z);
+
+  // After the hooks, never before them - an early return above would change the
+  // hook order between tiers.
+  if (isFree) {
+    return (
+      <PremiumGate title="Flow Analytics is a Premium feature">
+        Density heatmaps, RSET, bottleneck analysis and the per-minute crowd chart
+        come from a simulation run, which is Premium. Real-time RA 9514 compliance
+        checking stays available on the Free plan.
+      </PremiumGate>
+    );
+  }
 
   return (
     <div>

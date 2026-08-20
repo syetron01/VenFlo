@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import { captureApi } from '../../api/endpoints';
 import { fetchProjects } from '../../store/projectSlice';
+import PremiumGate from '../../components/PremiumGate';
 
 /**
  * AI Venue Capture — four corner photos → a scaled 2D floor plan.
@@ -314,6 +315,8 @@ export default function UploadVenue() {
   const { id } = useParams();
   const navigate = useNavigate();
   const dispatch = useDispatch();
+  const { currentUser } = useSelector((state) => state.auth);
+  const isFree = currentUser?.User_Tier === 'free';
 
   const [capture, setCapture] = useState(null);
   const [references, setReferences] = useState([]);
@@ -504,6 +507,18 @@ export default function UploadVenue() {
   };
 
   // --- render --------------------------------------------------------------
+
+  // After the hooks, never before them - an early return above would change the
+  // hook order between tiers.
+  if (isFree) {
+    return (
+      <PremiumGate title="AI Venue Capture is a Premium feature">
+        Photograph the venue's four corners and VenFlo derives a scaled floor plan
+        from a calibration reference you measure on site. On the Free plan, set the
+        room dimensions by hand instead.
+      </PremiumGate>
+    );
+  }
 
   return (
     <div className="max-w-6xl mx-auto pb-12">

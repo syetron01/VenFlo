@@ -139,6 +139,10 @@ export default function ProjectList() {
   const dispatch = useDispatch();
   const { currentUser } = useSelector((state) => state.auth);
   const { projects, status: fetchStatus } = useSelector((state) => state.projects);
+  // Free tier: 2 active projects. The backend returns 402 past that, so this
+  // only saves the planner a round trip and explains why.
+  const isFree = currentUser?.User_Tier === 'free';
+  const atProjectLimit = isFree && projects.length >= 2;
 
   const [filterStatus, setFilterStatus] = useState('');
   const [search, setSearch] = useState('');
@@ -278,12 +282,21 @@ export default function ProjectList() {
                 )}
           </p>
         </div>
-        <Link
-          to="/planner?new=1"
-          className="shrink-0 rounded-lg bg-venflo-blue px-[18px] py-[11px] text-[13px] font-bold text-white transition-colors hover:bg-venflo-blue-light"
-        >
-          Create new project
-        </Link>
+        {atProjectLimit ? (
+          <span
+            title="Free tier is limited to 2 active projects. Upgrade in Account Settings, or delete one to free a slot."
+            className="shrink-0 cursor-not-allowed rounded-lg bg-venflo-gray-200 px-[18px] py-[11px] text-[13px] font-bold text-venflo-gray-500"
+          >
+            🔒 2 of 2 projects used
+          </span>
+        ) : (
+          <Link
+            to="/planner?new=1"
+            className="shrink-0 rounded-lg bg-venflo-blue px-[18px] py-[11px] text-[13px] font-bold text-white transition-colors hover:bg-venflo-blue-light"
+          >
+            Create new project
+          </Link>
+        )}
       </header>
 
       {/* ---- Toolbar ---- */}

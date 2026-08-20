@@ -57,6 +57,8 @@ export default function ConstraintAnalysis() {
   // again, so an occupant-load violation named a number the planner had no way
   // to change. Edited here, where the violation surfaces.
   const [showAutoResolve, setShowAutoResolve] = useState(false);
+  // AI Auto-Fix and the BFP audit export are Premium in the KB feature matrix.
+  const isFree = currentUser?.User_Tier === 'free';
   // Inverse of the last applied plan, kept only for this visit. Auto-resolve
   // can move a dozen items at once; putting that back by hand is not something
   // a planner should have to do to change their mind.
@@ -385,16 +387,18 @@ export default function ConstraintAnalysis() {
               {undoing ? 'Reverting…' : 'Undo Auto-Resolve'}
             </button>
           ) : (
-            <button onClick={() => setShowAutoResolve(true)} disabled={checking}
+            <button onClick={() => setShowAutoResolve(true)} disabled={checking || isFree}
+              title={isFree ? 'Premium feature — upgrade in Account Settings' : undefined}
               className="bg-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-blue flex items-center gap-1.5 hover:bg-venflo-navy-tint disabled:opacity-60">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M13 2L4.5 13H11l-1 9 8.5-11H12l1-9z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/></svg>
-              Auto-Resolve
+              {isFree ? '🔒 Auto-Resolve' : 'Auto-Resolve'}
             </button>
           )}
-          <button onClick={handleExportAudit} disabled={exporting}
+          <button onClick={handleExportAudit} disabled={exporting || isFree}
+            title={isFree ? 'Premium feature — upgrade in Account Settings' : undefined}
             className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-[#132057] disabled:opacity-60">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="white" strokeWidth="1.6"/><path d="M9 13h6M9 17h6" stroke="white" strokeWidth="1.6" strokeLinecap="round"/></svg>
-            {exporting ? 'Generating…' : 'Export BFP-Compliant Audit (PDF)'}
+            {exporting ? 'Generating…' : `${isFree ? '🔒 ' : ''}Export BFP-Compliant Audit (PDF)`}
           </button>
         </div>
       </div>

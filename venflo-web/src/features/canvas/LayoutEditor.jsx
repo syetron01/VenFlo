@@ -359,8 +359,11 @@ export default function LayoutEditor() {
   const handleClearCanvas = () => { dispatch(clearCanvasAsync(Number(id))); setShowClearModal(false); setSelectedId(null); };
 
   const filteredAssets = assets.filter((a) => !assetSearch || a.Asset_Name.toLowerCase().includes(assetSearch.toLowerCase()) || a.Asset_Category.toLowerCase().includes(assetSearch.toLowerCase()));
-  // Whole library available — Asset_IsPro is a catalogue label, not a gate.
-  const standardAssets = filteredAssets;
+  // Pro Asset Library is premium. The API already filters these out for a free
+  // account; filtering again here keeps the palette correct if a stale list is
+  // still in the store from a session that was premium.
+  const isFree = currentUser?.User_Tier === 'free';
+  const standardAssets = filteredAssets.filter((a) => !isFree || !a.Asset_IsPro);
 
   if (!project) {
     return (

@@ -912,7 +912,7 @@ async def _build_resolution(proj_id, db, include=None):
 async def preview_auto_resolve(
     proj_id: int,
     body: dict | None = None,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
     """Dry run: every change auto-resolve can make, and what each one claims.
@@ -933,7 +933,7 @@ async def preview_auto_resolve(
 async def apply_auto_resolve(
     proj_id: int,
     body: dict | None = None,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
     """Apply the selected actions and re-run the check.
@@ -1019,7 +1019,7 @@ async def apply_auto_resolve(
 async def undo_auto_resolve(
     proj_id: int,
     body: dict,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
     """Reverse an applied plan using the inverse actions `apply` handed back."""

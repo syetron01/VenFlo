@@ -201,6 +201,7 @@ export default function Dashboard() {
   const navigate = useNavigate();
   const { currentUser } = useSelector((state) => state.auth);
   const { projects, status: projectStatus } = useSelector((state) => state.projects);
+  const isFree = currentUser?.User_Tier === 'free';
   const { notifications } = useSelector((state) => state.notifications);
   const { venueTypes } = useSelector((state) => state.assets);
 
@@ -417,6 +418,7 @@ export default function Dashboard() {
       {showCreateModal && (
         <CreateProjectModal
           venueTypes={venueTypes}
+          isFree={isFree}
           onClose={() => setShowCreateModal(false)}
           dispatch={dispatch}
           navigate={navigate}
@@ -587,28 +589,34 @@ function VenueCard({ project, venueTypes }) {
 
 /* ----------------------------------------------------------------- modal */
 
+// `premium` mirrors the KB feature matrix: a free account sets the room up by
+// hand. The solver and the four-corner capture are Premium, and the backend
+// enforces both (402), so this only decides how the choice is presented.
 const MODES = [
   {
     id: 'manual',
     icon: <IconDraw />,
     title: 'Custom',
     body: 'Start from a blank room and place every asset yourself.',
+    premium: false,
   },
   {
     id: 'assist',
     icon: <IconSolve />,
     title: 'AI-assisted',
     body: 'Answer a few questions and the constraint solver proposes a compliant layout.',
+    premium: true,
   },
   {
     id: 'capture',
     icon: <IconCapture />,
     title: 'Snap-a-photos',
     body: 'Shoot the venue’s four corners and VenFlo builds the scaled floor plan.',
+    premium: true,
   },
 ];
 
-function CreateProjectModal({ venueTypes, onClose, dispatch, navigate }) {
+function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate }) {
   const [step, setStep] = useState('choose');
   const [name, setName] = useState('');
   const [venueTypeId, setVenueTypeId] = useState('');
@@ -709,18 +717,29 @@ function CreateProjectModal({ venueTypes, onClose, dispatch, navigate }) {
               How do you want to set up the floor plan?
             </p>
             <div className="grid gap-3 sm:grid-cols-3">
-              {MODES.map((m, i) => (
-                <button
-                  key={m.id}
-                  ref={i === 0 ? firstField : null}
-                  onClick={() => setStep(m.id)}
-                  className="flex flex-col rounded-xl border-2 border-venflo-border p-4 text-left transition-colors hover:border-venflo-blue hover:bg-venflo-navy-tint"
-                >
-                  <span className="mb-2.5 text-venflo-blue">{m.icon}</span>
-                  <span className="text-[13.5px] font-bold text-venflo-text">{m.title}</span>
-                  <span className="mt-1 text-[11.5px] leading-snug text-venflo-text-soft">{m.body}</span>
-                </button>
-              ))}
+              {MODES.map((m, i) => {
+                const locked = isFree && m.premium;
+                return (
+                  <button
+                    key={m.id}
+                    ref={i === 0 ? firstField : null}
+                    onClick={() => !locked && setStep(m.id)}
+                    disabled={locked}
+                    title={locked ? 'Premium feature — upgrade in Account Settings' : undefined}
+                    className={`flex flex-col rounded-xl border-2 p-4 text-left transition-colors ${
+                      locked
+                        ? 'border-venflo-border bg-[#F7F8FC] opacity-60 cursor-not-allowed'
+                        : 'border-venflo-border hover:border-venflo-blue hover:bg-venflo-navy-tint'
+                    }`}
+                  >
+                    <span className="mb-2.5 text-venflo-blue">{m.icon}</span>
+                    <span className="text-[13.5px] font-bold text-venflo-text">
+                      {m.title}{locked && <span className="ml-1.5 text-[10px] font-bold text-venflo-text-soft">🔒 PRO</span>}
+                    </span>
+                    <span className="mt-1 text-[11.5px] leading-snug text-venflo-text-soft">{m.body}</span>
+                  </button>
+                );
+              })}
             </div>
           </>
         )}

@@ -18,6 +18,8 @@ from database import get_db
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
+FREE_TIER_LIMIT = 2
+
 
 
 # ---- List ----
@@ -61,7 +63,22 @@ async def create_project(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    # No project cap: tier gating is disabled (see auth/middleware.require_premium).
+    # Free tier: at most FREE_TIER_LIMIT active projects. Soft-deleted ones
+    # do not count, so deleting a project frees the slot.
+    if current_user.User_Tier == "free":
+        count_q = select(func.count()).select_from(
+            select(Project).where(
+                Project.Owner_ID == current_user.User_ID,
+                Project.Proj_DeletedAt.is_(None),
+            ).subquery()
+        )
+        active_count = (await db.execute(count_q)).scalar() or 0
+        if active_count >= FREE_TIER_LIMIT:
+            raise HTTPException(
+                status_code=402,
+                detail=f"Free tier limited to {FREE_TIER_LIMIT} active projects. "
+                       f"Upgrade to premium for unlimited projects.",
+            )
 
     # Validate the venue type before inserting. A dangling Vntyp_ID used to
     # surface as an unhandled ForeignKeyViolationError — a 500 that told the

@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.assistant import executor, llm
 from app.assistant.intent import coerce, parse_command
-from app.auth.middleware import get_current_user
+from app.auth.middleware import require_premium
 from app.canvas.router import _placement_to_response
 from app.compliance.router import _evaluate, _load_engine_inputs, _persist_check
 from app.models import Asset, AssetPlacement, User
@@ -88,7 +88,7 @@ def _model_context(inputs, summary, focus):
 @router.get("/projects/{proj_id}/context")
 async def assistant_context(
     proj_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
     """What the panel needs to open: geometry, layout, verdict, starter prompts.
@@ -116,7 +116,7 @@ async def assistant_context(
 async def assistant_chat(
     proj_id: int,
     body: AssistantChatRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
     project = await get_owned_project(proj_id, current_user.User_ID, db)
@@ -301,7 +301,7 @@ async def _resolve_layout(proj_id, project, inputs, assets, db):
 async def assistant_undo(
     proj_id: int,
     body: AssistantUndoRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
     """Reverse one assistant turn using the inverse it handed back."""

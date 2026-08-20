@@ -166,7 +166,7 @@ async def _load_simulation_inputs(proj_id, db):
 # HAZARD SCENARIOS
 # ========================================================================
 @router.get("/scenarios")
-async def list_scenarios(current_user: User = Depends(get_current_user)):
+async def list_scenarios(current_user: User = Depends(require_premium)):
     """Hazard scenarios the UI can offer, with their default parameters."""
     return [{"value": key, **cfg} for key, cfg in SCENARIOS.items()]
 
@@ -175,7 +175,7 @@ async def list_scenarios(current_user: User = Depends(get_current_user)):
 async def get_shelter_coverage(
     proj_id: int,
     reach_m: float = 2.0,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
     """Earthquake shelter-in-place coverage for a layout.
@@ -390,7 +390,7 @@ def _load_payload(run_id):
 async def get_flow_analytics(
     run_id: int,
     include_timesteps: bool = False,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
     """FlowAnalyticsReport + heatmap + chart series (+ timesteps for replay)."""
@@ -425,7 +425,7 @@ async def get_flow_analytics(
 @router.get("/runs/{run_id}/heatmap-data")
 async def get_heatmap_data(
     run_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
     """The heatmap grid referenced by Far_HeatmapURL."""
@@ -443,7 +443,7 @@ async def get_heatmap_data(
 async def export_simulation(
     run_id: int,
     format: str = "csv",
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
     """CSV export of the flow analytics report; PDF is scheduled for the

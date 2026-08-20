@@ -43,7 +43,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.middleware import get_current_user
+from app.auth.middleware import require_premium
 from app.capture import storage
 from app.capture.gemini import (CORNER_ORDER, CaptureFailed, CaptureUnavailable,
                                 classify_room, detect_references, estimate_reference,
@@ -178,7 +178,7 @@ def _capture_response(capture, photos):
 
 
 @router.get("/references")
-async def list_references(current_user: User = Depends(get_current_user)):
+async def list_references(current_user: User = Depends(require_premium)):
     """Calibration reference objects with their standard lengths."""
     return REFERENCES
 
@@ -186,7 +186,7 @@ async def list_references(current_user: User = Depends(get_current_user)):
 @router.get("/projects/{proj_id}")
 async def get_capture(
     proj_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
     await get_owned_project(proj_id, current_user.User_ID, db)
@@ -197,7 +197,7 @@ async def get_capture(
 @router.post("/projects/{proj_id}/session")
 async def reset_session(
     proj_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
     """Start over: drops the photos and the derived outline for this project."""
@@ -220,7 +220,7 @@ async def reset_session(
 @router.post("/projects/{proj_id}/calibration/detect")
 async def detect_calibration_reference(
     proj_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
     """Scan the uploaded corner photos for an object with a standardised size.
@@ -262,7 +262,7 @@ async def detect_calibration_reference(
 @router.post("/projects/{proj_id}/calibration/estimate")
 async def estimate_calibration_reference(
     proj_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
     """Ask the model to estimate a scale, for venues with nothing known in shot.
@@ -317,7 +317,7 @@ async def estimate_calibration_reference(
 async def set_calibration(
     proj_id: int,
     body: dict,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
     """Record the scale reference. Mandatory — without it photos have no size."""
@@ -364,7 +364,7 @@ async def upload_photo(
     corner: str,
     file: UploadFile = File(...),
     reference: str = Form(None),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
     """Upload one corner photo. Quality is assessed immediately so a blurred or
@@ -431,7 +431,7 @@ async def trace_wall(
     proj_id: int,
     corner: str,
     body: dict,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
     """Record a wall outline the planner traced by hand.
@@ -558,7 +558,7 @@ def _traced_segmentation(capture):
 @router.post("/projects/{proj_id}/generate")
 async def generate_layout(
     proj_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
     """Derive room dimensions from the four photos.
@@ -680,7 +680,7 @@ async def generate_layout(
 @router.post("/projects/{proj_id}/apply")
 async def apply_capture(
     proj_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
     """Commit the derived outline to the project's blueprint.

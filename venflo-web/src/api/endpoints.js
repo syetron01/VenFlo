@@ -27,6 +27,10 @@ export const authApi = {
 
   updateEngineConfig: (data) => apiFetch('/auth/me/engine-config', { method: 'PUT', body: data }),
 
+  // Dev-only self-service upgrade; the backend refuses it when ENV=production
+  // because there is no billing step behind it yet.
+  upgradeTier: () => apiFetch('/auth/me/upgrade-tier', { method: 'POST' }),
+
   listSessions: () => apiFetch('/auth/me/sessions'),
 
   revokeSessions: () => apiFetch('/auth/me/sessions', { method: 'DELETE' }),

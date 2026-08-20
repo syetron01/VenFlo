@@ -35,8 +35,11 @@ async def list_assets(
     query = select(Asset)
     if category:
         query = query.where(Asset.Asset_Category == category)
-    # The whole asset library is available to every account — Asset_IsPro is
-    # retained as a catalogue label, not an access control.
+    # Pro Asset Library is premium (KB feature matrix). Filtered here rather
+    # than hidden in the client, so the catalogue a free planner can place is
+    # exactly the one the API returns.
+    if current_user.User_Tier != "premium":
+        query = query.where(Asset.Asset_IsPro.is_(False))
     result = await db.execute(query.order_by(Asset.Asset_Category, Asset.Asset_Name))
     return [_asset_to_response(a) for a in result.scalars().all()]
 
@@ -263,7 +266,9 @@ async def clear_all_placements(
 @router.post("/projects/{proj_id}/auto-arrange")
 async def auto_arrange(
     proj_id: int,
-    current_user: User = Depends(get_current_user),
+    # Heuristic solver is on the Premium journey in the KB storyboard;
+    # a free account builds the layout by hand.
+    current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
     """Heuristic Constraint Solver — generate a compliant starting layout.

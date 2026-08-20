@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { captureApi } from '../../api/endpoints';
+import { apiObjectUrl } from '../../api/client';
 import { fetchProjects } from '../../store/projectSlice';
 import PremiumGate from '../../components/PremiumGate';
 
@@ -36,7 +37,38 @@ const CORNERS = [
   { key: 'Back-Left', n: 4, wall: 'right' },
 ];
 
-const MEDIA_BASE = import.meta.env.VITE_API_URL || '/api';
+/**
+ * Capture photos are ownership-checked server-side, and the browser will not
+ * attach the Authorization header to <img src>. So the bytes come through
+ * fetch and reach the element as a blob: URL, revoked when the source
+ * changes or the screen unmounts.
+ */
+function useMediaUrl(url) {
+  const [objectUrl, setObjectUrl] = useState(null);
+  useEffect(() => {
+    if (!url) { setObjectUrl(null); return undefined; }
+    let revoked = false;
+    let current = null;
+    apiObjectUrl(url)
+      .then((next) => {
+        if (revoked) { URL.revokeObjectURL(next); return; }
+        current = next;
+        setObjectUrl(next);
+      })
+      .catch(() => setObjectUrl(null));
+    return () => {
+      revoked = true;
+      if (current) URL.revokeObjectURL(current);
+    };
+  }, [url]);
+  return objectUrl;
+}
+
+function CaptureImg({ url, ...rest }) {
+  const src = useMediaUrl(url);
+  if (!src) return <div className="h-full w-full bg-venflo-gray-100" />;
+  return <img src={src} alt="" {...rest} />;
+}
 
 const STEPS = [
   { id: 'photos', label: 'Photograph' },
@@ -357,6 +389,7 @@ export default function UploadVenue() {
   const allCaptured = captured.length === CORNERS.length;
   const tracedCount = Object.keys(traced).length;
   const activeShot = capture?.photos?.[active];
+  const activeShotSrc = useMediaUrl(activeShot?.url);
   const activeWall = CORNERS.find((c) => c.key === active)?.wall;
 
   const done = useMemo(() => ({
@@ -647,7 +680,7 @@ export default function UploadVenue() {
                                 : active === c.key ? 'border-venflo-accent border-dashed'
                                   : 'border-venflo-border border-dashed hover:border-venflo-blue'}`}>
                           {shot ? (
-                            <img src={`${MEDIA_BASE}${shot.url}`} alt=""
+                            <CaptureImg url={shot.url}
                               className="w-full h-full object-cover" />
                           ) : (
                             <span className="absolute inset-0 grid place-content-center
@@ -752,7 +785,7 @@ export default function UploadVenue() {
                             ? 'border-venflo-accent' : 'border-venflo-border hover:border-venflo-gray-300'}`}>
                         {capture?.photos?.[c.corner] && (
                           <div className="relative">
-                            <img src={`${MEDIA_BASE}${capture.photos[c.corner].url}`} alt=""
+                            <CaptureImg url={capture.photos[c.corner].url}
                               className="block w-full h-28 object-cover" />
                             {/* The outline is the thing to check: an endpoint a
                                 little off is a scale error across the venue. */}
@@ -823,7 +856,7 @@ export default function UploadVenue() {
                   </p>
 
                   {activeShot ? (
-                    <PhotoCanvas src={`${MEDIA_BASE}${activeShot.url}`} points={refPoints}
+                    <PhotoCanvas src={activeShotSrc} points={refPoints}
                       onTap={tapRef} max={2} shape="line"
                       onLoad={(e) => setRefNatural({
                         width: e.currentTarget.naturalWidth,
@@ -917,7 +950,7 @@ export default function UploadVenue() {
                       where it meets the ceiling on each side, then the floor.
                     </p>
                     <PhotoCanvas
-                      src={`${MEDIA_BASE}${activeShot.url}`}
+                      src={activeShotSrc}
                       points={wallPoints.length ? wallPoints
                         : (traced[active]?.polygon || []).map(([y, x]) => ({ x: x / 1000, y: y / 1000 }))}
                       onTap={tapWall} max={4} shape="polygon"

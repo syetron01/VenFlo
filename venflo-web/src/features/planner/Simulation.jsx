@@ -245,6 +245,12 @@ export default function Simulation() {
       const scenarioNote = hz && hz.scenario !== 'none'
         ? ` · ${hz.label}${hz.blocked_exits?.length ? ` (${hz.blocked_exits.length} exit blocked)` : ''}`
         : '';
+      // The engine refuses to block the last way out — a room with no reachable
+      // exit produces no information. Say so rather than letting the planner
+      // believe the block was applied.
+      const refused = hz?.blocked_ignored?.length
+        ? ` · ${hz.blocked_ignored.length} block(s) ignored: blocking every exit leaves nothing to simulate`
+        : '';
       // RSET is pre-movement + travel. Show the split whenever a hazard
       // contributed a delay, so the delay never hides inside the total.
       const rsetNote = m.rset != null
@@ -257,7 +263,7 @@ export default function Simulation() {
       const unreliable = ejected > m.agent_count * 0.1;
       setToast(unreliable
         ? `Result unreliable — ${ejected} of ${m.agent_count} agents were lost through the geometry at this density. Lower the attendee count.`
-        : `Run complete — ${m.agent_count} agents · ${m.crowd_reach_percent}% reached zone${scenarioNote}${rsetNote}`);
+        : `Run complete — ${m.agent_count} agents · ${m.crowd_reach_percent}% reached zone${scenarioNote}${rsetNote}${refused}`);
       setTimeout(() => setToast(''), unreliable ? 6000 : 3200);
       dispatch(fetchNotifications());
     } catch (err) {

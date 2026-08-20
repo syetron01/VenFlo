@@ -178,3 +178,30 @@ export async function apiDownload(path, fallbackName = 'download') {
   setTimeout(() => URL.revokeObjectURL(url), 0);
   return filename;
 }
+
+/**
+ * Fetch an authenticated image and hand back a blob: URL for <img src>.
+ *
+ * Browsers do not attach the Authorization header to <img src>, so any media
+ * route that checks ownership is unreachable from plain markup. Capture photos
+ * are exactly that: /capture/media/project-{id}/... is ownership-checked, so
+ * the bytes have to come through fetch and be handed to the element as an
+ * object URL.
+ *
+ * The caller owns the returned URL and must revokeObjectURL it on unmount, or
+ * every re-render leaks a blob.
+ */
+export async function apiObjectUrl(path) {
+  const headers = {};
+  const token = getToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+
+  const response = await fetch(`${API_BASE}${path}`, { headers });
+  handleUnauthorized(response.status, path);
+  if (!response.ok) {
+    const error = new Error(`Could not load ${path}`);
+    error.status = response.status;
+    throw error;
+  }
+  return URL.createObjectURL(await response.blob());
+}

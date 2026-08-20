@@ -119,7 +119,7 @@
           "seat_capacity": 80,
           "ejected_count": 0,
           "occupant_load": 100,
-          "heatmap_max": 1.71
+          "heatmap_max": 1.21
         },
         "builtin-sfm": {
           "participant_count": 100,
@@ -130,7 +130,7 @@
           "seat_capacity": 80,
           "ejected_count": 0,
           "occupant_load": 100,
-          "heatmap_max": 1.01
+          "heatmap_max": 1.0
         }
       }
     },
@@ -151,7 +151,7 @@
           "seat_capacity": 80,
           "ejected_count": 0,
           "occupant_load": 100,
-          "heatmap_max": 1.18
+          "heatmap_max": 0.92
         },
         "builtin-sfm": {
           "participant_count": 50,
@@ -179,23 +179,23 @@
           "participant_count": 100,
           "seated_static_count": 0,
           "exited_count": 0,
-          "crowd_reach_percent": 100.0,
+          "crowd_reach_percent": 99.0,
           "unseated_count": 20,
           "seat_capacity": 80,
           "ejected_count": 0,
           "occupant_load": 100,
-          "heatmap_max": 2.95
+          "heatmap_max": 3.02
         },
         "builtin-sfm": {
           "participant_count": 100,
           "seated_static_count": 0,
           "exited_count": 0,
-          "crowd_reach_percent": 97.0,
+          "crowd_reach_percent": 95.0,
           "unseated_count": 20,
           "seat_capacity": 80,
           "ejected_count": 0,
           "occupant_load": 100,
-          "heatmap_max": 3.41
+          "heatmap_max": 3.26
         }
       }
     },
@@ -250,7 +250,7 @@
           "seat_capacity": 80,
           "ejected_count": 0,
           "occupant_load": 100,
-          "heatmap_max": 1.66
+          "heatmap_max": 1.21
         },
         "builtin-sfm": {
           "participant_count": 100,
@@ -261,7 +261,7 @@
           "seat_capacity": 80,
           "ejected_count": 0,
           "occupant_load": 100,
-          "heatmap_max": 1.02
+          "heatmap_max": 1.0
         }
       }
     },
@@ -279,18 +279,18 @@
           "seat_capacity": 80,
           "ejected_count": 90,
           "occupant_load": 100,
-          "heatmap_max": 1.18
+          "heatmap_max": 1.6
         },
         "builtin-sfm": {
           "participant_count": 100,
           "seated_static_count": 0,
           "exited_count": 0,
-          "crowd_reach_percent": 94.0,
+          "crowd_reach_percent": 89.0,
           "unseated_count": 20,
           "seat_capacity": 80,
           "ejected_count": 0,
           "occupant_load": 100,
-          "heatmap_max": 3.33
+          "heatmap_max": 3.77
         }
       }
     },
@@ -312,18 +312,18 @@
           "seat_capacity": 80,
           "ejected_count": 90,
           "occupant_load": 100,
-          "heatmap_max": 1.18
+          "heatmap_max": 1.6
         },
         "builtin-sfm": {
           "participant_count": 100,
           "seated_static_count": 0,
           "exited_count": 0,
-          "crowd_reach_percent": 94.0,
+          "crowd_reach_percent": 89.0,
           "unseated_count": 20,
           "seat_capacity": 80,
           "ejected_count": 0,
           "occupant_load": 100,
-          "heatmap_max": 3.33
+          "heatmap_max": 3.77
         }
       }
     }

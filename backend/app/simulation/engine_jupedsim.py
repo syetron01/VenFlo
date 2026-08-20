@@ -378,7 +378,7 @@ def run_simulation(inputs, config):
     mult = min(3.0, max(0.25, float(config.get("speed_multiplier") or 1.0)))
     # ---- hazard scenario (fire / earthquake): configuration over this same
     # engine, never a separate model. See app/simulation/hazard.py.
-    hazard = parse_hazard(config.get("hazard"))
+    hazard = parse_hazard(config.get("hazard")).resolve_against(doors)
     mult = max(0.25, min(3.0, mult * hazard.speed_modifier))
     spawn_points = list(config.get("spawn_points") or [])
     requested_occupancy = max(int(inputs.get("occupancy") or 0), 0)

@@ -16,16 +16,18 @@
         "occupant_load": 100,
         "reached_count": 100,
         "exited_count": 100,
-        "rset": 18.1,
+        "rset_travel": 13.1,
+        "rset": 13.1,
+        "rset_delay": 0.0,
         "aset": 240.0,
         "aset_model": "placeholder-linear-area",
-        "avg_time_to_zone": 7.72,
+        "avg_time_to_zone": 5.61,
         "crowd_reach_percent": 100.0,
-        "max_crowd_count": 43,
-        "nearest_exit_dist": 9.19,
-        "sim_seconds": 18.2
+        "max_crowd_count": 60,
+        "nearest_exit_dist": 6.6,
+        "sim_seconds": 13.2
       },
-      "heatmap_max": 1.27
+      "heatmap_max": 1.0
     },
     "builtin-sfm": {
       "deterministic": true,
@@ -43,13 +45,15 @@
         "occupant_load": 100,
         "reached_count": 99,
         "exited_count": 99,
-        "rset": 19.6,
+        "rset_travel": 18.2,
+        "rset": 18.2,
+        "rset_delay": 0.0,
         "aset": 240.0,
         "aset_model": "placeholder-linear-area",
-        "avg_time_to_zone": 8.23,
+        "avg_time_to_zone": 7.06,
         "crowd_reach_percent": 99.0,
-        "max_crowd_count": 53,
-        "nearest_exit_dist": 8.8,
+        "max_crowd_count": 62,
+        "nearest_exit_dist": 7.14,
         "sim_seconds": 300.0
       },
       "heatmap_max": 1.0
@@ -72,16 +76,18 @@
         "occupant_load": 100,
         "reached_count": 100,
         "exited_count": 15,
-        "rset": 113.0,
+        "rset_travel": 45.0,
+        "rset": 45.0,
+        "rset_delay": 0.0,
         "aset": 240.0,
         "aset_model": "placeholder-linear-area",
-        "avg_time_to_zone": 69.67,
+        "avg_time_to_zone": 71.2,
         "crowd_reach_percent": 100.0,
-        "max_crowd_count": 41,
-        "nearest_exit_dist": 9.19,
-        "sim_seconds": 272.7
+        "max_crowd_count": 40,
+        "nearest_exit_dist": 6.6,
+        "sim_seconds": 300.0
       },
-      "heatmap_max": 3.09
+      "heatmap_max": 3.22
     },
     "builtin-sfm": {
       "deterministic": true,
@@ -99,16 +105,18 @@
         "occupant_load": 100,
         "reached_count": 98,
         "exited_count": 15,
-        "rset": 14.4,
+        "rset_travel": 25.4,
+        "rset": 25.4,
+        "rset_delay": 0.0,
         "aset": 240.0,
         "aset_model": "placeholder-linear-area",
-        "avg_time_to_zone": 71.56,
+        "avg_time_to_zone": 73.1,
         "crowd_reach_percent": 98.0,
-        "max_crowd_count": 65,
-        "nearest_exit_dist": 8.8,
+        "max_crowd_count": 61,
+        "nearest_exit_dist": 7.14,
         "sim_seconds": 300.0
       },
-      "heatmap_max": 4.6
+      "heatmap_max": 6.62
     }
   },
   "unseated-legacy": {
@@ -128,16 +136,18 @@
         "occupant_load": 100,
         "reached_count": 100,
         "exited_count": 100,
-        "rset": 17.1,
+        "rset_travel": 11.7,
+        "rset": 11.7,
+        "rset_delay": 0.0,
         "aset": 240.0,
         "aset_model": "placeholder-linear-area",
-        "avg_time_to_zone": 7.21,
+        "avg_time_to_zone": 5.38,
         "crowd_reach_percent": 100.0,
-        "max_crowd_count": 46,
-        "nearest_exit_dist": 8.88,
-        "sim_seconds": 17.2
+        "max_crowd_count": 58,
+        "nearest_exit_dist": 6.64,
+        "sim_seconds": 11.8
       },
-      "heatmap_max": 1.4
+      "heatmap_max": 1.12
     },
     "builtin-sfm": {
       "deterministic": true,
@@ -155,13 +165,15 @@
         "occupant_load": 100,
         "reached_count": 99,
         "exited_count": 99,
-        "rset": 19.7,
+        "rset_travel": 15.5,
+        "rset": 15.5,
+        "rset_delay": 0.0,
         "aset": 240.0,
         "aset_model": "placeholder-linear-area",
-        "avg_time_to_zone": 7.62,
+        "avg_time_to_zone": 6.97,
         "crowd_reach_percent": 99.0,
-        "max_crowd_count": 50,
-        "nearest_exit_dist": 7.89,
+        "max_crowd_count": 53,
+        "nearest_exit_dist": 7.48,
         "sim_seconds": 300.0
       },
       "heatmap_max": 1.0

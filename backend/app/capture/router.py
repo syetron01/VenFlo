@@ -35,6 +35,7 @@ geometry. Nothing here writes Proj_CustomDimensions until apply.
 import asyncio
 import json
 import logging
+import re
 import mimetypes
 from datetime import datetime, timezone
 
@@ -417,9 +418,29 @@ async def upload_photo(
             "capture": _capture_response(capture, photos)}
 
 
+_MEDIA_PROJECT_RE = re.compile(r"^project-(\d+)/")
+
+
 @router.get("/media/{path:path}")
-async def serve_media(path: str):
-    """Serve a stored capture photo back to the review screen."""
+async def serve_media(
+    path: str,
+    current_user: User = Depends(require_premium),
+    db: AsyncSession = Depends(get_db),
+):
+    """Serve a stored capture photo back to the review screen.
+
+    Ownership is checked, not just containment. Stored paths are entirely
+    predictable — project-1/capture/front-left.jpg — so an unauthenticated
+    handler let anyone walk the project IDs and pull every venue's interior
+    photographs. The path carries the project it belongs to, so resolve it
+    through the same guard every other project-scoped route uses.
+    """
+    match = _MEDIA_PROJECT_RE.match(path)
+    if not match:
+        raise HTTPException(404, "Photo not found.")
+    # 404, never 403 — the same response for "not yours" and "not there", so
+    # the endpoint cannot be used to enumerate which project IDs exist.
+    await get_owned_project(int(match.group(1)), current_user.User_ID, db)
     resolved = storage.resolve(path)
     if resolved is None:
         raise HTTPException(404, "Photo not found.")

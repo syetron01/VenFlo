@@ -87,6 +87,23 @@ class Hazard:
     speed_modifier: float = 1.0
     pre_movement_seconds: float = 0.0
     shelter_seconds: float = 0.0
+    # Blocks that were asked for but not applied, because honouring them would
+    # have left no way out. Reported rather than dropped: a run whose record
+    # says "both exits blocked" but which simulated with both open is a lie
+    # about the only number anyone cares about.
+    blocked_ignored: list = field(default_factory=list)
+
+    def resolve_against(self, doors):
+        """Drop any block that would leave the room with no egress at all.
+
+        Called once, before the geometry is built, so blocked_exits afterwards
+        is exactly what the simulation ran with.
+        """
+        _, ignored = usable_exits(doors, self.blocked_exits)
+        if ignored:
+            self.blocked_ignored = ignored
+            self.blocked_exits = [d for d in self.blocked_exits if d not in ignored]
+        return self
 
     @property
     def delay_seconds(self) -> float:
@@ -107,6 +124,7 @@ class Hazard:
             "pre_movement_seconds": self.pre_movement_seconds,
             "shelter_seconds": self.shelter_seconds,
             "delay_seconds": self.delay_seconds,
+            "blocked_ignored": list(self.blocked_ignored),
         }
 
 
@@ -165,9 +183,9 @@ def usable_exits(doors, blocked_exits):
         return list(doors), []
     remaining = [d for d in doors if str(d.get("id")) not in blocked]
     if not remaining:
-        return list(doors), []          # refuse to block the last way out
-    ignored = []
-    return remaining, ignored
+        # Refuse to block the last way out, and say which blocks were dropped.
+        return list(doors), sorted(blocked)
+    return remaining, []
 
 
 def cover_assessment(width, height, placements, reach_m=2.0):

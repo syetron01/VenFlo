@@ -4,23 +4,27 @@ Reference document for the build sequence from prototype to defense-ready system
 
 ## Current State
 
-*Last verified 2026-08-16 by a full codebase audit. This table previously read
-"Backend + Database: Not started" for a backend that was already built.*
+*Last verified 2026-08-20, after merging `hackathon/resilient-systems` into
+`main`. That merge landed AI venue capture, the layout assistant, auto-resolve,
+occupancy classification, the extracted constraint solver, rewritten KB content,
+the BFP audit PDF, the Emergency Response Brief and hazard scenarios, so several
+rows below moved from red or 501 to built.*
 
 | Layer | Status |
 |---|---|
-| Backend + Database | ✅ Built — 66 endpoints / 8 routers, 21 tables / 6 migrations |
-| Compliance engine | ✅ Built — 10 RA 9514 checks over real geometry |
-| Simulation engine | ✅ Built — JuPedSim 1.4.2 + builtin SFM fallback, RiMEA/Wuppertal validated |
-| Planner web UI | 🟡 Core workflow (editor → compliance → simulation → analytics) on real API; some settings screens still thin |
+| Backend + Database | ✅ Built — 92 endpoints / 11 routers, 22 tables / 14 migrations |
+| Compliance engine | ✅ Built — 10 RA 9514 checks over real geometry, occupancy-classified (A-1 / A-2) |
+| Simulation engine | ✅ Built — JuPedSim 1.4.2 + builtin SFM fallback, seated occupant model, fire/earthquake hazards, RiMEA/Wuppertal validated |
+| Planner web UI | 🟡 Core workflow on real API, plus capture, layout assistant and auto-resolve; some settings screens still thin |
 | Admin web UI | 🟡 Connected to the API; rule version history and log filters still incomplete |
-| AI venue capture | ❌ Not started — no Gemini, no OpenCV; the UI is an explicit placeholder |
+| AI venue capture | ✅ Built — Gemini segmentation + OpenCV geometry, calibrated four-corner pipeline with hand-traced fallback |
+| BFP audit PDF | ✅ Built — 2-page export after BFP-QSF-FSED-061 |
+| Emergency Response Brief | ✅ Built — tokenised public QR view for responders (`/r/:token`) |
 | Mobile app | ❌ Not started — prototype HTML exists (21 pages) |
-| Tests / CI / deploy | 🟡 Compliance geometry unit tests exist (`backend/tests/`); no CI, no Dockerfile |
+| Tests / CI / deploy | 🟡 300 backend tests across 13 modules (`backend/tests/`); no CI, no Dockerfile |
 
 ### Known gaps carried forward
 
-- **BFP audit PDF export** — returns 501; the headline premium feature is unbuilt.
 - **2FA** — no server-side implementation; the UI control is disabled.
 - **Password auth** — login authenticates on email alone via `/auth/dev-login`
   (blocked when `ENV=production`). Firebase client SDK is not installed.
@@ -30,6 +34,21 @@ Reference document for the build sequence from prototype to defense-ready system
   fire engineering.
 - **PostGIS** — installed and indexed, but no query uses it.
 - **Space Syntax engine, Socket.io real-time sync** — spec'd, absent.
+- **Deleting a project does not revoke its published brief.** Project delete is
+  soft (`Proj_DeletedAt`), but the share router's `_active_link` and
+  `_load_engine_inputs` do not filter on it, so a QR code posted at a venue
+  entrance keeps serving the brief for a project the planner believes is gone.
+  The delete dialog says so; the real fix is deactivating the project's
+  SharedLink rows on delete.
+- **`DEMO_CAPTURE_DIMENSIONS`** — an off-by-default config that makes venue
+  capture report a fixed room size instead of a measured one, for walkthroughs
+  where the same photographs are used every time. Room size drives occupant load
+  and every RA 9514 verdict downstream, so it must stay empty in any run whose
+  output someone might act on. Only the estimated-scale path is affected.
+- **Layout assistant and venue capture degrade without a Gemini key** — the
+  deterministic pattern parser and the hand-traced wall fallback both still work,
+  and the response reports which reading was used, so a keyword match is never
+  presented as an AI reading.
 
 ## Decision: Backend First
 

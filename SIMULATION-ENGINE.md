@@ -101,6 +101,56 @@ part, so a legacy payload maps to 100% participation — the honest reproduction
 of what those runs actually simulated. `Sim_ZoneDistribution` is still a
 percentage split in a TEXT column; no schema change (Table 17/18 untouched).
 
+## Hazard scenarios: fire and earthquake (added 2026-08-20)
+
+A hazard is **configuration over this same engine**, never a second model.
+Building `fire_engine.py` and `earthquake_engine.py` would double the
+validation burden and neither would be as trustworthy as the one engine already
+checked against RiMEA Tests 6 and 12 and Wuppertal 2018. `app/simulation/hazard.py`
+supplies four levers and nothing else:
+
+| Lever | Effect |
+|---|---|
+| `blocked_exits` | doors removed from the egress set. The geometry does not change — a fire-blocked door is still a hole in the wall, it just stops being somewhere anyone can leave through. |
+| `speed_modifier` | scales the global speed multiplier: debris underfoot after a quake, smoke reducing visibility. |
+| `pre_movement_seconds` | delay before anyone starts moving. |
+| `shelter_seconds` | a period during which occupants do **not** evacuate. |
+
+**RSET is reported in its parts.** Fire engineering defines RSET as detection +
+alarm + pre-movement + travel. This engine measures travel only, so
+`rset_travel`, `rset_delay` and their sum `rset` are all three in the payload —
+a 60 s pre-movement allowance must never hide inside an 81 s number.
+
+**The last exit cannot be blocked.** A room with no reachable exit produces no
+information at all; "there is no way out" is a finding for the compliance
+engine, not the crowd model. If a hazard would block every egress door the
+blocks are dropped, and `blocked_ignored` records which ones — otherwise a
+stored run would claim a scenario it never simulated.
+
+**Earthquake — what this does and does not model.** During shaking the correct
+behaviour is Drop, Cover, Hold On, not evacuation. Flowing agents toward doors
+while the ground moves would simulate the wrong behaviour and produce a
+confident-looking number for something this model cannot represent. So the
+shaking period is a delay before egress begins, and the useful question during
+it — "does everyone have sturdy cover within reach?" — is answered separately by
+`cover_assessment()`, a geometric check in the same deterministic style as the
+fire-extinguisher rule. It is **advisory**: RA 9514 is the Fire Code and
+contains no clause on seismic cover, so it must never be presented alongside
+cited fire-code findings as though it carried the same authority. Falling
+debris, ceiling fixtures, structural response and collapse are **not modelled**
+and no survivability verdict follows from any of it.
+
+**Composition with the seated occupant model.** The two are orthogonal.
+`speed_modifier` scales a multiplier only walkers consume, so seated and
+`passive` occupants are untouched. `delay_seconds` is a pre-travel term added at
+report time, while the seat model governs travel. `blocked_exits` removes
+destinations, not geometry. And `seated_static_count` stays exactly what it was
+— for an evacuation it is the "did not evacuate" finding, and a fire scenario
+makes that reading matter more, not less.
+
+Covered by `backend/tests/test_simulation_hazard.py` (18 cases). RiMEA and
+Wuppertal run with no hazard and their figures are unchanged by any of this.
+
 ## Queue / line-up behavior (survey-calibrated)
 
 Served and balked attendees now walk to **their own seat** rather than to a

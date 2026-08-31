@@ -468,6 +468,11 @@ class AssistantChatRequest(BaseModel):
     focus: Optional[list[float]] = None
     # The previous turn's command, so "four more" knows what "more" refers to.
     previous: Optional[dict] = None
+    # Which workflow screen the planner is looking at. A hint only: it selects
+    # starter prompts and nudges the model's classification. It never widens or
+    # narrows what the assistant may be asked to do, and an unrecognised value
+    # is ignored rather than rejected, so an older client keeps working.
+    screen: Optional[str] = None
 
 
 class AssistantUndoRequest(BaseModel):

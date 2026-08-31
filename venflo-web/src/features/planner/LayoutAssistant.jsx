@@ -17,10 +17,15 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useDispatch } from 'react-redux';
 import { assistantChatAsync, assistantUndoAsync } from '../../store/projectSlice';
 
 const HISTORY_SENT = 8;
+
+// Wording shared with every other premium-gated control in the app
+// (ConstraintAnalysis.jsx, Dashboard.jsx, ProjectList.jsx).
+const PREMIUM_HINT = 'Premium feature — upgrade in Account Settings';
 
 function IconSpark({ size = 14 }) {
   return (
@@ -57,6 +62,23 @@ export default function LayoutAssistant({
   onClearFocus,
   suggestions = [],
   aiParsing = false,         // is a Gemini key configured on the server?
+  roomDefined = true,        // false until the planner has described the room
+  // The assistant is Premium-only and every one of its endpoints answers a
+  // free account with a 402. `assistantChatAsync` reduces that to a bare
+  // message string, so a free planner who typed a sentence would get a red
+  // bubble indistinguishable from the server being down. Locking the composer
+  // means the request is never made and the reason is stated up front.
+  locked = false,
+  // Review gives this panel most of the viewport, so a floor keeps it from
+  // collapsing to nothing. The Layout Editor gives it a flex row shortened by
+  // a toolbar and a page header, where the same floor would push the composer
+  // out of the column on a laptop screen — so that caller passes 0 and lets
+  // flex decide.
+  minHeight = 520,
+  // Which workflow screen the planner is on. Passed through to the server so
+  // the starter prompts fit what they are looking at; it does not change what
+  // the assistant can be asked to do.
+  screen = null,
   onTurn,                    // (payload) => void — parent updates seating/highlight
 }) {
   const dispatch = useDispatch();
@@ -75,7 +97,7 @@ export default function LayoutAssistant({
 
   const send = async (text) => {
     const message = (text ?? input).trim();
-    if (!message || sending) return;
+    if (!message || sending || locked) return;
 
     // The server keeps no session, so the conversation it reasons over is the
     // one on screen — what the planner can see is exactly what it was sent.
@@ -88,7 +110,7 @@ export default function LayoutAssistant({
     setSending(true);
     try {
       const res = await dispatch(assistantChatAsync({
-        projectId, message, history, focus, previous,
+        projectId, message, history, focus, previous, screen,
       })).unwrap();
 
       setPrevious(res.intent || null);
@@ -126,7 +148,11 @@ export default function LayoutAssistant({
       setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, undone: true } : m)));
       setMessages((prev) => [...prev, {
         id: `a${Date.now()}`, role: 'assistant',
-        text: `Reverted. The rule engine now scores this layout ${res.summary?.score}%.`,
+        // Undoing the turn that defined the room leaves nothing to score, so
+        // there is no percentage to quote — say what happened instead.
+        text: res.room_defined === false
+          ? 'Reverted — this project has no room defined again. Describe it and I will set it up.'
+          : `Reverted. The rule engine now scores this layout ${res.summary?.score}%.`,
       }]);
       if (onTurn) onTurn(res);
     } catch (err) {
@@ -141,7 +167,7 @@ export default function LayoutAssistant({
 
   return (
     <div className="bg-white border border-venflo-border rounded-xl flex flex-col overflow-hidden"
-      style={{ height: '100%', minHeight: 520 }}>
+      style={{ height: '100%', minHeight }}>
 
       {/* ---------- header ---------- */}
       <div className="px-4 py-3 border-b border-venflo-border flex items-start justify-between gap-2">
@@ -171,11 +197,42 @@ export default function LayoutAssistant({
         {messages.length === 0 && (
           <div className="space-y-3">
             <div className="bg-venflo-navy-tint rounded-lg p-3 text-[12px] text-venflo-blue leading-relaxed">
-              I can add, move and remove assets, re-run the solver, and answer questions
-              about this room against the Fire Code. Click anywhere on the plan first and
-              I will place things exactly there.
+              {locked ? (
+                <>
+                  The Layout Assistant places assets, re-runs the solver and answers questions
+                  about this room against the Fire Code — in plain sentences, with every change
+                  checked by the rule engine and reversible.
+                </>
+              ) : roomDefined ? (
+                <>
+                  I can add, move and remove assets, re-run the solver, and answer questions
+                  about this room against the Fire Code. Click anywhere on the plan first and
+                  I will place things exactly there.
+                </>
+              ) : (
+                <>
+                  Start by telling me about the room — how big it is, and where the doors are.
+                  Once it exists I can place assets in it, re-run the solver, and check the
+                  whole plan against the Fire Code.
+                </>
+              )}
             </div>
-            {suggestions.length > 0 && (
+            {/* A locked panel shows what the feature is and where to enable it,
+                never example prompts it would refuse to run. */}
+            {locked && (
+              <div className="rounded-lg border border-venflo-blue/20 bg-white p-3 text-center">
+                <div className="mb-1.5 text-[20px] leading-none">🔒</div>
+                <p className="text-[12px] font-bold text-venflo-text">A Premium feature</p>
+                <p className="mt-1 text-[11.5px] leading-relaxed text-venflo-text-soft">
+                  Your plan includes the manual editor. Upgrade to design by conversation.
+                </p>
+                <Link to="/planner/settings/account"
+                  className="mt-3 inline-block rounded-lg bg-venflo-accent px-4 py-2 text-[12px] font-bold text-venflo-blue-dark transition-colors hover:bg-venflo-accent-light">
+                  Upgrade to Premium
+                </Link>
+              </div>
+            )}
+            {!locked && suggestions.length > 0 && (
               <div className="space-y-1.5">
                 <p className="text-[10px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase">
                   Try
@@ -203,7 +260,12 @@ export default function LayoutAssistant({
               <div className={`rounded-xl rounded-bl-sm px-3 py-2 text-[12px] max-w-[92%] leading-relaxed ${
                 m.error ? 'bg-venflo-red-tint text-venflo-red' : 'bg-venflo-gray-100 text-venflo-text'
               }`}>
-                <div className={m.undone ? 'line-through opacity-60' : ''}>{m.text}</div>
+                {/* A message asking for several things is answered a line per
+                    instruction, so the newlines the server sent have to survive
+                    rather than collapsing into one run-on paragraph. */}
+                <div className={`whitespace-pre-line ${m.undone ? 'line-through opacity-60' : ''}`}>
+                  {m.text}
+                </div>
 
                 {m.detail?.length > 0 && (
                   <details className="mt-1.5">
@@ -270,21 +332,25 @@ export default function LayoutAssistant({
           <textarea
             ref={inputRef}
             rows={2}
+            disabled={locked}
+            title={locked ? PREMIUM_HINT : undefined}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
             }}
-            placeholder={focus ? 'e.g. add 4 tables here' : 'e.g. add 4 tables near the stage'}
-            className="flex-1 resize-none px-3 py-2 border border-venflo-border rounded-lg text-[12px] outline-none focus:ring-2 focus:ring-venflo-blue focus:border-transparent"
+            placeholder={locked ? 'Upgrade to Premium to chat'
+              : focus ? 'e.g. add 4 tables here' : 'e.g. add 4 tables near the stage'}
+            className="flex-1 resize-none px-3 py-2 border border-venflo-border rounded-lg text-[12px] outline-none focus:ring-2 focus:ring-venflo-blue focus:border-transparent disabled:bg-venflo-gray-100 disabled:cursor-not-allowed"
           />
-          <button onClick={() => send()} disabled={sending || !input.trim()}
-            className="h-9 w-9 flex items-center justify-center rounded-lg bg-venflo-blue text-white disabled:opacity-40 hover:bg-venflo-blue-light">
+          <button onClick={() => send()} disabled={locked || sending || !input.trim()}
+            title={locked ? PREMIUM_HINT : undefined}
+            className="h-9 w-9 flex items-center justify-center rounded-lg bg-venflo-blue text-white disabled:opacity-40 disabled:cursor-not-allowed hover:bg-venflo-blue-light">
             <IconSend />
           </button>
         </div>
         <p className="text-[10px] text-venflo-text-soft mt-1.5">
-          Enter to send · Shift+Enter for a new line
+          {locked ? `🔒 ${PREMIUM_HINT}` : 'Enter to send · Shift+Enter for a new line'}
         </p>
       </div>
     </div>

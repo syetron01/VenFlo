@@ -1,8 +1,9 @@
 import { useState, useRef, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
-import { Stage, Layer, Rect, Group, Text } from 'react-konva';
-import { addPlacementAsync, updatePlacementAsync, removePlacementAsync, autoArrangeAsync, clearCanvasAsync, fetchPlacementsAsync, updateProjectAsync, updatePlacement } from '../../store/projectSlice';
+import { Stage, Layer, Rect, Group, Text, Circle, Line } from 'react-konva';
+import { addPlacementAsync, updatePlacementAsync, removePlacementAsync, autoArrangeAsync, clearCanvasAsync, fetchPlacementsAsync, fetchProjects, updateProjectAsync, updatePlacement } from '../../store/projectSlice';
+import { clearFocus, setFocus, setPickMode } from '../../store/assistantSlice';
 import BlueprintVenue from './BlueprintVenue';
 import DragMeasureOverlay from './DragMeasureOverlay';
 
@@ -60,7 +61,12 @@ export default function LayoutEditor() {
 
   const project = projects.find((p) => String(p.Proj_ID) === String(id));
   const projectPlacements = placements[id] || [];
-  const venueType = venueTypes.find((v) => String(v.VenuT_ID) === String(project?.Proj_VenueTypeID)) || venueTypes[0];
+  /* No `|| venueTypes[0]` fallback. A project with no venue type would have
+     borrowed the first admin template's dimensions and drawn a room nobody
+     chose — while the compliance engine, the solver and the assistant all
+     measured the 20 × 15 m default instead. The canvas and the engine have to
+     agree about the room, or assets land where the plan does not show them. */
+  const venueType = venueTypes.find((v) => String(v.VenuT_ID) === String(project?.Proj_VenueTypeID)) || null;
 
   const [selectedId, setSelectedId] = useState(null);
   const [zoom, setZoom] = useState(100);
@@ -75,6 +81,24 @@ export default function LayoutEditor() {
   const [stagePos, setStagePos] = useState({ x: 0, y: 0 });
   const lastMouseRef = useRef({ x: 0, y: 0 });
   const [dragMeasure, setDragMeasure] = useState(null); // live measurement overlay while dragging an asset
+
+  /* ---- Layout Assistant ----
+     The panel lives in the planner shell now, so it survives navigation. What
+     this screen still needs from it: the point the planner picked on the plan,
+     and notice that a turn changed the layout out from under the canvas. */
+  /* Selected field by field, deliberately. Subscribing to the whole slice
+     would re-render this screen — Konva stage and all — on every pointer move
+     while the planner drags the panel around, because its position lives in
+     the same slice. */
+  const focus = useSelector((s) => s.assistant.focus);
+  const pickMode = useSelector((s) => s.assistant.pickMode);
+  const turnSeq = useSelector((s) => s.assistant.turnSeq);
+  const lastTurn = useSelector((s) => s.assistant.lastTurn);
+  // Pro Asset Library and the Layout Assistant are both premium. The API
+  // already filters Pro assets out for a free account; filtering again here
+  // keeps the palette correct if a stale list is still in the store from a
+  // session that was premium.
+  const isFree = currentUser?.User_Tier === 'free';
 
   /* ---- Blueprint state: dims + doors + windows (persisted in Proj_CustomDimensions) ---- */
   const defaultBlueprint = (w, h) => ({
@@ -95,6 +119,14 @@ export default function LayoutEditor() {
   const [blueprint, setBlueprint] = useState(defaultBlueprint(20, 15));
   const [selectedElement, setSelectedElement] = useState(null); // { kind: 'door'|'window', id }
   const bpTimerRef = useRef(null);
+  // A chat turn is answered by a callback captured when the planner hit send.
+  // Reading these through refs means that callback sees the room and the
+  // selection as they are when the reply lands, not as they were when the
+  // message left — a turn takes seconds, and the planner keeps working.
+  const bpRef = useRef(blueprint);
+  useEffect(() => { bpRef.current = blueprint; }, [blueprint]);
+  const selIdRef = useRef(selectedId);
+  useEffect(() => { selIdRef.current = selectedId; }, [selectedId]);
   const stageRef = useRef(null);
   // Pan mode: while active, assets are not draggable so dragging anywhere
   // moves the canvas. The toolbar's Pan button had no handler at all.
@@ -114,7 +146,24 @@ export default function LayoutEditor() {
         windows: custom.windows || [],
       });
     } else {
-      setBlueprint(defaultBlueprint(base.width, base.height));
+      const seeded = defaultBlueprint(base.width, base.height);
+      setBlueprint(seeded);
+      /* Write it down. Until now this room existed only in the browser: the
+         canvas drew it, assets were placed into it and the planner reasonably
+         took it for their floor plan, but nothing was stored, so the server
+         still believed the project had no room. The compliance engine and the
+         solver papered over that with the same defaults; the assistant did
+         not, and refused to work — "tell me about the room first" about a room
+         the planner was looking at.
+
+         Saving the room the moment it is drawn makes the canvas and the server
+         agree, which is the only version of this that is not a lie somewhere.
+
+         Only when there is no venue template either. A project that has one
+         already has a room the server knows about, and copying the template's
+         dimensions onto the project would quietly stop it following that
+         template if an administrator ever edited it. */
+      if (project?.Proj_ID && !project?.Proj_VenueTypeID) persistBlueprint(seeded);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project?.Proj_ID, project?.Proj_CustomDimensions, venueType?.VenuT_ID]);
@@ -206,16 +255,27 @@ export default function LayoutEditor() {
   const editingElement = selectedDoor || selectedWindow;
   const editingKind = selectedDoor ? 'door' : selectedWindow ? 'window' : null;
 
+  /* The Konva stage is sized from a measurement, so anything that changes the
+     canvas column's width has to re-measure it. A window listener alone only
+     catches the window changing — opening the assistant column resizes this
+     element with the window untouched, which left the stage at its old width
+     and clipped the plan. Observing the element itself covers both, and is the
+     same fix LayoutPreview.jsx:40-48 already uses for its own column. */
   useEffect(() => {
+    const el = canvasContainerRef.current;
+    if (!el) return undefined;
     const measure = () => {
-      if (canvasContainerRef.current) {
-        const rect = canvasContainerRef.current.getBoundingClientRect();
-        setCanvasSize({ w: rect.width, h: rect.height });
-      }
+      const rect = el.getBoundingClientRect();
+      setCanvasSize({ w: rect.width, h: rect.height });
     };
     measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
     window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+    };
   }, []);
 
   /* Load the project's placements from the API when the editor mounts */
@@ -355,14 +415,112 @@ export default function LayoutEditor() {
     };
   };
 
-  const handleAutoArrange = () => { dispatch(autoArrangeAsync(Number(id))); setSelectedId(null); };
+  /* ------------------------------------------------- the assistant's turns */
+
+  /* The room as the two sides can both describe it. Only wall/position/width
+     are compared: the editor's blueprint also carries id/hinge/swing, which
+     the engine's copy of the same room does not, so stringifying the objects
+     would report a change on every turn. */
+  const roomSignature = (venue) => (!venue ? 'none' : [
+    venue.width, venue.height,
+    (venue.doors || []).map((d) => `${d.wall}:${d.position}:${d.width}`).sort().join(','),
+    (venue.windows || []).map((w) => `${w.wall}:${w.position}:${w.width}`).sort().join(','),
+  ].join('|'));
+
+  /* Called after a chat turn or an undo that changed something, once the store
+     already holds the new layout — the slice matcher replaces this project's
+     placements wholesale, so the canvas, the Layers panel and the Properties
+     panel redraw on their own. What does not fix itself is this component's
+     own state, which may now describe rows the assistant has deleted. */
+  const handleAssistantTurn = (res) => {
+    // A placement write queued moments ago would land after the assistant's
+    // and reinstate a position it just moved or deleted.
+    Object.values(writeTimersRef.current).forEach(clearTimeout);
+    writeTimersRef.current = {};
+
+    // The selected asset may no longer exist. Only leave the Properties tab if
+    // that is actually what happened.
+    if (res.placements) {
+      const live = new Set(res.placements.map((p) => String(p.AsstP_ID)));
+      const sel = selIdRef.current;
+      if (sel != null && !live.has(String(sel))) {
+        setSelectedId(null);
+        // Only leave Properties when the thing it was editing is what went
+        // away — an unrelated turn must not yank the planner off the tab.
+        setRightTab((t) => (t === 'properties' ? 'asset' : t));
+      }
+    }
+    setDragMeasure(null);                  // measured against a layout that is gone
+
+    // The toolbar's undo stack replays by writing a specific placement id back
+    // to a stored position. After an assistant turn those entries describe a
+    // layout that no longer exists: replaying one either writes to a deleted
+    // row, or silently reverts the assistant's work while the transcript above
+    // still says it happened. Neither is recoverable by the planner, so the
+    // stack is dropped. Each assistant message carries its own Undo, which is
+    // the precise way to take back an assistant change.
+    setHistory([]);
+    setFuture([]);
+
+    // A set_room turn rewrote Proj_CustomDimensions. Refreshing the project
+    // re-seeds the blueprint effect, which redraws the walls and openings.
+    if (roomSignature(res.venue) !== roomSignature(bpRef.current)) {
+      // Cancel the pending blueprint write first. A timer armed up to 600 ms
+      // ago would otherwise land after the refetch and put the editor's stale
+      // local room back over the one the planner just described in chat.
+      if (bpTimerRef.current) { clearTimeout(bpTimerRef.current); bpTimerRef.current = null; }
+      setSelectedElement(null);            // set_room regenerates door ids
+      dispatch(fetchProjects());
+    }
+
+    // The assistant asked for a point rather than choosing one. Arming the
+    // picker here means the planner does not have to find the control first.
+    if (res.needs === 'focus') dispatch(setPickMode(true));
+  };
+
+  /* The turn arrives through the store, because the panel that produced it is
+     mounted in the shell rather than on this screen.
+
+     `seenTurn` is seeded with the CURRENT counter, not zero. Navigating away
+     and back remounts this screen, and a zero seed would make the last turn
+     look new — replaying its cleanup, wiping an undo stack it has nothing to
+     do with and refetching projects for a change that happened elsewhere. */
+  const seenTurnRef = useRef(turnSeq);
+  useEffect(() => {
+    if (turnSeq === seenTurnRef.current || !lastTurn) return;
+    seenTurnRef.current = turnSeq;
+    handleAssistantTurn(lastTurn);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [turnSeq]);
+
+  /* A click on the plan while the picker is armed, in metres.
+     `getRelativePointerPosition` reads Konva's live transform, so it is right
+     about pan and zoom without re-deriving either from React state. The room's
+     origin is the layer's own (0, 0), so there is no offset term. */
+  const handleStagePick = () => {
+    const stage = stageRef.current;
+    const pt = stage?.getRelativePointerPosition();
+    if (!pt) return;
+    const xM = pt.x / SCALE;
+    const yM = pt.y / SCALE;
+    if (xM < 0 || yM < 0 || xM > blueprint.width || yM > blueprint.height) {
+      // Outside the walls. Clearing beats pinning a spot the solver could
+      // never legally use — same rule as the review screen's plan.
+      dispatch(clearFocus());
+      return;
+    }
+    // The reducer folds in the one-shot disarm.
+    dispatch(setFocus([Math.round(xM * 10) / 10, Math.round(yM * 10) / 10]));
+  };
+
+  /* Escape-to-disarm lives with the panel that arms the picker, in
+     FloatingAssistant — it is mounted on every screen, so the key works
+     wherever the planner happens to be looking. */
+
+  const handleAutoArrange =() => { dispatch(autoArrangeAsync(Number(id))); setSelectedId(null); };
   const handleClearCanvas = () => { dispatch(clearCanvasAsync(Number(id))); setShowClearModal(false); setSelectedId(null); };
 
   const filteredAssets = assets.filter((a) => !assetSearch || a.Asset_Name.toLowerCase().includes(assetSearch.toLowerCase()) || a.Asset_Category.toLowerCase().includes(assetSearch.toLowerCase()));
-  // Pro Asset Library is premium. The API already filters these out for a free
-  // account; filtering again here keeps the palette correct if a stale list is
-  // still in the store from a session that was premium.
-  const isFree = currentUser?.User_Tier === 'free';
   const standardAssets = filteredAssets.filter((a) => !isFree || !a.Asset_IsPro);
 
   if (!project) {
@@ -434,6 +592,10 @@ export default function LayoutEditor() {
           </div>
           <div className="flex items-center gap-1 px-2.5 border-r border-venflo-border last:border-r-0">
             <button onClick={handleAutoArrange} className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC]"><IconThunder />Auto-Arrange</button>
+            {/* No Assistant button here any more: the assistant floats over every
+                workflow screen from the planner shell and carries its own always-on
+                launcher. A second control toggling the same panel is how you end up
+                with two of them. */}
           </div>
         </div>
         <button onClick={() => setShowClearModal(true)} className="bg-white border border-[#F3D3D3] rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-red flex items-center gap-1.5 hover:bg-venflo-red-tint">
@@ -538,7 +700,7 @@ export default function LayoutEditor() {
             className="absolute inset-0 flex items-center justify-center z-10"
             style={{
               background: 'transparent',
-              cursor: isPanning ? 'grabbing' : 'auto',
+              cursor: pickMode ? 'crosshair' : isPanning ? 'grabbing' : 'auto',
             }}
             onMouseMove={(e) => {
               if (!isPanning) return;
@@ -560,11 +722,20 @@ export default function LayoutEditor() {
                 scaleX={zoom / 100}
                 scaleY={zoom / 100}
                 onClick={(e) => {
+                  // Picking runs ahead of selection, and only while armed, so
+                  // click-to-deselect is untouched the rest of the time.
+                  if (pickMode) { handleStagePick(); return; }
                   // If clicking on empty stage background, deselect
                   if (e.target === e.target.getStage()) { setSelectedId(null); setSelectedElement(null); setIsPanning(false); }
                 }}
-                onTap={(e) => { if (e.target === e.target.getStage()) { setSelectedId(null); setSelectedElement(null); } }}
+                onTap={(e) => {
+                  if (pickMode) { handleStagePick(); return; }
+                  if (e.target === e.target.getStage()) { setSelectedId(null); setSelectedElement(null); }
+                }}
                 onMouseDown={(e) => {
+                  // While armed every click reaches the stage, so without this
+                  // the press that picks a point would start a pan drag first.
+                  if (pickMode) { e.evt.preventDefault(); return; }
                   // If clicking on stage background (not a shape), prepare for panning
                   if (e.target === e.target.getStage()) {
                     setIsPanning(true);
@@ -592,6 +763,11 @@ export default function LayoutEditor() {
                       doors={blueprint.doors}
                       windows={blueprint.windows}
                       scale={SCALE}
+                      /* Doors and windows stop click events reaching the stage,
+                         so they have to stand down while the picker is armed —
+                         otherwise a point chosen over a doorway selects the
+                         door instead. */
+                      interactive={!pickMode}
                       selected={selectedElement}
                       onSelect={setSelectedElement}
                       onMove={moveElement}
@@ -619,7 +795,12 @@ export default function LayoutEditor() {
                         offsetX={wPx / 2}
                         offsetY={hPx / 2}
                         rotation={p.AsstP_Rotation || 0}
-                        draggable={!panMode}
+                        draggable={!panMode && !pickMode}
+                        /* "Put a chair here" next to an existing table is an
+                           ordinary request, so a point may be picked over an
+                           asset — which means placed assets must not swallow
+                           the click while the picker is armed. */
+                        listening={!pickMode}
                         onClick={() => { setSelectedId(p.AsstP_ID); setRightTab('properties'); }}
                         onTap={() => { setSelectedId(p.AsstP_ID); setRightTab('properties'); }}
                         onDragStart={() => setIsPanning(false)}
@@ -682,6 +863,19 @@ export default function LayoutEditor() {
                         }))}
                       scale={SCALE}
                     />
+                  )}
+                  {/* The spot the assistant treats as "here". Same crosshair
+                      and colour the review screen's plan draws, so the pin
+                      means the same thing on both. */}
+                  {focus && (
+                    <Group listening={false} x={focus[0] * SCALE} y={focus[1] * SCALE}>
+                      <Circle radius={13} stroke="#D9932F" strokeWidth={2} dash={[4, 3]} />
+                      <Circle radius={3} fill="#D9932F" />
+                      <Line points={[-19, 0, -16, 0]} stroke="#D9932F" strokeWidth={2} />
+                      <Line points={[16, 0, 19, 0]} stroke="#D9932F" strokeWidth={2} />
+                      <Line points={[0, -19, 0, -16]} stroke="#D9932F" strokeWidth={2} />
+                      <Line points={[0, 16, 0, 19]} stroke="#D9932F" strokeWidth={2} />
+                    </Group>
                   )}
                 </Layer>
               </Stage>
@@ -1046,6 +1240,7 @@ export default function LayoutEditor() {
             </div>
           )}
         </div>
+
       </div>
 
       {/* ===== CLEAR CANVAS MODAL ===== */}

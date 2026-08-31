@@ -13,6 +13,9 @@ dangerous without:
 Run with:  .venv/Scripts/python.exe -m pytest tests/ -v
 """
 
+import itertools
+import math
+import re
 import sys
 from pathlib import Path
 
@@ -21,7 +24,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.assistant import executor  # noqa: E402
-from app.assistant.intent import coerce, parse_command, resolve_asset  # noqa: E402
+from app.assistant.intent import (coerce, coerce_all, parse_command,  # noqa: E402
+                                  parse_requests, resolve_asset)
 from app.compliance.autoresolve import _clears_doors, _clears_neighbours  # noqa: E402
 
 W, H = 20.0, 15.0
@@ -192,6 +196,218 @@ def assert_legal(ops, existing):
         assert _clears_neighbours(x, y, item, blockers, AISLE), f"illegal aisle: {op['label']}"
         placed.append({"id": op["label"], "x": x, "y": y, "w": item["w"], "h": item["h"],
                        "category": "Furniture & Seating", "name": "x", "label": op["label"]})
+
+
+def _sep(a0, a1, b0, b1):
+    """Signed separation of two 1-D spans: >0 apart, 0 flush, <0 overlapping."""
+    return max(b0 - a1, a0 - b1)
+
+
+def assert_spaced(ops, aisle):
+    """No two added assets touch, and every aisle they form is a legal one.
+
+    Deliberately arithmetic rather than a call to `_clears_neighbours`. The
+    engine's `_rect_gap` reports flush contact as "no aisle here" — two touching
+    tables form no passage, so there is nothing to measure — and that is exactly
+    the hole a batch of nine tables packed into one solid 4.5 m block fell
+    through while `assert_legal` called it compliant. A predicate cannot police
+    the case it is blind to, so this measures the geometry directly.
+    """
+    for a, b in itertools.combinations(ops, 2):
+        ax, ay = a["to"]
+        bx, by = b["to"]
+        sx = _sep(ax, ax + a["width"], bx, bx + b["width"])
+        sy = _sep(ay, ay + a["height"], by, by + b["height"])
+        assert not (sx <= 0 and sy <= 0), f"overlap: {a['label']} / {b['label']}"
+        assert not (sx == 0 and sy > 0), f"flush edge: {a['label']} / {b['label']}"
+        assert not (sy == 0 and sx > 0), f"flush edge: {a['label']} / {b['label']}"
+        if sx > 0 and sy <= 0:
+            assert sx >= aisle, f"aisle {sx:.2f} m: {a['label']} / {b['label']}"
+        if sy > 0 and sx <= 0:
+            assert sy >= aisle, f"aisle {sy:.2f} m: {a['label']} / {b['label']}"
+
+
+class TestRoomDescribedMidMessage:
+    """A room described anywhere in a message still defines the room.
+
+    "Add 10 tables, a dimension of 40 by 20, exit in the south" was refused
+    outright: the guard only inspected the *first* instruction, saw an `add`,
+    and told a planner who had just given the dimensions to describe the room.
+    These pin the ordering rules the router applies to a batch of intents. They
+    are the executor-and-parser half of that logic — the half that had no
+    coverage at all when it broke.
+    """
+
+    MESSAGE = ("add 10 tables, a dimension of 40 X 20. and a stage near the exit. "
+               "the exit is in the south and the entrance is in the north")
+
+    def _ordered(self, text=None):
+        """The intents in the order the router runs them."""
+        cmds = parse_requests(text or self.MESSAGE)
+        cmds.sort(key=lambda s: 0 if s["action"] == "set_room" else 1)
+        return cmds
+
+    def test_every_instruction_survives(self):
+        assert [c["action"] for c in self._ordered()] == ["set_room", "add", "add"]
+
+    def test_the_room_runs_first_whatever_order_it_was_written_in(self):
+        assert self._ordered()[0]["action"] == "set_room"
+        assert (self._ordered()[0]["width"], self._ordered()[0]["height"]) == (40.0, 20.0)
+
+    def test_doors_described_in_a_later_clause_reach_the_room(self):
+        """"The exit is in the south" is a different breath from the size."""
+        doors = self._ordered()[0]["doors"]
+        assert {(d["wall"], d["type"]) for d in doors} == {
+            ("bottom", "exit"), ("top", "entrance")}
+
+    def test_a_door_needs_no_the_word_wall(self):
+        cmd = parse_command("the room is 20 by 15 m, the exit is in the south")
+        assert [(d["wall"], d["type"]) for d in cmd["doors"]] == [("bottom", "exit")]
+
+    def test_a_place_phrase_is_not_mistaken_for_a_door(self):
+        """"Add tables in the south" names no door and must not invent one."""
+        assert parse_command("the room is 20 by 15 m")["doors"] == []
+        assert parse_command("add tables in the south")["action"] == "add"
+
+    def test_a_full_stop_separates_instructions(self):
+        actions = [c["action"] for c in parse_requests("the room is 20 by 15 m. add 4 tables")]
+        assert actions == ["set_room", "add"]
+
+    def test_the_ordering_leaves_everything_else_alone(self):
+        """Stable: only the room moves, and only to the front."""
+        cmds = self._ordered("add 4 tables, then 2 booths, and a buffet")
+        assert [c["asset"] for c in cmds] == [
+            "Round Table (6-seater)", "Exhibition Booth (3x3m)", "Buffet Station"]
+
+    def test_an_out_of_range_room_is_reported_not_silently_used(self):
+        cmd = self._ordered(self.MESSAGE.replace("40 X 20", "400 X 200"))[0]
+        plan = executor.plan_command(cmd, inputs(), ASSETS)
+        assert plan["ops"] == []
+        assert "outside the range" in plan["message"]
+
+    def test_set_room_is_never_blocked_for_want_of_a_room(self):
+        """The regression this class exists for.
+
+        The multi-instruction loop made every write wait for a room — including
+        the instruction that creates one. A planner describing their venue was
+        answered by being asked to describe their venue, and nothing caught it
+        because no test exercised the router's loop.
+        """
+        from app.assistant.router import _blocked_on_room
+        assert not _blocked_on_room("set_room", False)
+        assert not _blocked_on_room("set_room", True)
+
+    def test_everything_else_does_wait_for_a_room(self):
+        from app.assistant.router import _blocked_on_room
+        for action in ("add", "move", "remove", "clear", "rearrange"):
+            assert _blocked_on_room(action, False)
+            assert not _blocked_on_room(action, True)
+
+    def test_the_room_is_built_before_the_assets_that_go_in_it(self):
+        """The whole point of the reordering: assets land in the new room."""
+        cmds = self._ordered()
+        room = executor.plan_command(cmds[0], inputs(), ASSETS)
+        op = room["ops"][0]
+        after = {**inputs(), "width": op["width"], "height": op["height"],
+                 "doors": op["doors"], "windows": op["windows"]}
+        tables = executor.plan_command(cmds[1], after, ASSETS)
+        assert len(tables["ops"]) == 10
+        for o in tables["ops"]:
+            assert o["to"][0] + o["width"] <= 40.0 and o["to"][1] + o["height"] <= 20.0
+        # And the stage finds the exit the room description created.
+        stage = executor.plan_command(cmds[2], after, ASSETS)
+        assert stage["ops"], "the stage should find the exit the room just defined"
+
+
+class TestBatchesAreLaidOutLikeAPlan:
+    """A batch is arranged, not stacked.
+
+    The assistant used to compute one preferred point and ask for the nearest
+    legal cell N times. Nine tables came back as a touching 3x3 slab in the
+    middle of a 300 sqm hall — 6.8% of the floor, no way to reach the middle
+    table — and the rule engine scored it compliant. Auto-Arrange, given the
+    same nine tables in the same room, has always produced a properly pitched
+    grid. These pin the two paths together.
+    """
+
+    def test_nine_tables_are_not_one_solid_block(self):
+        """The reported bug. Fails on the pre-change executor."""
+        plan = executor.plan_command(parse_command("add 9 tables"), inputs(), ASSETS)
+        assert len(plan["ops"]) == 9
+        assert_spaced(plan["ops"], AISLE)
+        assert_legal(plan["ops"], [])
+
+    def test_a_batch_lands_on_rows_and_columns(self):
+        plan = executor.plan_command(parse_command("add 9 tables"), inputs(), ASSETS)
+        assert len({round(op["to"][0], 2) for op in plan["ops"]}) == 3
+        assert len({round(op["to"][1], 2) for op in plan["ops"]}) == 3
+
+    def test_a_batch_uses_the_room_rather_than_a_corner_of_it(self):
+        plan = executor.plan_command(parse_command("add 9 tables"), inputs(), ASSETS)
+        xs = [op["to"][0] for op in plan["ops"]]
+        ys = [op["to"][1] for op in plan["ops"]]
+        # The old block spanned 4.5 m of a 20 m room. Anything laid out across
+        # the floor spans far more than half of each axis.
+        assert max(xs) - min(xs) >= W * 0.4
+        assert max(ys) - min(ys) >= H * 0.4
+
+    def test_the_reply_describes_the_arrangement(self):
+        message = executor.plan_command(parse_command("add 9 tables"), inputs(),
+                                        ASSETS)["message"]
+        assert "3 × 3 grid" in message and "pitch" in message
+
+    def test_a_blocked_cell_does_not_truncate_the_batch(self):
+        """One obstacle in the middle of a grid must cost one cell, not the rest."""
+        obstacle = [placement(1, 9.0, 6.5, name="Stage Platform (Small)", w=4.0, h=3.0,
+                              label="Main Stage")]
+        plan = executor.plan_command(parse_command("add 9 tables"), inputs(obstacle), ASSETS)
+        assert len(plan["ops"]) >= 7, "a blocked cell should skip, not stop the batch"
+        assert_spaced(plan["ops"], AISLE)
+        assert_legal(plan["ops"], obstacle)
+
+    def test_a_single_asset_still_goes_exactly_where_it_was_asked(self):
+        """A batch of one is not a batch — the grid must not touch this path."""
+        plan = executor.plan_command(parse_command("add a table here", focus=(6.0, 6.0)),
+                                     inputs(), ASSETS)
+        x, y = plan["ops"][0]["to"]
+        assert abs(x + 0.75 - 6.0) < 0.6 and abs(y + 0.75 - 6.0) < 0.6
+
+
+class TestPlannerConventions:
+    """An unlocated asset goes where an event planner would put it."""
+
+    def _message(self, text, placements=()):
+        return executor.plan_command(parse_command(text), inputs(placements),
+                                     ASSETS)["message"]
+
+    def test_seating_goes_on_the_open_floor(self):
+        assert "open floor" in self._message("add 6 tables")
+
+    def test_a_registration_desk_goes_to_the_entrance(self):
+        assert "entrance" in self._message("add a registration desk")
+
+    def test_booths_line_a_wall(self):
+        assert "wall" in self._message("add 4 booths")
+
+    def test_a_buffet_is_kept_clear_of_the_exits(self):
+        assert "clear of the exits" in self._message("add a buffet")
+
+    def test_a_named_place_still_beats_the_convention(self):
+        plan = executor.plan_command(parse_command("add 4 booths against the right wall"),
+                                     inputs(), ASSETS)
+        band = max(executor.WALL_BAND, 3.0 + 1.0)
+        for op in plan["ops"]:
+            assert op["to"][0] + op["width"] / 2 >= W - band
+        assert "right wall" in plan["message"]
+
+    def test_a_batch_near_an_anchor_stays_near_it(self):
+        stage = [placement(1, 8.0, 6.0, name="Stage Platform (Small)", w=4.0, h=3.0,
+                           label="Main Stage")]
+        plan = executor.plan_command(parse_command("add 4 tables near the stage"),
+                                     inputs(stage), ASSETS)
+        for op in plan["ops"]:
+            d = math.hypot(op["to"][0] + 0.75 - 10.0, op["to"][1] + 0.75 - 7.5)
+            assert d <= executor.ANCHOR_RADIUS
 
 
 class TestAdd:
@@ -432,6 +648,472 @@ class TestAnswers:
     def test_facts_never_leak_a_rule_that_is_not_configured(self):
         data = executor.facts(inputs(), SUMMARY)
         assert set(data["rules"]) == set(RULES)
+
+
+class TestRoomDefinition:
+    """`set_room` — the one action that carries geometry, and its limits.
+
+    The room is the only thing a planner may dimension through chat. These
+    check that it reaches the blueprint intact, that it never arrives out of
+    bounds, and that it cannot be used to reshape a layout that has already
+    been placed and scored.
+    """
+
+    def test_a_described_room_becomes_a_set_room_command(self):
+        cmd = parse_command("It's a 20 by 15 metre hall, entrance on the south wall, "
+                            "fire exit on the north wall")
+        assert cmd["action"] == "set_room"
+        assert (cmd["width"], cmd["height"]) == (20.0, 15.0)
+        assert [(d["wall"], d["type"]) for d in cmd["doors"]] == [
+            ("bottom", "entrance"), ("top", "exit")]
+
+    def test_bare_numbers_are_not_a_room(self):
+        """"add 4 tables by 3 booths" is a quantity, not a measurement."""
+        assert parse_command("add 4 tables by 3 booths")["action"] == "add"
+
+    def test_a_venue_noun_is_not_a_library_asset(self):
+        """"rectangular hall" is a shape; "rectangular table" is furniture."""
+        assert parse_command("it's a rectangular hall")["action"] == "set_room"
+        assert parse_command("add a rectangular table")["asset"] == \
+            "Rectangular Table (8-seater)"
+
+    def test_openings_named_with_no_asset_do_not_place_furniture(self):
+        """The misfire this guards: "add two doors" once placed tables.
+
+        With no asset in the sentence the `add` path used to inherit the
+        previous turn's subject, so a sentence about the room's openings put
+        furniture in it instead.
+        """
+        first = parse_command("add 4 tables near the stage")
+        second = parse_command("add two doors on the south wall", previous=first)
+        assert second["action"] != "add"
+        assert second["asset"] is None
+
+    def test_doors_sit_inside_the_wall_margin(self):
+        cmd = parse_command("the room is 20 by 15 m with two exits on the left wall")
+        assert len(cmd["doors"]) == 2
+        for d in cmd["doors"]:
+            assert d["wall"] == "left"
+            assert 0.5 <= d["position"] <= H - 0.5
+
+    def test_a_room_with_no_stated_doors_gets_the_default_pair_and_says_so(self):
+        plan = executor.plan_command(parse_command("the room is 18 by 12 m"),
+                                     inputs(), ASSETS)
+        assert len(plan["ops"]) == 1
+        assert {d["type"] for d in plan["ops"][0]["doors"]} == {"entrance", "exit"}
+        assert "did not say where the doors are" in plan["message"]
+
+    def test_an_absurd_room_is_refused_not_clamped(self):
+        plan = executor.plan_command(parse_command("5000 by 5000 meters"), inputs(), ASSETS)
+        assert plan["ops"] == []
+        assert "outside the range" in plan["message"]
+
+    def test_a_room_holding_furniture_is_not_reshaped(self):
+        plan = executor.plan_command(parse_command("the room is 30 by 25 m"),
+                                     inputs([placement(1, 5.0, 5.0)]), ASSETS)
+        assert plan["ops"] == []
+        assert "already has" in plan["message"]
+
+    def test_a_shape_without_a_size_asks_for_one(self):
+        plan = executor.plan_command(parse_command("it's a rectangular hall"),
+                                     inputs(), ASSETS)
+        assert plan["ops"] == []
+        assert plan["needs"] == "room_size"
+
+    def test_the_op_carries_the_shape_the_editor_reads_back(self):
+        plan = executor.plan_command(
+            parse_command("20 by 15 m hall, entrance on the south wall"), inputs(), ASSETS)
+        door = plan["ops"][0]["doors"][0]
+        assert set(door) >= {"id", "wall", "position", "width", "type", "hinge", "swing"}
+
+
+class TestRoomCoercion:
+    """A model may propose a room; it may not propose one out of bounds.
+
+    Every rejection falls back to the deterministic read of the same sentence
+    rather than being repaired, so a payload that breaks one limit cannot land
+    as a partly-applied room the planner never described.
+    """
+
+    FALLBACK = parse_command("it's a 20 by 15 m hall")
+
+    def _coerced(self, **overrides):
+        candidate = {"action": "set_room", "width": 20, "height": 15,
+                     "doors": [], "windows": []}
+        candidate.update(overrides)
+        return coerce(candidate, self.FALLBACK)
+
+    def test_a_room_inside_the_bounds_survives(self):
+        out = self._coerced(width=30, height=25,
+                            doors=[{"wall": "bottom", "position": 15,
+                                    "width": 1.2, "type": "entrance"}])
+        assert (out["width"], out["height"]) == (30.0, 25.0)
+        assert out["doors"][0]["wall"] == "bottom"
+
+    @pytest.mark.parametrize("size", [(5000, 5000), (2, 2), (61, 20), (20, 0)])
+    def test_a_room_outside_the_bounds_is_discarded(self, size):
+        out = self._coerced(width=size[0], height=size[1])
+        assert (out["width"], out["height"]) == (20.0, 15.0)
+
+    @pytest.mark.parametrize("door", [
+        {"wall": "ceiling", "position": 10, "width": 1.2, "type": "entrance"},
+        {"wall": "bottom", "position": 0.2, "width": 1.2, "type": "entrance"},
+        {"wall": "bottom", "position": 29.9, "width": 1.2, "type": "entrance"},
+        {"wall": "left", "position": 24.9, "width": 1.2, "type": "exit"},
+        {"wall": "bottom", "position": 10, "width": 9.0, "type": "entrance"},
+        {"wall": "bottom", "position": 10, "width": 0.1, "type": "entrance"},
+        {"wall": "bottom", "position": 10, "width": 1.2, "type": "hatch"},
+        {"wall": "bottom", "width": 1.2, "type": "entrance"},
+    ])
+    def test_an_out_of_range_door_discards_the_whole_room(self, door):
+        out = self._coerced(width=30, height=25, doors=[door])
+        # Not "30 x 25 with the door dropped" — a room with its exits missing
+        # is a different room, not a smaller version of the one described.
+        assert (out["width"], out["height"]) == (20.0, 15.0)
+        assert out["doors"] == self.FALLBACK["doors"]
+
+    def test_compass_walls_from_the_model_are_accepted(self):
+        out = self._coerced(doors=[{"wall": "south", "position": 10,
+                                    "width": 1.2, "type": "entrance"}])
+        assert out["doors"][0]["wall"] == "bottom"
+
+    def test_geometry_never_rides_on_another_action(self):
+        out = coerce({"action": "add", "asset": "Round Table (6-seater)", "count": 2,
+                      "width": 40, "height": 40, "doors": [{"wall": "top"}]},
+                     parse_command("add 2 tables"))
+        assert out["action"] == "add"
+        assert out["width"] is None and out["height"] is None and out["doors"] == []
+
+
+class TestCompoundRequests:
+    """One message, several instructions — all of them meant.
+
+    "Change the dimensions to 29 x 33, and add 9 tables, and a stage near the
+    exit" used to set the room and silently drop the other two, because both
+    readings returned exactly one command per message.
+    """
+
+    def test_every_instruction_survives(self):
+        cmds = parse_requests("change the dimension to 29 X 33, and add 9 tables, "
+                              "and an stage near the exit")
+        assert [c["action"] for c in cmds] == ["set_room", "add", "add"]
+        assert (cmds[0]["width"], cmds[0]["height"]) == (29.0, 33.0)
+        assert (cmds[1]["asset"], cmds[1]["count"]) == ("Round Table (6-seater)", 9)
+        assert cmds[2]["asset"] == "Stage Platform (Small)"
+        assert cmds[2]["location"] == {"kind": "door", "door": "exit"}
+
+    def test_a_stated_measurement_needs_no_unit_or_room_noun(self):
+        """"Change the dimension to 29 x 33" — no metres, no "hall"."""
+        assert parse_command("change the dimensions to 29 x 33")["action"] == "set_room"
+        assert parse_command("change the size to 18 x 12")["action"] == "set_room"
+
+    def test_one_room_stays_one_command_however_many_doors(self):
+        """The clause splitter must not shred a room description.
+
+        "Entrance on the south wall" is not an instruction — it qualifies the
+        one before it. Emitted separately it would be an unknown command, and
+        the room would lose its doors.
+        """
+        cmds = parse_requests("It is a 20 by 15 meter hall, entrance on the bottom wall, "
+                              "exit on the top wall")
+        assert len(cmds) == 1
+        assert cmds[0]["action"] == "set_room"
+        assert [(d["wall"], d["type"]) for d in cmds[0]["doors"]] == [
+            ("bottom", "entrance"), ("top", "exit")]
+
+    def test_a_shared_verb_carries_to_the_next_clause(self):
+        """"Add 4 tables and 2 chairs" — the verb is written once for both."""
+        cmds = parse_requests("add 4 tables and 2 chairs")
+        assert [(c["action"], c["asset"], c["count"]) for c in cmds] == [
+            ("add", "Round Table (6-seater)", 4),
+            ("add", "Folding Chair", 2)]
+
+    def test_a_lone_noun_is_still_not_an_instruction(self):
+        """The inherited verb is confined to compound messages."""
+        assert parse_command("2 chairs")["action"] == "unknown"
+
+    def test_a_single_instruction_is_unchanged(self):
+        cmds = parse_requests("add 6 round tables near the entrance")
+        assert len(cmds) == 1
+        assert cmds[0] == parse_command("add 6 round tables near the entrance")
+
+    def test_a_question_is_not_split(self):
+        cmds = parse_requests("how many people can this room hold?")
+        assert [c["action"] for c in cmds] == ["ask"]
+
+    def test_the_number_of_instructions_is_capped(self):
+        from app.assistant.intent import MAX_COMMANDS
+        cmds = parse_requests(" and ".join(["add a table"] * 12))
+        assert len(cmds) == MAX_COMMANDS
+
+    def test_later_steps_are_planned_against_the_earlier_ones(self):
+        """The room a step creates is the room the next step is placed in.
+
+        This is what the router's reload between steps buys: planning all the
+        steps against the layout the message started with would fit nine tables
+        into the old room and then resize it underneath them.
+        """
+        cmds = parse_requests("make the room 29 by 33 m and add 9 tables")
+        room = executor.plan_command(cmds[0], inputs(), ASSETS)
+        op = room["ops"][0]
+        after = {**inputs(), "width": op["width"], "height": op["height"],
+                 "doors": op["doors"], "windows": op["windows"]}
+        assert (after["width"], after["height"]) == (29.0, 33.0)
+        placed = executor.plan_command(cmds[1], after, ASSETS)
+        assert len(placed["ops"]) == 9
+        # Inside the room that now exists, not the 20 × 15 the message
+        # started in — and at least one table proves it, by sitting where the
+        # old room had no floor.
+        for o in placed["ops"]:
+            assert 0 <= o["to"][0] and o["to"][0] + o["width"] <= 29
+            assert 0 <= o["to"][1] and o["to"][1] + o["height"] <= 33
+        assert any(o["to"][1] + o["height"] > H for o in placed["ops"])
+
+
+class TestCompoundCoercion:
+    """A model-proposed list is validated command by command."""
+
+    def test_commands_pair_with_their_own_fallback(self):
+        fallbacks = parse_requests("make it 20 by 15 m and add 4 tables")
+        out = coerce_all([
+            {"action": "set_room", "width": 25, "height": 18, "doors": [], "windows": []},
+            {"action": "add", "asset": "Folding Chair", "count": 3},
+        ], fallbacks)
+        assert (out[0]["width"], out[0]["height"]) == (25.0, 18.0)
+        assert (out[1]["asset"], out[1]["count"]) == ("Folding Chair", 3)
+
+    def test_one_bad_command_does_not_spoil_the_others(self):
+        fallbacks = parse_requests("make it 20 by 15 m and add 4 tables")
+        out = coerce_all([
+            {"action": "set_room", "width": 5000, "height": 5000},   # rejected
+            {"action": "add", "asset": "Folding Chair", "count": 3},
+        ], fallbacks)
+        assert (out[0]["width"], out[0]["height"]) == (20.0, 15.0)   # fell back
+        assert out[1]["asset"] == "Folding Chair"                    # unaffected
+
+    def test_a_model_command_with_no_fallback_cannot_duplicate_a_write(self):
+        """Extra commands are allowed, but an invalid one must not repeat one.
+
+        Reusing the last fallback for anything past the end would turn a single
+        malformed entry into a second copy of a write the planner asked for once.
+        """
+        fallbacks = parse_requests("add 4 tables")
+        out = coerce_all([
+            {"action": "add", "asset": "Round Table (6-seater)", "count": 4},
+            {"action": "add", "asset": "Nonexistent Thing", "count": 99},
+        ], fallbacks)
+        assert out[1]["action"] == "unknown"
+
+    def test_a_bare_object_is_still_accepted(self):
+        fallbacks = parse_requests("add 4 tables")
+        assert coerce_all({"action": "clear"}, fallbacks) == fallbacks
+
+
+class TestRoomPersistence:
+    """The blueprint written, and the exact inverse handed back.
+
+    `set_room` merges into `Proj_CustomDimensions` rather than replacing it, the
+    same read-merge-write auto-resolve uses for door edits, so a room described
+    in chat opens in the Layout Editor as any other room does.
+    """
+
+    class FakeProject:
+        def __init__(self, custom=None):
+            self.Proj_CustomDimensions = custom
+            self.Proj_Occupancy = 100
+
+    class FakeDB:
+        async def commit(self):
+            pass
+
+    @staticmethod
+    def _apply_set_room(project, op):
+        import asyncio
+
+        from app.assistant.router import _apply
+        return asyncio.run(_apply(1, project, [op], inputs(), ASSETS,
+                                  TestRoomPersistence.FakeDB()))
+
+    OP = {"kind": "set_room", "width": 18.0, "height": 12.0,
+          "doors": [{"id": "d1", "wall": "bottom", "position": 9.0,
+                     "width": 1.2, "type": "entrance"}],
+          "windows": []}
+
+    def test_a_described_room_lands_in_the_blueprint(self):
+        project = self.FakeProject()
+        self._apply_set_room(project, self.OP)
+        custom = project.Proj_CustomDimensions
+        assert (custom["width"], custom["height"]) == (18.0, 12.0)
+        assert custom["doors"][0]["type"] == "entrance"
+
+    def test_unrelated_blueprint_keys_survive_the_merge(self):
+        project = self.FakeProject({"width": 20, "height": 15, "scale_source": "capture"})
+        self._apply_set_room(project, self.OP)
+        assert project.Proj_CustomDimensions["scale_source"] == "capture"
+        assert project.Proj_CustomDimensions["width"] == 18.0
+
+    def test_the_undo_snapshots_the_room_as_it_was(self):
+        before = {"width": 20, "height": 15, "doors": [], "windows": []}
+        project = self.FakeProject(dict(before))
+        undo, _ = self._apply_set_room(project, self.OP)
+        assert {"kind": "restore_room", "custom": before} in undo
+
+    def test_a_room_that_did_not_exist_undoes_to_not_existing(self):
+        """An empty snapshot must restore to None, not to an empty room.
+
+        `assistant_undo` maps a falsy snapshot back to None so the project goes
+        back to having no room at all — an empty dict would read as one, and the
+        Review screen would show a room the planner never described.
+        """
+        project = self.FakeProject(None)
+        undo, _ = self._apply_set_room(project, self.OP)
+        snapshot = next(a for a in undo if a["kind"] == "restore_room")
+        assert not snapshot["custom"]
+        assert (snapshot["custom"] or None) is None
+
+
+SIM = {
+    "event_phase": "Keynote Rush", "run_at": "2026-08-20T10:00:00",
+    "rset_s": 142.0, "aset_s": 210.0, "evac_margin_s": 68.0,
+    "avg_time_to_zone_s": 31.2, "max_crowd_count": 28, "crowd_reach_percent": 96.0,
+    "nearest_exit_dist_m": 4.1,
+    "bottleneck": {"zone": "north doorway", "count": 28, "cell": [3, 9]},
+}
+
+# A passing summary, distinct from the failing SUMMARY the compliance answer
+# tests above rely on. Named apart so it cannot shadow theirs.
+SIM_SUMMARY = {"score": 88, "checks": [], "max_occupant_load": 214,
+               "load_factor": 1.4, "occupancy_class_label": "A-2"}
+
+
+class TestRoomIsRecognised:
+    """When the planner is looking at a room, the assistant works in it.
+
+    The assistant used to be the only component that refused. The compliance
+    engine, the solver and the simulation all fall back to a 20 × 15 m room and
+    carry on, so a planner could build and score a whole layout with nothing
+    ever written to `Proj_CustomDimensions` — and then be told to describe the
+    room they had been staring at.
+    """
+
+    class FakeProject:
+        def __init__(self, vntyp=None, custom=None):
+            self.Vntyp_ID = vntyp
+            self.Proj_CustomDimensions = custom
+
+    @staticmethod
+    def _defined(project, placements=()):
+        from app.assistant.router import _room_defined
+        return _room_defined(project, inputs(placements))
+
+    def test_a_venue_template_is_a_room(self):
+        assert self._defined(self.FakeProject(vntyp=3))
+
+    def test_stored_dimensions_are_a_room(self):
+        assert self._defined(self.FakeProject(custom={"width": 20, "height": 15}))
+
+    def test_placed_assets_mean_there_is_a_room(self):
+        """The reported bug: a populated canvas, no stored dimensions."""
+        assert self._defined(self.FakeProject(), [placement(1, 2.0, 2.0)])
+
+    def test_a_genuinely_empty_project_still_has_none(self):
+        """The AI-Assisted flow depends on this staying false — that is what
+        makes the panel ask for the room instead of inventing one."""
+        assert not self._defined(self.FakeProject())
+
+    def test_a_half_written_blueprint_is_not_a_room(self):
+        assert not self._defined(self.FakeProject(custom={"doors": []}))
+
+
+class TestSimulationAnswers:
+    """The assistant may explain a run. It may not imagine one.
+
+    Evacuation timings are the figures a planner is most likely to act on, so
+    the rule the rest of this module lives by is at its sharpest here: every
+    number comes from a stored run, and a missing one is reported as missing.
+    """
+
+    def _ask(self, question, sim=SIM):
+        return executor.answer_question(
+            question, executor.facts(inputs(), SIM_SUMMARY, simulation=sim))
+
+    def test_no_run_is_said_plainly_and_carries_no_numbers(self):
+        answer = self._ask("how long does it take to evacuate?", sim=None)
+        assert "No simulation has been run" in answer
+        assert not re.search(r"\d", answer.replace("9514", ""))
+
+    def test_evacuation_reports_both_figures_and_the_margin(self):
+        answer = self._ask("how long does it take to evacuate?")
+        assert "142.0" in answer and "210.0" in answer and "68.0" in answer
+
+    def test_an_overrun_is_not_softened(self):
+        over = dict(SIM, rset_s=240.0, evac_margin_s=-30.0)
+        assert "OVER the tenable window" in self._ask("is rset within aset?", sim=over)
+
+    def test_a_missing_metric_is_reported_not_zeroed(self):
+        answer = self._ask("how long to evacuate?", sim=dict(SIM, rset_s=None, evac_margin_s=None))
+        assert "did not record an RSET" in answer
+        # The absent figure is never substituted with a zero, which would read
+        # as an instantaneous evacuation.
+        assert "0 s (RSET)" not in answer and "RSET is 0" not in answer
+
+    def test_every_answer_names_the_run_it_came_from(self):
+        """The numbers change the moment another run happens."""
+        for q in ("where was the bottleneck?", "what was the max crowd count?",
+                  "what share of the crowd reached their zone?"):
+            assert "Keynote Rush" in self._ask(q)
+
+    def test_bottleneck_reports_where_and_how_many(self):
+        answer = self._ask("where was the bottleneck?")
+        assert "north doorway" in answer and "28" in answer
+
+    def test_a_run_with_no_bottleneck_says_so(self):
+        assert "did not flag a bottleneck" in self._ask(
+            "where was the bottleneck?", sim=dict(SIM, bottleneck=None))
+
+    def test_crowd_reach_is_qualified_as_participants(self):
+        """Not "of the crowd" — the engine measures participants."""
+        assert "participants" in self._ask("what share of the crowd reached their zone?")
+
+    def test_a_rule_question_is_still_a_rule_question(self):
+        """Ordering: QUESTION_RULES runs before the simulation table."""
+        answer = self._ask("what is the minimum aisle width?")
+        assert "1.12" in answer and "Keynote Rush" not in answer
+
+    def test_occupant_load_is_not_answered_from_the_run(self):
+        """Ordering: the simulation table runs before the capacity branch, but
+        a plain capacity question must still reach the rule engine."""
+        answer = self._ask("how many people can this room legally hold?")
+        assert "214" in answer
+
+    def test_a_crowd_question_goes_to_the_run_not_the_occupant_load(self):
+        answer = self._ask("how many people were at the peak crowd?")
+        assert "28" in answer and "214" not in answer
+
+    def test_facts_carry_the_run_for_the_model_to_phrase(self):
+        assert executor.facts(inputs(), SIM_SUMMARY, simulation=SIM)["simulation"] == SIM
+        assert executor.facts(inputs(), SIM_SUMMARY)["simulation"] is None
+
+
+class TestScreenSuggestions:
+    """The screen changes what is offered first, never what is allowed."""
+
+    def test_compliance_offers_the_failing_check(self):
+        summary = {"checks": [{"status": "fail", "title": "Minimum Aisle Width"}]}
+        out = executor.suggestions(inputs(), summary, screen="compliance")
+        assert any("Minimum Aisle Width" in s for s in out)
+
+    def test_simulation_offers_run_questions_only_when_a_run_exists(self):
+        with_run = executor.suggestions(inputs(), SIM_SUMMARY, screen="simulation", has_run=True)
+        assert any("evacuation" in s.lower() for s in with_run)
+
+    def test_without_a_run_it_does_not_open_on_an_unanswerable_question(self):
+        without = executor.suggestions(inputs(), SIM_SUMMARY, screen="simulation", has_run=False)
+        assert not any("evacuation" in s.lower() or "bottleneck" in s.lower() for s in without)
+
+    def test_the_editor_default_is_unchanged(self):
+        assert (executor.suggestions(inputs(), SIM_SUMMARY)
+                == executor.suggestions(inputs(), SIM_SUMMARY, screen="layout"))
 
 
 class TestScoreReporting:

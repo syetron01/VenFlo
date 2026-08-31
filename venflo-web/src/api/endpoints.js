@@ -194,15 +194,18 @@ export const captureApi = {
 // ================================================================
 export const assistantApi = {
   // Geometry, current layout, engine verdict and starter prompts for the panel.
-  context: (projId) => apiFetch(`/assistant/projects/${projId}/context`),
+  // `screen` is the workflow screen the planner is looking at. It never changes
+  // what the assistant is allowed to do — only which starter prompts come back.
+  context: (projId, screen) => apiFetch(
+    `/assistant/projects/${projId}/context${screen ? `?screen=${encodeURIComponent(screen)}` : ''}`),
 
   // `focus` is the point the planner clicked on the plan, in metres — the only
   // coordinate the assistant ever receives, and it comes from the planner.
   // `previous` is the last turn's parsed command, so "add two more" knows what
   // "more" means; the server keeps no session of its own.
-  chat: (projId, { message, history = [], focus = null, previous = null }) =>
+  chat: (projId, { message, history = [], focus = null, previous = null, screen = null }) =>
     apiFetch(`/assistant/projects/${projId}/chat`, {
-      method: 'POST', body: { message, history, focus, previous },
+      method: 'POST', body: { message, history, focus, previous, screen },
     }),
 
   // Reverses one turn using the inverse the server handed back with it.

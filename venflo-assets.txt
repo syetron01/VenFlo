@@ -1,0 +1,109 @@
+VENFLO ASSET INVENTORY
+======================
+
+ASSET LIBRARY - 13 SEEDED ASSETS
+--------------------------------
+
+CATEGORY 1: FURNITURE & SEATING (5 assets)
+
+ 1. Round Table (6-seater)
+    Dimensions: 1.5 x 1.5 m
+    Color: Saddle Brown (#8B4513)
+    Tier: Standard
+
+ 2. Rectangular Table (8-seater)
+    Dimensions: 2.4 x 0.9 m
+    Color: Sienna (#A0522D)
+    Tier: Standard
+
+ 3. Folding Chair
+    Dimensions: 0.45 x 0.45 m
+    Color: Dark Gray (#555555)
+    Tier: Standard
+
+ 4. VIP Lounge Sofa
+    Dimensions: 2.0 x 0.8 m
+    Color: Dark Red (#8B0000)
+    Tier: PRO
+
+ 5. Cocktail High Table
+    Dimensions: 0.8 x 0.8 m
+    Color: Goldenrod (#DAA520)
+    Tier: PRO
+
+CATEGORY 2: STRUCTURES (5 assets)
+
+ 6. Stage Platform (Small)
+    Dimensions: 4.0 x 3.0 m
+    Color: Dim Gray (#696969)
+    Tier: Standard
+
+ 7. Stage Platform (Large)
+    Dimensions: 8.0 x 4.0 m
+    Color: Gray (#808080)
+    Tier: PRO
+
+ 8. Exhibition Booth (3x3m)
+    Dimensions: 3.0 x 3.0 m
+    Color: Royal Blue (#4169E1)
+    Tier: Standard
+
+ 9. Registration Desk
+    Dimensions: 2.0 x 0.6 m
+    Color: Sea Green (#2E8B57)
+    Tier: Standard
+
+10. Buffet Station
+    Dimensions: 3.0 x 0.8 m
+    Color: Peru (#CD853F)
+    Tier: Standard
+
+CATEGORY 3: SIGNAGE & SAFETY (3 assets)
+
+11. Emergency Exit Sign
+    Dimensions: 0.3 x 0.2 m
+    Color: Lime (#00FF00)
+    Tier: Standard
+
+12. Fire Extinguisher Station
+    Dimensions: 0.4 x 0.3 m
+    Color: Red (#FF0000)
+    Tier: Standard
+
+13. Directional Signage
+    Dimensions: 0.3 x 0.1 m
+    Color: Blue (#0000FF)
+    Tier: Standard
+
+CURRENT DEMO LAYOUT - "TECH SUMMIT 2026" (20 x 15 m venue)
+-----------------------------------------------------------
+
+11 placements (source: venflo-web/src/data/mockData.js, lines 235-248):
+
+ 1. Main Stage          - Stage Platform (Small)    at X 10,  Y 2
+ 2. Table 1             - Round Table (6-seater)    at X 3,   Y 7
+ 3. Table 2             - Round Table (6-seater)    at X 5,   Y 7
+ 4. Table 3             - Round Table (6-seater)    at X 7,   Y 7
+ 5. Table 4             - Round Table (6-seater)    at X 9,   Y 7
+ 6. Table 5             - Round Table (6-seater)    at X 11,  Y 7
+ 7. Table 6             - Round Table (6-seater)    at X 13,  Y 7
+ 8. Registration        - Registration Desk         at X 1,   Y 1
+ 9. Buffet              - Buffet Station            at X 17,  Y 12
+10. Fire Ext. 1         - Fire Extinguisher Station at X 0.5, Y 7
+11. Fire Ext. 2         - Fire Extinguisher Station at X 19.5,Y 7
+
+NOTES FOR CREATING IMAGES
+-------------------------
+
+- No image/icon files exist for any asset yet. The app currently renders
+  each asset as a solid-color rectangle with a bold text label.
+- Canvas style: asset color at ~12% opacity fill, navy (#1B1D29) outline,
+  corner radius 2, bold centered label. Selected assets use an accent
+  outline (#1A2B6D).
+- Canvas scale: 25 px per meter. A Round Table renders as a 37.5 x 37.5 px
+  square.
+- PRO-tier assets (VIP Lounge Sofa, Cocktail High Table, Stage Platform
+  Large) are locked behind Premium. Consider adding a PRO badge in images.
+- Prototype palettes in manuscript/venflo-html/ contain inline SVG icon
+  sketches (26x26, stroke #1A2B6D) for Round Table, Chair, Stage, Booth,
+  Buffet - usable as icon style reference.

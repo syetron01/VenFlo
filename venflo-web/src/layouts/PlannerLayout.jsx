@@ -6,6 +6,7 @@ import { fetchProjects } from '../store/projectSlice';
 import { fetchAssets, fetchVenueTypes } from '../store/assetSlice';
 import { fetchRules, fetchArticles, fetchGuidelines, fetchOccupancyFactors } from '../store/complianceSlice';
 import { fetchNotifications } from '../store/notificationSlice';
+import FloatingAssistant from '../features/assistant/FloatingAssistant';
 
 /* ---------- Top navbar: the three top-level destinations ---------- */
 const topnavLinks = [
@@ -390,6 +391,13 @@ export default function PlannerLayout() {
           <Outlet />
         </main>
       </div>
+
+      {/* The Layout Assistant floats over the workflow screens. It lives here,
+          outside <main>, so that moving between Layout, Constraint Analysis,
+          Simulation and Flow Analytics never unmounts it — which is what keeps
+          the conversation going across the whole workflow. It decides for
+          itself which routes it belongs on and renders nothing elsewhere. */}
+      <FloatingAssistant />
     </div>
   );
 }

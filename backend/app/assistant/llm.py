@@ -14,6 +14,15 @@ Two calls, both strictly bounded:
                  `executor.answer_question`, which is that same block formatted
                  by hand.
 
+ROOM GEOMETRY IS THE ONE EXCEPTION
+----------------------------------
+The `set_room` action carries the room's own width, height and openings, since
+a planner describing the venue they are standing in is stating a measurement
+rather than asking for one to be invented. It is bounded on both sides: the
+prompt asks for those numbers only for `set_room`, and `intent.coerce` discards
+the whole payload if any of them falls outside the limits the Layout Editor
+enforces. Asset positions remain off-limits — see `app/assistant/intent.py`.
+
 NO KEY, STILL WORKS
 -------------------
 Unlike venue capture — where a missing key means no measurement exists at all
@@ -31,7 +40,9 @@ import re
 
 import httpx
 
-from app.assistant.intent import ASSET_NAMES, MAX_PER_TURN
+from app.assistant.intent import (ASSET_NAMES, DOOR_WIDTH_MAX, DOOR_WIDTH_MIN,
+                                  MAX_COMMANDS, MAX_PER_TURN, ROOM_MAX_M,
+                                  ROOM_MIN_M)
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -52,11 +63,24 @@ def available():
 
 
 INTENT_PROMPT = """You are the command parser for VenFlo, a floor-planning tool \
-for Philippine MICE events. Convert the planner's message into ONE command.
+for Philippine MICE events. Convert the planner's message into a LIST of \
+commands — one per instruction, in the order they were written.
 
-You do NOT decide where anything goes. Positions are computed by a constraint \
-solver against the Fire Code of the Philippines (RA 9514). Never output \
-coordinates, dimensions or distances.
+Most messages are a single instruction and produce a list of one. But a planner \
+routinely asks for several things at once, and every one of them is meant: \
+"change the dimensions to 29 x 33, add 9 tables, and put a stage near the exit" \
+is THREE commands and all three must appear. Never drop an instruction because \
+another one came first.
+
+You do NOT decide where anything goes. Where assets are placed is computed by a \
+constraint solver against the Fire Code of the Philippines (RA 9514). Never \
+output a coordinate, a size or a distance for an asset.
+
+The one exception is the "set_room" action, which describes the ROOM itself. \
+There, the room's width and height and the position of each door and window \
+ARE expected — because the planner has stated them. Only ever report the \
+numbers the planner actually gave you; never estimate a room you were not told \
+the size of.
 
 Allowed actions:
   add        place assets
@@ -64,6 +88,7 @@ Allowed actions:
   move       relocate placed assets
   clear      remove everything
   rearrange  re-run the automatic solver over the whole room
+  set_room   the planner is describing the room itself — its size, its doors
   ask        a question — answer nothing yourself, just classify it
   unknown    you cannot tell what is being asked
 
@@ -77,6 +102,26 @@ Allowed location kinds:
   {{"kind": "region", "region": "front"|"back"|"centre"|"left"|"right"}}
   {{"kind": "anywhere"}}
 
+Room geometry, for "set_room" only:
+  "width" and "height" are the room's own size in metres, {room_min}-{room_max}.
+  Each door is {{"wall": "top"|"bottom"|"left"|"right", "position": <metres \
+along that wall from its start>, "width": <metres, {door_min}-{door_max}>, \
+"type": "entrance"|"exit"|"standard"}}
+  Each window is the same without "type".
+  Compass directions map to walls: north=top, south=bottom, east=right, \
+west=left. The top and bottom walls are "width" long; the left and right walls \
+are "height" long. Every opening must sit at least 0.5 m from both ends of its \
+wall. Omit "doors" entirely if the planner did not say where the doors are — \
+the system fills in a compliant default rather than you guessing.
+
+Example — planner says "it's a 20 by 15 metre hall, main entrance on the south \
+wall and a fire exit on the north wall":
+{{"action": "set_room", "width": 20, "height": 15,
+  "doors": [{{"wall": "bottom", "position": 10, "width": 1.2, "type": "entrance"}},
+            {{"wall": "top", "position": 10, "width": 0.91, "type": "exit"}}],
+  "windows": [], "asset": null, "count": null, "guests": null,
+  "location": {{"kind": "anywhere"}}, "question": ""}}
+
 Room context:
 {context}
 
@@ -86,21 +131,46 @@ Recent conversation:
 Planner's message:
 {message}
 
-Return ONLY this JSON object, no prose and no code fence:
-{{
-  "action": "<one of the actions above>",
-  "asset": "<exact asset string or null>",
-  "count": <integer 1-{max_count} or null>,
-  "guests": <a headcount the planner stated, or null>,
-  "location": {{...one of the location kinds above...}},
-  "question": "<the question, if action is ask, else empty string>"
-}}
+Return ONLY a JSON array, no prose and no code fence. One object per \
+instruction, at most {max_commands}:
+[
+  {{
+    "action": "<one of the actions above>",
+    "asset": "<exact asset string or null>",
+    "count": <integer 1-{max_count} or null>,
+    "guests": <a headcount the planner stated, or null>,
+    "location": {{...one of the location kinds above...}},
+    "width": <room width in metres, set_room only, else null>,
+    "height": <room height in metres, set_room only, else null>,
+    "doors": [...set_room only, else omitted...],
+    "windows": [...set_room only, else omitted...],
+    "question": "<the question, if action is ask, else empty string>"
+  }}
+]
+
+Example — "change the dimensions to 29 by 33, add 9 tables, and a stage near \
+the exit" is three commands:
+[
+  {{"action": "set_room", "width": 29, "height": 33, "doors": [], "windows": [],
+    "asset": null, "count": null, "guests": null,
+    "location": {{"kind": "anywhere"}}, "question": ""}},
+  {{"action": "add", "asset": "Round Table (6-seater)", "count": 9, "guests": null,
+    "location": {{"kind": "anywhere"}}, "question": ""}},
+  {{"action": "add", "asset": "Stage Platform (Small)", "count": 1, "guests": null,
+    "location": {{"kind": "door", "door": "exit"}}, "question": ""}}
+]
 
 Rules:
+- A description of ONE room is ONE command, however many doors it lists. \
+"20 by 15 m, entrance south, exit north" is a single set_room, not three.
 - "count" is a quantity of furniture. A headcount ("150 guests") goes in \
 "guests" and leaves "count" null.
 - Use null for "count" when no quantity is stated — the solver will work out \
 how many are needed.
+- Use "set_room" when the planner is telling you about the venue itself — its \
+size, its shape, or where its doors are — rather than about what goes in it.
+- "width"/"height"/"doors"/"windows" are for "set_room" and nothing else. Leave \
+them null or omitted for every other action.
 - If the message is not an instruction about this floor plan, use "ask".
 - If you genuinely cannot tell, use "unknown". Do not guess an action."""
 
@@ -122,7 +192,10 @@ or infer a figure that is not there.
 answer instead. Do not speculate about the venue or the fire code.
 - Two or three sentences. Plain professional English, no markdown, no bullet \
 lists, no greeting.
-- Cite the rule section when you quote a threshold."""
+- Cite the rule section when you quote a threshold.
+- Simulation figures describe the most recent run only, and say which run they \
+came from. If "simulation" is null, say plainly that no simulation has been run \
+for this project — never estimate an evacuation time."""
 
 
 async def _call(prompt, temperature=0.0):
@@ -140,11 +213,19 @@ async def _call(prompt, temperature=0.0):
 
 
 def _extract_json(text):
+    """The JSON payload in a model reply, always as a list of commands.
+
+    A single object is accepted and wrapped: the prompt asks for an array, but
+    a model that answers a one-instruction message with the bare object it used
+    to return is not wrong about the instruction, and rejecting it would throw
+    away a good parse over punctuation.
+    """
     text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
-    match = re.search(r"\{.*\}", text, re.S)
+    match = re.search(r"\[.*\]", text, re.S) or re.search(r"\{.*\}", text, re.S)
     if not match:
-        raise ValueError("no JSON object in response")
-    return json.loads(match.group(0))
+        raise ValueError("no JSON in response")
+    parsed = json.loads(match.group(0))
+    return parsed if isinstance(parsed, list) else [parsed]
 
 
 def _history_block(history):
@@ -156,7 +237,11 @@ def _history_block(history):
 
 
 async def parse_intent(message, history, context):
-    """Model reading of the message, or None if unavailable or unusable."""
+    """Model reading of the message as a list of commands, or None.
+
+    None means "no model reading" — no key, an outage, or a reply that was not
+    usable JSON — and the caller keeps the deterministic parse.
+    """
     if not available():
         return None
     prompt = INTENT_PROMPT.format(
@@ -165,6 +250,9 @@ async def parse_intent(message, history, context):
         history=_history_block(history),
         message=json.dumps(message)[:1000],
         max_count=MAX_PER_TURN,
+        max_commands=MAX_COMMANDS,
+        room_min=int(ROOM_MIN_M), room_max=int(ROOM_MAX_M),
+        door_min=DOOR_WIDTH_MIN, door_max=DOOR_WIDTH_MAX,
     )
     try:
         return _extract_json(await _call(prompt))

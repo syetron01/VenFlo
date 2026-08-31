@@ -35,6 +35,27 @@ finding was that planners want reviewable suggestions. A model that emitted x/y
 would be positioning furniture in a fire-safety plan by guesswork, and nothing
 downstream could tell a legal position from a plausible-looking one. So: the
 model classifies, the solver places, the rule engine scores.
+
+THE ONE SCOPED EXCEPTION: `set_room`
+------------------------------------
+A planner describing a venue they have actually stood in ("it is a 20 by 15
+metre hall, entrance on the south wall") is stating a measurement, not asking
+for one to be invented — and until that measurement exists there is no room for
+the solver to place anything in. `set_room` is therefore the single action that
+carries geometry, and it carries it only at ROOM level: width, height and the
+openings in the walls. It is deliberately narrow:
+
+  * asset positions are still never model-authored — `set_room` emits no x/y
+    for anything placed inside the room;
+  * every number on this path is bounded by `coerce` below against the same
+    limits the Layout Editor enforces client-side, and a payload that breaks
+    one is discarded whole rather than repaired;
+  * `executor._plan_set_room` refuses to reshape a room that already has
+    furniture in it, so this cannot silently move a checked layout.
+
+The invariant "the model never emits coordinates or dimensions" therefore reads,
+precisely: the model never emits a *position for an asset*, and never a
+dimension the planner did not state.
 """
 
 import re
@@ -73,13 +94,36 @@ ASSET_ALIASES = (
 
 ASSET_NAMES = tuple(dict.fromkeys(name for _, name in ASSET_ALIASES))
 
-ACTIONS = ("add", "remove", "move", "clear", "rearrange", "ask", "unknown")
+ACTIONS = ("add", "remove", "move", "clear", "rearrange", "set_room", "ask", "unknown")
 
 WALLS = ("top", "bottom", "left", "right")
 COMPASS = {"north": "top", "south": "bottom", "east": "right", "west": "left"}
 REGIONS = ("front", "back", "centre", "left", "right")
 DOORS = ("entrance", "exit")
 LOCATION_KINDS = ("point", "near", "door", "wall", "region", "anywhere")
+
+# Door types the Layout Editor offers (Main Entrance / Emergency Exit /
+# Standard Door). Only the first two are egress in the rule engine's eyes.
+DOOR_TYPES = ("entrance", "exit", "standard")
+
+# Room-definition bounds, mirrored from the venue-size inputs in
+# venflo-web/src/features/canvas/LayoutEditor.jsx so the same sentence typed in
+# chat cannot produce a room the editor would refuse to accept. Until now these
+# were enforced client-side only; a `set_room` turn is the first write path that
+# checks them on the server.
+ROOM_MIN_M = 5.0     # LayoutEditor.jsx:149 — Math.max(5, …)
+ROOM_MAX_M = 60.0    # LayoutEditor.jsx:149 — Math.min(60, …)
+WALL_MARGIN = 0.5    # LayoutEditor.jsx:125 — clampToWall's margin
+DOOR_WIDTH_MIN, DOOR_WIDTH_MAX = 0.6, 3.0
+WINDOW_WIDTH_MIN, WINDOW_WIDTH_MAX = 0.3, 6.0
+
+# Leaf widths matching the editor's default blueprint: a 1.2 m main entrance and
+# a 0.91 m emergency exit (the RA 9514 minimum single-leaf egress width).
+DEFAULT_DOOR_WIDTH = {"entrance": 1.2, "exit": 0.91, "standard": 0.91}
+
+# At most this many openings may be described in one sentence. A planner listing
+# more than that is describing a facade, not a function room.
+MAX_DOORS = 8
 
 # Doorways are places too — a registration desk belongs by the entrance and an
 # extinguisher by an exit, and neither is "near an asset".
@@ -107,6 +151,140 @@ _MOVE = r"\b(?:move|relocate|shift|reposition|re-?place|slide|push)\b"
 _ADD = r"\b(?:add|place|put|insert|set up|include|need|want|give me|more|another|fill|" \
        r"seat|sit|accommodate)\b"
 _QUESTION = r"^(?:how|what|why|where|when|which|who|is|are|can|could|does|do|should|will|would|am|any)\b"
+
+# ------------------------------------------------------------ room definition
+
+# "20 by 15", "20x15m", "20 × 15 metres". Two numbers joined by a dimension
+# separator — deliberately not enough on its own to mean a room, see
+# `_room_size`.
+_DIMENSIONS = re.compile(
+    r"\b(\d{1,4}(?:\.\d+)?)\s*(m\b|meters?\b|metres?\b)?\s*(?:by|x|×|\*)\s*"
+    r"(\d{1,4}(?:\.\d+)?)\s*(m\b|meters?\b|metres?\b)?")
+
+# The nouns that make a pair of numbers a *venue* rather than a quantity —
+# either by naming the place, or by naming the measurement itself ("change the
+# dimensions to 29 x 33", which states no unit and no room noun).
+_ROOM_WORD = re.compile(
+    r"\b(?:room|hall|ballroom|venue|space|floor|area|function\s+room|"
+    r"conference\s+room|exhibit(?:ion)?\s+hall|"
+    r"dimensions?|measurements?|size|footprint)\b")
+
+# Phrasings that announce a room description even before the numbers arrive
+# ("it's a rectangular hall", "the venue is…"). These reach `set_room` with no
+# size, which is answered by asking for one rather than by guessing.
+_SET_ROOM_PHRASE = re.compile(
+    r"\b(?:rectangular|rectangle|square|plain|simple|single)\s+"
+    r"(?:room|hall|ballroom|venue|space|function\s+room)\b"
+    r"|\b(?:the|my|our)\s+(?:room|hall|ballroom|venue|space)\s+(?:is|measures|has)\b"
+    r"|\bresize\s+the\s+(?:room|hall|venue|space)\b")
+
+# "entrance on the south wall", "two doors along the left wall", "the exit is
+# located on the top side". The short filler run lets a verb or two sit between
+# the opening and the wall it is on.
+_DOOR_CLAUSE = re.compile(
+    r"(?:(\d{1,2}|one|two|three|four|five|six)\s+)?"
+    r"\b(entrances?|main\s+doors?|front\s+doors?|fire\s+exits?|emergency\s+exits?|"
+    r"exit\s+doors?|exits?|doorways?|doors?)\b"
+    r"(?:\s+\w+){0,3}?\s+(?:on|at|along|in|to|by)\s+(?:the\s+)?"
+    # "wall" is optional: planners write "the exit is in the south" at least as
+    # often as "on the south wall", and requiring the noun silently dropped the
+    # door. A door word still has to come first, so "add tables in the south"
+    # is not mistaken for one.
+    r"(north|south|east|west|top|bottom|left|right)\b(?:\s*(?:side|end)?\s*wall)?\b")
+
+# The same, for windows.
+_WINDOW_CLAUSE = re.compile(
+    r"(?:(\d{1,2}|one|two|three|four|five|six)\s+)?"
+    r"\b(?:windows?|glass\s+panels?)\b"
+    r"(?:\s+\w+){0,3}?\s+(?:on|at|along|in|to|by)\s+(?:the\s+)?"
+    r"(north|south|east|west|top|bottom|left|right)\b\s*(?:side\s+|end\s+)?(?:wall|side)\b")
+
+# A sentence whose subject is an opening rather than a piece of furniture. Used
+# to stop "add two doors on the south wall" being read as a furniture `add` with
+# no asset — which, with a previous turn to inherit from, used to place tables.
+_OPENING_SUBJECT = re.compile(r"\b(?:doors?|doorways?|entrances?|exits?|windows?|walls?)\b")
+
+
+def wall_length(wall, width, height):
+    """How long the named wall is, in metres."""
+    return width if wall in ("top", "bottom") else height
+
+
+def _room_size(text):
+    """A room's width and height as stated, or None.
+
+    Two bare numbers joined by "by" are not a room — "add 4 tables by 3 booths"
+    would qualify. A unit, or a venue noun somewhere in the sentence, is what
+    makes the pair a measurement.
+    """
+    m = _DIMENSIONS.search(text)
+    if not m:
+        return None
+    if not (m.group(2) or m.group(4) or _ROOM_WORD.search(text)):
+        return None
+    return float(m.group(1)), float(m.group(3))
+
+
+def _opening_count(word):
+    if not word:
+        return 1
+    if word.isdigit():
+        return max(1, int(word))
+    return NUMBER_WORDS.get(word, 1)
+
+
+def _distribute(openings, width, height):
+    """Space each wall's openings evenly along it, inside the 0.5 m margin.
+
+    The planner said *which wall*; how far along it is a placement decision, and
+    an even spread is the one that keeps the openings clear of the corners and
+    of each other. Same margin the editor clamps to (LayoutEditor.jsx:125).
+    """
+    out = []
+    by_wall = {}
+    for op in openings:
+        by_wall.setdefault(op["wall"], []).append(op)
+    for wall, group in by_wall.items():
+        length = wall_length(wall, width, height)
+        for i, op in enumerate(group):
+            span = length * (i + 1) / (len(group) + 1)
+            low = WALL_MARGIN + op["width"] / 2
+            high = length - WALL_MARGIN - op["width"] / 2
+            # A leaf wider than the wall it sits on cannot be placed politely;
+            # centring it is the least wrong answer, and the rule engine reports
+            # the geometry as it stands rather than this module hiding it.
+            op["position"] = round(span if low > high else min(high, max(low, span)), 2)
+            out.append(op)
+    return out
+
+
+def parse_room(text, width=None, height=None):
+    """The openings a room description names, positioned along their walls.
+
+    Returns `(doors, windows)`. Both may be empty: a planner who gives only a
+    size gets the editor's default openings from `executor._plan_set_room`,
+    which says so in its reply rather than leaving a room with no egress and no
+    explanation.
+    """
+    if not width or not height:
+        return [], []
+
+    doors = []
+    for m in _DOOR_CLAUSE.finditer(text):
+        noun = m.group(2)
+        dtype = "exit" if "exit" in noun else "entrance"
+        wall = COMPASS.get(m.group(3), m.group(3))
+        for _ in range(_opening_count(m.group(1))):
+            doors.append({"wall": wall, "type": dtype, "width": DEFAULT_DOOR_WIDTH[dtype]})
+
+    windows = []
+    for m in _WINDOW_CLAUSE.finditer(text):
+        wall = COMPASS.get(m.group(2), m.group(2))
+        for _ in range(_opening_count(m.group(1))):
+            windows.append({"wall": wall, "width": 1.5})
+
+    return (_distribute(doors[:MAX_DOORS], width, height),
+            _distribute(windows[:MAX_DOORS], width, height))
 
 
 def _clean(text):
@@ -226,12 +404,19 @@ def parse_command(text, focus=None, previous=None):
     raw = _clean(text)
     if not raw:
         return {"action": "unknown", "asset": None, "count": None, "guests": None,
-                "location": {"kind": "anywhere"}, "question": ""}
+                "location": {"kind": "anywhere"}, "width": None, "height": None,
+                "doors": [], "windows": [], "question": ""}
 
     # Subject and place are read separately: "add 4 tables near the stage" adds
     # tables, and "booth 3" in a place clause is not a quantity of three.
     subject = _subject(raw)
-    asset = resolve_asset(subject)
+    # The words naming the *venue* are not the words naming the furniture, and
+    # two of them collide: "rectangular hall" would otherwise resolve to the
+    # 8-seater rectangular table and "exhibition hall" to an exhibition booth.
+    # None of the venue nouns is a library asset, so removing them before the
+    # lookup is safe — "add a rectangular table" and "add exhibition booths"
+    # name no venue and are untouched.
+    asset = resolve_asset(_ROOM_WORD.sub(" ", _SET_ROOM_PHRASE.sub(" ", subject)))
     guests = _guests(raw)
     # A stated headcount is not a quantity of furniture: "seat 150 guests" asks
     # for as many tables as that needs, not for 150 tables.
@@ -239,10 +424,18 @@ def parse_command(text, focus=None, previous=None):
     count = min(requested, MAX_PER_TURN) if requested else None
     location = parse_location(raw, focus)
 
+    size = _room_size(raw)
+
     if re.search(_REARRANGE, raw):
         action = "rearrange"
     elif re.search(_CLEAR, raw) and not asset:
         action = "clear"
+    elif (size or _SET_ROOM_PHRASE.search(raw)) and not asset:
+        # Ahead of `_ADD`, because "the hall is 20 by 15, add two doors on the
+        # south wall" is a room description with a verb in it, not a request for
+        # furniture with no asset named. Behind `asset`, so "add a rectangular
+        # table to the 20 by 15 room" still adds a table.
+        action = "set_room"
     elif re.search(_REMOVE, raw):
         action = "remove"
     elif re.search(_MOVE, raw):
@@ -256,6 +449,14 @@ def parse_command(text, focus=None, previous=None):
         # question. Anything vaguer stays unknown rather than guessing.
         action = "add"
     else:
+        action = "unknown"
+
+    # "Add two doors on the south wall" with no size stated is about the room's
+    # openings, and there is no furniture answer to it. Without this it fell
+    # through to `add` with no asset, inherited the previous turn's asset below,
+    # and placed tables — so an opening named with no asset named is `unknown`,
+    # and the router says what it needs instead.
+    if action in ("add", "remove", "move") and not asset and _OPENING_SUBJECT.search(subject):
         action = "unknown"
 
     # "Seat the remaining 90 guests" names a headcount, not a piece of
@@ -278,6 +479,15 @@ def parse_command(text, focus=None, previous=None):
             if carried.get("kind") in ("near", "door", "wall", "region"):
                 location = carried
 
+    # Room geometry travels only on a `set_room` command. Every other action
+    # carries the fields as None/empty so nothing downstream can read a stale
+    # dimension off a command that was never about the room.
+    width = height = None
+    doors, windows = [], []
+    if action == "set_room" and size:
+        width, height = size
+        doors, windows = parse_room(raw, width, height)
+
     return {
         "action": action,
         "asset": asset,
@@ -285,8 +495,163 @@ def parse_command(text, focus=None, previous=None):
         "count_requested": requested,
         "guests": guests,
         "location": location,
+        "width": width,
+        "height": height,
+        "doors": doors,
+        "windows": windows,
         "question": text if action == "ask" else "",
     }
+
+
+# ------------------------------------------------------- compound instructions
+
+# One message routinely carries several requests: "change the dimensions to
+# 29 x 33, add 9 tables, and put a stage near the exit". Splitting on the words
+# that join them is the first half of honouring all three; the second half is
+# knowing which fragments are not instructions at all — see `parse_requests`.
+_CLAUSE_SPLIT = re.compile(
+    r"\s*(?:;|\.\s+|,\s*(?:and\s+|then\s+|also\s+|plus\s+)?"
+    r"|\s+and\s+then\s+|\s+and\s+also\s+|\s+then\s+|\s+and\s+|\s+plus\s+)\s*")
+
+# Ceiling on how many instructions one message may carry. A planner writing
+# more than this in a single breath is better served by being told the cap than
+# by having a dozen writes applied to their layout at once.
+MAX_COMMANDS = 6
+
+
+def split_requests(text):
+    """The clauses of a compound instruction, in the order they were written."""
+    return [p for p in (c.strip(" .") for c in _CLAUSE_SPLIT.split(text or "")) if p]
+
+
+def parse_requests(text, focus=None, previous=None):
+    """Deterministic parse of every instruction in one message.
+
+    Always returns a non-empty list, so a caller can treat one request and six
+    the same way.
+
+    Not every clause is an instruction. "It is a 20 by 15 m hall, entrance on
+    the south wall, exit on the north wall" splits into three, but the last two
+    describe the first — on their own they mean nothing, and emitting them as
+    commands would turn one room into three failed ones. So a clause that does
+    not parse to anything is folded back into the clause it qualifies, and the
+    group is re-read whole. Only clauses that stand on their own become
+    separate commands.
+    """
+    raw = (text or "").strip()
+    clauses = split_requests(raw)
+    if len(clauses) < 2:
+        return [parse_command(raw, focus=focus, previous=previous)]
+
+    groups, buf = [], clauses[0]
+    for clause in clauses[1:]:
+        probe = parse_command(clause, focus=focus)
+        # No action and no subject: this qualifies the previous clause rather
+        # than asking for anything of its own.
+        if probe["action"] == "unknown" and not probe["asset"]:
+            buf = f"{buf}, {clause}"
+        else:
+            groups.append(buf)
+            buf = clause
+    groups.append(buf)
+
+    out, prev = [], previous
+    for group in groups[:MAX_COMMANDS]:
+        cmd = parse_command(group, focus=focus, previous=prev)
+        # "Add 4 tables and 2 chairs" — the second clause names a subject but
+        # no verb, because the verb was written once for both. Inheriting the
+        # action is confined to compound messages: a standalone "2 chairs"
+        # stays unknown rather than silently placing furniture.
+        if (cmd["action"] == "unknown" and cmd["asset"]
+                and prev and prev.get("action") in ("add", "remove", "move")):
+            cmd = dict(cmd, action=prev["action"])
+
+        # A room's doors are routinely described in a different breath from its
+        # size — "a dimension of 40 by 20 … the exit is in the south and the
+        # entrance is in the north". Reading the openings from the whole message
+        # rather than from the clause that happened to carry the numbers is what
+        # stops those doors being silently replaced by the standard pair.
+        if cmd["action"] == "set_room" and cmd["width"] and cmd["height"]:
+            doors, windows = parse_room(_clean(raw), cmd["width"], cmd["height"])
+            if len(doors) > len(cmd["doors"]):
+                cmd = dict(cmd, doors=doors)
+            if len(windows) > len(cmd["windows"]):
+                cmd = dict(cmd, windows=windows)
+
+        out.append(cmd)
+        prev = cmd
+    return out
+
+
+def coerce_all(candidates, fallbacks):
+    """Validate a model-proposed list of commands against the grammar.
+
+    Paired with the deterministic reading by position, so a model command that
+    breaks the grammar falls back to the pattern parser's reading of the same
+    clause rather than to some other clause's. A model that finds more
+    instructions than the patterns did is allowed to — those extra commands are
+    simply validated with nothing to fall back to, so an invalid one drops to
+    `unknown` instead of duplicating an earlier write.
+    """
+    if not isinstance(candidates, list) or not candidates:
+        return fallbacks
+    neutral = parse_command("")
+    out = []
+    for i, candidate in enumerate(candidates[:MAX_COMMANDS]):
+        out.append(coerce(candidate, fallbacks[i] if i < len(fallbacks) else neutral))
+    return out or fallbacks
+
+
+def _coerce_openings(raw, width, height, kind):
+    """Validate model-proposed openings, or raise `_Rejected`.
+
+    Bounds mirror the Layout Editor's own (`clampToWall`, LayoutEditor.jsx:124):
+    every opening sits at least 0.5 m clear of both corners of its wall. A leaf
+    outside those bounds is not clamped into range — a silently moved exit is
+    the kind of change a planner would not notice and the rule engine would then
+    score as if they had asked for it. The whole `set_room` payload is discarded
+    instead, and the deterministic parse of the same sentence stands.
+    """
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise _Rejected(f"{kind} is not a list")
+    if len(raw) > MAX_DOORS:
+        raise _Rejected(f"more than {MAX_DOORS} {kind}")
+
+    lo, hi = (DOOR_WIDTH_MIN, DOOR_WIDTH_MAX) if kind == "doors" \
+        else (WINDOW_WIDTH_MIN, WINDOW_WIDTH_MAX)
+    out = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise _Rejected(f"{kind} entry is not an object")
+        wall = str(item.get("wall", "")).lower().strip()
+        wall = COMPASS.get(wall, wall)
+        if wall not in WALLS:
+            raise _Rejected(f"unknown wall {item.get('wall')!r}")
+        try:
+            w = float(item["width"])
+            position = float(item["position"])
+        except (KeyError, TypeError, ValueError):
+            raise _Rejected(f"{kind} entry has no numeric width/position")
+        if not lo <= w <= hi:
+            raise _Rejected(f"{kind} width {w} outside [{lo}, {hi}] m")
+        length = wall_length(wall, width, height)
+        if not WALL_MARGIN + w / 2 <= position <= length - WALL_MARGIN - w / 2:
+            raise _Rejected(f"{kind} at {position} m does not fit the {wall} wall")
+
+        entry = {"wall": wall, "position": round(position, 2), "width": round(w, 2)}
+        if kind == "doors":
+            dtype = str(item.get("type", "entrance")).lower().strip()
+            if dtype not in DOOR_TYPES:
+                raise _Rejected(f"unknown door type {item.get('type')!r}")
+            entry["type"] = dtype
+        out.append(entry)
+    return out
+
+
+class _Rejected(ValueError):
+    """A model-proposed room that is out of bounds. Never leaves this module."""
 
 
 def coerce(candidate, fallback):
@@ -296,6 +661,14 @@ def coerce(candidate, fallback):
     in the library, a location kind that does not exist — falls back to the
     pattern parser's reading rather than being repaired into something the
     planner did not ask for.
+
+    `set_room` is the one action carrying geometry (see the module docstring),
+    so it is the one place a model-proposed *number* is validated rather than
+    just a *word*. This is also the only server-side check on room geometry that
+    exists: `ProjectUpdate.Proj_CustomDimensions` is an untyped dict and
+    `projects/router.py`'s update does a bare `setattr`, so the [5, 60] m size
+    limit and the 0.5 m wall margin were until now enforced by the editor's own
+    inputs and nowhere else.
     """
     if not isinstance(candidate, dict):
         return fallback
@@ -303,6 +676,30 @@ def coerce(candidate, fallback):
     action = str(candidate.get("action", "")).lower().strip()
     if action not in ACTIONS or action == "unknown":
         return fallback
+
+    width = height = None
+    doors, windows = [], []
+    if action == "set_room":
+        try:
+            size = candidate.get("width"), candidate.get("height")
+            if size == (None, None):
+                # The model recognised a room description without pinning a
+                # size to it. The deterministic parse may have found one.
+                width, height = fallback.get("width"), fallback.get("height")
+                doors, windows = fallback.get("doors") or [], fallback.get("windows") or []
+            else:
+                width, height = float(size[0]), float(size[1])
+                if not (ROOM_MIN_M <= width <= ROOM_MAX_M
+                        and ROOM_MIN_M <= height <= ROOM_MAX_M):
+                    raise _Rejected(f"room {width}×{height} m outside "
+                                    f"[{ROOM_MIN_M}, {ROOM_MAX_M}] m")
+                doors = _coerce_openings(candidate.get("doors"), width, height, "doors")
+                windows = _coerce_openings(candidate.get("windows"), width, height, "windows")
+        except (_Rejected, TypeError, ValueError):
+            # Reject the payload whole rather than keeping the parts that
+            # happened to pass: a room with its exits dropped is not a smaller
+            # version of what the planner described, it is a different room.
+            return fallback
 
     asset = candidate.get("asset")
     asset = asset if asset in ASSET_NAMES else None
@@ -349,5 +746,9 @@ def coerce(candidate, fallback):
         "count_requested": requested,
         "guests": guests,
         "location": location,
+        "width": width,
+        "height": height,
+        "doors": doors,
+        "windows": windows,
         "question": str(candidate.get("question") or "")[:400],
     }

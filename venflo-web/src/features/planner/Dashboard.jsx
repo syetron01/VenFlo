@@ -666,10 +666,20 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
   const createAndSolve = async () => {
     const project = await create();
     if (!project) return;
+    const review = `/planner/projects/${project.Proj_ID}/review`;
+
+    /* Without a venue type there is no room yet, so there is nothing for the
+       solver to arrange — the planner describes the room to the assistant on
+       the Review screen instead, and arranges it from there. */
+    if (!venueTypeId) {
+      navigate(review, { state: { mode: 'assist' } });
+      return;
+    }
+
     setBusy(true);
     try {
       await dispatch(autoArrangeAsync(project.Proj_ID)).unwrap();
-      navigate(`/planner/projects/${project.Proj_ID}/review`, { state: { mode: 'assist' } });
+      navigate(review, { state: { mode: 'assist' } });
     } catch (err) {
       // The project exists — say so, rather than implying nothing happened.
       setError(`${typeof err === 'string' ? err : 'The solver failed'}. The project was created; open it and arrange it by hand.`);
@@ -686,8 +696,9 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
   const blocker = !nameOk ? 'Give the project a name to continue.'
     : !guestsOk ? 'Enter how many guests you expect.'
       : null;
-  const assistBlocker = blocker
-    || (!venueTypeId ? 'Choose a venue type — the solver needs the room dimensions.' : null);
+  /* Venue type is a shortcut, not a gate: a planner with a real room of their
+     own describes it to the assistant on the Review screen instead. */
+  const assistBlocker = blocker;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -794,9 +805,10 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
                      placeholder="e.g. Tech Summit 2026" className={inputClass} />
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Venue type" required>
+              <Field label="Venue type"
+                     hint="Optional — pick a template for a quick start, or skip it and describe your own room to the assistant next.">
                 <select value={venueTypeId} onChange={(e) => setVenueTypeId(e.target.value)} className={inputClass}>
-                  <option value="">Choose a venue type…</option>
+                  <option value="">Skip — I&apos;ll describe the room</option>
                   {venueTypes.map((vt) => (
                     <option key={vt.VenuT_ID} value={vt.VenuT_ID}>{vt.VenuT_Name} ({vt.VenuT_Area} m²)</option>
                   ))}
@@ -819,8 +831,8 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
               busy={busy}
               disabled={Boolean(assistBlocker)}
               hint={assistBlocker}
-              label="Generate the layout"
-              busyLabel="Solving the layout…"
+              label={venueTypeId ? 'Generate the layout' : 'Describe the room to the assistant'}
+              busyLabel={venueTypeId ? 'Solving the layout…' : 'Creating…'}
               onSubmit={createAndSolve}
             />
           </div>

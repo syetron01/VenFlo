@@ -188,9 +188,9 @@ export const autoArrangeAsync = createAsyncThunk(
 
 export const assistantChatAsync = createAsyncThunk(
   'projects/assistantChatAsync',
-  async ({ projectId, message, history, focus, previous }, { rejectWithValue }) => {
+  async ({ projectId, message, history, focus, previous, screen }, { rejectWithValue }) => {
     try {
-      const res = await assistantApi.chat(projectId, { message, history, focus, previous });
+      const res = await assistantApi.chat(projectId, { message, history, focus, previous, screen });
       return {
         projectId,
         ...res,

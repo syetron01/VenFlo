@@ -144,17 +144,87 @@ def _place_near(preferred, item, placed, doors, w, h, aisle_min, clearance_min,
     return None
 
 
-def _wall_without_doors(doors, w, h):
+def grid_cells(ox, oy, item, pitch_x, pitch_y, placed, doors, w, h,
+               aisle_min, clearance_min, accept=None, x1=None, y1=None):
+    """Legal cells of a fixed-pitch grid whose first cell is (ox, oy).
+
+    Lifted out of `solve_layout` so the Layout Assistant can lay a batch on the
+    same grid the solver seats tables on, instead of asking for the nearest
+    legal cell over and over and getting a solid block. Every cell is validated
+    with the same `_fits`, so a grid can never emit a position the rule engine
+    would reject.
+
+    `accept(x, y)` optionally narrows the grid to a zone. It is checked before
+    `_fits` because it is the cheaper of the two — the same ordering
+    `_place_near` uses.
+
+    `x1`/`y1` stop the walk short of the far wall. Without them the lattice runs
+    to the room edge regardless of how wide the intended block was, so a batch
+    sized for a tidy 2 x 2 gets handed a 3 x 2 lattice and lands ragged. Default
+    to the room, which is what the solver wants.
+
+    The walk accumulates `x += pitch_x` rather than computing `ox + i * pitch_x`
+    on purpose: repeated addition and multiplication do not agree in the last
+    bit, and with `_snap` rounding to 2 dp that disagreement can move a cell by
+    a centimetre and flip what `_fits` says about it at the threshold. See the
+    note on PRECISION above.
+    """
+    limit_x = (w - WALL_MARGIN) if x1 is None else min(x1, w - WALL_MARGIN)
+    limit_y = (h - WALL_MARGIN) if y1 is None else min(y1, h - WALL_MARGIN)
+    out = []
+    y = oy
+    while y + item["h"] <= limit_y:
+        x = ox
+        while x + item["w"] <= limit_x:
+            if accept is None or accept(x, y):
+                if _fits(x, y, item, placed, doors, w, h, aisle_min, clearance_min):
+                    out.append((_snap(x), _snap(y)))
+            x += pitch_x
+        y += pitch_y
+    return out
+
+
+def best_grid(item, pitch_x, pitch_y, placed, doors, w, h, aisle_min,
+              clearance_min, needed, x0=WALL_MARGIN, y0=WALL_MARGIN,
+              accept=None, offsets=GRID_OFFSETS):
+    """Cells of whichever grid origin yields the most of them.
+
+    Sweeps the origin across one pitch on each axis. A single fixed origin
+    loses cells to whatever fixture happens to straddle it; trying a few
+    recovers them without turning placement into a search problem. Stops early
+    once `needed` cells are in hand, so the common case is cheap.
+    """
+    best = []
+    for i in range(offsets):
+        for j in range(offsets):
+            cand = grid_cells(x0 + i * pitch_x / offsets, y0 + j * pitch_y / offsets,
+                              item, pitch_x, pitch_y, placed, doors, w, h,
+                              aisle_min, clearance_min, accept)
+            if len(cand) > len(best):
+                best = cand
+            if len(best) >= needed:
+                break
+        if len(best) >= needed:
+            break
+    return best
+
+
+def _wall_without_doors(doors, w, h, exclude=()):
     """The wall carrying the least door width — where a stage belongs.
 
     Putting the stage on a wall with an exit forces every later placement to
     work around both, and the exit clearance zone usually makes it impossible.
+
+    `exclude` keeps a wall that is already spoken for out of the running — the
+    assistant uses it so exhibition booths do not get sent to the wall the
+    stage is on. Empty by default, so every existing caller is unaffected.
     """
     load = {"top": 0.0, "bottom": 0.0, "left": 0.0, "right": 0.0}
     for d in doors:
         load[d.get("wall", "bottom")] = load.get(d.get("wall", "bottom"), 0.0) + float(
             d.get("width") or 0.0)
-    return min(load, key=lambda k: load[k])
+    keys = [k for k in load if k not in exclude] or list(load)
+    return min(keys, key=lambda k: load[k])
 
 
 def _against_wall(wall, item, w, h, along=0.5):
@@ -245,29 +315,8 @@ def solve_layout(w, h, doors, occupancy, assets_by_name, rules):
         # the KB's "maximizing space utilization" asks for — and it is cheap,
         # since tables are a fixed pitch apart and so never conflict with each
         # other, only with fixtures and doorways.
-        def cells_for(ox, oy):
-            out = []
-            y = oy
-            while y + table["h"] <= h - WALL_MARGIN:
-                x = ox
-                while x + table["w"] <= w - WALL_MARGIN:
-                    if _fits(x, y, table, placed, doors, w, h, aisle_min, clearance_min):
-                        out.append((_snap(x), _snap(y)))
-                    x += pitch_x
-                y += pitch_y
-            return out
-
-        best = []
-        for i in range(GRID_OFFSETS):
-            for j in range(GRID_OFFSETS):
-                cand = cells_for(WALL_MARGIN + i * pitch_x / GRID_OFFSETS,
-                                 WALL_MARGIN + j * pitch_y / GRID_OFFSETS)
-                if len(cand) > len(best):
-                    best = cand
-                if len(best) >= needed:
-                    break
-            if len(best) >= needed:
-                break
+        best = best_grid(table, pitch_x, pitch_y, placed, doors, w, h,
+                         aisle_min, clearance_min, needed)
 
         # Fill from the top-left so the seating reads as an ordered plan rather
         # than a scatter, and stop once the headcount is met.

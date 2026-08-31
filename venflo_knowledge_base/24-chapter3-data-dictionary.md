@@ -27,6 +27,8 @@ This section presents the data dictionary for the "VenFlo" application that docu
 
 Table 8 outlines the structure of the Project table, which stores the core record for each event floor plan created within the "VenFlo" system. Every Project is linked to the Planner who created it through the Owner_ID foreign key, tying the record back to the User table.
 
+A project's room geometry comes from one of two places. Selecting an admin-managed venue template fills it from `VenueType.Vntyp_Dimensions`; describing the room instead — through AI venue capture, the Layout Editor's blueprint panel, or the Layout Assistant chat — stores it on the project itself in `Proj_CustomDimensions`, which takes precedence when both are present. A project may therefore have no venue type at all, and until one of the two supplies a room, the compliance engine has nothing to measure.
+
 ### Table 8 — PROJECT
 
 | Column Name | Data Type | Field Size | Null | Description |
@@ -34,7 +36,8 @@ Table 8 outlines the structure of the Project table, which stores the core recor
 | Proj_ID (PK) | INT | - | NOT NULL | Unique identifier for the project |
 | Owner_ID (FK) | INT | - | NOT NULL | Refers to the User (Planner) who owns this project |
 | Proj_Name | VARCHAR | 150 | NOT NULL | Name of the event project |
-| Proj_VenueType | VARCHAR | 100 | NOT NULL | Type of venue selected (baquet, exhibition, etc.) |
+| Proj_VenueType | VARCHAR | 100 | YES | Type of venue selected (banquet, exhibition, etc.). Optional — a planner may describe the room instead of choosing a template, in which case the geometry lives in Proj_CustomDimensions |
+| Proj_CustomDimensions | JSON | - | YES | The room's own blueprint, overriding the venue template: `{width, height, doors[], windows[]}` in metres. Each door is `{id, wall, position, width, type, hinge, swing}` where `wall` is top/bottom/left/right and `type` is entrance/exit/standard; a window is the same without `type`. Written by venue capture, the Layout Editor, and the Layout Assistant's room description; read by the compliance, solver and simulation engines |
 | Proj_EventDate | DATE | - | YES | Schedule the date of the event |
 | Proj_Status | ENUM | - | NOT NULL | Layout status (Safe, Warning, Violation) |
 | Proj_SafetyScore | FLOAT | - | YES | Overall compliance percentage |

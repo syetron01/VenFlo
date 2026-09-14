@@ -1,0 +1,74 @@
+VENFLO - HOW TO RUN THE PROJECT
+===============================
+
+Three apps live in this repo:
+  - backend/     FastAPI + PostgreSQL/PostGIS (port 8000)
+  - venflo-web/  Vite + React frontend        (port 5173)
+  - venflo-mobile/ Expo / React Native app
+
+Prerequisites: Python 3.10-3.14, PostgreSQL 15+ with PostGIS, Node.js.
+Run each app in its OWN terminal. Do backends first, then frontends.
+
+
+1) BACKEND (FastAPI, port 8000)
+-------------------------------
+cd backend
+
+python -m venv .venv            # one-time if .venv does not exist
+.venv\Scripts\activate          # Windows  (macOS/Linux: source .venv/bin/activate)
+
+pip install -r requirements.txt # one-time
+
+copy .env.example .env          # one-time; adjust DATABASE_URL password if needed
+
+.venv\Scripts\python init_db.py # one-time; creates venflo role/db + applies migrations
+
+.venv\Scripts\python -m uvicorn app.main:app --port 8000
+
+Verify: http://localhost:8000/docs
+
+Seeded dev logins (migration 002):
+  planner@venflo.com  (Event Planner, premium)
+  free@venflo.com     (Event Planner, free)
+  admin@venflo.com    (System Admin)
+Dev token: POST /auth/dev-login body {"email": "planner@venflo.com"},
+then send token as "Authorization: Bearer <token>".
+
+
+2) FRONTEND - WEB (Vite, port 5173)
+-----------------------------------
+cd venflo-web
+
+npm install          # one-time
+
+npm run dev          # starts at http://localhost:5173
+                     # proxies /api/* -> http://localhost:8000 (backend must be running)
+
+Other scripts: npm run build | npm run lint | npm run preview
+
+
+3) FRONTEND - MOBILE (Expo)
+---------------------------
+cd venflo-mobile
+
+npm install          # one-time
+
+npm start            # Expo dev server (QR code / terminal UI)
+
+npm run android      # start Android emulator/device
+npm run ios          # start iOS simulator (macOS only)
+npm run web          # run in browser
+
+Notes:
+  - The mobile app expects the backend at http://localhost:8000 while developing.
+    For a physical phone, they must be on the same network and the app's API base
+    URL must point at your machine's LAN IP instead of localhost.
+  - Expo SDK 57 is used; per AGENTS.md always consult
+    https://docs.expo.dev/versions/v57.0.0/ before writing Expo code.
+
+
+QUICK START (TL;DR)
+-------------------
+Terminal 1:  cd backend && .venv\Scripts\activate && .venv\Scripts\python -m uvicorn app.main:app --port 8000
+Terminal 2:  cd venflo-web && npm run dev
+Terminal 3:  cd venflo-mobile && npm start

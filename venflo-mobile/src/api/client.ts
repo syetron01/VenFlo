@@ -1,0 +1,92 @@
+/**
+ * API client — fetch wrapper with Bearer token injection.
+ *
+ * Port of venflo-web/src/api/client.js. The only real difference is storage:
+ * web keeps the token in sessionStorage/localStorage (sync); mobile keeps it
+ * in expo-secure-store, which is Keychain/Keystore-backed and async, so every
+ * call site here awaits it. There is no RN equivalent of "this tab only", so
+ * the web "remember me" localStorage-vs-sessionStorage split is dropped —
+ * every mobile login persists until an explicit logout.
+ */
+import * as SecureStore from 'expo-secure-store';
+import { API_BASE } from './config';
+import type { ApiError } from './types';
+
+const TOKEN_KEY = 'venflo_token';
+
+let onUnauthorized: (() => void) | null = null;
+export function setUnauthorizedHandler(fn: (() => void) | null) {
+  onUnauthorized = fn;
+}
+
+export async function getToken(): Promise<string | null> {
+  return SecureStore.getItemAsync(TOKEN_KEY);
+}
+
+export async function setToken(token: string): Promise<void> {
+  await SecureStore.setItemAsync(TOKEN_KEY, token);
+}
+
+export async function clearToken(): Promise<void> {
+  await SecureStore.deleteItemAsync(TOKEN_KEY);
+}
+
+function handleUnauthorized(status: number, path: string) {
+  if (status !== 401) return;
+  // Login/register endpoints: a 401 there is "wrong credentials", not an
+  // expired session — don't sign out someone who was never signed in.
+  if (path.startsWith('/auth/dev-login') || path.startsWith('/auth/login')) return;
+  clearToken();
+  if (onUnauthorized) onUnauthorized();
+}
+
+interface FetchOptions extends Omit<RequestInit, 'body'> {
+  body?: unknown;
+}
+
+function buildError(status: number, data: unknown): ApiError {
+  const detail = (data as { detail?: unknown } | null)?.detail;
+  const message = typeof detail === 'string' ? detail : detail ? JSON.stringify(detail) : `Request failed with status ${status}`;
+  const error = new Error(message) as ApiError;
+  error.status = status;
+  error.data = data;
+  return error;
+}
+
+export async function apiFetch<T = unknown>(path: string, options: FetchOptions = {}): Promise<T> {
+  const { body, headers, ...rest } = options;
+
+  const finalHeaders: Record<string, string> = { ...(headers as Record<string, string>) };
+  if (body !== undefined) {
+    finalHeaders['Content-Type'] = 'application/json';
+  }
+  const token = await getToken();
+  if (token) {
+    finalHeaders.Authorization = `Bearer ${token}`;
+  }
+
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...rest,
+    headers: finalHeaders,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+
+  handleUnauthorized(response.status, path);
+
+  if (response.status === 204) {
+    return null as T;
+  }
+
+  let data: unknown = null;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
+
+  if (!response.ok) {
+    throw buildError(response.status, data);
+  }
+
+  return data as T;
+}

@@ -1,0 +1,90 @@
+import { createAsyncThunk, createSlice, type PayloadAction } from '@reduxjs/toolkit';
+import { complianceApi } from '../api/endpoints';
+import type { ComplianceCheckSummary, FireCodeRuleOut, ViolationOut } from '../api/types';
+
+interface ComplianceState {
+  violationsByProject: Record<number, ViolationOut[]>;
+  lastCheckByProject: Record<number, ComplianceCheckSummary>;
+  /** Rules are fetched once and cached — every screen resolves Frcode_ID against this. */
+  rules: FireCodeRuleOut[];
+  rulesStatus: 'idle' | 'loading' | 'succeeded' | 'failed';
+  status: 'idle' | 'loading' | 'succeeded' | 'failed';
+  error: string | null;
+}
+
+const initialState: ComplianceState = {
+  violationsByProject: {},
+  lastCheckByProject: {},
+  rules: [],
+  rulesStatus: 'idle',
+  status: 'idle',
+  error: null,
+};
+
+export const fetchViolations = createAsyncThunk(
+  'compliance/fetchViolations',
+  async (projId: number, { rejectWithValue }) => {
+    try {
+      const violations = await complianceApi.listViolations(projId);
+      return { projId, violations };
+    } catch (err) {
+      return rejectWithValue((err as Error).message);
+    }
+  }
+);
+
+export const runCheck = createAsyncThunk('compliance/runCheck', async (projId: number, { rejectWithValue }) => {
+  try {
+    const result = await complianceApi.runCheck(projId);
+    return { projId, ...result };
+  } catch (err) {
+    return rejectWithValue((err as Error).message);
+  }
+});
+
+export const fetchRules = createAsyncThunk('compliance/fetchRules', async (_: void, { getState, rejectWithValue }) => {
+  const state = getState() as { compliance: ComplianceState };
+  if (state.compliance.rules.length > 0) return state.compliance.rules;
+  try {
+    return await complianceApi.listRules();
+  } catch (err) {
+    return rejectWithValue((err as Error).message);
+  }
+});
+
+const complianceSlice = createSlice({
+  name: 'compliance',
+  initialState,
+  reducers: {},
+  extraReducers: (builder) => {
+    builder
+      .addCase(fetchViolations.pending, (state) => {
+        state.status = 'loading';
+        state.error = null;
+      })
+      .addCase(fetchViolations.fulfilled, (state, action) => {
+        state.status = 'succeeded';
+        state.violationsByProject[action.payload.projId] = action.payload.violations;
+      })
+      .addCase(fetchViolations.rejected, (state, action) => {
+        state.status = 'failed';
+        state.error = (action.payload as string) || 'Failed to load violations';
+      })
+      .addCase(runCheck.fulfilled, (state, action) => {
+        state.violationsByProject[action.payload.projId] = action.payload.violations;
+        state.lastCheckByProject[action.payload.projId] = action.payload.summary;
+      })
+      .addCase(fetchRules.fulfilled, (state, action: PayloadAction<FireCodeRuleOut[]>) => {
+        state.rulesStatus = 'succeeded';
+        state.rules = action.payload;
+      })
+      .addCase(fetchRules.pending, (state) => {
+        state.rulesStatus = 'loading';
+      })
+      .addCase(fetchRules.rejected, (state) => {
+        state.rulesStatus = 'failed';
+      });
+  },
+});
+
+export default complianceSlice.reducer;

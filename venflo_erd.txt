@@ -1,0 +1,229 @@
+VenFlo — Capstone Paper ERD (Mermaid)
+Final revision per teacher review: Venue entity added (classified by VenueType,
+anchor for VenueCapture, records the venue's name); Notification now triggered
+by and connected to Project instead of User.
+Source: venflo_knowledge_base/23-chapter3-database-design-erd.md
+=============================================================================
+
+```mermaid
+erDiagram
+    User ||--o{ SystemLog : "Logs"
+    User ||--o{ Project : "owns"
+
+    Project ||--o{ Notification : "Triggers"
+    Project ||--o{ VenueCapture : "has"
+    Project }o--|| VenueType : "uses"
+    Project ||--o{ AssetPlacement : "contains"
+    Project ||--o{ SimulationRun : "runs"
+    Project ||--o{ ComplianceViolation : "generates"
+    Project ||--o{ Report : "produces"
+    Project ||--o{ SharedLink : "has"
+
+    VenueType ||--o{ Venue : "Classifies"
+    Venue ||--o{ VenueCapture : "Capture via"
+
+    VenueCapture ||--|{ CapturedPhoto : "Contains"
+
+    Asset ||--o{ AssetPlacement : "placed in"
+
+    SimulationRun ||--o| FlowAnalyticsReport : "produces"
+    FlowAnalyticsReport ||--o{ SharedLink : "shared via"
+
+    ComplianceViolation }o--|| FireCodeRule : "refers"
+
+    User {
+        int User_ID PK
+        string User_FirstName
+        string User_LastName
+        string User_Email
+        string User_Password
+        string User_Type
+        string User_Status
+        datetime User_CreatedAt
+    }
+
+    SystemLog {
+        int SysLog_ID PK
+        string SysLog_Type
+        string SysLog_Message
+        int SysLog_Source FK
+        string SysLog_IPAddress
+        datetime SysLog_Timestamp
+    }
+
+    Notification {
+        int Notif_ID PK
+        int Proj_ID FK
+        string Notif_Type
+        string Notif_Severity
+        string Notif_Message
+        boolean Notif_ReadFlag
+        datetime Notif_CreatedAt
+    }
+
+    Venue {
+        int Venue_ID PK
+        string Venue_Name
+        int Vntyp_ID FK
+        datetime Venue_CreatedAt
+    }
+
+    VenueType {
+        int Vntyp_ID PK
+        json Vntyp_StructuralData
+        int Vntyp_MaxCapacity
+        string Vntyp_Name
+        int Vntyp_CreatedBy FK
+    }
+
+    Project {
+        int Proj_ID PK
+        int Owner_ID FK
+        string Proj_Name
+        string Proj_VenueType
+        datetime Proj_EventDate
+        string Proj_Status
+        decimal Proj_SafetyScore
+        decimal Proj_OptimizationScore
+        datetime Proj_CreatedAt
+    }
+
+    VenueCapture {
+        int Capture_ID PK
+        int Proj_ID FK
+        int Venue_ID FK
+        string Capture_Method
+        decimal Capture_DefaultHeightUsed
+        json Capture_GeneratedPolygon
+        decimal Capture_OverallConfidence
+        datetime Capture_CreatedAt
+    }
+
+    CapturedPhoto {
+        int Photo_ID PK
+        int Capture_ID FK
+        string Photo_CornerLabel
+        string Photo_URL
+        decimal Photo_ConfidenceScore
+        string Photo_ReferenceUsed
+        datetime Photo_UploadedAt
+    }
+
+    AssetPlacement {
+        int AsstP_ID PK
+        int Project_ID FK
+        int Asset_ID FK
+        decimal AsstP_X
+        decimal AsstP_Y
+        decimal AsstP_Rotation
+        datetime AsstP_UpdatedAt
+    }
+
+    Asset {
+        int Asset_ID PK
+        string Asset_Name
+        string Asset_Category
+        decimal Asset_Width
+        decimal Asset_Length
+        json Asset_BehaviorRules
+        json Asset_Constraints
+        int Asset_CreatedBy FK
+    }
+
+    SimulationRun {
+        int Sim_ID PK
+        int Proj_ID FK
+        string Sim_EventPhase
+        json Sim_ZoneDistribution
+        decimal Sim_SpeedMultiplier
+        json Sim_SpawnPoints
+        datetime Sim_RunAt
+    }
+
+    FlowAnalyticsReport {
+        int Far_ID PK
+        int Sim_Run FK
+        string Far_HeatmapURL
+        decimal Far_AvgTimeToZone
+        int Far_MaxCrowdCount
+        decimal Far_NearestExitDist
+        datetime Far_GeneratedAt
+    }
+
+    ComplianceViolation {
+        int Vltn_ID PK
+        int Proj_ID FK
+        int Frcode_ID FK
+        decimal Vltn_X
+        decimal Vltn_Y
+        string Vltn_Description
+        boolean Vltn_ResolvedFlag
+        datetime Vltn_DetectedAt
+    }
+
+    FireCodeRule {
+        int Frcode_ID PK
+        string Frcode_Metric
+        decimal Frcode_Value
+        string Frcode_Version
+        int Frcode_UpdatedBy FK
+        datetime Frcode_UpdatedAt
+    }
+
+    Report {
+        int Rprt_ID PK
+        int Proj_ID FK
+        string Rprt_Type
+        string Rprt_Format
+        string Rprt_FileURL
+        datetime Rprt_GeneratedAt
+    }
+
+    SharedLink {
+        int Shrlk_ID PK
+        int Proj_ID FK
+        int Far_ID FK
+        string Shrlk_Token
+        string Shrlk_PasscodeHash
+        boolean Shrlk_IsActive
+        datetime Shrlk_CreatedAt
+    }
+```
+
+Two fixes applied on top of what was pasted in
+------------------------------------------------
+Your pasted diagram had two spots where the attribute list hadn't caught up
+to the relationship line above it — both fixed here so the diagram is
+internally consistent:
+
+1. Notification — the relationship says `Project ||--o{ Notification :
+   "Triggers"`, but its attribute block still listed `int User_ID FK`. Since
+   there is no `User ||--o{ Notification` line anymore, that attribute was
+   changed to `int Proj_ID FK` to match the stated relationship.
+
+2. VenueCapture — the relationship says `Venue ||--o{ VenueCapture : "Capture
+   via"`, but the attribute block only had `int Proj_ID FK` (no Venue_ID).
+   Since `Project ||--o{ VenueCapture : "has"` was also kept, VenueCapture now
+   carries BOTH foreign keys: `Proj_ID` (which project the capture was taken
+   for) and `Venue_ID` (which physical venue it captured) — so it can be
+   traced back to both without dropping either relationship.
+
+Everything else — the optional Project–VenueType link (}o--||), the mandatory
+VenueCapture–CapturedPhoto link (||--|{), the single-report-per-run
+SimulationRun–FlowAnalyticsReport link (||--o|), and the optional
+ComplianceViolation–FireCodeRule link (}o--||) — was kept exactly as given.
+
+Applied to
+----------
+- venflo_knowledge_base/23-chapter3-database-design-erd.md — diagram + the
+  full narrative section (Figure 56 description) rewritten to match this
+  exact structure.
+- venflo_knowledge_base/24-chapter3-data-dictionary.md — Table 8 (PROJECT)
+  reverted to keep Proj_VenueType instead of a Venue_ID FK (Project connects
+  to VenueType directly, not to Venue); Table 13 (VENUE) description
+  adjusted; Table 14 (VENUE CAPTURE) now lists both Proj_ID and Venue_ID as
+  foreign keys; Table 20 (NOTIFICATION) already had Proj_ID FK from the prior
+  revision, which now matches cleanly.
+
+This remains a paper/specification-level change only — backend/app/models.py
+and backend/migrations/*.sql (the actual prototype schema) were not touched.

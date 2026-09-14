@@ -5,7 +5,7 @@ chapter: "Chapter III: Research Methodology"
 section: "Analysis-Design Phase — Data Dictionary"
 source_pages: "119-133"
 tags: [venflo, chapter-3, analysis-design-phase, data-dictionary, database-schema, tables, columns]
-summary: "Full column-level schema for all 15 VenFlo database tables: User, Project, SharedLink, Asset, AssetPlacement, VenueType, VenueCapture, CapturedPhoto, FireCodeRule, ComplianceViolation, SimulationRun, FlowAnalyticsReport, Notification, SystemLog, and Report."
+summary: "Full column-level schema for all 16 VenFlo database tables: User, Project, SharedLink, Asset, AssetPlacement, VenueType, Venue, VenueCapture, CapturedPhoto, FireCodeRule, ComplianceViolation, SimulationRun, FlowAnalyticsReport, Notification, SystemLog, and Report."
 ---
 
 # Data Dictionary
@@ -87,7 +87,7 @@ Table 11 outlines the AssetPlacement table, which records the exact coordinates,
 | AsstP_Rotation | INT | - | YES | Rotation angle in degrees |
 | AsstP_UpdatedAt | TIMESTAMP | - | NOT NULL | Timestamp of last position update |
 
-Table 12 describes the VenueType table, which stores reusable venue floor-plan templates managed by Admins through Display Management. Planners select from these templates when starting a new project, rather than defining venue structure from scratch each time.
+Table 12 describes the VenueType table, which stores reusable venue floor-plan templates managed by Admins through Display Management. Planners select from these templates when starting a new project, rather than defining venue structure from scratch each time. A Venue record is likewise classified under a VenueType.
 
 ### Table 12 — VENUE TYPE
 
@@ -99,14 +99,26 @@ Table 12 describes the VenueType table, which stores reusable venue floor-plan t
 | Vntyp_MaxCapa city | INT | - | YES | Maximum occupant capacity for this venue type |
 | Vntyp_CreatedB y (FK) | INT | - | NOT NULL | Refers to the Admin who created the template |
 
-Table 13 defines the VenueCapture table, which stores the outcome of a planner's four corner photo capture session, distinct from the reusable VenueType templates managed by Admins. It records the generated room polygon, the confidence level of the estimate, and whether the planner has reviewed and confirmed the layout before it becomes usable for compliance validation.
+Table 13 defines the Venue table, which records each physical venue a Planner has set up on the platform — its name and the VenueType template it is classified under. A Venue is the entity a VenueCapture session is performed against, giving each capture a stable, reusable record of the physical location it describes, independent of any single Project.
 
-### Table 13 — VENUE CAPTURE
+### Table 13 — VENUE
+
+| Column Name | Data Type | Field Size | Null | Description |
+|---|---|---|---|---|
+| Venue_ID (PK) | INT | - | NOT NULL | Unique identifier for the venue |
+| Venue_Name | VARCHAR | 150 | NOT NULL | Name of the physical venue (e.g., "Cebu Grand Convention Hall") |
+| Vntyp_ID (FK) | INT | - | YES | Refers to the VenueType template this venue is classified under |
+| Venue_CreatedAt | TIMESTAMP | - | NOT NULL | Timestamp the venue record was created |
+
+Table 14 defines the VenueCapture table, which stores the outcome of a planner's four corner photo capture session, distinct from the reusable VenueType templates managed by Admins. It records the generated room polygon, the confidence level of the estimate, and whether the planner has reviewed and confirmed the layout before it becomes usable for compliance validation. Each capture belongs to the Project it was taken for and also references the physical Venue being captured, so the same Venue's capture history can be traced across the projects that have used it.
+
+### Table 14 — VENUE CAPTURE
 
 | Column Name | Data Type | Field Size | Null | Description |
 |---|---|---|---|---|
 | Capture_ID (PK) | INT | - | NOT NULL | Unique identifier for the capture session |
 | Proj_ID (FK) | INT | - | NOT NULL | Refers to the project this capture belongs to |
+| Venue_ID (FK) | INT | - | NOT NULL | Refers to the venue being captured |
 | Capture_Met hod | ENUM | - | NOT NULL | Capture method used (Snap, Upload) |
 | Capture_Def aultHeightUs ed | DECIMAL | - | YES | Venue-type default ceiling height applied as scale reference |
 | Capture_Gen eratedPolygo n | TEXT | - | YES | Encoded coordinate polygon representing the estimated room outline |
@@ -114,9 +126,9 @@ Table 13 defines the VenueCapture table, which stores the outcome of a planner's
 | Capture_Stat us | ENUM | - | NOT NULL | Review status (Pending Review, Confirmed, Adjusted) |
 | Capture_Cre atedAt | TIMESTAMP | - | NOT NULL | Timestamp when the capture was generated. |
 
-Table 14 outlines the CapturePhoto table, which stores each of the four individual corner photographs associated with a capture session, along with the per-photo confidence score and reference basis used for scale estimation. Low-confidence entries in this table drive the system's prompt for the planner to retake a specific corner rather than the entire sequence.
+Table 15 outlines the CapturePhoto table, which stores each of the four individual corner photographs associated with a capture session, along with the per-photo confidence score and reference basis used for scale estimation. Low-confidence entries in this table drive the system's prompt for the planner to retake a specific corner rather than the entire sequence.
 
-### Table 14 — CAPTURED PHOTO
+### Table 15 — CAPTURED PHOTO
 
 | Column Name | Data Type | Field Size | Null | Description |
 |---|---|---|---|---|
@@ -128,9 +140,9 @@ Table 14 outlines the CapturePhoto table, which stores each of the four individu
 | Photo_Reference Used | VARCHAR | 100 | YES | Reference basis applied (Default Ceiling Height, Detected Door, etc.) |
 | Photo_Uploaded At | TIMESTAMP | - | NOT NULL | Timestamp the photo was uploaded. |
 
-Table 15 defines the FireCodeRule table, which stores the RA 9514-derived compliance thresholds Admins manage through Fire Code Rules Management. Each rule change is versioned, supporting the rollback capability described in the UI specification, and is the source of truth that the Constraint Analytics engine validates layouts against.
+Table 16 defines the FireCodeRule table, which stores the RA 9514-derived compliance thresholds Admins manage through Fire Code Rules Management. Each rule change is versioned, supporting the rollback capability described in the UI specification, and is the source of truth that the Constraint Analytics engine validates layouts against.
 
-### Table 15 — FIRECODE RULE
+### Table 16 — FIRECODE RULE
 
 | Column Name | Data Type | Field Size | Null | Description |
 |---|---|---|---|---|
@@ -141,9 +153,9 @@ Table 15 defines the FireCodeRule table, which stores the RA 9514-derived compli
 | Frcode_Updated By (FK) | INT | - | NOT NULL | Refers to the Admin who last modified the rule |
 | Frcode_Updated At | TIMESTAMP | - | NOT NULL | Timestamp of last rule update |
 
-Table 16 presents the ComplianceViolation table, which logs each individual rule violation detected by the Real-Time Code Auditing engine, including its location on the canvas and the specific rule breached. This table feeds both the red-pin markers in Constraint Analytics and the exportable audit PDF.
+Table 17 presents the ComplianceViolation table, which logs each individual rule violation detected by the Real-Time Code Auditing engine, including its location on the canvas and the specific rule breached. This table feeds both the red-pin markers in Constraint Analytics and the exportable audit PDF.
 
-### Table 16 — COMPLIANCE VIOLATION
+### Table 17 — COMPLIANCE VIOLATION
 
 | Column Name | Data Type | Field Size | Null | Description |
 |---|---|---|---|---|
@@ -156,9 +168,9 @@ Table 16 presents the ComplianceViolation table, which logs each individual rule
 | Vltn_ResolvedFl ag | BOOLEAN | - | NOT NULL | Whether the violation has been resolved |
 | Vltn_DetectedAt | TIMESTAMP | - | NOT NULL | Timestamp the violation was flagged |
 
-Table 17 outlines the SimulationRun table, which stores the configuration and metadata of each live crowd-movement simulation a Planner executes, including the event phase, zone distribution, and spawn point settings defined in the Simulation screen.
+Table 18 outlines the SimulationRun table, which stores the configuration and metadata of each live crowd-movement simulation a Planner executes, including the event phase, zone distribution, and spawn point settings defined in the Simulation screen.
 
-### Table 17 — SIMULATION RUN
+### Table 18 — SIMULATION RUN
 
 | Column Name | Data Type | Field Size | Null | Description |
 |---|---|---|---|---|
@@ -170,9 +182,9 @@ Table 17 outlines the SimulationRun table, which stores the configuration and me
 | Sim_SpawnPoin ts | TEXT | - | NOT NULL | Encoded spawn point coordinates |
 | Sim_RunAt | TIMESTAMP | - | NOT NULL | Timestamp the simulation was executed |
 
-Table 18 defines the FlowAnalyticsReport table, which stores the frozen, post-run statistics and heatmap reference generated after a Simulation completes. This is the record viewed in the Flow Analytics screen and exported for reports or defense material.
+Table 19 defines the FlowAnalyticsReport table, which stores the frozen, post-run statistics and heatmap reference generated after a Simulation completes. This is the record viewed in the Flow Analytics screen and exported for reports or defense material.
 
-### Table 18 — FLOW ANALYTICS REPORT
+### Table 19 — FLOW ANALYTICS REPORT
 
 | Column Name | Data Type | Field Size | Null | Description |
 |---|---|---|---|---|
@@ -184,23 +196,23 @@ Table 18 defines the FlowAnalyticsReport table, which stores the frozen, post-ru
 | Far_NearestExit Dist | FLOAT | - | YES | Distance to the nearest exit |
 | Far_GeneratedA t | TIMESTAMP | - | NOT NULL | Timestamp the report was generated |
 
-Table 19 presents the Notification table, which stores system-generated alerts delivered to Planners, covering spatial violations, compliance threshold breaches, and regulatory guidance updates, mirrored across both web and mobile.
+Table 20 presents the Notification table, which stores system-generated alerts covering spatial violations, compliance threshold breaches, and regulatory guidance updates, mirrored across both web and mobile. Each notification is tied to the Project it concerns rather than to a User directly; the recipient Planner is reached through that Project's Owner_ID.
 
-### Table 19 — NOTIFICATION
+### Table 20 — NOTIFICATION
 
 | Column Name | Data Type | Field Size | Null | Description |
 |---|---|---|---|---|
 | Notif_ID (PK) | INT | - | NOT NULL | Unique identifier for the notification |
-| User_ID (FK) | INT | - | NOT NULL | Refers to the recipient user |
+| Proj_ID (FK) | INT | - | NOT NULL | Refers to the project this notification concerns |
 | Notif_Type | VARCHAR | 150 | NOT NULL | Type (Spatial Violation, Compliance Threshold, Regulatory Guidance, etc.) |
 | Notif_Severity | ENUM | - | NOT NULL | Severity level (Critical, Warning, Info) |
 | Notif_Message | TEXT | - | NOT NULL | Notification content |
 | Notif_ReadFlag | BOOLEAN | - | NOT NULL | Whether the notification has been read |
 | Notif_CreatedAt | TIMESTAMP | - | NOT NULL | Timestamp the notification was generated |
 
-Table 20 describes the SystemLog table, which records platform-wide activity for Admin review through the System Logs screen, supporting filtering by severity, type, and time, as well as CSV export for external handoff.
+Table 21 describes the SystemLog table, which records platform-wide activity for Admin review through the System Logs screen, supporting filtering by severity, type, and time, as well as CSV export for external handoff.
 
-### Table 20 — SYSTEM LOG
+### Table 21 — SYSTEM LOG
 
 | Column Name | Data Type | Field Size | Null | Description |
 |---|---|---|---|---|
@@ -211,9 +223,9 @@ Table 20 describes the SystemLog table, which records platform-wide activity for
 | SysLog_IPAddre ss | VARCHAR | - | YES | IP address associated with the event |
 | SysLog_Timesta mp | TIMESTAMP | - | YES | Timestamp of the logged event |
 
-Table 21 outlines the Report table, which consolidates all exportable outputs across the system, including BFP-compliant compliance audits, Flow Analytics summaries, and Project Statistics reports, in either PDF or CSV format depending on their use case.
+Table 22 outlines the Report table, which consolidates all exportable outputs across the system, including BFP-compliant compliance audits, Flow Analytics summaries, and Project Statistics reports, in either PDF or CSV format depending on their use case.
 
-### Table 21 — REPORT
+### Table 22 — REPORT
 
 | Column Name | Data Type | Field Size | Null | Description |
 |---|---|---|---|---|

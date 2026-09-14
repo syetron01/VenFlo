@@ -10,9 +10,14 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, Asyn
 from sqlalchemy.orm import DeclarativeBase
 from app.config import settings
 
+import re
+
 db_url = settings.DATABASE_URL.replace("postgresql://", "postgresql+asyncpg://")
 # asyncpg expects 'ssl' parameter instead of psycopg2's 'sslmode'
-db_url = db_url.replace("sslmode=require", "ssl=require").replace("sslmode=prefer", "ssl=prefer").replace("sslmode=disable", "ssl=disable")
+db_url = re.sub(r"[?&]sslmode=[^&]+", "", db_url)
+if "ssl=" not in db_url:
+    delimiter = "&" if "?" in db_url else "?"
+    db_url += f"{delimiter}ssl=require"
 DATABASE_URL = db_url
 
 engine = create_async_engine(DATABASE_URL, echo=settings.DB_ECHO, pool_size=10)

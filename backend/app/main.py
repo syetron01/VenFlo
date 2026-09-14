@@ -59,10 +59,11 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS — allow the React dev server during development
+# CORS — allow localhost, Vercel deployments, and production origins
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://localhost:3000"],
+    allow_origin_regex=r"https://.*\.vercel\.app|http://localhost:.*",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

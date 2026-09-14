@@ -63,33 +63,31 @@ def main():
     # ---------------------------------------------------------------- 1. role + database
     try:
         conn = psycopg2.connect(**admin_dsn)
+        conn.set_isolation_level(ISOLATION_LEVEL_AUTOCOMMIT)
+        cur = conn.cursor()
+
+        cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,))
+        if not cur.fetchone():
+            try:
+                # SUPERUSER is a local-dev convenience so the migrations can
+                # CREATE EXTENSION postgis; use least privilege in production.
+                cur.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} SUPERUSER").format(
+                    sql.Identifier(role), sql.Literal(password)))
+                print(f"Created role '{role}'.")
+            except psycopg2.Error as exc:
+                print(f"Could not create role '{role}' ({exc}) — create it manually (see README).")
+
+        cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (dbname,))
+        if not cur.fetchone():
+            try:
+                cur.execute(sql.SQL("CREATE DATABASE {} OWNER {}").format(
+                    sql.Identifier(dbname), sql.Identifier(role)))
+                print(f"Created database '{dbname}'.")
+            except psycopg2.Error as exc:
+                print(f"Could not create database '{dbname}' ({exc}) — create it manually (see README).")
+        conn.close()
     except psycopg2.Error as exc:
-        print(f"Cannot connect with the admin URL ({exc}).")
-        print("Create the role/database manually (see backend/README.md) or pass --admin-url.")
-        sys.exit(1)
-    conn.set_isolation_level(ISOLATION_LEVEL_AUTOCOMMIT)
-    cur = conn.cursor()
-
-    cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,))
-    if not cur.fetchone():
-        try:
-            # SUPERUSER is a local-dev convenience so the migrations can
-            # CREATE EXTENSION postgis; use least privilege in production.
-            cur.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} SUPERUSER").format(
-                sql.Identifier(role), sql.Literal(password)))
-            print(f"Created role '{role}'.")
-        except psycopg2.Error as exc:
-            print(f"Could not create role '{role}' ({exc}) — create it manually (see README).")
-
-    cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (dbname,))
-    if not cur.fetchone():
-        try:
-            cur.execute(sql.SQL("CREATE DATABASE {} OWNER {}").format(
-                sql.Identifier(dbname), sql.Identifier(role)))
-            print(f"Created database '{dbname}'.")
-        except psycopg2.Error as exc:
-            print(f"Could not create database '{dbname}' ({exc}) — create it manually (see README).")
-    conn.close()
+        print(f"Notice: Skipping admin role/database creation ({exc}). Proceeding to schema migrations...")
 
     # ---------------------------------------------------------------- 2. migrations
     try:

@@ -59,12 +59,11 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS — allow localhost, Vercel deployments, and production origins
+# CORS — allow all origins for web, Vercel deployments, and mobile clients
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://localhost:3000"],
-    allow_origin_regex=r"https://.*\.vercel\.app|http://localhost:.*",
-    allow_credentials=True,
+    allow_origins=["*"],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )

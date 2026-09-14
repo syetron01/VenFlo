@@ -20,7 +20,12 @@ if "ssl=" not in db_url:
     db_url += f"{delimiter}ssl=require"
 DATABASE_URL = db_url
 
-engine = create_async_engine(DATABASE_URL, echo=settings.DB_ECHO, pool_size=10)
+engine = create_async_engine(
+    DATABASE_URL,
+    echo=settings.DB_ECHO,
+    pool_size=10,
+    connect_args={"statement_cache_size": 0},
+)
 AsyncSessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
 

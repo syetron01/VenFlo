@@ -4,6 +4,8 @@ import { Link } from 'react-router-dom';
 import {
   deleteProjectAsync, duplicateProjectAsync, updateProjectAsync,
 } from '../../store/projectSlice';
+import { formatDate } from '../../utils/datetime';
+import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 
 /**
  * Project register.
@@ -81,7 +83,7 @@ function ago(iso) {
 
 /* Date-only strings are read from their parts. Parsing them as UTC and
    formatting them locally slides the event a day west of the meridian. */
-function eventParts(iso) {
+function eventParts(iso, prefs) {
   if (!iso) return null;
   const [y, m, d] = String(iso).split('-').map(Number);
   if (!y || !m || !d) return null;
@@ -90,9 +92,7 @@ function eventParts(iso) {
   const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
   const days = Math.round((at - today) / 86400000);
   return {
-    date: new Date(at).toLocaleDateString(undefined, {
-      timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric',
-    }),
+    date: formatDate(iso, prefs),
     days,
     relative:
       days === 0 ? 'today'
@@ -490,7 +490,8 @@ function VenueCell({ project }) {
 }
 
 function EventCell({ iso }) {
-  const e = eventParts(iso);
+  const prefs = useDateTimePrefs();
+  const e = eventParts(iso, prefs);
   if (!e) {
     return <span className="font-mono text-[11.5px] text-venflo-text-soft">No date set</span>;
   }

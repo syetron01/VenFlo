@@ -6,7 +6,7 @@ from mock data to real API without changing Redux slices or components.
 """
 
 from datetime import date, datetime
-from typing import Optional, Any
+from typing import Optional, Any, Literal
 from pydantic import BaseModel, EmailStr, Field
 
 
@@ -19,8 +19,8 @@ class UserPreferences(BaseModel):
     dateFormat: str = "MM/DD/YYYY"
     units: str = "metric"
     realTimeAuditor: bool = True
-    notifications: dict = {"push": True, "email": True, "sms": False}
-    digestFrequency: str = "daily"
+    notifications: dict = {"push": True, "sms": False}
+    theme: str = "navy"
 
 
 class UserEngineConfig(BaseModel):
@@ -65,7 +65,7 @@ class PreferencesUpdate(BaseModel):
     units: Optional[str] = None
     realTimeAuditor: Optional[bool] = None
     notifications: Optional[dict] = None
-    digestFrequency: Optional[str] = None
+    theme: Optional[str] = None
 
 
 class EngineConfigUpdate(BaseModel):
@@ -109,6 +109,9 @@ class ProjectCreate(BaseModel):
     Proj_Occupancy: Optional[int] = None
     # RA 9514 occupancy classification — picks the occupant load factor.
     Proj_OccupancyClass: Optional[str] = None
+    # How the planner set the project up (Custom / AI-Assisted / Snap-a-Photos).
+    # Audited in the system log, not stored on the project.
+    CreationMode: Optional[Literal["manual", "assist", "capture"]] = None
 
 
 class ProjectUpdate(BaseModel):

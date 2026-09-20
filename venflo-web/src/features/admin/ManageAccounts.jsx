@@ -1,14 +1,18 @@
 import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { flagUser, fetchUsers, updateUserAsync } from '../../store/authSlice';
+import { fetchUserLogs } from '../../store/adminSlice';
 import { adminApi } from '../../api/endpoints';
+import { formatDate, formatDateTime } from '../../utils/datetime';
+import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 
 const PAGE_SIZE = 10;
 
 export default function ManageAccounts() {
   const dispatch = useDispatch();
   const { users, currentUser } = useSelector((state) => state.auth);
-  const { systemLogs } = useSelector((state) => state.admin);
+  const { userLogs, userLogsStatus } = useSelector((state) => state.admin);
+  const dtPrefs = useDateTimePrefs();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
@@ -64,7 +68,12 @@ export default function ManageAccounts() {
     }
   };
 
-  const getUserLogs = (userId) => systemLogs.filter((l) => l.SysL_UserID === userId);
+  /* The trail is fetched per account rather than carved out of the capped
+     global log list, so admin actions on this account are included. */
+  const openAudit = (u) => {
+    setAuditUser(u);
+    dispatch(fetchUserLogs(u.User_ID));
+  };
 
   return (
     <div className="space-y-5">
@@ -198,7 +207,7 @@ export default function ManageAccounts() {
                   )}
                 </td>
                 <td className="px-4 py-3 text-[12.5px] text-venflo-text-soft">
-                  {u.User_LastLogin ? new Date(u.User_LastLogin).toLocaleDateString() : '—'}
+                  {u.User_LastLogin ? formatDate(u.User_LastLogin, dtPrefs) : '—'}
                 </td>
                 <td className="px-4 py-3">
                   <div className="flex gap-3">
@@ -207,7 +216,7 @@ export default function ManageAccounts() {
                     ) : (
                       <button onClick={() => dispatch(updateUserAsync({ userId: u.User_ID, data: { User_Status: 'blocked' } }))} className="text-[12px] font-semibold text-venflo-red hover:underline">Block</button>
                     )}
-                    <button onClick={() => setAuditUser(u)} className="text-[12px] font-semibold text-venflo-blue hover:underline">Audit Trail</button>
+                    <button onClick={() => openAudit(u)} className="text-[12px] font-semibold text-venflo-blue hover:underline">Audit Trail</button>
                   </div>
                 </td>
               </tr>
@@ -340,23 +349,33 @@ export default function ManageAccounts() {
               <button onClick={() => setAuditUser(null)} className="text-venflo-text-soft">✕</button>
             </div>
             <div className="p-5 space-y-4">
-              {getUserLogs(auditUser.User_ID).length > 0 ? (
-                getUserLogs(auditUser.User_ID).map((log) => (
+              {userLogsStatus === 'loading' ? (
+                <p className="py-6 text-center text-[12.5px] text-venflo-text-soft">Loading the audit trail…</p>
+              ) : userLogs.length > 0 ? (
+                userLogs.map((log) => (
                   <div key={log.SysL_ID} className="flex gap-3">
                     <span className={`w-2.5 h-2.5 rounded-full mt-1 flex-shrink-0 ${
                       log.SysL_Severity === 'critical' ? 'bg-venflo-red' :
                       log.SysL_Severity === 'warning' ? 'bg-venflo-accent' : 'bg-venflo-green'
                     }`} />
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-[13px] text-venflo-gray-900">{log.SysL_Event}</p>
+                      {log.SysL_Detail && (
+                        <p className="text-[11.5px] text-venflo-gray-700 mt-0.5">{log.SysL_Detail}</p>
+                      )}
                       <p className="text-[11px] text-venflo-text-soft mt-0.5">
-                        {new Date(log.SysL_CreatedAt).toLocaleString()} · {log.SysL_Module}{log.SysL_IP ? ` · ${log.SysL_IP}` : ''}
+                        {formatDateTime(log.SysL_CreatedAt, dtPrefs)} · {log.SysL_Module}{log.SysL_IP ? ` · ${log.SysL_IP}` : ''}
                       </p>
                     </div>
                   </div>
                 ))
               ) : (
                 <>
+                  {userLogsStatus === 'failed' && (
+                    <p className="text-[11.5px] text-venflo-red">Could not load the audit trail.</p>
+                  )}
+                  {/* Accounts that predate account logging still get the two
+                      facts the account row itself carries. */}
                   <div className="flex gap-3">
                     <span className="w-2.5 h-2.5 rounded-full bg-venflo-green mt-1 flex-shrink-0" />
                     <div>
@@ -369,7 +388,7 @@ export default function ManageAccounts() {
                     <div>
                       <p className="text-[13px] text-venflo-gray-900">Account created</p>
                       <p className="text-[11px] text-venflo-text-soft mt-0.5">
-                        {auditUser.User_CreatedAt ? new Date(auditUser.User_CreatedAt).toLocaleDateString() : '—'} · System Administrator
+                        {auditUser.User_CreatedAt ? formatDate(auditUser.User_CreatedAt, dtPrefs) : '—'}
                       </p>
                     </div>
                   </div>

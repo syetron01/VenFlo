@@ -24,6 +24,13 @@ engine = create_async_engine(
     DATABASE_URL,
     echo=settings.DB_ECHO,
     pool_size=10,
+    # Supabase/PgBouncer closes idle pooled connections; without a liveness
+    # check the next request after a quiet spell dies with "connection is
+    # closed" (seen live: a preferences save 500s). pool_pre_ping discards
+    # dead connections before handing them out, and the recycle window keeps
+    # them younger than the pooler's idle timeout.
+    pool_pre_ping=True,
+    pool_recycle=300,
     connect_args={"statement_cache_size": 0},
 )
 AsyncSessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)

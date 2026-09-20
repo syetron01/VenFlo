@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.middleware import get_current_user, require_premium
 from app.models import (Asset, AssetPlacement, FlowAnalyticsReport, Notification,
                         Project, SimulationRun, User, VenueType)
+from app.notifications.service import in_app_enabled
 from app.ownership import get_owned_project, get_owned_run
 from app.schemas import SimulationCreate, SimulationRunOut
 from app.simulation.engine import (ALLOWED_PHASES, PHASE_BUCKETS, parse_behavior_rules,
@@ -142,6 +143,9 @@ async def _load_simulation_inputs(proj_id, db):
             "y": float(p.AsstP_Y),
             "w": float(p.AsstP_Width or a.Asset_Width),
             "h": float(p.AsstP_Height or a.Asset_Length),
+            # Rotation about the box centre — the shape the canvas draws and
+            # the compliance engine measures, so flow and verdicts agree.
+            "rotation": float(p.AsstP_Rotation or 0),
             "label": p.AsstP_Label or a.Asset_Name,
             "category": a.Asset_Category,
             "name": a.Asset_Name,
@@ -280,20 +284,24 @@ async def create_simulation(
     caveats = problems + notes
     caveat_text = f" Note: {'; '.join(caveats)}." if caveats else ""
 
-    notif = Notification(
-        User_ID=project.Owner_ID,
-        Notif_Title="Simulation Completed",
-        Notif_Type="simulation",
-        Notif_Severity="warning" if problems else "info",
-        Notif_Message=(
-            f"{project.Proj_Name}: {phase} flow simulation complete — "
-            f"{round(metrics.get('crowd_reach_percent') or 0, 1)}% of the crowd reached their zone. "
-            f"(engine: {ENGINE_NAME}){caveat_text}"
-        ),
-        Notif_Action="View Report",
-        Notif_ActionLink=f"/planner/projects/{proj_id}/flow-analytics",
-    )
-    db.add(notif)
+    # The in-app toggle gates non-critical alerts only. A planner who turned it
+    # off still gets the run, the analytics and the heatmap — just not the bell
+    # entry. Regulatory updates are delivered unconditionally elsewhere.
+    owner = await db.get(User, project.Owner_ID)
+    if in_app_enabled(_parse_json(owner.User_Preferences if owner else None, {})):
+        db.add(Notification(
+            User_ID=project.Owner_ID,
+            Notif_Title="Simulation Completed",
+            Notif_Type="simulation",
+            Notif_Severity="warning" if problems else "info",
+            Notif_Message=(
+                f"{project.Proj_Name}: {phase} flow simulation complete — "
+                f"{round(metrics.get('crowd_reach_percent') or 0, 1)}% of the crowd reached their zone. "
+                f"(engine: {ENGINE_NAME}){caveat_text}"
+            ),
+            Notif_Action="View Report",
+            Notif_ActionLink=f"/planner/projects/{proj_id}/flow-analytics",
+        ))
     await db.commit()
     await db.refresh(far)
 

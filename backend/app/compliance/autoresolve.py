@@ -43,12 +43,14 @@ import math
 
 from app.compliance.router import (
     BLOCKING_CATEGORIES,
+    _aisle_gap,
     _cell_center,
-    _dist_point_rect,
+    _dist_point_obb,
     _distance_field,
     _door_center,
     _door_segment,
-    _rect_gap,
+    _obb_corners,
+    _polys_intersect,
     _worst_reachable,
 )
 
@@ -86,13 +88,28 @@ def _overlaps(ax, ay, aw, ah, bx, by, bw, bh):
     return ax < bx + bw and ax + aw > bx and ay < by + bh and ay + ah > by
 
 
+def _shape(r):
+    """Normalize an obstacle tuple to (x, y, w, h, rotation)."""
+    return tuple(r) if len(r) == 5 else (*r, 0.0)
+
+
+def _shapes_overlap(ax, ay, aw, ah, arot, bx, by, bw, bh, brot):
+    """True when two footprints share floor, rotations included."""
+    if int(round(arot or 0)) % 180 == 0 and int(round(brot or 0)) % 180 == 0:
+        return _overlaps(ax, ay, aw, ah, bx, by, bw, bh)
+    return _polys_intersect(_obb_corners(ax, ay, aw, ah, arot),
+                            _obb_corners(bx, by, bw, bh, brot))
+
+
 def _clears_doors(x, y, p, doors, w, h, clearance_min):
     """fr3: no part of the asset inside any egress door's clearance zone."""
+    rot = p.get("rotation") or 0
     for d in doors:
         if str(d.get("type", "")).lower() not in ("entrance", "exit"):
             continue
         ax, ay, bx, by = _door_segment(d, w, h)
-        if _dist_point_rect((ax + bx) / 2, (ay + by) / 2, x, y, p["w"], p["h"]) < clearance_min:
+        if _dist_point_obb((ax + bx) / 2, (ay + by) / 2, x, y, p["w"], p["h"],
+                           rot) < clearance_min:
             return False
     return True
 
@@ -100,33 +117,51 @@ def _clears_doors(x, y, p, doors, w, h, clearance_min):
 def _clears_neighbours(x, y, p, others, aisle_min):
     """fr2: every passage this asset forms with another is a legal aisle.
 
-    _rect_gap returns None when two rects form no passage at all (diagonal
-    neighbours, or overlapping). Overlap is not an aisle problem but it is
-    still nonsense, so it is rejected separately.
+    `_aisle_gap` returns None when two footprints form no passage at all
+    (diagonal neighbours, or overlapping). Overlap is not an aisle problem but
+    it is still nonsense, so it is rejected separately. Either side of the pair
+    may be rotated; a candidate is always placed at the asset's own angle.
     """
+    prot = p.get("rotation") or 0
     for o in others:
         ox, oy, ow, oh = _rect(o)
-        if _overlaps(x, y, p["w"], p["h"], ox, oy, ow, oh):
+        orot = o.get("rotation") or 0
+        if _shapes_overlap(x, y, p["w"], p["h"], prot, ox, oy, ow, oh, orot):
             return False
-        gap = _rect_gap(x, y, p["w"], p["h"], ox, oy, ow, oh)
+        gap = _aisle_gap(x, y, p["w"], p["h"], prot, ox, oy, ow, oh, orot)
         if gap is not None and gap < aisle_min:
             return False
     return True
 
 
+def _rotated_bounds(p):
+    """Half-extents of the placement's rotated footprint (bounding box)."""
+    rad = math.radians(p.get("rotation") or 0.0)
+    c, s = abs(math.cos(rad)), abs(math.sin(rad))
+    return (c * p["w"] / 2.0 + s * p["h"] / 2.0,
+            s * p["w"] / 2.0 + c * p["h"] / 2.0)
+
+
 def _candidates(p, w, h):
-    """Lattice positions inside the walls, nearest to the current spot first."""
-    max_x = w - p["w"] - WALL_MARGIN
-    max_y = h - p["h"] - WALL_MARGIN
-    if max_x < WALL_MARGIN or max_y < WALL_MARGIN:
+    """Lattice positions inside the walls, nearest to the current spot first.
+
+    Bounds use the ROTATED bounding box, so a turned asset is not offered a
+    position its corners would poke through a wall from.
+    """
+    ew, eh = _rotated_bounds(p)
+    x_min = WALL_MARGIN + (ew - p["w"] / 2.0)
+    x_max = w - WALL_MARGIN - ew - p["w"] / 2.0
+    y_min = WALL_MARGIN + (eh - p["h"] / 2.0)
+    y_max = h - WALL_MARGIN - eh - p["h"] / 2.0
+    if x_max < x_min or y_max < y_min:
         return []
-    nx = int((max_x - WALL_MARGIN) / STEP) + 1
-    ny = int((max_y - WALL_MARGIN) / STEP) + 1
+    nx = int((x_max - x_min) / STEP) + 1
+    ny = int((y_max - y_min) / STEP) + 1
     out = []
     for j in range(ny):
-        cy = WALL_MARGIN + j * STEP
+        cy = y_min + j * STEP
         for i in range(nx):
-            cx = WALL_MARGIN + i * STEP
+            cx = x_min + i * STEP
             out.append(((cx - p["x"]) ** 2 + (cy - p["y"]) ** 2, cx, cy))
     out.sort()
     return out
@@ -236,7 +271,13 @@ def _mount_on_wall(tx, ty, ew, eh, w, h, blocking):
             px, py = tx - ew / 2, h - eh - WALL_MARGIN
         px = min(max(px, WALL_MARGIN), w - ew - WALL_MARGIN)
         py = min(max(py, WALL_MARGIN), h - eh - WALL_MARGIN)
-        if not any(_overlaps(px, py, ew, eh, *r) for r in blocking):
+        blocked = False
+        for r in blocking:
+            bx, by, bw, bh, brot = _shape(r)
+            if _shapes_overlap(px, py, ew, eh, 0.0, bx, by, bw, bh, brot):
+                blocked = True
+                break
+        if not blocked:
             return (round(px, 2), round(py, 2))
     # Every wall run is blocked — fall back to the gap itself rather than
     # silently skipping a required unit.
@@ -252,14 +293,18 @@ def _plan_extinguishers(work, doors, w, h, required, asset_id):
     """
     if asset_id is None or required is None:
         return []
-    blocking = [_rect(p) for p in work if p["category"] in BLOCKING_CATEGORIES]
+    blocking = [_rect(p) + (p.get("rotation") or 0,)
+                for p in work if p["category"] in BLOCKING_CATEGORIES]
+    blocking_rects = [r[:4] for r in blocking if int(round(r[4])) % 180 == 0]
+    blocking_obbs = [r for r in blocking if int(round(r[4])) % 180 != 0]
     units = [(p["x"] + p["w"] / 2, p["y"] + p["h"] / 2) for p in work
              if p["category"] == "Signage & Safety" and "extinguisher" in p["name"].lower()]
     ew, eh = EXTINGUISHER_SIZE
     added = []
     for _ in range(MAX_NEW_EXTINGUISHERS):
         sources = [(px, py, px, py) for px, py in units]
-        dist, blk, gx, gy, cs = _distance_field(w, h, sources, blocking)
+        dist, blk, gx, gy, cs = _distance_field(w, h, sources, blocking_rects,
+                                                obbs=blocking_obbs)
         worst, worst_idx, unreachable, unreachable_idx = _worst_reachable(dist, blk)
         target_idx = worst_idx if (units and worst > required) else (
             unreachable_idx if unreachable else (worst_idx if not units else None))

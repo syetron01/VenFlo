@@ -44,6 +44,34 @@
   --radius-lg: 20px;
 }
 
+/* Accent themes. Every `@theme` colour is emitted as a custom property, so a
+   theme only re-declares the navy family and its two tints — buttons, links,
+   focus rings, chips, and decorative bars follow without component changes.
+   The attribute is set by utils/theme.js; navy is the sheet default. */
+:root[data-theme='teal'] {
+  --color-venflo-blue: #0E6E6E;
+  --color-venflo-blue-light: #0A5555;
+  --color-venflo-blue-dark: #074040;
+  --color-venflo-navy-tint: #E7F2F2;
+  --color-venflo-blue-tint: #E5F2F2;
+}
+
+:root[data-theme='violet'] {
+  --color-venflo-blue: #5B3FA8;
+  --color-venflo-blue-light: #4A3390;
+  --color-venflo-blue-dark: #372568;
+  --color-venflo-navy-tint: #EFEBF8;
+  --color-venflo-blue-tint: #EFEAF9;
+}
+
+:root[data-theme='emerald'] {
+  --color-venflo-blue: #1F7A4D;
+  --color-venflo-blue-light: #17603C;
+  --color-venflo-blue-dark: #0F442A;
+  --color-venflo-navy-tint: #E8F3EC;
+  --color-venflo-blue-tint: #E6F3EB;
+}
+
 body {
   margin: 0;
   font-family: var(--font-body);

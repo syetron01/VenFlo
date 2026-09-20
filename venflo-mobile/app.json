@@ -10,6 +10,7 @@
       "supportsTablet": true
     },
     "android": {
+      "package": "com.venflo.app",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -31,7 +32,9 @@
     },
     "runtimeVersion": "exposdk:57.0.0",
     "updates": {
-      "url": "https://u.expo.dev/7687d766-c8a1-4049-827f-e142017aa728"
+      "url": "https://u.expo.dev/7687d766-c8a1-4049-827f-e142017aa728",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
     }
   }
 }

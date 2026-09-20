@@ -9,7 +9,7 @@ This document contains the complete production deployment architecture, live env
 | Component | Platform | Deployment URL / Connection | Details |
 |---|---|---|---|
 | **Database** | **Supabase** | `aws-0-ap-northeast-1.pooler.supabase.com:6543` | PostgreSQL 15+ with **PostGIS** extension |
-| **Backend API** | **Render** | `https://venflo-backend.onrender.com` | FastAPI (Python) Server & Swagger Docs (`/docs`) |
+| **Backend API** | **Render** | `https://venflo.onrender.com` | FastAPI (Python) Server & Swagger Docs (`/docs`) |
 | **Frontend Web** | **Vercel** | `https://venflo-web.vercel.app` | React + Vite Single Page Application |
 | **Frontend Mobile** | **Expo / EAS** | `npx eas update --branch preview` | React Native + Expo Go OTA updates |
 
@@ -66,7 +66,7 @@ This document contains the complete production deployment architecture, live env
 * **Directory**: `venflo-mobile`
 * **Environment File**: [`venflo-mobile/.env`](file:///D:/Development/VenFlo/venflo-mobile/.env)
   ```env
-  EXPO_PUBLIC_API_URL=https://venflo-backend.onrender.com
+  EXPO_PUBLIC_API_URL=https://venflo.onrender.com
   ```
 * **Build Config**: [`venflo-mobile/eas.json`](file:///D:/Development/VenFlo/venflo-mobile/eas.json) (Supports OTA updates & APK generation).
 

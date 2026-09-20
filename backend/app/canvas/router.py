@@ -270,20 +270,28 @@ async def auto_arrange(
     # a free account builds the layout by hand.
     current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
+    # Dashboard's "Generate the layout" — a fresh project with no canvas yet —
+    # asks for a generated layout from the headcount. Everything else, and the
+    # Layout Editor's Auto-Arrange button in particular, arranges the assets
+    # the planner has already placed.
+    generate: bool = Query(False),
 ):
-    """Heuristic Constraint Solver — generate a compliant starting layout.
+    """Heuristic Constraint Solver — arrange the canvas, or generate one.
 
-    Replaces the previous parametric template, which had no cost function, no
-    constraint satisfaction and no collision checking, and so routinely emitted
-    overlapping or non-compliant layouts. The solver in app/canvas/solver.py
-    only emits positions that already satisfy the RA 9514 aisle, clearance and
-    extinguisher-coverage predicates, and the result is re-scored here with the
-    real rule engine so the response reports a verdict rather than a claim.
+    Default (`generate=false`): re-lay the placements already on the canvas.
+    The arranger in app/canvas/solver.py moves what is there into positions
+    that satisfy the RA 9514 aisle, clearance and extinguisher-coverage
+    predicates; it adds nothing and removes nothing, so what comes back is the
+    planner's own asset choice, tidied. An empty canvas is refused rather than
+    filled — there is nothing to arrange, and silently generating a layout the
+    planner never asked for was the old behaviour this replaces.
 
-    Existing placements are replaced — this generates a layout, it does not
-    merge into one.
+    `generate=true`: the previous behaviour — synthesise a layout from the
+    project's occupancy and replace whatever placements exist.
+
+    Either way the result is re-scored with the real rule engine so the
+    response reports a verdict rather than a claim.
     """
-    from app.canvas.solver import solve_layout
     from app.compliance.router import _load_engine_inputs, _evaluate
 
     project = await get_owned_project(proj_id, current_user.User_ID, db)
@@ -292,6 +300,83 @@ async def auto_arrange(
     # the solver is constrained by exactly what the checker will measure.
     inputs = await _load_engine_inputs(proj_id, db)
     width, height = inputs["width"], inputs["height"]
+
+    if generate:
+        placements, scored, notes = await _generate_layout(project, inputs, db)
+    else:
+        if not inputs["placements"]:
+            raise HTTPException(
+                status_code=400,
+                detail="Nothing to arrange yet — place some assets on the canvas first.")
+        placements, scored, notes = await _arrange_canvas(proj_id, inputs, db)
+
+    if notes.get("skipped"):
+        logger.warning("auto-arrange project %s: skipped %s", proj_id, notes["skipped"])
+    if notes.get("unplaced"):
+        logger.info("auto-arrange project %s: no legal position for %s",
+                    proj_id, notes["unplaced"])
+
+    # Score the layout with the real rule engine. The solver claims compliance
+    # by construction; this is the claim being checked rather than asserted,
+    # and it is what the Review screen shows the planner.
+    _, summary = _evaluate(proj_id, {**inputs, "placements": scored})
+
+    return {
+        "placements": [_placement_to_response(p) for p in placements],
+        "summary": {"score": summary["score"], "status": summary.get("status"),
+                    "max_occupant_load": summary.get("max_occupant_load"),
+                    "checks": summary["checks"]},
+        # What the solver could not do: seats the room could not take when
+        # generating, assets with no legal position when arranging. Saying so
+        # is more use to the planner than a quietly incomplete layout.
+        "notes": notes,
+    }
+
+
+async def _arrange_canvas(proj_id, inputs, db):
+    """Move the project's existing placements into the arranger's positions.
+
+    Rows are updated in place, so placement ids — and anything hanging off
+    them, like a selection in the editor — survive the arrange.
+    """
+    from app.canvas.solver import arrange_placements
+
+    arranged, notes = arrange_placements(
+        inputs["width"], inputs["height"], inputs["doors"],
+        inputs["placements"], inputs["rules"])
+
+    rows = await db.execute(select(AssetPlacement).where(AssetPlacement.Proj_ID == proj_id))
+    by_id = {p.AsstP_ID: p for p in rows.scalars().all()}
+    placements = []
+    for item in arranged:
+        row = by_id.get(item["id"])
+        if row is None:
+            continue
+        row.AsstP_X, row.AsstP_Y = item["x"], item["y"]
+        if item.get("moved"):
+            # The lattice was packed on the unrotated footprint; a rotation
+            # left on a moved asset would swing it back into the aisle.
+            row.AsstP_Rotation = 0
+        placements.append(row)
+    await db.commit()
+    for p in placements:
+        await db.refresh(p)
+
+    scored = [
+        {"id": p.AsstP_ID, "x": float(p.AsstP_X), "y": float(p.AsstP_Y),
+         "w": item["w"], "h": item["h"],
+         "rotation": float(p.AsstP_Rotation or 0),
+         "label": p.AsstP_Label, "category": item["category"], "name": item["name"]}
+        for p, item in zip(placements, arranged)
+    ]
+    return placements, scored, notes
+
+
+async def _generate_layout(project, inputs, db):
+    """Synthesise a layout from the headcount and replace the canvas with it."""
+    from app.canvas.solver import solve_layout
+
+    proj_id = project.Proj_ID
     occupancy = project.Proj_Occupancy or 100
 
     asset_rows = await db.execute(select(Asset))
@@ -302,10 +387,8 @@ async def auto_arrange(
     }
 
     solved, notes = solve_layout(
-        width, height, inputs["doors"], occupancy, assets_by_name, inputs["rules"])
-
-    if notes.get("skipped"):
-        logger.warning("auto-arrange project %s: skipped %s", proj_id, notes["skipped"])
+        inputs["width"], inputs["height"], inputs["doors"], occupancy,
+        assets_by_name, inputs["rules"])
 
     # Clear the canvas only once the solver has actually produced something,
     # so a failed solve never leaves the planner with an empty project.
@@ -326,26 +409,14 @@ async def auto_arrange(
     for p in placements:
         await db.refresh(p)
 
-    # Score the generated layout with the real rule engine. The solver claims
-    # compliance by construction; this is the claim being checked rather than
-    # asserted, and it is what the Review screen shows the planner.
-    _, summary = _evaluate(proj_id, {**inputs, "placements": [
+    scored = [
         {"id": p.AsstP_ID, "x": float(p.AsstP_X), "y": float(p.AsstP_Y),
          "w": float(p.AsstP_Width), "h": float(p.AsstP_Height),
+         "rotation": float(p.AsstP_Rotation or 0),
          "label": p.AsstP_Label, "category": item["category"], "name": item["name"]}
         for p, item in zip(placements, solved)
-    ]})
-
-    return {
-        "placements": [_placement_to_response(p) for p in placements],
-        "summary": {"score": summary["score"], "status": summary.get("status"),
-                    "max_occupant_load": summary.get("max_occupant_load"),
-                    "checks": summary["checks"]},
-        # Seats the room could not take. A 12x9 m room physically cannot hold
-        # ten banquet rounds with legal aisles; saying so is more use to the
-        # planner than silently seating fewer people than they asked for.
-        "notes": notes,
-    }
+    ]
+    return placements, scored, notes
 
 
 # ========================================================================

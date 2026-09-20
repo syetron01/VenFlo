@@ -378,6 +378,10 @@ class SystemLog(Base):
     SysLog_Event        = Column("SysLog_Event", String(200), nullable=False, quote=False)
     SysLog_Detail       = Column("SysLog_Detail", Text, nullable=True, quote=False)
     SysLog_Source       = Column("SysLog_Source", Integer, ForeignKey('User.User_ID', ondelete="SET NULL"), nullable=True, quote=False)
+    # The account a log entry concerns, when that differs from who acted:
+    # an administrator blocking a planner writes Source=admin, Subject=planner,
+    # so the planner's audit trail still carries the event.
+    SysLog_Subject      = Column("SysLog_Subject", Integer, ForeignKey('User.User_ID', ondelete="SET NULL"), nullable=True, quote=False)
     SysLog_IPAddress    = Column("SysLog_IPAddress", String(45), nullable=True, quote=False)
     SysLog_Timestamp    = Column("SysLog_Timestamp", DateTime(timezone=True), server_default=func.now(), quote=False)
 

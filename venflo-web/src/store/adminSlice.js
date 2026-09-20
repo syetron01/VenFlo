@@ -3,6 +3,11 @@ import { adminApi } from '../api/endpoints';
 
 const initialState = {
   systemLogs: [],   // hydrated by fetchLogs
+  // One account's audit trail, hydrated on demand by fetchUserLogs. Separate
+  // from systemLogs because that list is capped at 200 platform-wide entries
+  // and would silently truncate an individual account's history.
+  userLogs: [],
+  userLogsStatus: 'idle',
   logFilters: { severity: '', module: '', dateRange: '', preset: '' },
   adminSettings: {
     measurementUnits: 'metric',
@@ -40,6 +45,18 @@ export const fetchLogs = createAsyncThunk(
   async (_, { rejectWithValue }) => {
     try {
       const logs = await adminApi.listLogs();
+      return logs.map(normalizeLog);
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const fetchUserLogs = createAsyncThunk(
+  'admin/fetchUserLogs',
+  async (userId, { rejectWithValue }) => {
+    try {
+      const logs = await adminApi.listLogs({ userId });
       return logs.map(normalizeLog);
     } catch (err) {
       return rejectWithValue(err.message);
@@ -86,6 +103,17 @@ export const commitRuleAsync = createAsyncThunk(
   async ({ ruleId, newValue }, { rejectWithValue }) => {
     try {
       return await adminApi.commitRule(ruleId, newValue);
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const commitRulesAsync = createAsyncThunk(
+  'admin/commitRulesAsync',
+  async (updates, { rejectWithValue }) => {
+    try {
+      return await adminApi.commitRules(updates);
     } catch (err) {
       return rejectWithValue(err.message);
     }
@@ -142,6 +170,18 @@ const adminSlice = createSlice({
       .addCase(fetchLogs.rejected, (state, action) => {
         state.status = 'failed';
         state.error = action.payload || 'Failed to load logs';
+      })
+      .addCase(fetchUserLogs.pending, (state) => {
+        state.userLogsStatus = 'loading';
+        state.userLogs = [];
+      })
+      .addCase(fetchUserLogs.fulfilled, (state, action) => {
+        state.userLogsStatus = 'succeeded';
+        state.userLogs = action.payload;
+      })
+      .addCase(fetchUserLogs.rejected, (state, action) => {
+        state.userLogsStatus = 'failed';
+        state.error = action.payload || 'Failed to load the audit trail';
       })
       .addCase(flushLogsAsync.fulfilled, (state) => {
         state.systemLogs = [];

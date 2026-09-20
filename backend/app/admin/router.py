@@ -8,9 +8,11 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, EmailStr
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, update, delete
+from sqlalchemy import select, func, update, delete, or_
 from app.models import User, SystemLog, FireCodeRule, FireCodeRuleVersion
 from app.auth.middleware import get_current_user, require_admin
+from app.notifications.service import notify_regulatory_update
+from app.system_log import write_log
 from database import get_db
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -72,18 +74,31 @@ async def update_user(
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    if body.User_Status is not None:
+    if body.User_Status is not None and body.User_Status != user.User_Status:
+        old_status = user.User_Status
         user.User_Status = body.User_Status
-        await _write_log(db, "warning", "Manage Accounts",
-                         f"User account '{user.User_Email}' {body.User_Status}",
-                         current_user.User_ID)
-    if body.User_Type is not None:
+        verb = {"active": "marked active", "blocked": "blocked", "flagged": "flagged"}.get(
+            body.User_Status, f"set to {body.User_Status}")
+        write_log(db, severity="warning" if body.User_Status in ("blocked", "flagged") else "info",
+                  module="Manage Accounts", event=f"Account {verb} — '{user.User_Email}'",
+                  source=current_user.User_ID, subject=user.User_ID,
+                  detail=f"Status {old_status} → {body.User_Status}")
+    if body.User_Type is not None and body.User_Type != user.User_Type:
+        old_type = user.User_Type
         user.User_Type = body.User_Type
-        await _write_log(db, "info", "Manage Accounts",
-                         f"Role changed for '{user.User_Email}' to {body.User_Type}",
-                         current_user.User_ID)
-    if body.User_Tier is not None:
+        write_log(db, severity="info", module="Manage Accounts",
+                  event=f"Role changed for '{user.User_Email}' to {body.User_Type}",
+                  source=current_user.User_ID, subject=user.User_ID,
+                  detail=f"Role {old_type} → {body.User_Type}")
+    if body.User_Tier is not None and body.User_Tier != user.User_Tier:
+        old_tier = user.User_Tier
         user.User_Tier = body.User_Tier
+        # Until billing exists, an administrator is the only way into Premium
+        # besides the development self-service endpoint.
+        write_log(db, severity="info", module="Manage Accounts",
+                  event=f"Tier changed for '{user.User_Email}' to {body.User_Tier}",
+                  source=current_user.User_ID, subject=user.User_ID,
+                  detail=f"Tier {old_tier} → {body.User_Tier}")
     await db.commit()
     await db.refresh(user)
     return _user_to_response(user)
@@ -111,9 +126,11 @@ async def create_user(
         User_EngineConfig="{}",
     )
     db.add(user)
-    await _write_log(db, "info", "Manage Accounts",
-                     f"Account created for '{user.User_Email}' ({body.role})",
-                     current_user.User_ID)
+    # Flush so the new row has an ID the log can point at as its subject.
+    await db.flush()
+    write_log(db, severity="info", module="Manage Accounts",
+              event=f"Account created for '{user.User_Email}' ({body.role})",
+              source=current_user.User_ID, subject=user.User_ID)
     await db.commit()
     await db.refresh(user)
     return _user_to_response(user)
@@ -127,6 +144,7 @@ async def list_logs(
     severity: str | None = Query(None),
     module: str | None = Query(None),
     date_range: str | None = Query(None, alias="dateRange"),
+    user_id: int | None = Query(None, alias="userId"),
     current_user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
@@ -135,6 +153,13 @@ async def list_logs(
         query = query.where(SystemLog.SysLog_Severity == severity)
     if module:
         query = query.where(SystemLog.SysLog_Module == module)
+    if user_id is not None:
+        # Everything about this account: actions it took, plus actions other
+        # accounts (administrators) took on it.
+        query = query.where(or_(
+            SystemLog.SysLog_Source == user_id,
+            SystemLog.SysLog_Subject == user_id,
+        ))
     if date_range == "today":
         query = query.where(SystemLog.SysLog_Timestamp >= datetime.now().replace(hour=0, minute=0, second=0))
     elif date_range == "7d":
@@ -147,7 +172,7 @@ async def list_logs(
 
 
 @router.post("/logs")
-async def write_log(
+async def create_log_entry(
     severity: str,
     module: str,
     event: str,
@@ -157,17 +182,10 @@ async def write_log(
     db: AsyncSession = Depends(get_db),
 ):
     """Write a system log entry (called by admin actions)."""
-    log = SystemLog(
-        SysLog_Severity=severity,
-        SysLog_Module=module,
-        SysLog_Event=event,
-        SysLog_Detail=detail,
-        SysLog_Source=current_user.User_ID,
-        SysLog_IPAddress=ip,
-    )
-    db.add(log)
+    write_log(db, severity=severity, module=module, event=event,
+              source=current_user.User_ID, detail=detail, ip=ip)
     await db.commit()
-    return _log_to_response(log)
+    return {"detail": "Log entry written."}
 
 
 @router.post("/logs/flush")
@@ -227,6 +245,82 @@ class RuleCommitBody(BaseModel):
     new_value: float
 
 
+class RuleUpdateItem(BaseModel):
+    rule_id: int
+    new_value: float
+
+
+class RulesBulkCommitBody(BaseModel):
+    updates: list[RuleUpdateItem]
+
+
+async def _apply_rule_commit(db, rule, new_value, actor):
+    """Archive the current value and move the rule to the new one.
+
+    Shared by the single-rule and bulk endpoints so both leave identical
+    history rows and system logs. The caller owns the transaction.
+    """
+    db.add(FireCodeRuleVersion(
+        Frcode_ID=rule.Frcode_ID,
+        FrcV_Version=rule.Frcode_Version,
+        FrcV_Value=rule.Frcode_Value,
+        FrcV_UpdatedBy=actor.User_ID,
+    ))
+    rule.Frcode_Value = new_value
+    rule.Frcode_Version += 1
+    rule.Frcode_UpdatedBy = actor.User_ID
+    rule.Frcode_UpdatedAt = datetime.now(timezone.utc)
+    write_log(db, severity="warning", module="Fire Code Module",
+              event=f"Fire code rule '{rule.Frcode_Title}' committed to v{rule.Frcode_Version} ({new_value})",
+              source=actor.User_ID)
+
+
+@router.put("/rules")
+async def commit_rules(
+    body: RulesBulkCommitBody,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Commit one or more rule changes atomically and notify every active user.
+
+    The Admin UI stages several edits and commits them together; a partial
+    commit would leave a ruleset nobody chose, so every update lands in one
+    transaction. Each recipient gets a regulatory notification — planners to
+    apply it to their projects, administrators to review the rules they now
+    enforce.
+    """
+    if not body.updates:
+        raise HTTPException(status_code=400, detail="No rule updates supplied")
+
+    ids = [u.rule_id for u in body.updates]
+    result = await db.execute(select(FireCodeRule).where(FireCodeRule.Frcode_ID.in_(ids)))
+    rules_by_id = {r.Frcode_ID: r for r in result.scalars().all()}
+    missing = [i for i in ids if i not in rules_by_id]
+    if missing:
+        raise HTTPException(status_code=404, detail=f"Rule(s) not found: {missing}")
+
+    committed, changes = [], []
+    for update in body.updates:
+        rule = rules_by_id[update.rule_id]
+        changes.append({
+            "rule_id": rule.Frcode_ID,
+            "title": rule.Frcode_Title,
+            "unit": rule.Frcode_Unit,
+            "old": float(rule.Frcode_Value),
+            "new": float(update.new_value),
+        })
+        await _apply_rule_commit(db, rule, update.new_value, current_user)
+        committed.append({
+            "Frcode_ID": rule.Frcode_ID,
+            "Frcode_Version": rule.Frcode_Version,
+            "Frcode_Value": float(rule.Frcode_Value),
+        })
+
+    notified = await notify_regulatory_update(db, changes)
+    await db.commit()
+    return {"rules": committed, "changes": changes, "notified": notified}
+
+
 @router.put("/rules/{rule_id}")
 async def commit_rule(
     rule_id: int,
@@ -239,23 +333,7 @@ async def commit_rule(
     if not rule:
         raise HTTPException(status_code=404, detail="Rule not found")
 
-    # Archive current version before bumping
-    archive = FireCodeRuleVersion(
-        Frcode_ID=rule.Frcode_ID,
-        FrcV_Version=rule.Frcode_Version,
-        FrcV_Value=rule.Frcode_Value,
-        FrcV_UpdatedBy=current_user.User_ID,
-    )
-    db.add(archive)
-
-    rule.Frcode_Value = body.new_value
-    rule.Frcode_Version += 1
-    rule.Frcode_UpdatedBy = current_user.User_ID
-    rule.Frcode_UpdatedAt = datetime.now(timezone.utc)
-
-    await _write_log(db, "warning", "Fire Code Module",
-                     f"Fire code rule '{rule.Frcode_Title}' committed to v{rule.Frcode_Version} ({body.new_value})",
-                     current_user.User_ID)
+    await _apply_rule_commit(db, rule, body.new_value, current_user)
     await db.commit()
     await db.refresh(rule)
     return {
@@ -295,9 +373,9 @@ async def rollback_rule(
     # Remove the archived row we just restored from
     await db.delete(latest)
 
-    await _write_log(db, "warning", "Fire Code Module",
-                     f"Fire code rule '{rule.Frcode_Title}' rolled back to v{latest.FrcV_Version}",
-                     current_user.User_ID)
+    write_log(db, severity="warning", module="Fire Code Module",
+              event=f"Fire code rule '{rule.Frcode_Title}' rolled back to v{latest.FrcV_Version}",
+              source=current_user.User_ID)
     await db.commit()
     await db.refresh(rule)
     return {
@@ -332,17 +410,6 @@ async def rule_history(
 # ========================================================================
 # HELPERS
 # ========================================================================
-async def _write_log(db: AsyncSession, severity: str, module: str, event: str, source_user_id: int | None, detail: str | None = None):
-    log = SystemLog(
-        SysLog_Severity=severity,
-        SysLog_Module=module,
-        SysLog_Event=event,
-        SysLog_Detail=detail,
-        SysLog_Source=source_user_id,
-    )
-    db.add(log)
-
-
 def _user_to_response(u: User) -> dict:
     return {
         "User_ID": u.User_ID,
@@ -369,6 +436,7 @@ def _log_to_response(l: SystemLog) -> dict:
         "SysLog_Event": l.SysLog_Event,
         "SysLog_Detail": l.SysLog_Detail,
         "SysLog_Source": l.SysLog_Source,
+        "SysLog_Subject": l.SysLog_Subject,
         "SysLog_IPAddress": l.SysLog_IPAddress,
         "SysLog_Timestamp": l.SysLog_Timestamp.isoformat() if l.SysLog_Timestamp else None,
     }

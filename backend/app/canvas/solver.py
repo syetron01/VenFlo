@@ -26,6 +26,14 @@ never asserts its own success.
 Deterministic: no RNG anywhere, so the same room and headcount always produce
 the same layout and a defence panel can re-run it.
 
+TWO ENTRY POINTS
+----------------
+`solve_layout` generates a layout from a headcount — the Dashboard's "Generate
+the layout" flow and the assistant's "rearrange" op. `arrange_placements`
+re-lays whatever the planner has already put on the canvas, using the same
+heuristics, and is what the Layout Editor's Auto-Arrange button runs: it never
+invents assets, so an empty canvas has nothing for it to do.
+
 WHAT IT CANNOT FIX
 ------------------
 Only layout rules. An occupant load above what the floor area allows (fr4), a
@@ -238,6 +246,106 @@ def _against_wall(wall, item, w, h, along=0.5):
     return (x, y)
 
 
+def _thresholds(rules):
+    """(aisle_min, clearance_min, ext_max) from the live rule set, with the
+    RA 9514 defaults where a rule is missing."""
+    aisle_rule = rules.get("Aisle_Width_Min")
+    clear_rule = rules.get("Exit_Clearance_Min")
+    ext_rule = rules.get("Extinguisher_Spacing_Max")
+    aisle_min = float(aisle_rule.Frcode_Value) if aisle_rule else 1.12
+    clearance_min = float(clear_rule.Frcode_Value) if clear_rule else 1.5
+    ext_max = float(ext_rule.Frcode_Value) if ext_rule else 23.0
+    return aisle_min, clearance_min, ext_max
+
+
+def _place_extinguishers(placed, ext, entrance, w, h, ext_max, add, labels=None):
+    """Wall-mount extinguishers at the worst-covered point until the floor is
+    covered — or, when `labels` is given, until every unit in it is placed.
+
+    `add(item, x, y, label)` records a unit. With `labels=None` the sweep stops
+    as soon as coverage is met (generation); with a list it places exactly that
+    many, because those are units the planner already put down and the
+    arranger has no business deleting them.
+    """
+    blocking = [(p["x"], p["y"], p["w"], p["h"]) for p in placed
+                if p["category"] in BLOCKING_CATEGORIES]
+    limit = MAX_EXTINGUISHERS if labels is None else len(labels)
+    units = []
+    for n in range(limit):
+        label = f"Fire Ext. {n + 1}" if labels is None else labels[n]
+        if not units:
+            # Seed the first unit by the main entrance — where an extinguisher
+            # belongs, and a fixed starting point for the coverage sweep. With
+            # no sources at all the distance field is entirely unreachable, so
+            # there is no "worst covered" cell to aim at and the loop would
+            # place nothing whatsoever.
+            seed = _door_center(entrance, w, h) if entrance else (w / 2, h / 2)
+            px, py = _mount_on_wall(seed[0], seed[1], ext["w"], ext["h"], w, h, blocking)
+            add(ext, px, py, label)
+            units.append((px + ext["w"] / 2, py + ext["h"] / 2))
+            continue
+        sources = [(ux, uy, ux, uy) for ux, uy in units]
+        dist, blk, gx, gy, cs = _distance_field(w, h, sources, blocking)
+        worst, worst_idx, unreachable, unreachable_idx = _worst_reachable(dist, blk)
+        if labels is None and worst <= ext_max and not unreachable:
+            break
+        target = unreachable_idx if unreachable else worst_idx
+        if target is None:
+            # Floor fully covered but units still owed: line the rest up along
+            # the entrance wall rather than drop them.
+            tx, ty = units[0]
+            tx += (n * (ext["w"] + WALL_MARGIN))
+        else:
+            tx, ty = _cell_center(target, gx, cs)
+        px, py = _mount_on_wall(tx, ty, ext["w"], ext["h"], w, h, blocking)
+        add(ext, px, py, label)
+        units.append((px + ext["w"] / 2, py + ext["h"] / 2))
+
+
+def _exit_sign_spot(sign, door, w, h, shift=0.0):
+    """Sign position on the wall of an egress door, `shift` metres along it."""
+    cx, cy = _door_center(door, w, h)
+    wall = door.get("wall", "bottom")
+    if wall == "bottom":
+        sx, sy = cx - sign["w"] / 2 + shift, h - sign["h"]
+    elif wall == "top":
+        sx, sy = cx - sign["w"] / 2 + shift, 0.0
+    elif wall == "left":
+        sx, sy = 0.0, cy - sign["h"] / 2 + shift
+    else:
+        sx, sy = w - sign["w"], cy - sign["h"] / 2 + shift
+    return (min(max(sx, 0.0), w - sign["w"]), min(max(sy, 0.0), h - sign["h"]))
+
+
+def _place_exit_signs(sign, egress, w, h, add, labels):
+    """One sign per egress door, in door order. Signs beyond the door count
+    wrap round and sit beside the earlier one on the same wall."""
+    if not egress:
+        return
+    for i, label in enumerate(labels):
+        door = egress[i % len(egress)]
+        shift = (i // len(egress)) * (sign["w"] + WALL_MARGIN)
+        x, y = _exit_sign_spot(sign, door, w, h, shift)
+        add(sign, x, y, label)
+
+
+def _egress(doors):
+    return [d for d in doors if str(d.get("type", "")).lower() in ("entrance", "exit")]
+
+
+def _walls_for_fixtures(doors, w, h):
+    """(stage_wall, buffet_wall, registration_wall) — the wall assignment the
+    generator uses, shared so the arranger puts the same fixtures in the same
+    places."""
+    entrance = next((d for d in doors if d.get("type") == "entrance"),
+                    doors[0] if doors else None)
+    stage_wall = _wall_without_doors(doors, w, h)
+    buffet_wall = "right" if stage_wall in ("top", "bottom") else "top"
+    reg_wall = entrance.get("wall") if entrance else "bottom"
+    return stage_wall, buffet_wall, reg_wall, entrance
+
+
+
 def solve_layout(w, h, doors, occupancy, assets_by_name, rules):
     """Generate a compliant starting layout.
 
@@ -246,12 +354,7 @@ def solve_layout(w, h, doors, occupancy, assets_by_name, rules):
     to become an AssetPlacement row, and notes records what the solver could
     not seat and why.
     """
-    aisle_rule = rules.get("Aisle_Width_Min")
-    clear_rule = rules.get("Exit_Clearance_Min")
-    ext_rule = rules.get("Extinguisher_Spacing_Max")
-    aisle_min = float(aisle_rule.Frcode_Value) if aisle_rule else 1.12
-    clearance_min = float(clear_rule.Frcode_Value) if clear_rule else 1.5
-    ext_max = float(ext_rule.Frcode_Value) if ext_rule else 23.0
+    aisle_min, clearance_min, ext_max = _thresholds(rules)
 
     def lib(key):
         entry = assets_by_name.get(WANTED[key])
@@ -272,10 +375,8 @@ def solve_layout(w, h, doors, occupancy, assets_by_name, rules):
                        "id": f"s{len(placed)}",
                        "name": item.get("asset_name", label)})
 
-    egress = [d for d in doors if str(d.get("type", "")).lower() in ("entrance", "exit")]
-    entrance = next((d for d in doors if d.get("type") == "entrance"),
-                    doors[0] if doors else None)
-    stage_wall = _wall_without_doors(doors, w, h)
+    egress = _egress(doors)
+    stage_wall, buffet_wall, reg_wall, entrance = _walls_for_fixtures(doors, w, h)
 
     # ---------------------------------------------------------------- fixtures
     # A large stage only if the room can spare the floor; the seating matters
@@ -283,8 +384,8 @@ def solve_layout(w, h, doors, occupancy, assets_by_name, rules):
     stage_key = "stage_large" if (w * h >= 350 and occupancy >= 200) else "stage"
     for key, wall, along, label in (
         (stage_key, stage_wall, 0.5, "Main Stage"),
-        ("buffet", "right" if stage_wall in ("top", "bottom") else "top", 0.25, "Buffet"),
-        ("registration", entrance.get("wall") if entrance else "bottom", 0.15, "Registration"),
+        ("buffet", buffet_wall, 0.25, "Buffet"),
+        ("registration", reg_wall, 0.15, "Registration"),
     ):
         item = lib(key)
         if item is None:
@@ -338,51 +439,171 @@ def solve_layout(w, h, doors, occupancy, assets_by_name, rules):
     if ext is None:
         notes["skipped"].append(WANTED["extinguisher"])
     else:
-        blocking = [(p["x"], p["y"], p["w"], p["h"]) for p in placed
-                    if p["category"] in BLOCKING_CATEGORIES]
-        units = []
-        for n in range(MAX_EXTINGUISHERS):
-            if not units:
-                # Seed the first unit by the main entrance — where an
-                # extinguisher belongs, and a fixed starting point for the
-                # coverage sweep. With no sources at all the distance field is
-                # entirely unreachable, so there is no "worst covered" cell to
-                # aim at and the loop would place nothing whatsoever.
-                seed = _door_center(entrance, w, h) if entrance else (w / 2, h / 2)
-                px, py = _mount_on_wall(seed[0], seed[1], ext["w"], ext["h"], w, h, blocking)
-                add(ext, px, py, "Fire Ext. 1")
-                units.append((px + ext["w"] / 2, py + ext["h"] / 2))
-                continue
-            sources = [(ux, uy, ux, uy) for ux, uy in units]
-            dist, blk, gx, gy, cs = _distance_field(w, h, sources, blocking)
-            worst, worst_idx, unreachable, unreachable_idx = _worst_reachable(dist, blk)
-            if worst <= ext_max and not unreachable:
-                break
-            target = unreachable_idx if unreachable else worst_idx
-            if target is None:
-                break
-            tx, ty = _cell_center(target, gx, cs)
-            px, py = _mount_on_wall(tx, ty, ext["w"], ext["h"], w, h, blocking)
-            add(ext, px, py, f"Fire Ext. {n + 1}")
-            units.append((px + ext["w"] / 2, py + ext["h"] / 2))
+        _place_extinguishers(placed, ext, entrance, w, h, ext_max, add)
 
     # ------------------------------------------------------------- exit signage
     sign = lib("exit_sign")
     if sign is None:
         notes["skipped"].append(WANTED["exit_sign"])
     else:
-        for i, d in enumerate(egress, 1):
-            cx, cy = _door_center(d, w, h)
-            wall = d.get("wall", "bottom")
-            if wall == "bottom":
-                sx, sy = cx - sign["w"] / 2, h - sign["h"]
-            elif wall == "top":
-                sx, sy = cx - sign["w"] / 2, 0.0
-            elif wall == "left":
-                sx, sy = 0.0, cy - sign["h"] / 2
-            else:
-                sx, sy = w - sign["w"], cy - sign["h"] / 2
-            add(sign, min(max(sx, 0.0), w - sign["w"]),
-                min(max(sy, 0.0), h - sign["h"]), f"Exit Sign {chr(64 + i)}")
+        _place_exit_signs(sign, egress, w, h, add,
+                          [f"Exit Sign {chr(64 + i)}" for i in range(1, len(egress) + 1)])
 
     return placed, notes
+
+
+# Fixtures the generator has a wall for. Matched on the library asset name so
+# "Main Stage" and "Stage Platform (Large)" both count as a stage; anything
+# else in Structures (exhibition booths, mostly) is laid on a grid like seating,
+# which is what a trade-show floor is.
+_WALL_FIXTURES = (
+    ("stage", "stage", 0.5),
+    ("registration", "registration", 0.15),
+    ("buffet", "buffet", 0.25),
+)
+
+
+def _fixture_kind(name):
+    lowered = (name or "").lower()
+    for needle, kind, along in _WALL_FIXTURES:
+        if needle in lowered:
+            return kind, along
+    return None, None
+
+
+def arrange_placements(w, h, doors, placements, rules):
+    """Re-lay the assets already on the canvas — the Layout Editor's Auto-Arrange.
+
+    Takes the placements exactly as `compliance.router._load_engine_inputs`
+    hands them out (id, x, y, w, h, label, category, name) and returns
+    (arranged, notes): the same placements with new coordinates, plus what the
+    arranger could not fit. Nothing is added and nothing is dropped — this
+    arranges what the planner chose, it does not decide for them. An empty
+    canvas therefore returns an empty list; the caller refuses that up front.
+
+    Same order and same predicates as `solve_layout`, so a canvas holding the
+    generator's own asset mix lands in the generator's own layout:
+
+        1. Wall fixtures (stage, registration, buffet) against the walls the
+           generator would pick, nearest legal cell to the preferred spot.
+        2. Everything else that forms an aisle — booths and seating — grouped by
+           footprint, biggest first, each group on a lattice whose pitch is
+           footprint + legal aisle. Whatever a group cannot seat legally stays
+           where the planner left it and is reported in `notes["unplaced"]`,
+           so the rule engine flags it rather than the arranger hiding it.
+        3. Extinguishers wall-mounted by the coverage sweep, every unit kept.
+        4. Exit signs at the egress doors; other signage stays put.
+    """
+    aisle_min, clearance_min, ext_max = _thresholds(rules)
+    egress = _egress(doors)
+    stage_wall, buffet_wall, reg_wall, entrance = _walls_for_fixtures(doors, w, h)
+    wall_for = {"stage": stage_wall, "registration": reg_wall, "buffet": buffet_wall}
+
+    placed = []
+    notes = {"count": len(placements), "moved": 0, "unplaced": [], "kept": []}
+    by_id = {}
+
+    def add(item, x, y, label=None):
+        x, y = _snap(x), _snap(y)
+        moved = (x, y) != (_snap(item["x"]), _snap(item["y"]))
+        entry = {**item, "x": x, "y": y, "label": label or item["label"], "moved": moved}
+        placed.append(entry)
+        by_id[item["id"]] = entry
+        if moved:
+            notes["moved"] += 1
+
+    def keep(item, why):
+        # Left where it was, clamped inside the walls; the engine will say
+        # whether that is legal.
+        x = min(max(item["x"], 0.0), max(w - item["w"], 0.0))
+        y = min(max(item["y"], 0.0), max(h - item["h"], 0.0))
+        add(item, x, y)
+        (notes["unplaced"] if why == "unplaced" else notes["kept"]).append(item["label"])
+
+    # Stable order so the same canvas always arranges the same way: the ids
+    # are the planner's placement order. Numeric ids sort numerically — as
+    # strings, placement 10 would come before placement 2.
+    def _id_key(p):
+        pid = p.get("id")
+        return (0, pid, "") if isinstance(pid, (int, float)) else (1, 0, str(pid))
+    ordered = sorted(placements, key=_id_key)
+
+    fixtures, floor, extinguishers, signs, others = [], [], [], [], []
+    for p in ordered:
+        cat = p.get("category")
+        name = (p.get("name") or "").lower()
+        if cat == "Signage & Safety":
+            if "extinguisher" in name:
+                extinguishers.append(p)
+            elif "exit" in name:
+                signs.append(p)
+            else:
+                others.append(p)
+        elif cat in BLOCKING_CATEGORIES:
+            kind, _ = _fixture_kind(p.get("name"))
+            (fixtures if kind else floor).append(p)
+        else:
+            others.append(p)
+
+    # ---------------------------------------------------------------- fixtures
+    # Biggest first: a stage claims its wall before a registration desk does.
+    fixtures.sort(key=lambda p: (-(p["w"] * p["h"]), _id_key(p)))
+    for p in fixtures:
+        kind, along = _fixture_kind(p["name"])
+        preferred = _against_wall(wall_for[kind], p, w, h, along)
+        spot = _place_near(preferred, p, placed, doors, w, h, aisle_min, clearance_min)
+        if spot is None:
+            keep(p, "unplaced")
+        else:
+            add(p, *spot)
+
+    # ------------------------------------------------------------------- floor
+    # Group by footprint so each kind gets one lattice; larger footprints go
+    # first because they are the harder ones to fit around.
+    groups = {}
+    for p in floor:
+        groups.setdefault((p["name"], p["w"], p["h"]), []).append(p)
+    for key in sorted(groups, key=lambda k: (-(k[1] * k[2]), k[0])):
+        members = groups[key]
+        item = {"w": key[1], "h": key[2], "category": members[0]["category"]}
+        pitch_x = item["w"] + aisle_min + AISLE_SLACK
+        pitch_y = item["h"] + aisle_min + AISLE_SLACK
+        cells = best_grid(item, pitch_x, pitch_y, placed, doors, w, h,
+                          aisle_min, clearance_min, len(members))
+        cells = sorted(cells, key=lambda c: (c[1], c[0]))[:len(members)]
+        for p, cell in zip(members, cells):
+            add(p, *cell)
+        for p in members[len(cells):]:
+            keep(p, "unplaced")
+
+    # ----------------------------------------------------------- extinguishers
+    if extinguishers:
+        ext = {"w": extinguishers[0]["w"], "h": extinguishers[0]["h"],
+               "category": extinguishers[0]["category"]}
+        queue = list(extinguishers)
+
+        def add_unit(_item, x, y, _label):
+            add(queue.pop(0), x, y)
+
+        _place_extinguishers(placed, ext, entrance, w, h, ext_max, add_unit,
+                             labels=[p["label"] for p in extinguishers])
+
+    # ------------------------------------------------------------- exit signage
+    if signs:
+        if egress:
+            sign = {"w": signs[0]["w"], "h": signs[0]["h"]}
+            queue = list(signs)
+
+            def add_sign(_item, x, y, _label):
+                add(queue.pop(0), x, y)
+
+            _place_exit_signs(sign, egress, w, h, add_sign, [p["label"] for p in signs])
+        else:
+            for p in signs:
+                keep(p, "kept")
+
+    for p in others:
+        keep(p, "kept")
+
+    # Input order, so the caller can zip the result against what it sent.
+    return [by_id[p["id"]] for p in placements], notes

@@ -342,7 +342,7 @@ export default function Simulation() {
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="currentColor" strokeWidth="1.6"/></svg>
             Export Run
           </button>
-          <Link to={`/planner/projects/${id}/flow-analytics`} className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-[#132057]">
+          <Link to={`/planner/projects/${id}/flow-analytics`} className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-venflo-blue-light">
             Continue to Flow Analytics
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2 6h8M6 2l4 4-4 4" stroke="white" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
           </Link>
@@ -407,9 +407,14 @@ export default function Simulation() {
                       const color = asset.Asset_Color || '#888888';
                       return (
                         <Group key={p.AsstP_ID} x={p.AsstP_X * scale} y={p.AsstP_Y * scale} listening={false}>
-                          <Rect width={w} height={h} fill={color + '1F'} stroke="#1B1D29" strokeWidth={1.5} cornerRadius={2} />
-                          <Text text={p.AsstP_Label || asset.Asset_Name || ''} fontSize={9} fill="#1B1D29"
-                            width={w} height={h} align="center" verticalAlign="middle" wrap="char" fontStyle="bold" />
+                          {/* Rotation about the asset centre — the crowd engine
+                              now routes around the same footprint. */}
+                          <Group x={w / 2} y={h / 2} offsetX={w / 2} offsetY={h / 2}
+                            rotation={p.AsstP_Rotation || 0}>
+                            <Rect width={w} height={h} fill={color + '1F'} stroke="#1B1D29" strokeWidth={1.5} cornerRadius={2} />
+                            <Text text={p.AsstP_Label || asset.Asset_Name || ''} fontSize={9} fill="#1B1D29"
+                              width={w} height={h} align="center" verticalAlign="middle" wrap="char" fontStyle="bold" />
+                          </Group>
                         </Group>
                       );
                     })}
@@ -484,7 +489,7 @@ export default function Simulation() {
               <button
                 onClick={() => setPlaying(!playing)}
                 disabled={!timesteps?.frames?.length}
-                className="w-10 h-10 rounded-full bg-venflo-blue border-none text-white flex items-center justify-center cursor-pointer hover:bg-[#132057] disabled:opacity-40 disabled:cursor-not-allowed"
+                className="w-10 h-10 rounded-full bg-venflo-blue border-none text-white flex items-center justify-center cursor-pointer hover:bg-venflo-blue-light disabled:opacity-40 disabled:cursor-not-allowed"
                 title={playing ? 'Pause' : 'Play'}
               >
                 {playing ? (
@@ -616,7 +621,7 @@ export default function Simulation() {
               <button
                 onClick={handleRun}
                 disabled={zoneTotal !== 100 || status === 'loading'}
-                className="w-full bg-venflo-blue border border-venflo-blue rounded-lg py-2.5 text-[12.5px] font-bold text-white cursor-pointer flex items-center justify-center gap-[7px] hover:bg-[#132057] disabled:opacity-40 disabled:cursor-not-allowed"
+                className="w-full bg-venflo-blue border border-venflo-blue rounded-lg py-2.5 text-[12.5px] font-bold text-white cursor-pointer flex items-center justify-center gap-[7px] hover:bg-venflo-blue-light disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {status === 'loading' ? (
                   <>

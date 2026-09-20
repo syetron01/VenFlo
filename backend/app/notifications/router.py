@@ -1,15 +1,21 @@
 """
-Notification endpoints — list, mark read, delete.
+Notification endpoints — list, mark read, apply regulatory updates, delete.
 Prefix: /notifications
 """
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update
-from app.models import User, Notification
+from app.models import User, Notification, Project
 from app.schemas import NotificationOut
 from app.auth.middleware import get_current_user
+from app.system_log import write_log
 from database import get_db
+
+logger = logging.getLogger("notifications")
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
 
@@ -42,10 +48,105 @@ async def mark_read(
     notif = result.scalar_one_or_none()
     if not notif:
         raise HTTPException(status_code=404, detail="Notification not found")
+    was_unread = not notif.Notif_ReadFlag
     notif.Notif_ReadFlag = True
+    # Acknowledging a regulatory update is a state change on the account, so
+    # it belongs in the audit trail — but only once, not on every re-click.
+    if was_unread and notif.Notif_Type == "regulatory":
+        write_log(db, severity="info", module="Fire Code Module",
+                  event="Safety rule set version acknowledged",
+                  source=current_user.User_ID, subject=current_user.User_ID,
+                  detail=notif.Notif_Title)
     await db.commit()
     await db.refresh(notif)
     return _notif_to_response(notif)
+
+
+class ApplyUpdateBody(BaseModel):
+    project_ids: list[int]
+
+
+@router.post("/{notif_id}/apply")
+async def apply_regulatory_update(
+    notif_id: int,
+    body: ApplyUpdateBody,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Re-check the selected projects against the rules now in force.
+
+    Applying is the planner's half of an administrator's commit: the engine
+    always reads the live FireCodeRule values, so re-running a project's check
+    is what moves its stored violations and safety score onto the new
+    thresholds. Ownership is enforced per project, and applying also marks the
+    notification acknowledged — the planner has plainly seen it.
+    """
+    result = await db.execute(
+        select(Notification).where(
+            Notification.Notif_ID == notif_id,
+            Notification.User_ID == current_user.User_ID,
+        )
+    )
+    notif = result.scalar_one_or_none()
+    if not notif:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    if notif.Notif_Type != "regulatory":
+        raise HTTPException(status_code=400, detail="This notification has nothing to apply.")
+    if not body.project_ids:
+        raise HTTPException(status_code=400, detail="Select at least one project.")
+
+    owned = await db.execute(
+        select(Project).where(
+            Project.Proj_ID.in_(body.project_ids),
+            Project.Owner_ID == current_user.User_ID,
+            Project.Proj_DeletedAt.is_(None),
+        )
+    )
+    # Capture names before the per-project commits expire the instances.
+    selected = [(p.Proj_ID, p.Proj_Name) for p in owned.scalars().all()]
+    if not selected:
+        raise HTTPException(status_code=400, detail="None of the selected projects belong to your account.")
+
+    from app.compliance.router import _persist_check, _run_engine
+
+    results, critical_total, applied = [], 0, 0
+    for proj_id, name in selected:
+        try:
+            violations, summary = await _run_engine(proj_id, db)
+            await _persist_check(proj_id, violations, summary, db)
+        except Exception:
+            logger.exception("regulatory update: check failed for project %s", proj_id)
+            results.append({"proj_id": proj_id, "name": name,
+                            "error": "Compliance check failed."})
+            continue
+        critical = sum(1 for v in violations if v.get("Vltn_Severity") == "critical")
+        critical_total += critical
+        applied += 1
+        results.append({
+            "proj_id": proj_id,
+            "name": name,
+            "score": summary.get("score"),
+            "status": summary.get("status"),
+            "violations": len(violations),
+            "critical": critical,
+        })
+
+    notif = await db.get(Notification, notif_id)
+    notif.Notif_ReadFlag = True
+    write_log(db, severity="info", module="Fire Code Module",
+              event="Regulatory update applied",
+              source=current_user.User_ID, subject=current_user.User_ID,
+              detail=(f"{current_user.User_Email} re-checked {applied} project(s) against the "
+                      f"updated fire code rules — {critical_total} critical violation(s) found."))
+    await db.commit()
+    await db.refresh(notif)
+
+    return {
+        "applied": applied,
+        "results": results,
+        "new_critical": critical_total,
+        "notification": _notif_to_response(notif),
+    }
 
 
 @router.patch("/read-all")

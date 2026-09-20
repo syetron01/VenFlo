@@ -97,8 +97,10 @@ export const canvasApi = {
 
   clearPlacements: (projId) => apiFetch(`/canvas/projects/${projId}/placements`, { method: 'DELETE' }),
 
-  autoArrange: (projId) =>
-    apiFetch(`/canvas/projects/${projId}/auto-arrange`, { method: 'POST' }),
+  // Default arranges what is on the canvas; `generate` asks the solver to
+  // synthesise a layout from the headcount instead (Dashboard create flow).
+  autoArrange: (projId, { generate = false } = {}) =>
+    apiFetch(`/canvas/projects/${projId}/auto-arrange${generate ? '?generate=true' : ''}`, { method: 'POST' }),
 };
 
 // ================================================================
@@ -247,6 +249,13 @@ export const notificationApi = {
 
   markAllRead: () => apiFetch('/notifications/read-all', { method: 'PATCH' }),
 
+  // Regulatory update: re-run the compliance engine on the selected projects
+  // and mark the notification acknowledged.
+  applyRegulatory: (notifId, projectIds) =>
+    apiFetch(`/notifications/${notifId}/apply`, {
+      method: 'POST', body: { project_ids: projectIds },
+    }),
+
   remove: (id) => apiFetch(`/notifications/${id}`, { method: 'DELETE' }),
 };
 
@@ -285,6 +294,7 @@ export const adminApi = {
     if (params.severity) q.set('severity', params.severity);
     if (params.module) q.set('module', params.module);
     if (params.dateRange) q.set('dateRange', params.dateRange);
+    if (params.userId != null) q.set('userId', params.userId);
     const qs = q.toString();
     return apiFetch(`/admin/logs${qs ? `?${qs}` : ''}`);
   },
@@ -297,6 +307,11 @@ export const adminApi = {
 
   commitRule: (ruleId, newValue) =>
     apiFetch(`/admin/rules/${ruleId}`, { method: 'PUT', body: { new_value: newValue } }),
+
+  // Bulk commit: the Admin UI stages several edits and commits them together.
+  // The server commits atomically and fans out the regulatory notification.
+  commitRules: (updates) =>
+    apiFetch('/admin/rules', { method: 'PUT', body: { updates } }),
 
   rollbackRule: (ruleId) => apiFetch(`/admin/rules/${ruleId}/rollback`, { method: 'POST' }),
 

@@ -178,8 +178,37 @@ def _closest_point_on_segment(px, py, x1, y1, x2, y2):
     return x1 + t * dx, y1 + t * dy
 
 
-def _closest_point_on_rect(px, py, rx, ry, rw, rh):
-    return (min(max(px, rx), rx + rw), min(max(py, ry), ry + rh))
+def _shape5(r):
+    """Normalize an obstacle to (x, y, w, h, rotation)."""
+    return tuple(r) if len(r) == 5 else (*r, 0.0)
+
+
+def _obb_frame(x, y, w, h, rot):
+    """Centre, rotated half-extents and cos/sin for a placement footprint."""
+    cx, cy = x + w / 2.0, y + h / 2.0
+    rad = math.radians(rot or 0.0)
+    c, s = math.cos(rad), math.sin(rad)
+    ew = abs(c) * w / 2.0 + abs(s) * h / 2.0
+    eh = abs(s) * w / 2.0 + abs(c) * h / 2.0
+    return cx, cy, ew, eh, c, s
+
+
+def _obb_corners(x, y, w, h, rot=0):
+    """World corners of a rotated footprint (about the box centre)."""
+    cx, cy, _, _, c, s = _obb_frame(x, y, w, h, rot)
+    hw, hh = w / 2.0, h / 2.0
+    return [(cx + dx * c - dy * s, cy + dx * s + dy * c)
+            for dx, dy in ((-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh))]
+
+
+def _closest_point_on_rect(px, py, rx, ry, rw, rh, rot=0):
+    """Closest point on a (rotated) rectangle to a point."""
+    cx, cy, _, _, c, s = _obb_frame(rx, ry, rw, rh, rot)
+    dx, dy = px - cx, py - cy
+    lx, ly = dx * c + dy * s, -dx * s + dy * c      # into the box's frame
+    lx = min(max(lx, -rw / 2.0), rw / 2.0)
+    ly = min(max(ly, -rh / 2.0), rh / 2.0)
+    return (cx + lx * c - ly * s, cy + lx * s + ly * c)
 
 
 def _wall_segments(width, height, doors):
@@ -317,13 +346,15 @@ def parse_behavior_rules(raw, asset_name=""):
             "type": kind or ("seating" if seats else "barrier"), "dwell_s": dwell}
 
 
-def _seat_ring(rx, ry, rw, rh, count, radius):
+def _seat_ring(rx, ry, rw, rh, count, radius, rotation=0):
     """`count` seat points evenly spaced on a ring `radius` outside a rect.
 
     Zero RNG: the ring's starting offset is a fraction of the perimeter derived
     from the rect origin through the same SQ2/SQ3 fractional sequence the spawn
     jitter uses, so identical tables at different coordinates do not seat their
     occupants in lockstep and any given layout always yields the same seats.
+    A rotated table turns its ring with it, about the same centre the canvas
+    draws the rotation around.
     """
     if count <= 0:
         return []
@@ -342,6 +373,10 @@ def _seat_ring(rx, ry, rw, rh, count, radius):
             points.append((x0 + ew - (t - ew - eh), y0 + eh))
         else:
             points.append((x0, y0 + eh - (t - 2 * ew - eh)))
+    if rotation:
+        cx, cy, _, _, c, s = _obb_frame(rx, ry, rw, rh, rotation)
+        points = [(cx + (px - cx) * c - (py - cy) * s,
+                   cy + (px - cx) * s + (py - cy) * c) for px, py in points]
     return points
 
 
@@ -366,7 +401,7 @@ def build_seats(placements, w, h, rects):
         except (TypeError, ValueError):
             radius = SEAT_RADIUS
         ring = _seat_ring(float(p["x"]), float(p["y"]), float(p["w"]), float(p["h"]),
-                          count, radius)
+                          count, radius, float(p.get("rotation") or 0))
         for pt in ring:
             _append_seat(seats, _project_out_of_rect(pt, rects, w, h))
     return seats
@@ -471,25 +506,55 @@ def _nearest_exit(x, y, exit_centers):
 
 
 def _in_rect(x, y, rects):
-    return any(rx <= x <= rx + rw and ry <= y <= ry + rh for (rx, ry, rw, rh) in rects)
+    for r in rects:
+        rx, ry, rw, rh, rot = _shape5(r)
+        if int(round(rot)) % 180 == 0:
+            if rx <= x <= rx + rw and ry <= y <= ry + rh:
+                return True
+            continue
+        cx, cy, _, _, c, s = _obb_frame(rx, ry, rw, rh, rot)
+        dx, dy = x - cx, y - cy
+        lx, ly = dx * c + dy * s, -dx * s + dy * c
+        if -rw / 2.0 <= lx <= rw / 2.0 and -rh / 2.0 <= ly <= rh / 2.0:
+            return True
+    return False
 
 
 def _project_out_of_rect(pt, rects, w, h):
-    """Nearest walkable point to pt: points inside a placement rect project to
-    the nearest rect edge nudged 0.5 m outward, then clamp to wall margins."""
+    """Nearest walkable point to pt: points inside a placement footprint project
+    to the nearest face nudged 0.5 m outward, then clamp to wall margins."""
     x, y = pt
-    for (rx, ry, rw, rh) in rects:
-        if rx <= x <= rx + rw and ry <= y <= ry + rh:
-            l, r, t, b = x - rx, rx + rw - x, y - ry, ry + rh - y
-            m = min(l, r, t, b)
+    for r in rects:
+        rx, ry, rw, rh, rot = _shape5(r)
+        if int(round(rot)) % 180 == 0:
+            if rx <= x <= rx + rw and ry <= y <= ry + rh:
+                l, rgt, t, b = x - rx, rx + rw - x, y - ry, ry + rh - y
+                m = min(l, rgt, t, b)
+                if m == l:
+                    x = rx - 0.5
+                elif m == rgt:
+                    x = rx + rw + 0.5
+                elif m == t:
+                    y = ry - 0.5
+                else:
+                    y = ry + rh + 0.5
+                break
+            continue
+        cx, cy, _, _, c, s = _obb_frame(rx, ry, rw, rh, rot)
+        dx, dy = x - cx, y - cy
+        lx, ly = dx * c + dy * s, -dx * s + dy * c
+        if -rw / 2.0 <= lx <= rw / 2.0 and -rh / 2.0 <= ly <= rh / 2.0:
+            l, rgt, t, b = lx + rw / 2.0, rw / 2.0 - lx, ly + rh / 2.0, rh / 2.0 - ly
+            m = min(l, rgt, t, b)
             if m == l:
-                x = rx - 0.5
-            elif m == r:
-                x = rx + rw + 0.5
+                lx = -rw / 2.0 - 0.5
+            elif m == rgt:
+                lx = rw / 2.0 + 0.5
             elif m == t:
-                y = ry - 0.5
+                ly = -rh / 2.0 - 0.5
             else:
-                y = ry + rh + 0.5
+                ly = rh / 2.0 + 0.5
+            x, y = cx + lx * c - ly * s, cy + lx * s + ly * c
             break
     return (min(max(x, WALL_MARGIN), w - WALL_MARGIN),
             min(max(y, WALL_MARGIN), h - WALL_MARGIN))
@@ -588,11 +653,19 @@ def _step_agent(ag, w, h, speed, v_max, wall_segs, rects, buckets, exit_doors, t
             fx += f * dx / d
             fy += f * dy / d
 
-    # --- obstacle repulsion: placement rects
-    for (rx, ry, rw, rh) in rects:
-        if ag.x < rx - R_W or ag.x > rx + rw + R_W or ag.y < ry - R_W or ag.y > ry + rh + R_W:
-            continue
-        cx, cy = _closest_point_on_rect(ag.x, ag.y, rx, ry, rw, rh)
+    # --- obstacle repulsion: placement footprints (rotation included)
+    for r in rects:
+        rx, ry, rw, rh, rot = _shape5(r)
+        if int(round(rot)) % 180 == 0:
+            if (ag.x < rx - R_W or ag.x > rx + rw + R_W
+                    or ag.y < ry - R_W or ag.y > ry + rh + R_W):
+                continue
+        else:
+            ccx, ccy, ew, eh, _, _ = _obb_frame(rx, ry, rw, rh, rot)
+            if (ag.x < ccx - ew - R_W or ag.x > ccx + ew + R_W
+                    or ag.y < ccy - eh - R_W or ag.y > ccy + eh + R_W):
+                continue
+        cx, cy = _closest_point_on_rect(ag.x, ag.y, rx, ry, rw, rh, rot)
         dx, dy = ag.x - cx, ag.y - cy
         d = math.hypot(dx, dy)
         if 1e-6 < d < R_W:
@@ -626,19 +699,37 @@ def _step_agent(ag, w, h, speed, v_max, wall_segs, rects, buckets, exit_doors, t
     ag.vx, ag.vy = vx, vy
     nx, ny = ag.x + vx * DT, ag.y + vy * DT
 
-    # --- hard collision: project out of placement rects
-    for (rx, ry, rw, rh) in rects:
-        if rx < nx < rx + rw and ry < ny < ry + rh:
-            l, r, t, b = nx - rx, rx + rw - nx, ny - ry, ry + rh - ny
-            m = min(l, r, t, b)
+    # --- hard collision: project out of placement footprints (rotation included)
+    for r in rects:
+        rx, ry, rw, rh, rot = _shape5(r)
+        if int(round(rot)) % 180 == 0:
+            if rx < nx < rx + rw and ry < ny < ry + rh:
+                l, rgt, t, b = nx - rx, rx + rw - nx, ny - ry, ry + rh - ny
+                m = min(l, rgt, t, b)
+                if m == l:
+                    nx = rx - 0.05
+                elif m == rgt:
+                    nx = rx + rw + 0.05
+                elif m == t:
+                    ny = ry - 0.05
+                else:
+                    ny = ry + rh + 0.05
+            continue
+        cx, cy, _, _, c, s = _obb_frame(rx, ry, rw, rh, rot)
+        dx, dy = nx - cx, ny - cy
+        lx, ly = dx * c + dy * s, -dx * s + dy * c
+        if -rw / 2.0 < lx < rw / 2.0 and -rh / 2.0 < ly < rh / 2.0:
+            l, rgt, t, b = lx + rw / 2.0, rw / 2.0 - lx, ly + rh / 2.0, rh / 2.0 - ly
+            m = min(l, rgt, t, b)
             if m == l:
-                nx = rx - 0.05
-            elif m == r:
-                nx = rx + rw + 0.05
+                lx = -rw / 2.0 - 0.05
+            elif m == rgt:
+                lx = rw / 2.0 + 0.05
             elif m == t:
-                ny = ry - 0.05
+                ly = -rh / 2.0 - 0.05
             else:
-                ny = ry + rh + 0.05
+                ly = rh / 2.0 + 0.05
+            nx, ny = cx + lx * c - ly * s, cy + lx * s + ly * c
 
     # --- wall clamp (the wall a door waypoint sits on is exempt within its span)
     exempt = None
@@ -784,7 +875,8 @@ def run_simulation(inputs, config):
     if n == 0:
         return _empty_result(w, h, gx, gy, phase, anchors, exit_centers)
 
-    rects = [(float(p["x"]), float(p["y"]), float(p["w"]), float(p["h"])) for p in placements]
+    rects = [(float(p["x"]), float(p["y"]), float(p["w"]), float(p["h"]),
+              float(p.get("rotation") or 0)) for p in placements]
     wall_segs = _wall_segments(w, h, doors)
 
     # ----------------------------------------------------------------- seating

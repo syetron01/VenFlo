@@ -3,6 +3,9 @@ import { Outlet, NavLink, useNavigate } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { logout, fetchUsers } from '../store/authSlice';
 import { fetchLogs, fetchAdminSettings } from '../store/adminSlice';
+import { fetchRules } from '../store/complianceSlice';
+import { formatClock } from '../utils/datetime';
+import { useDateTimePrefs } from '../utils/useDateTimePrefs';
 
 /* ---------- Admin sidebar nav items (matches HTML prototype exactly) ---------- */
 const adminNavItems = [
@@ -75,6 +78,7 @@ export default function AdminLayout() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { currentUser } = useSelector((state) => state.auth);
+  const dtPrefs = useDateTimePrefs();
 
   /* Live clock — ticks every 30s (matches prototype) */
   const [now, setNow] = useState(new Date());
@@ -83,11 +87,14 @@ export default function AdminLayout() {
     return () => clearInterval(interval);
   }, []);
 
-  /* Hydrate admin store from the API on mount */
+  /* Hydrate admin store from the API on mount. Fire Code Rules is an admin
+     screen, so the rules have to load here too — not only when a session has
+     passed through the planner shell first. */
   useEffect(() => {
     dispatch(fetchLogs());
     dispatch(fetchAdminSettings());
     dispatch(fetchUsers());
+    dispatch(fetchRules());
   }, [dispatch]);
 
   const handleLogout = () => {
@@ -101,7 +108,7 @@ export default function AdminLayout() {
       <aside
         className="w-[236px] min-w-[236px] flex flex-col justify-between"
         style={{
-          background: 'linear-gradient(180deg, #0E1740 0%, #132057 100%)',
+          background: 'linear-gradient(180deg, var(--color-venflo-blue-dark) 0%, var(--color-venflo-blue-light) 100%)',
           minHeight: '100vh',
           padding: '26px 18px',
         }}
@@ -178,7 +185,7 @@ export default function AdminLayout() {
           </div>
           <div className="flex items-center gap-3.5">
             <span className="text-xs text-venflo-text-soft font-semibold">
-              {now.toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                {formatClock(now, dtPrefs)}
             </span>
             <div className="relative w-9 h-9 rounded-full bg-white border border-venflo-border flex items-center justify-center cursor-pointer">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none">

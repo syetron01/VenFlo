@@ -3,6 +3,8 @@ import { useSelector, useDispatch } from 'react-redux';
 import { Link } from 'react-router-dom';
 import { toggleGuidelineItemAsync } from '../../store/complianceSlice';
 import { IconDownload, IconArrowRight, IconAward } from '../../components/icons/Icons';
+import { formatDate } from '../../utils/datetime';
+import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import {
   PageHeader, SearchField, TabStrip, Sheet, SheetSkeleton,
   StatusMargin, Pill, Chevron, Empty, useSlashFocus,
@@ -422,6 +424,7 @@ function NextUpPanel({ nextUp, onToggle, total }) {
 
 /* ───────── Right rail: filing status ───────── */
 function FilingPanel({ outstandingByOwner, nextEvent, stages, done, total }) {
+  const dtPrefs = useDateTimePrefs();
   const downloadChecklist = () => {
     const lines = [
       '# VenFlo — BFP Compliance Checklist',
@@ -466,7 +469,7 @@ function FilingPanel({ outstandingByOwner, nextEvent, stages, done, total }) {
               {nextEvent.project.Proj_Name}
             </p>
             <p className="font-mono text-[10.5px] text-venflo-text-soft mt-1 tabular-nums">
-              {nextEvent.date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                {formatDate(nextEvent.project.Proj_EventDate, dtPrefs)}
               {' · '}
               <span className={nextEvent.days <= 14 ? 'text-venflo-red font-semibold' : 'font-semibold'}>
                 {nextEvent.days === 0 ? 'today' : `${nextEvent.days} day${nextEvent.days === 1 ? '' : 's'} away`}

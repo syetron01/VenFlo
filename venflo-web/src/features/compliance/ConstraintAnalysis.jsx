@@ -4,6 +4,8 @@ import { useSelector, useDispatch } from 'react-redux';
 import { Stage, Layer, Group, Rect, Text, Line, Circle } from 'react-konva';
 import BlueprintVenue from '../canvas/BlueprintVenue';
 import DragMeasureOverlay from '../canvas/DragMeasureOverlay';
+import { formatDateTime } from '../../utils/datetime';
+import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import { fetchViolations, runCheckAsync, resolveViolationAsync, nlpQueryAsync } from '../../store/complianceSlice';
 import { fetchPlacementsAsync, updatePlacementAsync, updateProjectAsync } from '../../store/projectSlice';
 import { complianceApi } from '../../api/endpoints';
@@ -31,6 +33,7 @@ export default function ConstraintAnalysis() {
   const { violations, fireCodeRules, checkSummary } = useSelector((state) => state.compliance);
   const { currentUser } = useSelector((state) => state.auth);
   const { venueTypes, assets } = useSelector((state) => state.assets);
+  const dtPrefs = useDateTimePrefs();
 
   const project = projects.find((p) => String(p.Proj_ID) === String(id));
   const projectViolations = (violations[id] || []).slice().sort((a, b) =>
@@ -396,7 +399,7 @@ export default function ConstraintAnalysis() {
           )}
           <button onClick={handleExportAudit} disabled={exporting || isFree}
             title={isFree ? 'Premium feature — upgrade in Account Settings' : undefined}
-            className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-[#132057] disabled:opacity-60">
+            className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-venflo-blue-light disabled:opacity-60">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="white" strokeWidth="1.6"/><path d="M9 13h6M9 17h6" stroke="white" strokeWidth="1.6" strokeLinecap="round"/></svg>
             {exporting ? 'Generating…' : `${isFree ? '🔒 ' : ''}Export BFP-Compliant Audit (PDF)`}
           </button>
@@ -543,7 +546,7 @@ export default function ConstraintAnalysis() {
                     {v.CmpV_Resolved && <span className="text-venflo-green font-bold">Resolved — </span>}
                     {v.CmpV_Message.length > 90 ? v.CmpV_Message.slice(0, 90) + '…' : v.CmpV_Message}
                   </div>
-                  <div className="text-[10px] text-venflo-text-soft">{new Date(v.CmpV_DetectedAt).toLocaleString()}</div>
+                    <div className="text-[10px] text-venflo-text-soft">{formatDateTime(v.CmpV_DetectedAt, dtPrefs)}</div>
                 </div>
               </div>
             ))}
@@ -589,6 +592,7 @@ export default function ConstraintAnalysis() {
                             y: e.target.y() / scale,
                             w: (p.AsstP_Width || asset.Asset_Dimensions?.width || 1),
                             h: (p.AsstP_Height || asset.Asset_Dimensions?.height || 1),
+                            rotation: p.AsstP_Rotation || 0,
                           });
                         }}
                         onDragEnd={(e) => {
@@ -596,10 +600,15 @@ export default function ConstraintAnalysis() {
                           const snap = (v) => Math.round(v / scale * 2) / 2; // 0.5m grid
                           movePlacement(p.AsstP_ID, snap(e.target.x()), snap(e.target.y()));
                         }}>
-                        <Rect width={w} height={h} fill={color + '1F'} stroke={isSel ? '#1A2B6D' : '#1B1D29'}
-                          strokeWidth={isSel ? 2.5 : 1.5} cornerRadius={2} />
-                        <Text text={p.AsstP_Label || asset.Asset_Name || ''} fontSize={9} fill="#1B1D29"
-                          width={w} height={h} align="center" verticalAlign="middle" wrap="char" fontStyle="bold" />
+                        {/* Rotation turns the asset about its own centre — the
+                            same shape the rule engine now measures. */}
+                        <Group x={w / 2} y={h / 2} offsetX={w / 2} offsetY={h / 2}
+                          rotation={p.AsstP_Rotation || 0}>
+                          <Rect width={w} height={h} fill={color + '1F'} stroke={isSel ? '#1A2B6D' : '#1B1D29'}
+                            strokeWidth={isSel ? 2.5 : 1.5} cornerRadius={2} />
+                          <Text text={p.AsstP_Label || asset.Asset_Name || ''} fontSize={9} fill="#1B1D29"
+                            width={w} height={h} align="center" verticalAlign="middle" wrap="char" fontStyle="bold" />
+                        </Group>
                       </Group>
                     );
                   })}
@@ -615,6 +624,7 @@ export default function ConstraintAnalysis() {
                         y: pl.AsstP_Y,
                         w: pl.AsstP_Width || (assets.find((a) => String(a.Asset_ID) === String(pl.AsstP_AssetID))?.Asset_Dimensions?.width) || 1,
                         h: pl.AsstP_Height || (assets.find((a) => String(a.Asset_ID) === String(pl.AsstP_AssetID))?.Asset_Dimensions?.height) || 1,
+                        rotation: pl.AsstP_Rotation || 0,
                       }))}
                       scale={scale}
                     />
@@ -766,7 +776,7 @@ export default function ConstraintAnalysis() {
                 className="flex-1 border border-venflo-border rounded-lg px-2.5 py-[9px] text-[12.5px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue"
               />
               <button onClick={handleNlpQuery} disabled={nlpLoading}
-                className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold hover:bg-[#132057] disabled:opacity-60">
+                className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold hover:bg-venflo-blue-light disabled:opacity-60">
                 {nlpLoading ? '…' : 'Ask'}
               </button>
             </div>

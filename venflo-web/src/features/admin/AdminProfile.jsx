@@ -2,10 +2,13 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { updateProfileAsync } from '../../store/authSlice';
+import { formatDate } from '../../utils/datetime';
+import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 
 export default function AdminProfile() {
   const dispatch = useDispatch();
   const { currentUser } = useSelector((state) => state.auth);
+  const dtPrefs = useDateTimePrefs();
   const [firstName, setFirstName] = useState(currentUser?.User_FirstName || '');
   const [lastName, setLastName] = useState(currentUser?.User_LastName || '');
   const [email, setEmail] = useState(currentUser?.User_Email || '');
@@ -92,13 +95,13 @@ export default function AdminProfile() {
             <div className="flex justify-between">
               <span className="text-venflo-text-soft">Account created</span>
               <span className="font-semibold text-venflo-gray-900">
-                {currentUser?.User_CreatedAt ? new Date(currentUser.User_CreatedAt).toLocaleDateString() : 'Jan 14, 2026'}
+                {currentUser?.User_CreatedAt ? formatDate(currentUser.User_CreatedAt, dtPrefs) : 'Jan 14, 2026'}
               </span>
             </div>
             <div className="flex justify-between">
               <span className="text-venflo-text-soft">Last login</span>
               <span className="font-semibold text-venflo-gray-900">
-                {currentUser?.User_LastLogin ? new Date(currentUser.User_LastLogin).toLocaleDateString() : 'Jul 4, 2026'}
+                {currentUser?.User_LastLogin ? formatDate(currentUser.User_LastLogin, dtPrefs) : 'Jul 4, 2026'}
               </span>
             </div>
             <div className="flex justify-between">

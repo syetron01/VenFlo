@@ -67,6 +67,8 @@ export const createProjectAsync = createAsyncThunk(
         Proj_VenueName: payload.venueName,
         Proj_EventDate: payload.eventDate,
         Proj_Occupancy: payload.occupancy ? Number(payload.occupancy) : null,
+        // Audited as the creation method (Custom / AI-Assisted / Snap-a-Photos).
+        CreationMode: payload.creationMode || null,
       });
       return normalizeProject(created);
     } catch (err) {
@@ -169,11 +171,14 @@ export const removePlacementAsync = createAsyncThunk(
 
 export const autoArrangeAsync = createAsyncThunk(
   'projects/autoArrangeAsync',
-  async (projectId, { rejectWithValue }) => {
+  // Takes a bare project id (arrange what is on the canvas) or
+  // `{ projectId, generate: true }` (synthesise a layout from the headcount).
+  async (arg, { rejectWithValue }) => {
+    const { projectId, generate = false } = typeof arg === 'object' && arg !== null ? arg : { projectId: arg };
     try {
-      // The solver returns its own compliance verdict and any seating it could
+      // The solver returns its own compliance verdict and whatever it could
       // not fit, alongside the placements — see canvas/router.auto_arrange.
-      const res = await canvasApi.autoArrange(projectId);
+      const res = await canvasApi.autoArrange(projectId, { generate });
       return {
         projectId,
         placements: (res.placements || []).map(normalizePlacement),

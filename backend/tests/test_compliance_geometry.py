@@ -11,19 +11,24 @@ Run with:  .venv/Scripts/python.exe -m pytest tests/ -v
 import math
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.compliance.router import (  # noqa: E402
+    _aisle_gap,
     _cell_center,
+    _dist_point_obb,
     _dist_point_rect,
     _dist_point_segment,
     _distance_field,
     _door_center,
     _door_segment,
     _downhill_path,
+    _evaluate,
+    _obb_corners,
     _rect_gap,
     _simplify_path,
     _worst_reachable,
@@ -228,3 +233,165 @@ class TestSimplifyPath:
 
     def test_short_paths_pass_through(self):
         assert _simplify_path([(1.0, 1.0)]) == [(1.0, 1.0)]
+
+
+# ------------------------------------------------------- rotated footprints
+#
+# AsstP_X/Y is the top-left of the UNROTATED footprint; rotation is applied
+# about the asset's CENTRE, positive degrees clockwise — the convention the
+# Konva canvases (LayoutEditor.jsx:800-810) already draw with. These helpers
+# are what lets the rule engine measure the shape the planner actually sees.
+
+
+class TestObbCorners:
+    def test_unrotated_corners_are_the_top_left_clockwise_quad(self):
+        assert _obb_corners(0, 0, 2, 1, 0) == pytest.approx(
+            [(0, 0), (2, 0), (2, 1), (0, 1)])
+
+    def test_ninety_degrees_swaps_the_footprint_about_the_centre(self):
+        # 2x1 at (0,0): centre (1, 0.5), so 90 deg occupies [0.5,1.5]x[-0.5,1.5].
+        xs = [p[0] for p in _obb_corners(0, 0, 2, 1, 90)]
+        ys = [p[1] for p in _obb_corners(0, 0, 2, 1, 90)]
+        assert min(xs) == pytest.approx(0.5)
+        assert max(xs) == pytest.approx(1.5)
+        assert min(ys) == pytest.approx(-0.5)
+        assert max(ys) == pytest.approx(1.5)
+
+
+class TestDistPointObb:
+    def test_unrotated_matches_the_rect_math(self):
+        assert _dist_point_obb(5, 1, 0, 0, 2, 2, 0) == pytest.approx(
+            _dist_point_rect(5, 1, 0, 0, 2, 2))
+
+    def test_point_inside_is_zero(self):
+        assert _dist_point_obb(1, 0.5, 0, 0, 2, 1, 90) == pytest.approx(0.0)
+
+    def test_point_beside_a_rotated_rect(self):
+        # Same 90 deg footprint as above: x in [0.5, 1.5] -> 1.5 m to x=3.
+        assert _dist_point_obb(3, 0.5, 0, 0, 2, 1, 90) == pytest.approx(1.5)
+
+    def test_point_diagonal_from_a_rotated_corner(self):
+        # Corner (1.5, 1.5); the 3-4-5 triangle to (4.5, 5.5).
+        assert _dist_point_obb(4.5, 5.5, 0, 0, 2, 1, 90) == pytest.approx(5.0)
+
+
+class TestAisleGap:
+    def test_unrotated_pairs_keep_the_rect_gap(self):
+        assert _aisle_gap(0, 0, 1, 1, 0, 3, 0, 1, 1, 0) == pytest.approx(2.0)
+        assert _aisle_gap(0, 0, 1, 1, 0, 3, 0, 1, 1, 0) == pytest.approx(
+            _rect_gap(0, 0, 1, 1, 3, 0, 1, 1))
+
+    def test_half_turns_are_still_axis_aligned(self):
+        assert _aisle_gap(0, 0, 1, 1, 180, 3, 0, 1, 1, 180) == pytest.approx(2.0)
+
+    def test_diagonal_unrotated_pairs_remain_no_aisle(self):
+        assert _aisle_gap(0, 0, 1, 1, 0, 3, 3, 1, 1, 0) is None
+
+    def test_rotated_long_asset_narrows_the_passage(self):
+        # A 4x0.8 stage at (0,0) turned 90 deg occupies x in [1.6, 2.4];
+        # a 1x1 table at (3.5, 0.5) starts at x=3.5 -> 1.1 m of aisle.
+        assert _aisle_gap(0, 0, 4, 0.8, 90, 3.5, 0.5, 1, 1, 0) == pytest.approx(
+            1.1, abs=0.01)
+
+    def test_overlapping_rotated_shapes_form_no_aisle(self):
+        assert _aisle_gap(0, 0, 2, 2, 45, 0, 0, 2, 2, 0) is None
+
+
+class TestDistanceFieldRotatedBlockers:
+    def test_zero_degree_obb_blocks_exactly_like_a_rect(self):
+        seg = _door_segment({"wall": "bottom", "position": 10.0, "width": 1.2},
+                            TestDistanceField.W, TestDistanceField.H)
+        rects = [(0.0, 7.4, 18.0, 0.2)]
+        obbs = [(0.0, 7.4, 18.0, 0.2, 0)]
+        _, blk_rect, _, _, _ = _distance_field(
+            TestDistanceField.W, TestDistanceField.H, [seg], rects)
+        _, blk_obb, _, _, _ = _distance_field(
+            TestDistanceField.W, TestDistanceField.H, [seg], [], obbs=obbs)
+        assert blk_obb == blk_rect
+
+    def test_rotated_wall_seals_the_far_half_of_the_room(self):
+        """An 18x0.2 wall turned 90 deg is a 0.2 m vertical wall at x=9 that
+        spans the full height. Axis-aligned cell sampling would slip through
+        a wall thinner than a cell; the OBB test must catch it."""
+        W, H = 20.0, 15.0
+        seg = _door_segment({"wall": "bottom", "position": 10.0, "width": 1.2}, W, H)
+        obbs = [(0.0, 7.4, 18.0, 0.2, 90)]
+        dist, blk, gx, gy, cs = _distance_field(W, H, [seg], [], obbs=obbs)
+        # The wall column itself is blocked...
+        wall_idx = int(7.0 / cs) * gx + int(9.0 / cs)
+        assert blk[wall_idx]
+        # ...and a cell in the left half has no route to the bottom-centre door.
+        idx = int(7.0 / cs) * gx + int(1.0 / cs)
+        assert dist[idx] == math.inf
+        # Without the wall it is reachable through the middle of the room.
+        dist2, _, _, _, _ = _distance_field(W, H, [seg], [])
+        assert dist2[idx] != math.inf
+
+
+# ----------------------------------------------------- engine-level rotation
+
+class _Rule:
+    """Minimal FireCodeRule stand-in for the pure engine."""
+
+    def __init__(self, value, level="mandatory", section="Test 1", rid=1, title="Rule"):
+        self.Frcode_Value = value
+        self.Frcode_ComplianceLevel = level
+        self.Frcode_Section = section
+        self.Frcode_ID = rid
+        self.Frcode_Title = title
+
+
+def engine_inputs(placements, rules):
+    return {
+        "project": SimpleNamespace(Proj_OccupancyClass="A-1", Proj_Occupancy=50),
+        "width": 20.0,
+        "height": 15.0,
+        "doors": [{"id": "d1", "wall": "bottom", "position": 10.0,
+                   "width": 1.2, "type": "entrance"}],
+        "rules": rules,
+        "placements": placements,
+        "occupancy": 50,
+    }
+
+
+def _placement(pid, x, y, w, h, rotation=0, label="Asset",
+               category="Furniture & Seating", name="Asset"):
+    return {"id": pid, "x": x, "y": y, "w": w, "h": h, "rotation": rotation,
+            "label": label, "category": category, "name": name}
+
+
+class TestEngineRotation:
+    """The engine on the page must measure the shape the planner rotated."""
+
+    AISLE = {"Aisle_Width_Min": _Rule(1.12, rid=2, section="RA 9514 Test")}
+
+    def _aisle_violations(self, stage):
+        table = _placement(2, 2, 4, 1, 1, label="Table")
+        violations, _ = _evaluate(1, engine_inputs([stage, table], self.AISLE))
+        return [v for v in violations if "Aisle" in v["Vltn_Description"]]
+
+    def test_unrotated_stage_leaves_a_legal_aisle(self):
+        stage = _placement(1, 2, 2, 4, 0.8, rotation=0, label="Stage")
+        assert self._aisle_violations(stage) == []
+
+    def test_rotated_stage_crosses_the_aisle(self):
+        """The same stage turned 90 deg swings its 4 m length down past the
+        table: 0.6 m of passage where 1.12 m is required."""
+        stage = _placement(1, 2, 2, 4, 0.8, rotation=90, label="Stage")
+        assert self._aisle_violations(stage)
+
+    CLEARANCE = {"Exit_Clearance_Min": _Rule(1.5, rid=3, section="RA 9514 Test")}
+
+    def _clearance_violations(self, bench):
+        violations, _ = _evaluate(1, engine_inputs([bench], self.CLEARANCE))
+        return [v for v in violations if "clearance" in v["Vltn_Description"]]
+
+    def test_unrotated_bench_just_clears_the_door(self):
+        # Door centre is (10, 15); the bench's top edge is y=13.5 -> 1.5 m.
+        bench = _placement(1, 10, 13, 3, 0.5, rotation=0, label="Bench")
+        assert self._clearance_violations(bench) == []
+
+    def test_rotated_bench_enters_the_clearance_zone(self):
+        bench = _placement(1, 10, 13, 3, 0.5, rotation=90, label="Bench")
+        assert self._clearance_violations(bench)
+

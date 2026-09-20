@@ -167,8 +167,8 @@ const authSlice = createSlice({
           dateFormat: 'MM/DD/YYYY',
           units: 'metric',
           realTimeAuditor: true,
-          notifications: { push: true, email: true, sms: false },
-          digestFrequency: 'daily',
+          notifications: { push: true, sms: false },
+          theme: 'navy',
         },
         User_EngineConfig: {
           ruleSensitivity: 'standard',

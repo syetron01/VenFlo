@@ -25,6 +25,9 @@ from app.simulation.engine import (  # noqa: E402
     phase_buckets,
     run_simulation,
     seat_order,
+    _closest_point_on_rect,
+    _in_rect,
+    _project_out_of_rect,
     _seat_ring,
 )
 
@@ -105,6 +108,69 @@ def test_seat_order_is_a_permutation():
     for count in (0, 1, 6, 7, 10, 49, 600):
         order = seat_order(count)
         assert sorted(order) == list(range(count))
+
+
+# ------------------------------------------------------- rotated obstacles
+
+def test_rotated_seat_ring_turns_with_the_table():
+    base = _seat_ring(4.0, 3.0, 2.0, 1.0, 8, 0.55)
+    turned = _seat_ring(4.0, 3.0, 2.0, 1.0, 8, 0.55, 90)
+    cx, cy = 5.0, 3.5                                  # rect centre
+
+    def rot90(p):
+        dx, dy = p[0] - cx, p[1] - cy
+        return (cx - dy, cy + dx)
+
+    assert turned == pytest.approx([rot90(p) for p in base])
+
+
+def test_rotated_seat_ring_sits_outside_the_rotated_footprint():
+    rects = [(4.0, 3.0, 2.0, 1.0, 90)]                 # x in [4.5,5.5], y in [2.5,4.5]
+    ring = _seat_ring(4.0, 3.0, 2.0, 1.0, 8, 0.55, 90)
+    for sx, sy in ring:
+        assert not _in_rect(sx, sy, rects), "a seat landed inside the turned table"
+
+
+def test_point_inside_a_rotated_obstacle_is_detected():
+    rects = [(0.0, 0.0, 2.0, 1.0, 90)]                 # x in [0.5,1.5], y in [-0.5,1.5]
+    assert _in_rect(1.0, 0.5, rects)
+    assert not _in_rect(1.8, 0.5, rects)
+
+
+def test_projection_escapes_a_rotated_obstacle():
+    rects = [(0.0, 0.0, 2.0, 1.0, 90)]
+    x, y = _project_out_of_rect((1.0, 0.5), rects, 20.0, 15.0)
+    assert not _in_rect(x, y, rects)
+    # Centre to outside face is 0.5 m, plus the 0.5 m nudge.
+    assert math.hypot(x - 1.0, y - 0.5) == pytest.approx(1.0)
+
+
+def test_closest_point_on_a_rotated_rect():
+    # Rotated rect occupies x in [0.5,1.5]; the point to its right clamps onto
+    # the right face, not onto the unrotated footprint's edge.
+    assert _closest_point_on_rect(3.0, 0.5, 0.0, 0.0, 2.0, 1.0, 90) == \
+        pytest.approx((1.5, 0.5))
+
+
+def test_rotated_table_seats_its_occupants_outside_the_footprint():
+    placements = [{"x": 4.0, "y": 3.0, "w": 3.0, "h": 1.0, "rotation": 90,
+                   "seats": 6, "seat_radius": 0.55}]
+    rects = [(p["x"], p["y"], p["w"], p["h"], p["rotation"]) for p in placements]
+    seats = build_seats(placements, 20.0, 15.0, rects)
+    assert len(seats) == 6
+    for sx, sy in seats:
+        assert not _in_rect(sx, sy, rects)
+
+
+def test_obb_corners_match_the_compliance_engine():
+    """The crowd engine and the rule engine must cut the same shape out of the
+    room, or a layout could pass a check and still route a crowd through the
+    furniture (or vice versa)."""
+    from app.compliance.router import _obb_corners as compliance_corners
+    from app.simulation.engine import _obb_corners as engine_corners
+    assert engine_corners(4.0, 3.0, 2.0, 1.0, 90) == \
+        pytest.approx(compliance_corners(4.0, 3.0, 2.0, 1.0, 90))
+
 
 
 # ------------------------------------------------------- distribution parsing

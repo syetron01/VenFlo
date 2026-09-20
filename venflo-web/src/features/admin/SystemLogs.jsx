@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { setLogFilters, flushLogs, updateAdminSettings } from '../../store/adminSlice';
+import { formatDateTime } from '../../utils/datetime';
+import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 
 const PRESETS = ['All Activity', 'Failed Logins', 'Account Changes', 'Fire Code Edits', 'Critical Only', 'Last 24 Hours'];
 const PAGE_SIZE = 10;
@@ -9,6 +11,7 @@ export default function SystemLogs() {
   const dispatch = useDispatch();
   const { systemLogs, logFilters, adminSettings } = useSelector((state) => state.admin);
   const { users } = useSelector((state) => state.auth);
+  const dtPrefs = useDateTimePrefs();
   const [selectedLog, setSelectedLog] = useState(null);
   const [showFlushConfirm, setShowFlushConfirm] = useState(false);
   const [flushText, setFlushText] = useState('');
@@ -39,7 +42,7 @@ export default function SystemLogs() {
       if (now - new Date(log.SysL_CreatedAt).getTime() > HOUR_24) return false;
     }
     if (logFilters.preset === 'Failed Logins' && !/fail/i.test(log.SysL_Event)) return false;
-    if (logFilters.preset === 'Account Changes' && log.SysL_Module !== 'Manage Accounts') return false;
+    if (logFilters.preset === 'Account Changes' && !['Manage Accounts', 'Account'].includes(log.SysL_Module)) return false;
     if (logFilters.preset === 'Fire Code Edits' && log.SysL_Module !== 'Fire Code Module') return false;
     if (search) {
       const q = search.toLowerCase();
@@ -211,7 +214,7 @@ export default function SystemLogs() {
             {paged.map((log) => (
               <tr key={log.SysL_ID} className="border-b border-venflo-border last:border-b-0 hover:bg-[#FBFBFD] cursor-pointer"
                 onClick={() => setSelectedLog(log)}>
-                <td className="px-4 py-3 text-[12.5px]">{new Date(log.SysL_CreatedAt).toLocaleString()}</td>
+                  <td className="px-4 py-3 text-[12.5px]">{formatDateTime(log.SysL_CreatedAt, dtPrefs)}</td>
                 <td className="px-4 py-3 text-[12.5px]">{log.SysL_Event}</td>
                 <td className="px-4 py-3">
                   <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold ${
@@ -263,7 +266,7 @@ export default function SystemLogs() {
             </div>
             <div className="p-5 space-y-2.5 text-[13px]">
               <div><span className="font-bold text-venflo-text-soft">Event:</span> <span className="text-venflo-gray-900">{selectedLog.SysL_Event}</span></div>
-              <div><span className="font-bold text-venflo-text-soft">Timestamp:</span> <span className="text-venflo-gray-900">{new Date(selectedLog.SysL_CreatedAt).toLocaleString()}</span></div>
+                <div><span className="font-bold text-venflo-text-soft">Timestamp:</span> <span className="text-venflo-gray-900">{formatDateTime(selectedLog.SysL_CreatedAt, dtPrefs)}</span></div>
               <div><span className="font-bold text-venflo-text-soft">Severity:</span> <span className="text-venflo-red font-semibold capitalize">{selectedLog.SysL_Severity}</span></div>
               <div><span className="font-bold text-venflo-text-soft">User:</span> <span className="text-venflo-gray-900">{userName(selectedLog.SysL_UserID)}</span></div>
               <div><span className="font-bold text-venflo-text-soft">IP Address:</span> <span className="text-venflo-gray-900 font-mono">{selectedLog.SysL_IP || 'internal'}</span></div>

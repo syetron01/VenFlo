@@ -1,7 +1,8 @@
 import { useEffect, useState, useRef } from 'react';
 import { useParams } from 'react-router-dom';
-import { Stage, Layer, Rect, Line, Circle, Text as KText } from 'react-konva';
+import { Stage, Layer, Group, Rect, Line, Circle, Text as KText } from 'react-konva';
 import { shareApi } from '../../api/endpoints';
+import { formatDateLong, formatDateTime } from '../../utils/datetime';
 import './ResponderBrief.css';
 
 /**
@@ -334,7 +335,7 @@ function BriefBody({ brief }) {
           {compliance.safety_score != null && ` Safety score ${Math.round(compliance.safety_score)}%.`}
           {compliance.unresolved_total > 0 && ` ${compliance.unresolved_total} unresolved finding${compliance.unresolved_total === 1 ? '' : 's'} in total.`}
         </p>
-        <p>View-only. Generated {new Date(brief.generated_at).toLocaleString()}.</p>
+          <p>View-only. Generated {formatDateTime(brief.generated_at)}.</p>
       </footer>
     </Shell>
   );
@@ -387,8 +388,15 @@ function FloorPlan({ venue, exits, layout, bottleneck, violations }) {
             const w = (p.w || 1) * scale;
             const h = (p.h || 1) * scale;
             return (
-              <Rect key={p.id} x={px(p.x)} y={py(p.y)} width={w} height={h}
-                    fill="#28303E" stroke="#39445A" strokeWidth={1} cornerRadius={2} />
+              <Group key={p.id} x={px(p.x)} y={py(p.y)}>
+                {/* Turned about its centre, as the planner drew it — a
+                    responder reading the plan needs the same shape. */}
+                <Group x={w / 2} y={h / 2} offsetX={w / 2} offsetY={h / 2}
+                       rotation={p.rotation || 0}>
+                  <Rect width={w} height={h}
+                        fill="#28303E" stroke="#39445A" strokeWidth={1} cornerRadius={2} />
+                </Group>
+              </Group>
             );
           })}
           {(layout.placements || []).map((p) => {
@@ -396,10 +404,15 @@ function FloorPlan({ venue, exits, layout, bottleneck, violations }) {
             const h = (p.h || 1) * scale;
             if (w < 56 || h < 18 || !p.label) return null;
             return (
-              <KText key={`l${p.id}`} x={px(p.x)} y={py(p.y) + h / 2 - 6}
-                     width={w} align="center" text={String(p.label).toUpperCase()}
-                     fontSize={9.5} fontFamily="IBM Plex Mono, monospace"
-                     fill="#94A0B5" listening={false} />
+              <Group key={`l${p.id}`} x={px(p.x)} y={py(p.y)}>
+                <Group x={w / 2} y={h / 2} offsetX={w / 2} offsetY={h / 2}
+                       rotation={p.rotation || 0}>
+                  <KText x={0} y={h / 2 - 6}
+                         width={w} align="center" text={String(p.label).toUpperCase()}
+                         fontSize={9.5} fontFamily="IBM Plex Mono, monospace"
+                         fill="#94A0B5" listening={false} />
+                </Group>
+              </Group>
             );
           })}
 
@@ -594,9 +607,7 @@ function inward(wall, x, y, d) {
 function isoDate(s) {
   const [y, m, d] = String(s).split('-').map(Number);
   if (!y || !m || !d) return s;
-  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(undefined, {
-    timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric',
-  });
+  return formatDateLong(s);
 }
 
 function ago(iso) {

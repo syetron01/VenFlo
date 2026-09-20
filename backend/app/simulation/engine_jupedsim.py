@@ -25,7 +25,8 @@ seated crowd while the physics, the heatmap, the bottleneck and the peak-crowd
 metrics see only the walkers. That mirrors the builtin engine, which drops
 seated agents from its spatial hash for the same reason.
 
-Geometry: the room rect minus placement rects (shapely polygon with holes);
+Geometry: the room rect minus placement footprints (shapely polygon with
+holes, rotated placements cut out as rotated polygons);
 exit stages are 0.3 m-deep boxes floating just INSIDE each exit door opening
 with a gap from the wall (jupedsim requires exits fully inside the walkable
 area — flush or straddling stages fail). Zone anchors often sit inside
@@ -40,7 +41,7 @@ import math
 
 import jupedsim as jps
 from jupedsim.serialization import TrajectoryWriter
-from shapely.geometry import Point, box
+from shapely.geometry import Point, Polygon, box
 from shapely.ops import unary_union
 
 # Contract source + reusable pure helpers/constants (no circular imports)
@@ -54,7 +55,7 @@ from app.simulation.engine import (
     BALK_AFTER, QUEUE_SLOTS, QUEUE_SPACING,
     SERVICE_FOOD, SERVICE_REGISTRATION,
     _centers_dist2, _door_inside_point, _empty_result, _grid_spawn, _jitter_around,
-    _nearest_exit, _patience_factor, _resolve_anchors, _seat_ring,
+    _nearest_exit, _obb_corners, _patience_factor, _resolve_anchors, _seat_ring,
     normalize_distribution, phase_buckets, seat_order,
 )
 
@@ -161,11 +162,18 @@ class _MemTrajectoryWriter(TrajectoryWriter):
 # ---------------------------------------------------------------------------
 
 def _build_geometry(w, h, placements):
-    """Walkable area = room minus placement holes (shapely), with cleanup."""
+    """Walkable area = room minus placement footprints (shapely), with cleanup.
+
+    Placements are cut out as their ROTATED footprint — the shape the canvas
+    draws — so a turned stage is an obstacle the crowd walks around exactly as
+    the planner sees it.
+    """
     room = box(0.0, 0.0, w, h)
     holes = []
     for p in placements:
-        hole = box(p["x"], p["y"], p["x"] + p["w"], p["y"] + p["h"]).intersection(room)
+        corners = _obb_corners(float(p["x"]), float(p["y"]), float(p["w"]),
+                               float(p["h"]), float(p.get("rotation") or 0))
+        hole = Polygon(corners).intersection(room)
         if not hole.is_empty and hole.area > 1e-9:
             holes.append(hole)
     try:
@@ -351,7 +359,7 @@ def _build_seats(placements, walkable, holes, w, h):
         except (TypeError, ValueError):
             radius = SEAT_RADIUS
         ring = _seat_ring(float(p["x"]), float(p["y"]), float(p["w"]), float(p["h"]),
-                          count, radius)
+                          count, radius, float(p.get("rotation") or 0))
         for pt in ring:
             _append_seat(seats, _project(pt, walkable, holes, w, h))
     return seats

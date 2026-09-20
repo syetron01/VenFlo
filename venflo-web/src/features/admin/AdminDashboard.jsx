@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useSelector } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
+import { formatDateTime } from '../../utils/datetime';
+import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 
 /* Prototype-style pill + dot components */
 function LivePill({ children, tone = 'green' }) {
@@ -26,6 +28,7 @@ export default function AdminDashboard() {
   const { systemLogs, adminSettings } = useSelector((state) => state.admin);
   const { fireCodeRules } = useSelector((state) => state.compliance);
   const navigate = useNavigate();
+  const dtPrefs = useDateTimePrefs();
 
   const activeUsers = users.filter((u) => u.User_Status === 'active');
   const criticalLogs = systemLogs.filter((l) => l.SysL_Severity === 'critical');
@@ -125,7 +128,7 @@ export default function AdminDashboard() {
           <tbody>
             {recentCritical.map((log) => (
               <tr key={log.SysL_ID} className="border-b border-venflo-border last:border-b-0">
-                <td className="py-2.5 pr-3 text-[12.5px]">{new Date(log.SysL_CreatedAt).toLocaleString()}</td>
+                  <td className="py-2.5 pr-3 text-[12.5px]">{formatDateTime(log.SysL_CreatedAt, dtPrefs)}</td>
                 <td className="py-2.5 pr-3 text-[12.5px]">{log.SysL_Event}</td>
                 <td className="py-2.5 pr-3">
                   <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-venflo-red">
@@ -162,7 +165,7 @@ export default function AdminDashboard() {
             </div>
             <div className="p-5 space-y-2.5 text-[13px]">
               <div><span className="font-bold text-venflo-text-soft">Event:</span> <span className="text-venflo-gray-900">{selectedLog.SysL_Event}</span></div>
-              <div><span className="font-bold text-venflo-text-soft">Timestamp:</span> <span className="text-venflo-gray-900">{new Date(selectedLog.SysL_CreatedAt).toLocaleString()}</span></div>
+                <div><span className="font-bold text-venflo-text-soft">Timestamp:</span> <span className="text-venflo-gray-900">{formatDateTime(selectedLog.SysL_CreatedAt, dtPrefs)}</span></div>
               <div><span className="font-bold text-venflo-text-soft">Severity:</span> <span className="text-venflo-red font-semibold capitalize">{selectedLog.SysL_Severity}</span></div>
               <div><span className="font-bold text-venflo-text-soft">Module:</span> <span className="text-venflo-gray-900">{selectedLog.SysL_Module}</span></div>
               <div><span className="font-bold text-venflo-text-soft">IP Address:</span> <span className="text-venflo-gray-900">{selectedLog.SysL_IP || 'internal'}</span></div>

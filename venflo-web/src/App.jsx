@@ -4,6 +4,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import { fetchProfile, logout } from './store/authSlice';
 import { getToken, setUnauthorizedHandler } from './api/client';
 import ErrorBoundary from './components/ErrorBoundary';
+import ThemeSync from './components/ThemeSync';
 import PlannerLayout from './layouts/PlannerLayout';
 import AdminLayout from './layouts/AdminLayout';
 import Landing from './features/auth/Landing';
@@ -80,6 +81,7 @@ export default function App() {
 
   return (
     <ErrorBoundary>
+    <ThemeSync />
     <Routes>
       {/* Public */}
       <Route path="/" element={<PublicRoute><Landing /></PublicRoute>} />

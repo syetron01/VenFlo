@@ -20,8 +20,8 @@ export const mockUsers = [
       dateFormat: 'MM/DD/YYYY',
       units: 'metric',
       realTimeAuditor: true,
-      notifications: { push: true, email: true, sms: false },
-      digestFrequency: 'daily',
+      notifications: { push: true, sms: false },
+      theme: 'navy',
     },
     User_EngineConfig: {
       ruleSensitivity: 'standard',
@@ -50,8 +50,8 @@ export const mockUsers = [
       dateFormat: 'MM/DD/YYYY',
       units: 'metric',
       realTimeAuditor: true,
-      notifications: { push: true, email: false, sms: false },
-      digestFrequency: 'weekly',
+      notifications: { push: true, sms: false },
+      theme: 'teal',
     },
     User_EngineConfig: {
       ruleSensitivity: 'standard',
@@ -535,12 +535,6 @@ export const mockSessions = [
   { id: 's1', device: 'Chrome on Windows', location: 'Mandaue City, PH', lastActive: 'Active now', isCurrent: true, icon: 'monitor' },
   { id: 's2', device: 'VenFlo Mobile — iOS', location: 'Cebu City, PH', lastActive: 'Last active 2 days ago', isCurrent: false, icon: 'smartphone' },
   { id: 's3', device: 'Safari on macOS', location: 'Manila, PH', lastActive: 'Last active 5 days ago', isCurrent: false, icon: 'monitor' },
-];
-
-// Mock Muted Projects
-export const mockMutedProjects = [
-  { id: 'mp1', name: 'Wedding Event Floor Plan', venue: 'Cebu Grand Ballroom', completedDate: 'Completed Jun 2026' },
-  { id: 'mp2', name: 'Barangay Fiesta 2025', venue: 'Mandaue Sports Complex', completedDate: 'Completed Dec 2025' },
 ];
 
 // Mock Simulation Data (for Premium users, offline fallback)

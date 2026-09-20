@@ -18,6 +18,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.compliance.autoresolve import (  # noqa: E402
+    _candidates,
     _clears_doors,
     _clears_neighbours,
     _find_spot,
@@ -36,10 +37,37 @@ DOORS = [
 AISLE, CLEAR = 1.12, 1.5
 
 
-def table(pid, x, y, w=1.5, h=1.5, label=None):
-    return {"id": pid, "x": x, "y": y, "w": w, "h": h,
+def table(pid, x, y, w=1.5, h=1.5, label=None, rot=0):
+    return {"id": pid, "x": x, "y": y, "w": w, "h": h, "rotation": rot,
             "label": label or f"Table {pid}", "category": "Furniture & Seating",
             "name": "Round Table (6-seater)"}
+
+
+class TestRotationAwareConstraints:
+    """Auto-resolve must judge the same rotated footprint the rule engine does,
+    or it will 'fix' a layout by moving a turned asset into a smaller gap."""
+
+    def test_rotated_stage_narrows_the_aisle(self):
+        stage = table(1, 2.0, 2.0, w=4.0, h=0.8, label="Stage", rot=0)
+        neighbour = table(2, 2.0, 4.0)                    # 1.2 m below
+        assert _clears_neighbours(stage["x"], stage["y"], stage, [neighbour], AISLE)
+        stage["rotation"] = 90                            # swings down to y=4.4
+        assert not _clears_neighbours(stage["x"], stage["y"], stage, [neighbour], AISLE)
+
+    def test_rotated_bench_enters_the_door_clearance(self):
+        bench = table(1, 10.0, 13.0, w=3.0, h=0.5, label="Bench", rot=0)
+        assert _clears_doors(bench["x"], bench["y"], bench, DOORS, W, H, CLEAR)
+        bench["rotation"] = 90
+        assert not _clears_doors(bench["x"], bench["y"], bench, DOORS, W, H, CLEAR)
+
+    def test_candidates_use_the_rotated_bounding_box(self):
+        # A 4x0.8 stage turned 90 deg has a 0.8 m-wide footprint, so its
+        # top-left may sit closer to the top wall than an unrotated one could.
+        stage = table(1, 0.0, 0.0, w=4.0, h=0.8, label="Stage", rot=90)
+        cands = _candidates(stage, W, H)
+        # Rotated half-height is 2.0 -> top-left y must leave the corners
+        # inside: y >= WALL_MARGIN + (2.0 - 0.4).
+        assert min(c[2] for c in cands) == pytest.approx(0.1 + 2.0 - 0.4)
 
 
 class TestConstraints:

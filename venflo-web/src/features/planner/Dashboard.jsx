@@ -649,6 +649,8 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
         // measures against. Every path collects it now — the manual form used
         // to ship the untouched default of 100 with no field to change it.
         occupancy: Number(guests),
+        // Which setup path created the project — the audit trail records it.
+        creationMode: step,
       })).unwrap();
     } catch (err) {
       setError(typeof err === 'string' ? err : 'Could not create the project. Try again.');
@@ -678,7 +680,9 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
 
     setBusy(true);
     try {
-      await dispatch(autoArrangeAsync(project.Proj_ID)).unwrap();
+      // A brand-new project has an empty canvas, so this is the one place
+      // the solver is asked to generate rather than arrange.
+      await dispatch(autoArrangeAsync({ projectId: project.Proj_ID, generate: true })).unwrap();
       navigate(review, { state: { mode: 'assist' } });
     } catch (err) {
       // The project exists — say so, rather than implying nothing happened.

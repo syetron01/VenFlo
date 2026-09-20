@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { stageRuleChange, commitRuleChange, rollbackRule, discardRuleChange } from '../../store/complianceSlice';
-import { commitRuleAsync, rollbackRuleAsync } from '../../store/adminSlice';
+import { rollbackRule, fetchRules } from '../../store/complianceSlice';
+import { commitRulesAsync, rollbackRuleAsync } from '../../store/adminSlice';
+import { formatDate } from '../../utils/datetime';
+import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 
 /* Safety metric categories (prototype layout) */
 const SAFETY_METRICS = [
@@ -13,49 +15,68 @@ const SAFETY_METRICS = [
 
 export default function FireCodeRules() {
   const dispatch = useDispatch();
-  const { fireCodeRules, ruleVersionHistory } = useSelector((state) => state.compliance);
+  const { fireCodeRules } = useSelector((state) => state.compliance);
+  const dtPrefs = useDateTimePrefs();
 
-  /* Staged local changes: { [ruleId]: newValue } */
+  /* Staged local changes: { [ruleId]: newValue }; `drafts` keeps the raw text
+     the admin is typing so a half-typed number survives a re-render and
+     Discard can put the input back. */
   const [stagedChanges, setStagedChanges] = useState({});
+  const [drafts, setDrafts] = useState({});
   const [showCommitModal, setShowCommitModal] = useState(false);
   const [showRollbackModal, setShowRollbackModal] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [committing, setCommitting] = useState(false);
+  const [commitError, setCommitError] = useState('');
+  const [toast, setToast] = useState('');
 
+  /* Frcode_ID is an API integer; Object.entries gives string keys, so both
+     sides have to be compared as strings or the review list is always empty
+     and the Commit button never enables. */
   const changedRules = Object.entries(stagedChanges)
-    .map(([id, newValue]) => ({ rule: fireCodeRules.find((r) => r.Frcode_ID === id), newValue }))
+    .map(([id, newValue]) => ({ rule: fireCodeRules.find((r) => String(r.Frcode_ID) === String(id)), newValue }))
     .filter((x) => x.rule);
 
-  const handleValueChange = (ruleId, rawValue) => {
+  const handleValueChange = (rule, rawValue) => {
+    setDrafts({ ...drafts, [rule.Frcode_ID]: rawValue });
     const val = parseFloat(rawValue);
-    const rule = fireCodeRules.find((r) => r.Frcode_ID === ruleId);
-    if (isNaN(val) || !rule) return;
-    if (val === rule.Frcode_CurrentValue) {
-      // Revert to unchanged
-      const next = { ...stagedChanges };
-      delete next[ruleId];
-      setStagedChanges(next);
-    } else {
-      setStagedChanges({ ...stagedChanges, [ruleId]: val });
-    }
+    const next = { ...stagedChanges };
+    if (Number.isFinite(val) && val !== rule.Frcode_CurrentValue) next[rule.Frcode_ID] = val;
+    else delete next[rule.Frcode_ID];
+    setStagedChanges(next);
   };
 
   const handleDiscard = () => {
     setStagedChanges({});
-    dispatch(discardRuleChange());
+    setDrafts({});
+    setCommitError('');
   };
 
+  /* Commit every staged rule in one atomic request, then re-read the rules so
+     the version number and timestamp come from the server. The server also
+     fans out a regulatory notification to every active user, so on failure
+     nothing is saved and everything stays staged with the error shown. */
   const handleConfirmCommit = async () => {
-    for (const { rule, newValue } of changedRules) {
-      dispatch(stageRuleChange({ ruleId: rule.Frcode_ID, newValue }));
-      dispatch(commitRuleChange());
-      try {
-        await dispatch(commitRuleAsync({ ruleId: rule.Frcode_ID, newValue })).unwrap();
-      } catch {
-        /* API offline — local commit already applied */
-      }
+    if (committing) return;
+    setCommitting(true);
+    setCommitError('');
+    try {
+      const res = await dispatch(commitRulesAsync(
+        changedRules.map(({ rule, newValue }) => ({ rule_id: rule.Frcode_ID, new_value: newValue }))
+      )).unwrap();
+      await dispatch(fetchRules());
+      setStagedChanges({});
+      setDrafts({});
+      setShowCommitModal(false);
+      const n = res.rules.length;
+      const users = res.notified;
+      setToast(`${n} rule change${n === 1 ? '' : 's'} committed — ${users} user${users === 1 ? '' : 's'} notified.`);
+      setTimeout(() => setToast(''), 3600);
+    } catch (err) {
+      setCommitError(err || 'Could not commit the changes — nothing was saved.');
+    } finally {
+      setCommitting(false);
     }
-    setStagedChanges({});
-    setShowCommitModal(false);
   };
 
   const handleConfirmRollback = async () => {
@@ -116,8 +137,8 @@ export default function FireCodeRules() {
                     <input
                       type="number"
                       step="0.01"
-                      defaultValue={rule.Frcode_CurrentValue}
-                      onChange={(e) => handleValueChange(rule.Frcode_ID, e.target.value)}
+                      value={drafts[rule.Frcode_ID] ?? String(rule.Frcode_CurrentValue)}
+                      onChange={(e) => handleValueChange(rule, e.target.value)}
                       className={`w-20 px-3 py-2 border rounded-lg text-[13px] text-right font-semibold outline-none transition-colors ${
                         isChanged ? 'border-venflo-accent bg-venflo-accent-light text-venflo-accent' : 'border-venflo-border text-venflo-gray-900'
                       }`}
@@ -155,7 +176,7 @@ export default function FireCodeRules() {
                 </div>
               ))}
               <p className="text-[11.5px] text-venflo-text-soft leading-relaxed">
-                Committing will propagate these changes to all active and future projects, and trigger automatic re-validation of live floor plans.
+                All active planners and administrators will be notified to review and apply the update — applying re-checks a project against the new thresholds.
               </p>
             </div>
           )}
@@ -171,7 +192,7 @@ export default function FireCodeRules() {
               className={`px-5 py-2 rounded-lg text-[12px] font-bold transition-colors ${
                 changedRules.length > 0 ? 'bg-venflo-blue text-white hover:bg-venflo-blue-light' : 'bg-venflo-blue/50 text-white/70 cursor-not-allowed'
               }`}>
-              Commit and Propagate
+              Commit Changes
             </button>
           </div>
         </div>
@@ -208,13 +229,13 @@ export default function FireCodeRules() {
         <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(14,23,64,0.55)' }} onClick={() => setShowCommitModal(false)}>
           <div className="bg-white rounded-xl w-[500px]" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between p-5 border-b border-venflo-border">
-              <h3 className="text-[15px] font-bold text-venflo-gray-900">Commit and Propagate</h3>
+              <h3 className="text-[15px] font-bold text-venflo-gray-900">Commit Changes</h3>
               <button onClick={() => setShowCommitModal(false)} className="text-venflo-text-soft">✕</button>
             </div>
             <div className="p-5 space-y-4">
               <div className="bg-venflo-navy-tint rounded-lg p-4 text-center">
-                <p className="text-[32px] font-bold text-venflo-blue" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>24</p>
-                <p className="text-[12px] text-venflo-blue/70 font-semibold">live projects will be re-validated against the new parameters</p>
+                <p className="text-[32px] font-bold text-venflo-blue" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>{changedRules.length}</p>
+                <p className="text-[12px] text-venflo-blue/70 font-semibold">parameter change{changedRules.length === 1 ? '' : 's'} — every active planner and administrator will be notified to review and apply them</p>
               </div>
               <div className="space-y-2">
                 {changedRules.map(({ rule, newValue }) => (
@@ -227,12 +248,23 @@ export default function FireCodeRules() {
                 ))}
               </div>
               <div className="bg-venflo-accent-light border border-venflo-accent/30 rounded-lg p-3.5 text-[12px] text-venflo-accent leading-relaxed">
-                Projects currently passing may return new violations once re-validated. This action is versioned — you can roll back afterward if needed.
+                Projects currently passing may return new violations once the update is applied. This action is versioned — you can roll back afterward if needed.
               </div>
+              {commitError && (
+                <div className="bg-venflo-red-tint border border-[#F3C9C9] rounded-lg p-3.5 text-[12px] text-venflo-red leading-relaxed">
+                  {commitError}
+                </div>
+              )}
             </div>
             <div className="p-5 border-t border-venflo-border flex justify-end gap-3">
-              <button onClick={() => setShowCommitModal(false)} className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC]">Cancel</button>
-              <button onClick={handleConfirmCommit} className="px-5 py-2 bg-venflo-blue text-white rounded-lg text-[12px] font-bold hover:bg-venflo-blue-light">Confirm Commit &amp; Propagate</button>
+              <button onClick={() => setShowCommitModal(false)} disabled={committing}
+                className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC] disabled:opacity-50">
+                Cancel
+              </button>
+              <button onClick={handleConfirmCommit} disabled={committing}
+                className="px-5 py-2 bg-venflo-blue text-white rounded-lg text-[12px] font-bold hover:bg-venflo-blue-light disabled:opacity-60">
+                {committing ? 'Committing…' : 'Confirm Commit'}
+              </button>
             </div>
           </div>
         </div>
@@ -285,7 +317,7 @@ export default function FireCodeRules() {
                         {i === 0 && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-venflo-green-tint text-venflo-green">current</span>}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-[12.5px] text-venflo-text-soft">{rule.Frcode_LastUpdated ? new Date(rule.Frcode_LastUpdated).toLocaleDateString() : '—'}</td>
+                    <td className="px-4 py-3 text-[12.5px] text-venflo-text-soft">{rule.Frcode_LastUpdated ? formatDate(rule.Frcode_LastUpdated, dtPrefs) : '—'}</td>
                     <td className="px-4 py-3 text-[12.5px] text-venflo-text-soft">System Administrator</td>
                     <td className="px-4 py-3 text-[12.5px] text-venflo-gray-900">{rule.Frcode_Description?.slice(0, 60)}…</td>
                   </tr>
@@ -296,6 +328,12 @@ export default function FireCodeRules() {
               <button onClick={() => setShowHistoryModal(false)} className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC]">Close</button>
             </div>
           </div>
+        </div>
+      )}
+      {/* Toast */}
+      {toast && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-venflo-blue text-white px-6 py-3 rounded-lg text-[13px] font-semibold shadow-lg">
+          {toast}
         </div>
       )}
     </div>

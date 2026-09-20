@@ -1,0 +1,47 @@
+"""System log writer.
+
+Every audit entry names an actor (`source`) and, for account-scoped events,
+the account it concerns (`subject`). The per-user audit trail reads both — an
+administrator blocking a planner shows up in the planner's trail even though
+the administrator is the source.
+"""
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import SystemLog
+
+# How the dashboard presents each project creation path. The API receives the
+# short ids; the log reads as the planner saw it.
+CREATION_MODE_LABELS = {
+    "manual": "Custom",
+    "assist": "AI-Assisted",
+    "capture": "Snap-a-Photos",
+}
+
+
+def creation_mode_label(mode: str | None) -> str | None:
+    return CREATION_MODE_LABELS.get(mode)
+
+
+def write_log(
+    db: AsyncSession,
+    *,
+    severity: str,
+    module: str,
+    event: str,
+    source: int | None = None,
+    subject: int | None = None,
+    detail: str | None = None,
+    ip: str | None = None,
+) -> None:
+    """Stage a log entry. The caller owns the commit, so the entry lands in
+    the same transaction as the change it describes."""
+    db.add(SystemLog(
+        SysLog_Severity=severity,
+        SysLog_Module=module,
+        SysLog_Event=event,
+        SysLog_Detail=detail,
+        SysLog_Source=source,
+        SysLog_Subject=subject,
+        SysLog_IPAddress=ip,
+    ))

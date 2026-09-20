@@ -11,7 +11,6 @@ const initialState = {
   kbArticles: [],      // hydrated by fetchArticles
   guidelineStages: [], // hydrated by fetchGuidelines
   occupancyFactors: [], // hydrated by fetchOccupancyFactors (derived from live rules)
-  mutedProjects: [],
   pendingRuleChanges: null, // { ruleId, newValue, oldValue }
   nlpQueryHistory: [],
   checkSummary: {}, // keyed by project id — latest engine run summary
@@ -284,14 +283,6 @@ const complianceSlice = createSlice({
         stage.items[itemIndex].done = !stage.items[itemIndex].done;
       }
     },
-    // Muted Projects
-    unmuteProject(state, action) {
-      state.mutedProjects = state.mutedProjects.filter((p) => p.id !== action.payload);
-    },
-    addMutedProject(state, action) {
-      const exists = state.mutedProjects.find((p) => p.id === action.payload.id);
-      if (!exists) state.mutedProjects.push(action.payload);
-    },
     // NLP Query
     addNlpQuery(state, action) {
       const { query, response } = action.payload;
@@ -396,7 +387,7 @@ const complianceSlice = createSlice({
 export const {
   stageRuleChange, commitRuleChange, rollbackRule, discardRuleChange,
   resolveViolation, togglePinArticle, toggleGuidelineItem,
-  unmuteProject, addMutedProject, addNlpQuery,
+  addNlpQuery,
 } = complianceSlice.actions;
 
 export default complianceSlice.reducer;

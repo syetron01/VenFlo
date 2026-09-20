@@ -14,6 +14,7 @@ from app.schemas import ProjectCreate, ProjectUpdate, ProjectOut, ProjectListOut
 from app.auth.middleware import get_current_user
 from app.occupancy import normalize_occupancy_class
 from app.ownership import get_owned_project
+from app.system_log import write_log, creation_mode_label
 from database import get_db
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -102,6 +103,14 @@ async def create_project(
         Proj_OccupancyClass=normalize_occupancy_class(data.Proj_OccupancyClass),
     )
     db.add(project)
+    # Flush so the audit entry can name the project that was created.
+    await db.flush()
+    label = creation_mode_label(data.CreationMode)
+    venue = f" · venue: {project.Proj_VenueName}" if project.Proj_VenueName else ""
+    write_log(db, severity="info", module="Projects",
+              event=f"Project created — {label}" if label else "Project created",
+              source=current_user.User_ID, subject=current_user.User_ID,
+              detail=f"'{project.Proj_Name}'{venue}")
     await db.commit()
     await db.refresh(project)
     return _project_to_response(project)
@@ -147,6 +156,9 @@ async def delete_project(
 ):
     project = await _get_owned_project(proj_id, current_user.User_ID, db)
     project.Proj_DeletedAt = func.now()
+    write_log(db, severity="warning", module="Projects", event="Project deleted",
+              source=current_user.User_ID, subject=current_user.User_ID,
+              detail=f"'{project.Proj_Name}'")
     await db.commit()
 
 

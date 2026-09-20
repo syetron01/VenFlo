@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { addAsset, updateAsset, deleteAsset, addVenueType, updateVenueType, deleteVenueType, duplicateVenueType } from '../../store/assetSlice';
 import { canvasApi } from '../../api/endpoints';
+import { formatDate } from '../../utils/datetime';
+import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 
 const CATEGORY_CHIP = {
   'Furniture & Seating': 'bg-venflo-navy-tint text-venflo-blue',
@@ -15,6 +17,7 @@ const CATEGORY_CHIP = {
 export default function DisplayManagement() {
   const dispatch = useDispatch();
   const { assets, venueTypes } = useSelector((state) => state.assets);
+  const dtPrefs = useDateTimePrefs();
 
   /* Asset modal state */
   const [assetModal, setAssetModal] = useState(null); // { mode: 'create'|'edit', asset? }
@@ -272,7 +275,7 @@ export default function DisplayManagement() {
                 </td>
                 <td className="px-5 py-3 text-[12.5px] text-venflo-text-soft">{vt.VenuT_AssetCount || 0} assets</td>
                 <td className="px-5 py-3 text-[12.5px] text-venflo-text-soft">
-                  {vt.VenuT_LastModified ? new Date(vt.VenuT_LastModified).toLocaleDateString() : '—'}
+                  {vt.VenuT_LastModified ? formatDate(vt.VenuT_LastModified, dtPrefs) : '—'}
                 </td>
                 <td className="px-5 py-3">
                   <div className="flex gap-3">

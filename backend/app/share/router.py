@@ -48,6 +48,7 @@ from app.models import (
 from app.occupancy import normalize_occupancy_class
 from app.ownership import get_owned_project
 from app.share.security import generate_token, hash_passcode, verify_passcode
+from app.system_log import write_log
 from database import get_db
 
 router = APIRouter(prefix="/share", tags=["share"])
@@ -93,8 +94,7 @@ async def create_share_link(
     most one live token. Re-sharing therefore invalidates old QR codes — the
     behaviour you want when a printed code leaves the building.
     """
-    await get_owned_project(proj_id, current_user.User_ID, db)
-
+    project = await get_owned_project(proj_id, current_user.User_ID, db)
     existing = await db.execute(
         select(SharedLink).where(
             SharedLink.Proj_ID == proj_id,
@@ -116,6 +116,10 @@ async def create_share_link(
         Shrlk_IsActive=True,
     )
     db.add(link)
+    write_log(db, severity="info", module="Sharing",
+              event=f"Share link generated for '{project.Proj_Name}'",
+              source=current_user.User_ID, subject=current_user.User_ID,
+              detail="Passcode set" if body.passcode else "No passcode")
     await db.commit()
     await db.refresh(link)
     return _link_to_response(link)

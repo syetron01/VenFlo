@@ -72,7 +72,7 @@ function ActionRow({ action, checked, onToggle }) {
   return (
     <label className="px-3 py-2.5 flex items-start gap-2.5 cursor-pointer hover:bg-[#F7F8FC]">
       <input type="checkbox" checked={checked} onChange={() => onToggle(action.id)}
-        className="mt-0.5 w-3.5 h-3.5 accent-[#1A2B6D] flex-shrink-0 cursor-pointer" />
+        className="mt-0.5 w-3.5 h-3.5 accent-venflo-blue flex-shrink-0 cursor-pointer" />
       <div className="min-w-0 flex-1">
         <div className="text-[12.5px] font-semibold text-venflo-text">
           {isMove ? `Move ${action.label}` : title}
@@ -234,7 +234,7 @@ export default function AutoResolveModal({ projectId, onClose, onApplied }) {
                   </div>
                   <button
                     onClick={() => setAll(everythingOn ? plan.default_selected : allIds)}
-                    className="px-3 py-1.5 rounded-lg bg-venflo-blue text-white text-[11.5px] font-bold hover:bg-[#132057] whitespace-nowrap">
+                    className="px-3 py-1.5 rounded-lg bg-venflo-blue text-white text-[11.5px] font-bold hover:bg-venflo-blue-light whitespace-nowrap">
                     {everythingOn ? 'Layout only' : 'Select all → 100%'}
                   </button>
                 </div>
@@ -312,7 +312,7 @@ export default function AutoResolveModal({ projectId, onClose, onApplied }) {
               Cancel
             </button>
             <button onClick={handleApply} disabled={!plan || applying || scoring || !selected?.size}
-              className="px-3.5 py-2 rounded-lg bg-venflo-blue border border-venflo-blue text-white text-xs font-semibold hover:bg-[#132057] disabled:opacity-40 disabled:cursor-not-allowed">
+              className="px-3.5 py-2 rounded-lg bg-venflo-blue border border-venflo-blue text-white text-xs font-semibold hover:bg-venflo-blue-light disabled:opacity-40 disabled:cursor-not-allowed">
               {applying ? 'Applying…' : `Apply ${selected?.size || 0} change${selected?.size === 1 ? '' : 's'}`}
             </button>
           </div>

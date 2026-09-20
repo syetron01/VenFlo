@@ -517,7 +517,15 @@ export default function LayoutEditor() {
      FloatingAssistant — it is mounted on every screen, so the key works
      wherever the planner happens to be looking. */
 
-  const handleAutoArrange =() => { dispatch(autoArrangeAsync(Number(id))); setSelectedId(null); };
+  /* Arranges the assets already on the canvas — it never invents any, so
+     with nothing placed there is nothing for it to do and the button says so
+     instead of firing a request the server would refuse. */
+  const canAutoArrange = projectPlacements.length > 0;
+  const handleAutoArrange = () => {
+    if (!canAutoArrange) return;
+    dispatch(autoArrangeAsync(Number(id)));
+    setSelectedId(null);
+  };
   const handleClearCanvas = () => { dispatch(clearCanvasAsync(Number(id))); setShowClearModal(false); setSelectedId(null); };
 
   const filteredAssets = assets.filter((a) => !assetSearch || a.Asset_Name.toLowerCase().includes(assetSearch.toLowerCase()) || a.Asset_Category.toLowerCase().includes(assetSearch.toLowerCase()));
@@ -563,7 +571,7 @@ export default function LayoutEditor() {
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="currentColor" strokeWidth="1.6"/></svg>
             Snapshot / Export
           </button>
-          <Link to={`/planner/projects/${id}/compliance`} className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-[#132057]">
+          <Link to={`/planner/projects/${id}/compliance`} className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-venflo-blue-light">
             Continue to Constraint Analysis
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2 6h8M6 2l4 4-4 4" stroke="white" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
           </Link>
@@ -591,7 +599,12 @@ export default function LayoutEditor() {
             <button className={`w-8 h-8 rounded-[7px] border flex items-center justify-center cursor-pointer ${showGrid ? 'bg-venflo-navy-tint text-venflo-blue border-venflo-blue' : 'bg-none border-transparent text-venflo-text hover:bg-venflo-navy-tint'}`} title="Toggle grid" onClick={() => setShowGrid(!showGrid)}><IconGrid /></button>
           </div>
           <div className="flex items-center gap-1 px-2.5 border-r border-venflo-border last:border-r-0">
-            <button onClick={handleAutoArrange} className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC]"><IconThunder />Auto-Arrange</button>
+            <button
+              onClick={handleAutoArrange}
+              disabled={!canAutoArrange}
+              title={canAutoArrange ? 'Arrange the placed assets into a compliant layout' : 'Place some assets first — Auto-Arrange works on what is on the canvas'}
+              className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white"
+            ><IconThunder />Auto-Arrange</button>
             {/* No Assistant button here any more: the assistant floats over every
                 workflow screen from the planner shell and carries its own always-on
                 launcher. A second control toggling the same panel is how you end up
@@ -817,7 +830,8 @@ export default function LayoutEditor() {
                           );
                           e.target.x(topLeft.x * SCALE + wPx / 2);
                           e.target.y(topLeft.y * SCALE + hPx / 2);
-                          setDragMeasure({ id: p.AsstP_ID, x: topLeft.x, y: topLeft.y, w: wM, h: hM });
+                          setDragMeasure({ id: p.AsstP_ID, x: topLeft.x, y: topLeft.y,
+                                           w: wM, h: hM, rotation: p.AsstP_Rotation || 0 });
                         }}
                         onDragEnd={(e) => {
                           setDragMeasure(null);
@@ -860,6 +874,7 @@ export default function LayoutEditor() {
                           y: pl.AsstP_Y,
                           w: pl.AsstP_Width || (assets.find((a) => String(a.Asset_ID) === String(pl.AsstP_AssetID))?.Asset_Dimensions?.width) || 1,
                           h: pl.AsstP_Height || (assets.find((a) => String(a.Asset_ID) === String(pl.AsstP_AssetID))?.Asset_Dimensions?.height) || 1,
+                          rotation: pl.AsstP_Rotation || 0,
                         }))}
                       scale={SCALE}
                     />

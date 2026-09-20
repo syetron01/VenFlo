@@ -131,6 +131,114 @@ def _dist_point_rect(px, py, rx, ry, rw, rh):
     return math.hypot(dx, dy)
 
 
+def _obb_axes(deg):
+    """Cosine/sine of a placement's rotation.
+
+    Positive degrees turn clockwise, matching Konva (y-down): the canvas draws
+    `AsstP_Rotation` with the same matrix, so the engine measures the shape the
+    planner sees.
+    """
+    r = math.radians(deg or 0.0)
+    return math.cos(r), math.sin(r)
+
+
+def _obb_corners(x, y, w, h, deg=0):
+    """World corners of a placement's rotated footprint, top-left clockwise.
+
+    AsstP_X/Y is the top-left of the UNROTATED box; rotation turns about the
+    centre (LayoutEditor.jsx:800-810), so the corners are the local
+    half-extents rotated into place around it.
+    """
+    cx, cy = x + w / 2.0, y + h / 2.0
+    c, s = _obb_axes(deg)
+    hw, hh = w / 2.0, h / 2.0
+    return [
+        (cx + dx * c - dy * s, cy + dx * s + dy * c)
+        for dx, dy in ((-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh))
+    ]
+
+
+def _dist_point_obb(px, py, x, y, w, h, deg=0):
+    """Distance from a point to a rotated rectangle (0 inside)."""
+    cx, cy = x + w / 2.0, y + h / 2.0
+    c, s = _obb_axes(deg)
+    dx, dy = px - cx, py - cy
+    lx, ly = dx * c + dy * s, -dx * s + dy * c        # into the box's frame
+    lx = min(max(lx, -w / 2.0), w / 2.0)
+    ly = min(max(ly, -h / 2.0), h / 2.0)
+    return math.hypot(px - (cx + lx * c - ly * s), py - (cy + lx * s + ly * c))
+
+
+def _project_poly(points, axis):
+    dots = [px * axis[0] + py * axis[1] for px, py in points]
+    return min(dots), max(dots)
+
+
+def _obb_overlaps_cell(x0, y0, x1, y1, obb):
+    """SAT test between an axis-aligned grid cell and a rotated rectangle.
+
+    Strict separation (`<=`) deliberately matches the old axis-aligned overlap
+    test, so a 0-degree OBB blocks exactly the cells a rect always blocked.
+    """
+    ox, oy, ow, oh, deg = obb
+    c, s = _obb_axes(deg)
+    poly = _obb_corners(ox, oy, ow, oh, deg)
+    cell = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    for axis in ((1.0, 0.0), (0.0, 1.0), (c, s), (-s, c)):
+        a0, a1 = _project_poly(poly, axis)
+        b0, b1 = _project_poly(cell, axis)
+        if a1 <= b0 or b1 <= a0:
+            return False
+    return True
+
+
+def _polys_intersect(pa, pb):
+    """Separating-axis test for two convex quads."""
+    for poly in (pa, pb):
+        n = len(poly)
+        for i in range(n):
+            x1, y1 = poly[i]
+            x2, y2 = poly[(i + 1) % n]
+            axis = (y1 - y2, x2 - x1)                 # edge normal
+            a0, a1 = _project_poly(pa, axis)
+            b0, b1 = _project_poly(pb, axis)
+            if a1 <= b0 or b1 <= a0:
+                return False
+    return True
+
+
+def _poly_min_distance(pa, pb):
+    """Minimum distance between two convex quads (0 when they intersect)."""
+    if _polys_intersect(pa, pb):
+        return 0.0
+    best = math.inf
+    for poly, other in ((pa, pb), (pb, pa)):
+        m = len(other)
+        for px, py in poly:
+            for i in range(m):
+                ax, ay = other[i]
+                bx, by = other[(i + 1) % m]
+                d = _dist_point_segment(px, py, ax, ay, bx, by)
+                if d < best:
+                    best = d
+    return best
+
+
+def _aisle_gap(ax, ay, aw, ah, arot, bx, by, bw, bh, brot):
+    """Width of the passage between two placements, rotation included.
+
+    Axis-aligned pairs keep the exact `_rect_gap` semantics (diagonal
+    neighbours form no aisle). A pair with a rotated partner is measured as the
+    minimum clearance between the two footprints — the distance a person would
+    actually have to squeeze through.
+    """
+    if int(round(arot or 0)) % 180 == 0 and int(round(brot or 0)) % 180 == 0:
+        return _rect_gap(ax, ay, aw, ah, bx, by, bw, bh)
+    d = _poly_min_distance(_obb_corners(ax, ay, aw, ah, arot),
+                           _obb_corners(bx, by, bw, bh, brot))
+    return None if d <= 1e-9 else d
+
+
 def _door_center(door, w, h):
     return {
         "bottom": (door["position"], h),
@@ -167,7 +275,7 @@ BLOCKING_CATEGORIES = ("Furniture & Seating", "Structures")
 _NEIGHBOURS = ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1))
 
 
-def _distance_field(w, h, sources, rects, cell=TRAVEL_CELL):
+def _distance_field(w, h, sources, rects, obbs=(), cell=TRAVEL_CELL):
     """Walking distance from every walkable point to the nearest source.
 
     RA 9514 s 10.2.6 measures travel distance along the *path of travel*, so a
@@ -177,6 +285,11 @@ def _distance_field(w, h, sources, rects, cell=TRAVEL_CELL):
 
     `sources` are segments (x1, y1, x2, y2) — a door opening, or a degenerate
     point segment for something like an extinguisher.
+
+    `rects` are axis-aligned (x, y, w, h) obstacles; `obbs` are rotated
+    placements (x, y, w, h, rotation) — the same box model as
+    `_load_engine_inputs`, blocked by SAT so a rotated wall is not slipped
+    through by a cell grid that only knew rectangles.
 
     8-neighbour Dijkstra over a uniform grid, diagonal steps costing
     cell*sqrt(2). That overestimates a true Euclidean path by at most ~8% on a
@@ -206,6 +319,9 @@ def _distance_field(w, h, sources, rects, cell=TRAVEL_CELL):
             # direction, and the narrowest legal aisle still stays passable.
             if any(rx < x1 and rx + rw > x0 and ry < y1 and ry + rh > y0
                    for (rx, ry, rw, rh) in rects):
+                blocked[idx] = True
+                continue
+            if obbs and any(_obb_overlaps_cell(x0, y0, x1, y1, o) for o in obbs):
                 blocked[idx] = True
                 continue
             if sources:
@@ -409,6 +525,10 @@ async def _load_engine_inputs(proj_id, db):
             "y": float(p.AsstP_Y),
             "w": float(p.AsstP_Width or a.Asset_Width),
             "h": float(p.AsstP_Height or a.Asset_Length),
+            # Rotation about the footprint centre — the same shape the canvas
+            # draws. Without this the engine scored every asset as if it had
+            # never been turned.
+            "rotation": float(p.AsstP_Rotation or 0),
             "label": p.AsstP_Label or a.Asset_Name,
             "category": a.Asset_Category,
             "name": a.Asset_Name,
@@ -452,8 +572,16 @@ def _evaluate(proj_id, inputs):
     diagonal = math.hypot(W, H)
     exit_doors = [d for d in doors if d.get("type") in ("entrance", "exit")]
     # Solid obstructions a person has to walk around (fr5, fr6 path finding).
+    # Axis-aligned placements keep the rect fast path; turned ones are measured
+    # as rotated footprints so the crowd walks around what the planner drew.
+    def _axis_aligned(p):
+        return int(round(p.get("rotation") or 0)) % 180 == 0
+
     blocking_rects = [(p["x"], p["y"], p["w"], p["h"]) for p in placements
-                      if p["category"] in BLOCKING_CATEGORIES]
+                      if p["category"] in BLOCKING_CATEGORIES and _axis_aligned(p)]
+    blocking_obbs = [(p["x"], p["y"], p["w"], p["h"], p.get("rotation") or 0)
+                     for p in placements
+                     if p["category"] in BLOCKING_CATEGORIES and not _axis_aligned(p)]
 
     def emit(rule, severity, x, y, description, frcode_id=None):
         violations.append({
@@ -495,7 +623,8 @@ def _evaluate(proj_id, inputs):
         for i in range(len(aisle_objects)):
             for j in range(i + 1, len(aisle_objects)):
                 a, b = aisle_objects[i], aisle_objects[j]
-                gap = _rect_gap(a["x"], a["y"], a["w"], a["h"], b["x"], b["y"], b["w"], b["h"])
+                gap = _aisle_gap(a["x"], a["y"], a["w"], a["h"], a.get("rotation") or 0,
+                                 b["x"], b["y"], b["w"], b["h"], b.get("rotation") or 0)
                 if gap is not None and gap < required:
                     fails += 1
                     mx = (a["x"] + a["w"] / 2 + b["x"] + b["w"] / 2) / 2
@@ -518,7 +647,9 @@ def _evaluate(proj_id, inputs):
         for door in doors:
             ax, ay, bx, by = _door_segment(door, W, H)
             for p in clearance_objects:
-                d = _dist_point_rect((ax + bx) / 2, (ay + by) / 2, p["x"], p["y"], p["w"], p["h"])
+                d = _dist_point_obb((ax + bx) / 2, (ay + by) / 2,
+                                    p["x"], p["y"], p["w"], p["h"],
+                                    p.get("rotation") or 0)
                 if d < required:
                     fails += 1
                     emit(rule, level_of(rule), p["x"] + p["w"] / 2, p["y"] + p["h"] / 2,
@@ -556,7 +687,8 @@ def _evaluate(proj_id, inputs):
         # the Number of Exits check and the simulation engine.
         egress_segs = [_door_segment(d, W, H) for d in (exit_doors or doors)]
         if egress_segs:
-            dist, blk, gx, gy, cs = _distance_field(W, H, egress_segs, blocking_rects)
+            dist, blk, gx, gy, cs = _distance_field(W, H, egress_segs, blocking_rects,
+                                                    obbs=blocking_obbs)
             worst, worst_idx, unreachable, unreachable_idx = _worst_reachable(dist, blk)
             if worst > required and worst_idx is not None:
                 wx, wy = _cell_center(worst_idx, gx, cs)
@@ -602,7 +734,8 @@ def _evaluate(proj_id, inputs):
             # this reuses the same walkable-path field seeded at each unit.
             ext_points = [(e["x"] + e["w"] / 2, e["y"] + e["h"] / 2) for e in extinguishers]
             dist, blk, gx, gy, cs = _distance_field(
-                W, H, [(px, py, px, py) for px, py in ext_points], blocking_rects)
+                W, H, [(px, py, px, py) for px, py in ext_points], blocking_rects,
+                obbs=blocking_obbs)
             worst, worst_idx, unreachable, unreachable_idx = _worst_reachable(dist, blk)
             if worst > required and worst_idx is not None:
                 wx, wy = _cell_center(worst_idx, gx, cs)
@@ -667,7 +800,11 @@ def _evaluate(proj_id, inputs):
                        "status": "pass", "detail": "Fewer than two exits — covered by the Number of Exits check."})
 
     # ---- 10. d3 Seating Row Spacing (derived) ----
-    seating = [p for p in placements if p["category"] == "Furniture & Seating"]
+    # Rows are defined by facing direction, so only seating that is still
+    # axis-aligned can be grouped and measured back-to-back; a chair turned 90
+    # degrees is not in the row its y-coordinate suggests.
+    seating = [p for p in placements
+               if p["category"] == "Furniture & Seating" and _axis_aligned(p)]
     row_fails = 0
     if len(seating) >= 2:
         # Group by row (same y within 0.5m), sort rows, check back-to-back gaps

@@ -6,6 +6,8 @@ import BlueprintVenue from '../canvas/BlueprintVenue';
 import { fetchPlacementsAsync } from '../../store/projectSlice';
 import { fetchRunsAsync, fetchAnalyticsAsync, exportRunAsync } from '../../store/simulationSlice';
 import PremiumGate from '../../components/PremiumGate';
+import { formatDateTime } from '../../utils/datetime';
+import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 
 const DEFAULT_BLUEPRINT = (w, h) => ({
   width: w,
@@ -45,16 +47,15 @@ function formatSeconds(sec) {
   return `${m}m ${String(s).padStart(2, '0')}s`;
 }
 
-function formatRunTime(iso) {
-  if (!iso) return '';
-  const d = new Date(iso);
-  return isNaN(d.getTime()) ? '' : d.toLocaleString();
+function formatRunTime(iso, prefs) {
+  return iso ? formatDateTime(iso, prefs) : '';
 }
 
 export default function FlowAnalytics() {
   const { id } = useParams();
   const dispatch = useDispatch();
   const { currentUser } = useSelector((state) => state.auth);
+  const dtPrefs = useDateTimePrefs();
   const isFree = currentUser?.User_Tier === 'free';
   const { projects, placements } = useSelector((state) => state.projects);
   const { assets, venueTypes } = useSelector((state) => state.assets);
@@ -238,7 +239,7 @@ export default function FlowAnalytics() {
               </div>
             )}
           </div>
-          <Link to={`/planner/projects/${id}/simulation`} className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-[#132057]">
+          <Link to={`/planner/projects/${id}/simulation`} className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-venflo-blue-light">
             Back to Simulation
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M10 6H2M6 2L2 6l4 4" stroke="white" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
           </Link>
@@ -258,7 +259,7 @@ export default function FlowAnalytics() {
               {projectRuns.length === 0 && <option value="">No runs yet</option>}
               {projectRuns.map((r) => (
                 <option key={String(r.Sim_ID)} value={String(r.Sim_ID)}>
-                  {r.Sim_EventPhase} — {formatRunTime(r.Sim_RunAt)}
+                  {r.Sim_EventPhase} — {formatRunTime(r.Sim_RunAt, dtPrefs)}
                 </option>
               ))}
             </select>
@@ -305,7 +306,7 @@ export default function FlowAnalytics() {
                 <p className="text-[11.5px] text-venflo-text-soft leading-relaxed mb-3">
                   Run a crowd simulation from the Simulation screen, then come back here to inspect the heatmap and flow metrics.
                 </p>
-                <Link to={`/planner/projects/${id}/simulation`} className="inline-block bg-venflo-blue text-white text-[11.5px] font-bold px-4 py-2 rounded-lg hover:bg-[#132057]">
+                <Link to={`/planner/projects/${id}/simulation`} className="inline-block bg-venflo-blue text-white text-[11.5px] font-bold px-4 py-2 rounded-lg hover:bg-venflo-blue-light">
                   Go to Simulation →
                 </Link>
               </div>
@@ -331,9 +332,14 @@ export default function FlowAnalytics() {
                     const color = asset.Asset_Color || '#888888';
                     return (
                       <Group key={p.AsstP_ID} x={p.AsstP_X * scale} y={p.AsstP_Y * scale} listening={false}>
-                        <Rect width={w} height={h} fill={color + '1F'} stroke="#1B1D29" strokeWidth={1.5} cornerRadius={2} />
-                        <Text text={p.AsstP_Label || asset.Asset_Name || ''} fontSize={9} fill="#1B1D29"
-                          width={w} height={h} align="center" verticalAlign="middle" wrap="char" fontStyle="bold" />
+                        {/* Rotation about the asset centre — what the simulation
+                            engine treated as an obstacle when the run was made. */}
+                        <Group x={w / 2} y={h / 2} offsetX={w / 2} offsetY={h / 2}
+                          rotation={p.AsstP_Rotation || 0}>
+                          <Rect width={w} height={h} fill={color + '1F'} stroke="#1B1D29" strokeWidth={1.5} cornerRadius={2} />
+                          <Text text={p.AsstP_Label || asset.Asset_Name || ''} fontSize={9} fill="#1B1D29"
+                            width={w} height={h} align="center" verticalAlign="middle" wrap="char" fontStyle="bold" />
+                        </Group>
                       </Group>
                     );
                   })}

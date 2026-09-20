@@ -14,6 +14,7 @@ from app.schemas import (
 )
 from app.auth.middleware import get_current_user
 from app.config import settings
+from app.system_log import write_log
 from database import get_db
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -60,10 +61,10 @@ async def register(
         User_Status="active",
         User_Preferences={
             "language": "en", "timezone": "Asia/Manila",
-            "dateFormat": "MM/DD/YYYY", "units": "metric",
+            "dateFormat": "Mon D, YYYY", "units": "metric",
             "realTimeAuditor": True,
-            "notifications": {"push": True, "email": True, "sms": False},
-            "digestFrequency": "daily",
+            "notifications": {"push": True, "sms": False},
+            "theme": "navy",
         },
         User_EngineConfig={
             "ruleSensitivity": "standard", "occupancyBuffer": 10,
@@ -71,6 +72,11 @@ async def register(
         },
     )
     db.add(user)
+    # Flush so the new row has an ID the audit entry can point at as its subject.
+    await db.flush()
+    write_log(db, severity="info", module="Account", event="Account created",
+              source=user.User_ID, subject=user.User_ID,
+              detail="Self-registered via web as Event Planner")
     await db.commit()
     await db.refresh(user)
     return _user_to_response(user)
@@ -132,19 +138,28 @@ async def update_profile(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    if data.User_FirstName is not None:
+    changed = []
+    if data.User_FirstName is not None and data.User_FirstName != current_user.User_FirstName:
         current_user.User_FirstName = data.User_FirstName
-    if data.User_LastName is not None:
+        changed.append("first name")
+    if data.User_LastName is not None and data.User_LastName != current_user.User_LastName:
         current_user.User_LastName = data.User_LastName
-    if data.User_Email is not None:
+        changed.append("last name")
+    if data.User_Email is not None and data.User_Email != current_user.User_Email:
         existing = await db.execute(
             select(User).where(User.User_Email == data.User_Email, User.User_ID != current_user.User_ID)
         )
         if existing.scalar_one_or_none():
             raise HTTPException(status_code=409, detail="Email already in use")
         current_user.User_Email = data.User_Email
-    if data.User_Company is not None:
+        changed.append("email")
+    if data.User_Company is not None and data.User_Company != current_user.User_Company:
         current_user.User_Company = data.User_Company
+        changed.append("company")
+    if changed:
+        write_log(db, severity="info", module="Account", event="Profile updated",
+                  source=current_user.User_ID, subject=current_user.User_ID,
+                  detail=f"Fields: {', '.join(changed)}")
     await db.commit()
     await db.refresh(current_user)
     return _user_to_response(current_user)
@@ -170,7 +185,11 @@ async def update_preferences(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    prefs = parse_json(current_user.User_Preferences)
+    # dict(...) matters: parse_json hands back the ORM's own dict object for a
+    # JSONB column, so mutating it and reassigning the same object leaves
+    # SQLAlchemy seeing "no change" and silently skips the UPDATE. A copy gives
+    # the attribute a new object to record.
+    prefs = dict(parse_json(current_user.User_Preferences))
     for key, val in data.model_dump(exclude_unset=True).items():
         if val is not None:
             prefs[key] = val
@@ -191,7 +210,9 @@ async def update_engine_config(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    config = parse_json(current_user.User_EngineConfig)
+    # Copy, for the same reason as update_preferences above: mutating the
+    # JSONB dict in place and reassigning it is invisible to SQLAlchemy.
+    config = dict(parse_json(current_user.User_EngineConfig))
     for key, val in data.model_dump(exclude_unset=True).items():
         if val is not None:
             config[key] = val
@@ -219,6 +240,9 @@ async def upgrade_tier(
             detail="Self-service upgrade is not available. Billing integration pending.",
         )
     current_user.User_Tier = "premium"
+    write_log(db, severity="info", module="Account", event="Upgraded to Premium",
+              source=current_user.User_ID, subject=current_user.User_ID,
+              detail="Self-service upgrade (development mode; no billing)")
     await db.commit()
     return {"detail": "Upgraded to premium", "tier": "premium"}
 

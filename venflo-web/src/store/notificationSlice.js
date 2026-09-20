@@ -3,6 +3,9 @@ import { notificationApi } from '../api/endpoints';
 
 const initialState = {
   notifications: [],   // hydrated by fetchNotifications
+  // Regulatory-update results, keyed by notification id. Session-only: after a
+  // reload the re-checked projects carry the updated score instead.
+  applyResults: {},
   status: 'idle',
   error: null,
 };
@@ -16,6 +19,9 @@ function normalizeNotification(apiNotif) {
     Notif_IsRead: apiNotif.Notif_ReadFlag,
     // Components use Notif_Type as the severity bucket (critical/warning/info)
     Notif_Type: apiNotif.Notif_Severity,
+    // The DB kind (regulatory/simulation/...) drives behaviour; severity
+    // drives the colour grouping, so the two are kept apart.
+    Notif_Kind: apiNotif.Notif_Type,
   };
 }
 
@@ -69,6 +75,18 @@ export const deleteNotificationAsync = createAsyncThunk(
   }
 );
 
+export const applyRegulatoryAsync = createAsyncThunk(
+  'notifications/applyRegulatoryAsync',
+  async ({ notifId, projectIds }, { rejectWithValue }) => {
+    try {
+      const res = await notificationApi.applyRegulatory(notifId, projectIds);
+      return { notifId, ...res };
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
 const notificationSlice = createSlice({
   name: 'notifications',
   initialState,
@@ -115,6 +133,12 @@ const notificationSlice = createSlice({
       })
       .addCase(deleteNotificationAsync.fulfilled, (state, action) => {
         state.notifications = state.notifications.filter((n) => n.Notif_ID !== action.payload);
+      })
+      .addCase(applyRegulatoryAsync.fulfilled, (state, action) => {
+        const { notifId, applied, results, new_critical: newCritical } = action.payload;
+        const n = state.notifications.find((n) => n.Notif_ID === notifId);
+        if (n) n.Notif_IsRead = true;   // applying acknowledges the update
+        state.applyResults[notifId] = { applied, results, newCritical };
       });
   },
 });

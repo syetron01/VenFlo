@@ -14,13 +14,13 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://venflo-backend.onrender.com"
+        "EXPO_PUBLIC_API_URL": "https://venflo.onrender.com"
       },
       "channel": "preview"
     },
     "production": {
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://venflo-backend.onrender.com"
+        "EXPO_PUBLIC_API_URL": "https://venflo.onrender.com"
       },
       "channel": "production"
     }

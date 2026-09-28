@@ -80,6 +80,12 @@ export default function LayoutAssistant({
   // the assistant can be asked to do.
   screen = null,
   onTurn,                    // (payload) => void — parent updates seating/highlight
+  // The Asset tab renders this panel at sidebar width, where the full header
+  // wraps and eats the transcript. Compact drops the description, tightens
+  // paddings and shortens the parser badge; nothing about behaviour changes.
+  compact = false,
+  // Extra header controls (the placement chat's maximise/restore toggle).
+  headerActions = null,
 }) {
   const dispatch = useDispatch();
   const [messages, setMessages] = useState([]);
@@ -170,26 +176,32 @@ export default function LayoutAssistant({
       style={{ height: '100%', minHeight }}>
 
       {/* ---------- header ---------- */}
-      <div className="px-4 py-3 border-b border-venflo-border flex items-start justify-between gap-2">
+      <div className={`${compact ? 'px-3 py-2' : 'px-4 py-3'} border-b border-venflo-border flex items-start justify-between gap-2`}>
         <div>
           <div className="flex items-center gap-2 text-[13px] font-bold text-venflo-text">
             <span className="text-venflo-blue"><IconSpark /></span>
             Layout Assistant
           </div>
-          <p className="text-[11px] text-venflo-text-soft mt-0.5 leading-snug">
-            Ask for changes in plain English. Every placement is checked against RA 9514
-            before it is written.
-          </p>
+          {!compact && (
+            <p className="text-[11px] text-venflo-text-soft mt-0.5 leading-snug">
+              Ask for changes in plain English. Every placement is checked against RA 9514
+              before it is written.
+            </p>
+          )}
         </div>
         {/* Which reading the planner is getting. A pattern match presented as
-            AI would be a claim about how the answer was reached. */}
-        <span className={`text-[9.5px] font-bold px-2 py-1 rounded-full whitespace-nowrap ${
-          aiParsing ? 'bg-venflo-navy-tint text-venflo-blue' : 'bg-venflo-gray-100 text-venflo-text-soft'
-        }`} title={aiParsing
-          ? 'Gemini interprets your phrasing; the solver and rule engine decide positions.'
-          : 'No Gemini key is configured, so phrasing is matched against built-in patterns. Placement and compliance are unaffected — those are always rule-based.'}>
-          {aiParsing ? 'Gemini + rule engine' : 'Pattern matching'}
-        </span>
+            AI would be a claim about how the answer was reached. Compact
+            shortens the label; the tooltip keeps the full disclosure. */}
+        <div className="flex items-center gap-1.5">
+          <span className={`text-[9.5px] font-bold px-2 py-1 rounded-full whitespace-nowrap ${
+            aiParsing ? 'bg-venflo-navy-tint text-venflo-blue' : 'bg-venflo-gray-100 text-venflo-text-soft'
+          }`} title={aiParsing
+            ? 'Gemini interprets your phrasing; the solver and rule engine decide positions.'
+            : 'No Gemini key is configured, so phrasing is matched against built-in patterns. Placement and compliance are unaffected — those are always rule-based.'}>
+            {aiParsing ? (compact ? 'Gemini' : 'Gemini + rule engine') : (compact ? 'Pattern' : 'Pattern matching')}
+          </span>
+          {headerActions}
+        </div>
       </div>
 
       {/* ---------- conversation ---------- */}

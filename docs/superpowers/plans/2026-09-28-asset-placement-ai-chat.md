@@ -256,8 +256,10 @@ export default function AssetPlacementChat({
       </button>
 
       {/* Height reveal: grid-template-rows 0fr -> 1fr animates to the
-          content's natural height without measuring it. */}
-      <div className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none ${
+          content's natural height without measuring it. `inert` keeps the
+          collapsed transcript out of the tab order and the accessibility
+          tree — opacity and clipped grid rows alone do not. */}
+      <div inert={!open} className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none ${
         open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
       } ${expanded ? 'flex-1 min-h-0' : ''}`}>
         <div className="overflow-hidden min-h-0">

@@ -1,16 +1,18 @@
 /**
- * The Layout Assistant, floating over whichever screen the planner is on.
+ * The Layout Assistant, floating over whichever workflow screen the planner
+ * is on. The Layout Editor is the exception: its Asset tab hosts the embedded
+ * AssetPlacementChat, so this panel stands down there and the editor has
+ * exactly one assistant.
  *
  * Mounted once in the planner shell rather than inside a screen, for two
- * reasons. It follows the planner across Layout, Constraint Analysis,
- * Simulation and Flow Analytics — and because it is never unmounted on the way,
- * the conversation goes with them. Docked inside the editor it both ate 340px
- * of canvas and died at the first navigation.
+ * reasons. It follows the planner across Constraint Analysis, Simulation and
+ * Flow Analytics — and because it is never unmounted on the way, the
+ * conversation goes with them. Docked inside a screen it would either eat the
+ * canvas or die at the first navigation.
  *
  * What it does NOT do is change what the assistant is allowed to say. The
  * command grammar and the rule engine are identical on every screen; the screen
- * only decides which starter prompts are offered and, for the Layout Editor,
- * whether the point-picker is available.
+ * only decides which starter prompts are offered.
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -28,10 +30,13 @@ const WIDTH = 360;
 const MIN_HEIGHT = 420;
 const MAX_HEIGHT = 560;
 
-/* The four screens the assistant is offered on, keyed by the last path segment.
-   Deliberately not PlannerLayout's `isWorkflowPage`, which is a substring match
-   over a list that also includes `share` (Response Brief — out of scope) and
-   `review` (which has its own docked panel and must not get a second one). */
+/* The screens the assistant is offered on, keyed by the last path segment.
+   `layout` maps for completeness, but the `active` gate below excludes it: the
+   Layout Editor hosts the Asset tab's AssetPlacementChat, so the floating
+   panel must not add a second assistant there. Deliberately not
+   PlannerLayout's `isWorkflowPage`, which is a substring match over a list
+   that also includes `share` (Response Brief — out of scope) and `review`
+   (which has its own docked panel and must not get a second one). */
 const SCREENS = {
   editor: 'layout',
   compliance: 'compliance',
@@ -84,10 +89,9 @@ export default function FloatingAssistant() {
      and re-renders immediately, without a wasted commit. */
   const [boundId, setBoundId] = useState(id ?? null);
   if (id && id !== boundId) setBoundId(id);
-  // Flow Analytics is replaced wholesale by PremiumGate for a free account.
-  // A locked launcher floating over an upgrade screen is two prompts for one
-  // thing, so the panel stands down there specifically.
-  const active = Boolean(id && screen && !(isFree && screen === 'flow'));
+  // The Layout Editor is served by the Asset-tab placement chat instead; the
+  // floating panel stands down there so the editor has exactly one assistant.
+  const active = Boolean(id && screen && screen !== 'layout' && !(isFree && screen === 'flow'));
 
   const height = Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, window.innerHeight - 140));
   const size = useMemo(() => ({ width: WIDTH, height }), [height]);

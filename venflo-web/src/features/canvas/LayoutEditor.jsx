@@ -608,10 +608,9 @@ export default function LayoutEditor() {
               title={canAutoArrange ? 'Arrange the placed assets into a compliant layout' : 'Place some assets first — Auto-Arrange works on what is on the canvas'}
               className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white"
             ><IconThunder />Auto-Arrange</button>
-            {/* No Assistant button here any more: the assistant floats over every
-                workflow screen from the planner shell and carries its own always-on
-                launcher. A second control toggling the same panel is how you end up
-                with two of them. */}
+            {/* The assistant lives in the Asset tab's AI chat (AssetPlacementChat).
+                The floating launcher stands down on this screen so the editor
+                has exactly one assistant. */}
           </div>
         </div>
         <button onClick={() => setShowClearModal(true)} className="bg-white border border-[#F3D3D3] rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-red flex items-center gap-1.5 hover:bg-venflo-red-tint">

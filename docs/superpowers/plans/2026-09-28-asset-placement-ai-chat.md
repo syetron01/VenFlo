@@ -477,6 +477,129 @@ git commit -m "feat(assistant): float the assistant off the editor screen"
 - [ ] Run `npm run lint` and `npm run build` one final time.
 - [ ] Report results (no commit; this task produces an evidence report).
 
+### Task 6: Final-review fixes (picker disarm, mounted chat, context dedupe)
+
+**Status:** Added after the final whole-branch review. Supersedes parts of Task 3: the Asset tab is no longer conditionally unmounted, and the collapse predicate is centralized.
+
+**Files:**
+- Modify: `venflo-web/src/features/canvas/LayoutEditor.jsx`
+- Modify: `venflo-web/src/features/canvas/AssetPlacementChat.jsx`
+- Modify: `docs/superpowers/specs/2026-09-28-asset-placement-ai-chat-design.md`
+
+- [ ] **Step 1: `LayoutEditor.jsx` — keep the Asset tab mounted.** Replace:
+
+```jsx
+          {/* ASSET TAB */}
+          {rightTab === 'asset' && (
+            <div className="p-4 flex-1 flex flex-col min-h-0 overflow-hidden">
+```
+
+with:
+
+```jsx
+          {/* ASSET TAB — always mounted, hidden while the other tabs are
+              active. The placement chat's transcript and per-message Undo live
+              in its own state, so unmounting on a routine trip to Properties
+              would silently discard them; `hidden` (display:none) removes the
+              tab from layout, focus and the accessibility tree. */}
+          <div className={`${rightTab === 'asset' ? 'flex' : 'hidden'} p-4 flex-1 flex flex-col min-h-0 overflow-hidden`}>
+```
+
+And replace the block's closing (the `</div>` + `)}` immediately before `{/* PROPERTIES TAB */}`) with a single `</div>`.
+
+- [ ] **Step 2: `LayoutEditor.jsx` — derive `chatExpanded` once.** After the `aiChatMax` state line:
+
+```jsx
+  // The chat is "expanded" when open and maximised; the catalog collapses on
+  // the same predicate, so derive it once here rather than in two places.
+  const chatExpanded = aiChatOpen && aiChatMax;
+```
+
+- [ ] **Step 3: `LayoutEditor.jsx` — disarm on close and on tab change.** Replace the `onToggle` prop:
+
+```jsx
+                onToggle={() => {
+                  // Closing disarms the picker for the same reason the shared
+                  // slice disarms on close/minimise: an armed crosshair with no
+                  // visible chat to explain it is a trap.
+                  if (aiChatOpen) dispatch(setPickMode(false));
+                  setAiChatOpen(!aiChatOpen);
+                  setAiChatMax(false);
+                }}
+```
+
+Add after the state block:
+
+```jsx
+  /* Leaving the Asset tab also disarms the picker — the chat goes out of
+     sight, so the crosshair would have nothing explaining it. The transcript
+     survives because AssetPlacementChat stays mounted while hidden. */
+  useEffect(() => {
+    if (rightTab !== 'asset') dispatch(setPickMode(false));
+  }, [rightTab, dispatch]);
+```
+
+Then replace both `aiChatOpen && aiChatMax` uses in the catalog wrapper with `chatExpanded` (`inert={chatExpanded}` and the ternary).
+
+- [ ] **Step 4: `AssetPlacementChat.jsx` — one context request per project.** Replace the reset effect and fetch effect with:
+
+```jsx
+  /* Starter prompts and parsing mode, fetched the first time the panel is
+     opened for a project. A free account never calls it — every assistant
+     route answers 402 — the locked card is the only honest gate.
+
+     The project reset lives in this effect rather than a separate one: a
+     separate [projectId] effect fired in the same commit and the fetch below
+     still saw the old `loadedFor`, so switching project with the panel open
+     sent two requests — the first immediately cancelled. Stale context is
+     dropped here before the new project's request goes out. */
+  useEffect(() => {
+    if (!open || locked || !projectId || loadedFor === projectId) return undefined;
+    if (loadedFor !== null) {
+      setCtx(null);
+      setCtxError(null);
+    }
+    let cancelled = false;
+    assistantApi.context(projectId, 'layout')
+      .then((data) => {
+        if (cancelled) return;
+        setCtx(data);
+        setCtxError(null);
+        setLoadedFor(projectId);
+      })
+      .catch((err) => !cancelled && setCtxError(err.message));
+    return () => { cancelled = true; };
+  }, [open, locked, projectId, loadedFor]);
+```
+
+- [ ] **Step 5: `AssetPlacementChat.jsx` — link the toggle to the revealed region.** Add `aria-controls="asset-placement-chat-region"` to the toggle button, and `id="asset-placement-chat-region"` to the height-reveal grid wrapper.
+
+- [ ] **Step 6: `LayoutEditor.jsx` — refresh the stale Escape comment.** Replace the comment above `handleStagePick`:
+
+```jsx
+  /* Escape-to-disarm is owned by FloatingAssistant, which stays mounted in the
+     planner shell even while it stands down on this screen. The inline Asset
+     chat arms the same shared pick mode, so the key works wherever the planner
+     is looking. */
+```
+
+- [ ] **Step 7: Spec Known Limitation.** In `docs/superpowers/specs/2026-09-28-asset-placement-ai-chat-design.md`, replace the Known Limitation paragraph with:
+
+```
+The inline transcript is local to the editor. It survives tab switches within the editor — AssetPlacementChat stays mounted (hidden) while Properties or Venue is active — but leaving the editor and returning starts a fresh transcript. Layout changes persist server-side. The floating assistant retains its own transcript for other screens.
+```
+
+- [ ] **Step 8: Verify and commit.** Run `npm run lint` and `npm run build` in `venflo-web` (both exit 0, no new warnings in the two files). Commit:
+
+```bash
+git add venflo-web/src/features/canvas/LayoutEditor.jsx venflo-web/src/features/canvas/AssetPlacementChat.jsx
+git commit -m "fix(canvas): harden placement chat lifecycle per final review"
+git add docs/superpowers/specs/2026-09-28-asset-placement-ai-chat-design.md
+git commit -m "docs: record tab-switch transcript behavior in the spec"
+```
+
+---
+
 ## Notes
 
 - No placeholders remain; all code is final and consistent across tasks (`AssetPlacementChat` props match Task 3 usage; `LayoutAssistant` props are defined in Task 1 before use in Task 2).

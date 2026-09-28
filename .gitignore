@@ -34,3 +34,6 @@ backend/validation/output/*
 .agents/
 .claude/skills/
 skills-lock.json
+
+# Local git worktrees (task isolation)
+.worktrees/

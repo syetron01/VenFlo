@@ -91,6 +91,9 @@ export default function FloatingAssistant() {
   if (id && id !== boundId) setBoundId(id);
   // The Layout Editor is served by the Asset-tab placement chat instead; the
   // floating panel stands down there so the editor has exactly one assistant.
+  // Flow Analytics is replaced wholesale by PremiumGate for a free account.
+  // A locked launcher floating over an upgrade screen is two prompts for one
+  // thing, so the panel stands down there specifically.
   const active = Boolean(id && screen && screen !== 'layout' && !(isFree && screen === 'flow'));
 
   const height = Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, window.innerHeight - 140));

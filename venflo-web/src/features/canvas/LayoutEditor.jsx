@@ -1136,8 +1136,9 @@ export default function LayoutEditor() {
               />
 
               {/* The catalog yields the panel while the chat is maximised:
-                  its row collapses so the chat's growth is animated. */}
-              <div className={`grid min-h-0 transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none ${
+                  its row collapses so the chat's growth is animated, and
+                  `inert` takes the hidden buttons out of the tab order. */}
+              <div inert={aiChatOpen && aiChatMax} className={`grid min-h-0 transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none ${
                 aiChatOpen && aiChatMax ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100 flex-1'
               }`}>
                 <div className="overflow-hidden min-h-0">

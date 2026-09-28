@@ -77,6 +77,9 @@ export default function LayoutEditor() {
   const [assetSearch, setAssetSearch] = useState('');
   const [aiChatOpen, setAiChatOpen] = useState(false);
   const [aiChatMax, setAiChatMax] = useState(false);
+  // The chat is "expanded" when open and maximised; the catalog collapses on
+  // the same predicate, so derive it once here rather than in two places.
+  const chatExpanded = aiChatOpen && aiChatMax;
   const [hiddenLayers, setHiddenLayers] = useState({});
   const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
   const canvasContainerRef = useRef(null);
@@ -84,6 +87,13 @@ export default function LayoutEditor() {
   const [stagePos, setStagePos] = useState({ x: 0, y: 0 });
   const lastMouseRef = useRef({ x: 0, y: 0 });
   const [dragMeasure, setDragMeasure] = useState(null); // live measurement overlay while dragging an asset
+
+  /* Leaving the Asset tab also disarms the picker — the chat goes out of
+     sight, so the crosshair would have nothing explaining it. The transcript
+     survives because AssetPlacementChat stays mounted while hidden. */
+  useEffect(() => {
+    if (rightTab !== 'asset') dispatch(setPickMode(false));
+  }, [rightTab, dispatch]);
 
   /* ---- Layout Assistant ----
      The panel lives in the planner shell now, so it survives navigation. What
@@ -516,9 +526,10 @@ export default function LayoutEditor() {
     dispatch(setFocus([Math.round(xM * 10) / 10, Math.round(yM * 10) / 10]));
   };
 
-  /* Escape-to-disarm lives with the panel that arms the picker, in
-     FloatingAssistant — it is mounted on every screen, so the key works
-     wherever the planner happens to be looking. */
+  /* Escape-to-disarm is owned by FloatingAssistant, which stays mounted in the
+     planner shell even while it stands down on this screen. The inline Asset
+     chat arms the same shared pick mode, so the key works wherever the planner
+     is looking. */
 
   /* Arranges the assets already on the canvas — it never invents any, so
      with nothing placed there is nothing for it to do and the button says so
@@ -1120,16 +1131,26 @@ export default function LayoutEditor() {
             </div>
           )}
 
-          {/* ASSET TAB */}
-          {rightTab === 'asset' && (
-            <div className="p-4 flex-1 flex flex-col min-h-0 overflow-hidden">
+          {/* ASSET TAB — always mounted, hidden while the other tabs are
+              active. The placement chat's transcript and per-message Undo live
+              in its own state, so unmounting on a routine trip to Properties
+              would silently discard them; `hidden` (display:none) removes the
+              tab from layout, focus and the accessibility tree. */}
+          <div className={`${rightTab === 'asset' ? 'flex' : 'hidden'} p-4 flex-1 flex flex-col min-h-0 overflow-hidden`}>
               {/* The editor's only assistant: the floating launcher stands
                   down on this screen (see FloatingAssistant). */}
               <AssetPlacementChat
                 projectId={id}
                 locked={isFree}
                 open={aiChatOpen}
-                onToggle={() => { setAiChatOpen((o) => !o); setAiChatMax(false); }}
+                onToggle={() => {
+                  // Closing disarms the picker for the same reason the shared
+                  // slice disarms on close/minimise: an armed crosshair with no
+                  // visible chat to explain it is a trap.
+                  if (aiChatOpen) dispatch(setPickMode(false));
+                  setAiChatOpen(!aiChatOpen);
+                  setAiChatMax(false);
+                }}
                 maximized={aiChatMax}
                 onToggleMaximize={() => setAiChatMax((m) => !m)}
               />
@@ -1137,8 +1158,8 @@ export default function LayoutEditor() {
               {/* The catalog yields the panel while the chat is maximised:
                   its row collapses so the chat's growth is animated, and
                   `inert` takes the hidden buttons out of the tab order. */}
-              <div inert={aiChatOpen && aiChatMax} className={`grid min-h-0 transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none ${
-                aiChatOpen && aiChatMax ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100 flex-1'
+              <div inert={chatExpanded} className={`grid min-h-0 transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none ${
+                chatExpanded ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100 flex-1'
               }`}>
                 <div className="overflow-hidden min-h-0">
                   <div className="h-full overflow-y-auto pt-4">
@@ -1181,7 +1202,6 @@ export default function LayoutEditor() {
                 </div>
               </div>
             </div>
-          )}
 
           {/* PROPERTIES TAB */}
           {rightTab === 'properties' && (

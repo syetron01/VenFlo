@@ -83,18 +83,21 @@ export default function AssetPlacementChat({
   const [ctxError, setCtxError] = useState(null);
   const [loadedFor, setLoadedFor] = useState(null);
 
-  /* Changing project abandons the context about the old one. */
-  useEffect(() => {
-    setCtx(null);
-    setCtxError(null);
-    setLoadedFor(null);
-  }, [projectId]);
-
   /* Starter prompts and parsing mode, fetched the first time the panel is
      opened for a project. A free account never calls it — every assistant
-     route answers 402 — the locked card is the only honest gate. */
+     route answers 402 — the locked card is the only honest gate.
+
+     The project reset lives in this effect rather than a separate one: a
+     separate [projectId] effect fired in the same commit and the fetch below
+     still saw the old `loadedFor`, so switching project with the panel open
+     sent two requests — the first immediately cancelled. Stale context is
+     dropped here before the new project's request goes out. */
   useEffect(() => {
     if (!open || locked || !projectId || loadedFor === projectId) return undefined;
+    if (loadedFor !== null) {
+      setCtx(null);
+      setCtxError(null);
+    }
     let cancelled = false;
     assistantApi.context(projectId, 'layout')
       .then((data) => {
@@ -122,6 +125,7 @@ export default function AssetPlacementChat({
       <button
         onClick={onToggle}
         aria-expanded={open}
+        aria-controls="asset-placement-chat-region"
         className={`w-full flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors ${
           open ? 'border-venflo-blue bg-venflo-navy-tint'
             : 'border-venflo-border bg-white hover:border-venflo-blue hover:bg-venflo-navy-tint'
@@ -143,7 +147,7 @@ export default function AssetPlacementChat({
           content's natural height without measuring it. `inert` keeps the
           collapsed transcript out of the tab order and the accessibility
           tree — opacity and clipped grid rows alone do not. */}
-      <div inert={!open} className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none ${
+      <div id="asset-placement-chat-region" inert={!open} className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none ${
         open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
       } ${expanded ? 'flex-1 min-h-0' : ''}`}>
         <div className="overflow-hidden min-h-0">

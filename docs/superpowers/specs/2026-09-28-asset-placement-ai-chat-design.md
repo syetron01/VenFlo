@@ -46,7 +46,7 @@ The Layout Editor's Asset tab is where planners place assets, but the only AI en
 
 ## Known Limitation (accepted)
 
-The inline transcript is local to the editor; leaving and returning starts a fresh transcript. Layout changes persist server-side. The floating assistant retains its own transcript for other screens. Hoisting transcript state into Redux was rejected for v1 because it conflicts with the documented conversation design in `assistantSlice.js`.
+The inline transcript is local to the editor. It survives tab switches within the editor — AssetPlacementChat stays mounted (hidden) while Properties or Venue is active — but leaving the editor and returning starts a fresh transcript. Layout changes persist server-side. The floating assistant retains its own transcript for other screens.
 
 ## Verification
 

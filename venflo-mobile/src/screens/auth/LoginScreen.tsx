@@ -1,12 +1,18 @@
 import { useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { KeyboardAvoidingView, Platform, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { AuthStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { loginUser } from '../../store/authSlice';
 import FormField from '../../components/FormField';
 import PrimaryButton from '../../components/PrimaryButton';
+import AppText from '../../components/AppText';
+import Banner from '../../components/Banner';
+import Card from '../../components/Card';
+import SectionHeader from '../../components/SectionHeader';
+import { BrandLogo } from '../../components/icons/Icons';
+import { useTheme } from '../../theme/ThemeProvider';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'Login'>;
 
@@ -22,6 +28,7 @@ const DEMO = [
 export default function LoginScreen({ navigation }: Props) {
   const dispatch = useAppDispatch();
   const busy = useAppSelector((state) => state.auth.status) === 'loading';
+  const { palette } = useTheme();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -60,21 +67,31 @@ export default function LoginScreen({ navigation }: Props) {
 
   return (
     <SafeAreaView className="flex-1 bg-venflo-bg" edges={['top', 'bottom']}>
-      <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView className="flex-1 px-5" contentContainerStyle={{ paddingTop: 24, paddingBottom: 40 }}>
-          <Text className="text-[22px] font-bold text-venflo-text">Log in</Text>
-          <Text className="mt-1 mb-6 text-[13px] text-venflo-text-soft">
-            No account yet?{' '}
-            <Text className="font-semibold text-venflo-blue" onPress={() => navigation.navigate('Register')}>
-              Start a floor plan
-            </Text>
-          </Text>
+      <View style={{ backgroundColor: palette.blue }} className="px-5 pb-8 pt-7">
+        <View className="flex-row items-center gap-2.5">
+          <BrandLogo size={28} color="#FFFFFF" />
+          <AppText variant="display" className="text-[20px] text-white">
+            VenFlo
+          </AppText>
+        </View>
+        <AppText className="mt-2 text-[12.5px] leading-snug" style={{ color: palette.blueTint }}>
+          Safety-compliant event floor planning, in your pocket.
+        </AppText>
+      </View>
 
-          {serverError ? (
-            <View className="mb-4 rounded-lg border border-venflo-red/25 bg-venflo-red-tint p-3">
-              <Text className="text-[13px] font-semibold text-venflo-red">{serverError}</Text>
-            </View>
-          ) : null}
+      <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView className="flex-1" contentContainerStyle={{ padding: 20, paddingBottom: 40 }}>
+          <AppText variant="display" className="text-[19px]">
+            Log in
+          </AppText>
+          <AppText tone="soft" className="mb-5 mt-1 text-[12.5px]">
+            No account yet?{' '}
+            <AppText variant="body-semibold" tone="blue" onPress={() => navigation.navigate('Register')}>
+              Create one
+            </AppText>
+          </AppText>
+
+          {serverError ? <Banner tone="error" message={serverError} onDismiss={() => setServerError('')} /> : null}
 
           <FormField
             label="Email"
@@ -96,32 +113,32 @@ export default function LoginScreen({ navigation }: Props) {
             error={errors.password}
           />
 
-          <TouchableOpacity className="mb-5 self-end" onPress={() => navigation.navigate('ForgotPassword')}>
-            <Text className="text-[12.5px] font-semibold text-venflo-blue">Forgot password?</Text>
-          </TouchableOpacity>
+          <PrimaryButton label="Log in" busy={busy} onPress={handleSubmit} className="mt-1" />
 
-          <PrimaryButton label="Log in" busy={busy} onPress={handleSubmit} />
-
-          <View className="mt-8 rounded-xl border border-venflo-border bg-white p-4">
-            <View className="mb-3 flex-row items-center justify-between">
-              <Text className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
-                Demo access
-              </Text>
-              <Text className="text-[10.5px] text-venflo-text-soft">Dev build · password not checked</Text>
-            </View>
-            {DEMO.map((account) => (
-              <TouchableOpacity
-                key={account.email}
-                onPress={() => fillDemo(account)}
-                className={`mb-2 rounded-lg border px-3.5 py-2.5 ${
-                  email === account.email ? 'border-venflo-blue bg-venflo-blue-tint' : 'border-venflo-border bg-white'
-                }`}
-              >
-                <Text className="text-[13px] font-bold text-venflo-text">{account.name}</Text>
-                <Text className="text-[11.5px] text-venflo-text-soft">{account.role}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
+          <Card className="mt-8 p-4">
+            <SectionHeader title="Demo access" />
+            <AppText tone="soft" className="mb-3 text-[10.5px]">
+              Dev build · password is not verified
+            </AppText>
+            {DEMO.map((account) => {
+              const selected = email === account.email;
+              return (
+                <TouchableOpacity
+                  key={account.email}
+                  onPress={() => fillDemo(account)}
+                  style={selected ? { borderColor: palette.blue, backgroundColor: palette.blueTint } : undefined}
+                  className={`mb-2 rounded-xl border px-3.5 py-2.5 ${selected ? '' : 'border-venflo-border bg-white'}`}
+                >
+                  <AppText variant="body-bold" className="text-[13px]">
+                    {account.name}
+                  </AppText>
+                  <AppText tone="soft" className="text-[11.5px]">
+                    {account.role}
+                  </AppText>
+                </TouchableOpacity>
+              );
+            })}
+          </Card>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>

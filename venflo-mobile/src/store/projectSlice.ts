@@ -1,6 +1,6 @@
 import { createAsyncThunk, createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import { canvasApi, projectApi } from '../api/endpoints';
-import type { AssetOut, PlacementOut, ProjectOut } from '../api/types';
+import type { AssetOut, PlacementOut, ProjectOut, ProjectVersionOut, VenueTypeOut } from '../api/types';
 
 /**
  * Normalized project shape used by screens — adds the frontend-facing aliases
@@ -27,6 +27,10 @@ interface ProjectState {
   currentProject: Project | null;
   placements: Record<number, PlacementOut[]>;
   assets: AssetOut[];
+  /** Venue templates — projects without custom dimensions inherit these sizes. */
+  venueTypes: VenueTypeOut[];
+  /** Version history per project — empty until the backend starts writing rows. */
+  projectStats: Record<number, ProjectVersionOut[]>;
   status: 'idle' | 'loading' | 'succeeded' | 'failed';
   error: string | null;
 }
@@ -36,18 +40,23 @@ const initialState: ProjectState = {
   currentProject: null,
   placements: {},
   assets: [],
+  venueTypes: [],
+  projectStats: {},
   status: 'idle',
   error: null,
 };
 
-export const fetchProjects = createAsyncThunk('projects/fetchProjects', async (_: void, { rejectWithValue }) => {
-  try {
-    const data = await projectApi.list({ limit: 100 });
-    return data.items.map(normalizeProject);
-  } catch (err) {
-    return rejectWithValue((err as Error).message);
+export const fetchProjects = createAsyncThunk(
+  'projects/fetchProjects',
+  async (params: { status?: string; search?: string } | undefined, { rejectWithValue }) => {
+    try {
+      const data = await projectApi.list({ limit: 100, ...(params || {}) });
+      return data.items.map(normalizeProject);
+    } catch (err) {
+      return rejectWithValue((err as Error).message);
+    }
   }
-});
+);
 
 export const fetchProject = createAsyncThunk('projects/fetchProject', async (id: number, { rejectWithValue }) => {
   try {
@@ -77,6 +86,26 @@ export const fetchAssets = createAsyncThunk('projects/fetchAssets', async (_: vo
   }
 });
 
+export const fetchVenueTypes = createAsyncThunk('projects/fetchVenueTypes', async (_: void, { rejectWithValue }) => {
+  try {
+    return await canvasApi.listVenueTypes();
+  } catch (err) {
+    return rejectWithValue((err as Error).message);
+  }
+});
+
+export const fetchProjectStats = createAsyncThunk(
+  'projects/fetchProjectStats',
+  async (projId: number, { rejectWithValue }) => {
+    try {
+      const stats = await projectApi.stats(projId);
+      return { projId, stats };
+    } catch (err) {
+      return rejectWithValue((err as Error).message);
+    }
+  }
+);
+
 const projectSlice = createSlice({
   name: 'projects',
   initialState,
@@ -105,6 +134,12 @@ const projectSlice = createSlice({
       })
       .addCase(fetchAssets.fulfilled, (state, action: PayloadAction<AssetOut[]>) => {
         state.assets = action.payload;
+      })
+      .addCase(fetchVenueTypes.fulfilled, (state, action: PayloadAction<VenueTypeOut[]>) => {
+        state.venueTypes = action.payload;
+      })
+      .addCase(fetchProjectStats.fulfilled, (state, action) => {
+        state.projectStats[action.payload.projId] = action.payload.stats;
       });
   },
 });

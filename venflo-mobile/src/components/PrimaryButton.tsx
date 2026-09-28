@@ -1,26 +1,36 @@
-import { ActivityIndicator, Text, TouchableOpacity, type TouchableOpacityProps } from 'react-native';
+import { ActivityIndicator, TouchableOpacity, type TouchableOpacityProps } from 'react-native';
+import AppText from './AppText';
+import { useTheme } from '../theme/ThemeProvider';
 
 interface PrimaryButtonProps extends TouchableOpacityProps {
   label: string;
   busy?: boolean;
-  variant?: 'primary' | 'secondary';
+  variant?: 'primary' | 'secondary' | 'danger';
 }
 
 export default function PrimaryButton({ label, busy, variant = 'primary', disabled, className, ...rest }: PrimaryButtonProps) {
-  const isSecondary = variant === 'secondary';
+  const { palette } = useTheme();
+  const isPrimary = variant === 'primary';
+  const isDanger = variant === 'danger';
+
+  const bgStyle = isPrimary ? { backgroundColor: palette.blue } : isDanger ? { backgroundColor: '#D33B3B' } : undefined;
+
   return (
     <TouchableOpacity
       disabled={disabled || busy}
       activeOpacity={0.85}
-      className={`items-center rounded-lg px-5 py-3.5 ${
-        isSecondary ? 'border border-venflo-border bg-white' : 'bg-venflo-blue'
+      style={bgStyle}
+      className={`items-center rounded-xl px-5 py-3.5 ${
+        isPrimary || isDanger ? '' : 'border border-venflo-border bg-white'
       } ${disabled || busy ? 'opacity-60' : ''} ${className ?? ''}`}
       {...rest}
     >
       {busy ? (
-        <ActivityIndicator color={isSecondary ? '#1A2B6D' : '#fff'} />
+        <ActivityIndicator color={isPrimary || isDanger ? '#fff' : palette.blue} />
       ) : (
-        <Text className={`text-[14px] font-bold ${isSecondary ? 'text-venflo-text' : 'text-white'}`}>{label}</Text>
+        <AppText variant="body-bold" tone={isPrimary || isDanger ? 'white' : 'default'} className="text-[14px]">
+          {label}
+        </AppText>
       )}
     </TouchableOpacity>
   );

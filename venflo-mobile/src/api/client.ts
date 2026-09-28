@@ -9,6 +9,8 @@
  * every mobile login persists until an explicit logout.
  */
 import * as SecureStore from 'expo-secure-store';
+import { File, Paths } from 'expo-file-system';
+import { fetch as expoFetch } from 'expo/fetch';
 import { API_BASE } from './config';
 import type { ApiError } from './types';
 
@@ -89,4 +91,35 @@ export async function apiFetch<T = unknown>(path: string, options: FetchOptions 
   }
 
   return data as T;
+}
+
+/**
+ * Authenticated binary download (BFP audit PDF, simulation CSV) into the app
+ * cache, returning a `file://` URI ready for expo-sharing. `expo/fetch` is
+ * used because RN's fetch cannot hand back bytes efficiently.
+ */
+export async function downloadToCache(path: string, filename: string): Promise<string> {
+  const token = await getToken();
+  const response = await expoFetch(`${API_BASE}${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+  });
+
+  handleUnauthorized(response.status, path);
+
+  if (!response.ok) {
+    let data: unknown = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+    throw buildError(response.status, data);
+  }
+
+  const safeName = filename.replace(/[^\w.\-]+/g, '_');
+  const file = new File(Paths.cache, safeName);
+  if (file.exists) file.delete();
+  file.create();
+  file.write(await response.bytes());
+  return file.uri;
 }

@@ -70,6 +70,17 @@ export const updateProfileAsync = createAsyncThunk(
   }
 );
 
+export const updatePreferencesAsync = createAsyncThunk(
+  'auth/updatePreferencesAsync',
+  async (data: Parameters<typeof authApi.updatePreferences>[0], { rejectWithValue }) => {
+    try {
+      return await authApi.updatePreferences(data);
+    } catch (err) {
+      return rejectWithValue((err as Error).message);
+    }
+  }
+);
+
 export const upgradeTierAsync = createAsyncThunk('auth/upgradeTierAsync', async (_: void, { rejectWithValue }) => {
   try {
     await authApi.upgradeTier();
@@ -139,6 +150,9 @@ const authSlice = createSlice({
         clearToken();
       })
       .addCase(updateProfileAsync.fulfilled, (state, action: PayloadAction<UserOut>) => {
+        state.currentUser = action.payload;
+      })
+      .addCase(updatePreferencesAsync.fulfilled, (state, action: PayloadAction<UserOut>) => {
         state.currentUser = action.payload;
       })
       .addCase(upgradeTierAsync.fulfilled, (state) => {

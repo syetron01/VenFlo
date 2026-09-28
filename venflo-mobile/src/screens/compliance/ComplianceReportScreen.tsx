@@ -1,118 +1,697 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { FlatList, Text, TouchableOpacity, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ActivityIndicator, ScrollView, TouchableOpacity, View } from 'react-native';
+import Svg from 'react-native-svg';
+import * as Sharing from 'expo-sharing';
 import type { ProjectStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
-import { fetchProject } from '../../store/projectSlice';
-import { fetchRules, fetchViolations, runCheck } from '../../store/complianceSlice';
+import { fetchAssets, fetchPlacements, fetchProject, fetchVenueTypes } from '../../store/projectSlice';
+import { fetchRules, fetchViolations, resolveViolationAsync, runCheck, setCheckSummary } from '../../store/complianceSlice';
+import { complianceApi } from '../../api/endpoints';
+import FloorPlanCanvas, { type CanvasPlacement, type CanvasViolation } from '../floorplan/FloorPlanCanvas';
+import { useBlueprint } from '../floorplan/useBlueprint';
 import ScoreBadge from '../../components/ScoreBadge';
 import EmptyState from '../../components/EmptyState';
-import { colors } from '../../theme/colors';
-import type { ViolationOut } from '../../api/types';
+import ProjectShell from '../../components/ProjectShell';
+import AppText from '../../components/AppText';
+import Banner from '../../components/Banner';
+import Card from '../../components/Card';
+import ProgressBar from '../../components/ProgressBar';
+import SectionHeader from '../../components/SectionHeader';
+import { IconChart, IconDownload, IconLock, IconShield, IconThunder, IconWarning, IconX } from '../../components/icons/Icons';
+import ComplianceChat from './ComplianceChat';
+import AutoResolveSheet from './AutoResolveSheet';
+import { formatDateTime } from '../../utils/datetime';
+import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
+import { useTheme } from '../../theme/ThemeProvider';
+import type { AutoResolveApplyResult, ComplianceCheckItem, ComplianceCheckResponse, ViolationOut } from '../../api/types';
 
 type Props = NativeStackScreenProps<ProjectStackParamList, 'ComplianceReport'>;
 
-export default function ComplianceReportScreen({ route }: Props) {
+const CLEARANCE_METRICS = new Set(['Exit_Width_Min', 'Aisle_Width_Min', 'Exit_Clearance_Min']);
+
+/** Fixed canvas height used by the plan preview (see the render below). */
+const PLAN_HEIGHT = 250;
+
+const CATEGORY_COLOR: Record<string, string> = {
+  table: '#4FA8E8',
+  seating: '#4FA8E8',
+  booth: '#E0A82E',
+  stage: '#D33B3B',
+  bar: '#1E8E5A',
+  default: '#6B7280',
+};
+
+type BannerState = { tone: 'error' | 'success' | 'info'; message: string } | null;
+
+export default function ComplianceReportScreen({ route, navigation }: Props) {
   const { projectId } = route.params;
   const dispatch = useAppDispatch();
+  const prefs = useDateTimePrefs();
+  const { palette } = useTheme();
 
   const project = useAppSelector((state) => state.projects.projects.find((p) => p.Proj_ID === projectId) || state.projects.currentProject);
   const violations = useAppSelector((state) => state.compliance.violationsByProject[projectId] || []);
-  const lastCheck = useAppSelector((state) => state.compliance.lastCheckByProject[projectId]);
+  const summary = useAppSelector((state) => state.compliance.lastCheckByProject[projectId]);
   const rules = useAppSelector((state) => state.compliance.rules);
-  const [rechecking, setRechecking] = useState(false);
+  const placements = useAppSelector((state) => state.projects.placements[projectId] || []);
+  const assets = useAppSelector((state) => state.projects.assets);
+  const currentUser = useAppSelector((state) => state.auth.currentUser);
+  const isPremium = currentUser?.User_Tier === 'premium';
+
+  const [checking, setChecking] = useState(false);
+  const [focusMode, setFocusMode] = useState<'clearance' | null>(null);
+  const [traceOn, setTraceOn] = useState(false);
+  const [selectedViolationId, setSelectedViolationId] = useState<number | null>(null);
+  const [fixOpen, setFixOpen] = useState(false);
+  const [appliedFix, setAppliedFix] = useState<{ applied: number; undo: unknown[] } | null>(null);
+  const [auditBusy, setAuditBusy] = useState(false);
+  const [banner, setBanner] = useState<BannerState>(null);
+  const [containerWidth, setContainerWidth] = useState(0);
+  const [resolvingId, setResolvingId] = useState<number | null>(null);
+  const [popoverHeight, setPopoverHeight] = useState(150);
+
+  const autoRan = useRef(false);
 
   useEffect(() => {
     dispatch(fetchProject(projectId));
     dispatch(fetchViolations(projectId));
     dispatch(fetchRules());
+    dispatch(fetchPlacements(projectId));
+    dispatch(fetchAssets());
+    dispatch(fetchVenueTypes());
   }, [dispatch, projectId]);
 
-  const critical = violations.filter((v) => v.Vltn_Severity === 'critical').length;
-  const moderate = violations.filter((v) => v.Vltn_Severity === 'warning').length;
-  const passed = lastCheck ? lastCheck.checks.filter((c) => c.status === 'pass').length : null;
-  const totalChecks = lastCheck?.checks.length ?? null;
+  const runAudit = useCallback(
+    async (announce = true): Promise<ComplianceCheckResponse | null> => {
+      setChecking(true);
+      try {
+        const result = await dispatch(runCheck(projectId)).unwrap();
+        dispatch(fetchProject(projectId));
+        if (announce) {
+          setBanner({ tone: 'success', message: `Check complete — safety score ${result.summary.score}.` });
+        }
+        return result;
+      } catch (err) {
+        setBanner({ tone: 'error', message: typeof err === 'string' ? err : 'Could not run the compliance check.' });
+        return null;
+      } finally {
+        setChecking(false);
+      }
+    },
+    [dispatch, projectId]
+  );
 
-  const handleRecheck = async () => {
-    setRechecking(true);
+  // Real-time auditing: entering the screen runs a fresh check when nothing
+  // has been measured yet (new project, or first visit after a layout change).
+  useEffect(() => {
+    if (autoRan.current) return;
+    autoRan.current = true;
+    if (!summary) runAudit(false);
+  }, [summary, runAudit]);
+
+  const refreshAfterChange = useCallback(async () => {
+    await dispatch(fetchPlacements(projectId));
+    dispatch(fetchProject(projectId));
+    dispatch(fetchViolations(projectId));
+  }, [dispatch, projectId]);
+
+  const handleClearance = async () => {
+    if (focusMode) {
+      setFocusMode(null);
+      return;
+    }
+    const result = await runAudit(false);
+    if (!result) return;
+    setTraceOn(false);
+    setFocusMode('clearance');
+    const fails = result.summary.checks.filter((c) => c.status !== 'pass' && CLEARANCE_METRICS.has(c.metric)).length;
+    setBanner({
+      tone: fails > 0 ? 'error' : 'success',
+      message:
+        fails > 0
+          ? `Path clearances validated — ${fails} clearance violation(s) found (highlighted).`
+          : 'Path clearances validated — all egress clearances pass.',
+    });
+  };
+
+  const handleTrace = async () => {
+    if (traceOn) {
+      setTraceOn(false);
+      return;
+    }
+    const current = summary ?? (await runAudit(false))?.summary ?? null;
+    const trace = current?.travel_trace ?? null;
+    if (!trace) {
+      setBanner({
+        tone: 'info',
+        message: 'No egress trace available — the travel-distance rule is not configured for this occupancy, or the layout has no walkable path.',
+      });
+      return;
+    }
+    setFocusMode(null);
+    setSelectedViolationId(null);
+    setTraceOn(true);
+    setBanner({
+      tone: 'info',
+      message: `Egress trace: farthest walk is ${trace.distance} m (limit ${trace.max_allowed} m).`,
+    });
+  };
+
+  const handleAuditPdf = async () => {
+    setAuditBusy(true);
+    setBanner(null);
     try {
-      await dispatch(runCheck(projectId)).unwrap();
-      await dispatch(fetchProject(projectId));
+      const uri = await complianceApi.downloadAudit(projectId, `BFP-Audit-${projectId}.pdf`);
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(uri, { mimeType: 'application/pdf', dialogTitle: 'BFP compliance audit' });
+      } else {
+        setBanner({ tone: 'success', message: 'Audit PDF downloaded to the app cache.' });
+      }
+    } catch (err) {
+      setBanner({
+        tone: 'error',
+        message: err instanceof Error ? err.message : 'Could not generate the BFP audit PDF.',
+      });
     } finally {
-      setRechecking(false);
+      setAuditBusy(false);
     }
   };
 
+  const handleFixApplied = async (result: AutoResolveApplyResult) => {
+    dispatch(setCheckSummary({ projId: projectId, summary: result.summary }));
+    setAppliedFix({ applied: result.applied, undo: result.undo });
+    setFixOpen(false);
+    setFocusMode(null);
+    setTraceOn(false);
+    await refreshAfterChange();
+    setBanner({
+      tone: 'success',
+      message: `Auto-fix applied — ${result.applied} change${result.applied === 1 ? '' : 's'}. New score ${result.summary.score}.`,
+    });
+  };
+
+  const handleUndoFix = async () => {
+    if (!appliedFix) return;
+    setChecking(true);
+    setBanner(null);
+    try {
+      const { summary: restored } = await complianceApi.undoAutoResolve(projectId, appliedFix.undo);
+      dispatch(setCheckSummary({ projId: projectId, summary: restored }));
+      setAppliedFix(null);
+      await refreshAfterChange();
+      setBanner({ tone: 'info', message: 'Auto-fix undone — the previous layout is restored.' });
+    } catch (err) {
+      setBanner({ tone: 'error', message: err instanceof Error ? err.message : 'Could not undo the auto-fix.' });
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const ruleMetricById = useMemo(() => new Map(rules.map((r) => [r.Frcode_ID, r.Frcode_Metric])), [rules]);
   const ruleFor = useMemo(() => new Map(rules.map((r) => [r.Frcode_ID, r])), [rules]);
 
+  const blueprint = useBlueprint(project);
+  const { width: venueWidth, height: venueHeight, doors: blueprintDoors, windows: blueprintWindows } = blueprint;
+
+  const canvasPlacements: CanvasPlacement[] = useMemo(
+    () =>
+      placements.map((p) => {
+        const asset = assets.find((a) => a.Asset_ID === p.Asset_ID);
+        return {
+          AsstP_ID: p.AsstP_ID,
+          x: p.AsstP_X,
+          y: p.AsstP_Y,
+          w: p.AsstP_Width || asset?.Asset_Width || 1,
+          h: p.AsstP_Height || asset?.Asset_Length || 1,
+          label: p.AsstP_Label || asset?.Asset_Name || '',
+          color: asset?.Asset_Color || CATEGORY_COLOR[asset?.Asset_Category || 'default'] || CATEGORY_COLOR.default,
+          rotation: p.AsstP_Rotation || 0,
+        };
+      }),
+    [placements, assets]
+  );
+
+  /** Only unresolved breaches are plotted, listed, and counted — like web. */
+  const activeViolations = useMemo(() => violations.filter((v) => !v.Vltn_ResolvedFlag), [violations]);
+
+  const canvasViolations: CanvasViolation[] = useMemo(
+    () =>
+      activeViolations
+        .filter((v) => v.Vltn_X != null && v.Vltn_Y != null)
+        .map((v) => {
+          const metric = v.Frcode_ID ? ruleMetricById.get(v.Frcode_ID) ?? null : null;
+          return {
+            Vltn_ID: v.Vltn_ID,
+            x: v.Vltn_X as number,
+            y: v.Vltn_Y as number,
+            severity: v.Vltn_Severity,
+            ruleMetric: metric,
+            dimmed: focusMode === 'clearance' && !(metric != null && CLEARANCE_METRICS.has(metric)),
+          };
+        }),
+    [activeViolations, ruleMetricById, focusMode]
+  );
+
+  const critical = activeViolations.filter((v) => v.Vltn_Severity === 'critical').length;
+  const moderate = activeViolations.filter((v) => v.Vltn_Severity === 'warning').length;
+  const passed = summary ? summary.checks.filter((c) => c.status === 'pass').length : null;
+  const totalChecks = summary?.checks.length ?? null;
+
+  const selectedViolation = selectedViolationId != null ? activeViolations.find((v) => v.Vltn_ID === selectedViolationId) ?? null : null;
+
+  const scale = containerWidth > 0 ? Math.min((containerWidth - 32) / venueWidth, PLAN_HEIGHT / venueHeight) : 16;
+
+  // Popover anchoring — the pin tip is at (pad + x·scale) in the SVG; the SVG
+  // is centred in the 250 px canvas box.
+  const svgWidth = venueWidth * scale + 20;
+  const svgHeight = venueHeight * scale + 20;
+  const originX = containerWidth > 0 ? (containerWidth - svgWidth) / 2 + 10 : 10;
+  const originY = (PLAN_HEIGHT - svgHeight) / 2 + 10;
+  const popoverWidth = containerWidth > 0 ? Math.min(236, containerWidth - 24) : 236;
+  const popoverPos =
+    selectedViolation && selectedViolation.Vltn_X != null && selectedViolation.Vltn_Y != null
+      ? (() => {
+          const px = originX + (selectedViolation.Vltn_X as number) * scale;
+          const py = originY + (selectedViolation.Vltn_Y as number) * scale;
+          const left = Math.min(Math.max(px - 110, 8), Math.max(8, containerWidth - popoverWidth - 8));
+          let top = py - popoverHeight - 30;
+          if (top < 8) top = Math.min(py + 18, PLAN_HEIGHT - popoverHeight - 8);
+          return { left, top: Math.max(8, top) };
+        })()
+      : null;
+
+  const handleResolveViolation = async (violationId: number) => {
+    setResolvingId(violationId);
+    try {
+      await dispatch(resolveViolationAsync(violationId)).unwrap();
+      setSelectedViolationId(null);
+      setBanner({ tone: 'success', message: 'Violation marked as resolved.' });
+    } catch (err) {
+      setBanner({ tone: 'error', message: typeof err === 'string' ? err : 'Could not resolve the violation.' });
+    } finally {
+      setResolvingId(null);
+    }
+  };
+
+  const openRule = (ruleId: number) => {
+    const tabNav = navigation.getParent() as unknown as
+      | { navigate: (name: string, params?: unknown) => void }
+      | undefined;
+    tabNav?.navigate('RegulationsTab', { screen: 'RegulationsHome', params: { focusRuleId: ruleId } });
+  };
+
   return (
-    <SafeAreaView className="flex-1 bg-venflo-bg" edges={['bottom']}>
-      <FlatList
-        data={violations}
-        keyExtractor={(v) => String(v.Vltn_ID)}
-        contentContainerStyle={{ padding: 20, gap: 10 }}
-        ListHeaderComponent={
-          <View className="mb-4">
-            <View className="rounded-xl border border-venflo-border bg-white p-4">
-              <View className="flex-row items-center justify-between">
-                <ScoreBadge score={project?.Proj_ComplianceScore} />
+    <ProjectShell projectId={projectId} active="compliance">
+      <ScrollView className="flex-1" contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
+        {banner ? <Banner tone={banner.tone} message={banner.message} onDismiss={() => setBanner(null)} /> : null}
+
+        {/* Score card */}
+        <Card className="p-4">
+          <View className="flex-row items-center justify-between">
+            <View>
+              <ScoreBadge score={project?.Proj_ComplianceScore} />
+              <AppText tone="soft" className="mt-1 text-[11px]">
+                {project?.Proj_LastCheckedAt
+                  ? `Last checked ${formatDateTime(project.Proj_LastCheckedAt, prefs)}`
+                  : 'Never checked'}
+              </AppText>
+            </View>
+            <TouchableOpacity
+              onPress={() => runAudit(true)}
+              disabled={checking}
+              style={{ backgroundColor: palette.blue }}
+              className={`rounded-xl px-4 py-2.5 ${checking ? 'opacity-60' : ''}`}
+            >
+              {checking && !auditBusy ? (
+                <ActivityIndicator color="#fff" size="small" />
+              ) : (
+                <AppText variant="body-bold" className="text-[12.5px] text-white">
+                  Re-check
+                </AppText>
+              )}
+            </TouchableOpacity>
+          </View>
+
+          <View className="mt-4 flex-row gap-2">
+            <Breakdown label="Critical" value={critical} color="#D33B3B" />
+            <Breakdown label="Moderate" value={moderate} color="#E0A82E" />
+            <Breakdown label="Passed" value={passed} sub={totalChecks != null ? `of ${totalChecks}` : undefined} color="#1E8E5A" />
+          </View>
+          {summary ? (
+            <View className="mt-3">
+              <ProgressBar value={summary.score} tone={summary.score >= 80 ? 'green' : summary.score >= 60 ? 'amber' : 'red'} />
+            </View>
+          ) : null}
+        </Card>
+
+        {/* Plan with overlays */}
+        <SectionHeader
+          title="Plan"
+          actionLabel={focusMode ? 'Clear highlight' : traceOn ? 'Hide trace' : undefined}
+          onAction={focusMode ? () => setFocusMode(null) : traceOn ? () => setTraceOn(false) : undefined}
+        />
+        <Card className="overflow-hidden p-2">
+          <View
+            style={{ height: PLAN_HEIGHT }}
+            className="items-center justify-center"
+            onLayout={(e) => setContainerWidth(e.nativeEvent.layout.width)}
+          >
+            {containerWidth > 0 && canvasPlacements.length > 0 ? (
+              <Svg width={venueWidth * scale + 20} height={venueHeight * scale + 20} viewBox={`-10 -10 ${venueWidth * scale + 20} ${venueHeight * scale + 20}`}>
+                <FloorPlanCanvas
+                  width={venueWidth}
+                  height={venueHeight}
+                  doors={blueprintDoors}
+                  windows={blueprintWindows}
+                  scale={scale}
+                  placements={canvasPlacements}
+                  violations={canvasViolations}
+                  travelTrace={traceOn ? summary?.travel_trace ?? null : null}
+                  selectedViolationId={selectedViolationId}
+                  showLabels={false}
+                  onSelectViolation={(id) => setSelectedViolationId(id === selectedViolationId ? null : id)}
+                  onPressBackground={() => setSelectedViolationId(null)}
+                />
+              </Svg>
+            ) : (
+              <EmptyState title="No layout to audit yet" body="Place assets on this project in the web editor first." />
+            )}
+
+            {/* Legend */}
+            {containerWidth > 0 && canvasPlacements.length > 0 ? (
+              <View
+                style={{ position: 'absolute', bottom: 10, left: 10 }}
+                className="z-10 flex-row items-center gap-3 rounded-lg border border-venflo-border bg-white px-2.5 py-1.5"
+              >
+                <View className="flex-row items-center gap-1">
+                  <View className="h-2 w-2 rounded-full bg-venflo-red" />
+                  <AppText tone="soft" className="text-[10px]">
+                    Critical violation
+                  </AppText>
+                </View>
+                <View className="flex-row items-center gap-1">
+                  <View className="h-2 w-2 rounded-full bg-venflo-accent" />
+                  <AppText tone="soft" className="text-[10px]">
+                    Warning
+                  </AppText>
+                </View>
+              </View>
+            ) : null}
+
+            {/* Violation popover — anchored to the open pin, web-style */}
+            {selectedViolation && popoverPos ? (
+              <View
+                onLayout={(e) => setPopoverHeight(e.nativeEvent.layout.height)}
+                style={{
+                  position: 'absolute',
+                  left: popoverPos.left,
+                  top: popoverPos.top,
+                  width: popoverWidth,
+                  elevation: 6,
+                  shadowColor: '#0A0F28',
+                  shadowOpacity: 0.18,
+                  shadowRadius: 14,
+                  shadowOffset: { width: 0, height: 12 },
+                }}
+                className="z-20 rounded-xl border border-venflo-border bg-white p-3"
+              >
+                <View className="flex-row items-center gap-1.5">
+                  <IconWarning
+                    size={13}
+                    color={selectedViolation.Vltn_Severity === 'critical' ? '#D33B3B' : '#9A6B00'}
+                  />
+                  <AppText
+                    variant="body-bold"
+                    className="flex-1 text-[12px]"
+                    style={{ color: selectedViolation.Vltn_Severity === 'critical' ? '#D33B3B' : '#9A6B00' }}
+                  >
+                    {selectedViolation.Vltn_Severity === 'critical' ? 'Critical' : 'Warning'} Violation
+                  </AppText>
+                  <TouchableOpacity onPress={() => setSelectedViolationId(null)} hitSlop={8} accessibilityLabel="Close violation details">
+                    <IconX size={13} color="#6B7280" />
+                  </TouchableOpacity>
+                </View>
+                <AppText tone="soft" className="mt-1.5 text-[11.5px] leading-relaxed">
+                  {selectedViolation.Vltn_Description}
+                </AppText>
+                {selectedViolation.Frcode_ID != null && ruleFor.get(selectedViolation.Frcode_ID) ? (
+                  <TouchableOpacity onPress={() => openRule(selectedViolation.Frcode_ID as number)} className="mt-2">
+                    <AppText variant="body-bold" tone="blue" className="text-[11.5px]">
+                      See Rule ({ruleFor.get(selectedViolation.Frcode_ID)?.Frcode_Section || 'RA 9514'}) →
+                    </AppText>
+                  </TouchableOpacity>
+                ) : null}
                 <TouchableOpacity
-                  onPress={handleRecheck}
-                  disabled={rechecking}
-                  className="rounded-lg bg-venflo-blue px-3.5 py-2"
+                  onPress={() => handleResolveViolation(selectedViolation.Vltn_ID)}
+                  disabled={resolvingId === selectedViolation.Vltn_ID}
+                  className={`mt-2 items-center rounded-md border border-venflo-green/30 bg-venflo-green-tint py-1.5 ${
+                    resolvingId === selectedViolation.Vltn_ID ? 'opacity-60' : ''
+                  }`}
                 >
-                  <Text className="text-[12.5px] font-bold text-white">{rechecking ? 'Checking…' : 'Re-check'}</Text>
+                  <AppText variant="body-bold" tone="green" className="text-[11.5px]">
+                    {resolvingId === selectedViolation.Vltn_ID ? 'Resolving…' : 'Mark as Resolved'}
+                  </AppText>
                 </TouchableOpacity>
               </View>
-              <Text className="mt-1.5 text-[11px] text-venflo-text-soft">
-                {project?.Proj_LastCheckedAt ? `Last checked ${new Date(project.Proj_LastCheckedAt).toLocaleString()}` : 'Never checked'}
-              </Text>
-
-              <View className="mt-4 flex-row gap-2">
-                <Breakdown label="Critical" value={critical} color={colors.red} />
-                <Breakdown label="Moderate" value={moderate} color={colors.accent} />
-                <Breakdown label="Passed" value={passed} sub={totalChecks != null ? `of ${totalChecks}` : 'run re-check'} color={colors.green} />
-              </View>
-            </View>
-            <Text className="mt-5 mb-1 text-[11px] font-semibold uppercase tracking-wide text-venflo-text-soft">
-              Violations ({violations.length})
-            </Text>
+            ) : null}
           </View>
-        }
-        ListEmptyComponent={<EmptyState title="No violations on record" body="Run a re-check to confirm this layout is still clean." />}
-        renderItem={({ item }) => <ViolationRow violation={item} rule={item.Frcode_ID ? ruleFor.get(item.Frcode_ID) : undefined} />}
+          {focusMode === 'clearance' ? (
+            <View className="flex-row items-center justify-center gap-1.5 pb-1">
+              <IconShield size={12} color={palette.blue} />
+              <AppText variant="body-semibold" tone="blue" className="text-[10.5px]">
+                Clearance focus — dimmed pins are other rule types
+              </AppText>
+            </View>
+          ) : null}
+        </Card>
+
+        {/* Actions */}
+        <SectionHeader title="Actions" />
+        <View className="flex-row gap-3">
+          <ActionTile
+            icon={<IconShield size={18} color={focusMode ? '#FFFFFF' : palette.blue} />}
+            title="Validate clearances"
+            subtitle={focusMode ? 'Highlighting clearance pins' : 'Exit width, aisle, clearance'}
+            active={focusMode != null}
+            accent={palette.blue}
+            onPress={handleClearance}
+          />
+          <ActionTile
+            icon={<IconChart size={18} color={traceOn ? '#FFFFFF' : palette.blue} />}
+            title="Trace egress"
+            subtitle={traceOn ? 'Showing farthest walk' : 'Farthest walkable route'}
+            active={traceOn}
+            accent={palette.blue}
+            onPress={handleTrace}
+          />
+        </View>
+        <View className="mt-3 flex-row gap-3">
+          <ActionTile
+            icon={<IconThunder size={18} color={isPremium ? '#FFFFFF' : '#6B7280'} />}
+            title="AI Auto Fix"
+            subtitle={isPremium ? 'Preview every change' : 'Premium feature'}
+            active={isPremium}
+            disabled={!isPremium}
+            accent={palette.blue}
+            onPress={() => {
+              if (!isPremium) {
+                setBanner({ tone: 'info', message: 'AI Auto Fix is a Premium feature — upgrade in Settings to unlock it.' });
+                return;
+              }
+              setFixOpen(true);
+            }}
+            lock={!isPremium}
+          />
+          <ActionTile
+            icon={auditBusy ? <ActivityIndicator size="small" color="#FFFFFF" /> : <IconDownload size={18} color={isPremium ? '#FFFFFF' : '#6B7280'} />}
+            title="BFP audit PDF"
+            subtitle={isPremium ? 'Generate and share' : 'Premium feature'}
+            active={isPremium}
+            disabled={!isPremium || auditBusy}
+            accent={palette.blue}
+            onPress={() => {
+              if (!isPremium) {
+                setBanner({ tone: 'info', message: 'The BFP audit export is a Premium feature — upgrade in Settings to unlock it.' });
+                return;
+              }
+              handleAuditPdf();
+            }}
+            lock={!isPremium}
+          />
+        </View>
+
+        {appliedFix ? (
+          <TouchableOpacity onPress={handleUndoFix} disabled={checking} className="mt-3 flex-row items-center justify-center gap-1.5 rounded-xl border border-venflo-border bg-white py-2.5">
+            <AppText variant="body-semibold" tone="blue" className="text-[12px]">
+              Undo the {appliedFix.applied}-change auto-fix
+            </AppText>
+          </TouchableOpacity>
+        ) : null}
+
+        {/* Rule-by-rule verdicts */}
+        <SectionHeader title="Rule checks" />
+        {summary ? (
+          <Card>
+            {summary.checks.map((check, index) => (
+              <CheckRow key={`${check.rule_id}-${index}`} check={check} last={index === summary.checks.length - 1} />
+            ))}
+          </Card>
+        ) : (
+          <Card className="p-4">
+            <AppText tone="soft" className="text-[12px]">
+              {checking ? 'Running the compliance engine…' : 'Run a re-check to see the rule-by-rule verdict.'}
+            </AppText>
+          </Card>
+        )}
+
+        {/* Violations */}
+        <SectionHeader title={`Violations (${activeViolations.length})`} />
+        {activeViolations.length === 0 ? (
+          <EmptyState
+            title="No active violations"
+            body="Everything on record is resolved, or no check has found a breach. Re-check to validate the current layout."
+          />
+        ) : (
+          activeViolations.map((violation) => (
+            <ViolationRow
+              key={violation.Vltn_ID}
+              violation={violation}
+              rule={violation.Frcode_ID != null ? ruleFor.get(violation.Frcode_ID) : undefined}
+              focused={violation.Vltn_ID === selectedViolationId}
+              onPress={() => setSelectedViolationId(violation.Vltn_ID)}
+            />
+          ))
+        )}
+
+        <ComplianceChat projectId={projectId} />
+      </ScrollView>
+
+      <AutoResolveSheet
+        projectId={projectId}
+        visible={fixOpen}
+        onClose={() => setFixOpen(false)}
+        onApplied={handleFixApplied}
       />
-    </SafeAreaView>
+    </ProjectShell>
   );
 }
 
 function Breakdown({ label, value, sub, color }: { label: string; value: number | null; sub?: string; color: string }) {
   return (
     <View className="flex-1 rounded-lg bg-venflo-gray-50 p-3">
-      <Text style={{ color }} className="text-[18px] font-bold">
+      <AppText variant="display" className="text-[18px]" style={{ color }}>
         {value == null ? '—' : value}
-      </Text>
-      <Text className="text-[10.5px] text-venflo-text-soft">{label}</Text>
-      {sub ? <Text className="text-[9.5px] text-venflo-text-soft">{sub}</Text> : null}
+      </AppText>
+      <AppText tone="soft" className="text-[10.5px]">
+        {label}
+      </AppText>
+      {sub ? (
+        <AppText tone="soft" className="text-[9.5px]">
+          {sub}
+        </AppText>
+      ) : null}
     </View>
   );
 }
 
-function ViolationRow({ violation, rule }: { violation: ViolationOut; rule?: { Frcode_Section?: string | null; Frcode_Title: string } }) {
-  const isCritical = violation.Vltn_Severity === 'critical';
+function CheckRow({ check, last }: { check: ComplianceCheckItem; last: boolean }) {
+  const color = check.status === 'pass' ? '#1E8E5A' : check.status === 'warn' ? '#E0A82E' : '#D33B3B';
   return (
-    <View className="rounded-xl border border-venflo-border bg-white p-4">
-      <Text className={`text-[10.5px] font-bold uppercase tracking-wide ${isCritical ? 'text-venflo-red' : 'text-venflo-accent'}`}>
-        {violation.Vltn_Severity}
-      </Text>
-      <Text className="mt-1 text-[13.5px] leading-relaxed text-venflo-text">{violation.Vltn_Description}</Text>
-      {rule ? (
-        <Text className="mt-1.5 text-[11px] text-venflo-text-soft">
-          {rule.Frcode_Section ? `${rule.Frcode_Section} · ` : ''}
-          {rule.Frcode_Title}
-        </Text>
-      ) : null}
+    <View className={`flex-row items-start gap-2.5 p-3.5 ${last ? '' : 'border-b border-venflo-border'}`}>
+      <View style={{ backgroundColor: color }} className="mt-1 h-2 w-2 rounded-full" />
+      <View className="flex-1">
+        <AppText variant="body-semibold" className="text-[12.5px]">
+          {check.title}
+        </AppText>
+        <AppText tone="soft" className="mt-0.5 text-[11px] leading-relaxed">
+          {check.detail}
+        </AppText>
+      </View>
+      <AppText variant="mono" className="text-[9.5px] uppercase tracking-[0.08em]" style={{ color }}>
+        {check.status}
+      </AppText>
     </View>
+  );
+}
+
+function ViolationRow({
+  violation,
+  rule,
+  focused,
+  onPress,
+}: {
+  violation: ViolationOut;
+  rule?: { Frcode_Section?: string | null; Frcode_Title: string };
+  focused: boolean;
+  onPress: () => void;
+}) {
+  const isCritical = violation.Vltn_Severity === 'critical';
+  const accent = isCritical ? '#D33B3B' : '#9A6B00';
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      activeOpacity={0.85}
+      style={focused ? { borderColor: '#1A2B6D' } : undefined}
+      className={`mb-2.5 rounded-xl border p-3.5 ${
+        isCritical ? 'border-[#F3D3D3] bg-venflo-red-tint' : 'border-[#F0DDB0] bg-venflo-accent-light'
+      }`}
+    >
+      <View className="mb-1.5 flex-row items-center gap-1.5">
+        <IconWarning size={12} color={accent} />
+        <AppText variant="body-bold" className="flex-1 text-[11.5px]" style={{ color: accent }}>
+          {isCritical ? 'Critical' : 'Warning'} — {rule?.Frcode_Title || 'Rule'}
+        </AppText>
+      </View>
+      <AppText tone="soft" className="text-[11.5px] leading-relaxed">
+        {violation.Vltn_Description}
+      </AppText>
+      <AppText variant="body-bold" tone="blue" className="mt-2 text-[11px]">
+        View on plan →
+      </AppText>
+    </TouchableOpacity>
+  );
+}
+
+function ActionTile({
+  icon,
+  title,
+  subtitle,
+  active,
+  disabled,
+  accent,
+  onPress,
+  lock,
+}: {
+  icon: ReactNode;
+  title: string;
+  subtitle: string;
+  active: boolean;
+  disabled?: boolean;
+  accent: string;
+  onPress: () => void;
+  lock?: boolean;
+}) {
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      disabled={disabled}
+      activeOpacity={0.85}
+      style={active ? { backgroundColor: accent } : undefined}
+      className={`flex-1 rounded-xl border p-3.5 ${
+        active ? 'border-transparent' : 'border-venflo-border bg-white'
+      } ${disabled ? 'opacity-60' : ''}`}
+    >
+      <View className="flex-row items-center justify-between">
+        {icon}
+        {lock ? <IconLock size={12} color="#6B7280" /> : null}
+      </View>
+      <AppText variant="body-semibold" tone={active ? 'white' : 'default'} className="mt-2 text-[12.5px]">
+        {title}
+      </AppText>
+      <AppText tone={active ? 'white' : 'soft'} className="mt-0.5 text-[10px] leading-snug">
+        {subtitle}
+      </AppText>
+    </TouchableOpacity>
   );
 }

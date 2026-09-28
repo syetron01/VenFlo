@@ -1,12 +1,16 @@
 import { useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { KeyboardAvoidingView, Platform, ScrollView, Switch, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, Switch, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { AuthStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { registerUser } from '../../store/authSlice';
 import FormField from '../../components/FormField';
 import PrimaryButton from '../../components/PrimaryButton';
+import AppText from '../../components/AppText';
+import Banner from '../../components/Banner';
+import { BrandLogo } from '../../components/icons/Icons';
+import { useTheme } from '../../theme/ThemeProvider';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'Register'>;
 
@@ -26,6 +30,7 @@ type Errors = Partial<Record<keyof Values | 'terms', string>>;
 export default function RegisterScreen({ navigation }: Props) {
   const dispatch = useAppDispatch();
   const busy = useAppSelector((state) => state.auth.status) === 'loading';
+  const { palette } = useTheme();
 
   const [values, setValues] = useState<Values>({ firstName: '', lastName: '', email: '', password: '', confirm: '' });
   const [agreed, setAgreed] = useState(false);
@@ -71,21 +76,31 @@ export default function RegisterScreen({ navigation }: Props) {
 
   return (
     <SafeAreaView className="flex-1 bg-venflo-bg" edges={['top', 'bottom']}>
-      <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView className="flex-1 px-5" contentContainerStyle={{ paddingTop: 24, paddingBottom: 40 }}>
-          <Text className="text-[22px] font-bold text-venflo-text">Create your account</Text>
-          <Text className="mt-1 mb-6 text-[13px] text-venflo-text-soft">
-            Already registered?{' '}
-            <Text className="font-semibold text-venflo-blue" onPress={() => navigation.navigate('Login')}>
-              Log in
-            </Text>
-          </Text>
+      <View style={{ backgroundColor: palette.blue }} className="px-5 pb-8 pt-7">
+        <View className="flex-row items-center gap-2.5">
+          <BrandLogo size={28} color="#FFFFFF" />
+          <AppText variant="display" className="text-[20px] text-white">
+            VenFlo
+          </AppText>
+        </View>
+        <AppText className="mt-2 text-[12.5px] leading-snug" style={{ color: palette.blueTint }}>
+          Create an account to design compliant, crowd-ready layouts.
+        </AppText>
+      </View>
 
-          {serverError ? (
-            <View className="mb-4 rounded-lg border border-venflo-red/25 bg-venflo-red-tint p-3">
-              <Text className="text-[13px] font-semibold text-venflo-red">{serverError}</Text>
-            </View>
-          ) : null}
+      <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView className="flex-1" contentContainerStyle={{ padding: 20, paddingBottom: 40 }}>
+          <AppText variant="display" className="text-[19px]">
+            Create your account
+          </AppText>
+          <AppText tone="soft" className="mb-5 mt-1 text-[12.5px]">
+            Already registered?{' '}
+            <AppText variant="body-semibold" tone="blue" onPress={() => navigation.navigate('Login')}>
+              Log in
+            </AppText>
+          </AppText>
+
+          {serverError ? <Banner tone="error" message={serverError} onDismiss={() => setServerError('')} /> : null}
 
           <View className="flex-row gap-3">
             <View className="flex-1">
@@ -135,15 +150,25 @@ export default function RegisterScreen({ navigation }: Props) {
             onChangeText={set('confirm')}
             error={errors.confirm}
           />
-          {matches ? <Text className="-mt-3 mb-4 text-[12px] text-venflo-green">Both entries match.</Text> : null}
+          {matches ? (
+            <AppText tone="green" className="-mt-3 mb-4 text-[12px]">
+              Both entries match.
+            </AppText>
+          ) : null}
 
-          <View className="mb-2 flex-row items-center justify-between rounded-lg border border-venflo-border bg-white px-3.5 py-3">
-            <Text className="mr-3 flex-1 text-[12.5px] text-venflo-text">
+          <View className="mb-2 flex-row items-center justify-between rounded-xl border border-venflo-border bg-white px-3.5 py-3">
+            <AppText className="mr-3 flex-1 text-[12.5px] leading-snug">
               I agree to the Terms of Service and Privacy Policy.
-            </Text>
-            <Switch value={agreed} onValueChange={setAgreed} />
+            </AppText>
+            <Switch value={agreed} onValueChange={setAgreed} trackColor={{ true: palette.blue, false: '#CDD1DC' }} />
           </View>
-          {errors.terms ? <Text className="mb-4 text-[12px] text-venflo-red">{errors.terms}</Text> : <View className="mb-4" />}
+          {errors.terms ? (
+            <AppText tone="red" className="mb-4 text-[12px]">
+              {errors.terms}
+            </AppText>
+          ) : (
+            <View className="mb-4" />
+          )}
 
           <PrimaryButton label="Create account" busy={busy} onPress={handleSubmit} />
         </ScrollView>

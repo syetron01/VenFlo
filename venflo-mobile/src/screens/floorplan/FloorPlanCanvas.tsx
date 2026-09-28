@@ -9,12 +9,22 @@
  *
  * All dimensions in props are meters; `scale` is pixels per meter.
  */
-import { Circle, G, Line, Rect, Text as SvgText } from 'react-native-svg';
+import { Circle, G, Line, Path, Polyline, Rect, Text as SvgText } from 'react-native-svg';
 import { colors, heatColor } from '../../theme/colors';
-import type { Door, HeatmapData, Window as VenueWindow } from '../../api/types';
+import type { Bottleneck, Door, HeatmapData, TravelTrace, Window as VenueWindow, ZoneAnchors } from '../../api/types';
 
 const WALL_T = 0.25;
 const DOOR_TYPE_COLORS: Record<string, string> = { entrance: colors.green, exit: colors.red };
+const DOOR_LABEL_W = 56;
+const DOOR_LABEL_H = 15;
+const DIM_COLOR = '#6B7280';
+
+const ANCHOR_COLORS: Record<string, string> = {
+  food: '#E0A82E',
+  comfort: '#1A2B6D',
+  registration: '#1E8E5A',
+  stage: '#D33B3B',
+};
 
 type DoorMapEntry = { rot: number; leaf: [number, number] };
 const DOOR_MAP: Record<string, Record<string, Record<string, DoorMapEntry>>> = {
@@ -58,6 +68,8 @@ export interface CanvasPlacement {
   h: number;
   label: string;
   color: string;
+  /** Degrees, applied about the rect centre — AsstP_X/Y stay top-left. */
+  rotation?: number;
 }
 
 export interface CanvasViolation {
@@ -65,6 +77,9 @@ export interface CanvasViolation {
   x: number;
   y: number;
   severity: 'critical' | 'warning';
+  /** Dimmed when a clearance focus is active and this violation is not a clearance rule. */
+  dimmed?: boolean;
+  ruleMetric?: string | null;
 }
 
 interface FloorPlanCanvasProps {
@@ -76,8 +91,20 @@ interface FloorPlanCanvasProps {
   placements?: CanvasPlacement[];
   violations?: CanvasViolation[];
   heatmap?: HeatmapData | null;
+  travelTrace?: TravelTrace | null;
+  crowdPath?: string | null;
+  crowdPathNear?: string | null;
+  zoneAnchors?: ZoneAnchors | null;
+  bottleneck?: Bottleneck | null;
+  selectedViolationId?: number | null;
+  selectedPlacementId?: number | null;
+  showLabels?: boolean;
+  /** Dimension lines + metre labels outside the walls (blueprint parity). */
+  showDimensions?: boolean;
   onSelectPlacement?: (id: number) => void;
   onSelectViolation?: (id: number) => void;
+  /** Fired when the empty room background is tapped (web closes popovers this way). */
+  onPressBackground?: () => void;
 }
 
 export default function FloorPlanCanvas({
@@ -89,12 +116,23 @@ export default function FloorPlanCanvas({
   placements = [],
   violations = [],
   heatmap,
+  travelTrace,
+  crowdPath,
+  crowdPathNear,
+  zoneAnchors,
+  bottleneck,
+  selectedViolationId,
+  selectedPlacementId,
+  showLabels = true,
+  showDimensions = false,
   onSelectPlacement,
   onSelectViolation,
+  onPressBackground,
 }: FloorPlanCanvasProps) {
   const W = width * scale;
   const H = height * scale;
   const t = WALL_T * scale;
+  const dim1 = 1.2 * scale;
 
   const openingsFor = (wall: string) => [
     ...doors.filter((d) => d.wall === wall).map((d) => ({ start: d.position - d.width / 2, end: d.position + d.width / 2 })),
@@ -157,10 +195,15 @@ export default function FloorPlanCanvas({
           })
         : null}
 
+      {/* Empty-room tap target — drawn first so shapes above still win the press */}
+      {onPressBackground ? (
+        <Rect x={0} y={0} width={W} height={H} fill="transparent" onPress={onPressBackground} />
+      ) : null}
+
       {/* Walls */}
       {WALLS.map((wall) => segs[wall].map(([s, e], i) => wallLine(wall, s, e, `${wall}${i}`)))}
 
-      {/* Doors */}
+      {/* Doors — leaf, quarter-circle swing arc, jamb ticks, type pill */}
       {doors.map((door) => {
         const halfW = (door.width / 2) * scale;
         const typeColor = door.type ? DOOR_TYPE_COLORS[door.type] : null;
@@ -177,65 +220,274 @@ export default function FloorPlanCanvas({
           x: hingeRel.x + map.leaf[0] * door.width * scale,
           y: hingeRel.y + map.leaf[1] * door.width * scale,
         };
+        // Swing arc runs from the far jamb to the leaf end (both r from hinge).
+        const wallDir = horiz
+          ? { x: door.hinge === 'left' ? 1 : -1, y: 0 }
+          : { x: 0, y: door.hinge === 'top' ? 1 : -1 };
+        const r = door.width * scale;
+        const arcStart = { x: hingeRel.x + wallDir.x * r, y: hingeRel.y + wallDir.y * r };
+        const cross =
+          (arcStart.x - hingeRel.x) * (leafEnd.y - hingeRel.y) -
+          (arcStart.y - hingeRel.y) * (leafEnd.x - hingeRel.x);
+        const arcPath = `M ${gx + arcStart.x} ${gy + arcStart.y} A ${r} ${r} 0 0 ${cross > 0 ? 1 : 0} ${
+          gx + leafEnd.x
+        } ${gy + leafEnd.y}`;
+        const jambTick = (relX: number, relY: number, key: string) => {
+          if (door.wall === 'bottom') return <Line key={key} x1={gx + relX} y1={gy} x2={gx + relX} y2={gy - t} stroke={stroke} strokeWidth={1.5} />;
+          if (door.wall === 'top') return <Line key={key} x1={gx + relX} y1={gy} x2={gx + relX} y2={gy + t} stroke={stroke} strokeWidth={1.5} />;
+          if (door.wall === 'left') return <Line key={key} x1={gx} y1={gy + relY} x2={gx + t} y2={gy + relY} stroke={stroke} strokeWidth={1.5} />;
+          return <Line key={key} x1={gx} y1={gy + relY} x2={gx - t} y2={gy + relY} stroke={stroke} strokeWidth={1.5} />;
+        };
+        const jambA = horiz ? { x: -halfW, y: 0 } : { x: 0, y: -halfW };
+        const jambB = horiz ? { x: halfW, y: 0 } : { x: 0, y: halfW };
+        const labelPos = {
+          bottom: { x: gx - DOOR_LABEL_W / 2, y: gy + t + 3 },
+          top: { x: gx - DOOR_LABEL_W / 2, y: gy - t - 3 - DOOR_LABEL_H },
+          left: { x: gx - t - 18 - DOOR_LABEL_W, y: gy - DOOR_LABEL_H / 2 },
+          right: { x: gx + t + 3, y: gy - DOOR_LABEL_H / 2 },
+        }[door.wall];
         return (
           <G key={door.id}>
-            <Line x1={gx + hingeRel.x} y1={gy + hingeRel.y} x2={gx + leafEnd.x} y2={gy + leafEnd.y} stroke={stroke} strokeWidth={typeColor ? 2 : 1.5} />
+            <Line
+              x1={gx + hingeRel.x}
+              y1={gy + hingeRel.y}
+              x2={gx + leafEnd.x}
+              y2={gy + leafEnd.y}
+              stroke={stroke}
+              strokeWidth={typeColor ? 2 : 1.5}
+            />
+            <Path d={arcPath} fill="none" stroke={typeColor || '#6B7280'} strokeWidth={typeColor ? 1.5 : 1} />
+            {jambTick(jambA.x, jambA.y, 'ja')}
+            {jambTick(jambB.x, jambB.y, 'jb')}
             {typeColor ? (
-              <SvgText
-                x={gx + (horiz ? 0 : t + 3)}
-                y={gy - (horiz ? t + 6 : -4)}
-                fontSize={8.5}
-                fontWeight="bold"
-                fill={typeColor}
-                textAnchor="middle"
-              >
-                {door.type?.toUpperCase()}
-              </SvgText>
+              <G>
+                <Rect
+                  x={labelPos.x}
+                  y={labelPos.y}
+                  width={DOOR_LABEL_W}
+                  height={DOOR_LABEL_H}
+                  rx={3}
+                  fill="#FFFFFF"
+                  opacity={0.92}
+                  stroke={typeColor}
+                  strokeWidth={0.8}
+                />
+                <SvgText
+                  x={labelPos.x + DOOR_LABEL_W / 2}
+                  y={labelPos.y + 10.8}
+                  fontSize={8.5}
+                  fontWeight="bold"
+                  fill={typeColor}
+                  textAnchor="middle"
+                >
+                  {door.type?.toUpperCase()}
+                </SvgText>
+              </G>
             ) : null}
           </G>
         );
       })}
 
-      {/* Windows */}
+      {/* Windows — glazing lines + jamb ticks (offsets point into the room) */}
       {windows.map((win) => {
         const halfW = (win.width / 2) * scale;
         const horiz = win.wall === 'bottom' || win.wall === 'top';
         const gx = horiz ? win.position * scale : win.wall === 'left' ? 0 : W;
         const gy = horiz ? (win.wall === 'bottom' ? H : 0) : win.position * scale;
-        const a1 = horiz ? { x: gx - halfW, y: gy - t * 0.35 } : { x: gx + t * 0.35, y: gy - halfW };
-        const a2 = horiz ? { x: gx + halfW, y: gy - t * 0.35 } : { x: gx + t * 0.35, y: gy + halfW };
-        const b1 = horiz ? { x: gx - halfW, y: gy - t * 0.65 } : { x: gx + t * 0.65, y: gy - halfW };
-        const b2 = horiz ? { x: gx + halfW, y: gy - t * 0.65 } : { x: gx + t * 0.65, y: gy + halfW };
+        const signX = win.wall === 'left' ? 1 : win.wall === 'right' ? -1 : 0;
+        const signY = win.wall === 'bottom' ? -1 : win.wall === 'top' ? 1 : 0;
+        const a1 = horiz ? { x: gx - halfW, y: gy + signY * t * 0.35 } : { x: gx + signX * t * 0.35, y: gy - halfW };
+        const a2 = horiz ? { x: gx + halfW, y: gy + signY * t * 0.35 } : { x: gx + signX * t * 0.35, y: gy + halfW };
+        const b1 = horiz ? { x: gx - halfW, y: gy + signY * t * 0.65 } : { x: gx + signX * t * 0.65, y: gy - halfW };
+        const b2 = horiz ? { x: gx + halfW, y: gy + signY * t * 0.65 } : { x: gx + signX * t * 0.65, y: gy + halfW };
+        const jamb = (relX: number, relY: number, key: string) => {
+          if (win.wall === 'bottom') return <Line key={key} x1={gx + relX} y1={gy} x2={gx + relX} y2={gy - t} stroke={colors.text} strokeWidth={1.5} />;
+          if (win.wall === 'top') return <Line key={key} x1={gx + relX} y1={gy} x2={gx + relX} y2={gy + t} stroke={colors.text} strokeWidth={1.5} />;
+          if (win.wall === 'left') return <Line key={key} x1={gx} y1={gy + relY} x2={gx + t} y2={gy + relY} stroke={colors.text} strokeWidth={1.5} />;
+          return <Line key={key} x1={gx} y1={gy + relY} x2={gx - t} y2={gy + relY} stroke={colors.text} strokeWidth={1.5} />;
+        };
         return (
           <G key={win.id}>
             <Line x1={a1.x} y1={a1.y} x2={a2.x} y2={a2.y} stroke={colors.text} strokeWidth={1} />
             <Line x1={b1.x} y1={b1.y} x2={b2.x} y2={b2.y} stroke={colors.text} strokeWidth={1} />
+            {jamb(horiz ? -halfW : 0, horiz ? 0 : -halfW, 'wja')}
+            {jamb(horiz ? halfW : 0, horiz ? 0 : halfW, 'wjb')}
           </G>
         );
       })}
 
-      {/* Placements */}
-      {placements.map((p) => (
-        <G key={p.AsstP_ID} onPress={() => onSelectPlacement?.(p.AsstP_ID)}>
-          <Rect x={p.x * scale} y={p.y * scale} width={p.w * scale} height={p.h * scale} fill={p.color} opacity={0.85} rx={3} stroke={colors.text} strokeWidth={0.5} />
+      {/* Dimensions — bottom width + left height, outside the walls */}
+      {showDimensions ? (
+        <G>
+          <Line x1={0} y1={H + dim1} x2={W} y2={H + dim1} stroke={DIM_COLOR} strokeWidth={1} />
+          <Line x1={0} y1={H} x2={0} y2={H + dim1} stroke={DIM_COLOR} strokeWidth={1} />
+          <Line x1={W} y1={H} x2={W} y2={H + dim1} stroke={DIM_COLOR} strokeWidth={1} />
+          <Line x1={0} y1={H + dim1} x2={-6} y2={H + dim1 + 6} stroke={DIM_COLOR} strokeWidth={1} />
+          <Line x1={W} y1={H + dim1} x2={W + 6} y2={H + dim1 + 6} stroke={DIM_COLOR} strokeWidth={1} />
+          <SvgText x={W / 2} y={H + dim1 + 12} fontSize={10} fill={colors.text} textAnchor="middle">
+            {width.toFixed(2)}
+          </SvgText>
+
+          <Line x1={-dim1} y1={0} x2={-dim1} y2={H} stroke={DIM_COLOR} strokeWidth={1} />
+          <Line x1={-dim1} y1={0} x2={0} y2={0} stroke={DIM_COLOR} strokeWidth={1} />
+          <Line x1={-dim1} y1={H} x2={0} y2={H} stroke={DIM_COLOR} strokeWidth={1} />
+          <Line x1={-dim1} y1={0} x2={-dim1 - 6} y2={6} stroke={DIM_COLOR} strokeWidth={1} />
+          <Line x1={-dim1} y1={H} x2={-dim1 - 6} y2={H - 6} stroke={DIM_COLOR} strokeWidth={1} />
+          <G transform={`rotate(-90 ${-dim1 - 14} ${H / 2})`}>
+            <SvgText x={-dim1 - 14} y={H / 2 + 3.5} fontSize={10} fill={colors.text} textAnchor="middle">
+              {height.toFixed(2)}
+            </SvgText>
+          </G>
+        </G>
+      ) : null}
+
+      {/* Placements — rotated about their centre, web-style translucent tint */}
+      {placements.map((p) => {
+        const w = p.w * scale;
+        const h = p.h * scale;
+        const selected = selectedPlacementId === p.AsstP_ID;
+        return (
+          <G key={p.AsstP_ID} onPress={() => onSelectPlacement?.(p.AsstP_ID)}>
+            <G transform={`translate(${p.x * scale} ${p.y * scale})`}>
+              <G transform={`rotate(${p.rotation || 0} ${w / 2} ${h / 2})`}>
+                <Rect
+                  x={0}
+                  y={0}
+                  width={w}
+                  height={h}
+                  fill={p.color}
+                  fillOpacity={0.12}
+                  rx={2}
+                  stroke={selected ? '#1A2B6D' : colors.text}
+                  strokeWidth={selected ? 2.5 : 1.5}
+                />
+                {showLabels ? (
+                  <SvgText x={w / 2} y={h / 2 + 3} fontSize={9} fill={colors.text} textAnchor="middle">
+                    {p.label}
+                  </SvgText>
+                ) : null}
+              </G>
+            </G>
+          </G>
+        );
+      })}
+
+      {/* Egress travel trace (fr5) — drawn above placements so the route stays visible */}
+      {travelTrace && travelTrace.path.length > 1 ? (
+        <G>
+          <Polyline
+            points={travelTrace.path.map(([x, y]) => `${x * scale},${y * scale}`).join(' ')}
+            fill="none"
+            stroke="#1A2B6D"
+            strokeWidth={2.5}
+            strokeDasharray="8,5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <Circle cx={travelTrace.from[0] * scale} cy={travelTrace.from[1] * scale} r={5} fill={colors.green} stroke="#fff" strokeWidth={1.5} />
+          <Circle cx={travelTrace.to[0] * scale} cy={travelTrace.to[1] * scale} r={5} fill={colors.red} stroke="#fff" strokeWidth={1.5} />
           <SvgText
-            x={p.x * scale + (p.w * scale) / 2}
-            y={p.y * scale + (p.h * scale) / 2 + 3}
-            fontSize={9}
-            fill="#fff"
+            x={travelTrace.to[0] * scale}
+            y={travelTrace.to[1] * scale - 10}
+            fontSize={9.5}
+            fontWeight="bold"
+            fill="#1A2B6D"
             textAnchor="middle"
           >
-            {p.label}
+            {`${travelTrace.distance}m / max ${travelTrace.max_allowed}m`}
           </SvgText>
         </G>
-      ))}
+      ) : null}
 
-      {/* Violation pins */}
-      {violations.map((v) => (
-        <G key={v.Vltn_ID} onPress={() => onSelectViolation?.(v.Vltn_ID)}>
-          <Circle cx={v.x * scale} cy={v.y * scale} r={7} fill={v.severity === 'critical' ? colors.red : colors.accent} stroke="#fff" strokeWidth={1.5} />
+      {/* Crowd agents — two prebuilt paths keep playback to two node updates */}
+      {crowdPath ? <Path d={crowdPath} fill="#1E8E5A" opacity={0.9} /> : null}
+      {crowdPathNear ? <Path d={crowdPathNear} fill="#1A2B6D" opacity={0.9} /> : null}
+
+      {/* Simulation zone anchors */}
+      {zoneAnchors
+        ? (['food', 'comfort', 'registration', 'stage'] as const).map((key) => {
+            const point = zoneAnchors[key];
+            if (!point) return null;
+            const color = ANCHOR_COLORS[key];
+            return (
+              <G key={key}>
+                <Circle cx={point[0] * scale} cy={point[1] * scale} r={6} fill={color} stroke="#fff" strokeWidth={1.5} />
+                <SvgText
+                  x={point[0] * scale}
+                  y={point[1] * scale - 10}
+                  fontSize={8.5}
+                  fontWeight="bold"
+                  fill={color}
+                  textAnchor="middle"
+                >
+                  {key}
+                </SvgText>
+              </G>
+            );
+          })
+        : null}
+
+      {/* Bottleneck marker (flow analytics) */}
+      {bottleneck?.cell ? (
+        <G>
+          <Circle
+            cx={bottleneck.cell[0] * scale}
+            cy={bottleneck.cell[1] * scale}
+            r={9}
+            fill={colors.red}
+            stroke="#fff"
+            strokeWidth={2}
+          />
+          <Rect
+            x={bottleneck.cell[0] * scale - 22}
+            y={bottleneck.cell[1] * scale + 12}
+            width={44}
+            height={15}
+            rx={7.5}
+            fill="#fff"
+            stroke={colors.red}
+            strokeWidth={0.8}
+          />
+          <SvgText
+            x={bottleneck.cell[0] * scale}
+            y={bottleneck.cell[1] * scale + 23}
+            fontSize={8.5}
+            fontWeight="bold"
+            fill={colors.red}
+            textAnchor="middle"
+          >
+            {`${bottleneck.count} peak`}
+          </SvgText>
         </G>
-      ))}
+      ) : null}
+
+      {/* Violation pins — web's teardrop marker; the tip sits on the coordinate.
+          The open pin renders last so it stays above overlapping pins. */}
+      {[...violations]
+        .sort(
+          (a, b) =>
+            (a.Vltn_ID === selectedViolationId ? 1 : 0) - (b.Vltn_ID === selectedViolationId ? 1 : 0)
+        )
+        .map((v) => {
+          const color = v.severity === 'critical' ? colors.red : colors.accent;
+          const s = 26 / 24; // authored in a 24 viewBox, tip at (12, 22)
+          return (
+            <G
+              key={v.Vltn_ID}
+              onPress={() => onSelectViolation?.(v.Vltn_ID)}
+              opacity={v.dimmed ? 0.25 : 1}
+              transform={`translate(${v.x * scale} ${v.y * scale}) scale(${s}) translate(-12 -22)`}
+            >
+              <Path d="M12 2C8 2 5 5.2 5 9.2 5 14.5 12 22 12 22s7-7.5 7-12.8C19 5.2 16 2 12 2z" fill={color} />
+              <Path
+                d="M9.3 9.3l5.4 5.4M14.7 9.3l-5.4 5.4"
+                stroke="#FFFFFF"
+                strokeWidth={1.6}
+                strokeLinecap="round"
+              />
+            </G>
+          );
+        })}
     </G>
   );
 }

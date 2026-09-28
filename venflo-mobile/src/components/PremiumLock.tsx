@@ -1,4 +1,6 @@
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
+import AppText from './AppText';
+import { IconLock } from './icons/Icons';
 
 /**
  * Inline-disable variant: wraps a control that only Premium accounts may use.
@@ -8,8 +10,10 @@ import { Text, View } from 'react-native';
 export default function PremiumLock({ message }: { message: string }) {
   return (
     <View className="flex-row items-center gap-2 rounded-lg bg-venflo-gray-100 px-3 py-2.5">
-      <Text>🔒</Text>
-      <Text className="flex-1 text-[11.5px] leading-snug text-venflo-text-soft">{message}</Text>
+      <IconLock size={14} color="#6B7280" />
+      <AppText tone="soft" className="flex-1 text-[11.5px] leading-snug">
+        {message}
+      </AppText>
     </View>
   );
 }

@@ -1,18 +1,33 @@
 import './global.css';
+import { ActivityIndicator, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { Provider } from 'react-redux';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { store } from './src/store';
 import RootNavigator from './src/navigation/RootNavigator';
+import { useAppFonts } from './src/theme/fonts';
+import { ThemeProvider } from './src/theme/ThemeProvider';
 
 export default function App() {
+  const fontsLoaded = useAppFonts();
+
+  if (!fontsLoaded) {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F5F6FA' }}>
+        <ActivityIndicator size="large" color="#1A2B6D" />
+      </View>
+    );
+  }
+
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
         <Provider store={store}>
-          <RootNavigator />
-          <StatusBar style="auto" />
+          <ThemeProvider>
+            <RootNavigator />
+            <StatusBar style="auto" />
+          </ThemeProvider>
         </Provider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

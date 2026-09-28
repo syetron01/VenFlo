@@ -1,18 +1,26 @@
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
+import AppText from './AppText';
+import { useTheme } from '../theme/ThemeProvider';
+
+interface StatusChipProps {
+  status: string;
+}
 
 const STATUS_STYLE: Record<string, { bg: string; fg: string }> = {
-  active: { bg: '#EEF0F9', fg: '#1A2B6D' },
   completed: { bg: '#E7F5EE', fg: '#1E8E5A' },
   archived: { bg: '#EEF0F4', fg: '#6B7280' },
 };
 
-export default function StatusChip({ status }: { status: string }) {
-  const style = STATUS_STYLE[status] || STATUS_STYLE.archived;
+export default function StatusChip({ status }: StatusChipProps) {
+  const { palette } = useTheme();
+  const themed = status === 'active' ? { bg: palette.navyTint, fg: palette.blue } : undefined;
+  const style = themed ?? STATUS_STYLE[status] ?? STATUS_STYLE.archived;
+
   return (
     <View style={{ backgroundColor: style.bg }} className="rounded-full px-2.5 py-1">
-      <Text style={{ color: style.fg }} className="text-[10.5px] font-bold uppercase tracking-wide">
+      <AppText variant="body-bold" className="text-[10.5px] uppercase tracking-wide" style={{ color: style.fg }}>
         {status}
-      </Text>
+      </AppText>
     </View>
   );
 }

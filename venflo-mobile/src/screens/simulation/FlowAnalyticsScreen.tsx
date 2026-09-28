@@ -1,0 +1,382 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { Pressable, ScrollView, Switch, View } from 'react-native';
+import Svg from 'react-native-svg';
+import * as Sharing from 'expo-sharing';
+import type { ProjectStackParamList } from '../../navigation/types';
+import { useAppDispatch, useAppSelector } from '../../store/hooks';
+import { fetchAssets, fetchPlacements, fetchProject, fetchVenueTypes } from '../../store/projectSlice';
+import { exportRunCsv, fetchAnalytics, fetchRuns } from '../../store/simulationSlice';
+import FloorPlanCanvas, { type CanvasPlacement } from '../floorplan/FloorPlanCanvas';
+import { useBlueprint } from '../floorplan/useBlueprint';
+import AppText from '../../components/AppText';
+import Banner from '../../components/Banner';
+import Card from '../../components/Card';
+import CrowdChart from '../../components/CrowdChart';
+import EmptyState from '../../components/EmptyState';
+import MetricCard from '../../components/MetricCard';
+import PremiumLock from '../../components/PremiumLock';
+import PrimaryButton from '../../components/PrimaryButton';
+import ProjectShell from '../../components/ProjectShell';
+import SectionHeader from '../../components/SectionHeader';
+import SegmentedControl from '../../components/SegmentedControl';
+import type { ChipOption } from '../../components/FilterChips';
+import { formatDateTime } from '../../utils/datetime';
+import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
+import { useTheme } from '../../theme/ThemeProvider';
+
+type Props = NativeStackScreenProps<ProjectStackParamList, 'FlowAnalytics'>;
+
+type Tab = 'heatmap' | 'status' | 'chart';
+
+const TABS: ChipOption<Tab>[] = [
+  { value: 'heatmap', label: 'Heatmap' },
+  { value: 'status', label: 'Status' },
+  { value: 'chart', label: 'Chart' },
+];
+
+function num(value: number | null | undefined, digits = 1, suffix = ''): string {
+  if (value == null) return '—';
+  return `${Number(value).toFixed(digits)}${suffix}`;
+}
+
+export default function FlowAnalyticsScreen({ route, navigation }: Props) {
+  const { projectId } = route.params;
+  const dispatch = useAppDispatch();
+  const prefs = useDateTimePrefs();
+  const { palette } = useTheme();
+
+  const project = useAppSelector((state) => state.projects.projects.find((p) => p.Proj_ID === projectId) || state.projects.currentProject);
+  const placements = useAppSelector((state) => state.projects.placements[projectId] || []);
+  const assets = useAppSelector((state) => state.projects.assets);
+  const runs = useAppSelector((state) => state.simulation.runsByProject[projectId] || []);
+  const analyticsByRun = useAppSelector((state) => state.simulation.analyticsByRun);
+  const currentUser = useAppSelector((state) => state.auth.currentUser);
+  const isPremium = currentUser?.User_Tier === 'premium';
+
+  const [selectedRunId, setSelectedRunId] = useState<number | null>(null);
+  const [tab, setTab] = useState<Tab>('heatmap');
+  const [showHeatmap, setShowHeatmap] = useState(true);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [banner, setBanner] = useState<{ tone: 'error' | 'success' | 'info'; message: string } | null>(null);
+  const [containerWidth, setContainerWidth] = useState(0);
+
+  useEffect(() => {
+    dispatch(fetchProject(projectId));
+    dispatch(fetchPlacements(projectId));
+    dispatch(fetchAssets());
+    dispatch(fetchVenueTypes());
+    if (isPremium) dispatch(fetchRuns(projectId));
+  }, [dispatch, projectId, isPremium]);
+
+  useEffect(() => {
+    if (selectedRunId != null || runs.length === 0) return;
+    setSelectedRunId(runs[0].Sim_ID);
+  }, [runs, selectedRunId]);
+
+  const analytics = selectedRunId != null ? analyticsByRun[selectedRunId] : undefined;
+
+  // Only fetch when the run isn't cached — a playback payload (with timesteps)
+  // must not be replaced by a lighter response.
+  useEffect(() => {
+    if (selectedRunId != null && !analyticsByRun[selectedRunId]) {
+      dispatch(fetchAnalytics({ runId: selectedRunId }));
+    }
+  }, [selectedRunId, analyticsByRun, dispatch]);
+
+  const selectedRun = runs.find((r) => r.Sim_ID === selectedRunId) ?? null;
+
+  const blueprint = useBlueprint(project);
+  const { width: venueWidth, height: venueHeight, doors: blueprintDoors, windows: blueprintWindows } = blueprint;
+  const scale = containerWidth > 0 ? Math.min((containerWidth - 32) / venueWidth, 280 / venueHeight) : 14;
+
+  const canvasPlacements: CanvasPlacement[] = useMemo(
+    () =>
+      placements.map((p) => {
+        const asset = assets.find((a) => a.Asset_ID === p.Asset_ID);
+        return {
+          AsstP_ID: p.AsstP_ID,
+          x: p.AsstP_X,
+          y: p.AsstP_Y,
+          w: p.AsstP_Width || asset?.Asset_Width || 1,
+          h: p.AsstP_Height || asset?.Asset_Length || 1,
+          label: p.AsstP_Label || asset?.Asset_Name || '',
+          color: asset?.Asset_Color || '#6B7280',
+          rotation: p.AsstP_Rotation || 0,
+        };
+      }),
+    [placements, assets]
+  );
+
+  const heatmap = showHeatmap ? analytics?.heatmap ?? null : null;
+
+  const worstCell = useMemo(() => {
+    const grid = analytics?.heatmap?.grid;
+    if (!grid || grid.length === 0) return null;
+    let bestIndex = 0;
+    for (let i = 1; i < grid.length; i += 1) if (grid[i] > grid[bestIndex]) bestIndex = i;
+    if (grid[bestIndex] <= 0) return null;
+    const heat = analytics?.heatmap;
+    if (!heat) return null;
+    const col = bestIndex % heat.gx;
+    const row = Math.floor(bestIndex / heat.gx);
+    return { x: (col + 0.5) * heat.cell, y: (row + 0.5) * heat.cell, value: grid[bestIndex] };
+  }, [analytics]);
+
+  const handleExport = async () => {
+    if (selectedRunId == null) return;
+    setExportBusy(true);
+    setBanner(null);
+    try {
+      const uri = await dispatch(exportRunCsv(selectedRunId)).unwrap();
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(uri, { mimeType: 'text/csv', dialogTitle: 'Flow analytics CSV' });
+      } else {
+        setBanner({ tone: 'success', message: 'CSV downloaded to the app cache.' });
+      }
+    } catch (err) {
+      setBanner({ tone: 'error', message: typeof err === 'string' ? err : 'Export failed.' });
+    } finally {
+      setExportBusy(false);
+    }
+  };
+
+  if (!isPremium) {
+    return (
+      <ProjectShell projectId={projectId} active="flow">
+        <View className="p-4">
+          <PremiumLock message="Flow analytics is a Premium feature — heatmaps, crowd status, and CSV reports unlock with the full engine." />
+        </View>
+      </ProjectShell>
+    );
+  }
+
+  return (
+    <ProjectShell projectId={projectId} active="flow">
+      <ScrollView className="flex-1" contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
+        {banner ? <Banner tone={banner.tone} message={banner.message} onDismiss={() => setBanner(null)} /> : null}
+
+        {runs.length === 0 ? (
+          <View>
+            <EmptyState
+              title="No simulation runs yet"
+              body="Run a crowd simulation first — its frozen analytics appear here."
+            />
+            <View className="mt-4">
+              <PrimaryButton label="Configure a simulation" onPress={() => navigation.navigate('Simulation', { projectId })} />
+            </View>
+          </View>
+        ) : (
+          <>
+            {selectedRun ? (
+              <AppText tone="soft" className="mb-3 text-[11.5px]">
+                Frozen snapshot — {analytics?.phase || selectedRun.Sim_EventPhase} run
+                {analytics?.Far_GeneratedAt ? ` · ${formatDateTime(analytics.Far_GeneratedAt, prefs)}` : ''}
+              </AppText>
+            ) : null}
+
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+              {runs.map((run) => {
+                const active = run.Sim_ID === selectedRunId;
+                return (
+                  <Pressable
+                    key={run.Sim_ID}
+                    onPress={() => setSelectedRunId(run.Sim_ID)}
+                    style={active ? { borderColor: palette.blue, backgroundColor: palette.blueTint } : undefined}
+                    className={`rounded-xl border px-3.5 py-2 ${active ? '' : 'border-venflo-border bg-white'}`}
+                  >
+                    <AppText variant="body-semibold" className="text-[12px]">
+                      {run.Sim_EventPhase}
+                    </AppText>
+                    <AppText tone="soft" className="text-[10px]">
+                      {formatDateTime(run.Sim_RunAt, prefs)}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            <View className="mt-3">
+              <SegmentedControl options={TABS} value={tab} onChange={setTab} />
+            </View>
+
+            {!analytics ? (
+              <View className="mt-4">
+                <Card className="p-4">
+                  <AppText tone="soft" className="text-[12px]">
+                    Loading analytics…
+                  </AppText>
+                </Card>
+              </View>
+            ) : null}
+
+            {analytics && tab === 'heatmap' ? (
+              <>
+                <View className="mt-3 flex-row items-center justify-between rounded-xl border border-venflo-border bg-white px-3.5 py-2.5">
+                  <AppText variant="body-semibold" className="text-[12.5px]">
+                    Heatmap overlay
+                  </AppText>
+                  <Switch
+                    value={showHeatmap}
+                    onValueChange={setShowHeatmap}
+                    disabled={!analytics.heatmap}
+                    trackColor={{ true: palette.blue, false: '#CDD1DC' }}
+                  />
+                </View>
+                <Card className="mt-3 overflow-hidden p-2">
+                  <View
+                    style={{ height: 280 }}
+                    className="items-center justify-center"
+                    onLayout={(e) => setContainerWidth(e.nativeEvent.layout.width)}
+                  >
+                    {containerWidth > 0 && canvasPlacements.length > 0 ? (
+                      <Svg width={venueWidth * scale + 20} height={venueHeight * scale + 20} viewBox={`-10 -10 ${venueWidth * scale + 20} ${venueHeight * scale + 20}`}>
+                        <FloorPlanCanvas
+                          width={venueWidth}
+                          height={venueHeight}
+                          doors={blueprintDoors}
+                          windows={blueprintWindows}
+                          scale={scale}
+                          placements={canvasPlacements}
+                          heatmap={heatmap}
+                          bottleneck={analytics.bottleneck ?? null}
+                          showLabels={false}
+                        />
+                      </Svg>
+                    ) : (
+                      <AppText tone="soft" className="text-[12px]">
+                        No layout snapshot for this run.
+                      </AppText>
+                    )}
+                  </View>
+                </Card>
+
+                <View className="mt-3 flex-row items-center gap-3 rounded-xl border border-venflo-border bg-white px-3 py-2.5">
+                  <AppText variant="mono" tone="soft" className="text-[9.5px] uppercase tracking-[0.1em]">
+                    Density
+                  </AppText>
+                  <View className="flex-row items-center gap-1">
+                    <View className="h-2.5 w-5 rounded-sm" style={{ backgroundColor: '#2255C7' }} />
+                    <View className="h-2.5 w-5 rounded-sm" style={{ backgroundColor: '#4FA8E8' }} />
+                    <View className="h-2.5 w-5 rounded-sm" style={{ backgroundColor: '#E0A82E' }} />
+                    <View className="h-2.5 w-5 rounded-sm" style={{ backgroundColor: '#E8722C' }} />
+                    <View className="h-2.5 w-5 rounded-sm" style={{ backgroundColor: '#D33B3B' }} />
+                  </View>
+                  <AppText tone="soft" className="flex-1 text-right text-[10px]">
+                    avg walkers per {analytics.heatmap?.cell ?? 1} m² cell
+                  </AppText>
+                </View>
+
+                <Card className="mt-3 p-4">
+                  <AppText variant="body-semibold" className="text-[12.5px]">
+                    Congestion
+                  </AppText>
+                  <AppText tone="soft" className="mt-1 text-[11.5px] leading-relaxed">
+                    {analytics.bottleneck
+                      ? `Peak of ${analytics.bottleneck.count} agents around (${num(analytics.bottleneck.cell[0])}, ${num(
+                          analytics.bottleneck.cell[1]
+                        )}) m${analytics.bottleneck.zone ? ` — zone: ${analytics.bottleneck.zone}` : ''}.`
+                      : 'No bottleneck recorded for this run.'}
+                    {worstCell
+                      ? ` Worst 1 m² cell averages ${worstCell.value.toFixed(1)} walkers at (${worstCell.x.toFixed(1)}, ${worstCell.y.toFixed(
+                          1
+                        )}) m.`
+                      : ''}
+                  </AppText>
+                </Card>
+              </>
+            ) : null}
+
+            {analytics && tab === 'status' ? (
+              <>
+                <SectionHeader title="Evacuation" />
+                <View className="flex-row gap-3">
+                  <MetricCard label="RSET" value={num(analytics.Far_Rset, 1, ' s')} hint="travel time only" />
+                  <MetricCard
+                    label="ASET"
+                    value={num(analytics.Far_Aset, 0, ' s')}
+                    hint={analytics.aset_model || 'placeholder model'}
+                    tone="amber"
+                  />
+                </View>
+                <View className="mt-3 flex-row gap-3">
+                  <MetricCard label="Avg time to zone" value={num(analytics.Far_AvgTimeToZone, 1, ' s')} />
+                  <MetricCard
+                    label="Crowd reach"
+                    value={num(analytics.Far_CrowdReachPercent, 0, '%')}
+                    tone={(analytics.Far_CrowdReachPercent ?? 0) >= 90 ? 'green' : 'amber'}
+                  />
+                </View>
+                <View className="mt-3 flex-row gap-3">
+                  <MetricCard label="Max crowd" value={num(analytics.Far_MaxCrowdCount, 0)} hint="agents at once" />
+                  <MetricCard label="Nearest exit" value={num(analytics.Far_NearestExitDist, 1, ' m')} />
+                </View>
+
+                <SectionHeader title="Run integrity" />
+                <Card className="p-4">
+                  <InfoRow label="Agents simulated" value={num(analytics.agent_count, 0)} />
+                  <InfoRow label="Requested occupancy" value={num(analytics.requested_occupancy, 0)} />
+                  <InfoRow label="Participants" value={num(analytics.participant_count, 0)} />
+                  <InfoRow label="Occupant load" value={num(analytics.occupant_load, 0)} />
+                  <InfoRow label="Seat capacity" value={num(analytics.seat_capacity, 0)} />
+                  <InfoRow label="Standing (unseated)" value={num(analytics.unseated_count, 0)} />
+                  <InfoRow label="Ejected through geometry" value={num(analytics.ejected_count, 0)} />
+                  <InfoRow label="Spawn failures" value={num(analytics.spawn_failed_count, 0)} last />
+                </Card>
+
+                {(analytics.ejected_count ?? 0) > 0 ? (
+                  <View className="mt-3">
+                    <Banner
+                      tone="info"
+                      message="Ejected agents mean the crowd model broke down at this density — it is not a venue capacity finding. Lower the attendee count for a reliable result."
+                    />
+                  </View>
+                ) : null}
+
+                <SectionHeader title="Export" />
+                <PrimaryButton
+                  label={exportBusy ? 'Preparing CSV…' : 'Export heat map report (CSV)'}
+                  busy={exportBusy}
+                  onPress={handleExport}
+                />
+              </>
+            ) : null}
+
+            {analytics && tab === 'chart' ? (
+              <>
+                <SectionHeader title="Crowd over time" />
+                <CrowdChart points={analytics.per_minute ?? []} />
+                <Card className="mt-3 p-4">
+                  <AppText tone="soft" className="text-[11px] leading-relaxed">
+                    Moving and seated counts sampled every 5 seconds of simulated time. Values come from the frozen run — re-run
+                    the simulation after any layout change to refresh them.
+                  </AppText>
+                </Card>
+                <View className="mt-3">
+                  <PrimaryButton
+                    label={exportBusy ? 'Preparing CSV…' : 'Export heat map report (CSV)'}
+                    busy={exportBusy}
+                    onPress={handleExport}
+                  />
+                </View>
+              </>
+            ) : null}
+          </>
+        )}
+      </ScrollView>
+    </ProjectShell>
+  );
+}
+
+function InfoRow({ label, value, last }: { label: string; value: string; last?: boolean }) {
+  return (
+    <View className={`flex-row items-center justify-between py-2 ${last ? '' : 'border-b border-venflo-border'}`}>
+      <AppText tone="soft" className="text-[11.5px]">
+        {label}
+      </AppText>
+      <AppText variant="body-semibold" className="text-[12px]">
+        {value}
+      </AppText>
+    </View>
+  );
+}

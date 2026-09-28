@@ -1,23 +1,37 @@
 import type { NavigatorScreenParams } from '@react-navigation/native';
 
 export type AuthStackParamList = {
-  Landing: undefined;
   Login: undefined;
   Register: undefined;
-  ForgotPassword: undefined;
 };
 
 export type ProjectStackParamList = {
   ProjectList: undefined;
-  ProjectDetail: { projectId: number };
   FloorPlanViewer: { projectId: number };
   ComplianceReport: { projectId: number };
+  Simulation: { projectId: number };
+  FlowAnalytics: { projectId: number };
+  ShareProject: { projectId: number };
+  ProjectStats: { projectId: number };
+};
+
+export type SettingsStackParamList = {
+  SettingsHome: undefined;
+  Profile: undefined;
+  Preferences: undefined;
+};
+
+export type RegulationsStackParamList = {
+  RegulationsHome: { focusRuleId?: number } | undefined;
+  FireCodeArticle: { articleId: number };
 };
 
 export type AppTabParamList = {
-  DashboardTab: NavigatorScreenParams<ProjectStackParamList>;
+  HomeTab: undefined;
+  ProjectsTab: NavigatorScreenParams<ProjectStackParamList>;
+  RegulationsTab: NavigatorScreenParams<RegulationsStackParamList> | undefined;
   NotificationsTab: undefined;
-  SettingsTab: undefined;
+  SettingsTab: NavigatorScreenParams<SettingsStackParamList>;
 };
 
 export type RootStackParamList = {

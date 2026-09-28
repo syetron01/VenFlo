@@ -1,38 +1,64 @@
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { Text } from 'react-native';
+import { getFocusedRouteNameFromRoute } from '@react-navigation/native';
 import type { AppTabParamList } from './types';
+import HomeScreen from '../screens/dashboard/HomeScreen';
 import ProjectStack from './ProjectStack';
+import RegulationsStack from './RegulationsStack';
 import NotificationsScreen from '../screens/notifications/NotificationsScreen';
-import AccountSettingsScreen from '../screens/settings/AccountSettingsScreen';
+import SettingsStack from './SettingsStack';
 import { useAppSelector } from '../store/hooks';
+import { LANDSCAPE_ROUTES } from '../utils/orientation';
+import { useTheme } from '../theme/ThemeProvider';
+import { IconBell, IconFlame, IconGear, IconHome, IconProjects } from '../components/icons/Icons';
 
 const Tab = createBottomTabNavigator<AppTabParamList>();
 
-const ICONS: Record<string, string> = {
-  DashboardTab: '🗂️',
-  NotificationsTab: '🔔',
-  SettingsTab: '⚙️',
-};
+const TAB_ICONS = {
+  HomeTab: IconHome,
+  ProjectsTab: IconProjects,
+  RegulationsTab: IconFlame,
+  NotificationsTab: IconBell,
+  SettingsTab: IconGear,
+} as const;
 
 export default function AppTabs() {
   const unreadCount = useAppSelector((state) => state.notifications.notifications.filter((n) => !n.Notif_ReadFlag).length);
+  const { palette } = useTheme();
 
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
         headerShown: false,
-        tabBarActiveTintColor: '#1A2B6D',
+        tabBarActiveTintColor: palette.blue,
         tabBarInactiveTintColor: '#6B7280',
-        tabBarIcon: () => <Text style={{ fontSize: 18 }}>{ICONS[route.name]}</Text>,
+        tabBarIcon: ({ color, size }) => {
+          const Icon = TAB_ICONS[route.name as keyof typeof TAB_ICONS];
+          return <Icon size={size} color={color} />;
+        },
       })}
     >
-      <Tab.Screen name="DashboardTab" component={ProjectStack} options={{ title: 'Dashboard' }} />
+      <Tab.Screen name="HomeTab" component={HomeScreen} options={{ title: 'Home' }} />
+      <Tab.Screen
+        name="ProjectsTab"
+        component={ProjectStack}
+        options={({ route }) => {
+          const inner = getFocusedRouteNameFromRoute(route);
+          const inWorkspace = inner != null && LANDSCAPE_ROUTES.has(inner);
+          return {
+            title: 'Projects',
+            // The landscape workspace hides the tab bar so the plan canvas owns
+            // the full screen; everything is reachable from the top panel.
+            tabBarStyle: inWorkspace ? { display: 'none' } : undefined,
+          };
+        }}
+      />
+      <Tab.Screen name="RegulationsTab" component={RegulationsStack} options={{ title: 'Codes' }} />
       <Tab.Screen
         name="NotificationsTab"
         component={NotificationsScreen}
-        options={{ title: 'Notifications', tabBarBadge: unreadCount > 0 ? unreadCount : undefined }}
+        options={{ title: 'Alerts', tabBarBadge: unreadCount > 0 ? unreadCount : undefined }}
       />
-      <Tab.Screen name="SettingsTab" component={AccountSettingsScreen} options={{ title: 'Settings' }} />
+      <Tab.Screen name="SettingsTab" component={SettingsStack} options={{ title: 'Settings' }} />
     </Tab.Navigator>
   );
 }

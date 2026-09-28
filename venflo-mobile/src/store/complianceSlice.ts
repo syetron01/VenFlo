@@ -52,10 +52,26 @@ export const fetchRules = createAsyncThunk('compliance/fetchRules', async (_: vo
   }
 });
 
+export const resolveViolationAsync = createAsyncThunk(
+  'compliance/resolveViolationAsync',
+  async (violationId: number, { rejectWithValue }) => {
+    try {
+      return await complianceApi.resolveViolation(violationId);
+    } catch (err) {
+      return rejectWithValue((err as Error).message);
+    }
+  }
+);
+
 const complianceSlice = createSlice({
   name: 'compliance',
   initialState,
-  reducers: {},
+  reducers: {
+    /** Used after auto-resolve apply/undo, where the server returns a fresh summary. */
+    setCheckSummary(state, action: PayloadAction<{ projId: number; summary: ComplianceCheckSummary }>) {
+      state.lastCheckByProject[action.payload.projId] = action.payload.summary;
+    },
+  },
   extraReducers: (builder) => {
     builder
       .addCase(fetchViolations.pending, (state) => {
@@ -74,6 +90,12 @@ const complianceSlice = createSlice({
         state.violationsByProject[action.payload.projId] = action.payload.violations;
         state.lastCheckByProject[action.payload.projId] = action.payload.summary;
       })
+      .addCase(resolveViolationAsync.fulfilled, (state, action: PayloadAction<ViolationOut>) => {
+        const list = state.violationsByProject[action.payload.Proj_ID];
+        if (!list) return;
+        const index = list.findIndex((v) => v.Vltn_ID === action.payload.Vltn_ID);
+        if (index !== -1) list[index] = action.payload;
+      })
       .addCase(fetchRules.fulfilled, (state, action: PayloadAction<FireCodeRuleOut[]>) => {
         state.rulesStatus = 'succeeded';
         state.rules = action.payload;
@@ -87,4 +109,5 @@ const complianceSlice = createSlice({
   },
 });
 
+export const { setCheckSummary } = complianceSlice.actions;
 export default complianceSlice.reducer;

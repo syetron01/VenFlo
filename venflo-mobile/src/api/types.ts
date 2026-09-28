@@ -4,6 +4,19 @@
  * needs to translate between a "mobile" and a "server" vocabulary.
  */
 
+export type DateFormat = 'Mon D, YYYY' | 'MM/DD/YYYY' | 'DD/MM/YYYY' | 'YYYY-MM-DD';
+
+/** Mirrors the User_Preferences JSON stored on the backend. */
+export interface UserPreferences {
+  language?: string;
+  timezone?: string;
+  dateFormat?: DateFormat;
+  units?: 'metric' | 'imperial';
+  realTimeAuditor?: boolean;
+  notifications?: { push?: boolean; sms?: boolean };
+  theme?: 'navy' | 'teal' | 'violet' | 'emerald';
+}
+
 export interface UserOut {
   User_ID: number;
   User_FirebaseUID: string;
@@ -18,7 +31,7 @@ export interface UserOut {
   User_Avatar?: string | null;
   User_CreatedAt?: string | null;
   User_LastLogin?: string | null;
-  User_Preferences: Record<string, unknown>;
+  User_Preferences: UserPreferences;
   User_EngineConfig: Record<string, unknown>;
 }
 
@@ -82,6 +95,23 @@ export interface AssetOut {
   Asset_Length: number;
   Asset_Color?: string | null;
   Asset_IsPro: boolean;
+  /** JSON string, e.g. {"seats": 10} — present on the API, optional for safety. */
+  Asset_BehaviorRules?: string | null;
+  Asset_Constraints?: string | null;
+}
+
+export interface VenueTypeDims {
+  width?: number | string | null;
+  height?: number | string | null;
+}
+
+export interface VenueTypeOut {
+  Vntyp_ID: number;
+  Vntyp_Name: string;
+  /** Free-form JSON on the backend; the engine reads numeric width/height. */
+  Vntyp_Dimensions?: VenueTypeDims | null;
+  Vntyp_Shape?: string | null;
+  Vntyp_MaxCapacity?: number | null;
 }
 
 export interface PlacementOut {
@@ -127,13 +157,26 @@ export interface ComplianceCheckItem {
   detail: string;
 }
 
+/** Walkable-path trace to the farthest point — fr5 Travel Distance. */
+export interface TravelTrace {
+  from: [number, number];
+  to: [number, number];
+  path: [number, number][];
+  distance: number;
+  max_allowed: number;
+}
+
 export interface ComplianceCheckSummary {
   total_exits: number;
   occupant_load: number;
   occupancy_class: string | null;
   occupancy_class_label: string | null;
+  load_factor?: number | null;
+  max_occupant_load?: number | null;
+  obstructions?: number | null;
   score: number;
   checks: ComplianceCheckItem[];
+  travel_trace?: TravelTrace | null;
   status?: 'safe' | 'warning' | 'violation';
 }
 
@@ -142,11 +185,130 @@ export interface ComplianceCheckResponse {
   summary: ComplianceCheckSummary;
 }
 
+/* ------------------------------------------------------------------ */
+/* Auto-resolve (AI "Auto Fix" solver)                                  */
+/* ------------------------------------------------------------------ */
+
+export type AutoResolveTier = 'layout' | 'venue' | 'event';
+
+export interface AutoResolveAction {
+  id: string;
+  kind: 'move_placement' | 'add_placement' | 'set_door_width' | 'add_door' | 'move_door' | 'set_occupancy';
+  tier: AutoResolveTier;
+  rules: string[];
+  label: string;
+  /** move_placement: [x, y]; set_door_width / move_door / set_occupancy: number. */
+  from?: [number, number] | number;
+  to?: [number, number] | number;
+  distance?: number;
+  asserts?: string;
+  width?: number;
+  height?: number;
+  wall?: string;
+}
+
+export interface AutoResolvePlan {
+  current_score: number;
+  projected_score: number;
+  reaches_full_compliance: boolean;
+  max_achievable_score: number;
+  full_compliance_possible: boolean;
+  actions: AutoResolveAction[];
+  selected: string[];
+  default_selected: string[];
+  unplaceable: string[];
+  resolved_rules: string[];
+  remaining_rules: string[];
+}
+
+export interface AutoResolveApplyResult {
+  applied: number;
+  undo: unknown[];
+  summary: ComplianceCheckSummary;
+  plan: AutoResolvePlan;
+}
+
+export interface NlpQueryResult {
+  query: string;
+  response: string;
+}
+
 export interface SimulationRunOut {
   Sim_ID: number;
   Proj_ID: number;
   Sim_EventPhase: string;
   Sim_RunAt?: string | null;
+  Sim_ZoneDistribution?: Record<string, number> | null;
+  Sim_SpeedMultiplier?: number | null;
+  Sim_SpawnPoints?: { zone: string; x: number; y: number }[] | null;
+}
+
+/** Per-agent playback frames: flat [x, y, …] metre pairs. */
+export interface Timesteps {
+  frames: number[][];
+  dt: number;
+  stride: number;
+}
+
+export interface ZoneAnchors {
+  food?: [number, number];
+  comfort?: [number, number];
+  registration?: [number, number];
+  stage?: [number, number];
+  exits?: [number, number][];
+}
+
+/** Chart sample, recorded every 5 s. */
+export interface PerMinutePoint {
+  t: number;
+  active: number;
+  seated: number;
+  zones?: Record<string, number>;
+}
+
+export interface SimulationMetrics {
+  agent_count: number;
+  requested_occupancy?: number | null;
+  spawn_failed_count?: number | null;
+  ejected_count?: number | null;
+  seat_capacity?: number | null;
+  unseated_count?: number | null;
+  seated_static_count?: number | null;
+  participant_count?: number | null;
+  occupant_load?: number | null;
+  reached_count?: number | null;
+  exited_count?: number | null;
+  rset?: number | null;
+  aset?: number | null;
+  aset_model?: string | null;
+  avg_time_to_zone?: number | null;
+  crowd_reach_percent?: number | null;
+  max_crowd_count?: number | null;
+  nearest_exit_dist?: number | null;
+  sim_seconds?: number | null;
+}
+
+export interface SimulationConfig {
+  Sim_EventPhase: string;
+  /** Phase-specific keys — {queue} | {food,comfort,exit} | {stage,seated} | {exit,seated}. */
+  Sim_ZoneDistribution: Record<string, number>;
+  Sim_SpeedMultiplier: number;
+  /** Zone-anchor overrides; each entry carries its `zone`. */
+  Sim_SpawnPoints: { zone: string; x: number; y: number }[];
+  Sim_Occupancy?: number;
+}
+
+export interface SimulationRunResult {
+  run: SimulationRunOut;
+  analytics: FlowAnalyticsOut;
+  heatmap: HeatmapData | null;
+  timesteps: Timesteps | null;
+  per_minute: PerMinutePoint[];
+  zone_anchors: ZoneAnchors | null;
+  bottleneck: Bottleneck | null;
+  metrics: SimulationMetrics;
+  phase: string;
+  config?: Record<string, unknown>;
 }
 
 export interface HeatmapData {
@@ -170,12 +332,34 @@ export interface FlowAnalyticsOut {
   Far_AvgTimeToZone?: number | null;
   Far_MaxCrowdCount?: number | null;
   Far_NearestExitDist?: number | null;
+  Far_GeneratedAt?: string | null;
   Far_Rset?: number | null;
   Far_Aset?: number | null;
   Far_CrowdReachPercent?: number | null;
   Far_Bottleneck?: Bottleneck | null;
   heatmap?: HeatmapData | null;
   bottleneck?: Bottleneck | null;
+}
+
+/**
+ * Full analytics payload from `GET /simulation/runs/{id}/analytics` — the
+ * Far_* report row plus the stored engine payload and integrity metrics.
+ */
+export interface SimulationAnalytics extends FlowAnalyticsOut {
+  per_minute?: PerMinutePoint[];
+  zone_anchors?: ZoneAnchors | null;
+  agent_count?: number | null;
+  requested_occupancy?: number | null;
+  spawn_failed_count?: number | null;
+  ejected_count?: number | null;
+  seat_capacity?: number | null;
+  unseated_count?: number | null;
+  seated_static_count?: number | null;
+  participant_count?: number | null;
+  occupant_load?: number | null;
+  aset_model?: string | null;
+  phase?: string | null;
+  timesteps?: Timesteps | null;
 }
 
 export interface NotificationOut {
@@ -194,4 +378,113 @@ export interface NotificationOut {
 export interface ApiError extends Error {
   status?: number;
   data?: unknown;
+}
+
+/* ------------------------------------------------------------------ */
+/* Knowledge base (regulations)                                         */
+/* ------------------------------------------------------------------ */
+
+export interface FireCodeArticleOut {
+  FrcA_ID: number;
+  Frcode_ID?: number | null;
+  FrcA_Chapter: string;
+  FrcA_Section: string;
+  FrcA_Title: string;
+  FrcA_PlainText: string;
+  FrcA_Compliance: string;
+  FrcA_RuleTag?: string | null;
+  FrcA_IsPinned: boolean;
+  FrcA_Metric?: string | null;
+  FrcA_Why?: string | null;
+  FrcA_HowChecked?: string | null;
+  FrcA_Verification: string;
+  FrcA_SourceUrl?: string | null;
+  FrcA_Order: number;
+  FrcA_Threshold?: number | null;
+  FrcA_ThresholdUnit?: string | null;
+  FrcA_ThresholdOperator?: string | null;
+  FrcA_RuleVersion?: number | null;
+}
+
+export interface GuidelineItemOut {
+  CmpI_ID: number;
+  CmpG_ID: number;
+  CmpI_Text: string;
+  CmpI_Done: boolean;
+  CmpI_Order: number;
+  CmpI_Detail?: string | null;
+  CmpI_Owner?: string | null;
+  FrcA_ID?: number | null;
+  FrcA_Title?: string | null;
+}
+
+export interface GuidelineStageOut {
+  CmpG_ID: number;
+  CmpG_Stage: string;
+  CmpG_Description?: string | null;
+  CmpG_Status: string;
+  CmpG_Order: number;
+  items: GuidelineItemOut[];
+}
+
+export interface OccupancyFactorOut {
+  code: string;
+  label: string;
+  description: string;
+  areaPerPerson: number;
+  exitWidthMm?: number | null;
+  section?: string | null;
+  complianceLevel: string;
+  ruleVersion?: number | null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Share links                                                          */
+/* ------------------------------------------------------------------ */
+
+export interface ShareLinkOut {
+  Shrlk_ID: number;
+  Proj_ID: number;
+  Shrlk_Token: string;
+  Shrlk_IsActive: boolean;
+  Shrlk_CreatedAt?: string | null;
+  has_passcode: boolean;
+  /** Web-relative path, e.g. "/r/<token>". Mobile prepends WEB_BASE. */
+  share_path: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Project version history (stats)                                      */
+/* ------------------------------------------------------------------ */
+
+export interface ProjectVersionOut {
+  ProjV_ID: number;
+  Proj_ID: number;
+  ProjV_Version: number;
+  ProjV_LayoutAccuracy?: number | null;
+  ProjV_SafetyCompliance?: number | null;
+  ProjV_Optimization?: number | null;
+  ProjV_Changes?: string | null;
+  ProjV_CreatedAt?: string | null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Regulatory update application                                        */
+/* ------------------------------------------------------------------ */
+
+export interface NotificationApplyProjectResult {
+  proj_id: number;
+  name: string;
+  score?: number | null;
+  status?: string | null;
+  violations?: number;
+  critical?: number;
+  error?: string;
+}
+
+export interface NotificationApplyResult {
+  applied: number;
+  results: NotificationApplyProjectResult[];
+  new_critical: number;
+  notification: NotificationOut;
 }

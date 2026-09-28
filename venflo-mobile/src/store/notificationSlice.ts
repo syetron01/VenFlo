@@ -1,6 +1,6 @@
 import { createAsyncThunk, createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import { notificationApi } from '../api/endpoints';
-import type { NotificationOut } from '../api/types';
+import type { NotificationApplyResult, NotificationOut } from '../api/types';
 
 interface NotificationState {
   notifications: NotificationOut[];
@@ -61,6 +61,18 @@ export const deleteNotificationAsync = createAsyncThunk(
   }
 );
 
+/** Regulatory updates only — re-checks the selected projects against current rules. */
+export const applyRegulatoryAsync = createAsyncThunk(
+  'notifications/applyRegulatoryAsync',
+  async (params: { notifId: number; projectIds: number[] }, { rejectWithValue }) => {
+    try {
+      return await notificationApi.apply(params.notifId, params.projectIds);
+    } catch (err) {
+      return rejectWithValue((err as Error).message);
+    }
+  }
+);
+
 const notificationSlice = createSlice({
   name: 'notifications',
   initialState,
@@ -90,6 +102,11 @@ const notificationSlice = createSlice({
       })
       .addCase(deleteNotificationAsync.fulfilled, (state, action: PayloadAction<number>) => {
         state.notifications = state.notifications.filter((n) => n.Notif_ID !== action.payload);
+      })
+      .addCase(applyRegulatoryAsync.fulfilled, (state, action: PayloadAction<NotificationApplyResult>) => {
+        const updated = action.payload.notification;
+        const index = state.notifications.findIndex((n) => n.Notif_ID === updated.Notif_ID);
+        if (index !== -1) state.notifications[index] = updated;
       });
   },
 });

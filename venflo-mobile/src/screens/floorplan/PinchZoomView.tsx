@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { forwardRef, useImperativeHandle, type ReactNode } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
@@ -7,13 +8,28 @@ interface PinchZoomViewProps {
   style?: object;
 }
 
+export interface PinchZoomHandle {
+  zoomIn(): void;
+  zoomOut(): void;
+  reset(): void;
+}
+
+const MIN_SCALE = 0.5;
+const MAX_SCALE = 4;
+const STEP = 1.35;
+
 /**
  * Pinch-to-zoom + pan + double-tap-to-reset wrapper. Pan requires 10px of
  * movement before it activates so a plain tap on a child SVG shape (a
  * violation pin, a placement) still reaches that shape's own onPress instead
  * of being swallowed as a pan gesture.
+ *
+ * The imperative handle drives the viewer's +/- /fit toolbar buttons.
  */
-export default function PinchZoomView({ children, style }: PinchZoomViewProps) {
+const PinchZoomView = forwardRef<PinchZoomHandle, PinchZoomViewProps>(function PinchZoomView(
+  { children, style },
+  ref
+) {
   const scale = useSharedValue(1);
   const savedScale = useSharedValue(1);
   const translateX = useSharedValue(0);
@@ -21,9 +37,30 @@ export default function PinchZoomView({ children, style }: PinchZoomViewProps) {
   const savedTranslateX = useSharedValue(0);
   const savedTranslateY = useSharedValue(0);
 
+  useImperativeHandle(ref, () => ({
+    zoomIn() {
+      const next = Math.min(MAX_SCALE, scale.value * STEP);
+      scale.value = withTiming(next);
+      savedScale.value = next;
+    },
+    zoomOut() {
+      const next = Math.max(MIN_SCALE, scale.value / STEP);
+      scale.value = withTiming(next);
+      savedScale.value = next;
+    },
+    reset() {
+      scale.value = withTiming(1);
+      translateX.value = withTiming(0);
+      translateY.value = withTiming(0);
+      savedScale.value = 1;
+      savedTranslateX.value = 0;
+      savedTranslateY.value = 0;
+    },
+  }));
+
   const pinch = Gesture.Pinch()
     .onUpdate((e) => {
-      scale.value = Math.min(4, Math.max(0.5, savedScale.value * e.scale));
+      scale.value = Math.min(MAX_SCALE, Math.max(MIN_SCALE, savedScale.value * e.scale));
     })
     .onEnd(() => {
       savedScale.value = scale.value;
@@ -59,7 +96,17 @@ export default function PinchZoomView({ children, style }: PinchZoomViewProps) {
 
   return (
     <GestureDetector gesture={composed}>
-      <Animated.View style={[style, animatedStyle]}>{children}</Animated.View>
+      {/* The gesture surface fills the whole canvas region, so panning and
+          pinching work from the empty margins too — not just on the plan. */}
+      <View style={[styles.surface, style]}>
+        <Animated.View style={animatedStyle}>{children}</Animated.View>
+      </View>
     </GestureDetector>
   );
-}
+});
+
+const styles = StyleSheet.create({
+  surface: { flex: 1, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
+});
+
+export default PinchZoomView;

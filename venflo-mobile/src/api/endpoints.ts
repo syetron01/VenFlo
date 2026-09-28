@@ -3,18 +3,33 @@
  * Only the subset this Core Viewing MVP calls (no capture/assistant/share/
  * admin/kb/auto-resolve/export — those belong to a later increment).
  */
-import { apiFetch } from './client';
+import { apiFetch, downloadToCache } from './client';
 import type {
   AssetOut,
+  AutoResolveApplyResult,
+  AutoResolvePlan,
   ComplianceCheckResponse,
+  ComplianceCheckSummary,
+  FireCodeArticleOut,
   FireCodeRuleOut,
-  FlowAnalyticsOut,
+  GuidelineItemOut,
+  GuidelineStageOut,
+  NlpQueryResult,
+  NotificationApplyResult,
   NotificationOut,
+  OccupancyFactorOut,
   PlacementOut,
   ProjectListOut,
   ProjectOut,
+  ProjectVersionOut,
+  ShareLinkOut,
+  SimulationAnalytics,
+  SimulationConfig,
   SimulationRunOut,
+  SimulationRunResult,
   UserOut,
+  UserPreferences,
+  VenueTypeOut,
   ViolationOut,
 } from './types';
 
@@ -38,12 +53,17 @@ export const authApi = {
   updateProfile: (data: Partial<Pick<UserOut, 'User_FirstName' | 'User_LastName' | 'User_Email' | 'User_Company'>>) =>
     apiFetch<UserOut>('/auth/me', { method: 'PUT', body: data }),
 
+  updatePreferences: (data: Partial<UserPreferences>) =>
+    apiFetch<UserOut>('/auth/me/preferences', { method: 'PUT', body: data }),
+
   upgradeTier: () => apiFetch<{ detail: string; tier: string }>('/auth/me/upgrade-tier', { method: 'POST' }),
 };
 
 export const projectApi = {
-  list: (params: { page?: number; limit?: number } = {}) => {
+  list: (params: { status?: string; search?: string; page?: number; limit?: number } = {}) => {
     const q = new URLSearchParams();
+    if (params.status) q.set('status', params.status);
+    if (params.search) q.set('search', params.search);
     if (params.page) q.set('page', String(params.page));
     if (params.limit) q.set('limit', String(params.limit));
     const qs = q.toString();
@@ -51,10 +71,14 @@ export const projectApi = {
   },
 
   get: (id: number) => apiFetch<ProjectOut>(`/projects/${id}`),
+
+  stats: (id: number) => apiFetch<ProjectVersionOut[]>(`/projects/${id}/stats`),
 };
 
 export const canvasApi = {
   listAssets: () => apiFetch<AssetOut[]>('/canvas/assets'),
+
+  listVenueTypes: () => apiFetch<VenueTypeOut[]>('/canvas/venue-types'),
 
   listPlacements: (projId: number) => apiFetch<PlacementOut[]>(`/canvas/projects/${projId}/placements`),
 };
@@ -64,14 +88,52 @@ export const complianceApi = {
 
   listViolations: (projId: number) => apiFetch<ViolationOut[]>(`/compliance/projects/${projId}/violations`),
 
+  resolveViolation: (violationId: number) =>
+    apiFetch<ViolationOut>(`/compliance/violations/${violationId}/resolve`, { method: 'PATCH' }),
+
   runCheck: (projId: number) =>
     apiFetch<ComplianceCheckResponse>(`/compliance/projects/${projId}/check`, { method: 'POST' }),
+
+  nlpQuery: (projId: number, query: string) =>
+    apiFetch<NlpQueryResult>(`/compliance/projects/${projId}/nlp-query`, { method: 'POST', body: { query } }),
+
+  previewAutoResolve: (projId: number, include?: string[]) =>
+    apiFetch<AutoResolvePlan>(`/compliance/projects/${projId}/auto-resolve/preview`, {
+      method: 'POST',
+      body: include ? { include } : {},
+    }),
+
+  applyAutoResolve: (projId: number, include: string[]) =>
+    apiFetch<AutoResolveApplyResult>(`/compliance/projects/${projId}/auto-resolve/apply`, {
+      method: 'POST',
+      body: { include },
+    }),
+
+  undoAutoResolve: (projId: number, undo: unknown[]) =>
+    apiFetch<{ summary: ComplianceCheckSummary }>(`/compliance/projects/${projId}/auto-resolve/undo`, {
+      method: 'POST',
+      body: { undo },
+    }),
+
+  /** Premium: BFP compliance audit PDF, downloaded to cache for sharing. */
+  downloadAudit: (projId: number, fallbackName: string) =>
+    downloadToCache(`/compliance/projects/${projId}/audit`, fallbackName),
 };
 
 export const simulationApi = {
   list: (projId: number) => apiFetch<SimulationRunOut[]>(`/simulation/projects/${projId}/runs`),
 
-  getAnalytics: (runId: number) => apiFetch<FlowAnalyticsOut>(`/simulation/runs/${runId}/analytics`),
+  create: (projId: number, config: SimulationConfig) =>
+    apiFetch<SimulationRunResult>(`/simulation/projects/${projId}/runs`, { method: 'POST', body: config }),
+
+  getAnalytics: (runId: number, includeTimesteps = false) =>
+    apiFetch<SimulationAnalytics>(
+      `/simulation/runs/${runId}/analytics${includeTimesteps ? '?include_timesteps=true' : ''}`
+    ),
+
+  /** Premium: flow-analytics CSV, downloaded to cache for sharing. */
+  exportCsv: (runId: number) =>
+    downloadToCache(`/simulation/runs/${runId}/export?format=csv`, `flow-analytics-run-${runId}.csv`),
 };
 
 export const notificationApi = {
@@ -82,4 +144,37 @@ export const notificationApi = {
   markAllRead: () => apiFetch<{ detail: string }>('/notifications/read-all', { method: 'PATCH' }),
 
   remove: (id: number) => apiFetch<null>(`/notifications/${id}`, { method: 'DELETE' }),
+
+  /** Regulatory notifications only: re-check selected projects against updated rules. */
+  apply: (id: number, projectIds: number[]) =>
+    apiFetch<NotificationApplyResult>(`/notifications/${id}/apply`, { method: 'POST', body: { project_ids: projectIds } }),
+};
+
+export const kbApi = {
+  listArticles: (params: { search?: string; chapter?: string } = {}) => {
+    const q = new URLSearchParams();
+    if (params.search) q.set('search', params.search);
+    if (params.chapter) q.set('chapter', params.chapter);
+    const qs = q.toString();
+    return apiFetch<FireCodeArticleOut[]>(`/kb/articles${qs ? `?${qs}` : ''}`);
+  },
+
+  togglePin: (articleId: number) => apiFetch<FireCodeArticleOut>(`/kb/articles/${articleId}/pin`, { method: 'PUT' }),
+
+  listOccupancyFactors: () => apiFetch<OccupancyFactorOut[]>('/kb/occupancy-factors'),
+
+  listGuidelines: () => apiFetch<GuidelineStageOut[]>('/kb/guidelines'),
+
+  toggleGuidelineItem: (stageId: number, itemId: number) =>
+    apiFetch<GuidelineItemOut>(`/kb/guidelines/${stageId}/items/${itemId}`, { method: 'PATCH' }),
+};
+
+export const shareApi = {
+  create: (projId: number, passcode?: string) =>
+    apiFetch<ShareLinkOut>(`/share/projects/${projId}`, { method: 'POST', body: passcode ? { passcode } : {} }),
+
+  list: (projId: number) => apiFetch<ShareLinkOut[]>(`/share/projects/${projId}`),
+
+  revoke: (projId: number, linkId: number) =>
+    apiFetch<null>(`/share/projects/${projId}/links/${linkId}`, { method: 'DELETE' }),
 };

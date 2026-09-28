@@ -6,6 +6,7 @@ import { addPlacementAsync, updatePlacementAsync, removePlacementAsync, autoArra
 import { clearFocus, setFocus, setPickMode } from '../../store/assistantSlice';
 import BlueprintVenue from './BlueprintVenue';
 import DragMeasureOverlay from './DragMeasureOverlay';
+import AssetPlacementChat from './AssetPlacementChat';
 
 const SCALE = 25;
 
@@ -74,6 +75,8 @@ export default function LayoutEditor() {
   const [showClearModal, setShowClearModal] = useState(false);
   const [rightTab, setRightTab] = useState('asset');
   const [assetSearch, setAssetSearch] = useState('');
+  const [aiChatOpen, setAiChatOpen] = useState(false);
+  const [aiChatMax, setAiChatMax] = useState(false);
   const [hiddenLayers, setHiddenLayers] = useState({});
   const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
   const canvasContainerRef = useRef(null);
@@ -1120,42 +1123,63 @@ export default function LayoutEditor() {
 
           {/* ASSET TAB */}
           {rightTab === 'asset' && (
-            <div className="p-4 overflow-y-auto flex-1">
-              <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Search Assets</p>
-              <div className="relative mb-4">
-                <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-venflo-text-soft"><IconSearch /></span>
-                <input type="text" value={assetSearch} onChange={(e) => setAssetSearch(e.target.value)}
-                  className="w-full border border-venflo-border rounded-lg pl-8 pr-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue"
-                  placeholder="Search furniture, structures…" />
-              </div>
+            <div className="p-4 flex-1 flex flex-col min-h-0 overflow-hidden">
+              {/* The editor's only assistant: the floating launcher stands
+                  down on this screen (see FloatingAssistant). */}
+              <AssetPlacementChat
+                projectId={id}
+                locked={isFree}
+                open={aiChatOpen}
+                onToggle={() => { setAiChatOpen((o) => !o); setAiChatMax(false); }}
+                maximized={aiChatMax}
+                onToggleMaximize={() => setAiChatMax((m) => !m)}
+              />
 
-              {categories.map((cat) => (
-                <div key={cat} className="mb-4">
-                  <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mt-3.5 mb-1.5">{cat}</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {standardAssets.filter((a) => a.Asset_Category === cat).map((asset) => (
-                      <button key={asset.Asset_ID}
-                        draggable
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData('application/venflo-asset', String(asset.Asset_ID));
-                          e.dataTransfer.effectAllowed = 'copy';
-                        }}
-                        /* Click still works as a keyboard-accessible fallback;
-                           it drops the asset in the centre of the room rather
-                           than at a random point. */
-                        onClick={() => handleDropFromPalette(asset)}
-                        title={`Drag ${asset.Asset_Name} onto the plan, or click to place it in the centre`}
-                        className="border border-venflo-border rounded-lg p-2.5 flex flex-col items-center gap-1.5 cursor-grab active:cursor-grabbing text-center hover:border-venflo-blue hover:bg-venflo-navy-tint transition-colors"
-                      >
-                        <div className="w-[26px] h-[26px] rounded flex-shrink-0 flex items-center justify-center" style={{ backgroundColor: asset.Asset_Color + '20' }}>
-                          <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: asset.Asset_Color }} />
+              {/* The catalog yields the panel while the chat is maximised:
+                  its row collapses so the chat's growth is animated. */}
+              <div className={`grid min-h-0 transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none ${
+                aiChatOpen && aiChatMax ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100 flex-1'
+              }`}>
+                <div className="overflow-hidden min-h-0">
+                  <div className="h-full overflow-y-auto pt-4">
+                    <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Search Assets</p>
+                    <div className="relative mb-4">
+                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-venflo-text-soft"><IconSearch /></span>
+                      <input type="text" value={assetSearch} onChange={(e) => setAssetSearch(e.target.value)}
+                        className="w-full border border-venflo-border rounded-lg pl-8 pr-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue"
+                        placeholder="Search furniture, structures…" />
+                    </div>
+
+                    {categories.map((cat) => (
+                      <div key={cat} className="mb-4">
+                        <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mt-3.5 mb-1.5">{cat}</p>
+                        <div className="grid grid-cols-2 gap-2">
+                          {standardAssets.filter((a) => a.Asset_Category === cat).map((asset) => (
+                            <button key={asset.Asset_ID}
+                              draggable
+                              onDragStart={(e) => {
+                                e.dataTransfer.setData('application/venflo-asset', String(asset.Asset_ID));
+                                e.dataTransfer.effectAllowed = 'copy';
+                              }}
+                              /* Click still works as a keyboard-accessible fallback;
+                                 it drops the asset in the centre of the room rather
+                                 than at a random point. */
+                              onClick={() => handleDropFromPalette(asset)}
+                              title={`Drag ${asset.Asset_Name} onto the plan, or click to place it in the centre`}
+                              className="border border-venflo-border rounded-lg p-2.5 flex flex-col items-center gap-1.5 cursor-grab active:cursor-grabbing text-center hover:border-venflo-blue hover:bg-venflo-navy-tint transition-colors"
+                            >
+                              <div className="w-[26px] h-[26px] rounded flex-shrink-0 flex items-center justify-center" style={{ backgroundColor: asset.Asset_Color + '20' }}>
+                                <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: asset.Asset_Color }} />
+                              </div>
+                              <span className="text-[10.5px] font-semibold leading-tight text-venflo-text">{asset.Asset_Name}</span>
+                            </button>
+                          ))}
                         </div>
-                        <span className="text-[10.5px] font-semibold leading-tight text-venflo-text">{asset.Asset_Name}</span>
-                      </button>
+                      </div>
                     ))}
                   </div>
                 </div>
-              ))}
+              </div>
             </div>
           )}
 

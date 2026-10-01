@@ -29,6 +29,14 @@ export default function EditProjectModal({ project, venueTypes = [], onCancel, o
   }, [onCancel, busy]);
 
   const nameOk = name.trim().length > 0;
+  // A project can reference a venue template the planner's library no longer
+  // lists; without this option the select would silently show the first
+  // template instead of the one the project actually uses. Held back until
+  // the list has loaded so it does not flash during the fetch.
+  const venueTypeMissing =
+    venueTypes.length > 0 &&
+    venueTypeId !== '' &&
+    !venueTypes.some((vt) => String(vt.VenuT_ID) === venueTypeId);
 
   const save = async () => {
     if (!nameOk) return;
@@ -42,8 +50,9 @@ export default function EditProjectModal({ project, venueTypes = [], onCancel, o
         Proj_EventDate: eventDate || null,
       });
     } catch (err) {
+      // On success the parent unmounts this modal, so only the failure path
+      // still owns state worth updating.
       setError(typeof err === 'string' ? err : 'Could not save those changes. Try again.');
-    } finally {
       setBusy(false);
     }
   };
@@ -86,6 +95,9 @@ export default function EditProjectModal({ project, venueTypes = [], onCancel, o
             </span>
             <select value={venueTypeId} onChange={(e) => setVenueTypeId(e.target.value)} className={inputClass}>
               <option value="">Custom (no template)</option>
+              {venueTypeMissing && (
+                <option value={venueTypeId}>Venue type #{venueTypeId} (not in library)</option>
+              )}
               {venueTypes.map((vt) => (
                 <option key={vt.VenuT_ID} value={vt.VenuT_ID}>{vt.VenuT_Name}</option>
               ))}

@@ -38,6 +38,19 @@ function normalizePlacement(apiPlacement) {
   };
 }
 
+/* Version rows arrive as ProjV_*; the Statistics screen speaks camelCase. */
+function normalizeVersion(v) {
+  return {
+    id: v.ProjV_ID,
+    version: v.ProjV_Version,
+    date: v.ProjV_CreatedAt || null,
+    layoutAccuracy: v.ProjV_LayoutAccuracy,
+    safetyCompliance: v.ProjV_SafetyCompliance,
+    optimization: v.ProjV_Optimization,
+    changes: v.ProjV_Changes || '',
+  };
+}
+
 /* ---------- Async thunks (real API) ---------- */
 
 export const fetchProjects = createAsyncThunk(
@@ -46,6 +59,18 @@ export const fetchProjects = createAsyncThunk(
     try {
       const data = await projectApi.list({ limit: 100 });
       return data.items.map(normalizeProject);
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const fetchProjectStats = createAsyncThunk(
+  'projects/fetchProjectStats',
+  async (projectId, { rejectWithValue }) => {
+    try {
+      const versions = await projectApi.stats(projectId);
+      return { projectId, versions: versions.map(normalizeVersion) };
     } catch (err) {
       return rejectWithValue(err.message);
     }
@@ -356,6 +381,10 @@ const projectSlice = createSlice({
       .addCase(fetchProjects.rejected, (state, action) => {
         state.status = 'failed';
         state.error = action.payload || 'Failed to load projects';
+      })
+      // fetchProjectStats
+      .addCase(fetchProjectStats.fulfilled, (state, action) => {
+        state.projectStats[action.payload.projectId] = action.payload.versions;
       })
       // createProjectAsync
       .addCase(createProjectAsync.fulfilled, (state, action) => {

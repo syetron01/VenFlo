@@ -1,11 +1,66 @@
+import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { useSelector } from 'react-redux';
+import { useSelector, useDispatch } from 'react-redux';
+import { fetchProjectStats } from '../../store/projectSlice';
+import { projectApi } from '../../api/endpoints';
+import { formatDate } from '../../utils/datetime';
+import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
+
+/**
+ * Project Statistics & Reports — the version register.
+ *
+ * One reading per saved version: the headline metrics with their movement
+ * since v1, then the version-by-version table of what changed. A NULL metric
+ * renders as "—", never 0: "not measured" and "scored zero" are different
+ * claims, and only the rule engine's safety score is measured today.
+ */
+
+const pct = (value) => (value == null ? '—' : `${Math.round(value)}%`);
+
+function sinceV1(stats, key) {
+  const values = stats.map((v) => v[key]).filter((v) => v != null);
+  if (values.length < 2) return '—';
+  const diff = Math.round(values[values.length - 1] - values[0]);
+  if (diff === 0) return 'no change since v1';
+  return `${diff > 0 ? '+' : ''}${diff} since v1`;
+}
 
 export default function ProjectStatisticsReports() {
   const { id } = useParams();
+  const dispatch = useDispatch();
+  const prefs = useDateTimePrefs();
+  const { currentUser } = useSelector((state) => state.auth);
   const { projects, projectStats } = useSelector((state) => state.projects);
   const project = projects.find((p) => String(p.Proj_ID) === String(id));
   const stats = projectStats[id] || [];
+  const isFree = currentUser?.User_Tier === 'free';
+
+  const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const [toast, setToast] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    dispatch(fetchProjectStats(Number(id))).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [dispatch, id]);
+
+  const handleExport = async () => {
+    if (isFree || stats.length === 0) return;
+    setExporting(true);
+    try {
+      await projectApi.exportVersions(id);
+      setToast('Version history downloaded.');
+    } catch (err) {
+      setToast(err.message || 'Could not export the version history.');
+    } finally {
+      setExporting(false);
+      setTimeout(() => setToast(''), 2800);
+    }
+  };
 
   if (!project) {
     return (
@@ -16,64 +71,110 @@ export default function ProjectStatisticsReports() {
     );
   }
 
+  const latest = stats[stats.length - 1] || null;
+  const cards = [
+    {
+      label: 'Layout Accuracy',
+      value: latest?.layoutAccuracy,
+      change: sinceV1(stats, 'layoutAccuracy'),
+    },
+    {
+      label: 'Safety Compliance',
+      value: latest?.safetyCompliance ?? project.Proj_ComplianceScore,
+      change: sinceV1(stats, 'safetyCompliance'),
+    },
+    {
+      label: 'Optimization',
+      value: latest?.optimization ?? project.Proj_OptimizationScore,
+      change: sinceV1(stats, 'optimization'),
+    },
+  ];
+
   return (
     <div className="max-w-3xl mx-auto space-y-6">
-      <div>
-        <Link to={`/planner/projects/${id}/editor`} className="text-sm text-venflo-blue hover:underline">← Back to Editor</Link>
-        <h1 className="text-xl font-bold text-venflo-gray-900 mt-2">Project Statistics & Reports — {project.Proj_Name}</h1>
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <Link to={`/planner/projects/${id}/editor`} className="text-sm text-venflo-blue hover:underline">← Back to Editor</Link>
+          <h1 className="text-xl font-bold text-venflo-gray-900 mt-2">
+            Project Statistics &amp; Reports — {project.Proj_Name}
+          </h1>
+        </div>
+        <button
+          onClick={handleExport}
+          disabled={isFree || exporting || stats.length === 0}
+          title={isFree ? 'Premium feature — upgrade in Account Settings' : undefined}
+          className="shrink-0 bg-white border border-venflo-border rounded-lg px-4 py-2 text-[13px] font-semibold text-venflo-text hover:bg-venflo-gray-50 disabled:opacity-50"
+        >
+          {exporting ? 'Preparing…' : `${isFree ? '🔒 ' : ''}Export CSV`}
+        </button>
       </div>
 
+      {toast && (
+        <div aria-live="polite" className="rounded-lg border border-venflo-border bg-white p-3 text-[13px] font-semibold text-venflo-text">
+          {toast}
+        </div>
+      )}
+
       {/* Headline metrics */}
-      <div className="grid grid-cols-3 gap-4">
-        {[
-          { label: 'Layout Accuracy', value: stats.length > 0 ? stats[stats.length - 1].layoutAccuracy : 0, change: stats.length > 1 ? `+${stats[stats.length - 1].layoutAccuracy - stats[0].layoutAccuracy}` : '—' },
-          { label: 'Safety Compliance', value: project.Proj_ComplianceScore, change: stats.length > 1 ? `+${stats[stats.length - 1].safetyCompliance - stats[0].safetyCompliance}` : '—' },
-          { label: 'Optimization', value: project.Proj_OptimizationScore, change: stats.length > 1 ? `+${stats[stats.length - 1].optimization - stats[0].optimization}` : '—' },
-        ].map((m) => (
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        {cards.map((m) => (
           <div key={m.label} className="bg-white rounded-xl border border-venflo-gray-200 p-5">
             <p className="text-xs text-venflo-gray-500 uppercase">{m.label}</p>
-            <p className="text-3xl font-bold text-venflo-gray-900 mt-1">{m.value}%</p>
-            <p className="text-xs text-venflo-green mt-1">{m.change} since v1</p>
+            <p className="text-3xl font-bold text-venflo-gray-900 mt-1">{pct(m.value)}</p>
+            <p className="text-xs text-venflo-text-soft mt-1">{m.change}</p>
           </div>
         ))}
       </div>
 
       {/* Version history */}
       <div className="bg-white rounded-xl border border-venflo-gray-200 overflow-hidden">
-        <table className="w-full text-sm">
-          <thead className="bg-venflo-gray-50 border-b border-venflo-gray-200">
-            <tr>
-              <th className="text-left px-4 py-3 font-semibold">Version</th>
-              <th className="text-left px-4 py-3 font-semibold">Date</th>
-              <th className="text-left px-4 py-3 font-semibold">Accuracy</th>
-              <th className="text-left px-4 py-3 font-semibold">Compliance</th>
-              <th className="text-left px-4 py-3 font-semibold">Optimization</th>
-              <th className="text-left px-4 py-3 font-semibold">Changes</th>
-            </tr>
-          </thead>
-          <tbody>
-            {stats.map((v) => (
-              <tr key={v.version} className="border-b border-venflo-gray-100">
-                <td className="px-4 py-3 font-medium">v{v.version}</td>
-                <td className="px-4 py-3 text-venflo-gray-500">{v.date}</td>
-                <td className="px-4 py-3">{v.layoutAccuracy}%</td>
-                <td className="px-4 py-3">{v.safetyCompliance}%</td>
-                <td className="px-4 py-3">{v.optimization}%</td>
-                <td className="px-4 py-3 text-venflo-gray-500 text-xs">{v.changes}</td>
-              </tr>
+        {loading ? (
+          <div className="p-6 space-y-2">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="h-5 animate-pulse rounded bg-venflo-gray-100" />
             ))}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Export */}
-      <div className="flex gap-3 justify-end">
-        <button className="px-4 py-2 border border-venflo-gray-300 rounded-lg text-sm hover:bg-venflo-gray-50">
-          Export CSV
-        </button>
-        <button className="px-4 py-2 bg-venflo-blue text-white rounded-lg text-sm font-semibold hover:bg-venflo-blue-light">
-          Generate PDF Report
-        </button>
+          </div>
+        ) : stats.length === 0 ? (
+          <div className="p-10 text-center">
+            <p className="text-[14px] font-bold text-venflo-text">No versions recorded yet</p>
+            <p className="mx-auto mt-1.5 max-w-md text-[12.5px] leading-relaxed text-venflo-text-soft">
+              A first version is saved automatically when the project gets its first asset.
+              After that, use <b>Save version</b> in the Layout Editor or Constraint Analysis
+              to checkpoint the layout and explain why.
+            </p>
+            <Link to={`/planner/projects/${id}/editor`}
+                  className="mt-4 inline-block rounded-lg bg-venflo-blue px-5 py-2.5 text-[13px] font-bold text-white hover:bg-venflo-blue-light">
+              Open the editor
+            </Link>
+          </div>
+        ) : (
+          <table className="w-full text-sm">
+            <thead className="bg-venflo-gray-50 border-b border-venflo-gray-200">
+              <tr>
+                <th className="text-left px-4 py-3 font-semibold">Version</th>
+                <th className="text-left px-4 py-3 font-semibold">Date</th>
+                <th className="text-left px-4 py-3 font-semibold">Accuracy</th>
+                <th className="text-left px-4 py-3 font-semibold">Compliance</th>
+                <th className="text-left px-4 py-3 font-semibold">Optimization</th>
+                <th className="text-left px-4 py-3 font-semibold">Changes</th>
+              </tr>
+            </thead>
+            <tbody>
+              {stats.map((v) => (
+                <tr key={v.version} className="border-b border-venflo-gray-100 align-top">
+                  <td className="px-4 py-3 font-medium">v{v.version}</td>
+                  <td className="px-4 py-3 text-venflo-gray-500 whitespace-nowrap">
+                    {v.date ? formatDate(v.date, prefs) : '—'}
+                  </td>
+                  <td className="px-4 py-3">{pct(v.layoutAccuracy)}</td>
+                  <td className="px-4 py-3">{pct(v.safetyCompliance)}</td>
+                  <td className="px-4 py-3">{pct(v.optimization)}</td>
+                  <td className="px-4 py-3 text-venflo-gray-500 text-xs">{v.changes}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </div>
     </div>
   );

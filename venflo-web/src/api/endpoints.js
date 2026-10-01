@@ -61,6 +61,16 @@ export const projectApi = {
   duplicate: (id) => apiFetch(`/projects/${id}/duplicate`, { method: 'POST' }),
 
   stats: (id) => apiFetch(`/projects/${id}/stats`),
+
+  // Version history (Module 2). Preview powers the save dialog; the export
+  // is Premium-enforced server-side.
+  previewVersions: (id) => apiFetch(`/projects/${id}/versions/preview`),
+
+  createVersion: (id, note) =>
+    apiFetch(`/projects/${id}/versions`, { method: 'POST', body: { note: note || null } }),
+
+  exportVersions: (id) =>
+    apiDownload(`/projects/${id}/versions/export`, `project-${id}-versions.csv`),
 };
 
 // ================================================================

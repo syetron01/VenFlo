@@ -46,7 +46,7 @@ const sectionSidebars = {
 // Pages that trade the 220px menu for the narrow workflow rail. Review &
 // Confirm joined them when it became a working screen — a floor plan and a
 // chat panel side by side need the width.
-const workflowPaths = ['editor', 'compliance', 'simulation', 'flow-analytics', 'share', 'review'];
+const workflowPaths = ['editor', 'compliance', 'simulation', 'flow-analytics', 'share', 'review', 'stats'];
 
 /* ---------- Inline SVG icon components matching the HTML prototype exactly ---------- */
 function IconProjects({ size = 16 }) {
@@ -173,7 +173,7 @@ function IconShare({ size = 16 }) {
   );
 }
 
-const tileIconMap = { layout: IconLayout, compliance: IconCompliance, analytics: IconAnalytics, sim: IconSim, share: IconShare };
+const tileIconMap = { layout: IconLayout, compliance: IconCompliance, analytics: IconAnalytics, sim: IconSim, share: IconShare, stats: IconAnalytics };
 
 export default function PlannerLayout() {
   const dispatch = useDispatch();
@@ -219,6 +219,8 @@ export default function PlannerLayout() {
   const workflowTiles = [
     { to: id ? `/planner/projects/${id}/editor` : '/planner/projects', label: 'Layout', sub: 'Design', icon: 'layout' },
     { to: id ? `/planner/projects/${id}/compliance` : '/planner/projects', label: 'Violation\nCheck', sub: 'Verify', icon: 'compliance' },
+    // Version history: how the layout and its safety score moved across saves.
+    { to: id ? `/planner/projects/${id}/stats` : '/planner/projects', label: 'Statistics', sub: 'Review', icon: 'stats' },
     { to: id ? `/planner/projects/${id}/flow-analytics` : '/planner/projects', label: 'Heat Map', sub: 'Analyze', icon: 'analytics' },
     { to: id ? `/planner/projects/${id}/simulation` : '/planner/projects', label: 'Simulation', sub: 'Simulate', icon: 'sim' },
     // Final step: publish the venue's Emergency Response Brief so on-site

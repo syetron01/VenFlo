@@ -16,7 +16,6 @@ from app.schemas import (
 )
 from app.auth.middleware import get_current_user, require_admin, require_premium
 from app.ownership import get_owned_project
-from app.versions import ensure_baseline
 from database import get_db
 
 logger = logging.getLogger(__name__)
@@ -200,9 +199,6 @@ async def add_placement(
         AsstP_Label=data.AsstP_Label,
     )
     db.add(placement)
-    # First asset on a project's canvas earns it a v1 baseline; every later
-    # checkpoint is an explicit "Save version". No-op once a version exists.
-    await ensure_baseline(project, db, current_user.User_ID)
     await db.commit()
     await db.refresh(placement)
     return _placement_to_response(placement)
@@ -324,11 +320,6 @@ async def auto_arrange(
     # by construction; this is the claim being checked rather than asserted,
     # and it is what the Review screen shows the planner.
     _, summary = _evaluate(proj_id, {**inputs, "placements": scored})
-
-    # Generating or re-arranging a layout can be the first time a project
-    # has assets — the baseline covers that path too. The solver commits its
-    # placements itself, so the baseline lands in its own transaction.
-    await ensure_baseline(project, db, current_user.User_ID)
 
     return {
         "placements": [_placement_to_response(p) for p in placements],

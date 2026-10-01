@@ -114,7 +114,10 @@ async def create_project(
               event=f"Project created — {label}" if label else "Project created",
               source=current_user.User_ID, subject=current_user.User_ID,
               detail=f"'{project.Proj_Name}'{venue}")
-    await db.commit()
+    # v1 is the project as created; every later version comes from an
+    # explicit Save version. `create_version` commits this transaction.
+    from app.versions import create_version
+    await create_version(project, db, current_user.User_ID, initial=True)
     await db.refresh(project)
     return _project_to_response(project)
 
@@ -199,10 +202,14 @@ async def duplicate_project(
         Proj_EventDate=source.Proj_EventDate,
         Proj_Occupancy=source.Proj_Occupancy,
         Proj_OccupancyClass=source.Proj_OccupancyClass,
-        Proj_Version=1,
     )
     db.add(clone)
-    await db.commit()
+    await db.flush()
+    # A duplicate is a new project: it starts its own history at v1 rather
+    # than inheriting the source's snapshots.
+    from app.versions import create_version
+    await create_version(clone, db, current_user.User_ID, initial=True,
+                         initial_changes=f"Duplicated from “{source.Proj_Name}”")
     await db.refresh(clone)
     return _project_to_response(clone)
 

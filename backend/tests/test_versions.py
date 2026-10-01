@@ -16,7 +16,7 @@ from app.versions import (  # noqa: E402
     build_snapshot,
     compose_changes,
     diff_snapshots,
-    needs_baseline,
+    next_version_number,
     project_has_layout,
     status_from_violations,
     versions_to_csv,
@@ -162,15 +162,17 @@ class TestComposeChanges:
             "No layout changes — Note: checked before the client walkthrough"
 
 
-class TestBaselineGating:
-    def test_needs_a_version_when_layout_has_assets(self):
-        assert needs_baseline(0, 3) is True
+class TestNextVersionNumber:
+    def test_first_version_is_v1(self):
+        # A project's first snapshot — written at creation — is v1.
+        assert next_version_number([]) == 1
 
-    def test_no_baseline_without_assets(self):
-        assert needs_baseline(0, 0) is False
+    def test_later_saves_increment_by_one(self):
+        assert next_version_number([1]) == 2
+        assert next_version_number([1, 2]) == 3
 
-    def test_no_second_baseline(self):
-        assert needs_baseline(2, 5) is False
+    def test_numbering_does_not_depend_on_row_order(self):
+        assert next_version_number([3, 1, 2]) == 4
 
 
 class TestProjectHasLayout:

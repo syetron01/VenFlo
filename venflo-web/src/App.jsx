@@ -25,7 +25,6 @@ import Notifications from './features/planner/Notifications';
 import AccountSettings from './features/planner/AccountSettings';
 import Preferences from './features/planner/Preferences';
 import EngineConfig from './features/planner/EngineConfig';
-import ProjectStatisticsReports from './features/planner/ProjectStatisticsReports';
 import ShareBrief from './features/share/ShareBrief';
 import ResponderBrief from './features/share/ResponderBrief';
 import AdminDashboard from './features/admin/AdminDashboard';
@@ -105,7 +104,6 @@ export default function App() {
         <Route path="projects/:id/compliance" element={<ConstraintAnalysis />} />
         <Route path="projects/:id/simulation" element={<Simulation />} />
         <Route path="projects/:id/flow-analytics" element={<FlowAnalytics />} />
-        <Route path="projects/:id/stats" element={<ProjectStatisticsReports />} />
         <Route path="projects/:id/share" element={<ShareBrief />} />
         <Route path="notifications" element={<Notifications />} />
         <Route path="regulations/fire-codes" element={<RegulationsFireCode />} />

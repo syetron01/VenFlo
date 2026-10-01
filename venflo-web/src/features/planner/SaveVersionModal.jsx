@@ -20,7 +20,7 @@ export default function SaveVersionModal({ projectId, projectName, onClose, onSa
     try {
       setPreview(await projectApi.previewVersions(projectId));
     } catch (err) {
-      setLoadError(typeof err === 'string' ? err : 'Could not read the current layout. Try again.');
+      setLoadError(err?.message || 'Could not read the current layout. Try again.');
     } finally {
       setLoading(false);
     }
@@ -41,7 +41,7 @@ export default function SaveVersionModal({ projectId, projectName, onClose, onSa
       const version = await projectApi.createVersion(projectId, note.trim() || null);
       onSaved(version);
     } catch (err) {
-      setError(typeof err === 'string' ? err : 'Could not save this version. Try again.');
+      setError(err?.message || 'Could not save this version. Try again.');
       setBusy(false);
     }
     // On success the parent closes and unmounts this modal, so busy is only

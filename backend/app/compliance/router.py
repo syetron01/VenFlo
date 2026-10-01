@@ -521,6 +521,9 @@ async def _load_engine_inputs(proj_id, db):
     for p, a in placements_result.all():
         placements.append({
             "id": p.AsstP_ID,
+            # Version snapshots keep the asset reference so a future restore
+            # can recreate the placement; the engine ignores the extra key.
+            "asset_id": p.Asset_ID,
             "x": float(p.AsstP_X),
             "y": float(p.AsstP_Y),
             "w": float(p.AsstP_Width or a.Asset_Width),
@@ -550,6 +553,21 @@ async def _load_engine_inputs(proj_id, db):
 
 async def _run_engine(proj_id, db):
     return _evaluate(proj_id, await _load_engine_inputs(proj_id, db))
+
+
+async def load_engine_inputs(proj_id, db):
+    """Public read-only entry point for the checker's exact inputs.
+
+    Version snapshots freeze what this returns, so history can never drift
+    from what the rule engine actually measured. Layout writes keep using
+    `_run_engine` / `_persist_check`.
+    """
+    return await _load_engine_inputs(proj_id, db)
+
+
+def evaluate_layout(proj_id, inputs):
+    """Public wrapper over the pure rule engine. Returns (violations, summary)."""
+    return _evaluate(proj_id, inputs)
 
 
 def _evaluate(proj_id, inputs):

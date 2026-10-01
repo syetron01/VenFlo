@@ -40,6 +40,7 @@ from app.models import (Asset, AssetPlacement, FlowAnalyticsReport, SimulationRu
                         User)
 from app.ownership import get_owned_project
 from app.schemas import AssistantChatRequest, AssistantUndoRequest
+from app.versions import ensure_baseline
 from database import get_db
 
 logger = logging.getLogger(__name__)
@@ -373,6 +374,7 @@ async def assistant_chat(
     # describes the plan the planner now has rather than any intermediate one.
     violations, new_summary = _evaluate(proj_id, inputs)
     await _persist_check(proj_id, violations, new_summary, db)
+    await ensure_baseline(project, db, current_user.User_ID)
 
     message = joined
     # A room that did not exist a moment ago has no "before" score to compare
@@ -598,6 +600,7 @@ async def assistant_undo(
 
     violations, summary = _evaluate(proj_id, inputs)
     await _persist_check(proj_id, violations, summary, db)
+    await ensure_baseline(project, db, current_user.User_ID)
     return {"placements": await _placements(proj_id, db), "summary": summary,
             "seating": executor.seating(inputs), "venue": _venue(inputs),
             "room_defined": True, "changed": True}

@@ -9,7 +9,16 @@ touch the database.
 import csv
 import io
 import json
+import logging
 from datetime import datetime, timezone
+
+from fastapi import HTTPException
+from sqlalchemy import func, select
+
+from app.models import AssetPlacement, Project, ProjectVersion
+from app.system_log import write_log
+
+logger = logging.getLogger(__name__)
 
 SNAPSHOT_FORMAT = 1
 MOVE_EPSILON = 0.01      # metres — below this a relocation is float noise
@@ -194,3 +203,110 @@ def versions_to_csv(versions):
             v.ProjV_Changes or "",
         ])
     return buf.getvalue()
+
+
+async def _evaluate_best_effort(proj_id, inputs):
+    """Score the layout, or shrug.
+
+    The score is a bonus on a snapshot — a computational hiccup must never
+    block the save (or the placement) that triggered it.
+    """
+    from app.compliance.router import evaluate_layout
+
+    try:
+        violations, summary = evaluate_layout(proj_id, inputs)
+        return summary, status_from_violations(violations)
+    except Exception:
+        logger.exception("version evaluation failed for project %s", proj_id)
+        return None, None
+
+
+async def ensure_baseline(project, db, actor_id):
+    """Create v1 the first time a project has a real layout.
+
+    Safe to call from every placement-writing path: it no-ops once a version
+    exists or while the project still has no assets, so nothing can
+    double-create. Commits.
+    """
+    from app.compliance.router import load_engine_inputs
+
+    version_count = (await db.execute(
+        select(func.count()).select_from(ProjectVersion)
+        .where(ProjectVersion.Proj_ID == project.Proj_ID))).scalar() or 0
+    if version_count:
+        return None
+    placement_count = (await db.execute(
+        select(func.count()).select_from(AssetPlacement)
+        .where(AssetPlacement.Proj_ID == project.Proj_ID))).scalar() or 0
+    if not needs_baseline(version_count, placement_count):
+        return None
+
+    inputs = await load_engine_inputs(project.Proj_ID, db)
+    summary, status = await _evaluate_best_effort(project.Proj_ID, inputs)
+    snapshot = build_snapshot(project, inputs, summary, status)
+    changes = compose_changes(diff_snapshots(None, snapshot), None)
+
+    row = ProjectVersion(
+        Proj_ID=project.Proj_ID,
+        ProjV_Version=1,
+        ProjV_SafetyCompliance=summary.get("score") if summary else None,
+        ProjV_Changes=changes,
+        ProjV_Snapshot=snapshot,
+    )
+    project.Proj_Version = 1
+    db.add(row)
+    write_log(db, severity="info", module="Projects", event="Project version saved",
+              source=actor_id, subject=project.Owner_ID,
+              detail=f"'{project.Proj_Name}' — v1 (automatic baseline): {changes}")
+    await db.commit()
+    await db.refresh(row)
+    return row
+
+
+async def create_version(project, db, actor_id, note=None):
+    """Freeze the current layout as the next version. Commits.
+
+    The project row is locked for the duration so two concurrent saves can
+    never pick the same `ProjV_Version` (the unique constraint would 500 one
+    of them).
+    """
+    from app.compliance.router import load_engine_inputs
+
+    await db.execute(
+        select(Project.Proj_ID)
+        .where(Project.Proj_ID == project.Proj_ID)
+        .with_for_update()
+    )
+
+    latest = (await db.execute(
+        select(ProjectVersion)
+        .where(ProjectVersion.Proj_ID == project.Proj_ID)
+        .order_by(ProjectVersion.ProjV_Version.desc())
+        .limit(1))).scalar_one_or_none()
+
+    inputs = await load_engine_inputs(project.Proj_ID, db)
+    if not project_has_layout(project, inputs["placements"]):
+        raise HTTPException(status_code=422,
+                            detail="Nothing to save yet — build a layout first.")
+
+    summary, status = await _evaluate_best_effort(project.Proj_ID, inputs)
+    snapshot = build_snapshot(project, inputs, summary, status)
+    previous = latest.ProjV_Snapshot if latest else None
+    changes = compose_changes(diff_snapshots(previous, snapshot), note)
+    next_number = (latest.ProjV_Version if latest else 0) + 1
+
+    row = ProjectVersion(
+        Proj_ID=project.Proj_ID,
+        ProjV_Version=next_number,
+        ProjV_SafetyCompliance=summary.get("score") if summary else None,
+        ProjV_Changes=changes,
+        ProjV_Snapshot=snapshot,
+    )
+    project.Proj_Version = next_number
+    db.add(row)
+    write_log(db, severity="info", module="Projects", event="Project version saved",
+              source=actor_id, subject=project.Owner_ID,
+              detail=f"'{project.Proj_Name}' — v{next_number}: {changes}")
+    await db.commit()
+    await db.refresh(row)
+    return row

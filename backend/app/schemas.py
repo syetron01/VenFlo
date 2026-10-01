@@ -459,6 +459,21 @@ class ProjectVersionOut(BaseModel):
         from_attributes = True
 
 
+class VersionCreate(BaseModel):
+    # Optional planner note appended to the auto-generated change summary.
+    note: Optional[str] = Field(None, max_length=500)
+
+
+class VersionPreviewOut(BaseModel):
+    """What the Save version dialog shows before the planner commits."""
+
+    version: int
+    has_layout: bool
+    changes: list[str]
+    changes_text: str
+    metrics: dict
+
+
 # ============================================================================
 # NLP QUERY
 # ============================================================================

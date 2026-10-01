@@ -5,13 +5,16 @@ Prefix: /projects
 
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from sqlalchemy.orm import selectinload
 from app.models import User, Project, ProjectVersion, VenueType
-from app.schemas import ProjectCreate, ProjectUpdate, ProjectOut, ProjectListOut, ProjectVersionOut
-from app.auth.middleware import get_current_user
+from app.schemas import (
+    ProjectCreate, ProjectUpdate, ProjectOut, ProjectListOut,
+    ProjectVersionOut, VersionCreate, VersionPreviewOut,
+)
+from app.auth.middleware import get_current_user, require_premium
 from app.occupancy import normalize_occupancy_class
 from app.ownership import get_owned_project
 from app.system_log import write_log, creation_mode_label
@@ -218,19 +221,86 @@ async def get_project_stats(
         .order_by(ProjectVersion.ProjV_Version.asc())
     )
     versions = result.scalars().all()
-    return [
-        ProjectVersionOut(
-            ProjV_ID=v.ProjV_ID,
-            Proj_ID=v.Proj_ID,
-            ProjV_Version=v.ProjV_Version,
-            ProjV_LayoutAccuracy=v.ProjV_LayoutAccuracy,
-            ProjV_SafetyCompliance=v.ProjV_SafetyCompliance,
-            ProjV_Optimization=v.ProjV_Optimization,
-            ProjV_Changes=v.ProjV_Changes,
-            ProjV_CreatedAt=v.ProjV_CreatedAt,
-        )
-        for v in versions
-    ]
+    return [_version_to_response(v) for v in versions]
+
+
+# ---- Version history ----
+@router.get("/{proj_id}/versions/preview", response_model=VersionPreviewOut)
+async def preview_version(
+    proj_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """What the save dialog shows: the next version number and the exact
+    changes a save would record, computed on the engine's own inputs."""
+    from app.compliance.router import evaluate_layout, load_engine_inputs
+    from app.versions import (
+        build_snapshot, compose_changes, diff_snapshots,
+        project_has_layout, status_from_violations,
+    )
+
+    project = await _get_owned_project(proj_id, current_user.User_ID, db)
+    inputs = await load_engine_inputs(proj_id, db)
+    violations, summary = evaluate_layout(proj_id, inputs)
+
+    latest = (await db.execute(
+        select(ProjectVersion)
+        .where(ProjectVersion.Proj_ID == proj_id)
+        .order_by(ProjectVersion.ProjV_Version.desc())
+        .limit(1)
+    )).scalar_one_or_none()
+
+    snapshot = build_snapshot(project, inputs, summary, status_from_violations(violations))
+    changes = diff_snapshots(latest.ProjV_Snapshot if latest else None, snapshot)
+    return VersionPreviewOut(
+        version=(latest.ProjV_Version if latest else 0) + 1,
+        has_layout=project_has_layout(project, inputs["placements"]),
+        changes=changes,
+        changes_text=compose_changes(changes, None),
+        metrics={
+            "safety_score": summary.get("score"),
+            "occupancy": inputs["occupancy"],
+            "occupancy_class": summary.get("occupancy_class"),
+        },
+    )
+
+
+@router.post("/{proj_id}/versions", response_model=ProjectVersionOut, status_code=201)
+async def create_project_version(
+    proj_id: int,
+    data: VersionCreate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Freeze the current layout as the next saved version."""
+    from app.versions import create_version
+
+    project = await _get_owned_project(proj_id, current_user.User_ID, db)
+    row = await create_version(project, db, current_user.User_ID, data.note)
+    return _version_to_response(row)
+
+
+@router.get("/{proj_id}/versions/export")
+async def export_project_versions(
+    proj_id: int,
+    current_user: User = Depends(require_premium),
+    db: AsyncSession = Depends(get_db),
+):
+    """CSV of the version history. Premium only — the KB's historical
+    analytics are a paid journey, and the mobile export is gated the same."""
+    from app.versions import versions_to_csv
+
+    await _get_owned_project(proj_id, current_user.User_ID, db)
+    rows = (await db.execute(
+        select(ProjectVersion)
+        .where(ProjectVersion.Proj_ID == proj_id)
+        .order_by(ProjectVersion.ProjV_Version.asc())
+    )).scalars().all()
+    return Response(
+        content=versions_to_csv(rows),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="project-{proj_id}-versions.csv"'},
+    )
 
 
 # ---- Helpers ----
@@ -307,4 +377,17 @@ def _project_to_response(p: Project) -> dict:
         "Proj_LastCheckedAt": p.Proj_LastCheckedAt.isoformat() if p.Proj_LastCheckedAt else None,
         "Proj_CreatedAt": p.Proj_CreatedAt.isoformat() if p.Proj_CreatedAt else None,
         "Proj_UpdatedAt": p.Proj_UpdatedAt.isoformat() if p.Proj_UpdatedAt else None,
+    }
+
+
+def _version_to_response(v: ProjectVersion) -> dict:
+    return {
+        "ProjV_ID": v.ProjV_ID,
+        "Proj_ID": v.Proj_ID,
+        "ProjV_Version": v.ProjV_Version,
+        "ProjV_LayoutAccuracy": v.ProjV_LayoutAccuracy,
+        "ProjV_SafetyCompliance": v.ProjV_SafetyCompliance,
+        "ProjV_Optimization": v.ProjV_Optimization,
+        "ProjV_Changes": v.ProjV_Changes,
+        "ProjV_CreatedAt": v.ProjV_CreatedAt.isoformat() if v.ProjV_CreatedAt else None,
     }

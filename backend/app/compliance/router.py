@@ -874,11 +874,11 @@ def _evaluate(proj_id, inputs):
     return violations, summary
 
 
-async def _persist_check(proj_id, violations, summary, db):
-    """Replace the project's violation set and store the resulting score.
+async def apply_check_state(proj_id, violations, summary, db):
+    """Stage a verdict: replace the violation set and set the project's score.
 
-    Shared by the check endpoint and auto-resolve, so a layout changed by
-    auto-resolve leaves exactly the same stored state as one checked by hand.
+    The caller owns the commit — version saves keep their project-row lock
+    until their own commit, so the score and the snapshot land atomically.
     """
     project = await db.get(Project, proj_id)
     await db.execute(delete(ComplianceViolation).where(ComplianceViolation.Proj_ID == proj_id))
@@ -898,7 +898,16 @@ async def _persist_check(proj_id, violations, summary, db):
         summary["status"] = "warning"
     else:
         summary["status"] = "safe"
+    return rows
 
+
+async def _persist_check(proj_id, violations, summary, db):
+    """Replace the project's violation set and store the resulting score.
+
+    Shared by the check endpoint and auto-resolve, so a layout changed by
+    auto-resolve leaves exactly the same stored state as one checked by hand.
+    """
+    rows = await apply_check_state(proj_id, violations, summary, db)
     await db.commit()
     for r in rows:
         await db.refresh(r)

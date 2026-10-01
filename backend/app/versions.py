@@ -237,7 +237,7 @@ async def create_version(project, db, actor_id, note=None, *, initial=False,
     never pick the same `ProjV_Version` (the unique constraint would 500 one
     of them).
     """
-    from app.compliance.router import load_engine_inputs
+    from app.compliance.router import apply_check_state, evaluate_layout, load_engine_inputs
 
     await db.execute(
         select(Project.Proj_ID)
@@ -252,11 +252,27 @@ async def create_version(project, db, actor_id, note=None, *, initial=False,
         .limit(1))).scalar_one_or_none()
 
     inputs = await load_engine_inputs(project.Proj_ID, db)
-    if not initial and not project_has_layout(project, inputs["placements"]):
+    has_layout = project_has_layout(project, inputs["placements"])
+    if not initial and not has_layout:
         raise HTTPException(status_code=422,
                             detail="Nothing to save yet — build a layout first.")
 
-    summary, status = await evaluate_best_effort(project.Proj_ID, inputs)
+    # A creation-time v1 for a project with no real room yet must not freeze
+    # (or later display) the engine's placeholder-room score.
+    summary, status = None, None
+    if has_layout:
+        try:
+            violations, summary = evaluate_layout(project.Proj_ID, inputs)
+            status = status_from_violations(violations)
+            # A saved version is a validated checkpoint: persist the same
+            # verdict a compliance check would, so the project's score and
+            # violation list describe this snapshot. Same transaction — the
+            # project row stays locked until this function's commit.
+            await apply_check_state(project.Proj_ID, violations, summary, db)
+        except Exception:
+            logger.exception("version evaluation failed for project %s", project.Proj_ID)
+            summary, status = None, None
+
     snapshot = build_snapshot(project, inputs, summary, status)
     previous = latest.ProjV_Snapshot if latest else None
     if initial:

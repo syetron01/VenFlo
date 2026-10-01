@@ -248,7 +248,13 @@ async def preview_version(
 
     project = await _get_owned_project(proj_id, current_user.User_ID, db)
     inputs = await load_engine_inputs(proj_id, db)
-    summary, status = await evaluate_best_effort(proj_id, inputs)
+    has_layout = project_has_layout(project, inputs["placements"])
+    # No real room yet: a placeholder-room verdict would be invented, so the
+    # preview shows no score until there is a layout to measure.
+    if has_layout:
+        summary, status = await evaluate_best_effort(proj_id, inputs)
+    else:
+        summary, status = None, None
 
     latest = (await db.execute(
         select(ProjectVersion)
@@ -261,7 +267,7 @@ async def preview_version(
     changes = diff_snapshots(latest.ProjV_Snapshot if latest else None, snapshot)
     return VersionPreviewOut(
         version=(latest.ProjV_Version if latest else 0) + 1,
-        has_layout=project_has_layout(project, inputs["placements"]),
+        has_layout=has_layout,
         changes=changes,
         changes_text=compose_changes(changes, None),
         metrics={

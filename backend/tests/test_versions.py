@@ -216,3 +216,7 @@ class TestCsv:
     def test_commas_in_changes_are_quoted(self):
         row = versions_to_csv([self._version(changes="Moved 2, added 1")]).strip().splitlines()[1]
         assert '"Moved 2, added 1"' in row
+
+    def test_changes_with_formula_prefix_are_escaped(self):
+        row = versions_to_csv([self._version(changes="=HYPERLINK(1)")]).strip().splitlines()[1]
+        assert "'=HYPERLINK(1)" in row

@@ -32,6 +32,12 @@ def _fmt_metric(value):
     return "" if value is None else f"{float(value):g}"
 
 
+def _csv_cell(value):
+    """Guard against spreadsheet formula injection from planner notes."""
+    text = "" if value is None else str(value)
+    return f"'{text}" if text[:1] in ("=", "+", "-", "@") else text
+
+
 def _parsed(value):
     if isinstance(value, str):
         try:
@@ -200,12 +206,12 @@ def versions_to_csv(versions):
             _fmt_metric(v.ProjV_LayoutAccuracy),
             _fmt_metric(v.ProjV_SafetyCompliance),
             _fmt_metric(v.ProjV_Optimization),
-            v.ProjV_Changes or "",
+            _csv_cell(v.ProjV_Changes),
         ])
     return buf.getvalue()
 
 
-async def _evaluate_best_effort(proj_id, inputs):
+async def evaluate_best_effort(proj_id, inputs):
     """Score the layout, or shrug.
 
     The score is a bonus on a snapshot — a computational hiccup must never
@@ -230,6 +236,16 @@ async def ensure_baseline(project, db, actor_id):
     """
     from app.compliance.router import load_engine_inputs
 
+    # Serialize concurrent first placements: without the lock two requests
+    # could both create v1 and the unique constraint would 500 one of them,
+    # rolling back that planner's placement with it. Same lock order as
+    # create_version: project row first.
+    await db.execute(
+        select(Project.Proj_ID)
+        .where(Project.Proj_ID == project.Proj_ID)
+        .with_for_update()
+    )
+
     version_count = (await db.execute(
         select(func.count()).select_from(ProjectVersion)
         .where(ProjectVersion.Proj_ID == project.Proj_ID))).scalar() or 0
@@ -242,7 +258,7 @@ async def ensure_baseline(project, db, actor_id):
         return None
 
     inputs = await load_engine_inputs(project.Proj_ID, db)
-    summary, status = await _evaluate_best_effort(project.Proj_ID, inputs)
+    summary, status = await evaluate_best_effort(project.Proj_ID, inputs)
     snapshot = build_snapshot(project, inputs, summary, status)
     changes = compose_changes(diff_snapshots(None, snapshot), None)
 
@@ -289,7 +305,7 @@ async def create_version(project, db, actor_id, note=None):
         raise HTTPException(status_code=422,
                             detail="Nothing to save yet — build a layout first.")
 
-    summary, status = await _evaluate_best_effort(project.Proj_ID, inputs)
+    summary, status = await evaluate_best_effort(project.Proj_ID, inputs)
     snapshot = build_snapshot(project, inputs, summary, status)
     previous = latest.ProjV_Snapshot if latest else None
     changes = compose_changes(diff_snapshots(previous, snapshot), note)

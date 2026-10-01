@@ -7,7 +7,7 @@ import DragMeasureOverlay from '../canvas/DragMeasureOverlay';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import { fetchViolations, runCheckAsync, resolveViolationAsync, nlpQueryAsync } from '../../store/complianceSlice';
-import { fetchPlacementsAsync, updatePlacementAsync, updateProjectAsync } from '../../store/projectSlice';
+import { fetchPlacementsAsync, updatePlacementAsync, updateProjectAsync, setProjectVersion } from '../../store/projectSlice';
 import { complianceApi } from '../../api/endpoints';
 import AutoResolveModal from './AutoResolveModal';
 import SaveVersionModal from '../planner/SaveVersionModal';
@@ -811,6 +811,7 @@ export default function ConstraintAnalysis() {
           projectName={project?.Proj_Name || 'this project'}
           onClose={() => setShowSaveVersion(false)}
           onSaved={(version) => {
+            dispatch(setProjectVersion({ projectId: Number(id), version: version.ProjV_Version }));
             setShowSaveVersion(false);
             setToast(`Saved v${version.ProjV_Version} to the version history.`);
             setTimeout(() => setToast(''), 2800);

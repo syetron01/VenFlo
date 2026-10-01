@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { Stage, Layer, Rect, Group, Text, Circle, Line } from 'react-konva';
-import { addPlacementAsync, updatePlacementAsync, removePlacementAsync, autoArrangeAsync, clearCanvasAsync, fetchPlacementsAsync, fetchProjects, updateProjectAsync, updatePlacement } from '../../store/projectSlice';
+import { addPlacementAsync, updatePlacementAsync, removePlacementAsync, autoArrangeAsync, clearCanvasAsync, fetchPlacementsAsync, fetchProjects, updateProjectAsync, updatePlacement, setProjectVersion } from '../../store/projectSlice';
 import { clearFocus, setFocus, setPickMode } from '../../store/assistantSlice';
 import BlueprintVenue from './BlueprintVenue';
 import DragMeasureOverlay from './DragMeasureOverlay';
@@ -546,6 +546,7 @@ export default function LayoutEditor() {
   const handleClearCanvas = () => { dispatch(clearCanvasAsync(Number(id))); setShowClearModal(false); setSelectedId(null); };
 
   const handleVersionSaved = (version) => {
+    dispatch(setProjectVersion({ projectId: Number(id), version: version.ProjV_Version }));
     setShowSaveVersion(false);
     setVersionToast(`Saved v${version.ProjV_Version} to the version history.`);
     setTimeout(() => setVersionToast(''), 3500);

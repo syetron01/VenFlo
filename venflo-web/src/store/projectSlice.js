@@ -366,6 +366,16 @@ const projectSlice = createSlice({
         proj.Proj_UpdatedAt = new Date().toISOString();
       }
     },
+    setProjectVersion(state, action) {
+      // A successful "Save version" returns the new counter; mirror it so the
+      // project register's Version chip is not stale until the next fetch.
+      const { projectId, version } = action.payload;
+      const proj = state.projects.find((p) => String(p.Proj_ID) === String(projectId));
+      if (proj) proj.Proj_Version = version;
+      if (state.currentProject && String(state.currentProject.Proj_ID) === String(projectId)) {
+        state.currentProject.Proj_Version = version;
+      }
+    },
   },
   extraReducers: (builder) => {
     builder
@@ -492,7 +502,7 @@ const projectSlice = createSlice({
 export const {
   setCurrentProject, createProject, deleteProject, duplicateProject,
   addPlacement, updatePlacement, removePlacement,
-  autoArrange, clearCanvas, updateProjectCompliance,
+  autoArrange, clearCanvas, updateProjectCompliance, setProjectVersion,
 } = projectSlice.actions;
 
 export default projectSlice.reducer;

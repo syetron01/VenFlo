@@ -7,6 +7,7 @@ import {
 import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import EditProjectModal from './EditProjectModal';
+import VersionHistoryModal from './VersionHistoryModal';
 
 /**
  * Project register.
@@ -161,6 +162,7 @@ export default function ProjectList() {
   const [pending, setPending] = useState(null);      // project id mid-action
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [editing, setEditing] = useState(null);      // project open in the edit modal
+  const [viewingVersions, setViewingVersions] = useState(null); // project open in the version modal
   const [toast, setToast] = useState('');
   const [error, setError] = useState('');
   const toastTimer = useRef(null);
@@ -397,17 +399,19 @@ export default function ProjectList() {
                 Your projects, {SORTS.find((s) => s.value === sort)?.label.toLowerCase()}
               </caption>
               <colgroup>
-                <col className="w-[13%]" />
-                <col className="w-[22%]" />
-                <col className="w-[24%]" />
-                <col className="w-[12%]" />
-                <col className="w-[19%]" />
+                <col className="w-[11%]" />
+                <col className="w-[17%]" />
+                <col className="w-[8%]" />
+                <col className="w-[18%]" />
+                <col className="w-[11%]" />
+                <col className="w-[25%]" />
                 <col className="w-[10%]" />
               </colgroup>
               <thead>
                 <tr className="border-b border-venflo-border">
                   <Th className="rounded-tl-xl">Date</Th>
                   <Th>Name</Th>
+                  <Th>Version</Th>
                   <Th>Venue</Th>
                   <Th>Status</Th>
                   <Th>Safety score</Th>
@@ -420,6 +424,7 @@ export default function ProjectList() {
                       className={`border-b border-venflo-border last:border-b-0 hover:bg-[#FAFBFE] ${pending === p.Proj_ID ? 'opacity-50' : ''}`}>
                     <td className="px-4 py-3.5"><EventCell iso={p.Proj_EventDate} /></td>
                     <td className="px-4 py-3.5"><NameCell project={p} /></td>
+                    <td className="px-4 py-3.5"><VersionCell project={p} onOpen={setViewingVersions} /></td>
                     <td className="px-4 py-3.5"><VenueCell project={p} /></td>
                     <td className="px-4 py-3.5">
                       <StatusSelect project={p} busy={pending === p.Proj_ID} onChange={setStatus} />
@@ -447,6 +452,7 @@ export default function ProjectList() {
                   <div className="min-w-0">
                     <NameCell project={p} />
                     <div className="mt-0.5"><VenueCell project={p} /></div>
+                    <div className="mt-1"><VersionCell project={p} onOpen={setViewingVersions} /></div>
                   </div>
                   <StatusSelect project={p} busy={pending === p.Proj_ID} onChange={setStatus} />
                 </div>
@@ -491,6 +497,13 @@ export default function ProjectList() {
           onSubmit={(updates) => saveDetails(editing, updates)}
         />
       )}
+
+      {viewingVersions && (
+        <VersionHistoryModal
+          project={viewingVersions}
+          onClose={() => setViewingVersions(null)}
+        />
+      )}
     </div>
   );
 }
@@ -522,6 +535,21 @@ function VenueCell({ project }) {
   return venue
     ? <span className="block truncate text-[12.5px] text-venflo-text">{venue}</span>
     : <span className="block truncate text-[12.5px] text-venflo-gray-300">No venue named</span>;
+}
+
+/** The stored counter, as a chip the history opens from. */
+function VersionCell({ project, onOpen }) {
+  const version = project.Proj_Version ?? 1;
+  return (
+    <button
+      onClick={() => onOpen(project)}
+      title={`View version history for ${project.Proj_Name}`}
+      aria-label={`View version history for ${project.Proj_Name} (v${version})`}
+      className="inline-flex items-center rounded-full border border-venflo-border bg-white px-2.5 py-1 font-mono text-[11.5px] font-semibold text-venflo-blue transition-colors hover:border-venflo-blue hover:bg-venflo-navy-tint"
+    >
+      v{version}
+    </button>
+  );
 }
 
 function EventCell({ iso }) {

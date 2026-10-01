@@ -547,6 +547,9 @@ export default function LayoutEditor() {
 
   const handleVersionSaved = (version) => {
     dispatch(setProjectVersion({ projectId: Number(id), version: version.ProjV_Version }));
+    // The save also persists the verdict onto the project (score, violations,
+    // last-checked); refresh so the list/dashboard stop showing stale values.
+    dispatch(fetchProjects());
     setShowSaveVersion(false);
     setVersionToast(`Saved v${version.ProjV_Version} to the version history.`);
     setTimeout(() => setVersionToast(''), 3500);

@@ -195,25 +195,22 @@ class TestProjectHasLayout:
 
 
 class TestCsv:
-    def _version(self, number=1, created=None, accuracy=None, safety=85,
-                 optimization=None, changes="Initial layout"):
+    def _version(self, number=1, created=None, safety=85, changes="Initial layout"):
         from datetime import datetime, timezone
         return SimpleNamespace(
             ProjV_Version=number,
             ProjV_CreatedAt=created or datetime(2026, 10, 1, 12, 0, tzinfo=timezone.utc),
-            ProjV_LayoutAccuracy=accuracy,
             ProjV_SafetyCompliance=safety,
-            ProjV_Optimization=optimization,
             ProjV_Changes=changes,
         )
 
-    def test_header_matches_the_mobile_export(self):
+    def test_header_is_version_date_compliance_changes(self):
         lines = versions_to_csv([]).strip().splitlines()
-        assert lines[0] == "Version,Date,Layout accuracy,Safety compliance,Optimization,Changes"
+        assert lines[0] == "Version,Date,Compliance,Changes"
 
     def test_nulls_are_blank_not_zero(self):
-        row = versions_to_csv([self._version()]).strip().splitlines()[1]
-        assert row == "1,2026-10-01,,85,,Initial layout"
+        row = versions_to_csv([self._version(safety=None)]).strip().splitlines()[1]
+        assert row == "1,2026-10-01,,Initial layout"
 
     def test_commas_in_changes_are_quoted(self):
         row = versions_to_csv([self._version(changes="Moved 2, added 1")]).strip().splitlines()[1]

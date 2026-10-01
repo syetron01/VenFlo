@@ -449,9 +449,7 @@ class ProjectVersionOut(BaseModel):
     ProjV_ID: int
     Proj_ID: int
     ProjV_Version: int
-    ProjV_LayoutAccuracy: Optional[float] = None
     ProjV_SafetyCompliance: Optional[float] = None
-    ProjV_Optimization: Optional[float] = None
     ProjV_Changes: Optional[str] = None
     ProjV_CreatedAt: Optional[datetime] = None
 

@@ -392,9 +392,7 @@ def _version_to_response(v: ProjectVersion) -> dict:
         "ProjV_ID": v.ProjV_ID,
         "Proj_ID": v.Proj_ID,
         "ProjV_Version": v.ProjV_Version,
-        "ProjV_LayoutAccuracy": v.ProjV_LayoutAccuracy,
         "ProjV_SafetyCompliance": v.ProjV_SafetyCompliance,
-        "ProjV_Optimization": v.ProjV_Optimization,
         "ProjV_Changes": v.ProjV_Changes,
         "ProjV_CreatedAt": v.ProjV_CreatedAt.isoformat() if v.ProjV_CreatedAt else None,
     }

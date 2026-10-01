@@ -23,8 +23,7 @@ logger = logging.getLogger(__name__)
 SNAPSHOT_FORMAT = 1
 MOVE_EPSILON = 0.01      # metres — below this a relocation is float noise
 ROTATION_EPSILON = 1     # degrees
-CSV_HEADER = ["Version", "Date", "Layout accuracy", "Safety compliance",
-              "Optimization", "Changes"]
+CSV_HEADER = ["Version", "Date", "Compliance", "Changes"]
 
 
 def _fmt_metric(value):
@@ -204,9 +203,7 @@ def versions_to_csv(versions):
         writer.writerow([
             v.ProjV_Version,
             v.ProjV_CreatedAt.date().isoformat() if v.ProjV_CreatedAt else "",
-            _fmt_metric(v.ProjV_LayoutAccuracy),
             _fmt_metric(v.ProjV_SafetyCompliance),
-            _fmt_metric(v.ProjV_Optimization),
             _csv_cell(v.ProjV_Changes),
         ])
     return buf.getvalue()

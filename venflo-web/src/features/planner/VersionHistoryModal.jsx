@@ -7,21 +7,11 @@ import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 
 /**
  * Version history for one project, opened from the project register's
- * Version column: the headline metrics with their movement since v1, then
- * the version-by-version table of what changed. A NULL metric renders as
- * "—", never 0 — "not measured" and "scored zero" are different claims,
- * and only the rule engine's safety score is measured today.
+ * Version column: the version-by-version table of what changed. Compliance
+ * is the rule engine's score at that save; a NULL renders as "—", never 0.
  */
 
 const pct = (value) => (value == null ? '—' : `${Math.round(value)}%`);
-
-function sinceV1(stats, key) {
-  const values = stats.map((v) => v[key]).filter((v) => v != null);
-  if (values.length < 2) return '—';
-  const diff = Math.round(values[values.length - 1] - values[0]);
-  if (diff === 0) return 'no change since v1';
-  return `${diff > 0 ? '+' : ''}${diff} since v1`;
-}
 
 export default function VersionHistoryModal({ project, onClose }) {
   const dispatch = useDispatch();
@@ -70,25 +60,6 @@ export default function VersionHistoryModal({ project, onClose }) {
     }
   };
 
-  const latest = stats[stats.length - 1] || null;
-  const cards = [
-    {
-      label: 'Layout Accuracy',
-      value: latest?.layoutAccuracy,
-      change: sinceV1(stats, 'layoutAccuracy'),
-    },
-    {
-      label: 'Safety Compliance',
-      value: latest?.safetyCompliance ?? project.Proj_ComplianceScore,
-      change: sinceV1(stats, 'safetyCompliance'),
-    },
-    {
-      label: 'Optimization',
-      value: latest?.optimization ?? project.Proj_OptimizationScore,
-      change: sinceV1(stats, 'optimization'),
-    },
-  ];
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => !exporting && onClose()} />
@@ -124,17 +95,6 @@ export default function VersionHistoryModal({ project, onClose }) {
           </p>
         )}
 
-        {/* Headline metrics */}
-        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
-          {cards.map((m) => (
-            <div key={m.label} className="rounded-xl border border-venflo-gray-200 bg-white p-4">
-              <p className="text-[11px] uppercase text-venflo-gray-500">{m.label}</p>
-              <p className="mt-1 text-2xl font-bold text-venflo-gray-900">{pct(m.value)}</p>
-              <p className="mt-1 text-[11px] text-venflo-text-soft">{m.change}</p>
-            </div>
-          ))}
-        </div>
-
         {/* Version table */}
         <div className="mt-4 overflow-x-auto rounded-xl border border-venflo-gray-200 bg-white">
           {loading ? (
@@ -158,9 +118,8 @@ export default function VersionHistoryModal({ project, onClose }) {
             <div className="p-10 text-center">
               <p className="text-[14px] font-bold text-venflo-text">No versions recorded yet</p>
               <p className="mx-auto mt-1.5 max-w-md text-[12.5px] leading-relaxed text-venflo-text-soft">
-                A first version is saved automatically when the project gets its first asset.
-                After that, use <b>Save version</b> in the Layout Editor or Constraint Analysis
-                to checkpoint the layout and explain why.
+                Every project starts at v1 when it is created. Use <b>Save version</b>
+                in the Layout Editor or Constraint Analysis to record later checkpoints.
               </p>
             </div>
           ) : (
@@ -169,9 +128,7 @@ export default function VersionHistoryModal({ project, onClose }) {
                 <tr>
                   <th scope="col" className="px-4 py-3 text-left font-semibold">Version</th>
                   <th scope="col" className="px-4 py-3 text-left font-semibold">Date</th>
-                  <th scope="col" className="px-4 py-3 text-left font-semibold">Accuracy</th>
                   <th scope="col" className="px-4 py-3 text-left font-semibold">Compliance</th>
-                  <th scope="col" className="px-4 py-3 text-left font-semibold">Optimization</th>
                   <th scope="col" className="px-4 py-3 text-left font-semibold">Changes</th>
                 </tr>
               </thead>
@@ -182,9 +139,7 @@ export default function VersionHistoryModal({ project, onClose }) {
                     <td className="whitespace-nowrap px-4 py-3 text-venflo-gray-500">
                       {v.date ? formatDate(v.date, prefs) : '—'}
                     </td>
-                    <td className="px-4 py-3">{pct(v.layoutAccuracy)}</td>
                     <td className="px-4 py-3">{pct(v.safetyCompliance)}</td>
-                    <td className="px-4 py-3">{pct(v.optimization)}</td>
                     <td className="px-4 py-3 text-xs text-venflo-gray-500">{v.changes}</td>
                   </tr>
                 ))}

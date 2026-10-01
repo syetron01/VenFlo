@@ -44,9 +44,7 @@ function normalizeVersion(v) {
     id: v.ProjV_ID,
     version: v.ProjV_Version,
     date: v.ProjV_CreatedAt || null,
-    layoutAccuracy: v.ProjV_LayoutAccuracy,
     safetyCompliance: v.ProjV_SafetyCompliance,
-    optimization: v.ProjV_Optimization,
     changes: v.ProjV_Changes || '',
   };
 }

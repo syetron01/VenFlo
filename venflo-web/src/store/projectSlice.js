@@ -38,7 +38,7 @@ function normalizePlacement(apiPlacement) {
   };
 }
 
-/* Version rows arrive as ProjV_*; the Statistics screen speaks camelCase. */
+/* Version rows arrive as ProjV_*; the version-history modal speaks camelCase. */
 function normalizeVersion(v) {
   return {
     id: v.ProjV_ID,

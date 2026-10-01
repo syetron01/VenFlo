@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { fetchProjectStats } from '../../store/projectSlice';
 import { projectApi } from '../../api/endpoints';
@@ -36,6 +36,9 @@ export default function VersionHistoryModal({ project, onClose }) {
   const [reloadKey, setReloadKey] = useState(0);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
+  const dialogRef = useRef(null);
+
+  useEffect(() => { dialogRef.current?.focus(); }, []);
 
   useEffect(() => {
     let active = true;
@@ -90,7 +93,7 @@ export default function VersionHistoryModal({ project, onClose }) {
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => !exporting && onClose()} />
 
-      <div role="dialog" aria-modal="true" aria-labelledby="version-history-title"
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="version-history-title" tabIndex={-1}
            className="relative z-10 max-h-[85vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -133,7 +136,7 @@ export default function VersionHistoryModal({ project, onClose }) {
         </div>
 
         {/* Version table */}
-        <div className="mt-4 overflow-hidden rounded-xl border border-venflo-gray-200 bg-white">
+        <div className="mt-4 overflow-x-auto rounded-xl border border-venflo-gray-200 bg-white">
           {loading ? (
             <div className="space-y-2 p-6">
               {[0, 1, 2].map((i) => (
@@ -164,12 +167,12 @@ export default function VersionHistoryModal({ project, onClose }) {
             <table className="w-full text-sm">
               <thead className="border-b border-venflo-gray-200 bg-venflo-gray-50">
                 <tr>
-                  <th className="px-4 py-3 text-left font-semibold">Version</th>
-                  <th className="px-4 py-3 text-left font-semibold">Date</th>
-                  <th className="px-4 py-3 text-left font-semibold">Accuracy</th>
-                  <th className="px-4 py-3 text-left font-semibold">Compliance</th>
-                  <th className="px-4 py-3 text-left font-semibold">Optimization</th>
-                  <th className="px-4 py-3 text-left font-semibold">Changes</th>
+                  <th scope="col" className="px-4 py-3 text-left font-semibold">Version</th>
+                  <th scope="col" className="px-4 py-3 text-left font-semibold">Date</th>
+                  <th scope="col" className="px-4 py-3 text-left font-semibold">Accuracy</th>
+                  <th scope="col" className="px-4 py-3 text-left font-semibold">Compliance</th>
+                  <th scope="col" className="px-4 py-3 text-left font-semibold">Optimization</th>
+                  <th scope="col" className="px-4 py-3 text-left font-semibold">Changes</th>
                 </tr>
               </thead>
               <tbody>

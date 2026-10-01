@@ -51,6 +51,21 @@ class TestProjectUpdateSchema:
         with pytest.raises(ValidationError):
             ProjectUpdate(Proj_Name="")
 
+    def test_null_name_is_rejected(self):
+        with pytest.raises(ValidationError):
+            ProjectUpdate(Proj_Name=None)
+
+    def test_whitespace_only_name_is_rejected(self):
+        with pytest.raises(ValidationError):
+            ProjectUpdate(Proj_Name="   ")
+
+    def test_name_is_stripped(self):
+        assert ProjectUpdate(Proj_Name="  Tech Summit  ").Proj_Name == "Tech Summit"
+
+    def test_venue_name_longer_than_the_column_is_rejected(self):
+        with pytest.raises(ValidationError):
+            ProjectUpdate(Proj_VenueName="x" * 201)
+
 
 class TestApplyProjectUpdate:
     def test_rename_is_applied_and_reported(self):

@@ -7,7 +7,7 @@ from mock data to real API without changing Redux slices or components.
 
 from datetime import date, datetime
 from typing import Optional, Any, Literal
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 
 # ============================================================================
@@ -116,17 +116,32 @@ class ProjectCreate(BaseModel):
 
 class ProjectUpdate(BaseModel):
     # Same ceiling as the column (String(150)) and as ProjectCreate. The
-    # lower bound keeps a rename from blanking a required field.
+    # lower bound keeps a rename from blanking a required field; the validator
+    # below catches the explicit null and whitespace-only values that
+    # min_length cannot see.
     Proj_Name: Optional[str] = Field(None, max_length=150, min_length=1)
     # The venue template used to be create-only because this field was
     # missing; the editor's venue-type select sends it already.
     Vntyp_ID: Optional[int] = None
-    Proj_VenueName: Optional[str] = None
+    # Same ceiling as the column (String(200)); longer values are a DataError
+    # at commit, not a validation error the client can act on.
+    Proj_VenueName: Optional[str] = Field(None, max_length=200)
     Proj_EventDate: Optional[date] = None
     Proj_Status: Optional[str] = None
     Proj_Occupancy: Optional[int] = None
     Proj_OccupancyClass: Optional[str] = None
     Proj_CustomDimensions: Optional[dict] = None
+
+    @field_validator("Proj_Name", mode="after")
+    @classmethod
+    def _reject_blank_name(cls, value: Optional[str]) -> str:
+        # An omitted field never reaches here (defaults are not validated), so
+        # partial updates keep working; an explicit null or a blank-looking
+        # rename is refused before the applier can write it to a NOT NULL
+        # column.
+        if value is None or not value.strip():
+            raise ValueError("Proj_Name must not be blank")
+        return value.strip()
 
 
 class ProjectOut(BaseModel):

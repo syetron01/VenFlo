@@ -36,17 +36,21 @@ export default function ProjectStatisticsReports() {
   const isFree = currentUser?.User_Tier === 'free';
 
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [exporting, setExporting] = useState(false);
   const [toast, setToast] = useState('');
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    dispatch(fetchProjectStats(Number(id))).finally(() => {
-      if (active) setLoading(false);
-    });
+    setLoadFailed(false);
+    dispatch(fetchProjectStats(Number(id)))
+      .unwrap()
+      .catch(() => { if (active) setLoadFailed(true); })
+      .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [dispatch, id]);
+  }, [dispatch, id, reloadKey]);
 
   const handleExport = async () => {
     if (isFree || stats.length === 0) return;
@@ -133,6 +137,17 @@ export default function ProjectStatisticsReports() {
             {[0, 1, 2].map((i) => (
               <div key={i} className="h-5 animate-pulse rounded bg-venflo-gray-100" />
             ))}
+          </div>
+        ) : loadFailed ? (
+          <div className="p-10 text-center">
+            <p className="text-[14px] font-bold text-venflo-text">Could not load the version history</p>
+            <p className="mx-auto mt-1.5 max-w-md text-[12.5px] leading-relaxed text-venflo-text-soft">
+              The server did not answer. Check your connection and try again.
+            </p>
+            <button onClick={() => setReloadKey((k) => k + 1)}
+                    className="mt-4 rounded-lg border border-venflo-border px-4 py-2 text-[13px] font-semibold text-venflo-text hover:bg-venflo-gray-50">
+              Try again
+            </button>
           </div>
         ) : stats.length === 0 ? (
           <div className="p-10 text-center">

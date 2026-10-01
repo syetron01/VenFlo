@@ -99,8 +99,8 @@ export default function SaveVersionModal({ projectId, projectName, onClose, onSa
               </p>
             ) : (
               <ul className="space-y-1.5 rounded-lg border border-venflo-border bg-venflo-gray-50 p-3">
-                {preview.changes.map((change) => (
-                  <li key={change} className="text-[12.5px] text-venflo-text">• {change}</li>
+                {preview.changes.map((change, index) => (
+                  <li key={`${index}-${change}`} className="text-[12.5px] text-venflo-text">• {change}</li>
                 ))}
               </ul>
             )}

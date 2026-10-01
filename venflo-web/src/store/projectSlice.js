@@ -5,7 +5,7 @@ const initialState = {
   projects: [],     // hydrated by fetchProjects
   currentProject: null,
   placements: {},   // hydrated by fetchPlacementsAsync, keyed by project id
-  projectStats: {}, // no backend yet — GET /projects/{id}/stats returns [] until ProjectVersion rows are written
+  projectStats: {}, // hydrated by fetchProjectStats, keyed by project id
   solverResult: null, // last auto-arrange verdict: { projectId, summary, notes }
   status: 'idle',
   error: null,

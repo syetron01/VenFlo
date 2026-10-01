@@ -187,7 +187,7 @@ async def add_placement(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    project = await get_owned_project(proj_id, current_user.User_ID, db)
+    await get_owned_project(proj_id, current_user.User_ID, db)
     placement = AssetPlacement(
         Proj_ID=proj_id,
         Asset_ID=data.Asset_ID,

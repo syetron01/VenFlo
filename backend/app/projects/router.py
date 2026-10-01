@@ -273,7 +273,8 @@ async def preview_version(
         metrics={
             "safety_score": (summary or {}).get("score"),
             "occupancy": inputs["occupancy"],
-            "occupancy_class": (summary or {}).get("occupancy_class"),
+            "occupancy_class": (summary or {}).get("occupancy_class")
+            or inputs["project"].Proj_OccupancyClass,
         },
     )
 

@@ -25,7 +25,8 @@ function fmt(value: number | null | undefined): string {
 }
 
 function csvEscape(value: string): string {
-  return `"${value.replace(/"/g, '""')}"`;
+  const text = ['=', '+', '-', '@'].includes(value[0]) ? `'${value}` : value;
+  return `"${text.replace(/"/g, '""')}"`;
 }
 
 export default function ProjectStatsScreen({ route }: Props) {

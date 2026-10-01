@@ -263,15 +263,18 @@ async def create_version(project, db, actor_id, note=None, *, initial=False,
     if has_layout:
         try:
             violations, summary = evaluate_layout(project.Proj_ID, inputs)
+        except Exception:
+            logger.exception("version evaluation failed for project %s", project.Proj_ID)
+            violations, summary = None, None
+        if summary is not None:
             status = status_from_violations(violations)
             # A saved version is a validated checkpoint: persist the same
             # verdict a compliance check would, so the project's score and
-            # violation list describe this snapshot. Same transaction — the
-            # project row stays locked until this function's commit.
+            # violation list describe this snapshot. This is not best-effort —
+            # a failure here must roll the whole save back rather than commit
+            # a partial verdict. Same transaction: the project row stays
+            # locked until this function's commit.
             await apply_check_state(project.Proj_ID, violations, summary, db)
-        except Exception:
-            logger.exception("version evaluation failed for project %s", project.Proj_ID)
-            summary, status = None, None
 
     snapshot = build_snapshot(project, inputs, summary, status)
     previous = latest.ProjV_Snapshot if latest else None

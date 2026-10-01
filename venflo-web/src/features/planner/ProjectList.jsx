@@ -6,6 +6,7 @@ import {
 } from '../../store/projectSlice';
 import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
+import EditProjectModal from './EditProjectModal';
 
 /**
  * Project register.
@@ -124,6 +125,15 @@ function IconTrash({ size = 15 }) {
   );
 }
 
+function IconEdit({ size = 15 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4.5 19.5h4.2L19 9.2a2.1 2.1 0 0 0 0-3l-1.2-1.2a2.1 2.1 0 0 0-3 0L4.5 15.3v4.2Z" {...line} />
+      <path d="M13.7 6.1l4.2 4.2" {...line} />
+    </svg>
+  );
+}
+
 function IconSearch({ size = 15 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
@@ -139,6 +149,7 @@ export default function ProjectList() {
   const dispatch = useDispatch();
   const { currentUser } = useSelector((state) => state.auth);
   const { projects, status: fetchStatus } = useSelector((state) => state.projects);
+  const { venueTypes } = useSelector((state) => state.assets);
   // Free tier: 2 active projects. The backend returns 402 past that, so this
   // only saves the planner a round trip and explains why.
   const isFree = currentUser?.User_Tier === 'free';
@@ -149,6 +160,7 @@ export default function ProjectList() {
   const [sort, setSort] = useState('date');
   const [pending, setPending] = useState(null);      // project id mid-action
   const [confirmDelete, setConfirmDelete] = useState(null);
+  const [editing, setEditing] = useState(null);      // project open in the edit modal
   const [toast, setToast] = useState('');
   const [error, setError] = useState('');
   const toastTimer = useRef(null);
@@ -242,6 +254,20 @@ export default function ProjectList() {
   const setStatus = (p, next) =>
     run(p.Proj_ID, updateProjectAsync({ projectId: p.Proj_ID, updates: { Proj_Status: next } }), () =>
       showToast(`“${p.Proj_Name}” is now ${next}.`));
+
+  /* Details are saved from the modal, so failures are rethrown for the modal
+     to show beside the form rather than the page banner behind the overlay. */
+  const saveDetails = async (project, updates) => {
+    try {
+      const updated = await dispatch(
+        updateProjectAsync({ projectId: project.Proj_ID, updates }),
+      ).unwrap();
+      setEditing(null);
+      showToast(`Saved changes to “${updated?.Proj_Name ?? project.Proj_Name}”.`);
+    } catch (err) {
+      throw typeof err === 'string' ? err : 'Could not save those changes. Try again.';
+    }
+  };
 
   const remove = (p) =>
     run(p.Proj_ID, deleteProjectAsync(p.Proj_ID), () => {
@@ -403,7 +429,7 @@ export default function ProjectList() {
                     </td>
                     <td className="px-4 py-3.5">
                       <RowActions project={p} busy={pending === p.Proj_ID}
-                                  onDuplicate={duplicate} onDelete={setConfirmDelete} />
+                                  onEdit={setEditing} onDuplicate={duplicate} onDelete={setConfirmDelete} />
                     </td>
                   </tr>
                 ))}
@@ -428,7 +454,7 @@ export default function ProjectList() {
                 <div className="mt-3 flex items-end justify-between gap-3 border-t border-venflo-border pt-3">
                   <EventCell iso={p.Proj_EventDate} />
                   <RowActions project={p} busy={pending === p.Proj_ID}
-                              onDuplicate={duplicate} onDelete={setConfirmDelete} />
+                              onEdit={setEditing} onDuplicate={duplicate} onDelete={setConfirmDelete} />
                 </div>
               </div>
             ))}
@@ -454,6 +480,15 @@ export default function ProjectList() {
           busy={pending === confirmDelete.Proj_ID}
           onCancel={() => setConfirmDelete(null)}
           onConfirm={() => remove(confirmDelete)}
+        />
+      )}
+
+      {editing && (
+        <EditProjectModal
+          project={editing}
+          venueTypes={venueTypes}
+          onCancel={() => setEditing(null)}
+          onSubmit={(updates) => saveDetails(editing, updates)}
         />
       )}
     </div>
@@ -565,9 +600,18 @@ function StatusSelect({ project, busy, onChange }) {
   );
 }
 
-function RowActions({ project, busy, onDuplicate, onDelete }) {
+function RowActions({ project, busy, onEdit, onDuplicate, onDelete }) {
   return (
     <div className="flex justify-end gap-1.5">
+      <button
+        onClick={() => onEdit(project)}
+        disabled={busy}
+        title={`Edit ${project.Proj_Name}`}
+        aria-label={`Edit details of ${project.Proj_Name}`}
+        className="rounded-lg border border-venflo-border p-2 text-venflo-text-soft transition-colors hover:bg-venflo-gray-50 hover:text-venflo-text disabled:opacity-40"
+      >
+        <IconEdit />
+      </button>
       <button
         onClick={() => onDuplicate(project)}
         disabled={busy}

@@ -1,0 +1,131 @@
+import { useEffect, useRef, useState } from 'react';
+
+/**
+ * Edit the project's identity details — the name it is filed under, the venue
+ * it describes, and when it runs. The layout itself is not touched here: room
+ * dimensions, doors, and asset placement stay in the editor.
+ */
+
+const inputClass =
+  'w-full rounded-lg border border-venflo-border bg-white px-3.5 py-2.5 text-[13px] text-venflo-text outline-none focus:border-transparent focus:ring-2 focus:ring-venflo-blue';
+
+export default function EditProjectModal({ project, venueTypes = [], onCancel, onSubmit }) {
+  const [name, setName] = useState(project.Proj_Name || '');
+  const [venueTypeId, setVenueTypeId] = useState(
+    project.Vntyp_ID != null ? String(project.Vntyp_ID) : '',
+  );
+  const [venueName, setVenueName] = useState(project.Proj_VenueName || '');
+  const [eventDate, setEventDate] = useState(project.Proj_EventDate || '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const firstField = useRef(null);
+
+  useEffect(() => { firstField.current?.focus(); }, []);
+
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape' && !busy) onCancel(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onCancel, busy]);
+
+  const nameOk = name.trim().length > 0;
+
+  const save = async () => {
+    if (!nameOk) return;
+    setBusy(true);
+    setError('');
+    try {
+      await onSubmit({
+        Proj_Name: name.trim(),
+        Vntyp_ID: venueTypeId ? Number(venueTypeId) : null,
+        Proj_VenueName: venueName.trim() || null,
+        Proj_EventDate: eventDate || null,
+      });
+    } catch (err) {
+      setError(typeof err === 'string' ? err : 'Could not save those changes. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => !busy && onCancel()} />
+
+      <div role="dialog" aria-modal="true" aria-labelledby="edit-details-title"
+           className="relative z-10 max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+        <div className="mb-4 flex items-start justify-between gap-4">
+          <h2 id="edit-details-title" className="text-[16px] font-bold text-venflo-text">
+            Edit project details
+          </h2>
+          <button onClick={onCancel} disabled={busy} aria-label="Close"
+                  className="rounded p-1 text-venflo-text-soft hover:bg-venflo-gray-50 hover:text-venflo-text">
+            ✕
+          </button>
+        </div>
+
+        {error && (
+          <p role="alert" className="mb-4 rounded-lg border border-venflo-red/25 bg-venflo-red-tint p-3 text-[12.5px] font-semibold text-venflo-red">
+            {error}
+          </p>
+        )}
+
+        <div className="space-y-4">
+          <label className="block">
+            <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.05em] text-venflo-text-soft">
+              Project name <span className="text-venflo-red">*</span>
+            </span>
+            <input ref={firstField} type="text" value={name} maxLength={150}
+                   onChange={(e) => setName(e.target.value)} className={inputClass}
+                   placeholder="e.g. Tech Summit 2026" />
+          </label>
+
+          <label className="block">
+            <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.05em] text-venflo-text-soft">
+              Venue type
+            </span>
+            <select value={venueTypeId} onChange={(e) => setVenueTypeId(e.target.value)} className={inputClass}>
+              <option value="">Custom (no template)</option>
+              {venueTypes.map((vt) => (
+                <option key={vt.VenuT_ID} value={vt.VenuT_ID}>{vt.VenuT_Name}</option>
+              ))}
+            </select>
+            <span className="mt-1 block text-[11px] text-venflo-text-soft">
+              The template the room is measured from. Changing it does not redraw assets already on the canvas.
+            </span>
+          </label>
+
+          <label className="block">
+            <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.05em] text-venflo-text-soft">
+              Venue name
+            </span>
+            <input type="text" value={venueName} maxLength={200}
+                   onChange={(e) => setVenueName(e.target.value)} className={inputClass}
+                   placeholder="e.g. SMX Convention Center — Function Room 1" />
+          </label>
+
+          <label className="block">
+            <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.05em] text-venflo-text-soft">
+              Event date
+            </span>
+            <input type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} className={inputClass} />
+          </label>
+        </div>
+
+        <div className="mt-6 flex flex-wrap items-center gap-2">
+          <button onClick={save} disabled={busy || !nameOk}
+                  className="rounded-lg bg-venflo-blue px-5 py-2.5 text-[13px] font-bold text-white hover:bg-venflo-blue-light disabled:opacity-50">
+            {busy ? 'Saving…' : 'Save changes'}
+          </button>
+          <button onClick={onCancel} disabled={busy}
+                  className="rounded-lg border border-venflo-border px-4 py-2.5 text-[13px] font-semibold text-venflo-text hover:bg-venflo-gray-50 disabled:opacity-50">
+            Cancel
+          </button>
+          {!nameOk && (
+            <span className="text-[12px] font-semibold text-venflo-accent">Give the project a name.</span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

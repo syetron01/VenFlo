@@ -136,12 +136,30 @@ async def update_project(
     db: AsyncSession = Depends(get_db),
 ):
     project = await _get_owned_project(proj_id, current_user.User_ID, db)
-    for key, val in data.model_dump(exclude_unset=True).items():
-        # An unknown classification would leave the engine with no load-factor
-        # rule to read, so it is coerced rather than stored as-is.
-        if key == "Proj_OccupancyClass":
-            val = normalize_occupancy_class(val)
-        setattr(project, key, val)
+
+    # Same guard as create: a dangling Vntyp_ID used to surface as an
+    # unhandled ForeignKeyViolationError — a 500 that told the planner
+    # nothing and looked like the server was broken.
+    fields_set = data.model_dump(exclude_unset=True)
+    if fields_set.get("Vntyp_ID") is not None:
+        exists = await db.execute(
+            select(VenueType.Vntyp_ID).where(VenueType.Vntyp_ID == fields_set["Vntyp_ID"]))
+        if exists.scalar_one_or_none() is None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Venue type {fields_set['Vntyp_ID']} does not exist. "
+                       f"Pick one from the venue type list, or clear the selection.")
+
+    changed = apply_project_update(project, data)
+    # Room geometry is auto-saved while the planner drags, so it is kept out
+    # of the audit trail — logging it would bury every real event under
+    # hundreds of door-position writes.
+    audited = [f for f in changed if f != "Proj_CustomDimensions"]
+    if audited:
+        labels = ", ".join(FIELD_LABELS[f] for f in audited)
+        write_log(db, severity="info", module="Projects", event="Project updated",
+                  source=current_user.User_ID, subject=current_user.User_ID,
+                  detail=f"'{project.Proj_Name}' — {labels}")
     await db.commit()
     await db.refresh(project)
     return _project_to_response(project)
@@ -223,6 +241,39 @@ async def _get_owned_project(proj_id: int, user_id: int, db: AsyncSession) -> Pr
     compliance, and simulation routers enforce the identical rule.
     """
     return await get_owned_project(proj_id, user_id, db)
+
+
+# Human labels for the audit trail. One entry per ProjectUpdate field; the
+# test suite fails if a future field is added without one.
+FIELD_LABELS = {
+    "Proj_Name": "project name",
+    "Vntyp_ID": "venue type",
+    "Proj_VenueName": "venue name",
+    "Proj_EventDate": "event date",
+    "Proj_Status": "status",
+    "Proj_Occupancy": "expected guests",
+    "Proj_OccupancyClass": "occupancy classification",
+    "Proj_CustomDimensions": "room geometry",
+}
+
+
+def apply_project_update(project: Project, data: ProjectUpdate) -> list[str]:
+    """Apply an update payload to a project in place.
+
+    Only fields the client actually sent (`exclude_unset`) are touched.
+    Returns the names of the fields whose values changed, so the caller can
+    decide what is worth an audit entry.
+    """
+    changed: list[str] = []
+    for key, val in data.model_dump(exclude_unset=True).items():
+        # An unknown classification would leave the engine with no load-factor
+        # rule to read, so it is coerced rather than stored as-is.
+        if key == "Proj_OccupancyClass":
+            val = normalize_occupancy_class(val)
+        if getattr(project, key) != val:
+            changed.append(key)
+        setattr(project, key, val)
+    return changed
 
 
 def _parse_json(value, default):

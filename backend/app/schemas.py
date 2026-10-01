@@ -115,7 +115,12 @@ class ProjectCreate(BaseModel):
 
 
 class ProjectUpdate(BaseModel):
-    Proj_Name: Optional[str] = None
+    # Same ceiling as the column (String(150)) and as ProjectCreate. The
+    # lower bound keeps a rename from blanking a required field.
+    Proj_Name: Optional[str] = Field(None, max_length=150, min_length=1)
+    # The venue template used to be create-only because this field was
+    # missing; the editor's venue-type select sends it already.
+    Vntyp_ID: Optional[int] = None
     Proj_VenueName: Optional[str] = None
     Proj_EventDate: Optional[date] = None
     Proj_Status: Optional[str] = None

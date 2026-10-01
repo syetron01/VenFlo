@@ -461,9 +461,7 @@ export interface ProjectVersionOut {
   ProjV_ID: number;
   Proj_ID: number;
   ProjV_Version: number;
-  ProjV_LayoutAccuracy?: number | null;
   ProjV_SafetyCompliance?: number | null;
-  ProjV_Optimization?: number | null;
   ProjV_Changes?: string | null;
   ProjV_CreatedAt?: string | null;
 }

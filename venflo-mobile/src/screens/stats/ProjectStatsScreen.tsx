@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { ScrollView, View } from 'react-native';
 import { File, Paths } from 'expo-file-system';
@@ -12,7 +12,6 @@ import AppText from '../../components/AppText';
 import Banner from '../../components/Banner';
 import Card from '../../components/Card';
 import EmptyState from '../../components/EmptyState';
-import MetricCard from '../../components/MetricCard';
 import PrimaryButton from '../../components/PrimaryButton';
 import ProjectShell from '../../components/ProjectShell';
 import SectionHeader from '../../components/SectionHeader';
@@ -34,7 +33,6 @@ export default function ProjectStatsScreen({ route }: Props) {
   const dispatch = useAppDispatch();
   const prefs = useDateTimePrefs();
 
-  const project = useAppSelector((state) => state.projects.projects.find((p) => p.Proj_ID === projectId) || state.projects.currentProject);
   const stats = useAppSelector((state) => state.projects.projectStats[projectId] || []);
   const runs = useAppSelector((state) => state.simulation.runsByProject[projectId] || []);
   const currentUser = useAppSelector((state) => state.auth.currentUser);
@@ -49,51 +47,16 @@ export default function ProjectStatsScreen({ route }: Props) {
     if (isPremium) dispatch(fetchRuns(projectId));
   }, [dispatch, projectId, isPremium]);
 
-  const first = stats[0] ?? null;
-  const latest = stats.length > 0 ? stats[stats.length - 1] : null;
-
-  const metrics = useMemo(
-    () => [
-      {
-        label: 'Layout accuracy',
-        value: latest?.ProjV_LayoutAccuracy ?? null,
-        delta:
-          latest && first && latest.ProjV_LayoutAccuracy != null && first.ProjV_LayoutAccuracy != null
-            ? latest.ProjV_LayoutAccuracy - first.ProjV_LayoutAccuracy
-            : null,
-      },
-      {
-        label: 'Safety compliance',
-        value: latest?.ProjV_SafetyCompliance ?? project?.Proj_ComplianceScore ?? null,
-        delta:
-          latest && first && latest.ProjV_SafetyCompliance != null && first.ProjV_SafetyCompliance != null
-            ? latest.ProjV_SafetyCompliance - first.ProjV_SafetyCompliance
-            : null,
-      },
-      {
-        label: 'Optimization',
-        value: latest?.ProjV_Optimization ?? project?.Proj_OptimizationScore ?? null,
-        delta:
-          latest && first && latest.ProjV_Optimization != null && first.ProjV_Optimization != null
-            ? latest.ProjV_Optimization - first.ProjV_Optimization
-            : null,
-      },
-    ],
-    [latest, first, project]
-  );
-
   const handleExportVersions = async () => {
     setBusy('versions');
     setBanner(null);
     try {
-      const header = 'Version,Date,Layout accuracy,Safety compliance,Optimization,Changes';
+      const header = 'Version,Date,Compliance,Changes';
       const rows = stats.map((v) =>
         [
           String(v.ProjV_Version),
           csvEscape(v.ProjV_CreatedAt ? formatDate(v.ProjV_CreatedAt, prefs) : ''),
-          v.ProjV_LayoutAccuracy ?? '',
           v.ProjV_SafetyCompliance ?? '',
-          v.ProjV_Optimization ?? '',
           csvEscape(v.ProjV_Changes ?? ''),
         ].join(',')
       );
@@ -166,23 +129,11 @@ export default function ProjectStatsScreen({ route }: Props) {
       <ScrollView className="flex-1" contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
         {banner ? <Banner tone={banner.tone} message={banner.message} onDismiss={() => setBanner(null)} /> : null}
 
-        <View className="flex-row gap-3">
-          {metrics.map((metric) => (
-            <MetricCard
-              key={metric.label}
-              label={metric.label}
-              value={fmt(metric.value)}
-              hint={metric.delta == null ? 'no history yet' : `${metric.delta >= 0 ? '+' : ''}${metric.delta.toFixed(0)} since v1`}
-              tone={metric.value != null && metric.value >= 80 ? 'green' : metric.value != null && metric.value < 60 ? 'red' : 'default'}
-            />
-          ))}
-        </View>
-
         <SectionHeader title="Version history" />
         {stats.length === 0 ? (
           <EmptyState
             title="No versions recorded yet"
-            body="Version rows accumulate as this project changes. Until the backend records its first version, the headline metrics above show the project's current scores."
+            body="Every project starts at v1 when it is created. Use Save version on the web to record later checkpoints."
           />
         ) : (
           <Card>
@@ -201,13 +152,7 @@ export default function ProjectStatsScreen({ route }: Props) {
                 </View>
                 <View className="mt-1 flex-row gap-4">
                   <AppText tone="soft" className="text-[11px]">
-                    Accuracy {fmt(version.ProjV_LayoutAccuracy)}
-                  </AppText>
-                  <AppText tone="soft" className="text-[11px]">
-                    Safety {fmt(version.ProjV_SafetyCompliance)}
-                  </AppText>
-                  <AppText tone="soft" className="text-[11px]">
-                    Optimization {fmt(version.ProjV_Optimization)}
+                    Compliance {fmt(version.ProjV_SafetyCompliance)}
                   </AppText>
                 </View>
                 {version.ProjV_Changes ? (

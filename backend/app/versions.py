@@ -257,10 +257,12 @@ async def create_version(project, db, actor_id, note=None, *, initial=False,
         raise HTTPException(status_code=422,
                             detail="Nothing to save yet — build a layout first.")
 
-    # A creation-time v1 for a project with no real room yet must not freeze
-    # (or later display) the engine's placeholder-room score.
+    # The creation-time v1 records the project's starting state, not a
+    # compliance verdict: a brand-new project stays "Not measured" (and its v1
+    # shows no score) until a check — or an explicit Save version — really
+    # measures it.
     summary, status = None, None
-    if has_layout:
+    if not initial:
         try:
             violations, summary = evaluate_layout(project.Proj_ID, inputs)
         except Exception:

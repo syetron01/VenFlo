@@ -109,7 +109,8 @@ creates v1 with `safety_score: null` and never fails the planner's placement wri
 `ensure_baseline` is called after placement writes in:
 
 - `backend/app/canvas/router.py` — `POST /canvas/projects/{id}/placements` (first asset)
-  and the auto-arrange generate path (same transaction, before commit).
+  and the auto-arrange generate path (after the solver's own commit; the baseline lands
+  in its own transaction, which the unique constraint makes idempotent).
 - `backend/app/assistant/router.py` — after chat/undo turns that write placements.
 
 Capture apply (geometry only) intentionally does not call it; the first asset placed

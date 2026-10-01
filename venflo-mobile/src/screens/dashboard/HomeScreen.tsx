@@ -12,6 +12,7 @@ import MetricCard from '../../components/MetricCard';
 import SectionHeader from '../../components/SectionHeader';
 import ScoreBadge from '../../components/ScoreBadge';
 import StatusChip from '../../components/StatusChip';
+import VersionBadge from '../../components/VersionBadge';
 import EmptyState from '../../components/EmptyState';
 import { useTheme } from '../../theme/ThemeProvider';
 import type { AppTabParamList } from '../../navigation/types';
@@ -59,6 +60,14 @@ export default function HomeScreen() {
     // `initial: false` mounts the project list beneath the project screen, so
     // the workspace's "← Projects" back and hardware back always have a target.
     navigation.navigate('ProjectsTab', { screen: 'FloorPlanViewer', params: { projectId: project.Proj_ID }, initial: false });
+  };
+
+  const openVersions = (project: Project) => {
+    navigation.navigate('ProjectsTab', {
+      screen: 'ProjectStats',
+      params: { projectId: project.Proj_ID },
+      initial: false,
+    });
   };
 
   return (
@@ -123,8 +132,9 @@ export default function HomeScreen() {
                 </View>
                 <StatusChip status={project.Proj_Status} />
               </View>
-              <View className="mt-2.5">
+              <View className="mt-2.5 flex-row items-center justify-between">
                 <ScoreBadge score={project.Proj_ComplianceScore} size="sm" />
+                <VersionBadge version={project.Proj_Version} onPress={() => openVersions(project)} />
               </View>
             </TouchableOpacity>
           ))

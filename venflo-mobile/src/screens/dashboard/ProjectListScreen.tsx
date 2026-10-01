@@ -7,6 +7,7 @@ import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchProjects, type Project } from '../../store/projectSlice';
 import ScoreBadge from '../../components/ScoreBadge';
 import StatusChip from '../../components/StatusChip';
+import VersionBadge from '../../components/VersionBadge';
 import EmptyState from '../../components/EmptyState';
 import AppText from '../../components/AppText';
 import SearchField from '../../components/SearchField';
@@ -132,6 +133,7 @@ export default function ProjectListScreen({ navigation }: Props) {
           <ProjectCard
             project={item}
             onPress={() => navigation.navigate('FloorPlanViewer', { projectId: item.Proj_ID })}
+            onOpenVersions={() => navigation.navigate('ProjectStats', { projectId: item.Proj_ID })}
           />
         )}
       />
@@ -139,7 +141,15 @@ export default function ProjectListScreen({ navigation }: Props) {
   );
 }
 
-function ProjectCard({ project, onPress }: { project: Project; onPress: () => void }) {
+function ProjectCard({
+  project,
+  onPress,
+  onOpenVersions,
+}: {
+  project: Project;
+  onPress: () => void;
+  onOpenVersions: () => void;
+}) {
   return (
     <TouchableOpacity onPress={onPress} activeOpacity={0.85} className="rounded-xl border border-venflo-border bg-white p-4">
       <View className="flex-row items-start justify-between gap-2">
@@ -155,7 +165,10 @@ function ProjectCard({ project, onPress }: { project: Project; onPress: () => vo
         <StatusChip status={project.Proj_Status} />
       </View>
       <View className="mt-3 flex-row items-center justify-between border-t border-venflo-border pt-3">
-        <ScoreBadge score={project.Proj_ComplianceScore} />
+        <View className="flex-row items-center gap-2">
+          <ScoreBadge score={project.Proj_ComplianceScore} />
+          <VersionBadge version={project.Proj_Version} onPress={onOpenVersions} />
+        </View>
         <AppText variant="body-semibold" tone="blue" className="text-[12px]">
           Open plan →
         </AppText>

@@ -7,6 +7,7 @@ import { clearFocus, setFocus, setPickMode } from '../../store/assistantSlice';
 import BlueprintVenue from './BlueprintVenue';
 import DragMeasureOverlay from './DragMeasureOverlay';
 import AssetPlacementChat from './AssetPlacementChat';
+import SaveVersionModal from '../planner/SaveVersionModal';
 
 const SCALE = 25;
 
@@ -73,6 +74,8 @@ export default function LayoutEditor() {
   const [zoom, setZoom] = useState(100);
   const [showGrid, setShowGrid] = useState(true);
   const [showClearModal, setShowClearModal] = useState(false);
+  const [showSaveVersion, setShowSaveVersion] = useState(false);
+  const [versionToast, setVersionToast] = useState('');
   const [rightTab, setRightTab] = useState('asset');
   const [assetSearch, setAssetSearch] = useState('');
   const [aiChatOpen, setAiChatOpen] = useState(false);
@@ -542,6 +545,12 @@ export default function LayoutEditor() {
   };
   const handleClearCanvas = () => { dispatch(clearCanvasAsync(Number(id))); setShowClearModal(false); setSelectedId(null); };
 
+  const handleVersionSaved = (version) => {
+    setShowSaveVersion(false);
+    setVersionToast(`Saved v${version.ProjV_Version} to the version history.`);
+    setTimeout(() => setVersionToast(''), 3500);
+  };
+
   const filteredAssets = assets.filter((a) => !assetSearch || a.Asset_Name.toLowerCase().includes(assetSearch.toLowerCase()) || a.Asset_Category.toLowerCase().includes(assetSearch.toLowerCase()));
   const standardAssets = filteredAssets.filter((a) => !isFree || !a.Asset_IsPro);
 
@@ -571,6 +580,11 @@ export default function LayoutEditor() {
           </button>
         </div>
       )}
+      {versionToast && (
+        <div className="mb-3 rounded-lg border border-venflo-green/25 bg-venflo-green-tint px-3.5 py-2.5 text-[12.5px] font-semibold text-venflo-green flex-shrink-0">
+          {versionToast}
+        </div>
+      )}
       {/* ===== PAGE HEADER ===== */}
       <div className="flex items-center justify-between mb-3.5 flex-shrink-0">
         <div className="flex flex-col gap-[3px]">
@@ -580,6 +594,12 @@ export default function LayoutEditor() {
           <div className="text-[19px] font-bold text-venflo-text">Layout Editor</div>
         </div>
         <div className="flex items-center gap-2.5">
+          <button onClick={() => setShowSaveVersion(true)}
+            title="Freeze the current layout as the next saved version"
+            className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC]">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M12 3v12M12 15l-4-4M12 15l4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/><path d="M5 19h14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>
+            Save version
+          </button>
           <button onClick={exportSnapshot} title="Download the floor plan as a PNG"
             className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC]">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="currentColor" strokeWidth="1.6"/></svg>
@@ -1317,6 +1337,15 @@ export default function LayoutEditor() {
             </div>
           </div>
         </div>
+      )}
+
+      {showSaveVersion && (
+        <SaveVersionModal
+          projectId={Number(id)}
+          projectName={project?.Proj_Name || 'this project'}
+          onClose={() => setShowSaveVersion(false)}
+          onSaved={handleVersionSaved}
+        />
       )}
     </div>
   );

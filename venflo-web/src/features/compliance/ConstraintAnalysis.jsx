@@ -10,6 +10,7 @@ import { fetchViolations, runCheckAsync, resolveViolationAsync, nlpQueryAsync } 
 import { fetchPlacementsAsync, updatePlacementAsync, updateProjectAsync } from '../../store/projectSlice';
 import { complianceApi } from '../../api/endpoints';
 import AutoResolveModal from './AutoResolveModal';
+import SaveVersionModal from '../planner/SaveVersionModal';
 
 const DEFAULT_BLUEPRINT = (w, h) => ({
   width: w,
@@ -60,6 +61,7 @@ export default function ConstraintAnalysis() {
   // again, so an occupant-load violation named a number the planner had no way
   // to change. Edited here, where the violation surfaces.
   const [showAutoResolve, setShowAutoResolve] = useState(false);
+  const [showSaveVersion, setShowSaveVersion] = useState(false);
   // AI Auto-Fix and the BFP audit export are Premium in the KB feature matrix.
   const isFree = currentUser?.User_Tier === 'free';
   // Inverse of the last applied plan, kept only for this visit. Auto-resolve
@@ -397,6 +399,11 @@ export default function ConstraintAnalysis() {
               {isFree ? '🔒 Auto-Resolve' : 'Auto-Resolve'}
             </button>
           )}
+          <button onClick={() => setShowSaveVersion(true)}
+            title="Freeze the current layout as the next saved version"
+            className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC]">
+            Save version
+          </button>
           <button onClick={handleExportAudit} disabled={exporting || isFree}
             title={isFree ? 'Premium feature — upgrade in Account Settings' : undefined}
             className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-venflo-blue-light disabled:opacity-60">
@@ -795,6 +802,19 @@ export default function ConstraintAnalysis() {
           projectId={Number(id)}
           onClose={() => setShowAutoResolve(false)}
           onApplied={handleAutoResolveApplied}
+        />
+      )}
+
+      {showSaveVersion && (
+        <SaveVersionModal
+          projectId={Number(id)}
+          projectName={project?.Proj_Name || 'this project'}
+          onClose={() => setShowSaveVersion(false)}
+          onSaved={(version) => {
+            setShowSaveVersion(false);
+            setToast(`Saved v${version.ProjV_Version} to the version history.`);
+            setTimeout(() => setToast(''), 2800);
+          }}
         />
       )}
 

@@ -15,7 +15,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Project, SimulationRun
+from app.models import Project, Report, SimulationRun
 
 
 async def get_owned_project(proj_id: int, user_id: int, db: AsyncSession) -> Project:
@@ -48,3 +48,20 @@ async def get_owned_run(run_id: int, user_id: int, db: AsyncSession) -> Simulati
     if not run:
         raise HTTPException(status_code=404, detail="Simulation run not found")
     return run
+
+
+async def get_owned_report(rprt_id: int, user_id: int, db: AsyncSession) -> Report:
+    """Return the report only if `user_id` owns its parent project."""
+    result = await db.execute(
+        select(Report)
+        .join(Project, Project.Proj_ID == Report.Proj_ID)
+        .where(
+            Report.Rprt_ID == rprt_id,
+            Project.Owner_ID == user_id,
+            Project.Proj_DeletedAt.is_(None),
+        )
+    )
+    report = result.scalar_one_or_none()
+    if not report:
+        raise HTTPException(status_code=404, detail="Report not found")
+    return report

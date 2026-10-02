@@ -15,7 +15,7 @@ export const LANDSCAPE_ROUTES = new Set([
   'Simulation',
   'FlowAnalytics',
   'ShareProject',
-  'ProjectStats',
+  'Reports',
 ]);
 
 export async function lockLandscape(): Promise<void> {

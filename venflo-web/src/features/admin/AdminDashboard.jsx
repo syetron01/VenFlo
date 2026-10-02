@@ -1,8 +1,11 @@
 import { useState } from 'react';
-import { useSelector } from 'react-redux';
+import { useSelector, useDispatch } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
+import { fetchPlatformHealth } from '../../store/adminSlice';
+import PlatformHealthOverview from './PlatformHealthOverview';
+import { countLogsFromToday, eventsTodayLabel } from '../../utils/adminMetrics';
 
 /* Prototype-style pill + dot components */
 function LivePill({ children, tone = 'green' }) {
@@ -19,21 +22,19 @@ function LivePill({ children, tone = 'green' }) {
   );
 }
 
-function StatusDot({ color }) {
-  return <span className={`w-2 h-2 rounded-full ${color} flex-shrink-0`} />;
-}
-
 export default function AdminDashboard() {
   const { users } = useSelector((state) => state.auth);
-  const { systemLogs, adminSettings } = useSelector((state) => state.admin);
+  const { systemLogs, platformHealth, healthStatus, healthError } = useSelector((state) => state.admin);
   const { fireCodeRules } = useSelector((state) => state.compliance);
   const navigate = useNavigate();
+  const dispatch = useDispatch();
   const dtPrefs = useDateTimePrefs();
 
   const activeUsers = users.filter((u) => u.User_Status === 'active');
   const criticalLogs = systemLogs.filter((l) => l.SysL_Severity === 'critical');
   const flaggedUsers = users.filter((u) => u.User_Status === 'flagged');
   const recentCritical = criticalLogs.slice(0, 5);
+  const todayEvents = countLogsFromToday(systemLogs);
 
   const [selectedLog, setSelectedLog] = useState(null);
 
@@ -45,12 +46,21 @@ export default function AdminDashboard() {
         <p className="text-[13px] text-venflo-text-soft mt-0.5">Live platform health, access activity, and the modules that need your attention right now.</p>
       </div>
 
+      {/* Platform health — real admin-only probes (API, database, Fire Code rules).
+          Unframed by design: the three checks are the only cards. */}
+      <PlatformHealthOverview
+        report={platformHealth}
+        status={healthStatus}
+        error={healthError}
+        onRefresh={() => dispatch(fetchPlatformHealth())}
+      />
+
       {/* Stat cards — 3 (matches prototype) */}
       <div className="grid grid-cols-3 gap-4">
         <div className="bg-white rounded-xl border border-venflo-border p-5">
           <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Active Users</p>
           <div className="flex items-center gap-3 mt-1.5">
-            <p className="text-[28px] font-bold text-venflo-gray-900">{users.length}</p>
+            <p className="text-[28px] font-bold text-venflo-gray-900">{activeUsers.length}</p>
           </div>
         </div>
         <div className="bg-white rounded-xl border border-venflo-border p-5">
@@ -63,23 +73,11 @@ export default function AdminDashboard() {
           <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Critical Logs</p>
           <div className="flex items-center gap-3 mt-1.5">
             <p className="text-[28px] font-bold text-venflo-red">{criticalLogs.length}</p>
-            <LivePill tone="red">Needs review</LivePill>
-          </div>
-        </div>
-      </div>
-
-      {/* System Health Strip.
-          Uptime (99.98%), API latency (142 ms) and queue depth (3 pending)
-          were hardcoded literals — there is no metrics collector behind them.
-          Removed rather than left to imply monitoring that does not exist. */}
-      <div className="bg-white rounded-xl border border-venflo-border p-5">
-        <div className="grid grid-cols-4 gap-4">
-          <div className="flex items-center gap-2.5">
-            <StatusDot color="bg-venflo-green" />
-            <div>
-              <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">API</p>
-              <p className="text-[13px] font-semibold text-venflo-gray-900">Reachable</p>
-            </div>
+            {criticalLogs.length > 0 ? (
+              <LivePill tone="red">Needs review</LivePill>
+            ) : (
+              <LivePill tone="green">Clear</LivePill>
+            )}
           </div>
         </div>
       </div>
@@ -89,7 +87,7 @@ export default function AdminDashboard() {
         <h2 className="text-[15px] font-bold text-venflo-gray-900 mb-3">Jump to a Module</h2>
         <div className="grid grid-cols-4 gap-4">
           {[
-            { to: '/admin/logs', label: 'System Logs', desc: 'Full audit trail of admin and system-level activity, with export and filtering.', meta: `${systemLogs.length} events today`, metaTone: 'text-venflo-green' },
+            { to: '/admin/logs', label: 'System Logs', desc: 'Full audit trail of admin and system-level activity, with export and filtering.', meta: eventsTodayLabel(todayEvents), metaTone: 'text-venflo-green' },
             { to: '/admin/accounts', label: 'Manage Accounts', desc: 'Oversee system access and control user statuses for event safety and planning.', meta: `${flaggedUsers.length} flags need review`, metaTone: 'text-venflo-red' },
             { to: '/admin/fire-code-rules', label: 'Fire Code Rules', desc: 'Configure occupancy limits, clearance thresholds, and RA 9514 compliance rules.', meta: `${fireCodeRules.length} active rules`, metaTone: 'text-venflo-green' },
             { to: '/admin/display-management', label: 'Display Management', desc: 'Manage assets and venue templates available across every project.', meta: 'Assets & venue types', metaTone: 'text-venflo-green' },

@@ -280,8 +280,8 @@ export default function AutoResolveSheet({ projectId, visible, onClose, onApplie
                 </AppText>
                 <View className="rounded-xl border border-venflo-border p-3">
                   <AppText tone="soft" className="text-[11.5px] leading-relaxed">
-                    No legal position exists for {plan.unplaceable.join(', ')} at the current aisle and clearance minimums. The
-                    room is too full — remove an item or enlarge the space.
+                    Could not be placed: {plan.unplaceable.join(', ')}. The current aisle and clearance minimums leave
+                    no legal position — remove an item or enlarge the space.
                   </AppText>
                 </View>
               </View>

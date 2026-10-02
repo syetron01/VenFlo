@@ -5,6 +5,7 @@ import complianceReducer from './complianceSlice';
 import simulationReducer from './simulationSlice';
 import notificationReducer from './notificationSlice';
 import kbReducer from './kbSlice';
+import reportsReducer from './reportsSlice';
 
 export const store = configureStore({
   reducer: {
@@ -14,6 +15,7 @@ export const store = configureStore({
     simulation: simulationReducer,
     notifications: notificationReducer,
     kb: kbReducer,
+    reports: reportsReducer,
   },
 });
 

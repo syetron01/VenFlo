@@ -17,7 +17,7 @@ import ProjectShell from '../../components/ProjectShell';
 import AppText from '../../components/AppText';
 import IconButton from '../../components/IconButton';
 import SectionHeader from '../../components/SectionHeader';
-import { IconCheck, IconFit, IconLayers, IconLock, IconZoomIn, IconZoomOut } from '../../components/icons/Icons';
+import { IconCheck, IconFit, IconLayers, IconLock, IconWarning, IconZoomIn, IconZoomOut } from '../../components/icons/Icons';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import type { AssetOut } from '../../api/types';
@@ -56,6 +56,7 @@ export default function FloorPlanViewerScreen({ route }: Props) {
   const currentUser = useAppSelector((state) => state.auth.currentUser);
   const runs = useAppSelector((state) => state.simulation.runsByProject[projectId] || []);
   const analyticsByRun = useAppSelector((state) => state.simulation.analyticsByRun);
+  const checkSummary = useAppSelector((state) => state.compliance.lastCheckByProject[projectId] || null);
 
   const isPremium = currentUser?.User_Tier === 'premium';
   const [heatmapOn, setHeatmapOn] = useState(false);
@@ -212,9 +213,24 @@ export default function FloorPlanViewerScreen({ route }: Props) {
       ) : null}
 
       {activeViolations.length === 0 ? (
-        <View className="mx-4 mb-4 flex-row items-center gap-1.5 rounded-lg bg-venflo-green-tint px-3.5 py-2.5">
-          <IconCheck size={14} color="#1E8E5A" />
-          <Text className="text-[12.5px] font-semibold text-venflo-green">All checks passed on the last run.</Text>
+        <View className={`mx-4 mb-4 flex-row items-center gap-1.5 rounded-lg px-3.5 py-2.5 ${
+          checkSummary && checkSummary.checks.every((c) => c.status === 'pass')
+            ? 'bg-venflo-green-tint'
+            : 'bg-venflo-accent-light'
+        }`}>
+          {checkSummary && checkSummary.checks.every((c) => c.status === 'pass') ? (
+            <>
+              <IconCheck size={14} color="#1E8E5A" />
+              <Text className="text-[12.5px] font-semibold text-venflo-green">All checks passed on the last run.</Text>
+            </>
+          ) : (
+            <>
+              <IconWarning size={14} color="#E0A82E" />
+              <Text className="text-[12.5px] font-semibold text-venflo-accent">
+                No breaches detected — some checks still need review.
+              </Text>
+            </>
+          )}
         </View>
       ) : null}
 

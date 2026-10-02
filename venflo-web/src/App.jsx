@@ -19,6 +19,7 @@ import LayoutEditor from './features/canvas/LayoutEditor';
 import ConstraintAnalysis from './features/compliance/ConstraintAnalysis';
 import Simulation from './features/planner/Simulation';
 import FlowAnalytics from './features/planner/FlowAnalytics';
+import Reports from './features/planner/Reports';
 import RegulationsFireCode from './features/kb/RegulationsFireCode';
 import RegulationsComplianceGuidelines from './features/kb/RegulationsComplianceGuidelines';
 import Notifications from './features/planner/Notifications';
@@ -104,6 +105,7 @@ export default function App() {
         <Route path="projects/:id/compliance" element={<ConstraintAnalysis />} />
         <Route path="projects/:id/simulation" element={<Simulation />} />
         <Route path="projects/:id/flow-analytics" element={<FlowAnalytics />} />
+        <Route path="projects/:id/reports" element={<Reports />} />
         <Route path="projects/:id/share" element={<ShareBrief />} />
         <Route path="notifications" element={<Notifications />} />
         <Route path="regulations/fire-codes" element={<RegulationsFireCode />} />

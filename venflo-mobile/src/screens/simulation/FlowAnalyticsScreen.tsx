@@ -2,11 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Pressable, ScrollView, Switch, View } from 'react-native';
 import Svg from 'react-native-svg';
-import * as Sharing from 'expo-sharing';
 import type { ProjectStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchAssets, fetchPlacements, fetchProject, fetchVenueTypes } from '../../store/projectSlice';
-import { exportRunCsv, fetchAnalytics, fetchRuns } from '../../store/simulationSlice';
+import { fetchAnalytics, fetchRuns } from '../../store/simulationSlice';
 import FloorPlanCanvas, { type CanvasPlacement } from '../floorplan/FloorPlanCanvas';
 import { useBlueprint } from '../floorplan/useBlueprint';
 import AppText from '../../components/AppText';
@@ -23,6 +22,7 @@ import SegmentedControl from '../../components/SegmentedControl';
 import type { ChipOption } from '../../components/FilterChips';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
+import { generateAndShareReport } from '../../utils/reportExport';
 import { useTheme } from '../../theme/ThemeProvider';
 
 type Props = NativeStackScreenProps<ProjectStackParamList, 'FlowAnalytics'>;
@@ -123,19 +123,23 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
     return { x: (col + 0.5) * heat.cell, y: (row + 0.5) * heat.cell, value: grid[bestIndex] };
   }, [analytics]);
 
-  const handleExport = async () => {
+  const handleExport = async (format: 'CSV' | 'PDF') => {
     if (selectedRunId == null) return;
     setExportBusy(true);
     setBanner(null);
     try {
-      const uri = await dispatch(exportRunCsv(selectedRunId)).unwrap();
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(uri, { mimeType: 'text/csv', dialogTitle: 'Flow analytics CSV' });
-      } else {
-        setBanner({ tone: 'success', message: 'CSV downloaded to the app cache.' });
-      }
+      // Frozen Flow Analytics snapshot; also lands in Generated Reports.
+      const result = await generateAndShareReport(projectId, {
+        Rprt_Type: 'Flow Analytics',
+        Rprt_Format: format,
+        Sim_ID: selectedRunId,
+      });
+      setBanner({
+        tone: 'success',
+        message: result === 'cached' ? 'Report saved to the app cache.' : 'Report generated and shared.',
+      });
     } catch (err) {
-      setBanner({ tone: 'error', message: typeof err === 'string' ? err : 'Export failed.' });
+      setBanner({ tone: 'error', message: err instanceof Error ? err.message : 'Export failed.' });
     } finally {
       setExportBusy(false);
     }
@@ -145,7 +149,7 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
     return (
       <ProjectShell projectId={projectId} active="flow">
         <View className="p-4">
-          <PremiumLock message="Flow analytics is a Premium feature — heatmaps, crowd status, and CSV reports unlock with the full engine." />
+          <PremiumLock message="Flow analytics is a Premium feature — heatmaps, crowd status, and simulation reports unlock with the full engine." />
         </View>
       </ProjectShell>
     );
@@ -335,9 +339,16 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
 
                 <SectionHeader title="Export" />
                 <PrimaryButton
-                  label={exportBusy ? 'Preparing CSV…' : 'Export heat map report (CSV)'}
+                  label={exportBusy ? 'Generating…' : 'Export report (CSV)'}
+                  variant="secondary"
                   busy={exportBusy}
-                  onPress={handleExport}
+                  onPress={() => handleExport('CSV')}
+                  className="mb-3"
+                />
+                <PrimaryButton
+                  label={exportBusy ? 'Generating…' : 'Export report (PDF)'}
+                  busy={exportBusy}
+                  onPress={() => handleExport('PDF')}
                 />
               </>
             ) : null}
@@ -354,9 +365,16 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
                 </Card>
                 <View className="mt-3">
                   <PrimaryButton
-                    label={exportBusy ? 'Preparing CSV…' : 'Export heat map report (CSV)'}
+                    label={exportBusy ? 'Generating…' : 'Export report (CSV)'}
+                    variant="secondary"
                     busy={exportBusy}
-                    onPress={handleExport}
+                    onPress={() => handleExport('CSV')}
+                    className="mb-3"
+                  />
+                  <PrimaryButton
+                    label={exportBusy ? 'Generating…' : 'Export report (PDF)'}
+                    busy={exportBusy}
+                    onPress={() => handleExport('PDF')}
                   />
                 </View>
               </>

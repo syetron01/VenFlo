@@ -22,7 +22,7 @@ import {
   type IconProps,
 } from './icons/Icons';
 
-export type WorkflowKey = 'layout' | 'compliance' | 'simulation' | 'flow' | 'share' | 'stats';
+export type WorkflowKey = 'layout' | 'compliance' | 'simulation' | 'flow' | 'share' | 'reports';
 
 interface RailItem {
   key: WorkflowKey;
@@ -37,7 +37,7 @@ const ITEMS: RailItem[] = [
   { key: 'simulation', label: 'Simulation', icon: IconSim, route: 'Simulation' },
   { key: 'flow', label: 'Heat Map', icon: IconAnalytics, route: 'FlowAnalytics' },
   { key: 'share', label: 'Share', icon: IconShare, route: 'ShareProject' },
-  { key: 'stats', label: 'Stats', icon: IconDocument, route: 'ProjectStats' },
+  { key: 'reports', label: 'Reports', icon: IconDocument, route: 'Reports' },
 ];
 
 /** Panel body height — the tab stays visible when the body is translated away. */

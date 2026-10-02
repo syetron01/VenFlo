@@ -45,6 +45,22 @@
       "with_sprinklers": "1/3 of maximum overall diagonal dimension",
       "source": "PDF 1 Page 13"
     },
+    "portable_extinguishers": {
+      "class_a": {
+        "low": {"min_rating": "2-A", "max_travel_m": 15, "max_area_sqm": 200},
+        "moderate": {"min_rating": "3-A", "max_travel_m": 12, "max_area_sqm": 100},
+        "high": {"min_rating": "4-A", "max_travel_m": 10, "max_area_sqm": 75}
+      },
+      "class_b": {
+        "low": {"min_rating": "5-B", "max_travel_m": 10, "max_area_sqm": 200},
+        "moderate": {"min_rating": "10-B", "max_travel_m": 10, "max_area_sqm": 100},
+        "high": {"min_rating": "40-B", "max_travel_m": 10, "max_area_sqm": 75}
+      },
+      "higher_rated_units_outer_ceiling_m": 15,
+      "class_d": {"max_travel_m": 15, "note": "measured from the hazard"},
+      "mounting": "Conspicuously located, readily accessible, along normal paths of travel including exits; bracket/wall mounted; top <= 1.5 m for units <= 18 kg and <= 1 m above that; >= 100 mm floor clearance.",
+      "source": "RA 9514 RIRR 2019 §10.2.6.9.G.2 (Tables 7-8) and §10.2.6.9.E"
+    },
     "seating_arrangements": {
       "row_back_to_back_min_mm": 830,
       "front_to_back_clearance_min_mm": 300,
@@ -78,7 +94,7 @@
     "dead_end_6m": "CONFIRMED - 6.0m maximum dead-end depth (RIRR 2019).",
     "exit_count_2_3_4": "CONFIRMED - 2/3/4 exits for 1-499 / 500-1000 / >1000 occupants (RIRR 2019).",
     "travel_distance_30m": "CONFIRMED - 30m maximum travel distance to nearest exit (RIRR 2019 sec 10.2.5.x).",
-    "extinguisher_spacing_23m": "NEEDS VERIFICATION - RIRR 2019 excerpts show 10m (Class B) / 15m (Class D); 23m is the NFPA 10 Class A (75 ft) convention. Pending full RIRR portable-extinguisher division.",
+    "extinguisher_travel_rirr_2019": "CONFIRMED - RIRR 2019 §10.2.6.9.G.2 Tables 7-8: Class A 15/12/10 m at 2-A/3-A/4-A (200/100/75 sqm per unit); Class B 10 m at every hazard (5-B/10-B/40-B, 200/100/75 sqm per unit); higher-rated units permitted up to 15 m; Class D 15 m from the hazard. The previous 23 m figure is the NFPA 10 (US) convention and appears in the RIRR only for consumer-fireworks retail (CFRS) facilities. VenFlo enforces 15 m as the outer ceiling and reports the hazard/rating-dependent limits as unverified.",
     "exit_clearance_1_5m": "VENFLO DESIGN RULE - conservative operating rule keeping egress access unobstructed (RIRR Rule 10 sec 10.2.5.2 requires exit access to remain unobstructed)."
   }
 }

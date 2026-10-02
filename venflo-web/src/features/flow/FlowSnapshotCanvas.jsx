@@ -1,0 +1,150 @@
+import { useEffect, useRef, useState } from 'react';
+import { Stage, Layer, Group, Rect, Text, Circle } from 'react-konva';
+import BlueprintVenue from '../canvas/BlueprintVenue';
+import { resolveVenueGeometry } from '../../utils/venueGeometry';
+import { formatSeconds, heatColor } from './heat';
+
+export default function FlowSnapshotCanvas({
+  project,
+  venueTypes = [],
+  placements = [],
+  assets = [],
+  heatmap = null,
+  bottleneck = null,
+  heatmapOn = true,
+}) {
+  const venueType = project?.Proj_VenueTypeID
+    ? venueTypes.find((vt) => String(vt.VenuT_ID) === String(project.Proj_VenueTypeID))
+    : null;
+  const resolvedGeometry = resolveVenueGeometry(project, venueType);
+  const bpWidth = resolvedGeometry.width;
+  const bpHeight = resolvedGeometry.height;
+  const bpDoors = resolvedGeometry.doors;
+  const bpWindows = resolvedGeometry.windows;
+
+  const canvasContainerRef = useRef(null);
+  const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const measure = () => {
+      if (canvasContainerRef.current) {
+        setCanvasSize({
+          w: canvasContainerRef.current.clientWidth,
+          h: canvasContainerRef.current.clientHeight,
+        });
+      }
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, []);
+
+  const totalW = bpWidth + 2.6;
+  const totalH = bpHeight + 3.6;
+  const scale = Math.min(
+    Math.max((canvasSize.w - 40) / totalW, 1),
+    Math.max((canvasSize.h - 40) / totalH, 1)
+  );
+  const offsetX = (canvasSize.w - totalW * scale) / 2 + 1.2 * scale;
+  const offsetY = (canvasSize.h - totalH * scale) / 2 + 1.4 * scale;
+
+  return (
+    <div ref={canvasContainerRef} className="flex-1 bg-white border border-venflo-border rounded-xl relative overflow-hidden" style={{ minHeight: '640px' }}>
+      <div className="absolute inset-0" style={{
+        backgroundImage: 'linear-gradient(rgba(26,43,109,0.07) 1px, transparent 1px), linear-gradient(90deg, rgba(26,43,109,0.07) 1px, transparent 1px)',
+        backgroundSize: '24px 24px',
+      }} />
+      <div className="absolute top-4 left-1/2 -translate-x-1/2 text-[11px] font-bold text-venflo-text-soft tracking-[0.04em] flex items-center gap-1.5 whitespace-nowrap">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 2v20M4.5 6l15 12M19.5 6l-15 12" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
+        {(project?.Proj_VenueName || 'VENUE').toUpperCase()} · POST-RUN SNAPSHOT
+      </div>
+
+      {canvasSize.w > 0 && (
+        <Stage width={canvasSize.w} height={canvasSize.h}>
+          <Layer>
+            <Group x={offsetX} y={offsetY}>
+              <BlueprintVenue
+                width={bpWidth} height={bpHeight}
+                doors={bpDoors} windows={bpWindows}
+                columns={resolvedGeometry.columns}
+                boundary={resolvedGeometry.boundary}
+                scale={scale}
+                interactive={false}
+              />
+              {/* Placed assets — read-only */}
+              {placements.map((p) => {
+                const asset = assets.find((as) => String(as.Asset_ID) === String(p.AsstP_AssetID));
+                if (!asset) return null;
+                const w = (p.AsstP_Width || asset.Asset_Dimensions?.width || 1) * scale;
+                const h = (p.AsstP_Height || asset.Asset_Dimensions?.height || 1) * scale;
+                const color = asset.Asset_Color || '#888888';
+                return (
+                  <Group key={p.AsstP_ID} x={p.AsstP_X * scale} y={p.AsstP_Y * scale} listening={false}>
+                    {/* Rotation about the asset centre — what the simulation
+                        engine treated as an obstacle when the run was made. */}
+                    <Group x={w / 2} y={h / 2} offsetX={w / 2} offsetY={h / 2}
+                      rotation={p.AsstP_Rotation || 0}>
+                      <Rect width={w} height={h} fill={color + '1F'} stroke="#1B1D29" strokeWidth={1.5} cornerRadius={2} />
+                      <Text text={p.AsstP_Label || asset.Asset_Name || ''} fontSize={9} fill="#1B1D29"
+                        width={w} height={h} align="center" verticalAlign="middle" wrap="char" fontStyle="bold" />
+                    </Group>
+                  </Group>
+                );
+              })}
+              {/* Heatmap overlay — one rect per 1 m cell */}
+              {heatmapOn && heatmap?.grid && (
+                <Group listening={false}>
+                  {heatmap.grid.map((v, i) => {
+                    const color = heatColor(heatmap.max > 0 ? v / heatmap.max : 0);
+                    if (!color) return null;
+                    const cx = i % heatmap.gx;
+                    const cy = Math.floor(i / heatmap.gx);
+                    return (
+                      <Rect
+                        key={i}
+                        x={cx * heatmap.cell * scale}
+                        y={cy * heatmap.cell * scale}
+                        width={heatmap.cell * scale}
+                        height={heatmap.cell * scale}
+                        fill={color}
+                        opacity={0.45}
+                      />
+                    );
+                  })}
+                </Group>
+              )}
+              {/* Bottleneck marker */}
+              {bottleneck?.cell && (
+                <Group listening={false} x={bottleneck.cell[0] * scale} y={bottleneck.cell[1] * scale}>
+                  <Circle radius={5} fill="#D33B3B" />
+                  <Circle radius={10} stroke="#D33B3B" strokeWidth={1.4} dash={[3, 2]} />
+                  <Group x={12} y={-8}>
+                    <Rect width={64} height={16} fill="white" opacity={0.92} cornerRadius={3} />
+                    <Text width={64} height={16} align="center" verticalAlign="middle"
+                      text={`${bottleneck.count} peak`} fontSize={9} fill="#D33B3B" fontStyle="bold" />
+                  </Group>
+                </Group>
+              )}
+            </Group>
+          </Layer>
+        </Stage>
+      )}
+
+      {/* Heatmap hint */}
+      {bottleneck && (
+        <div className="absolute bottom-3.5 left-3.5 bg-white border border-venflo-border rounded-lg shadow-[0_6px_18px_rgba(10,15,40,0.10)] px-3 py-2 text-[11px] font-semibold text-venflo-text max-w-[250px] leading-relaxed">
+          Heaviest congestion near the <b className="text-venflo-red">{bottleneck.zone}</b> zone —
+          {bottleneck.count} agents packed a single 1 m² cell at {formatSeconds((bottleneck.step || 0) * 0.1)}.
+        </div>
+      )}
+
+      {/* Scale bar */}
+      <div className="absolute bottom-4 right-4 flex items-center gap-2 text-[10px] text-venflo-text-soft font-semibold">
+        <div className="flex items-center">
+          <span className="w-[26px] h-1 bg-venflo-text inline-block" />
+          <span className="w-[26px] h-1 bg-venflo-border border border-venflo-text inline-block" />
+        </div>
+        0&nbsp;&nbsp;&nbsp;5m
+      </div>
+    </div>
+  );
+}

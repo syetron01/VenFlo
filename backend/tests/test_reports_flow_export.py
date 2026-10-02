@@ -1,0 +1,126 @@
+"""Flow analytics export contents: CSV parity + PDF generation + limitations.
+
+Run with:  .venv/Scripts/python.exe -m pytest tests/test_reports_flow_export.py -v
+"""
+
+import csv
+import io
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from app.simulation.flow_export import (  # noqa: E402
+    build_flow_csv,
+    build_flow_pdf,
+    flow_limitations,
+    flow_meta,
+)
+
+
+def make_payload(**overrides):
+    payload = {
+        "phase": "Lunch Break",
+        "engine": "builtin-sfm",
+        "config": {
+            "speed_multiplier": 1.0,
+            "zone_distribution": {"food": 60, "comfort": 20, "exit": 20},
+            "spawn_points": [[1, 1], [2, 2]],
+        },
+        "metrics": {
+            "agent_count": 100,
+            "requested_occupancy": 100,
+            "spawn_failed_count": 0,
+            "ejected_count": 0,
+            "seat_capacity": 80,
+            "unseated_count": 20,
+            "seated_static_count": 30,
+            "participant_count": 70,
+            "occupant_load": 100,
+            "crowd_reach_percent": 87.5,
+            "avg_time_to_zone": 42.3,
+            "max_crowd_count": 25,
+            "nearest_exit_dist": 6.4,
+            "rset": 95.2,
+            "aset": 182.0,
+            "aset_model": "placeholder-linear-area",
+            "sim_seconds": 300.0,
+        },
+        "heatmap": {
+            "grid": [0, 0.5, 1.0, 0, 0.25, 0],
+            "gx": 3,
+            "gy": 2,
+            "cell": 1.0,
+            "max": 1.0,
+        },
+        "per_minute": [
+            {"t": 0, "active": 70, "seated": 30, "zones": {"food": 40}},
+            {"t": 60, "active": 55, "seated": 30, "zones": {"food": 30}},
+        ],
+        "bottleneck": {"cell": [1.0, 0.5], "count": 25, "zone": "food", "step": 120},
+    }
+    payload.update(overrides)
+    return payload
+
+
+def make_run():
+    return SimpleNamespace(Sim_ID=7, Proj_ID=2, Sim_EventPhase="Lunch Break",
+                           Sim_RunAt=datetime(2026, 5, 1, 10, 0, tzinfo=timezone.utc))
+
+
+def make_project():
+    return SimpleNamespace(Proj_Name="Gala Night", Proj_VenueName="Grand Ballroom")
+
+
+def test_build_flow_csv_keeps_metric_rows():
+    rows = list(csv.reader(io.StringIO(build_flow_csv(make_payload(), 7).decode("utf-8"))))
+    flat = ["|".join(r) for r in rows]
+    assert "Run ID|7" in flat
+    assert "RSET (s)|95.2" in flat
+    assert "ASET Model|placeholder-linear-area" in flat
+    assert any(r.startswith("Time (s)|Walking Crowd") for r in flat)
+    assert "Zone Distribution (%)|Value" in flat
+
+
+def test_build_flow_csv_guards_formula_values():
+    payload = make_payload(phase="=CMD()",
+                           config={"speed_multiplier": 1.0, "zone_distribution": {"=A1": 100}})
+    text = build_flow_csv(payload, 7).decode("utf-8")
+    assert "'=CMD()" in text
+    assert "'=A1" in text
+
+
+def test_build_flow_pdf_generates_bytes():
+    pdf = build_flow_pdf(make_payload(), make_run(), make_project())
+    assert pdf.startswith(b"%PDF")
+    assert len(pdf) > 1000
+
+
+def test_build_flow_pdf_survives_missing_payload_sections():
+    pdf = build_flow_pdf({}, make_run(), make_project())
+    assert pdf.startswith(b"%PDF")
+
+
+def test_flow_meta_preserves_missing_values():
+    meta = flow_meta({}, make_run())
+    assert meta["sim_id"] == 7
+    assert meta["phase"] == "Lunch Break"
+    assert meta["agent_count"] is None
+    assert meta["rset"] is None
+
+
+def test_flow_limitations_report_integrity_problems():
+    payload = make_payload()
+    payload["metrics"].update({"requested_occupancy": 480, "agent_count": 100,
+                               "ejected_count": 3, "spawn_failed_count": 2})
+    lines = flow_limitations(payload)
+    assert any("Only 100 of 480" in line for line in lines)
+    assert any("lost to the venue geometry" in line for line in lines)
+    assert any("could not be placed" in line for line in lines)
+    assert any("placeholder-linear-area" in line for line in lines)
+
+
+def test_flow_limitations_silent_on_clean_run():
+    assert flow_limitations({"metrics": {"agent_count": 100, "requested_occupancy": 100}}) == []

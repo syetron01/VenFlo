@@ -54,15 +54,6 @@ export const createRun = createAsyncThunk(
   }
 );
 
-/** Premium: downloads the CSV to cache and returns its `file://` URI for sharing. */
-export const exportRunCsv = createAsyncThunk('simulation/exportRunCsv', async (runId: number, { rejectWithValue }) => {
-  try {
-    return await simulationApi.exportCsv(runId);
-  } catch (err) {
-    return rejectWithValue((err as Error).message);
-  }
-});
-
 const simulationSlice = createSlice({
   name: 'simulation',
   initialState,

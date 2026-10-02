@@ -5,13 +5,14 @@ Prefix: /admin — all guarded with require_admin.
 
 import json
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, EmailStr
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, update, delete, or_
 from app.models import User, SystemLog, FireCodeRule, FireCodeRuleVersion
 from app.auth.middleware import get_current_user, require_admin
 from app.notifications.service import notify_regulatory_update
+from app.platform_health import run_platform_health_checks
 from app.system_log import write_log
 from database import get_db
 
@@ -236,6 +237,25 @@ async def update_admin_settings(
 ):
     _admin_settings_store.update(body.settings)
     return _admin_settings_store
+
+
+# ========================================================================
+# PLATFORM HEALTH (admin diagnostics)
+# ========================================================================
+@router.get("/health")
+async def platform_health(
+    response: Response,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Detailed, read-only platform health for the System Command Center.
+
+    Admin-only — the public `/health` endpoint remains a bare liveness check.
+    Always returns 200 with a `status` field so the diagnostics UI can render
+    degraded/unavailable results instead of treating them as request errors.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    return await run_platform_health_checks(db)
 
 
 # ========================================================================

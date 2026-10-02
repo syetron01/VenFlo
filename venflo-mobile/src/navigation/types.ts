@@ -12,7 +12,7 @@ export type ProjectStackParamList = {
   Simulation: { projectId: number };
   FlowAnalytics: { projectId: number };
   ShareProject: { projectId: number };
-  ProjectStats: { projectId: number };
+  Reports: { projectId: number };
 };
 
 export type SettingsStackParamList = {

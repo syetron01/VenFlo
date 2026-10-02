@@ -22,6 +22,8 @@ import { assistantApi } from '../../api/endpoints';
 import { fetchPlacementsAsync, fetchProjects } from '../../store/projectSlice';
 import LayoutPreview from '../canvas/LayoutPreview';
 import LayoutAssistant from './LayoutAssistant';
+import ReviewNotices from './ReviewNotices';
+import { resolveVenueGeometry } from '../../utils/venueGeometry';
 
 export default function ReviewConfirm() {
   const { id } = useParams();
@@ -107,11 +109,20 @@ export default function ReviewConfirm() {
 
   const score = summary?.score ?? solved?.summary?.score ?? null;
   const failing = (summary?.checks || []).filter((c) => c.status === 'fail');
+  // Warnings are real findings too — the extinguisher check reports the RIRR
+  // limits it cannot evaluate as a warning, so "all checks pass" is only true
+  // when nothing at all is non-passing.
+  const warnings = (summary?.checks || []).filter((c) => c.status === 'warn');
+  const needsReview = failing.length + warnings.length;
   const guests = seating?.planned_guests ?? project?.Proj_Occupancy ?? 0;
   const seats = seating?.seats_placed ?? 0;
+  const resolvedGeometry = resolveVenueGeometry(project, venueType);
   const dims = venue
     ? { width: venue.width, height: venue.height }
-    : venueType?.VenuT_Dimensions || { width: 20, height: 15 };
+    : { width: resolvedGeometry.width, height: resolvedGeometry.height };
+  const geometryLimitations = venue?.geometry_limitations?.length
+    ? venue.geometry_limitations
+    : resolvedGeometry.limitations;
   const area = Math.round(dims.width * dims.height * 10) / 10;
 
   return (
@@ -245,15 +256,15 @@ export default function ReviewConfirm() {
                   : guests ? `of ${guests} guests` : 'no headcount set',
               },
               { label: 'Assets', value: `${placedAssets.length}`, sub: 'on the plan' },
-              {
-                label: 'RA 9514',
-                value: noRoom || score == null ? '—' : `${score}%`,
-                sub: noRoom ? 'needs a room first'
-                  : score == null ? 'not checked'
-                  : failing.length ? `${failing.length} check${failing.length === 1 ? '' : 's'} failing`
-                  : 'all checks pass',
-                bad: !noRoom && failing.length > 0,
-              },
+                {
+                  label: 'RA 9514',
+                  value: noRoom || score == null ? '—' : `${score}%`,
+                  sub: noRoom ? 'needs a room first'
+                    : score == null ? 'not checked'
+                    : needsReview ? `${needsReview} check${needsReview === 1 ? '' : 's'} need review`
+                    : 'all checks pass',
+                  bad: !noRoom && failing.length > 0,
+                },
             ].map((tile) => (
               <div key={tile.label} className="bg-white border border-venflo-border rounded-xl px-4 py-3">
                 <p className="text-[10px] font-bold text-venflo-text-soft tracking-[0.06em] uppercase">{tile.label}</p>
@@ -264,6 +275,17 @@ export default function ReviewConfirm() {
               </div>
             ))}
           </div>
+
+          {/* What Auto-Arrange could not do safely, the placement limits it
+              could not verify, and any check that needs review. */}
+          {/* Where the room came from and what about it is unverified. */}
+          {geometryLimitations.length > 0 && (
+            <div className="bg-venflo-accent-light border border-venflo-accent rounded-lg p-3.5 text-[12px] leading-relaxed text-venflo-accent">
+              {geometryLimitations.join(' ')}
+            </div>
+          )}
+
+          <ReviewNotices notes={solved?.notes} failing={failing} warnings={warnings} />
 
           {/* ---------- what is on the plan ---------- */}
           <div className="grid gap-3" style={{ gridTemplateColumns: '1fr 1fr' }}>
@@ -281,7 +303,7 @@ export default function ReviewConfirm() {
                     ['Shape', venueType?.VenuT_Shape === 'irregular' ? 'Irregular' : 'Rectangular'],
                     ['Occupancy class', summary?.occupancy_class_label || '—'],
                     ['Legal occupant load', summary?.max_occupant_load ? `${summary.max_occupant_load} people` : '—'],
-                    ['Egress doors', venue ? `${(venue.doors || []).filter((d) => ['entrance', 'exit'].includes(d.type)).length}` : '—'],
+                    ['Egress doors', `${((venue?.doors || resolvedGeometry.doors) || []).filter((d) => ['entrance', 'exit'].includes(d.type)).length}`],
                   ]),
                 ].map(([k, v]) => (
                   <div key={k} className="flex justify-between gap-3">
@@ -325,14 +347,6 @@ export default function ReviewConfirm() {
               )}
             </div>
           </div>
-
-          {failing.length > 0 && (
-            <div className="bg-venflo-red-tint border border-red-200 rounded-lg p-3.5 text-[12.5px] text-venflo-red">
-              <span className="font-semibold">Failing RA 9514 checks:</span>{' '}
-              {failing.map((c) => `${c.title} (${c.detail})`).join('; ')}. Ask the assistant why,
-              or resolve them on the Constraint Analysis screen.
-            </div>
-          )}
         </div>
 
         {/* ---------- the assistant ---------- */}

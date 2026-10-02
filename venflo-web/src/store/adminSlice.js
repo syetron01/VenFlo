@@ -19,6 +19,11 @@ const initialState = {
     ipAllowlisting: false,
     alertThreshold: { severity: 'critical', count: 5, window: 'Per hour', notify: 'Email + In-app' },
   },
+  // Admin-only platform diagnostics. A failed refresh keeps the previous
+  // report so the UI can still show the last real result (marked stale).
+  platformHealth: null,
+  healthStatus: 'idle',   // idle | loading | succeeded | failed
+  healthError: null,
   status: 'idle',
   error: null,
 };
@@ -94,6 +99,20 @@ export const updateAdminSettingsAsync = createAsyncThunk(
       return await adminApi.updateSettings(settings);
     } catch (err) {
       return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const fetchPlatformHealth = createAsyncThunk(
+  'admin/fetchPlatformHealth',
+  async (_, { rejectWithValue }) => {
+    try {
+      return await adminApi.getPlatformHealth();
+    } catch (err) {
+      if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+        return rejectWithValue('Health check timed out. The server did not respond in time.');
+      }
+      return rejectWithValue(err?.message || 'Platform health check failed.');
     }
   }
 );
@@ -191,6 +210,19 @@ const adminSlice = createSlice({
       })
       .addCase(updateAdminSettingsAsync.fulfilled, (state, action) => {
         state.adminSettings = { ...state.adminSettings, ...action.payload };
+      })
+      .addCase(fetchPlatformHealth.pending, (state) => {
+        state.healthStatus = 'loading';
+        state.healthError = null;
+      })
+      .addCase(fetchPlatformHealth.fulfilled, (state, action) => {
+        state.healthStatus = 'succeeded';
+        state.platformHealth = action.payload;
+        state.healthError = null;
+      })
+      .addCase(fetchPlatformHealth.rejected, (state, action) => {
+        state.healthStatus = 'failed';
+        state.healthError = action.payload || 'Platform health check failed.';
       });
   },
 });

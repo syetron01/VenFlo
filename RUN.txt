@@ -25,6 +25,9 @@ copy .env.example .env          # one-time; adjust DATABASE_URL password if need
 
 .venv\Scripts\python -m uvicorn app.main:app --port 8000
 
+# While developing, add --reload so new routers/code are picked up without a
+# manual restart. New migrations still need: .venv\Scripts\python init_db.py
+
 Verify: http://localhost:8000/docs
 
 Seeded dev logins (migration 002):

@@ -1,12 +1,11 @@
 import { useEffect } from 'react';
-import { Outlet, NavLink, useNavigate, useLocation, useParams } from 'react-router-dom';
+import { Outlet, NavLink, useNavigate, useLocation, useMatch } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { logout } from '../store/authSlice';
 import { fetchProjects } from '../store/projectSlice';
 import { fetchAssets, fetchVenueTypes } from '../store/assetSlice';
 import { fetchRules, fetchArticles, fetchGuidelines, fetchOccupancyFactors } from '../store/complianceSlice';
 import { fetchNotifications } from '../store/notificationSlice';
-import FloatingAssistant from '../features/assistant/FloatingAssistant';
 
 /* ---------- Top navbar: the three top-level destinations ---------- */
 const topnavLinks = [
@@ -46,7 +45,7 @@ const sectionSidebars = {
 // Pages that trade the 220px menu for the narrow workflow rail. Review &
 // Confirm joined them when it became a working screen — a floor plan and a
 // chat panel side by side need the width.
-const workflowPaths = ['editor', 'compliance', 'simulation', 'flow-analytics', 'share', 'review'];
+const workflowPaths = ['editor', 'compliance', 'simulation', 'flow-analytics', 'reports', 'share', 'review'];
 
 /* ---------- Inline SVG icon components matching the HTML prototype exactly ---------- */
 function IconProjects({ size = 16 }) {
@@ -173,13 +172,17 @@ function IconShare({ size = 16 }) {
   );
 }
 
-const tileIconMap = { layout: IconLayout, compliance: IconCompliance, analytics: IconAnalytics, sim: IconSim, share: IconShare };
+const tileIconMap = { layout: IconLayout, compliance: IconCompliance, analytics: IconAnalytics, sim: IconSim, reports: IconClipboard, share: IconShare };
 
 export default function PlannerLayout() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const location = useLocation();
-  const { id } = useParams(); // project ID from /planner/projects/:id/...
+  // The layout route owns no :id param, so read it from the matched child path;
+  // useParams() here is always empty and made every rail tile fall back to the
+  // project list.
+  const projectMatch = useMatch('/planner/projects/:id/*');
+  const id = projectMatch?.params?.id;
   const { currentUser } = useSelector((state) => state.auth);
   const { notifications } = useSelector((state) => state.notifications);
   const unreadCount = notifications.filter((n) => !n.Notif_IsRead && n.Notif_UserID === currentUser?.User_ID).length;
@@ -221,6 +224,9 @@ export default function PlannerLayout() {
     { to: id ? `/planner/projects/${id}/compliance` : '/planner/projects', label: 'Violation\nCheck', sub: 'Verify', icon: 'compliance' },
     { to: id ? `/planner/projects/${id}/flow-analytics` : '/planner/projects', label: 'Heat Map', sub: 'Analyze', icon: 'analytics' },
     { to: id ? `/planner/projects/${id}/simulation` : '/planner/projects', label: 'Simulation', sub: 'Simulate', icon: 'sim' },
+    // Reports freezes what the steps above produced: version statistics, the
+    // compliance audit, and a completed flow run.
+    { to: id ? `/planner/projects/${id}/reports` : '/planner/projects', label: 'Reports', sub: 'Export', icon: 'reports' },
     // Final step: publish the venue's Emergency Response Brief so on-site
     // responders can reach the plan without an account.
     { to: id ? `/planner/projects/${id}/share` : '/planner/projects', label: 'Share\nLayout', sub: 'Deploy', icon: 'share' },
@@ -391,13 +397,6 @@ export default function PlannerLayout() {
           <Outlet />
         </main>
       </div>
-
-      {/* The Layout Assistant floats over the workflow screens. It lives here,
-          outside <main>, so that moving between Layout, Constraint Analysis,
-          Simulation and Flow Analytics never unmounts it — which is what keeps
-          the conversation going across the whole workflow. It decides for
-          itself which routes it belongs on and renders nothing elsewhere. */}
-      <FloatingAssistant />
     </div>
   );
 }

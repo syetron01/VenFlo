@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { updateAdminSettings, toggleMaintenanceMode, flushLogs } from '../../store/adminSlice';
+import { updateAdminSettings, toggleMaintenanceMode, flushLogs, fetchPlatformHealth } from '../../store/adminSlice';
 import { adminApi } from '../../api/endpoints';
+import PlatformHealthPanel from './PlatformHealthPanel';
 
 function ToggleSwitch({ checked, onChange, disabled = false }) {
   return (
@@ -15,7 +16,7 @@ function ToggleSwitch({ checked, onChange, disabled = false }) {
 
 export default function AdminSettings() {
   const dispatch = useDispatch();
-  const { adminSettings } = useSelector((state) => state.admin);
+  const { adminSettings, platformHealth, healthStatus, healthError } = useSelector((state) => state.admin);
   const { fireCodeRules } = useSelector((state) => state.compliance);
   const [toast, setToast] = useState('');
   const [showRotateKeys, setShowRotateKeys] = useState(false);
@@ -131,33 +132,20 @@ export default function AdminSettings() {
         </div>
       </div>
 
-      {/* Rule Engine Health & Diagnostics */}
+      {/* Rule Engine Health & Diagnostics — real, admin-only read-only probes.
+          Uptime, average API latency, queued jobs, and per-category health have
+          no measurement source and live under "Additional monitoring".
+          The old Run Diagnostics button and hardcoded module list were removed
+          in ac4405e; this panel is backed by GET /admin/health. */}
       <div className="bg-white rounded-xl border border-venflo-border p-6">
-        <div className="flex items-center justify-between mb-1">
-          <h2 className="text-[15px] font-bold text-venflo-gray-900">Rule Engine Health &amp; Diagnostics</h2>
-          {/* "Run Diagnostics" removed: it was a 1.2s timer that always
-              reported "All engine modules healthy" without checking anything. */}
-        </div>
-        {/* Previously listed four hardcoded module statuses with invented
-            parameter counts and sync times ("64 active parameters", "last
-            synced 2 hours ago"). No health probe exists, so this now reports
-            only what is actually known: the live rule set. */}
-        <p className="text-[11.5px] text-venflo-text-soft mb-4">Deterministic, rule-based validation engine (RA 9514).</p>
-        <div className="space-y-3">
-          <div className="flex items-center gap-3">
-            <span className="w-2.5 h-2.5 rounded-full flex-shrink-0 bg-venflo-green" />
-            <div className="flex-1">
-              <p className="text-[13.5px] font-semibold text-venflo-gray-900">Fire Code Rule Set</p>
-              <p className="text-[11px] text-venflo-text-soft">
-                {fireCodeRules.length} active {fireCodeRules.length === 1 ? 'rule' : 'rules'} loaded from the database
-              </p>
-            </div>
-            <span className="text-[12px] font-bold text-venflo-green">Loaded</span>
-          </div>
-          <p className="text-[11px] text-venflo-text-soft pt-1">
-            Per-module health monitoring is not implemented yet.
-          </p>
-        </div>
+        <h2 className="text-[15px] font-bold text-venflo-gray-900 mb-1">Rule Engine Health &amp; Diagnostics</h2>
+        <p className="text-[11.5px] text-venflo-text-soft mb-4">Deterministic, rule-based validation engine (RA 9514). Read-only probes of API availability, database connectivity, and Fire Code rule loading.</p>
+        <PlatformHealthPanel
+          report={platformHealth}
+          status={healthStatus}
+          error={healthError}
+          onRefresh={() => dispatch(fetchPlatformHealth())}
+        />
       </div>
 
       {/* Security & Access */}

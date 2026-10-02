@@ -8,6 +8,7 @@ import BlueprintVenue from './BlueprintVenue';
 import DragMeasureOverlay from './DragMeasureOverlay';
 import AssetPlacementChat from './AssetPlacementChat';
 import SaveVersionModal from '../planner/SaveVersionModal';
+import { doorOrientation, resolveVenueGeometry } from '../../utils/venueGeometry';
 
 const SCALE = 25;
 
@@ -116,23 +117,20 @@ export default function LayoutEditor() {
   // session that was premium.
   const isFree = currentUser?.User_Tier === 'free';
 
-  /* ---- Blueprint state: dims + doors + windows (persisted in Proj_CustomDimensions) ---- */
-  const defaultBlueprint = (w, h) => ({
-    width: w,
-    height: h,
-    doors: [
-      { id: 'd1', wall: 'bottom', position: w / 2, width: 1.2, type: 'entrance', hinge: 'left', swing: 'inward' },
-      { id: 'd2', wall: 'top', position: w * 0.75, width: 0.91, type: 'exit', hinge: 'left', swing: 'outward' },
-    ],
-    windows: [
-      { id: 'w1', wall: 'left', position: h * 0.25, width: 1.5 },
-      { id: 'w2', wall: 'left', position: h * 0.75, width: 1.5 },
-      { id: 'w3', wall: 'right', position: h * 0.25, width: 1.5 },
-      { id: 'w4', wall: 'right', position: h * 0.75, width: 1.5 },
-    ],
-  });
+  /* ---- Blueprint state: resolved geometry (project custom > template > default) ----
+     One resolver shared with the other screens and mirrored by the backend, so
+     the canvas draws exactly the room the compliance engine measures. */
+  const resolvedGeometry = resolveVenueGeometry(project, venueType);
+  const irregularBoundary = resolvedGeometry.boundary?.kind === 'polygon';
 
-  const [blueprint, setBlueprint] = useState(defaultBlueprint(20, 15));
+  const [blueprint, setBlueprint] = useState({
+    width: resolvedGeometry.width,
+    height: resolvedGeometry.height,
+    doors: resolvedGeometry.doors,
+    windows: resolvedGeometry.windows,
+    columns: resolvedGeometry.columns,
+    boundary: resolvedGeometry.boundary,
+  });
   const [selectedElement, setSelectedElement] = useState(null); // { kind: 'door'|'window', id }
   const bpTimerRef = useRef(null);
   // A chat turn is answered by a callback captured when the planner hit send.
@@ -149,37 +147,30 @@ export default function LayoutEditor() {
   const [panMode, setPanMode] = useState(false);
 
   useEffect(() => {
+    const resolved = resolveVenueGeometry(project, venueType);
+    const next = {
+      width: resolved.width,
+      height: resolved.height,
+      doors: resolved.doors,
+      windows: resolved.windows,
+      columns: resolved.columns,
+      boundary: resolved.boundary,
+    };
+    setBlueprint(next);
+    /* Write the default room down only when the project has neither its own
+       openings nor a venue template. A template keeps supplying the room (so an
+       administrator's later edit still reaches this project); the moment the
+       planner edits, the write below turns the room into project geometry, and
+       project geometry is what every consumer then measures. */
     const custom = project?.Proj_CustomDimensions;
-    const vtDims = venueType?.VenuT_Dimensions;
-    let base = { width: 20, height: 15 };
-    if (custom && (custom.width || custom.height)) base = { width: custom.width || 20, height: custom.height || 15 };
-    else if (vtDims && (vtDims.width || vtDims.height)) base = { width: vtDims.width || 20, height: vtDims.height || 15 };
-    if (custom?.doors || custom?.windows) {
-      setBlueprint({
-        width: base.width,
-        height: base.height,
-        doors: custom.doors || [],
-        windows: custom.windows || [],
+    const customHasOpenings = Boolean(custom && ('doors' in custom || 'windows' in custom));
+    if (project?.Proj_ID && !project?.Proj_VenueTypeID && !customHasOpenings) {
+      persistBlueprint({
+        width: next.width,
+        height: next.height,
+        doors: next.doors,
+        windows: next.windows,
       });
-    } else {
-      const seeded = defaultBlueprint(base.width, base.height);
-      setBlueprint(seeded);
-      /* Write it down. Until now this room existed only in the browser: the
-         canvas drew it, assets were placed into it and the planner reasonably
-         took it for their floor plan, but nothing was stored, so the server
-         still believed the project had no room. The compliance engine and the
-         solver papered over that with the same defaults; the assistant did
-         not, and refused to work — "tell me about the room first" about a room
-         the planner was looking at.
-
-         Saving the room the moment it is drawn makes the canvas and the server
-         agree, which is the only version of this that is not a lie somewhere.
-
-         Only when there is no venue template either. A project that has one
-         already has a room the server knows about, and copying the template's
-         dimensions onto the project would quietly stop it following that
-         template if an administrator ever edited it. */
-      if (project?.Proj_ID && !project?.Proj_VenueTypeID) persistBlueprint(seeded);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project?.Proj_ID, project?.Proj_CustomDimensions, venueType?.VenuT_ID]);
@@ -187,6 +178,9 @@ export default function LayoutEditor() {
   const wallLength = (wall) => (wall === 'bottom' || wall === 'top' ? blueprint.width : blueprint.height);
 
   const clampToWall = (wall, position, width) => {
+    // Template openings on an irregular boundary carry an `edge`, not a wall;
+    // their position is clamped by the admin editor, not here.
+    if (!wall) return position;
     const margin = 0.5;
     const len = wallLength(wall);
     const min = margin + width / 2;
@@ -529,10 +523,8 @@ export default function LayoutEditor() {
     dispatch(setFocus([Math.round(xM * 10) / 10, Math.round(yM * 10) / 10]));
   };
 
-  /* Escape-to-disarm is owned by FloatingAssistant, which stays mounted in the
-     planner shell even while it stands down on this screen. The inline Asset
-     chat arms the same shared pick mode, so the key works wherever the planner
-     is looking. */
+  /* Escape-to-disarm is owned by the Asset tab's chat, which arms the shared
+     pick mode in the first place. */
 
   /* Arranges the assets already on the canvas — it never invents any, so
      with nothing placed there is nothing for it to do and the button says so
@@ -812,12 +804,16 @@ export default function LayoutEditor() {
                       height={blueprint.height}
                       doors={blueprint.doors}
                       windows={blueprint.windows}
+                      columns={blueprint.columns}
+                      boundary={blueprint.boundary}
                       scale={SCALE}
                       /* Doors and windows stop click events reaching the stage,
                          so they have to stand down while the picker is armed —
                          otherwise a point chosen over a doorway selects the
-                         door instead. */
-                      interactive={!pickMode}
+                         door instead. An irregular template's boundary is
+                         view-only here: structural edits stay in Display
+                         Management until polygon-aware editing exists. */
+                      interactive={!pickMode && !irregularBoundary}
                       selected={selectedElement}
                       onSelect={setSelectedElement}
                       onMove={moveElement}
@@ -982,26 +978,37 @@ export default function LayoutEditor() {
                 ))}
               </select>
 
+              {resolvedGeometry.limitations.length > 0 && (
+                <div className="mb-4 rounded-lg border border-venflo-accent/40 bg-venflo-accent-light p-2.5 text-[11px] leading-relaxed text-venflo-accent">
+                  {resolvedGeometry.limitations.map((line) => (
+                    <p key={line} className="mb-1 last:mb-0">{line}</p>
+                  ))}
+                </div>
+              )}
+
               <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Room Dimensions</p>
               <div className="flex gap-2 mb-4">
                 <div className="flex-1">
                   <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Width (m)</label>
                   <input type="number" min="5" max="60" step="0.5" value={blueprint.width}
+                    disabled={irregularBoundary}
                     onChange={(e) => handleVenueDimChange('width', e.target.value)}
-                    className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue" />
+                    className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue disabled:bg-[#F7F8FC] disabled:text-venflo-text-soft" />
                 </div>
                 <div className="flex-1">
                   <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Height (m)</label>
                   <input type="number" min="5" max="60" step="0.5" value={blueprint.height}
+                    disabled={irregularBoundary}
                     onChange={(e) => handleVenueDimChange('height', e.target.value)}
-                    className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue" />
+                    className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue disabled:bg-[#F7F8FC] disabled:text-venflo-text-soft" />
                 </div>
               </div>
 
               {/* ---- DOORS ---- */}
               <div className="flex items-center justify-between mb-1.5">
                 <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Doors ({blueprint.doors.length})</p>
-                <button onClick={addDoor} className="text-[11px] font-bold text-venflo-blue hover:underline">+ Add Door</button>
+                <button onClick={addDoor} disabled={irregularBoundary}
+                  className="text-[11px] font-bold text-venflo-blue hover:underline disabled:text-venflo-gray-300 disabled:no-underline">+ Add Door</button>
               </div>
               <div className="space-y-1.5 mb-4">
                 {blueprint.doors.map((d) => (
@@ -1016,7 +1023,8 @@ export default function LayoutEditor() {
                       <span className="font-normal text-venflo-text-soft"> · {d.wall} · {d.width}m</span>
                     </span>
                     <button onClick={(e) => { e.stopPropagation(); removeElement('door', d.id); }}
-                      className="text-venflo-red font-bold hover:underline text-[12px]">✕</button>
+                      disabled={irregularBoundary}
+                      className="text-venflo-red font-bold hover:underline text-[12px] disabled:text-venflo-gray-300 disabled:no-underline">✕</button>
                   </div>
                 ))}
               </div>
@@ -1024,7 +1032,8 @@ export default function LayoutEditor() {
               {/* ---- WINDOWS ---- */}
               <div className="flex items-center justify-between mb-1.5">
                 <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Windows ({blueprint.windows.length})</p>
-                <button onClick={addWindow} className="text-[11px] font-bold text-venflo-blue hover:underline">+ Add Window</button>
+                <button onClick={addWindow} disabled={irregularBoundary}
+                  className="text-[11px] font-bold text-venflo-blue hover:underline disabled:text-venflo-gray-300 disabled:no-underline">+ Add Window</button>
               </div>
               <div className="space-y-1.5 mb-4">
                 {blueprint.windows.map((w) => (
@@ -1039,13 +1048,14 @@ export default function LayoutEditor() {
                       <span className="font-normal text-venflo-text-soft"> · {w.wall} · {w.width}m</span>
                     </span>
                     <button onClick={(e) => { e.stopPropagation(); removeElement('window', w.id); }}
-                      className="text-venflo-red font-bold hover:underline text-[12px]">✕</button>
+                      disabled={irregularBoundary}
+                      className="text-venflo-red font-bold hover:underline text-[12px] disabled:text-venflo-gray-300 disabled:no-underline">✕</button>
                   </div>
                 ))}
               </div>
 
               {/* ---- Element edit form ---- */}
-              {editingElement && (
+              {editingElement && !irregularBoundary && (
                 <div className="border border-venflo-blue/30 bg-venflo-navy-tint/50 rounded-lg p-3 mb-4 space-y-3">
                   <p className="text-[11px] font-bold text-venflo-blue tracking-[0.05em] uppercase">
                     Edit {editingKind === 'door' ? 'Door' : 'Window'}
@@ -1053,7 +1063,10 @@ export default function LayoutEditor() {
                   <div>
                     <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Wall</label>
                     <select value={editingElement.wall}
-                      onChange={(e) => updateElement(editingKind, editingElement.id, { wall: e.target.value })}
+                      onChange={(e) => updateElement(editingKind, editingElement.id, {
+                        wall: e.target.value,
+                        ...(editingKind === 'door' ? { hinge: doorOrientation({ ...editingElement, wall: e.target.value }).hinge } : {}),
+                      })}
                       className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-[13px] text-venflo-text bg-white outline-none">
                       <option value="bottom">Bottom</option>
                       <option value="top">Top</option>
@@ -1090,7 +1103,7 @@ export default function LayoutEditor() {
                       <div className="flex gap-2">
                         <div className="flex-1">
                           <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Hinge</label>
-                          <select value={editingElement.hinge}
+                          <select value={doorOrientation(editingElement).hinge}
                             onChange={(e) => updateElement('door', editingElement.id, { hinge: e.target.value })}
                             className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-[13px] text-venflo-text bg-white outline-none">
                             {editingElement.wall === 'left' || editingElement.wall === 'right' ? (
@@ -1108,7 +1121,7 @@ export default function LayoutEditor() {
                         </div>
                         <div className="flex-1">
                           <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Swing</label>
-                          <select value={editingElement.swing}
+                          <select value={doorOrientation(editingElement).swing}
                             onChange={(e) => updateElement('door', editingElement.id, { swing: e.target.value })}
                             className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-[13px] text-venflo-text bg-white outline-none">
                             <option value="inward">Inward</option>
@@ -1161,8 +1174,7 @@ export default function LayoutEditor() {
               would silently discard them; `hidden` (display:none) removes the
               tab from layout, focus and the accessibility tree. */}
           <div className={`${rightTab === 'asset' ? 'flex' : 'hidden'} p-4 flex-1 flex flex-col min-h-0 overflow-hidden`}>
-              {/* The editor's only assistant: the floating launcher stands
-                  down on this screen (see FloatingAssistant). */}
+              {/* The editor's assistant. */}
               <AssetPlacementChat
                 projectId={id}
                 locked={isFree}

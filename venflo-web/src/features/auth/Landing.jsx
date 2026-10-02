@@ -11,7 +11,7 @@ const SCHEDULE = [
   { metric: 'Exit_Clearance_Min', rule: 'Exit clearance zone', limit: '1.50', unit: 'm', op: 'min', cite: 'RIRR 2019 · 10.2.5.2', level: 'mandatory' },
   { metric: 'Occupant_Load_Factor', rule: 'Occupant load — assembly, no fixed seats', limit: '0.65', unit: 'm²/person', op: 'min', cite: 'RIRR 2019 · Rule 10', level: 'mandatory' },
   { metric: 'Travel_Dist_Max', rule: 'Travel distance to nearest exit', limit: '30.0', unit: 'm', op: 'max', cite: 'RIRR 2019 · 10.2.5', level: 'mandatory' },
-  { metric: 'Extinguisher_Spacing_Max', rule: 'Travel distance to a fire extinguisher', limit: '23.0', unit: 'm', op: 'max', cite: 'NFPA 10 · Class A', level: 'mandatory' },
+  { metric: 'Extinguisher_Spacing_Max', rule: 'Travel distance to a fire extinguisher (outer ceiling)', limit: '15.0', unit: 'm', op: 'max', cite: 'RIRR 2019 · 10.2.6.9 Tables 7–8', level: 'mandatory' },
   { metric: 'DeadEnd_Corridor_Max', rule: 'Dead-end corridor depth', limit: '6.0', unit: 'm', op: 'max', cite: 'NFPA 101 · 7.3.4', level: 'recommended' },
 ];
 

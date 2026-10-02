@@ -197,6 +197,31 @@ lists, no greeting.
 came from. If "simulation" is null, say plainly that no simulation has been run \
 for this project — never estimate an evacuation time."""
 
+COMPLIANCE_ANSWER_PROMPT = """You are the fire-code compliance assistant inside \
+VenFlo, a floor-planning tool for Philippine MICE events. Answer the planner's \
+question about RA 9514 (the Fire Code of the Philippines) and their current layout.
+
+These facts are the ONLY things you know. They come from the live FireCodeRule \
+rows, the curated Fire Code knowledge base, and this project's stored violations:
+
+{facts}
+
+Recent conversation:
+{history}
+
+Question: {question}
+
+Rules you must follow:
+- Use only numbers that appear in the facts. Never estimate, round differently \
+or infer a figure that is not there.
+- Cite the rule section when you quote a threshold.
+- If the facts do not answer the question, say so plainly and name what you can \
+answer instead. Do not speculate about the venue or the fire code.
+- You cannot change the layout. Never tell the planner to move, add or remove \
+assets — say where in VenFlo that is done instead.
+- Two to four sentences. Plain professional English, no markdown, no bullet \
+lists, no greeting."""
+
 
 async def _call(prompt, temperature=0.0):
     key = (settings.GEMINI_API_KEY or "").strip()
@@ -274,5 +299,28 @@ async def compose_answer(question, facts):
         text = (await _call(prompt, temperature=0.2)).strip()
     except (httpx.HTTPError, RuntimeError, KeyError, IndexError) as exc:
         logger.warning("assistant answer fell back to the rule engine text: %s", exc)
+        return None
+    return text or None
+
+
+async def compose_compliance_answer(question, facts, history=None):
+    """Model phrasing of a compliance answer built only from `facts`, or None.
+
+    Same contract as `compose_answer`: the facts block is produced by the rule
+    engine and the knowledge base, the prompt forbids any other number, and a
+    missing key, outage or unusable reply returns None so the caller keeps the
+    deterministic rule text.
+    """
+    if not available():
+        return None
+    prompt = COMPLIANCE_ANSWER_PROMPT.format(
+        facts=json.dumps(facts, indent=2)[:6000],
+        history=_history_block(history),
+        question=question[:500],
+    )
+    try:
+        text = (await _call(prompt, temperature=0.2)).strip()
+    except (httpx.HTTPError, RuntimeError, KeyError, IndexError) as exc:
+        logger.warning("compliance answer fell back to the rule engine text: %s", exc)
         return None
     return text or None

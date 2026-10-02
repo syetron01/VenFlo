@@ -5,8 +5,8 @@ import type { Project } from '../../store/projectSlice';
 
 /**
  * Room size + openings for a project, resolved exactly like the compliance
- * engine and the web canvases: the venue template supplies the base size and
- * the project's custom dimensions override each axis.
+ * engine and the web canvases: project custom geometry first, the venue
+ * template's dimensions and structure second, the default room last.
  */
 export function useBlueprint(project: Project | null | undefined): ResolvedBlueprint {
   const venueTypes = useAppSelector((state) => state.projects.venueTypes);
@@ -14,6 +14,10 @@ export function useBlueprint(project: Project | null | undefined): ResolvedBluep
   return useMemo(() => {
     const venueType =
       project?.Vntyp_ID != null ? venueTypes.find((vt) => vt.Vntyp_ID === project.Vntyp_ID) : undefined;
-    return resolveBlueprint(project?.Proj_CustomDimensions, venueType?.Vntyp_Dimensions);
+    return resolveBlueprint(
+      project?.Proj_CustomDimensions,
+      venueType?.Vntyp_Dimensions,
+      venueType?.Vntyp_StructuralData,
+    );
   }, [project, venueTypes]);
 }

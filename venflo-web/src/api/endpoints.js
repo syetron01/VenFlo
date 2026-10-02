@@ -4,6 +4,7 @@
  */
 
 import { apiFetch, apiFetchRaw, apiDownload } from './client';
+import { PLATFORM_HEALTH_CLIENT_TIMEOUT_MS } from '../utils/platformHealth';
 
 // ================================================================
 // AUTH
@@ -90,6 +91,8 @@ export const canvasApi = {
 
   createVenueType: (data) => apiFetch('/canvas/venue-types', { method: 'POST', body: data }),
 
+  duplicateVenueType: (id) => apiFetch(`/canvas/venue-types/${id}/duplicate`, { method: 'POST' }),
+
   updateVenueType: (id, data) => apiFetch(`/canvas/venue-types/${id}`, { method: 'PUT', body: data }),
 
   deleteVenueType: (id) => apiFetch(`/canvas/venue-types/${id}`, { method: 'DELETE' }),
@@ -148,8 +151,11 @@ export const complianceApi = {
   undoAutoResolve: (projId, undo) =>
     apiFetch(`/compliance/projects/${projId}/auto-resolve/undo`, { method: 'POST', body: { undo } }),
 
-  nlpQuery: (projId, query) =>
-    apiFetch(`/compliance/projects/${projId}/nlp-query`, { method: 'POST', body: { query } }),
+  nlpQuery: (projId, query, history = []) =>
+    apiFetch(`/compliance/projects/${projId}/nlp-query`, {
+      method: 'POST',
+      body: { query, history },
+    }),
 
   // Streams a PDF attachment — must not go through apiFetch (JSON).
   exportAudit: (projId) => apiDownload(`/compliance/projects/${projId}/audit`, 'BFP-Audit.pdf'),
@@ -284,6 +290,19 @@ export const simulationApi = {
 };
 
 // ================================================================
+// REPORTS (generated report history)
+// ================================================================
+export const reportsApi = {
+  list: (projId) => apiFetch(`/reports/projects/${projId}`),
+
+  // Generation is Premium-enforced server-side (402).
+  generate: (projId, body) => apiFetch(`/reports/projects/${projId}`, { method: 'POST', body }),
+
+  download: (rprtId, fallbackName = 'venflo-report') =>
+    apiDownload(`/reports/${rprtId}/download`, fallbackName),
+};
+
+// ================================================================
 // ADMIN
 // ================================================================
 export const adminApi = {
@@ -314,6 +333,12 @@ export const adminApi = {
   getSettings: () => apiFetch('/admin/settings'),
 
   updateSettings: (settings) => apiFetch('/admin/settings', { method: 'PUT', body: { settings } }),
+
+  // Admin-only diagnostics. The server's probes can take up to 18s in total
+  // (see backend/app/platform_health.py); the client waits 20s so a
+  // slow-but-successful run is never aborted mid-probe.
+  getPlatformHealth: () =>
+    apiFetch('/admin/health', { signal: AbortSignal.timeout(PLATFORM_HEALTH_CLIENT_TIMEOUT_MS) }),
 
   commitRule: (ruleId, newValue) =>
     apiFetch(`/admin/rules/${ruleId}`, { method: 'PUT', body: { new_value: newValue } }),

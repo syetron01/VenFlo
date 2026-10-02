@@ -18,15 +18,17 @@ import anyio
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, delete
+from sqlalchemy import select, delete, or_
+from app.compliance.audit import collect_audit_data
 from app.compliance.audit_pdf import build_audit_pdf
 from app.models import (User, FireCodeRule, ComplianceViolation, Project, VenueType,
-                        AssetPlacement, Asset, FlowAnalyticsReport, SimulationRun)
+                        AssetPlacement, Asset, FireCodeArticle)
 from app.schemas import FireCodeRuleOut, ViolationOut, NlpQueryRequest, NlpQueryResponse
 from app.auth.middleware import get_current_user, require_premium
 from app.occupancy import (OCCUPANCY_CLASSES, normalize_occupancy_class,
                            occupancy_label)
 from app.ownership import get_owned_project
+from app.venue_types import resolve_geometry
 from database import get_db
 
 router = APIRouter(prefix="/compliance", tags=["compliance"])
@@ -240,6 +242,10 @@ def _aisle_gap(ax, ay, aw, ah, arot, bx, by, bw, bh, brot):
 
 
 def _door_center(door, w, h):
+    segment = door.get("segment")
+    if isinstance(segment, (list, tuple)) and len(segment) == 4:
+        return ((float(segment[0]) + float(segment[2])) / 2.0,
+                (float(segment[1]) + float(segment[3])) / 2.0)
     return {
         "bottom": (door["position"], h),
         "top": (door["position"], 0.0),
@@ -249,7 +255,16 @@ def _door_center(door, w, h):
 
 
 def _door_segment(door, w, h):
-    """Segment endpoints of the door opening along its wall."""
+    """Segment endpoints of the door opening along its wall.
+
+    A template may place an opening on an irregular boundary edge; the loader
+    enriches such doors with explicit `segment` endpoints, which win over the
+    wall-name mapping so every check measures the real opening.
+    """
+    segment = door.get("segment")
+    if isinstance(segment, (list, tuple)) and len(segment) == 4:
+        return (float(segment[0]), float(segment[1]),
+                float(segment[2]), float(segment[3]))
     half = door["width"] / 2
     p = door["position"]
     wall = door.get("wall")
@@ -479,34 +494,17 @@ async def _load_engine_inputs(proj_id, db):
         raise HTTPException(status_code=404, detail="Project not found")
 
     width, height = 20.0, 15.0
+    venue_type = None
     if project.Vntyp_ID:
         vt_result = await db.execute(select(VenueType).where(VenueType.Vntyp_ID == project.Vntyp_ID))
-        vt = vt_result.scalar_one_or_none()
-        if vt:
-            dims = _parse_json(vt.Vntyp_Dimensions, {})
-            width = float(dims.get("width", 20.0) or 20.0)
-            height = float(dims.get("height", 15.0) or 15.0)
-    custom = _parse_json(project.Proj_CustomDimensions, {})
-    if custom:
-        if custom.get("width"):
-            width = float(custom["width"])
-        if custom.get("height"):
-            height = float(custom["height"])
+        venue_type = vt_result.scalar_one_or_none()
 
-    doors = custom.get("doors", [])
-    windows = custom.get("windows", [])
-    if not doors and not windows:
-        # Default blueprint (matches the editor defaults)
-        doors = [
-            {"id": "d1", "wall": "bottom", "position": width / 2, "width": 1.2, "type": "entrance"},
-            {"id": "d2", "wall": "top", "position": width * 0.75, "width": 0.91, "type": "exit"},
-        ]
-        windows = [
-            {"id": "w1", "wall": "left", "position": height * 0.25, "width": 1.5},
-            {"id": "w2", "wall": "left", "position": height * 0.75, "width": 1.5},
-            {"id": "w3", "wall": "right", "position": height * 0.25, "width": 1.5},
-            {"id": "w4", "wall": "right", "position": height * 0.75, "width": 1.5},
-        ]
+    # One resolver for project custom geometry > venue template > default room,
+    # shared with the simulation loader so both engines measure the same room.
+    geometry = resolve_geometry(project, venue_type)
+    width, height = geometry["width"], geometry["height"]
+    doors = geometry["doors"]
+    windows = geometry["windows"]
 
     rules_result = await db.execute(select(FireCodeRule).where(FireCodeRule.Frcode_IsActive == True))
     occ_class = normalize_occupancy_class(project.Proj_OccupancyClass)
@@ -543,6 +541,12 @@ async def _load_engine_inputs(proj_id, db):
         "height": height,
         "doors": doors,
         "windows": windows,
+        # Structural columns from the resolved geometry are fixed obstacles:
+        # they block walking distances exactly like furniture footprints.
+        "columns": geometry["columns"],
+        "boundary": geometry["boundary"],
+        "geometry_source": geometry["geometry_source"],
+        "geometry_limitations": geometry["geometry_limitations"],
         "rules": rules,
         "placements": placements,
         # Kept as its own key so a hypothetical layout can be scored with a
@@ -600,6 +604,11 @@ def _evaluate(proj_id, inputs):
     blocking_obbs = [(p["x"], p["y"], p["w"], p["h"], p.get("rotation") or 0)
                      for p in placements
                      if p["category"] in BLOCKING_CATEGORIES and not _axis_aligned(p)]
+    # Structural columns from the venue template are fixed obstacles: a walker
+    # goes around them exactly like a table, so travel and coverage paths bend.
+    for column in inputs.get("columns") or []:
+        blocking_rects.append((float(column["x"]), float(column["y"]),
+                               float(column["width"]), float(column["height"])))
 
     def emit(rule, severity, x, y, description, frcode_id=None):
         violations.append({
@@ -741,41 +750,111 @@ def _evaluate(proj_id, inputs):
     else:
         checks.append({"rule_id": "fr5", "metric": "Travel_Dist_Max", "title": "Maximum Travel Distance", "status": "pass", "detail": "Rule not configured."})
 
-    # ---- 6. fr6 Extinguisher Spacing ----
+    # ---- 6. fr6 Extinguisher Placement ----
+    # RA 9514 RIRR 2019 §10.2.6.9.G.2 Tables 7-8 scale the required travel
+    # distance by hazard class and extinguisher rating, neither of which VenFlo
+    # records. The engine therefore fails only what every row forbids — a unit
+    # in a doorway or its approach, a unit nobody can walk to, or floor beyond
+    # the 15 m outer ceiling — and otherwise warns with the limitation spelled
+    # out. It never reports a flat "pass" for a requirement it cannot check.
     rule = rules.get("Extinguisher_Spacing_Max")
-    if rule:
-        required = float(rule.Frcode_Value)
+    strict_rule = rules.get("Extinguisher_Travel_Strict_Max")
+    if rule or strict_rule:
+        limit_rule = rule or strict_rule
+        permissive = float(rule.Frcode_Value) if rule else 15.0
+        strict = float(strict_rule.Frcode_Value) if strict_rule else 10.0
+        ext_doors = exit_doors or doors
         extinguishers = [p for p in placements
                          if p["category"] == "Signage & Safety" and "extinguisher" in p["name"].lower()]
         if extinguishers:
-            # NFPA 10 measures extinguisher spacing as travel distance too, so
-            # this reuses the same walkable-path field seeded at each unit.
+            from app.compliance.autoresolve import (
+                extinguisher_blocks_approach,
+                extinguisher_blocks_doorway,
+            )
+            fails = 0
+            for e in extinguishers:
+                ex, ey = e["x"] + e["w"] / 2, e["y"] + e["h"] / 2
+                if extinguisher_blocks_doorway(e["x"], e["y"], e, ext_doors, W, H):
+                    fails += 1
+                    emit(limit_rule, "critical", ex, ey,
+                         f"'{e['label']}' sits in a door opening — extinguishers must be readily "
+                         f"accessible and must not obstruct egress ({limit_rule.Frcode_Section}).")
+                elif extinguisher_blocks_approach(e["x"], e["y"], e, ext_doors, W, H):
+                    fails += 1
+                    emit(limit_rule, "critical", ex, ey,
+                         f"'{e['label']}' stands in the walking approach to a door — a unit there "
+                         f"obstructs a route of travel ({limit_rule.Frcode_Section}).")
+            # A unit nobody can walk to does not satisfy the section.
+            missing_swing = []
+            if ext_doors:
+                access_dist, access_blk, agx, agy, acs = _distance_field(
+                    W, H, [_door_segment(d, W, H) for d in ext_doors],
+                    blocking_rects, obbs=blocking_obbs)
+                for e in extinguishers:
+                    ex, ey = e["x"] + e["w"] / 2, e["y"] + e["h"] / 2
+                    i, j = int(ex // acs), int(ey // acs)
+                    reachable = (0 <= i < agx and 0 <= j < agy
+                                 and not access_blk[j * agx + i]
+                                 and access_dist[j * agx + i] != math.inf)
+                    if reachable:
+                        continue
+                    fails += 1
+                    emit(limit_rule, "critical", ex, ey,
+                         f"'{e['label']}' has no walkable route to it — placed assets have "
+                         f"sealed it off ({limit_rule.Frcode_Section}).")
+                missing_swing = [
+                    d.get("id") for d in ext_doors
+                    if not str(d.get("swing") or "").lower()
+                    or (str(d.get("swing") or "").lower() == "inward" and not d.get("hinge"))
+                ]
+            # Coverage, measured along the same walkable field as the unit.
             ext_points = [(e["x"] + e["w"] / 2, e["y"] + e["h"] / 2) for e in extinguishers]
             dist, blk, gx, gy, cs = _distance_field(
                 W, H, [(px, py, px, py) for px, py in ext_points], blocking_rects,
                 obbs=blocking_obbs)
             worst, worst_idx, unreachable, unreachable_idx = _worst_reachable(dist, blk)
-            if worst > required and worst_idx is not None:
+            if worst > permissive and worst_idx is not None:
+                fails += 1
                 wx, wy = _cell_center(worst_idx, gx, cs)
-                emit(rule, level_of(rule), wx, wy,
-                     f"Fire extinguisher coverage gap: farthest floor point is {worst:.1f}m of walking "
-                     f"distance from the nearest extinguisher (limit {required}m, {rule.Frcode_Section}).")
+                emit(limit_rule, level_of(limit_rule), wx, wy,
+                     f"Fire extinguisher coverage gap: farthest floor point is {worst:.1f}m of "
+                     f"walking distance from the nearest extinguisher — beyond the RIRR 2019 outer "
+                     f"ceiling of {permissive:g}m ({limit_rule.Frcode_Section}).")
             if unreachable and unreachable_idx is not None:
+                fails += 1
                 ux, uy = _cell_center(unreachable_idx, gx, cs)
-                emit(rule, level_of(rule), ux, uy,
-                     f"{unreachable * cs * cs:.1f} sqm of floor area cannot reach any fire extinguisher "
-                     f"({rule.Frcode_Section}).")
-            checks.append({"rule_id": "fr6", "metric": "Extinguisher_Spacing_Max", "title": rule.Frcode_Title,
-                           "status": "fail" if (worst > required or unreachable) else "pass",
-                           "detail": f"Worst coverage {worst:.1f}m"
-                                     + (f"; {unreachable * cs * cs:.1f} sqm uncovered" if unreachable else "")})
+                emit(limit_rule, level_of(limit_rule), ux, uy,
+                     f"{unreachable * cs * cs:.1f} sqm of floor area cannot reach any fire "
+                     f"extinguisher ({limit_rule.Frcode_Section}).")
+            if worst > permissive:
+                detail = (f"Farthest point is {worst:.1f}m of walking distance — beyond the "
+                          f"RIRR 2019 outer ceiling of {permissive:g}m "
+                          f"({limit_rule.Frcode_Section}).")
+            else:
+                detail = (f"Worst walk to a unit {worst:.1f}m — within the RIRR outer ceiling of "
+                          f"{permissive:g}m, but the strict {strict:g}m high-hazard/Class B limit, "
+                          f"the minimum ratings (2-A/3-A/4-A, 5-B/10-B/40-B) and the area-per-unit "
+                          f"limits (200/100/75 sqm) were not evaluated: VenFlo does not record the "
+                          f"hazard class or extinguisher rating.")
+            if missing_swing:
+                detail += (" Door-swing clearance was not checked for door(s) without swing "
+                           "data: " + ", ".join(str(i) for i in missing_swing) + ".")
+            if unreachable:
+                detail += f" {unreachable * cs * cs:.1f} sqm unreachable."
+            checks.append({"rule_id": "fr6", "metric": "Extinguisher_Spacing_Max",
+                           "title": limit_rule.Frcode_Title,
+                           "status": "fail" if fails else "warn", "detail": detail})
         else:
-            emit(rule, level_of(rule), W / 2, H / 2,
-                 f"No fire extinguishers placed — maximum {required}m travel distance cannot be met ({rule.Frcode_Section}).")
-            checks.append({"rule_id": "fr6", "metric": "Extinguisher_Spacing_Max", "title": rule.Frcode_Title,
-                           "status": "warn", "detail": "No extinguishers placed."})
+            emit(limit_rule, level_of(limit_rule), W / 2, H / 2,
+                 f"No fire extinguishers placed — the RIRR 2019 portable-extinguisher "
+                 f"requirements cannot be met ({limit_rule.Frcode_Section}).")
+            checks.append({"rule_id": "fr6", "metric": "Extinguisher_Spacing_Max",
+                           "title": limit_rule.Frcode_Title,
+                           "status": "fail", "detail": "No extinguishers placed."})
     else:
-        checks.append({"rule_id": "fr6", "metric": "Extinguisher_Spacing_Max", "title": "Fire Extinguisher Placement", "status": "pass", "detail": "Rule not configured."})
+        checks.append({"rule_id": "fr6", "metric": "Extinguisher_Spacing_Max",
+                       "title": "Fire Extinguisher Placement", "status": "warn",
+                       "detail": "Extinguisher rules not configured — coverage cannot be evaluated."})
 
     # ---- 7. fr7 Dead-End (dormant — single room) ----
     checks.append({"rule_id": "fr7", "metric": "DeadEnd_Corridor_Max", "title": "Dead-End Corridor Limit",
@@ -870,6 +949,10 @@ def _evaluate(proj_id, inputs):
         "score": score,
         "checks": checks,
         "travel_trace": travel_trace,
+        # How the room was resolved and what about it is unverified. The UI uses
+        # this to say whether the layout rests on template or default geometry.
+        "geometry_source": inputs.get("geometry_source", "default"),
+        "geometry_limitations": list(inputs.get("geometry_limitations") or []),
     }
     return violations, summary
 
@@ -961,6 +1044,135 @@ async def resolve_violation(
 # ========================================================================
 # NLP QUERY
 # ========================================================================
+# Plain-language compliance questions, mapped to the rule they ask about.
+# Kept as a table so the chatbot's vocabulary is one readable list and the
+# mapping is testable without a database.
+_RULE_QUERY_TOPICS = (
+    (("aisle", "lapad", "corridor"), "Aisle_Width_Min", ""),
+    (("clearance", "obstruct"), "Exit_Clearance_Min",
+     "Keep the zone around every exit door free of furniture and displays."),
+    (("food", "pagkain"), "Exit_Clearance_Min",
+     "Food stations near exits are a common critical violation — relocate them to a non-egress wall."),
+    (("capacity", "occupant", "tao", "ilang"), "Occupant_Load_Factor", ""),
+    (("exit", "labasan"), "Exit_Width_Min",
+     "See also: travel distance and exit count requirements."),
+    (("extinguisher", "fire ext"), "Extinguisher_Spacing_Max",
+     "RA 9514 RIRR 2019 §10.2.6.9.G.2 Tables 7-8 scale the requirement "
+     "by hazard class and extinguisher rating (Class A 15/12/10 m, Class B "
+     "10 m, higher-rated units up to 15 m). The value above is the outer "
+     "ceiling VenFlo can enforce; it does not record the hazard class or "
+     "rating, so the layout is never reported as fully verified."),
+    (("travel", "distansya"), "Travel_Dist_Max", ""),
+    (("dead",), "DeadEnd_Corridor_Max", ""),
+)
+
+
+def rule_query_topic(query: str) -> tuple[str | None, str]:
+    """(metric, extra) for a plain-language question, or (None, "") when no
+    topic matches. Case-insensitive; the first topic whose keyword appears
+    wins, in table order."""
+    q = (query or "").lower()
+    for needles, metric, extra in _RULE_QUERY_TOPICS:
+        if any(needle in q for needle in needles):
+            return metric, extra
+    return None, ""
+
+
+def active_violation_note(violations) -> str:
+    """The deterministic 'why is it failing' half of an answer.
+
+    Lists the project's unresolved violations for the rule just described, so
+    the question 'why is my aisle failing?' gets the rule and the actual gaps
+    in one answer. Resolved rows are excluded; empty input yields ''.
+    """
+    active = [v for v in (violations or [])
+              if not getattr(v, "Vltn_ResolvedFlag", False)]
+    if not active:
+        return ""
+    count = len(active)
+    shown = active[:3]
+    noun = "violation" if count == 1 else "violations"
+    note = f" Current layout: {count} active {noun} for this rule"
+    details = "; ".join(
+        str(getattr(v, "Vltn_Description", "")).strip() for v in shown
+        if getattr(v, "Vltn_Description", None))
+    if details:
+        note += f" — {details}"
+        if count > len(shown):
+            note += f"; +{count - len(shown)} more"
+    return note + "."
+
+
+def compliance_answer_facts(rule, articles, violations, question) -> dict:
+    """The only facts a Gemini-phrased compliance answer may state.
+
+    Built from the matched FireCodeRule row, the knowledge-base articles
+    linked to it and this project's unresolved violations — never from the
+    open web or the model's own guesses. Article bodies are truncated so a
+    question cannot balloon the prompt.
+    """
+    return {
+        "question": question,
+        "rule": {
+            "metric": rule.Frcode_Metric,
+            "title": rule.Frcode_Title,
+            "value": float(rule.Frcode_Value),
+            "unit": rule.Frcode_Unit,
+            "operator": rule.Frcode_Operator,
+            "section": rule.Frcode_Section,
+            "description": rule.Frcode_Description,
+            "version": rule.Frcode_Version,
+        },
+        "knowledge_base": [
+            {
+                "title": article.FrcA_Title,
+                "section": article.FrcA_Section,
+                "plain_text": (article.FrcA_PlainText or "")[:600],
+                "why": (article.FrcA_Why or "")[:400],
+                "how_checked": (article.FrcA_HowChecked or "")[:400],
+                "verification": article.FrcA_Verification,
+            }
+            for article in (articles or [])[:3]
+        ],
+        "current_violations": [
+            {
+                "severity": violation.Vltn_Severity,
+                "description": str(violation.Vltn_Description or "")[:300],
+                "x_m": float(violation.Vltn_X) if violation.Vltn_X is not None else None,
+                "y_m": float(violation.Vltn_Y) if violation.Vltn_Y is not None else None,
+            }
+            for violation in (violations or [])[:5]
+        ],
+    }
+
+
+def compliance_citations(rule, articles) -> list[dict]:
+    """The rule and article citations shown beneath an answer, deduped."""
+    candidates = [{
+        "title": rule.Frcode_Title,
+        "section": rule.Frcode_Section,
+        "metric": rule.Frcode_Metric,
+        "value": float(rule.Frcode_Value),
+        "unit": rule.Frcode_Unit,
+    }]
+    for article in (articles or [])[:2]:
+        candidates.append({
+            "title": article.FrcA_Title,
+            "section": article.FrcA_Section,
+            "metric": article.FrcA_Metric or rule.Frcode_Metric,
+            "value": None,
+            "unit": None,
+        })
+    seen, out = set(), []
+    for citation in candidates:
+        key = str(citation["title"] or "").strip().lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(citation)
+    return out
+
+
 @router.post("/projects/{proj_id}/nlp-query", response_model=NlpQueryResponse)
 async def nlp_query(
     proj_id: int,
@@ -970,11 +1182,13 @@ async def nlp_query(
 ):
     """Keyword-based rule lookup grounded in the live FireCodeRule values.
 
-    Answers about rules only. Questions about *this layout*, and instructions
-    that change it, are served by the Layout Assistant (app/assistant/), which
-    adds Gemini phrasing on top of the same rule engine."""
+    Answers about rules — plus, when the question maps to one, this layout's
+    unresolved violations for that rule and the knowledge-base articles linked
+    to it. Gemini phrases those same facts when a key is configured; on no key
+    or any model failure the deterministic text is returned unchanged and
+    `answer_source` says which path answered. Never changes the layout.
+    """
     project = await get_owned_project(proj_id, current_user.User_ID, db)
-    q = body.query.lower()
     rules_result = await db.execute(select(FireCodeRule).where(FireCodeRule.Frcode_IsActive == True))
     # Answer with the rules that actually govern THIS project, so asking about
     # occupant load returns the factor its classification is checked against.
@@ -987,26 +1201,50 @@ async def nlp_query(
             return "I do not have that rule configured yet."
         return f"{r.Frcode_Description} Enforced threshold: {float(r.Frcode_Value)} {r.Frcode_Unit or ''} ({r.Frcode_Section}). {extra}".strip()
 
-    if "aisle" in q or "lapad" in q or "corridor" in q:
-        resp = rule_answer("Aisle_Width_Min")
-    elif "clearance" in q or "obstruction" in q:
-        resp = rule_answer("Exit_Clearance_Min", "Keep the zone around every exit door free of furniture and displays.")
-    elif "food" in q or "pagkain" in q:
-        resp = rule_answer("Exit_Clearance_Min", "Food stations near exits are a common critical violation — relocate them to a non-egress wall.")
-    elif "capacity" in q or "occupant" in q or "tao" in q or "ilang" in q:
-        resp = rule_answer("Occupant_Load_Factor")
-    elif "exit" in q or "labasan" in q:
-        resp = rule_answer("Exit_Width_Min", "See also: travel distance and exit count requirements.")
-    elif "extinguisher" in q or "fire ext" in q:
-        resp = rule_answer("Extinguisher_Spacing_Max")
-    elif "travel" in q or "distansya" in q:
-        resp = rule_answer("Travel_Dist_Max")
-    elif "dead" in q:
-        resp = rule_answer("DeadEnd_Corridor_Max")
+    metric, extra = rule_query_topic(body.query)
+    citations = []
+    answer_source = "rules"
+    if metric is None:
+        resp = ("I do not have a specific rule matching your query. Try keywords like aisle, "
+                "exit, clearance, capacity, extinguisher, or travel distance — or check the "
+                "Fire Code References page.")
     else:
-        resp = "I do not have a specific rule matching your query. Try keywords like aisle, exit, clearance, capacity, extinguisher, or travel distance — or check the Fire Code References page."
+        resp = rule_answer(metric, extra)
+        rule = rules.get(metric)
+        violations, articles = [], []
+        if rule is not None:
+            violations_result = await db.execute(
+                select(ComplianceViolation).where(
+                    ComplianceViolation.Proj_ID == proj_id,
+                    ComplianceViolation.Frcode_ID == rule.Frcode_ID,
+                    ComplianceViolation.Vltn_ResolvedFlag.is_(False),
+                ).order_by(ComplianceViolation.Vltn_DetectedAt.desc())
+            )
+            violations = violations_result.scalars().all()
+            resp += active_violation_note(violations)
 
-    return NlpQueryResponse(query=body.query, response=resp)
+            articles_result = await db.execute(
+                select(FireCodeArticle)
+                .where(or_(FireCodeArticle.FrcA_Metric == metric,
+                           FireCodeArticle.Frcode_ID == rule.Frcode_ID))
+                .order_by(FireCodeArticle.FrcA_Order)
+                .limit(3)
+            )
+            articles = articles_result.scalars().all()
+            citations = compliance_citations(rule, articles)
+
+            from app.assistant import llm
+            if llm.available():
+                history = [{"role": turn.role, "content": turn.content}
+                           for turn in body.history]
+                facts = compliance_answer_facts(rule, articles, violations, body.query)
+                phrased = await llm.compose_compliance_answer(body.query, facts, history)
+                if phrased:
+                    resp = phrased
+                    answer_source = "gemini"
+
+    return NlpQueryResponse(query=body.query, response=resp,
+                            answer_source=answer_source, citations=citations)
 
 
 # ========================================================================
@@ -1228,70 +1466,9 @@ async def export_bfp_audit(
     """
     project = await get_owned_project(proj_id, current_user.User_ID, db)
 
-    inputs = await _load_engine_inputs(proj_id, db)
-    violations, summary = await _run_engine(proj_id, db)
+    pdf_data, _meta = await collect_audit_data(project, proj_id, db)
 
-    width, height = inputs["width"], inputs["height"]
-    rules = inputs["rules"]
-
-    # Per-door egress widths against the live rule value.
-    exit_rule = rules.get("Exit_Width_Min")
-    min_width = float(exit_rule.Frcode_Value) if exit_rule else 0.91
-    exits = []
-    for door in inputs["doors"]:
-        if str(door.get("type", "")).lower() not in ("entrance", "exit"):
-            continue
-        dw = float(door.get("width") or 0.0)
-        exits.append({
-            "wall": door.get("wall"), "type": door.get("type"),
-            "width_m": dw, "min_required": min_width,
-            "meets_min_width": dw >= min_width,
-        })
-
-    lf_rule = rules.get("Occupant_Load_Factor")
-    load_factor = float(lf_rule.Frcode_Value) if lf_rule else 0.65
-
-    # Map each violation back to the citation on its rule, so every finding in
-    # the document is traceable to a clause.
-    rules_by_id = {r.Frcode_ID: r for r in rules.values()}
-    findings = []
-    for v in violations:
-        rule = rules_by_id.get(v.get("Frcode_ID"))
-        findings.append({
-            "severity": v.get("Vltn_Severity"),
-            "description": v.get("Vltn_Description"),
-            "x": float(v["Vltn_X"]) if v.get("Vltn_X") is not None else None,
-            "y": float(v["Vltn_Y"]) if v.get("Vltn_Y") is not None else None,
-            # Frcode_Section carries the clause reference (there is no separate
-            # citation column); migration 004 backfilled these.
-            "citation": (getattr(rule, "Frcode_Section", None) or "RA 9514 RIRR 2019"),
-        })
-
-    evacuation = await _latest_evacuation(proj_id, db)
-
-    pdf_bytes = await anyio.to_thread.run_sync(build_audit_pdf, {
-        "project": {
-            "name": project.Proj_Name,
-            "venue_name": project.Proj_VenueName,
-            "event_date": project.Proj_EventDate.isoformat() if project.Proj_EventDate else None,
-            "width": width, "height": height,
-        },
-        "summary": {
-            "score": summary.get("score"),
-            "occupant_load": summary.get("occupant_load"),
-            "max_occupant_load": int(width * height / load_factor) if load_factor else None,
-            # Without the classification, the maximum occupant load is a number
-            # an inspector cannot check. It is the input that produced it.
-            "occupancy_class": summary.get("occupancy_class"),
-            "occupancy_class_label": summary.get("occupancy_class_label"),
-        },
-        "checks": summary.get("checks", []),
-        "violations": findings,
-        "exits": exits,
-        "load_factor": load_factor,
-        "rule_count": len(rules),
-        "evacuation": evacuation,
-    })
+    pdf_bytes = await anyio.to_thread.run_sync(build_audit_pdf, pdf_data)
 
     filename = f"BFP-Audit-{_slug(project.Proj_Name)}.pdf"
     return StreamingResponse(
@@ -1299,27 +1476,6 @@ async def export_bfp_audit(
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
-
-
-async def _latest_evacuation(proj_id: int, db: AsyncSession) -> dict | None:
-    """RSET from the project's most recent simulation, if any."""
-    result = await db.execute(
-        select(FlowAnalyticsReport, SimulationRun)
-        .join(SimulationRun, SimulationRun.Sim_ID == FlowAnalyticsReport.Sim_ID)
-        .where(SimulationRun.Proj_ID == proj_id)
-        .order_by(FlowAnalyticsReport.Far_GeneratedAt.desc())
-        .limit(1)
-    )
-    row = result.first()
-    if not row:
-        return None
-    far, sim = row
-    return {
-        "rset_seconds": far.Far_Rset,
-        "phase": sim.Sim_EventPhase,
-        "engine": "Social Force Model",
-        "agent_count": far.Far_MaxCrowdCount,
-    }
 
 
 def _slug(name: str) -> str:

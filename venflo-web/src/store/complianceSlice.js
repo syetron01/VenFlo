@@ -12,7 +12,6 @@ const initialState = {
   guidelineStages: [], // hydrated by fetchGuidelines
   occupancyFactors: [], // hydrated by fetchOccupancyFactors (derived from live rules)
   pendingRuleChanges: null, // { ruleId, newValue, oldValue }
-  nlpQueryHistory: [],
   checkSummary: {}, // keyed by project id — latest engine run summary
   status: 'idle',
   error: null,
@@ -144,10 +143,15 @@ export const runCheckAsync = createAsyncThunk(
 
 export const nlpQueryAsync = createAsyncThunk(
   'compliance/nlpQueryAsync',
-  async ({ projId, query }, { rejectWithValue }) => {
+  async ({ projId, query, history = [] }, { rejectWithValue }) => {
     try {
-      const data = await complianceApi.nlpQuery(projId, query);
-      return { query, response: data.response };
+      const data = await complianceApi.nlpQuery(projId, query, history);
+      return {
+        query,
+        response: data.response,
+        answerSource: data.answer_source || 'rules',
+        citations: data.citations || [],
+      };
     } catch (err) {
       return rejectWithValue(err.message);
     }
@@ -283,11 +287,6 @@ const complianceSlice = createSlice({
         stage.items[itemIndex].done = !stage.items[itemIndex].done;
       }
     },
-    // NLP Query
-    addNlpQuery(state, action) {
-      const { query, response } = action.payload;
-      state.nlpQueryHistory.push({ query, response, timestamp: new Date().toISOString() });
-    },
   },
   extraReducers: (builder) => {
     builder
@@ -332,10 +331,6 @@ const complianceSlice = createSlice({
       .addCase(runCheckAsync.rejected, (state, action) => {
         state.status = 'failed';
         state.error = action.payload || 'Failed to run compliance check';
-      })
-      // nlpQueryAsync
-      .addCase(nlpQueryAsync.fulfilled, (state, action) => {
-        state.nlpQueryHistory.push({ ...action.payload, timestamp: new Date().toISOString() });
       })
       // fetchArticles
       .addCase(fetchArticles.pending, (state) => {
@@ -387,7 +382,6 @@ const complianceSlice = createSlice({
 export const {
   stageRuleChange, commitRuleChange, rollbackRule, discardRuleChange,
   resolveViolation, togglePinArticle, toggleGuidelineItem,
-  addNlpQuery,
 } = complianceSlice.actions;
 
 export default complianceSlice.reducer;

@@ -64,7 +64,7 @@ export default function HomeScreen() {
 
   const openVersions = (project: Project) => {
     navigation.navigate('ProjectsTab', {
-      screen: 'ProjectStats',
+      screen: 'Reports',
       params: { projectId: project.Proj_ID },
       initial: false,
     });

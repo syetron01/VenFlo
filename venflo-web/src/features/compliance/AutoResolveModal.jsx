@@ -293,9 +293,9 @@ export default function AutoResolveModal({ projectId, onClose, onApplied }) {
                 Could not be placed
               </div>
               <div className="text-[11.5px] text-venflo-text-soft leading-relaxed border border-venflo-border rounded-lg p-3">
-                No legal position exists for {plan.unplaceable.join(', ')} at the current
-                aisle and clearance minimums. The room is too full — remove an item or
-                enlarge the space.
+                Could not be placed: {plan.unplaceable.join(', ')}. The current aisle and
+                clearance minimums leave no legal position — remove an item or enlarge
+                the space.
               </div>
             </section>
           )}

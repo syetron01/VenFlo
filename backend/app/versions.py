@@ -60,6 +60,12 @@ def build_snapshot(project, inputs, summary, status):
             "height": float(inputs["height"]),
             "doors": inputs["doors"],
             "windows": inputs["windows"],
+            # Additive since format 1: snapshots written before templates
+            # carried structure simply lack these keys, and readers default.
+            "columns": list(inputs.get("columns") or []),
+            "boundary": inputs.get("boundary") or {"kind": "rectangular"},
+            "geometry_source": inputs.get("geometry_source", "default"),
+            "geometry_limitations": list(inputs.get("geometry_limitations") or []),
             "venue_type_id": project.Vntyp_ID,
         },
         "placements": [

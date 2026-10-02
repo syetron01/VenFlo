@@ -14,6 +14,7 @@ import type {
   FireCodeRuleOut,
   GuidelineItemOut,
   GuidelineStageOut,
+  NlpChatTurn,
   NlpQueryResult,
   NotificationApplyResult,
   NotificationOut,
@@ -22,6 +23,8 @@ import type {
   ProjectListOut,
   ProjectOut,
   ProjectVersionOut,
+  ReportCreate,
+  ReportOut,
   ShareLinkOut,
   SimulationAnalytics,
   SimulationConfig,
@@ -94,8 +97,11 @@ export const complianceApi = {
   runCheck: (projId: number) =>
     apiFetch<ComplianceCheckResponse>(`/compliance/projects/${projId}/check`, { method: 'POST' }),
 
-  nlpQuery: (projId: number, query: string) =>
-    apiFetch<NlpQueryResult>(`/compliance/projects/${projId}/nlp-query`, { method: 'POST', body: { query } }),
+  nlpQuery: (projId: number, query: string, history: NlpChatTurn[] = []) =>
+    apiFetch<NlpQueryResult>(`/compliance/projects/${projId}/nlp-query`, {
+      method: 'POST',
+      body: { query, history },
+    }),
 
   previewAutoResolve: (projId: number, include?: string[]) =>
     apiFetch<AutoResolvePlan>(`/compliance/projects/${projId}/auto-resolve/preview`, {
@@ -114,10 +120,6 @@ export const complianceApi = {
       method: 'POST',
       body: { undo },
     }),
-
-  /** Premium: BFP compliance audit PDF, downloaded to cache for sharing. */
-  downloadAudit: (projId: number, fallbackName: string) =>
-    downloadToCache(`/compliance/projects/${projId}/audit`, fallbackName),
 };
 
 export const simulationApi = {
@@ -130,10 +132,18 @@ export const simulationApi = {
     apiFetch<SimulationAnalytics>(
       `/simulation/runs/${runId}/analytics${includeTimesteps ? '?include_timesteps=true' : ''}`
     ),
+};
 
-  /** Premium: flow-analytics CSV, downloaded to cache for sharing. */
-  exportCsv: (runId: number) =>
-    downloadToCache(`/simulation/runs/${runId}/export?format=csv`, `flow-analytics-run-${runId}.csv`),
+export const reportsApi = {
+  list: (projId: number) => apiFetch<ReportOut[]>(`/reports/projects/${projId}`),
+
+  /** Premium: renders and freezes the report, returning the history row. */
+  generate: (projId: number, body: ReportCreate) =>
+    apiFetch<ReportOut>(`/reports/projects/${projId}`, { method: 'POST', body }),
+
+  /** Downloads the frozen bytes for a report the caller owns. */
+  download: (rprtId: number, fallbackName: string) =>
+    downloadToCache(`/reports/${rprtId}/download`, fallbackName),
 };
 
 export const notificationApi = {

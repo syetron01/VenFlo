@@ -144,6 +144,15 @@ function IconSearch({ size = 15 }) {
   );
 }
 
+function IconReport({ size = 15 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M6 3.5h8l4.5 4.5v12a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 6 3.5Z" {...line} />
+      <path d="M8.5 12.5h7M8.5 16h4.5" {...line} />
+    </svg>
+  );
+}
+
 /* ------------------------------------------------------------------- page */
 
 export default function ProjectList() {
@@ -631,6 +640,14 @@ function StatusSelect({ project, busy, onChange }) {
 function RowActions({ project, busy, onEdit, onDuplicate, onDelete }) {
   return (
     <div className="flex justify-end gap-1.5">
+      <Link
+        to={`/planner/projects/${project.Proj_ID}/reports`}
+        title={`Reports for ${project.Proj_Name}`}
+        aria-label={`Reports for ${project.Proj_Name}`}
+        className="rounded-lg border border-venflo-border p-2 text-venflo-text-soft transition-colors hover:bg-venflo-gray-50 hover:text-venflo-text"
+      >
+        <IconReport />
+      </Link>
       <button
         onClick={() => onEdit(project)}
         disabled={busy}

@@ -6,26 +6,13 @@ import BlueprintVenue from '../canvas/BlueprintVenue';
 import DragMeasureOverlay from '../canvas/DragMeasureOverlay';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
-import { fetchViolations, runCheckAsync, resolveViolationAsync, nlpQueryAsync } from '../../store/complianceSlice';
+import { fetchViolations, runCheckAsync, resolveViolationAsync } from '../../store/complianceSlice';
 import { fetchPlacementsAsync, updatePlacementAsync, updateProjectAsync, setProjectVersion, fetchProjects } from '../../store/projectSlice';
-import { complianceApi } from '../../api/endpoints';
+import { complianceApi, reportsApi } from '../../api/endpoints';
 import AutoResolveModal from './AutoResolveModal';
 import SaveVersionModal from '../planner/SaveVersionModal';
-
-const DEFAULT_BLUEPRINT = (w, h) => ({
-  width: w,
-  height: h,
-  doors: [
-    { id: 'd1', wall: 'bottom', position: w / 2, width: 1.2, type: 'entrance', hinge: 'left', swing: 'inward' },
-    { id: 'd2', wall: 'top', position: w * 0.75, width: 0.91, type: 'exit', hinge: 'left', swing: 'outward' },
-  ],
-  windows: [
-    { id: 'w1', wall: 'left', position: h * 0.25, width: 1.5 },
-    { id: 'w2', wall: 'left', position: h * 0.75, width: 1.5 },
-    { id: 'w3', wall: 'right', position: h * 0.25, width: 1.5 },
-    { id: 'w4', wall: 'right', position: h * 0.75, width: 1.5 },
-  ],
-});
+import ComplianceChat from './ComplianceChat';
+import { resolveVenueGeometry } from '../../utils/venueGeometry';
 
 export default function ConstraintAnalysis() {
   const { id } = useParams();
@@ -42,10 +29,11 @@ export default function ConstraintAnalysis() {
   const summary = checkSummary[id] || null;
 
   const [openPin, setOpenPin] = useState(null);
-  const [nlpQuery, setNlpQuery] = useState('');
-  const [nlpAsked, setNlpAsked] = useState('');
-  const [nlpResponse, setNlpResponse] = useState('');
-  const [nlpLoading, setNlpLoading] = useState(false);
+  // The compliance chatbot replaces the old one-shot NLP card; open by
+  // default so the feature is discoverable, with a taller transcript when the
+  // planner expands it.
+  const [chatOpen, setChatOpen] = useState(true);
+  const [chatMax, setChatMax] = useState(false);
   const [realtimeAuditor, setRealtimeAuditor] = useState(true);
   const [checking, setChecking] = useState(false);
   const [toast, setToast] = useState('');
@@ -157,23 +145,26 @@ export default function ConstraintAnalysis() {
     }
   };
 
-  /* ---- Blueprint geometry from project (doors/windows editable by mouse) ---- */
+  /* ---- Blueprint geometry from project (doors/windows editable by mouse) ----
+     Resolved the same way as the engine: project custom geometry first, the
+     venue template second, the default room last. */
   const venueType = project?.Proj_VenueTypeID
     ? venueTypes.find((vt) => String(vt.VenuT_ID) === String(project.Proj_VenueTypeID))
     : null;
-  const vtDims = venueType?.VenuT_Dimensions || { width: 20, height: 15 };
-  const custom = project?.Proj_CustomDimensions || {};
-  const bpWidth = custom.width || vtDims.width || 20;
-  const bpHeight = custom.height || vtDims.height || 15;
-  const [bpDoors, setBpDoors] = useState(custom.doors || DEFAULT_BLUEPRINT(bpWidth, bpHeight).doors);
-  const [bpWindows, setBpWindows] = useState(custom.windows || DEFAULT_BLUEPRINT(bpWidth, bpHeight).windows);
+  const resolvedGeometry = resolveVenueGeometry(project, venueType);
+  const bpWidth = resolvedGeometry.width;
+  const bpHeight = resolvedGeometry.height;
+  const irregularBoundary = resolvedGeometry.boundary?.kind === 'polygon';
+  const [bpDoors, setBpDoors] = useState(resolvedGeometry.doors);
+  const [bpWindows, setBpWindows] = useState(resolvedGeometry.windows);
   const [selectedElement, setSelectedElement] = useState(null); // { kind: 'door'|'window', id }
 
   useEffect(() => {
-    setBpDoors(custom.doors || DEFAULT_BLUEPRINT(bpWidth, bpHeight).doors);
-    setBpWindows(custom.windows || DEFAULT_BLUEPRINT(bpWidth, bpHeight).windows);
+    const resolved = resolveVenueGeometry(project, venueType);
+    setBpDoors(resolved.doors);
+    setBpWindows(resolved.windows);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project?.Proj_ID, project?.Proj_CustomDimensions]);
+  }, [project?.Proj_ID, project?.Proj_CustomDimensions, venueType?.VenuT_ID]);
 
   /* Move a door/window by mouse: live state updates while dragging,
      persist + re-validate only when the drag ends ({ final: true }).
@@ -186,7 +177,10 @@ export default function ConstraintAnalysis() {
     dispatch(updateProjectAsync({
       projectId: Number(id),
       updates: {
+        // Merge, don't rebuild: a template-sourced boundary/columns must not be
+        // dropped just because the planner nudged a door.
         Proj_CustomDimensions: {
+          ...(project?.Proj_CustomDimensions || {}),
           width: bpWidth, height: bpHeight,
           doors: kind === 'door' ? next : bpDoors,
           windows: kind === 'window' ? next : bpWindows,
@@ -296,22 +290,6 @@ export default function ConstraintAnalysis() {
     }
   };
 
-  const handleNlpQuery = async () => {
-    if (!nlpQuery.trim() || nlpLoading) return;
-    const q = nlpQuery.trim();
-    setNlpAsked(q);
-    setNlpQuery('');
-    setNlpLoading(true);
-    try {
-      const res = await dispatch(nlpQueryAsync({ projId: Number(id), query: q })).unwrap();
-      setNlpResponse(res.response);
-    } catch (err) {
-      setNlpResponse('Sorry — I could not reach the rule engine. ' + (err || ''));
-    } finally {
-      setNlpLoading(false);
-    }
-  };
-
   const handleResolve = async (violationId) => {
     try {
       await dispatch(resolveViolationAsync(violationId)).unwrap();
@@ -326,10 +304,15 @@ export default function ConstraintAnalysis() {
   const handleExportAudit = async () => {
     setExporting(true);
     try {
-      // Downloads a real PDF structured after BFP Form BFP-QSF-FSED-061.
-      // The server re-runs the engine, so the document always describes the
-      // layout as it stands right now.
-      await complianceApi.exportAudit(id);
+      // Generates a frozen Compliance Audit snapshot (the server re-runs the
+      // engine, so it describes the layout as it stands right now), records it
+      // in the project's generated-reports history, and downloads it. Later
+      // edits never change the stored snapshot.
+      const report = await reportsApi.generate(Number(id), {
+        Rprt_Type: 'Compliance Audit',
+        Rprt_Format: 'PDF',
+      });
+      await reportsApi.download(report.Rprt_ID, `BFP-Audit-${id}.pdf`);
       setToast('BFP audit downloaded.');
     } catch (err) {
       setToast(err.message || 'Could not generate the audit.');
@@ -519,44 +502,49 @@ export default function ConstraintAnalysis() {
             </div>
           </div>
 
-          {/* Rules Panel — live FireCodeRule rows */}
+          {/* Rules Panel — live FireCodeRule rows. Scrolls inside the card so a
+              long rule set cannot stretch the page. */}
           <div className="bg-white border border-venflo-border rounded-xl p-4">
             <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-3">Rules Panel</div>
             {fireCodeRules.length === 0 && <p className="text-xs text-venflo-text-soft">Loading rules…</p>}
-            {fireCodeRules.map((r) => (
-              <div key={r.Frcode_ID} className="py-2.5 border-b border-venflo-border text-xs first:pt-0 last:border-b-0 last:pb-0">
-                <div className="font-bold mb-[3px] text-venflo-text flex items-center justify-between">
-                  {r.Frcode_Title}
-                  <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${
-                    r.Frcode_ComplianceLevel === 'mandatory' ? 'bg-venflo-red-tint text-venflo-red' : 'bg-venflo-blue-tint text-venflo-blue'
-                  }`}>{r.Frcode_ComplianceLevel}</span>
+            <div className="max-h-[240px] overflow-y-auto pr-1">
+              {fireCodeRules.map((r) => (
+                <div key={r.Frcode_ID} className="py-2.5 border-b border-venflo-border text-xs first:pt-0 last:border-b-0 last:pb-0">
+                  <div className="font-bold mb-[3px] text-venflo-text flex items-center justify-between">
+                    {r.Frcode_Title}
+                    <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${
+                      r.Frcode_ComplianceLevel === 'mandatory' ? 'bg-venflo-red-tint text-venflo-red' : 'bg-venflo-blue-tint text-venflo-blue'
+                    }`}>{r.Frcode_ComplianceLevel}</span>
+                  </div>
+                  <div className="text-venflo-text-soft text-[11.5px] leading-relaxed">
+                    {r.Frcode_Operator} {r.Frcode_CurrentValue}{r.Frcode_Unit ? ` ${r.Frcode_Unit}` : ''}
+                    {r.Frcode_Section ? ` · ${r.Frcode_Section}` : ''}
+                  </div>
                 </div>
-                <div className="text-venflo-text-soft text-[11.5px] leading-relaxed">
-                  {r.Frcode_Operator} {r.Frcode_CurrentValue}{r.Frcode_Unit ? ` ${r.Frcode_Unit}` : ''}
-                  {r.Frcode_Section ? ` · ${r.Frcode_Section}` : ''}
-                </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
 
-          {/* Violation History Log */}
-          <div className="bg-white border border-venflo-border rounded-xl p-4 flex-1">
+          {/* Violation History Log — capped and scrollable. */}
+          <div className="bg-white border border-venflo-border rounded-xl p-4">
             <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-3">Violation History Log</div>
             {projectViolations.length === 0 && <p className="text-xs text-venflo-text-soft">No violations recorded yet — run a compliance check.</p>}
-            {projectViolations.map((v) => (
-              <div key={v.CmpV_ID} className="flex gap-2 py-[9px] border-b border-venflo-border text-[11.5px] last:border-b-0 last:pb-0">
-                <div className={`w-1.5 h-1.5 rounded-full mt-[5px] flex-shrink-0 ${
-                  v.CmpV_Resolved ? 'bg-venflo-green' : v.CmpV_Severity === 'critical' ? 'bg-venflo-red' : 'bg-venflo-accent'
-                }`} />
-                <div>
-                  <div className="leading-relaxed text-venflo-text">
-                    {v.CmpV_Resolved && <span className="text-venflo-green font-bold">Resolved — </span>}
-                    {v.CmpV_Message.length > 90 ? v.CmpV_Message.slice(0, 90) + '…' : v.CmpV_Message}
-                  </div>
+            <div className="max-h-[360px] overflow-y-auto pr-1">
+              {projectViolations.map((v) => (
+                <div key={v.CmpV_ID} className="flex gap-2 py-[9px] border-b border-venflo-border text-[11.5px] last:border-b-0 last:pb-0">
+                  <div className={`w-1.5 h-1.5 rounded-full mt-[5px] flex-shrink-0 ${
+                    v.CmpV_Resolved ? 'bg-venflo-green' : v.CmpV_Severity === 'critical' ? 'bg-venflo-red' : 'bg-venflo-accent'
+                  }`} />
+                  <div>
+                    <div className="leading-relaxed text-venflo-text">
+                      {v.CmpV_Resolved && <span className="text-venflo-green font-bold">Resolved — </span>}
+                      {v.CmpV_Message.length > 90 ? v.CmpV_Message.slice(0, 90) + '…' : v.CmpV_Message}
+                    </div>
                     <div className="text-[10px] text-venflo-text-soft">{formatDateTime(v.CmpV_DetectedAt, dtPrefs)}</div>
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         </div>
 
@@ -575,7 +563,10 @@ export default function ConstraintAnalysis() {
                   <BlueprintVenue
                     width={bpWidth} height={bpHeight}
                     doors={bpDoors} windows={bpWindows}
+                    columns={resolvedGeometry.columns}
+                    boundary={resolvedGeometry.boundary}
                     scale={scale}
+                    interactive={!irregularBoundary}
                     selected={selectedElement}
                     onSelect={setSelectedElement}
                     onMove={moveBlueprintElement}
@@ -740,7 +731,8 @@ export default function ConstraintAnalysis() {
 
         {/* RIGHT COLUMN — 312px */}
         <div className="w-[312px] min-w-[312px] flex flex-col gap-3.5">
-          {/* Violation List */}
+          {/* Violation List — scrolls inside the card; the chatbot expansion
+              trades some of its height back to the list. */}
           <div className="bg-white border border-venflo-border rounded-xl p-4">
             <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-3 flex items-center justify-between">
               Violation List
@@ -753,47 +745,34 @@ export default function ConstraintAnalysis() {
                 ✅ No active violations. Run a compliance check to validate the current layout.
               </div>
             )}
-            {activeViolations.map((v) => (
-              <div key={v.CmpV_ID} onClick={() => setOpenPin(v.CmpV_ID)}
-                className={`rounded-lg p-3 mb-2.5 border cursor-pointer ${
-                  v.CmpV_Severity === 'critical'
-                    ? 'bg-venflo-red-tint border-[#F3D3D3]'
-                    : 'bg-venflo-accent-light border-[#F0DDB0]'
-                }`}>
-                <div className={`flex items-center gap-[7px] text-[11.5px] font-bold mb-[5px] ${v.CmpV_Severity === 'critical' ? 'text-venflo-red' : 'text-[#9A6B00]'}`}>
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 3l9 16H3l9-16z" stroke={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} strokeWidth="1.8" strokeLinejoin="round" /><path d="M12 10v4" stroke={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} strokeWidth="1.8" strokeLinecap="round" /><circle cx="12" cy="17" r="0.9" fill={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} /></svg>
-                  {v.CmpV_Severity === 'critical' ? 'Critical' : 'Warning'} — {ruleFor(v)?.Frcode_Title || 'Rule'}
+            <div className={`overflow-y-auto pr-1 ${chatMax ? 'max-h-[200px]' : 'max-h-[360px]'}`}>
+              {activeViolations.map((v) => (
+                <div key={v.CmpV_ID} onClick={() => setOpenPin(v.CmpV_ID)}
+                  className={`rounded-lg p-3 mb-2.5 border cursor-pointer ${
+                    v.CmpV_Severity === 'critical'
+                      ? 'bg-venflo-red-tint border-[#F3D3D3]'
+                      : 'bg-venflo-accent-light border-[#F0DDB0]'
+                  }`}>
+                  <div className={`flex items-center gap-[7px] text-[11.5px] font-bold mb-[5px] ${v.CmpV_Severity === 'critical' ? 'text-venflo-red' : 'text-[#9A6B00]'}`}>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 3l9 16H3l9-16z" stroke={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} strokeWidth="1.8" strokeLinejoin="round" /><path d="M12 10v4" stroke={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} strokeWidth="1.8" strokeLinecap="round" /><circle cx="12" cy="17" r="0.9" fill={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} /></svg>
+                    {v.CmpV_Severity === 'critical' ? 'Critical' : 'Warning'} — {ruleFor(v)?.Frcode_Title || 'Rule'}
+                  </div>
+                  <div className="text-[11.5px] text-venflo-text-soft leading-relaxed mb-2">{v.CmpV_Message}</div>
+                  <div className="text-[11px] font-bold text-venflo-blue cursor-pointer">View on plan →</div>
                 </div>
-                <div className="text-[11.5px] text-venflo-text-soft leading-relaxed mb-2">{v.CmpV_Message}</div>
-                <div className="text-[11px] font-bold text-venflo-blue cursor-pointer">View on plan →</div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
 
-          {/* NLP Query */}
-          <div className="bg-white border border-venflo-border rounded-xl p-4 flex-1">
-            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-3">Ask a Rule — NLP Query</div>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={nlpQuery}
-                onChange={(e) => setNlpQuery(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleNlpQuery()}
-                placeholder='e.g. "Pwede ba food near exit?"'
-                className="flex-1 border border-venflo-border rounded-lg px-2.5 py-[9px] text-[12.5px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue"
-              />
-              <button onClick={handleNlpQuery} disabled={nlpLoading}
-                className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold hover:bg-venflo-blue-light disabled:opacity-60">
-                {nlpLoading ? '…' : 'Ask'}
-              </button>
-            </div>
-            {nlpAsked && (
-              <div className="mt-2.5 bg-venflo-navy-tint rounded-lg p-2.5 px-3">
-                <div className="text-[11px] text-venflo-text-soft mb-1 italic">&ldquo;{nlpAsked}&rdquo;</div>
-                <div className="text-xs text-venflo-blue font-semibold leading-relaxed">{nlpResponse}</div>
-              </div>
-            )}
-          </div>
+          {/* AI Chatbot for Fire Code Compliance — rule answers plus this
+              layout's unresolved violations for the rule asked about. */}
+          <ComplianceChat
+            projectId={id}
+            open={chatOpen}
+            onToggle={() => setChatOpen((value) => !value)}
+            maximized={chatMax}
+            onToggleMaximize={() => setChatMax((value) => !value)}
+          />
         </div>
       </div>
 

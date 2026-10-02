@@ -3,6 +3,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import { setLogFilters, flushLogs, updateAdminSettings } from '../../store/adminSlice';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
+import { countLogsFromToday } from '../../utils/adminMetrics';
 
 const PRESETS = ['All Activity', 'Failed Logins', 'Account Changes', 'Fire Code Edits', 'Critical Only', 'Last 24 Hours'];
 const PAGE_SIZE = 10;
@@ -155,7 +156,7 @@ export default function SystemLogs() {
         <div className="bg-white rounded-xl border border-venflo-border p-5">
           <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Events Today</p>
           <div className="flex items-center gap-3 mt-1.5">
-            <p className="text-[28px] font-bold text-venflo-gray-900">{systemLogs.length}</p>
+            <p className="text-[28px] font-bold text-venflo-gray-900">{countLogsFromToday(systemLogs)}</p>
             <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-venflo-green-tint text-venflo-green">{criticalCount} critical</span>
           </div>
         </div>

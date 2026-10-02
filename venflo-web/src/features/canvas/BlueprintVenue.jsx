@@ -18,6 +18,7 @@
 
 import { useState } from 'react';
 import { Group, Line, Arc, Rect, Text } from 'react-konva';
+import { doorOrientation } from '../../utils/venueGeometry';
 
 const WALL_T = 0.25;      // exterior wall thickness (m)
 const C_LINE = '#1B1D29'; // linework color (dark navy, blueprint style)
@@ -64,7 +65,7 @@ function segmentsAlong(from, to, openings) {
 }
 
 export default function BlueprintVenue({
-  width, height, doors = [], windows = [], scale = 25,
+  width, height, doors = [], windows = [], columns = [], boundary = null, scale = 25,
   selected = null, onSelect = () => {}, onMove = () => {},
   interactive = true, // false → read-only shell (Simulation / Flow Analytics)
 }) {
@@ -73,6 +74,25 @@ export default function BlueprintVenue({
   const t = WALL_T * scale;
   const dim1 = 1.2 * scale;
   const dim2 = 2.0 * scale;
+  const isPolygon = boundary?.kind === 'polygon' && (boundary.points || []).length >= 3;
+  const boundaryPoints = isPolygon ? boundary.points : null;
+
+  /* Opening segment along an irregular boundary edge (metres → px). */
+  const edgeSegmentPx = (opening) => {
+    const points = boundaryPoints;
+    const a = points[opening.edge];
+    const b = points[(opening.edge + 1) % points.length];
+    if (!a || !b) return null;
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const ux = (b[0] - a[0]) / length;
+    const uy = (b[1] - a[1]) / length;
+    const half = Number(opening.width || 0) / 2;
+    const p = Number(opening.position || 0);
+    return [
+      (a[0] + ux * (p - half)) * scale, (a[1] + uy * (p - half)) * scale,
+      (a[0] + ux * (p + half)) * scale, (a[1] + uy * (p + half)) * scale,
+    ];
+  };
 
   /* Live drag preview: wall openings follow the mouse; the node itself stays
      Konva-owned until drag end (React prop updates mid-drag corrupt Konva's
@@ -134,25 +154,73 @@ export default function BlueprintVenue({
 
   return (
     <Group>
-      {/* ============ WALLS ============ */}
-      {WALLS.map((wall) => segs[wall].map(([s, e], i) => wallLines[wall](s, e, i)))}
+      {/* ============ WALLS / BOUNDARY ============ */}
+      {isPolygon ? (
+        <Line
+          points={boundaryPoints.flatMap(([x, y]) => [x * scale, y * scale])}
+          closed
+          stroke={C_LINE}
+          strokeWidth={3}
+          listening={false}
+        />
+      ) : (
+        WALLS.map((wall) => segs[wall].map(([s, e], i) => wallLines[wall](s, e, i)))
+      )}
+
+      {/* ============ STRUCTURAL COLUMNS ============ */}
+      {columns.map((column, index) => (
+        <Rect
+          key={column.id || `column-${index}`}
+          x={Number(column.x) * scale}
+          y={Number(column.y) * scale}
+          width={Math.max(Number(column.width) * scale, 2)}
+          height={Math.max(Number(column.height) * scale, 2)}
+          fill="#4A5568"
+          stroke={C_LINE}
+          strokeWidth={1}
+          listening={false}
+        />
+      ))}
+
+      {/* ============ DOORS ON AN IRREGULAR BOUNDARY ============ */}
+      {isPolygon && doors.map((door) => {
+        const points = edgeSegmentPx(door);
+        if (!points) return null;
+        const isSel = selected?.kind === 'door' && selected?.id === door.id;
+        const typeColor = DOOR_TYPE_COLORS[door.type] || C_LINE;
+        return (
+          <Line key={door.id} points={points} stroke={isSel ? C_SEL : typeColor}
+            strokeWidth={4} listening={false} />
+        );
+      })}
+
+      {/* ============ WINDOWS ON AN IRREGULAR BOUNDARY ============ */}
+      {isPolygon && windows.map((win) => {
+        const points = edgeSegmentPx(win);
+        if (!points) return null;
+        return (
+          <Line key={win.id} points={points} stroke="#4FA8E8" strokeWidth={2.5} listening={false} />
+        );
+      })}
 
       {/* ============ DOORS ============ */}
-      {doors.map((door) => {
+      {!isPolygon && doors.map((door) => {
         const halfW = (door.width / 2) * scale;
         const isSel = selected?.kind === 'door' && selected?.id === door.id;
         const typeColor = DOOR_TYPE_COLORS[door.type] || null;
         const doorStroke = isSel ? C_SEL : (typeColor || C_LINE);
-        const map = DOOR_MAP[door.wall]?.[door.hinge]?.[door.swing] || { rot: 0, leaf: [0, -1] };
+        const { hinge, swing } = doorOrientation(door);
+        const map = DOOR_MAP[door.wall]?.[hinge]?.[swing];
+        if (!map) return null;
         // Group anchored at opening center on the wall; children use relative coords
         const gx = door.wall === 'bottom' || door.wall === 'top' ? door.position * scale : (door.wall === 'left' ? 0 : W);
         const gy = door.wall === 'bottom' || door.wall === 'top' ? (door.wall === 'bottom' ? H : 0) : door.position * scale;
         // hinge offset relative to group origin (opening center)
         const hingeRel = {
-          bottom: { x: door.hinge === 'left' ? -halfW : halfW, y: 0 },
-          top: { x: door.hinge === 'left' ? -halfW : halfW, y: 0 },
-          left: { x: 0, y: door.hinge === 'top' ? -halfW : halfW },
-          right: { x: 0, y: door.hinge === 'top' ? -halfW : halfW },
+          bottom: { x: hinge === 'left' ? -halfW : halfW, y: 0 },
+          top: { x: hinge === 'left' ? -halfW : halfW, y: 0 },
+          left: { x: 0, y: hinge === 'top' ? -halfW : halfW },
+          right: { x: 0, y: hinge === 'top' ? -halfW : halfW },
         }[door.wall];
         const leafEnd = { x: hingeRel.x + map.leaf[0] * door.width * scale, y: hingeRel.y + map.leaf[1] * door.width * scale };
         // Jamb ticks (relative): at ±halfW along the wall axis
@@ -230,7 +298,7 @@ export default function BlueprintVenue({
       })}
 
       {/* ============ WINDOWS ============ */}
-      {windows.map((win) => {
+      {!isPolygon && windows.map((win) => {
         const halfW = (win.width / 2) * scale;
         const isSel = selected?.kind === 'window' && selected?.id === win.id;
         const gx = win.wall === 'bottom' || win.wall === 'top' ? win.position * scale : (win.wall === 'left' ? 0 : W);

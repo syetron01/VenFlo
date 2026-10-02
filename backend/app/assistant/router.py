@@ -72,7 +72,13 @@ def _venue(inputs, defined=True):
     if not defined:
         return None
     return {"width": inputs["width"], "height": inputs["height"],
-            "doors": inputs["doors"], "windows": inputs["windows"]}
+            "doors": inputs["doors"], "windows": inputs["windows"],
+            # Additive: structural template data so the assistant can describe
+            # columns/boundary and say where the geometry came from.
+            "columns": list(inputs.get("columns") or []),
+            "boundary": inputs.get("boundary") or {"kind": "rectangular"},
+            "geometry_source": inputs.get("geometry_source", "default"),
+            "geometry_limitations": list(inputs.get("geometry_limitations") or [])}
 
 
 # The workflow screens the panel floats over. A `screen` outside this set is

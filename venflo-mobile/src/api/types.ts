@@ -105,11 +105,20 @@ export interface VenueTypeDims {
   height?: number | string | null;
 }
 
+/** Reusable structural template geometry (KB Table 12, Vntyp_StructuralData). */
+export interface VenueTypeStructuralData {
+  boundary?: { kind?: string; points?: number[][] } | null;
+  doors?: Door[];
+  windows?: Window[];
+  columns?: { id?: string; x: number; y: number; width: number; height: number }[];
+}
+
 export interface VenueTypeOut {
   Vntyp_ID: number;
   Vntyp_Name: string;
   /** Free-form JSON on the backend; the engine reads numeric width/height. */
   Vntyp_Dimensions?: VenueTypeDims | null;
+  Vntyp_StructuralData?: VenueTypeStructuralData | null;
   Vntyp_Shape?: string | null;
   Vntyp_MaxCapacity?: number | null;
 }
@@ -228,9 +237,25 @@ export interface AutoResolveApplyResult {
   plan: AutoResolvePlan;
 }
 
+export interface NlpChatTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface NlpQueryCitation {
+  title: string;
+  section?: string | null;
+  metric?: string | null;
+  value?: number | null;
+  unit?: string | null;
+}
+
 export interface NlpQueryResult {
   query: string;
   response: string;
+  /** "rules" for the deterministic rule text, "gemini" when AI-phrased. */
+  answer_source?: 'rules' | 'gemini' | string;
+  citations?: NlpQueryCitation[];
 }
 
 export interface SimulationRunOut {
@@ -241,6 +266,8 @@ export interface SimulationRunOut {
   Sim_ZoneDistribution?: Record<string, number> | null;
   Sim_SpeedMultiplier?: number | null;
   Sim_SpawnPoints?: { zone: string; x: number; y: number }[] | null;
+  /** True when the run completed and has a FlowAnalyticsReport to report on. */
+  has_analytics?: boolean;
 }
 
 /** Per-agent playback frames: flat [x, y, …] metre pairs. */
@@ -464,6 +491,31 @@ export interface ProjectVersionOut {
   ProjV_SafetyCompliance?: number | null;
   ProjV_Changes?: string | null;
   ProjV_CreatedAt?: string | null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Generated reports (frozen snapshots)                                 */
+/* ------------------------------------------------------------------ */
+
+export type ReportType = 'Project Statistics' | 'Compliance Audit' | 'Flow Analytics';
+export type ReportFormat = 'PDF' | 'CSV';
+
+export interface ReportOut {
+  Rprt_ID: number;
+  Proj_ID: number;
+  Rprt_Type: ReportType;
+  Rprt_Format: ReportFormat;
+  Rprt_FileURL: string;
+  Rprt_GeneratedAt?: string | null;
+  Rprt_SourceVersion?: number | null;
+  Rprt_SourceRun?: number | null;
+  Rprt_Meta?: Record<string, unknown> | null;
+}
+
+export interface ReportCreate {
+  Rprt_Type: ReportType;
+  Rprt_Format: ReportFormat;
+  Sim_ID?: number;
 }
 
 /* ------------------------------------------------------------------ */

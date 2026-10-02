@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { ActivityIndicator, ScrollView, TouchableOpacity, View } from 'react-native';
 import Svg from 'react-native-svg';
-import * as Sharing from 'expo-sharing';
 import type { ProjectStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchAssets, fetchPlacements, fetchProject, fetchVenueTypes } from '../../store/projectSlice';
@@ -23,6 +22,7 @@ import ComplianceChat from './ComplianceChat';
 import AutoResolveSheet from './AutoResolveSheet';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
+import { generateAndShareReport } from '../../utils/reportExport';
 import { useTheme } from '../../theme/ThemeProvider';
 import type { AutoResolveApplyResult, ComplianceCheckItem, ComplianceCheckResponse, ViolationOut } from '../../api/types';
 
@@ -162,12 +162,16 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
     setAuditBusy(true);
     setBanner(null);
     try {
-      const uri = await complianceApi.downloadAudit(projectId, `BFP-Audit-${projectId}.pdf`);
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(uri, { mimeType: 'application/pdf', dialogTitle: 'BFP compliance audit' });
-      } else {
-        setBanner({ tone: 'success', message: 'Audit PDF downloaded to the app cache.' });
-      }
+      // Generates a frozen Compliance Audit snapshot (also recorded in the
+      // project's Generated Reports history), then shares the stored PDF.
+      const result = await generateAndShareReport(projectId, {
+        Rprt_Type: 'Compliance Audit',
+        Rprt_Format: 'PDF',
+      });
+      setBanner({
+        tone: 'success',
+        message: result === 'cached' ? 'Audit PDF saved to the app cache.' : 'BFP audit generated and shared.',
+      });
     } catch (err) {
       setBanner({
         tone: 'error',

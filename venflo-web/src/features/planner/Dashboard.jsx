@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { createProjectAsync, autoArrangeAsync } from '../../store/projectSlice';
+import { resolveVenueGeometry } from '../../utils/venueGeometry';
 
 /**
  * Planner dashboard.
@@ -48,18 +49,16 @@ const BAND_INK = {
 const risk = (p) => (p.Proj_ComplianceScore == null ? 70 : p.Proj_ComplianceScore);
 
 /**
- * The room as the engine sees it: the project's own dimensions when it has
- * them, otherwise its venue type's. Returns null rather than inventing a
- * default room — a thumbnail of a venue nobody has measured is a lie.
+ * The room as the engine sees it: the project's own geometry when it has any,
+ * otherwise its venue type's, otherwise nothing. Returns null for the
+ * last-resort default room — a thumbnail of a venue nobody has measured is a
+ * lie.
  */
 function roomOf(project, venueTypes) {
-  const custom = project.Proj_CustomDimensions || {};
   const vt = venueTypes.find((v) => String(v.VenuT_ID) === String(project.Proj_VenueTypeID));
-  const dims = vt?.VenuT_Dimensions || {};
-  const width = Number(custom.width) || Number(dims.width) || 0;
-  const height = Number(custom.height) || Number(dims.height) || 0;
-  if (!width || !height) return null;
-  return { width, height, doors: Array.isArray(custom.doors) ? custom.doors : [] };
+  const resolved = resolveVenueGeometry(project, vt);
+  if (resolved.source === 'default') return null;
+  return { width: resolved.width, height: resolved.height, doors: resolved.doors };
 }
 
 /** Endpoints of an opening described as wall + position along that wall. */

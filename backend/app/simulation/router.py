@@ -11,7 +11,6 @@ the engine synchronously (≈1-8 s for 200-600 agents), persists a SimulationRun
 series) as JSON under backend/storage/simulation/, and notifies the owner.
 """
 
-import csv
 import io
 import json
 import logging
@@ -31,6 +30,8 @@ from app.ownership import get_owned_project, get_owned_run
 from app.schemas import SimulationCreate, SimulationRunOut
 from app.simulation.engine import (ALLOWED_PHASES, PHASE_BUCKETS, parse_behavior_rules,
                                   run_simulation as run_simulation_builtin)
+from app.simulation.flow_export import build_flow_csv, build_flow_pdf
+from app.venue_types import resolve_geometry
 from database import get_db
 
 logger = logging.getLogger("simulation")
@@ -94,34 +95,18 @@ async def _load_simulation_inputs(proj_id, db):
         raise HTTPException(status_code=404, detail="Project not found")
 
     width, height = 20.0, 15.0
+    venue_type = None
     if project.Vntyp_ID:
         vt_result = await db.execute(select(VenueType).where(VenueType.Vntyp_ID == project.Vntyp_ID))
-        vt = vt_result.scalar_one_or_none()
-        if vt:
-            dims = _parse_json(vt.Vntyp_Dimensions, {})
-            width = float(dims.get("width", 20.0) or 20.0)
-            height = float(dims.get("height", 15.0) or 15.0)
-    custom = _parse_json(project.Proj_CustomDimensions, {})
-    if custom:
-        if custom.get("width"):
-            width = float(custom["width"])
-        if custom.get("height"):
-            height = float(custom["height"])
+        venue_type = vt_result.scalar_one_or_none()
 
-    doors = custom.get("doors", [])
-    windows = custom.get("windows", [])
-    if not doors and not windows:
-        # Default blueprint (matches the editor defaults)
-        doors = [
-            {"id": "d1", "wall": "bottom", "position": width / 2, "width": 1.2, "type": "entrance"},
-            {"id": "d2", "wall": "top", "position": width * 0.75, "width": 0.91, "type": "exit"},
-        ]
-        windows = [
-            {"id": "w1", "wall": "left", "position": height * 0.25, "width": 1.5},
-            {"id": "w2", "wall": "left", "position": height * 0.75, "width": 1.5},
-            {"id": "w3", "wall": "right", "position": height * 0.25, "width": 1.5},
-            {"id": "w4", "wall": "right", "position": height * 0.75, "width": 1.5},
-        ]
+    # Same resolver as the compliance loader (see the note above): project
+    # custom geometry > venue template > default room, so both engines measure
+    # the identical room.
+    geometry = resolve_geometry(project, venue_type)
+    width, height = geometry["width"], geometry["height"]
+    doors = geometry["doors"]
+    windows = geometry["windows"]
 
     placements_result = await db.execute(
         select(AssetPlacement, Asset)
@@ -154,12 +139,34 @@ async def _load_simulation_inputs(proj_id, db):
             "behavior": behavior["type"],
         })
 
+    # Structural columns are fixed obstacles in the crowd model. The engines
+    # consume placements as barriers, so a column enters as one with no seats.
+    for column in geometry["columns"]:
+        placements.append({
+            "id": f"column-{column['id']}",
+            "x": float(column["x"]),
+            "y": float(column["y"]),
+            "w": float(column["width"]),
+            "h": float(column["height"]),
+            "rotation": 0,
+            "label": "Structural Column",
+            "category": "Structures",
+            "name": "Structural Column",
+            "seats": 0,
+            "seat_radius": 0,
+            "behavior": "barrier",
+        })
+
     return {
         "project": project,
         "width": width,
         "height": height,
         "doors": doors,
         "windows": windows,
+        "columns": geometry["columns"],
+        "boundary": geometry["boundary"],
+        "geometry_source": geometry["geometry_source"],
+        "geometry_limitations": geometry["geometry_limitations"],
         "placements": placements,
         "occupancy": int(project.Proj_Occupancy or 0),
     }
@@ -329,7 +336,16 @@ async def list_simulations(
     result = await db.execute(
         select(SimulationRun).where(SimulationRun.Proj_ID == proj_id).order_by(SimulationRun.Sim_RunAt.desc())
     )
-    return [_sim_to_response(r) for r in result.scalars().all()]
+    runs = result.scalars().all()
+    complete_ids = set()
+    if runs:
+        far_rows = await db.execute(
+            select(FlowAnalyticsReport.Sim_ID).where(
+                FlowAnalyticsReport.Sim_ID.in_([r.Sim_ID for r in runs])
+            )
+        )
+        complete_ids = {row[0] for row in far_rows.all()}
+    return [{**_sim_to_response(r), "has_analytics": r.Sim_ID in complete_ids} for r in runs]
 
 
 # ========================================================================
@@ -418,70 +434,26 @@ async def export_simulation(
     current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
-    """CSV export of the flow analytics report; PDF is scheduled for the
-    reporting phase (mirrors the BFP audit export stub)."""
-    if format == "pdf":
-        raise HTTPException(
-            status_code=501,
-            detail="PDF report export is scheduled for the reporting phase.",
-        )
-    if format != "csv":
+    """CSV raw data or the formatted PDF report for a completed run."""
+    if format not in ("csv", "pdf"):
         raise HTTPException(status_code=400, detail="format must be 'csv' or 'pdf'")
 
     await _get_far(run_id, db, current_user.User_ID)  # 404 if the run has no report
     payload = _load_payload(run_id)
-    metrics = payload.get("metrics", {})
-    config = payload.get("config", {})
 
-    buf = io.StringIO()
-    writer = csv.writer(buf)
-    writer.writerow(["VenFlo Flow Analytics Report"])
-    writer.writerow(["Run ID", run_id])
-    writer.writerow(["Event Phase", payload.get("phase", "")])
-    writer.writerow(["Speed Multiplier", config.get("speed_multiplier", "")])
-    writer.writerow([])
-    writer.writerow(["Metric", "Value"])
-    writer.writerow(["Venue Occupancy (requested)", metrics.get("requested_occupancy", "")])
-    writer.writerow(["Agents Simulated", metrics.get("agent_count", 0)])
-    writer.writerow(["Occupant Load (seated + walking)", metrics.get("occupant_load", "")])
-    writer.writerow(["Seat Capacity (placed assets)", metrics.get("seat_capacity", "")])
-    writer.writerow(["Occupants Without a Seat", metrics.get("unseated_count", 0)])
-    writer.writerow(["Occupants Who Stayed Seated", metrics.get("seated_static_count", 0)])
-    writer.writerow(["Occupants Taking Part in the Phase", metrics.get("participant_count", "")])
-    writer.writerow(["Agents Not Placed", metrics.get("spawn_failed_count", 0)])
-    writer.writerow(["Agents Lost to Geometry", metrics.get("ejected_count", 0)])
-    writer.writerow(["Crowd Reached Zone (%) — of participants",
-                     metrics.get("crowd_reach_percent", "")])
-    writer.writerow(["Average Time to Zone (s)", metrics.get("avg_time_to_zone", "")])
-    writer.writerow(["Max Crowd Count in Zone", metrics.get("max_crowd_count", 0)])
-    writer.writerow(["Average Distance to Nearest Exit (m)", metrics.get("nearest_exit_dist", "")])
-    writer.writerow(["RSET (s)", metrics.get("rset", "")])
-    writer.writerow(["ASET (s)", metrics.get("aset", "")])
-    writer.writerow(["ASET Model", metrics.get("aset_model", "")])
-    writer.writerow(["Simulation Duration (s)", metrics.get("sim_seconds", "")])
-    if payload.get("bottleneck"):
-        b = payload["bottleneck"]
-        writer.writerow([
-            "Peak Bottleneck",
-            f"{b['count']} agents at ({b['cell'][0]}, {b['cell'][1]}) near {b['zone']} zone",
-        ])
-    writer.writerow([])
-    writer.writerow(["Time (s)", "Walking Crowd", "Seated",
-                     "Food", "Comfort", "Registration", "Stage", "Exit"])
-    for row in payload.get("per_minute", []):
-        z = row.get("zones", {})
-        writer.writerow([
-            row.get("t", ""), row.get("active", ""), row.get("seated", 0),
-            z.get("food", 0), z.get("comfort", 0), z.get("registration", 0),
-            z.get("stage", 0), z.get("exit", 0),
-        ])
-    writer.writerow([])
-    writer.writerow(["Zone Distribution (%)", "Value"])
-    for k, v in (config.get("zone_distribution") or {}).items():
-        writer.writerow([k, v])
+    if format == "pdf":
+        run = await get_owned_run(run_id, db, current_user.User_ID)
+        project = await db.get(Project, run.Proj_ID)
+        pdf_bytes = await anyio.to_thread.run_sync(build_flow_pdf, payload, run, project)
+        return StreamingResponse(
+            io.BytesIO(pdf_bytes),
+            media_type="application/pdf",
+            headers={"Content-Disposition": f"attachment; filename=flow-analytics-run-{run_id}.pdf"},
+        )
 
+    csv_bytes = build_flow_csv(payload, run_id)
     return StreamingResponse(
-        iter([buf.getvalue()]),
+        io.BytesIO(csv_bytes),
         media_type="text/csv",
         headers={"Content-Disposition": f"attachment; filename=flow-analytics-run-{run_id}.csv"},
     )

@@ -19,8 +19,9 @@ never asserts its own success.
     2. Seating on a lattice whose pitch is the asset footprint plus the legal
        aisle width, so every gap is a passable aisle by construction. Cells
        that fail door clearance or collide are skipped, not fudged.
-    3. Extinguishers placed against walls at the worst-covered point, repeated
-       until the walkable distance field says the floor is covered.
+    3. Extinguishers mounted only on safe wall space — never a doorway or its
+       approach — ranked by walkable-distance coverage across the room, using
+       every egress door as a baseline.
     4. Exit signage at each egress door.
 
 Deterministic: no RNG anywhere, so the same room and headcount always produce
@@ -48,16 +49,16 @@ from app.compliance.autoresolve import (
     RELOCATABLE,
     _clears_doors,
     _clears_neighbours,
-    _mount_on_wall,
-    _overlaps,
+    _coverage,
+    _shapes_overlap,
+    safe_wall_spot,
 )
 from app.compliance.router import (
     BLOCKING_CATEGORIES,
-    _cell_center,
-    _distance_field,
+    _aisle_gap,
     _door_center,
-    _worst_reachable,
 )
+from app.venue_types import point_in_polygon
 
 # Lattice step for candidate positions. Matches the auto-resolve planner so the
 # two agree on what "a legal position" means.
@@ -104,8 +105,25 @@ def _snap(v):
     return round(v, PRECISION)
 
 
-def _fits(x, y, item, placed, doors, w, h, aisle_min, clearance_min):
-    """Legal position test: inside the walls, clear of doors, legal aisles.
+def _column_placements(columns):
+    """Structural columns shaped like placements, for overlap/access checks."""
+    return [{
+        "id": f"column-{column.get('id', index)}",
+        "x": float(column["x"]),
+        "y": float(column["y"]),
+        "w": float(column["width"]),
+        "h": float(column["height"]),
+        "rotation": 0,
+        "label": "Structural Column",
+        "category": "Structures",
+        "name": "Structural Column",
+    } for index, column in enumerate(columns or [])]
+
+
+def _fits(x, y, item, placed, doors, w, h, aisle_min, clearance_min,
+          fixed=(), boundary=None):
+    """Legal position test: inside the walls, clear of doors, legal aisles,
+    clear of fixed structure (columns) and inside an irregular boundary.
 
     Tests the stored (snapped) coordinates, never the raw ones.
     """
@@ -117,11 +135,25 @@ def _fits(x, y, item, placed, doors, w, h, aisle_min, clearance_min):
     if not _clears_doors(x, y, item, doors, w, h, clearance_min):
         return False
     blockers = [p for p in placed if p["category"] in RELOCATABLE]
-    return _clears_neighbours(x, y, item, blockers, aisle_min)
+    if not _clears_neighbours(x, y, item, blockers, aisle_min):
+        return False
+    rot = item.get("rotation") or 0
+    for fx, fy, fw, fh in fixed:
+        if _shapes_overlap(x, y, item["w"], item["h"], rot, fx, fy, fw, fh, 0.0):
+            return False
+        gap = _aisle_gap(x, y, item["w"], item["h"], rot, fx, fy, fw, fh, 0.0)
+        if gap is not None and gap < aisle_min:
+            return False
+    if boundary and boundary.get("kind") == "polygon":
+        points = boundary.get("points") or []
+        if points and not point_in_polygon(x + item["w"] / 2.0,
+                                           y + item["h"] / 2.0, points):
+            return False
+    return True
 
 
 def _place_near(preferred, item, placed, doors, w, h, aisle_min, clearance_min,
-                accept=None):
+                accept=None, fixed=(), boundary=None):
     """Nearest legal position to a preferred spot, or None.
 
     Candidates are generated on the lattice and sorted by distance from the
@@ -147,13 +179,15 @@ def _place_near(preferred, item, placed, doors, w, h, aisle_min, clearance_min,
     for _, cx, cy in cands:
         if accept is not None and not accept(cx, cy):
             continue
-        if _fits(cx, cy, item, placed, doors, w, h, aisle_min, clearance_min):
+        if _fits(cx, cy, item, placed, doors, w, h, aisle_min, clearance_min,
+                 fixed=fixed, boundary=boundary):
             return (cx, cy)
     return None
 
 
 def grid_cells(ox, oy, item, pitch_x, pitch_y, placed, doors, w, h,
-               aisle_min, clearance_min, accept=None, x1=None, y1=None):
+               aisle_min, clearance_min, accept=None, x1=None, y1=None,
+               fixed=(), boundary=None):
     """Legal cells of a fixed-pitch grid whose first cell is (ox, oy).
 
     Lifted out of `solve_layout` so the Layout Assistant can lay a batch on the
@@ -185,7 +219,8 @@ def grid_cells(ox, oy, item, pitch_x, pitch_y, placed, doors, w, h,
         x = ox
         while x + item["w"] <= limit_x:
             if accept is None or accept(x, y):
-                if _fits(x, y, item, placed, doors, w, h, aisle_min, clearance_min):
+                if _fits(x, y, item, placed, doors, w, h, aisle_min, clearance_min,
+                         fixed=fixed, boundary=boundary):
                     out.append((_snap(x), _snap(y)))
             x += pitch_x
         y += pitch_y
@@ -194,7 +229,7 @@ def grid_cells(ox, oy, item, pitch_x, pitch_y, placed, doors, w, h,
 
 def best_grid(item, pitch_x, pitch_y, placed, doors, w, h, aisle_min,
               clearance_min, needed, x0=WALL_MARGIN, y0=WALL_MARGIN,
-              accept=None, offsets=GRID_OFFSETS):
+              accept=None, offsets=GRID_OFFSETS, fixed=(), boundary=None):
     """Cells of whichever grid origin yields the most of them.
 
     Sweeps the origin across one pitch on each axis. A single fixed origin
@@ -207,7 +242,8 @@ def best_grid(item, pitch_x, pitch_y, placed, doors, w, h, aisle_min,
         for j in range(offsets):
             cand = grid_cells(x0 + i * pitch_x / offsets, y0 + j * pitch_y / offsets,
                               item, pitch_x, pitch_y, placed, doors, w, h,
-                              aisle_min, clearance_min, accept)
+                              aisle_min, clearance_min, accept, fixed=fixed,
+                              boundary=boundary)
             if len(cand) > len(best):
                 best = cand
             if len(best) >= needed:
@@ -247,59 +283,68 @@ def _against_wall(wall, item, w, h, along=0.5):
 
 
 def _thresholds(rules):
-    """(aisle_min, clearance_min, ext_max) from the live rule set, with the
-    RA 9514 defaults where a rule is missing."""
+    """(aisle_min, clearance_min, ext_strict, ext_permissive) from the live rule
+    set, with the RIRR defaults where a rule is missing.
+
+    Extinguisher figures come from RA 9514 RIRR 2019 §10.2.6.9.G.2 Tables 7-8:
+    the strict limit covers the high-hazard Class A and every Class B row; the
+    permissive ceiling is the 15 m outer bound for higher-rated units. VenFlo
+    does not record the hazard class or extinguisher rating, so only the
+    ceiling is a hard fail — the compliance check reports the rest as a
+    limitation.
+    """
     aisle_rule = rules.get("Aisle_Width_Min")
     clear_rule = rules.get("Exit_Clearance_Min")
-    ext_rule = rules.get("Extinguisher_Spacing_Max")
+    strict_rule = rules.get("Extinguisher_Travel_Strict_Max")
+    perm_rule = rules.get("Extinguisher_Spacing_Max")
     aisle_min = float(aisle_rule.Frcode_Value) if aisle_rule else 1.12
     clearance_min = float(clear_rule.Frcode_Value) if clear_rule else 1.5
-    ext_max = float(ext_rule.Frcode_Value) if ext_rule else 23.0
-    return aisle_min, clearance_min, ext_max
+    ext_strict = float(strict_rule.Frcode_Value) if strict_rule else 10.0
+    ext_permissive = float(perm_rule.Frcode_Value) if perm_rule else 15.0
+    return aisle_min, clearance_min, ext_strict, ext_permissive
 
 
-def _place_extinguishers(placed, ext, entrance, w, h, ext_max, add, labels=None):
-    """Wall-mount extinguishers at the worst-covered point until the floor is
-    covered — or, when `labels` is given, until every unit in it is placed.
+def _place_extinguishers(placed, ext, doors, w, h, strict, permissive, add,
+                         labels=None, obstacles=(), boundary=None):
+    """Wall-mount extinguishers at the safest, best-covering positions.
 
-    `add(item, x, y, label)` records a unit. With `labels=None` the sweep stops
-    as soon as coverage is met (generation); with a list it places exactly that
-    many, because those are units the planner already put down and the
-    arranger has no business deleting them.
+    Candidates are ranked by walkable-distance coverage across the whole room,
+    seeded from every egress door — never just the main entrance. No unit is
+    ever mounted inside a door opening, in a door's approach, on another asset,
+    or out of walking reach; a location that cannot satisfy those is rejected,
+    not fudged. With `labels=None` (generation) the sweep stops once the strict
+    RIRR limit is met; with labels (Auto Arrange) exactly those units are
+    placed and any that cannot go safely is returned for reporting.
+
+    Returns (unplaced_labels, limitations).
     """
-    blocking = [(p["x"], p["y"], p["w"], p["h"]) for p in placed
-                if p["category"] in BLOCKING_CATEGORIES]
-    limit = MAX_EXTINGUISHERS if labels is None else len(labels)
+    pending = list(labels) if labels is not None else None
+    limit = MAX_EXTINGUISHERS if pending is None else len(pending)
     units = []
+    unverified = set()
+    scene = lambda: placed + list(obstacles)  # noqa: E731 - fixed columns join the scene
     for n in range(limit):
-        label = f"Fire Ext. {n + 1}" if labels is None else labels[n]
-        if not units:
-            # Seed the first unit by the main entrance — where an extinguisher
-            # belongs, and a fixed starting point for the coverage sweep. With
-            # no sources at all the distance field is entirely unreachable, so
-            # there is no "worst covered" cell to aim at and the loop would
-            # place nothing whatsoever.
-            seed = _door_center(entrance, w, h) if entrance else (w / 2, h / 2)
-            px, py = _mount_on_wall(seed[0], seed[1], ext["w"], ext["h"], w, h, blocking)
-            add(ext, px, py, label)
-            units.append((px + ext["w"] / 2, py + ext["h"] / 2))
-            continue
-        sources = [(ux, uy, ux, uy) for ux, uy in units]
-        dist, blk, gx, gy, cs = _distance_field(w, h, sources, blocking)
-        worst, worst_idx, unreachable, unreachable_idx = _worst_reachable(dist, blk)
-        if labels is None and worst <= ext_max and not unreachable:
+        pick, missing = safe_wall_spot(ext, units, doors, w, h, scene(),
+                                       boundary=boundary)
+        unverified.update(missing)
+        if pick is None:
             break
-        target = unreachable_idx if unreachable else worst_idx
-        if target is None:
-            # Floor fully covered but units still owed: line the rest up along
-            # the entrance wall rather than drop them.
-            tx, ty = units[0]
-            tx += (n * (ext["w"] + WALL_MARGIN))
-        else:
-            tx, ty = _cell_center(target, gx, cs)
-        px, py = _mount_on_wall(tx, ty, ext["w"], ext["h"], w, h, blocking)
+        px, py = pick[0], pick[1]
+        label = f"Fire Ext. {n + 1}" if pending is None else pending[n]
         add(ext, px, py, label)
         units.append((px + ext["w"] / 2, py + ext["h"] / 2))
+        if pending is None:
+            worst, _wi, unreachable, _ui, _field = _coverage(units, scene(), w, h)
+            if worst <= strict and not unreachable:
+                break
+
+    unplaced = list(pending[len(units):]) if pending is not None else []
+    limitations = []
+    if unverified:
+        limitations.append(
+            "Door-swing clearance was not verified for door(s) without hinge/swing data: "
+            + ", ".join(str(i) for i in sorted(unverified, key=str)) + ".")
+    return unplaced, limitations
 
 
 def _exit_sign_spot(sign, door, w, h, shift=0.0):
@@ -346,15 +391,20 @@ def _walls_for_fixtures(doors, w, h):
 
 
 
-def solve_layout(w, h, doors, occupancy, assets_by_name, rules):
+def solve_layout(w, h, doors, occupancy, assets_by_name, rules,
+                 columns=None, boundary=None):
     """Generate a compliant starting layout.
 
     `assets_by_name` maps library asset name -> (asset_id, width, length,
-    category). Returns (placements, notes) where each placement is a dict ready
-    to become an AssetPlacement row, and notes records what the solver could
-    not seat and why.
+    category). Structural `columns` are fixed obstacles and an irregular
+    `boundary` confines placements to the drawn outline. Returns (placements,
+    notes) where each placement is a dict ready to become an AssetPlacement
+    row, and notes records what the solver could not seat and why.
     """
-    aisle_min, clearance_min, ext_max = _thresholds(rules)
+    aisle_min, clearance_min, ext_strict, ext_permissive = _thresholds(rules)
+    fixed = [(float(c["x"]), float(c["y"]), float(c["width"]), float(c["height"]))
+             for c in (columns or [])]
+    obstacles = _column_placements(columns)
 
     def lib(key):
         entry = assets_by_name.get(WANTED[key])
@@ -392,7 +442,8 @@ def solve_layout(w, h, doors, occupancy, assets_by_name, rules):
             notes["skipped"].append(WANTED[key])
             continue
         spot = _place_near(_against_wall(wall, item, w, h, along), item, placed,
-                           doors, w, h, aisle_min, clearance_min)
+                           doors, w, h, aisle_min, clearance_min,
+                           fixed=fixed, boundary=boundary)
         if spot is None:
             notes["skipped"].append(f"{label} (no legal position)")
             continue
@@ -417,7 +468,8 @@ def solve_layout(w, h, doors, occupancy, assets_by_name, rules):
         # since tables are a fixed pitch apart and so never conflict with each
         # other, only with fixtures and doorways.
         best = best_grid(table, pitch_x, pitch_y, placed, doors, w, h,
-                         aisle_min, clearance_min, needed)
+                         aisle_min, clearance_min, needed,
+                         fixed=fixed, boundary=boundary)
 
         # Fill from the top-left so the seating reads as an ordered plan rather
         # than a scatter, and stop once the headcount is met.
@@ -439,7 +491,24 @@ def solve_layout(w, h, doors, occupancy, assets_by_name, rules):
     if ext is None:
         notes["skipped"].append(WANTED["extinguisher"])
     else:
-        _place_extinguishers(placed, ext, entrance, w, h, ext_max, add)
+        before = len(placed)
+        _unplaced, limitations = _place_extinguishers(
+            placed, ext, doors, w, h, ext_strict, ext_permissive, add,
+            obstacles=_column_placements(columns), boundary=boundary)
+        if limitations:
+            notes["limitations"] = limitations
+        if len(placed) == before:
+            notes["skipped"].append("Fire Extinguisher Station (no safe wall position)")
+        else:
+            units = [(p["x"] + p["w"] / 2, p["y"] + p["h"] / 2) for p in placed
+                     if p.get("name") == WANTED["extinguisher"]]
+            worst, _wi, unreachable, _ui, _field = _coverage(
+                units, placed + _column_placements(columns), w, h)
+            if worst > ext_permissive or unreachable:
+                notes.setdefault("limitations", []).append(
+                    f"Extinguisher coverage could not reach the RIRR outer ceiling of "
+                    f"{ext_permissive:g} m with the safe wall space available "
+                    f"(worst walk {worst:.1f} m).")
 
     # ------------------------------------------------------------- exit signage
     sign = lib("exit_sign")
@@ -471,7 +540,7 @@ def _fixture_kind(name):
     return None, None
 
 
-def arrange_placements(w, h, doors, placements, rules):
+def arrange_placements(w, h, doors, placements, rules, columns=None, boundary=None):
     """Re-lay the assets already on the canvas — the Layout Editor's Auto-Arrange.
 
     Takes the placements exactly as `compliance.router._load_engine_inputs`
@@ -494,7 +563,9 @@ def arrange_placements(w, h, doors, placements, rules):
         3. Extinguishers wall-mounted by the coverage sweep, every unit kept.
         4. Exit signs at the egress doors; other signage stays put.
     """
-    aisle_min, clearance_min, ext_max = _thresholds(rules)
+    aisle_min, clearance_min, ext_strict, ext_permissive = _thresholds(rules)
+    fixed = [(float(c["x"]), float(c["y"]), float(c["width"]), float(c["height"]))
+             for c in (columns or [])]
     egress = _egress(doors)
     stage_wall, buffet_wall, reg_wall, entrance = _walls_for_fixtures(doors, w, h)
     wall_for = {"stage": stage_wall, "registration": reg_wall, "buffet": buffet_wall}
@@ -551,7 +622,8 @@ def arrange_placements(w, h, doors, placements, rules):
     for p in fixtures:
         kind, along = _fixture_kind(p["name"])
         preferred = _against_wall(wall_for[kind], p, w, h, along)
-        spot = _place_near(preferred, p, placed, doors, w, h, aisle_min, clearance_min)
+        spot = _place_near(preferred, p, placed, doors, w, h, aisle_min, clearance_min,
+                           fixed=fixed, boundary=boundary)
         if spot is None:
             keep(p, "unplaced")
         else:
@@ -569,7 +641,8 @@ def arrange_placements(w, h, doors, placements, rules):
         pitch_x = item["w"] + aisle_min + AISLE_SLACK
         pitch_y = item["h"] + aisle_min + AISLE_SLACK
         cells = best_grid(item, pitch_x, pitch_y, placed, doors, w, h,
-                          aisle_min, clearance_min, len(members))
+                          aisle_min, clearance_min, len(members),
+                          fixed=fixed, boundary=boundary)
         cells = sorted(cells, key=lambda c: (c[1], c[0]))[:len(members)]
         for p, cell in zip(members, cells):
             add(p, *cell)
@@ -585,8 +658,16 @@ def arrange_placements(w, h, doors, placements, rules):
         def add_unit(_item, x, y, _label):
             add(queue.pop(0), x, y)
 
-        _place_extinguishers(placed, ext, entrance, w, h, ext_max, add_unit,
-                             labels=[p["label"] for p in extinguishers])
+        _unplaced, limitations = _place_extinguishers(
+            placed, ext, doors, w, h, ext_strict, ext_permissive, add_unit,
+            labels=[p["label"] for p in extinguishers],
+            obstacles=_column_placements(columns), boundary=boundary)
+        # A unit with no safe wall position stays where the planner left it and
+        # is reported; the arranger never puts an extinguisher in a doorway.
+        for p in queue:
+            keep(p, "unplaced")
+        if limitations:
+            notes["limitations"] = limitations
 
     # ------------------------------------------------------------- exit signage
     if signs:

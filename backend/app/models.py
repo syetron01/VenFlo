@@ -58,6 +58,10 @@ class VenueType(Base):
     Vntyp_ID            = Column("Vntyp_ID", Integer, primary_key=True, autoincrement=True, quote=False)
     Vntyp_Name          = Column("Vntyp_Name", String(150), nullable=False, quote=False)
     Vntyp_Dimensions    = Column("Vntyp_Dimensions", JSONB, nullable=False, default=dict, quote=False)
+    # Reusable structural template: boundary, doors, windows and columns, in
+    # metres (KB Table 12). Empty for the original seeded templates, whose
+    # dimensions alone still resolve.
+    Vntyp_StructuralData = Column("Vntyp_StructuralData", JSONB, nullable=False, default=dict, quote=False)
     Vntyp_Shape         = Column("Vntyp_Shape", String(50), nullable=True, quote=False)
     Vntyp_MaxCapacity   = Column("Vntyp_MaxCapacity", Integer, nullable=True, quote=False)
     Vntyp_CreatedBy     = Column("Vntyp_CreatedBy", Integer, ForeignKey('User.User_ID'), nullable=False, quote=False)
@@ -400,6 +404,11 @@ class Report(Base):
     Rprt_Format         = Column("Rprt_Format", String(10), nullable=False, quote=False)
     Rprt_FileURL        = Column("Rprt_FileURL", Text, nullable=False, quote=False)
     Rprt_GeneratedAt    = Column("Rprt_GeneratedAt", DateTime(timezone=True), server_default=func.now(), quote=False)
+    # Traceability for frozen snapshots: the saved version or run they came
+    # from, plus the measured values shown in the reports history.
+    Rprt_SourceVersion  = Column("Rprt_SourceVersion", Integer, nullable=True, quote=False)
+    Rprt_SourceRun      = Column("Rprt_SourceRun", Integer, ForeignKey('simulationrun.Sim_ID', ondelete="SET NULL"), nullable=True, quote=False)
+    Rprt_Meta           = Column("Rprt_Meta", JSONB, nullable=True, quote=False)
 
     project = relationship("Project", back_populates="reports")
 

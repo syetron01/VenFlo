@@ -133,7 +133,7 @@ export default function ProjectListScreen({ navigation }: Props) {
           <ProjectCard
             project={item}
             onPress={() => navigation.navigate('FloorPlanViewer', { projectId: item.Proj_ID })}
-            onOpenVersions={() => navigation.navigate('ProjectStats', { projectId: item.Proj_ID })}
+            onOpenVersions={() => navigation.navigate('Reports', { projectId: item.Proj_ID })}
           />
         )}
       />

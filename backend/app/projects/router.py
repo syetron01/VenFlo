@@ -202,6 +202,14 @@ async def duplicate_project(
         Proj_EventDate=source.Proj_EventDate,
         Proj_Occupancy=source.Proj_Occupancy,
         Proj_OccupancyClass=source.Proj_OccupancyClass,
+        # The copy keeps the room it was built with: without this a project
+        # whose geometry lived in Proj_CustomDimensions fell back to a default
+        # room, and every compliance number described a venue nobody chose.
+        Proj_CustomDimensions=(
+            dict(source.Proj_CustomDimensions)
+            if isinstance(source.Proj_CustomDimensions, dict)
+            else source.Proj_CustomDimensions
+        ),
     )
     db.add(clone)
     await db.flush()

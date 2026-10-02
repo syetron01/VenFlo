@@ -82,6 +82,7 @@ class VenueTypeOut(BaseModel):
     Vntyp_ID: int
     Vntyp_Name: str
     Vntyp_Dimensions: dict = {}
+    Vntyp_StructuralData: dict = {}
     Vntyp_Shape: Optional[str] = None
     Vntyp_MaxCapacity: Optional[int] = None
     Vntyp_CreatedBy: int
@@ -94,6 +95,7 @@ class VenueTypeOut(BaseModel):
 class VenueTypeCreate(BaseModel):
     Vntyp_Name: str
     Vntyp_Dimensions: dict = {}
+    Vntyp_StructuralData: dict = {}
     Vntyp_Shape: Optional[str] = None
     Vntyp_MaxCapacity: Optional[int] = None
 
@@ -323,6 +325,9 @@ class SimulationRunOut(BaseModel):
     Sim_SpeedMultiplier: float = 1.0
     Sim_SpawnPoints: Any = []
     Sim_RunAt: Optional[datetime] = None
+    # True when a FlowAnalyticsReport exists, i.e. the run completed and can
+    # be viewed or turned into a report.
+    has_analytics: bool = False
 
     class Config:
         from_attributes = True
@@ -473,15 +478,57 @@ class VersionPreviewOut(BaseModel):
 
 
 # ============================================================================
+# REPORT (generated report history)
+# ============================================================================
+class ReportCreate(BaseModel):
+    Rprt_Type: str
+    Rprt_Format: str
+    Sim_ID: Optional[int] = None
+
+
+class ReportOut(BaseModel):
+    Rprt_ID: int
+    Proj_ID: int
+    Rprt_Type: str
+    Rprt_Format: str
+    Rprt_FileURL: str
+    Rprt_GeneratedAt: Optional[datetime] = None
+    Rprt_SourceVersion: Optional[int] = None
+    Rprt_SourceRun: Optional[int] = None
+    Rprt_Meta: Optional[dict] = None
+
+    class Config:
+        from_attributes = True
+
+
+# ============================================================================
 # NLP QUERY
 # ============================================================================
+class NlpChatTurn(BaseModel):
+    role: str = "user"          # user | assistant
+    content: str = ""
+
+
 class NlpQueryRequest(BaseModel):
     query: str
+    history: list[NlpChatTurn] = []
+
+
+class NlpQueryCitation(BaseModel):
+    title: str
+    section: Optional[str] = None
+    metric: Optional[str] = None
+    value: Optional[float] = None
+    unit: Optional[str] = None
 
 
 class NlpQueryResponse(BaseModel):
     query: str
     response: str
+    # "rules" when the deterministic rule text answered; "gemini" when the
+    # model phrased the same facts. The UI shows which one the planner got.
+    answer_source: str = "rules"
+    citations: list[NlpQueryCitation] = []
 
 
 # ============================================================================

@@ -8,21 +8,8 @@ import {
   createRunAsync, fetchRunsAsync, fetchAnalyticsAsync, setCurrentRun,
 } from '../../store/simulationSlice';
 import { fetchNotifications } from '../../store/notificationSlice';
-
-const DEFAULT_BLUEPRINT = (w, h) => ({
-  width: w,
-  height: h,
-  doors: [
-    { id: 'd1', wall: 'bottom', position: w / 2, width: 1.2, type: 'entrance', hinge: 'left', swing: 'inward' },
-    { id: 'd2', wall: 'top', position: w * 0.75, width: 0.91, type: 'exit', hinge: 'left', swing: 'outward' },
-  ],
-  windows: [
-    { id: 'w1', wall: 'left', position: h * 0.25, width: 1.5 },
-    { id: 'w2', wall: 'left', position: h * 0.75, width: 1.5 },
-    { id: 'w3', wall: 'right', position: h * 0.25, width: 1.5 },
-    { id: 'w4', wall: 'right', position: h * 0.75, width: 1.5 },
-  ],
-});
+import { resolveVenueGeometry } from '../../utils/venueGeometry';
+import { runCaveats } from '../../utils/runCaveats';
 
 /* Event-phase presets → canonical KB Sim_EventPhase names for the engine.
  *
@@ -141,12 +128,11 @@ export default function Simulation() {
   const venueType = project?.Proj_VenueTypeID
     ? venueTypes.find((vt) => String(vt.VenuT_ID) === String(project.Proj_VenueTypeID))
     : null;
-  const vtDims = venueType?.VenuT_Dimensions || { width: 20, height: 15 };
-  const custom = project?.Proj_CustomDimensions || {};
-  const bpWidth = custom.width || vtDims.width || 20;
-  const bpHeight = custom.height || vtDims.height || 15;
-  const bpDoors = custom.doors || DEFAULT_BLUEPRINT(bpWidth, bpHeight).doors;
-  const bpWindows = custom.windows || DEFAULT_BLUEPRINT(bpWidth, bpHeight).windows;
+  const resolvedGeometry = resolveVenueGeometry(project, venueType);
+  const bpWidth = resolvedGeometry.width;
+  const bpHeight = resolvedGeometry.height;
+  const bpDoors = resolvedGeometry.doors;
+  const bpWindows = resolvedGeometry.windows;
 
   /* ---- Canvas fit (same math as ConstraintAnalysis) ---- */
   const canvasContainerRef = useRef(null);
@@ -292,23 +278,7 @@ export default function Simulation() {
     (best, r) => (best === null || Math.abs(r.t - simSeconds) < Math.abs(best.t - simSeconds) ? r : best),
     null
   );
-  const integrity = run?.integrity || {};
-  const runCaveats = [
-    integrity.unseatedCount
-      ? `${integrity.unseatedCount} occupant(s) had no seat and were simulated standing`
-      : null,
-    integrity.seatedStaticCount
-      ? (run?.phase === 'Event Close'
-        ? `${integrity.seatedStaticCount} occupant(s) stayed seated and did not evacuate`
-        : `${integrity.seatedStaticCount} occupant(s) stayed seated and took no part in this phase`)
-      : null,
-    integrity.ejectedCount
-      ? `${integrity.ejectedCount} agent(s) lost to the geometry — excluded from the results`
-      : null,
-    integrity.spawnFailedCount
-      ? `${integrity.spawnFailedCount} agent(s) could not be placed`
-      : null,
-  ].filter(Boolean);
+  const caveats = runCaveats(run);
 
   const drawCrowd = (ctx) => {
     for (let i = 0; i < frame.length; i += 2) {
@@ -395,6 +365,8 @@ export default function Simulation() {
                     <BlueprintVenue
                       width={bpWidth} height={bpHeight}
                       doors={bpDoors} windows={bpWindows}
+                      columns={resolvedGeometry.columns}
+                      boundary={resolvedGeometry.boundary}
                       scale={scale}
                       interactive={false}
                     />
@@ -473,9 +445,9 @@ export default function Simulation() {
                 className="absolute top-0 left-0 w-full h-full opacity-0 cursor-pointer"
               />
             </div>
-            {runCaveats.length > 0 && (
+            {caveats.length > 0 && (
               <ul className="mt-2.5 pt-2.5 border-t border-venflo-border text-[10.5px] text-venflo-text-soft leading-relaxed list-disc pl-4">
-                {runCaveats.map((c) => <li key={c}>{c}</li>)}
+                {caveats.map((c) => <li key={c}>{c}</li>)}
               </ul>
             )}
           </div>

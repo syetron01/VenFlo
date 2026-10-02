@@ -3,10 +3,9 @@
  *
  * The Asset tab is where placement happens, so this is where the placement
  * chat belongs: a toggle that reveals a compact conversation below it, with a
- * maximise control that lets it take over the whole panel. It is the same
- * assistant as the floating panel — same command grammar, same solver, same
- * rule engine — so a placement made here lands on the canvas exactly as one
- * made from the floating panel would (the editor reconciles through turnSeq).
+ * maximise control that lets it take over the whole panel. A placement made
+ * here lands on the canvas through the same solver and rule engine the rest of
+ * the workflow uses (the editor reconciles through turnSeq).
  *
  * The transcript is local to this component and the editor unmounts on
  * navigation, so returning to the editor starts a fresh transcript. The
@@ -109,6 +108,16 @@ export default function AssetPlacementChat({
       .catch((err) => !cancelled && setCtxError(err.message));
     return () => { cancelled = true; };
   }, [open, locked, projectId, loadedFor]);
+
+  /* Escape disarms the picker without picking. The pick button lives here, so
+     the key handler does too — an armed crosshair with no way to cancel is a
+     trap. */
+  useEffect(() => {
+    if (!pickMode) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') dispatch(setPickMode(false)); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pickMode, dispatch]);
 
   const handleTurn = (res) => {
     if (res.suggestions) setCtx((c) => ({ ...(c || {}), suggestions: res.suggestions }));

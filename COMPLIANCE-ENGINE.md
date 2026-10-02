@@ -27,7 +27,8 @@ The authoritative specification for VenFlo's **Regulatory Logic Layer** (Constra
 | fr3 Exit Clearance Min | 1.5 m | VenFlo design rule (keep egress path zone unobstructed) | ⚠️ VENFLO DESIGN RULE — conservative operating rule, not a code literal | RA 9514 general egress-access obstruction prohibition (RIRR Rule 10, §10.2.5.2 access must remain unobstructed) |
 | fr4 Occupant Load Factor | 0.65 m²/person | Concentrated use 0.65; less-concentrated 1.40; standing 0.28 | ✅ CONFIRMED | RIRR 2019 (user source: PDF 3 Slide 6) |
 | fr5 Travel Distance Max | 30 m | 30 m to nearest exit | ✅ CONFIRMED | RIRR 2019, §10.2.5.x |
-| fr6 Extinguisher Spacing Max | 23 m | RIRR 2019 excerpts show 10 m (Class B) / 15 m (Class D); 23 m is the NFPA 10 Class A (75 ft) convention | ❌ NEEDS VERIFICATION — pending full RIRR Division on portable extinguishers | Flagged; value stays admin-editable |
+| fr6 Extinguisher Travel — outer ceiling | 15 m | RIRR 2019 Table 7 (Class A low hazard, 2-A) / Table 8 (higher-rated units permitted up to 15 m) | ⚠️ PARTIAL — hazard class and extinguisher rating are not recorded, so 15 m is enforced only as the outer ceiling every row allows; within it the check warns and names the limits it could not evaluate | RA 9514 RIRR 2019, §10.2.6.9.G.2 (Tables 7–8) |
+| fr6 Extinguisher Travel — strict limit | 10 m | RIRR 2019 Table 7 high hazard (4-A) and every Class B row | ⚠️ PLACEMENT TARGET — used by Auto Arrange / Auto Resolve; not a hard fail because the applicable row is unknown | RA 9514 RIRR 2019, §10.2.6.9.G.2 (Tables 7–8) |
 | fr7 Dead-End Corridor Max | 6.0 m | 6.0 m | ✅ CONFIRMED | RIRR 2019, Rule 10 |
 | derived — Number of Exits | 2 / 3 / 4 | 1–499 → 2, 500–1000 → 3, >1000 → 4 | ✅ CONFIRMED | RIRR 2019, Rule 10 |
 | derived — Exit Separation | ≥ ½ room diagonal | ½ diagonal (⅓ if sprinklered) | ✅ CONFIRMED | RIRR 2019, Rule 10 |
@@ -39,13 +40,16 @@ Reference dataset with per-value `source_document` fields: `backend/reference/bf
 
 | Input | Source |
 |---|---|
-| Room dimensions | `Proj_CustomDimensions` (width/height) → venue type template → 20×15 m default |
-| Doors / windows | `Proj_CustomDimensions.doors` / `.windows` (`{wall, position, width, type, hinge, swing}`) |
+| Room dimensions | `Proj_CustomDimensions` (width/height) → venue type template (`Vntyp_Dimensions`) → 20×15 m default, labelled `geometry_source: default` |
+| Doors / windows | `Proj_CustomDimensions.doors` / `.windows`, else the venue template's `Vntyp_StructuralData.doors` / `.windows`, else the generic default — a template's own openings are never replaced by the default |
+| Structural columns | `Vntyp_StructuralData.columns` (or `Proj_CustomDimensions.columns`); fixed blocking obstacles in fr5/fr6 travel fields |
+| Boundary | `Vntyp_StructuralData.boundary`; a polygon is stored and drawn, but compliance and simulation measure the bounding rectangle and report that limitation in `summary.geometry_limitations` |
+| Geometry source | `summary.geometry_source` = `project` / `template` / `default`; template geometry carries a "verify against the physical venue" limitation |
 | Placements | `AssetPlacement` joined to `Asset` (dimensions, category, name) |
 | Occupancy | `Proj_Occupancy` |
 | Rules | `FireCodeRule` where `Frcode_IsActive` (metric, operator, value, unit, compliance level) |
 
-All geometry in meters; coordinates origin = top-left of the room.
+All geometry in meters; coordinates origin = top-left of the room. Resolution lives in `app/venue_types.py::resolve_geometry` (mirrored by `venflo-web/src/utils/venueGeometry.js` and `venflo-mobile`), so the engine, the solver and every screen measure the same room.
 
 ## 4. Rule Set
 
@@ -56,7 +60,8 @@ All geometry in meters; coordinates origin = top-left of the room.
 | fr3 | Exit_Clearance_Min | ≥ | 1.5 | m | mandatory |
 | fr4 | Occupant_Load_Factor | ≥ | 0.65 | m²/person | mandatory |
 | fr5 | Travel_Dist_Max | ≤ | 30 | m | mandatory |
-| fr6 | Extinguisher_Spacing_Max | ≤ | 23 | m | mandatory |
+| fr6 | Extinguisher_Spacing_Max | ≤ | 15 | m | mandatory |
+| fr6 | Extinguisher_Travel_Strict_Max | ≤ | 10 | m | mandatory |
 | fr7 | DeadEnd_Corridor_Max | ≤ | 6.0 | m | recommended |
 | d1 | Number of Exits (derived) | — | 2/3/4 | — | mandatory |
 | d2 | Exit Separation (derived) | — | ½ diagonal | — | mandatory |
@@ -76,7 +81,7 @@ Coordinates in meters. Door opening = segment on its wall centered at `position`
 3. **fr3 Exit Clearance** — distance from each placement's bounding box to each door opening segment `< 1.5 m` → violation at the placement. Critical.
 4. **fr4 Occupant Load** — `occupancy > floor_area / 0.65` → violation at room center; message states the computed max. Critical.
 5. **fr5 Travel Distance** — for each room corner, distance to the nearest door center; max > 30 m → violation at that corner. Critical.
-6. **fr6 Extinguisher Spacing** — nearest extinguisher distance from each room corner; max > 23 m → violation at the gap corner; none placed → violation at room center. Warning (per manuscript).
+6. **fr6 Extinguisher Placement** — walkable distance field seeded at each unit, plus doorway/approach and reachability checks. Fails when a unit overlaps a door opening or its approach, a unit has no walkable route, no units are placed, or the farthest point exceeds the 15 m RIRR outer ceiling. Otherwise warns (never flat-passes) with the hazard-specific limits it could not evaluate: the 10/12 m rows, minimum ratings (2-A/3-A/4-A, 5-B/10-B/40-B) and area-per-unit limits (200/100/75 m²), because VenFlo records neither the hazard class nor the extinguisher rating. RIRR 2019 §10.2.6.9.G.2 Tables 7–8. Door-swing clearance is reported as unchecked when the blueprint lacks swing geometry.
 7. **fr7 Dead-End** — single-room layout has no corridors → always passes (dormant until interior walls exist).
 8. **d1 Number of Exits** — count doors of type `entrance`/`exit`; required = 2 (1–499), 3 (500–1000), 4 (>1000); shortfall → violation at room center. Critical.
 9. **d2 Exit Separation** — doors of type `entrance`/`exit`: distance between the two farthest-separated exits must be ≥ ½ room diagonal (⅓ if sprinklered — v1 assumes not sprinklered). Short → violation at the closer pair midpoint. Critical.

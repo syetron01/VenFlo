@@ -23,10 +23,14 @@ from app.compliance.autoresolve import (  # noqa: E402
     _clears_neighbours,
     _find_spot,
     _free_run_on_wall,
-    _mount_on_wall,
+    _plan_extinguisher_moves,
+    _plan_extinguishers,
     _plan_moves,
     _plan_venue_changes,
     apply_to_inputs,
+    extinguisher_blocks_approach,
+    extinguisher_blocks_doorway,
+    safe_wall_spot,
 )
 
 W, H = 20.0, 15.0
@@ -144,22 +148,84 @@ class TestPlanMoves:
         assert stuck  # named, not silently dropped
 
 
-class TestMountOnWall:
-    def test_snaps_to_the_nearest_wall(self):
-        # A gap near the left wall mounts on the left wall, not mid-floor.
-        x, y = _mount_on_wall(1.0, 7.0, 0.4, 0.3, W, H, [])
-        assert x < 0.5
+class TestSafeWallSpot:
+    """Extinguishers must never be mounted in a doorway or on occupied space."""
+
+    UNIT = {"w": 0.4, "h": 0.3}
+
+    def test_never_lands_in_a_doorway(self):
+        doors = [{"id": "d1", "wall": "bottom", "position": 10.0,
+                  "width": 1.2, "type": "entrance", "swing": "inward", "hinge": "left"}]
+        spot, unverified = safe_wall_spot(self.UNIT, [], doors, W, H, [])
+        assert spot is not None
+        assert unverified == []
+        assert not extinguisher_blocks_doorway(spot[0], spot[1], self.UNIT, doors, W, H)
+
+    def test_reports_missing_swing_geometry_instead_of_assuming_it(self):
+        doors = [{"id": "d1", "wall": "bottom", "position": 10.0,
+                  "width": 1.2, "type": "entrance"}]
+        _spot, unverified = safe_wall_spot(self.UNIT, [], doors, W, H, [])
+        assert unverified == ["d1"]
+
+    def test_skips_a_wall_fully_blocked_by_a_placement(self):
+        blocker = {"id": 1, "x": 0.0, "y": 0.0, "w": 1.0, "h": H,
+                   "rotation": 0, "category": "Structures", "name": "Booth"}
+        spot, _ = safe_wall_spot(self.UNIT, [], DOORS, W, H, [blocker])
+        assert spot is not None
+        assert spot[0] >= 1.0        # not inside the occupied left run
+
+    def test_returns_none_when_every_wall_is_occupied(self):
+        blocker = {"id": 1, "x": 0.0, "y": 0.0, "w": W, "h": H,
+                   "rotation": 0, "category": "Structures", "name": "Stage"}
+        spot, _ = safe_wall_spot(self.UNIT, [], DOORS, W, H, [blocker])
+        assert spot is None
 
     def test_stays_inside_the_room(self):
-        for tx, ty in ((0.0, 0.0), (W, H), (W / 2, 0.0)):
-            x, y = _mount_on_wall(tx, ty, 0.4, 0.3, W, H, [])
-            assert 0 <= x <= W - 0.4 and 0 <= y <= H - 0.3
+        for doors in ([], DOORS):
+            spot, _ = safe_wall_spot(self.UNIT, [], doors, W, H, [])
+            assert spot is not None
+            x, y, _wall = spot
+            assert 0 <= x <= W - self.UNIT["w"]
+            assert 0 <= y <= H - self.UNIT["h"]
 
-    def test_skips_a_wall_blocked_by_a_placement(self):
-        # Left wall fully occupied → the unit must not be planted inside it.
-        blocking = [(0.0, 0.0, 1.0, H)]
-        x, y = _mount_on_wall(0.5, 7.0, 0.4, 0.3, W, H, blocking)
-        assert not (0.0 <= x <= 1.0 and 0.0 <= y <= H)
+
+def _ext_unit(pid=1, x=9.8, y=14.6):
+    return {"id": pid, "x": x, "y": y, "w": 0.4, "h": 0.3, "rotation": 0,
+            "label": "Fire Ext. 1", "category": "Signage & Safety",
+            "name": "Fire Extinguisher Station"}
+
+
+class TestAutoResolveExtinguishers:
+    """Auto Resolve uses the same safe-wall rules as the solver."""
+
+    def test_added_units_never_land_in_a_doorway(self):
+        added, unplaceable = _plan_extinguishers([], DOORS, W, H, 10.0, asset_id=12)
+        assert added
+        assert unplaceable is None
+        for action in added:
+            x, y = action["to"]
+            unit = {"w": action["width"], "h": action["height"]}
+            assert not extinguisher_blocks_doorway(x, y, unit, DOORS, W, H)
+            assert not extinguisher_blocks_approach(x, y, unit, DOORS, W, H)
+
+    def test_reports_when_no_safe_wall_remains(self):
+        blocker = {"id": 90, "x": 0.0, "y": 0.0, "w": W, "h": H, "rotation": 0,
+                   "label": "Stage", "category": "Structures", "name": "Stage Platform"}
+        added, unplaceable = _plan_extinguishers([blocker], DOORS, W, H, 10.0, asset_id=12)
+        assert added == []
+        assert unplaceable and "safe wall" in unplaceable
+
+    def test_moves_a_unit_out_of_the_doorway(self):
+        work = [_ext_unit()]        # the old solver's entrance position
+        actions = _plan_extinguisher_moves(work, DOORS, W, H, [])
+        assert actions
+        action = actions[0]
+        assert action["placement_id"] == 1
+        assert action["rules"] == ["fr6"]
+        x, y = action["to"]
+        unit = {"w": 0.4, "h": 0.3}
+        assert not extinguisher_blocks_doorway(x, y, unit, DOORS, W, H)
+        assert not extinguisher_blocks_approach(x, y, unit, DOORS, W, H)
 
 
 class TestFreeRunOnWall:

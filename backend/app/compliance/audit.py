@@ -1,0 +1,129 @@
+"""Assembly of the RA 9514 audit payload.
+
+The streamed BFP export and a frozen Compliance Audit report must describe the
+same layout the planner asked about, so both call this module. The heavy
+engine functions still live in app/compliance/router.py; collect_audit_data
+imports them lazily to avoid a circular import.
+"""
+
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import FlowAnalyticsReport, SimulationRun
+
+
+async def _latest_evacuation(proj_id: int, db: AsyncSession) -> dict | None:
+    """RSET from the project's most recent simulation, if any."""
+    result = await db.execute(
+        select(FlowAnalyticsReport, SimulationRun)
+        .join(SimulationRun, SimulationRun.Sim_ID == FlowAnalyticsReport.Sim_ID)
+        .where(SimulationRun.Proj_ID == proj_id)
+        .order_by(FlowAnalyticsReport.Far_GeneratedAt.desc())
+        .limit(1)
+    )
+    row = result.first()
+    if not row:
+        return None
+    far, sim = row
+    return {
+        "rset_seconds": far.Far_Rset,
+        "phase": sim.Sim_EventPhase,
+        "engine": "Social Force Model",
+        "agent_count": far.Far_MaxCrowdCount,
+    }
+
+
+def summarize_audit_meta(project, summary, findings) -> dict:
+    """Snapshot of what was measured, stored on the generated Report row."""
+    unverified = [
+        {"rule_id": c.get("rule_id"), "title": c.get("title"), "detail": c.get("detail")}
+        for c in summary.get("checks", [])
+        if c.get("status") == "warn"
+    ]
+    return {
+        "project_version": getattr(project, "Proj_Version", None),
+        "evaluated_at": datetime.now(timezone.utc).isoformat(),
+        "score": summary.get("score"),
+        "occupant_load": summary.get("occupant_load"),
+        "occupancy_class": summary.get("occupancy_class"),
+        "critical": sum(1 for f in findings if f.get("severity") == "critical"),
+        "warning": sum(1 for f in findings if f.get("severity") == "warning"),
+        "unverified": unverified,
+        "geometry_source": summary.get("geometry_source"),
+        "geometry_limitations": summary.get("geometry_limitations"),
+    }
+
+
+def assemble_audit_data(project, inputs, violations, summary, evacuation):
+    """Build the build_audit_pdf payload plus the traceability snapshot."""
+    width, height = inputs["width"], inputs["height"]
+    rules = inputs["rules"]
+
+    # Per-door egress widths against the live rule value.
+    exit_rule = rules.get("Exit_Width_Min")
+    min_width = float(exit_rule.Frcode_Value) if exit_rule else 0.91
+    exits = []
+    for door in inputs["doors"]:
+        if str(door.get("type", "")).lower() not in ("entrance", "exit"):
+            continue
+        dw = float(door.get("width") or 0.0)
+        exits.append({
+            "wall": door.get("wall"), "type": door.get("type"),
+            "width_m": dw, "min_required": min_width,
+            "meets_min_width": dw >= min_width,
+        })
+
+    lf_rule = rules.get("Occupant_Load_Factor")
+    load_factor = float(lf_rule.Frcode_Value) if lf_rule else 0.65
+
+    # Map each violation back to the citation on its rule, so every finding in
+    # the document is traceable to a clause.
+    rules_by_id = {r.Frcode_ID: r for r in rules.values()}
+    findings = []
+    for v in violations:
+        rule = rules_by_id.get(v.get("Frcode_ID"))
+        findings.append({
+            "severity": v.get("Vltn_Severity"),
+            "description": v.get("Vltn_Description"),
+            "x": float(v["Vltn_X"]) if v.get("Vltn_X") is not None else None,
+            "y": float(v["Vltn_Y"]) if v.get("Vltn_Y") is not None else None,
+            # Frcode_Section carries the clause reference (there is no separate
+            # citation column); migration 004 backfilled these.
+            "citation": (getattr(rule, "Frcode_Section", None) or "RA 9514 RIRR 2019"),
+        })
+
+    pdf_data = {
+        "project": {
+            "name": project.Proj_Name,
+            "venue_name": project.Proj_VenueName,
+            "event_date": project.Proj_EventDate.isoformat() if project.Proj_EventDate else None,
+            "width": width, "height": height,
+        },
+        "summary": {
+            "score": summary.get("score"),
+            "occupant_load": summary.get("occupant_load"),
+            "max_occupant_load": int(width * height / load_factor) if load_factor else None,
+            # Without the classification, the maximum occupant load is a number
+            # an inspector cannot check. It is the input that produced it.
+            "occupancy_class": summary.get("occupancy_class"),
+            "occupancy_class_label": summary.get("occupancy_class_label"),
+        },
+        "checks": summary.get("checks", []),
+        "violations": findings,
+        "exits": exits,
+        "load_factor": load_factor,
+        "rule_count": len(rules),
+        "evacuation": evacuation,
+    }
+    return pdf_data, summarize_audit_meta(project, summary, findings)
+
+
+async def collect_audit_data(project, proj_id, db):
+    from app.compliance.router import _load_engine_inputs, _run_engine
+
+    inputs = await _load_engine_inputs(proj_id, db)
+    violations, summary = await _run_engine(proj_id, db)
+    evacuation = await _latest_evacuation(proj_id, db)
+    return assemble_audit_data(project, inputs, violations, summary, evacuation)

@@ -6,7 +6,13 @@
  * web screens all fall back to this same 2-door / 4-window layout, so the
  * mobile plan must render it too or it looks like an empty room.
  */
-import type { Door, ProjectCustomDimensions, VenueTypeDims, Window } from '../../api/types';
+import type {
+  Door,
+  ProjectCustomDimensions,
+  VenueTypeDims,
+  VenueTypeStructuralData,
+  Window,
+} from '../../api/types';
 
 export const DEFAULT_WIDTH = 20;
 export const DEFAULT_HEIGHT = 15;
@@ -15,6 +21,17 @@ function toPositive(value: number | string | null | undefined): number | undefin
   if (value == null) return undefined;
   const parsed = typeof value === 'string' ? Number(value) : value;
   return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function hasKey(object: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(object, key);
+}
+
+function hasValue(value: unknown): boolean {
+  if (value == null || value === '') return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === 'object') return Object.keys(value as object).length > 0;
+  return true;
 }
 
 export function defaultBlueprint(w: number, h: number): { doors: Door[]; windows: Window[] } {
@@ -37,28 +54,59 @@ export interface ResolvedBlueprint {
   height: number;
   doors: Door[];
   windows: Window[];
-  /** True when stored dimensions had no openings and defaults were applied. */
+  columns: { id?: string; x: number; y: number; width: number; height: number }[];
+  boundary: { kind?: string; points?: number[][] } | null;
+  /** 'project' | 'template' | 'default' — where the room came from. */
+  source: 'project' | 'template' | 'default';
+  /** True when only the last-resort default room was available. */
   usingDefaults: boolean;
 }
 
 export function resolveBlueprint(
   dims?: ProjectCustomDimensions | null,
-  venueDims?: VenueTypeDims | null
+  venueDims?: VenueTypeDims | null,
+  venueStructure?: VenueTypeStructuralData | null
 ): ResolvedBlueprint {
-  // The engine starts from the venue template and applies the project's custom
-  // width/height as a per-axis override — mobile must match it or assets placed
-  // inside the template room spill past the drawn walls.
+  // Mirrors backend app/venue_types.py::resolve_geometry and the web's
+  // utils/venueGeometry.js: project custom geometry > venue template > default
+  // room. A template's own openings are never replaced by the generic default.
+  const custom = (dims || {}) as Record<string, unknown>;
+  const structure = (venueStructure || {}) as Record<string, unknown>;
+
   const width = toPositive(dims?.width) ?? toPositive(venueDims?.width) ?? DEFAULT_WIDTH;
   const height = toPositive(dims?.height) ?? toPositive(venueDims?.height) ?? DEFAULT_HEIGHT;
+
+  const customHasGeometry = ['width', 'height', 'doors', 'windows', 'columns', 'boundary']
+    .some((key) => hasValue(custom[key]));
+  const templateHasGeometry = Boolean(venueDims || venueStructure) && (
+    toPositive(venueDims?.width) != null
+    || toPositive(venueDims?.height) != null
+    || ['doors', 'windows', 'columns', 'boundary'].some((key) => hasKey(structure, key))
+  );
+  const source = customHasGeometry ? 'project' : templateHasGeometry ? 'template' : 'default';
+
   const fallback = defaultBlueprint(width, height);
-  const hasDoors = !!dims?.doors?.length;
-  const hasWindows = !!dims?.windows?.length;
+  const doors = hasKey(custom, 'doors') ? ((custom.doors as Door[]) || [])
+    : hasKey(structure, 'doors') ? ((structure.doors as Door[]) || [])
+      : fallback.doors;
+  const windows = hasKey(custom, 'windows') ? ((custom.windows as Window[]) || [])
+    : hasKey(structure, 'windows') ? ((structure.windows as Window[]) || [])
+      : fallback.windows;
+  const columns = hasKey(custom, 'columns') ? ((custom.columns as ResolvedBlueprint['columns']) || [])
+    : ((structure.columns as ResolvedBlueprint['columns']) || []);
+  const boundary = (custom.boundary as ResolvedBlueprint['boundary'])
+    || (structure.boundary as ResolvedBlueprint['boundary'])
+    || { kind: 'rectangular' };
+
   return {
     width,
     height,
-    doors: hasDoors ? (dims as ProjectCustomDimensions).doors as Door[] : fallback.doors,
-    windows: hasWindows ? (dims as ProjectCustomDimensions).windows as Window[] : fallback.windows,
-    usingDefaults: !hasDoors || !hasWindows,
+    doors,
+    windows,
+    columns,
+    boundary,
+    source,
+    usingDefaults: source === 'default',
   };
 }
 

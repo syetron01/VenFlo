@@ -16,6 +16,8 @@ from app.schemas import (
 )
 from app.auth.middleware import get_current_user, require_admin, require_premium
 from app.ownership import get_owned_project
+from app.venue_types import (VenueTypeValidationError, duplicate_payload,
+                             validate_venue_type)
 from database import get_db
 
 logger = logging.getLogger(__name__)
@@ -117,17 +119,44 @@ async def create_venue_type(
     current_user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
+    try:
+        name, dimensions, structure, shape, capacity = validate_venue_type(
+            data.Vntyp_Name, data.Vntyp_Dimensions, data.Vntyp_StructuralData,
+            data.Vntyp_Shape, data.Vntyp_MaxCapacity)
+    except VenueTypeValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
     vt = VenueType(
-        Vntyp_Name=data.Vntyp_Name,
-        Vntyp_Dimensions=data.Vntyp_Dimensions or {},
-        Vntyp_Shape=data.Vntyp_Shape,
-        Vntyp_MaxCapacity=data.Vntyp_MaxCapacity,
+        Vntyp_Name=name,
+        Vntyp_Dimensions=dimensions,
+        Vntyp_StructuralData=structure,
+        Vntyp_Shape=shape,
+        Vntyp_MaxCapacity=capacity,
         Vntyp_CreatedBy=current_user.User_ID,
     )
     db.add(vt)
     await db.commit()
     await db.refresh(vt)
     return _venue_type_to_response(vt)
+
+
+@router.post("/venue-types/{vt_id}/duplicate", response_model=VenueTypeOut, status_code=201)
+async def duplicate_venue_type(
+    vt_id: int,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Copy every field — dimensions, structure, shape, capacity — under a new
+    database id, so the copy is immediately selectable by planners."""
+    result = await db.execute(select(VenueType).where(VenueType.Vntyp_ID == vt_id))
+    source = result.scalar_one_or_none()
+    if not source:
+        raise HTTPException(status_code=404, detail="Venue type not found")
+    payload = duplicate_payload(source)
+    clone = VenueType(**payload, Vntyp_CreatedBy=current_user.User_ID)
+    db.add(clone)
+    await db.commit()
+    await db.refresh(clone)
+    return _venue_type_to_response(clone)
 
 
 @router.put("/venue-types/{vt_id}", response_model=VenueTypeOut)
@@ -141,10 +170,17 @@ async def update_venue_type(
     vt = result.scalar_one_or_none()
     if not vt:
         raise HTTPException(status_code=404, detail="Venue type not found")
-    vt.Vntyp_Name = data.Vntyp_Name
-    vt.Vntyp_Dimensions = data.Vntyp_Dimensions or {}
-    vt.Vntyp_Shape = data.Vntyp_Shape
-    vt.Vntyp_MaxCapacity = data.Vntyp_MaxCapacity
+    try:
+        name, dimensions, structure, shape, capacity = validate_venue_type(
+            data.Vntyp_Name, data.Vntyp_Dimensions, data.Vntyp_StructuralData,
+            data.Vntyp_Shape, data.Vntyp_MaxCapacity)
+    except VenueTypeValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    vt.Vntyp_Name = name
+    vt.Vntyp_Dimensions = dimensions
+    vt.Vntyp_StructuralData = structure
+    vt.Vntyp_Shape = shape
+    vt.Vntyp_MaxCapacity = capacity
     await db.commit()
     await db.refresh(vt)
     return _venue_type_to_response(vt)
@@ -343,7 +379,8 @@ async def _arrange_canvas(proj_id, inputs, db):
 
     arranged, notes = arrange_placements(
         inputs["width"], inputs["height"], inputs["doors"],
-        inputs["placements"], inputs["rules"])
+        inputs["placements"], inputs["rules"],
+        columns=inputs.get("columns"), boundary=inputs.get("boundary"))
 
     rows = await db.execute(select(AssetPlacement).where(AssetPlacement.Proj_ID == proj_id))
     by_id = {p.AsstP_ID: p for p in rows.scalars().all()}
@@ -388,7 +425,8 @@ async def _generate_layout(project, inputs, db):
 
     solved, notes = solve_layout(
         inputs["width"], inputs["height"], inputs["doors"], occupancy,
-        assets_by_name, inputs["rules"])
+        assets_by_name, inputs["rules"],
+        columns=inputs.get("columns"), boundary=inputs.get("boundary"))
 
     # Clear the canvas only once the solver has actually produced something,
     # so a failed solve never leaves the planner with an empty project.
@@ -456,6 +494,7 @@ def _venue_type_to_response(vt: VenueType) -> dict:
         "Vntyp_ID": vt.Vntyp_ID,
         "Vntyp_Name": vt.Vntyp_Name,
         "Vntyp_Dimensions": _parse_json(vt.Vntyp_Dimensions, {}),
+        "Vntyp_StructuralData": _parse_json(vt.Vntyp_StructuralData, {}),
         "Vntyp_Shape": vt.Vntyp_Shape,
         "Vntyp_MaxCapacity": vt.Vntyp_MaxCapacity,
         "Vntyp_CreatedBy": vt.Vntyp_CreatedBy,

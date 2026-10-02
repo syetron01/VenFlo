@@ -1,0 +1,369 @@
+"""Flow analytics exports: raw CSV and the formatted PDF report.
+
+Both read the stored run payload written by app/simulation/router.py. Missing
+measurements are rendered as "Not measured" rather than zero, and the ASET
+value always carries its placeholder-model label.
+"""
+
+import csv
+import io
+from datetime import datetime, timezone
+
+from reportlab.graphics.charts.linecharts import HorizontalLineChart
+from reportlab.graphics.shapes import Circle, Drawing, Rect, String
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.platypus import (KeepTogether, Paragraph, SimpleDocTemplate,
+                                Spacer, Table, TableStyle)
+
+from app.reports.format import csv_cell, display_metric
+
+NAVY = colors.HexColor("#1A2B6D")
+RED = colors.HexColor("#D33B3B")
+GREY = colors.HexColor("#6B7280")
+LIGHT = colors.HexColor("#F3F4F6")
+
+HEAT_RAMP = [
+    (0.2, colors.HexColor("#2255C7")),
+    (0.4, colors.HexColor("#4FA8E8")),
+    (0.6, colors.HexColor("#E0A82E")),
+    (0.8, colors.HexColor("#E8722C")),
+    (1.0, colors.HexColor("#D33B3B")),
+]
+
+METRIC_ROWS = [
+    ("Venue Occupancy (requested)", "requested_occupancy", ""),
+    ("Agents Simulated", "agent_count", ""),
+    ("Occupant Load (seated + walking)", "occupant_load", ""),
+    ("Seat Capacity (placed assets)", "seat_capacity", ""),
+    ("Occupants Without a Seat", "unseated_count", ""),
+    ("Occupants Who Stayed Seated", "seated_static_count", ""),
+    ("Occupants Taking Part in the Phase", "participant_count", ""),
+    ("Agents Not Placed", "spawn_failed_count", ""),
+    ("Agents Lost to Geometry", "ejected_count", ""),
+    ("Crowd Reached Zone (%) - of participants", "crowd_reach_percent", "%"),
+    ("Average Time to Zone (s)", "avg_time_to_zone", ""),
+    ("Max Crowd Count in Zone", "max_crowd_count", ""),
+    ("Average Distance to Nearest Exit (m)", "nearest_exit_dist", ""),
+    ("RSET (s)", "rset", ""),
+    ("ASET (s)", "aset", ""),
+    ("ASET Model", "aset_model", ""),
+    ("Simulation Duration (s)", "sim_seconds", ""),
+]
+
+
+def build_flow_csv(payload: dict, run_id: int) -> bytes:
+    """Raw metric dump; preserved from the original export for compatibility."""
+    metrics = payload.get("metrics", {})
+    config = payload.get("config", {})
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["VenFlo Flow Analytics Report"])
+    writer.writerow(["Run ID", run_id])
+    writer.writerow(["Event Phase", csv_cell(payload.get("phase", ""))])
+    writer.writerow(["Speed Multiplier", config.get("speed_multiplier", "")])
+    writer.writerow([])
+    writer.writerow(["Metric", "Value"])
+    writer.writerow(["Venue Occupancy (requested)", metrics.get("requested_occupancy", "")])
+    writer.writerow(["Agents Simulated", metrics.get("agent_count", 0)])
+    writer.writerow(["Occupant Load (seated + walking)", metrics.get("occupant_load", "")])
+    writer.writerow(["Seat Capacity (placed assets)", metrics.get("seat_capacity", "")])
+    writer.writerow(["Occupants Without a Seat", metrics.get("unseated_count", 0)])
+    writer.writerow(["Occupants Who Stayed Seated", metrics.get("seated_static_count", 0)])
+    writer.writerow(["Occupants Taking Part in the Phase", metrics.get("participant_count", "")])
+    writer.writerow(["Agents Not Placed", metrics.get("spawn_failed_count", 0)])
+    writer.writerow(["Agents Lost to Geometry", metrics.get("ejected_count", 0)])
+    writer.writerow(["Crowd Reached Zone (%) - of participants",
+                     metrics.get("crowd_reach_percent", "")])
+    writer.writerow(["Average Time to Zone (s)", metrics.get("avg_time_to_zone", "")])
+    writer.writerow(["Max Crowd Count in Zone", metrics.get("max_crowd_count", 0)])
+    writer.writerow(["Average Distance to Nearest Exit (m)", metrics.get("nearest_exit_dist", "")])
+    writer.writerow(["RSET (s)", metrics.get("rset", "")])
+    writer.writerow(["ASET (s)", metrics.get("aset", "")])
+    writer.writerow(["ASET Model", csv_cell(metrics.get("aset_model", ""))])
+    writer.writerow(["Simulation Duration (s)", metrics.get("sim_seconds", "")])
+    if payload.get("bottleneck"):
+        b = payload["bottleneck"]
+        writer.writerow([
+            "Peak Bottleneck",
+            csv_cell(f"{b['count']} agents at ({b['cell'][0]}, {b['cell'][1]}) "
+                     f"near {b['zone']} zone"),
+        ])
+    writer.writerow([])
+    writer.writerow(["Time (s)", "Walking Crowd", "Seated",
+                     "Food", "Comfort", "Registration", "Stage", "Exit"])
+    for row in payload.get("per_minute", []):
+        z = row.get("zones", {})
+        writer.writerow([
+            row.get("t", ""), row.get("active", ""), row.get("seated", 0),
+            z.get("food", 0), z.get("comfort", 0), z.get("registration", 0),
+            z.get("stage", 0), z.get("exit", 0),
+        ])
+    writer.writerow([])
+    writer.writerow(["Zone Distribution (%)", "Value"])
+    for k, v in (config.get("zone_distribution") or {}).items():
+        writer.writerow([csv_cell(k), v])
+
+    return buf.getvalue().encode("utf-8")
+
+
+def flow_meta(payload: dict, run) -> dict:
+    metrics = payload.get("metrics", {})
+    return {
+        "sim_id": getattr(run, "Sim_ID", None),
+        "phase": payload.get("phase") or getattr(run, "Sim_EventPhase", None),
+        "engine": payload.get("engine") or "builtin-sfm",
+        "agent_count": metrics.get("agent_count"),
+        "rset": metrics.get("rset"),
+        "aset": metrics.get("aset"),
+        "aset_model": metrics.get("aset_model"),
+    }
+
+
+def flow_limitations(payload: dict) -> list:
+    metrics = payload.get("metrics", {})
+    requested = metrics.get("requested_occupancy") or 0
+    simulated = metrics.get("agent_count") or 0
+    limitations = []
+    if requested and simulated < requested:
+        limitations.append(
+            f"Only {simulated} of {requested} occupants were simulated.")
+    ejected = metrics.get("ejected_count") or 0
+    if ejected:
+        limitations.append(f"{ejected} agent(s) were lost to the venue geometry.")
+    failed = metrics.get("spawn_failed_count") or 0
+    if failed:
+        limitations.append(f"{failed} agent(s) could not be placed in the venue.")
+    unseated = metrics.get("unseated_count") or 0
+    if unseated:
+        limitations.append(
+            f"{unseated} occupant(s) had no seat and were simulated standing "
+            f"(seating plan holds {metrics.get('seat_capacity') or 0}).")
+    if metrics.get("aset") is not None:
+        model = metrics.get("aset_model") or "unspecified"
+        limitations.append(
+            f"ASET uses the '{model}' model, a placeholder function of floor area, "
+            "not a fire or smoke model.")
+    return limitations
+
+
+def _styles():
+    base = getSampleStyleSheet()
+    return {
+        "title": ParagraphStyle("t", parent=base["Title"], fontSize=16, textColor=NAVY,
+                                spaceAfter=2, alignment=TA_CENTER),
+        "subtitle": ParagraphStyle("st", parent=base["Normal"], fontSize=9, textColor=GREY,
+                                   alignment=TA_CENTER, spaceAfter=10),
+        "h2": ParagraphStyle("h2", parent=base["Heading2"], fontSize=11, textColor=NAVY,
+                             spaceBefore=10, spaceAfter=4),
+        "body": ParagraphStyle("b", parent=base["Normal"], fontSize=8.5, leading=11.5),
+        "small": ParagraphStyle("s", parent=base["Normal"], fontSize=7.5, leading=10,
+                                textColor=GREY),
+    }
+
+
+def _kv_table(rows, widths):
+    t = Table(rows, colWidths=widths, hAlign="LEFT")
+    t.setStyle(TableStyle([
+        ("FONTSIZE", (0, 0), (-1, -1), 8),
+        ("TEXTCOLOR", (0, 0), (0, -1), GREY),
+        ("FONTNAME", (1, 0), (1, -1), "Helvetica-Bold"),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 2),
+        ("LINEBELOW", (0, 0), (-1, -2), 0.3, LIGHT),
+    ]))
+    return t
+
+
+def _heat_color(fraction):
+    if fraction <= 0:
+        return None
+    for threshold, color in HEAT_RAMP:
+        if fraction <= threshold:
+            return color
+    return HEAT_RAMP[-1][1]
+
+
+def _heatmap_drawing(heatmap, width_pt=None, max_height_pt=None):
+    grid = heatmap.get("grid") or []
+    gx = int(heatmap.get("gx") or 0)
+    gy = int(heatmap.get("gy") or 0)
+    cell = float(heatmap.get("cell") or 0)
+    if not grid or gx <= 0 or gy <= 0 or cell <= 0:
+        return None
+    width_pt = width_pt or 160 * mm
+    max_height_pt = max_height_pt or 95 * mm
+    ppt = min(width_pt / (gx * cell), max_height_pt / (gy * cell))
+    drawing = Drawing(width_pt, ppt * gy * cell)
+    vmax = heatmap.get("max") or 0
+    for i, value in enumerate(grid):
+        color = _heat_color(value / vmax if vmax > 0 else 0)
+        if color is None:
+            continue
+        cx, cy = i % gx, i // gx
+        drawing.add(Rect(
+            cx * cell * ppt, (gy - 1 - cy) * cell * ppt,
+            cell * ppt, cell * ppt, fillColor=color, strokeColor=None,
+        ))
+    drawing.add(Rect(0, 0, gx * cell * ppt, gy * cell * ppt,
+                     fillColor=None, strokeColor=NAVY, strokeWidth=0.8))
+    bottleneck = heatmap.get("bottleneck")
+    if bottleneck and bottleneck.get("cell"):
+        bx, by = bottleneck["cell"][0], bottleneck["cell"][1]
+        drawing.add(Circle(bx * ppt, ppt * gy * cell - by * ppt, 4,
+                           fillColor=RED, strokeColor=colors.white, strokeWidth=1))
+    return drawing
+
+
+def _per_minute_drawing(per_minute):
+    if not per_minute:
+        return None
+    drawing = Drawing(160 * mm, 50 * mm)
+    chart = HorizontalLineChart()
+    chart.x = 14 * mm
+    chart.y = 8 * mm
+    chart.width = 140 * mm
+    chart.height = 36 * mm
+    active = [row.get("active") or 0 for row in per_minute]
+    seated = [row.get("seated") or 0 for row in per_minute]
+    chart.data = [active, seated]
+    chart.categoryNames = [str(row.get("t", "")) for row in per_minute]
+    chart.lines[0].strokeColor = NAVY
+    chart.lines[1].strokeColor = GREY
+    chart.categoryAxis.labels.fontSize = 6
+    chart.valueAxis.labels.fontSize = 7
+    chart.valueAxis.valueMin = 0
+    drawing.add(chart)
+    return drawing
+
+
+def _run_config_rows(payload, run) -> list:
+    config = payload.get("config", {})
+    distribution = config.get("zone_distribution") or {}
+    dist_text = ", ".join(f"{k}: {v}%" for k, v in distribution.items()) or "Not recorded"
+    run_at = getattr(run, "Sim_RunAt", None)
+    if isinstance(run_at, datetime):
+        run_at = run_at.strftime("%d %b %Y, %H:%M UTC")
+    return [
+        ["Run ID", str(getattr(run, "Sim_ID", "Not recorded"))],
+        ["Event phase", payload.get("phase") or getattr(run, "Sim_EventPhase", None) or "Not recorded"],
+        ["Run at", run_at or "Not recorded"],
+        ["Engine", payload.get("engine") or "builtin-sfm"],
+        ["Speed multiplier", config.get("speed_multiplier", "Not recorded")],
+        ["Zone distribution", dist_text],
+        ["Spawn points", str(len(config.get("spawn_points") or []))],
+    ]
+
+
+def build_flow_pdf(payload: dict, run, project, generated_at=None) -> bytes:
+    st = _styles()
+    generated_at = generated_at or datetime.now(timezone.utc)
+    metrics = payload.get("metrics", {})
+    project_name = getattr(project, "Proj_Name", None) or "Untitled project"
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf, pagesize=A4,
+        leftMargin=16 * mm, rightMargin=16 * mm,
+        topMargin=14 * mm, bottomMargin=16 * mm,
+        title=f"Flow Analytics - {project_name}",
+        author="VenFlo",
+    )
+    story = [
+        Paragraph("FLOW ANALYTICS REPORT", st["title"]),
+        Paragraph(
+            f"{project_name} · {getattr(project, 'Proj_VenueName', None) or 'Venue'} · "
+            f"generated {generated_at.strftime('%d %B %Y, %H:%M UTC')}",
+            st["subtitle"]),
+        Paragraph("1. Simulation configuration", st["h2"]),
+        _kv_table(_run_config_rows(payload, run), [42 * mm, 126 * mm]),
+    ]
+
+    story.append(Paragraph("2. Measured metrics", st["h2"]))
+    if not metrics:
+        story.append(Paragraph(
+            "The stored run data is missing, so no metrics can be shown for this run.",
+            st["body"]))
+    else:
+        rows = [["Metric", "Value"]]
+        for label, key, suffix in METRIC_ROWS:
+            value = metrics.get(key)
+            if key == "aset" and value is not None:
+                model = metrics.get("aset_model") or "unspecified model"
+                value = f"{value} ({model})"
+            rows.append([label, display_metric(value, suffix)])
+        t = Table(rows, colWidths=[110 * mm, 58 * mm], hAlign="LEFT", repeatRows=1)
+        t.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTNAME", (1, 1), (1, -1), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 8),
+            ("GRID", (0, 0), (-1, -1), 0.3, LIGHT),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        story.append(t)
+
+    rset = metrics.get("rset")
+    aset = metrics.get("aset")
+    if rset is not None and aset is not None:
+        story.append(Paragraph("3. Evacuation check", st["h2"]))
+        verdict = "RSET within ASET" if rset < aset else "RSET exceeds ASET"
+        story.append(Paragraph(
+            f"<b>{display_metric(rset, ' s')}</b> RSET vs "
+            f"<b>{display_metric(aset, ' s')}</b> ASET - {verdict}. ASET uses the "
+            f"'{metrics.get('aset_model') or 'unspecified'}' placeholder model, not a fire model.",
+            st["body"]))
+
+    heatmap = payload.get("heatmap")
+    story.append(Paragraph("4. Congestion heatmap", st["h2"]))
+    drawing = _heatmap_drawing({**(heatmap or {}), "bottleneck": payload.get("bottleneck")}) \
+        if heatmap else None
+    if drawing is None:
+        story.append(Paragraph("Heatmap data is not available for this run.", st["body"]))
+    else:
+        story.append(drawing)
+        bottleneck = payload.get("bottleneck")
+        if bottleneck:
+            story.append(Paragraph(
+                f"Peak bottleneck: {bottleneck.get('count')} agents in a single cell near the "
+                f"{bottleneck.get('zone')} zone.", st["small"]))
+
+    story.append(Paragraph("5. Walking crowd over time", st["h2"]))
+    per_minute = payload.get("per_minute") or []
+    chart = _per_minute_drawing(per_minute)
+    if chart is None:
+        story.append(Paragraph("No time-series data was recorded for this run.", st["body"]))
+    else:
+        story.append(chart)
+        story.append(Paragraph("Dark line: walking crowd. Grey line: seated occupants.", st["small"]))
+
+    limitations = flow_limitations(payload)
+    story.append(Spacer(1, 6))
+    story.append(KeepTogether([
+        Paragraph("6. Limitations", st["h2"]),
+        Paragraph(
+            "<br/>".join(limitations) if limitations else
+            "No integrity caveats were recorded for this run.",
+            st["small"]),
+    ]))
+
+    def _chrome(canvas, doc_):
+        canvas.saveState()
+        canvas.setFont("Helvetica", 7)
+        canvas.setFillColor(GREY)
+        canvas.drawString(16 * mm, 10 * mm, f"VenFlo · {project_name} · Flow Analytics")
+        canvas.drawRightString(A4[0] - 16 * mm, 10 * mm, f"Page {doc_.page}")
+        canvas.setStrokeColor(LIGHT)
+        canvas.line(16 * mm, 13 * mm, A4[0] - 16 * mm, 13 * mm)
+        canvas.restoreState()
+
+    doc.build(story, onFirstPage=_chrome, onLaterPages=_chrome)
+    return buf.getvalue()

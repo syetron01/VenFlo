@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Stage, Layer, Group, Rect, Line, Circle, Path, Text as KText } from 'react-konva';
+import { Stage, Layer, Group, Rect, Line, Circle, Text as KText } from 'react-konva';
 import { shareApi } from '../../api/endpoints';
 import { formatDateTime } from '../../utils/datetime';
 import { clampScale, clampView, fitScale, panBy, planViewportHeight, zoomAround } from './planView';
@@ -19,7 +19,7 @@ import './ResponderBrief.css';
  *   - every exit door carries a letter, drawn on the plan, so "B is below
  *     code width" can be found on the drawing.
  *   - the stripe and the readings state the room's condition at a glance;
- *     violation detail lives on the plan, behind the pins.
+ *     violations live in the planner's own screens, not on a shared plan.
  *   - nothing is shown that the system did not actually compute.
  *
  * See ResponderBrief.css for the contrast floor this page holds to.
@@ -27,7 +27,6 @@ import './ResponderBrief.css';
 
 const DANGER = '#FF5A5A';
 const SAFE = '#3DD68C';
-const WARN = '#FFB020';
 const WINDOW = '#5C6E8C';
 
 export default function ResponderBrief() {
@@ -176,8 +175,7 @@ function BriefBody({ brief }) {
   const criticals = (compliance.violations || []).filter((v) => v.Vltn_Severity === 'critical');
 
   /* Hazards are not listed anywhere: they exist so the signal stripe and the
-     readings can state the room's condition at a glance. The detail lives on
-     the plan, behind the violation pins. */
+     readings can state the room's condition at a glance. */
   const hazards = [];
   if (exits.length === 0) hazards.push('No exit doors are recorded for this venue.');
   if (occupancy.over_capacity) {
@@ -249,7 +247,6 @@ function BriefBody({ brief }) {
           venue={venue}
           exits={keyed}
           layout={layout}
-          violations={criticals}
         />
       </section>
 
@@ -265,27 +262,17 @@ function BriefBody({ brief }) {
 const PAD = 22;
 const FOOT = 22;
 
-/* The Violation check's teardrop marker, authored in a 24 viewBox with its tip
-   at (12,22). Drawn in screen space so it stays 26px through every zoom, the
-   same size it is on the planner's screen. */
-const PIN_SCALE = 26 / 24;
-const PIN_PATH = 'M12 2C8 2 5 5.2 5 9.2 5 14.5 12 22 12 22s7-7.5 7-12.8C19 5.2 16 2 12 2z';
-const PIN_X_PATH = 'M9.3 9.3l5.4 5.4M14.7 9.3l-5.4 5.4';
-
-function PlanCanvas({ venue, exits, layout, violations }) {
+function PlanCanvas({ venue, exits, layout }) {
   const wrapRef = useRef(null);
   const pointersRef = useRef(new Map());
   const pinchRef = useRef(null);
   const [box, setBox] = useState({ width: 320, height: 300 });
   const [fit, setFit] = useState(1);
   const [view, setView] = useState(null);
-  const [selectedPinId, setSelectedPinId] = useState(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [rotating, setRotating] = useState(false);
   const [controlsHidden, setControlsHidden] = useState(false);
   const [legendOpen, setLegendOpen] = useState(false);
-  const pinPointerRef = useRef(false);
-  const popoverRef = useRef(null);
   const rotateTimersRef = useRef([]);
   const tapRef = useRef(null);
 
@@ -296,14 +283,14 @@ function PlanCanvas({ venue, exits, layout, violations }) {
     const el = wrapRef.current;
     if (!el) return;
     const width = el.offsetWidth || 320;
-    // In fullscreen the canvas nearly fills the screen; otherwise it follows
-    // the column, capped by the viewport so a wide desktop column cannot
-    // produce a plan taller than the screen.
+    // Fullscreen falls back to a fixed reserve; the observer below normally
+    // matches the stage to the flex height exactly. Outside it, the plan
+    // follows the column, capped by the viewport.
     const fullscreen = document.fullscreenElement != null;
     setBox({
       width,
       height: fullscreen
-        ? Math.max(200, window.innerHeight - 170)
+        ? Math.max(200, window.innerHeight - 78)
         : planViewportHeight(width, window.innerHeight),
     });
   }, []);
@@ -314,6 +301,19 @@ function PlanCanvas({ venue, exits, layout, violations }) {
     return () => window.removeEventListener('resize', measure);
   }, [measure]);
 
+  /* In fullscreen the wrap is a flex column and the plan takes all the height
+     left over after the control row, so no dead space can pool at the bottom.
+     The observer keeps the Konva stage matched to that flexed element. */
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!isFullscreen || !el || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => {
+      setBox({ width: el.clientWidth, height: el.clientHeight });
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isFullscreen]);
+
   useEffect(() => {
     const onChange = () => {
       const active = document.fullscreenElement != null;
@@ -322,11 +322,14 @@ function PlanCanvas({ venue, exits, layout, violations }) {
       setLegendOpen(false);
       if (!active) {
         try { window.screen?.orientation?.unlock?.(); } catch { /* noop */ }
+        // The flex height is gone; recompute the column height immediately
+        // instead of flashing the fullscreen size on the way out.
+        measure();
       }
     };
     document.addEventListener('fullscreenchange', onChange);
     return () => document.removeEventListener('fullscreenchange', onChange);
-  }, []);
+  }, [measure]);
 
   useEffect(() => () => {
     rotateTimersRef.current.forEach((id) => clearTimeout(id));
@@ -414,27 +417,6 @@ function PlanCanvas({ venue, exits, layout, violations }) {
     return () => el.removeEventListener('wheel', onWheel);
   }, [zoomAt]);
 
-  /* Close the pin popover on any press outside it. A press on a pin itself
-     must survive: Konva's mouse/touch listeners sit on the canvas container
-     and fire before these document-level ones, so they raise a flag this
-     handler consumes instead of treating the press as an outside click. */
-  useEffect(() => {
-    if (selectedPinId == null) return undefined;
-    const onDown = (e) => {
-      const fromPin = pinPointerRef.current;
-      pinPointerRef.current = false;
-      if (fromPin) return;
-      if (popoverRef.current?.contains(e.target)) return;
-      setSelectedPinId(null);
-    };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('touchstart', onDown);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('touchstart', onDown);
-    };
-  }, [selectedPinId]);
-
   const onPointerDown = (e) => {
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY, captured: false });
     // A single pointer may still turn out to be a tap; a second cancels that.
@@ -455,8 +437,8 @@ function PlanCanvas({ venue, exits, layout, violations }) {
         tapRef.current.moved = true;
       }
       /* Capture only once the pointer is actually dragging. Capturing on
-         pointerdown retargets pointerup to this wrapper, so Konva never sees
-         the up half of the pair and a violation pin can never be clicked. */
+         pointerdown retargets pointerup to this wrapper, so a tap never
+         completes with the browser's own click semantics. */
       const dragging = prev.captured
         || Math.abs(next.x - prev.x) + Math.abs(next.y - prev.y) > 2;
       if (dragging && !prev.captured) e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -484,11 +466,10 @@ function PlanCanvas({ venue, exits, layout, violations }) {
     pointersRef.current.delete(e.pointerId);
     if (pointersRef.current.size < 2) pinchRef.current = null;
 
-    /* In fullscreen, a clean tap on the plan toggles the chrome. The pin flag
-       keeps a tap on a violation pin from doing both. */
+    /* In fullscreen, a clean tap on the plan toggles the chrome. */
     const tap = tapRef.current;
     if (tap && !tap.moved && Date.now() - tap.t < 500
-        && pointersRef.current.size === 0 && !pinPointerRef.current && isFullscreen) {
+        && pointersRef.current.size === 0 && isFullscreen) {
       setControlsHidden((hidden) => {
         if (!hidden) setLegendOpen(false);
         return !hidden;
@@ -504,13 +485,6 @@ function PlanCanvas({ venue, exits, layout, violations }) {
   const px = (m) => (view ? m * view.scale + view.x : 0);
   const py = (m) => (view ? m * view.scale + view.y : 0);
 
-  const selectedViolation = selectedPinId == null
-    ? null
-    : violations.find((v) => v.Vltn_ID === selectedPinId) || null;
-  const pinPoint = selectedViolation && selectedViolation.Vltn_X != null && selectedViolation.Vltn_Y != null
-    ? { x: px(selectedViolation.Vltn_X), y: py(selectedViolation.Vltn_Y) }
-    : null;
-
   /* One legend body, rendered inline outside fullscreen and inside the "i"
      overlay panel in fullscreen. */
   const legendBody = (
@@ -519,9 +493,6 @@ function PlanCanvas({ venue, exits, layout, violations }) {
       <span><i style={{ background: DANGER }} />Below code width</span>
       <span><i className="rb-legend-tick" />Code minimum</span>
       <span><i style={{ background: WINDOW }} />Window</span>
-      {violations.length > 0 && (
-        <span><i className="dot" style={{ background: DANGER }} />Violation</span>
-      )}
     </div>
   );
 
@@ -530,14 +501,14 @@ function PlanCanvas({ venue, exits, layout, violations }) {
       <div
         ref={wrapRef}
         className="rb-plan"
-        style={{ height: box.height }}
+        style={isFullscreen ? undefined : { height: box.height }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerEnd}
         onPointerCancel={onPointerEnd}
       >
         {view && (
-          <Stage width={box.width} height={box.height}>
+          <Stage width={box.width} height={box.height} listening={false}>
             <Layer listening={false}>
               <Rect x={px(0)} y={py(0)} width={W * view.scale} height={H * view.scale}
                     fill="#1A2029" stroke="#465471" strokeWidth={2} />
@@ -653,75 +624,9 @@ function PlanCanvas({ venue, exits, layout, violations }) {
                      text={`${W} m across · ${H} m deep · ${Math.round((view.scale / fit) * 100)}%`}
                      fontSize={10.5} fontFamily="IBM Plex Mono, monospace" fill="#8A93A3" />
             </Layer>
-
-            {/* Violation pins live on their own listening layer above the
-                inert drawing: the Violation check's teardrop marker, tip on
-                the coordinate, tap opens the detail popover below. */}
-            <Layer>
-              {violations.map((v) =>
-                v.Vltn_X == null || v.Vltn_Y == null ? null : (
-                  <Group
-                    key={v.Vltn_ID}
-                    x={px(v.Vltn_X) - 12 * PIN_SCALE}
-                    y={py(v.Vltn_Y) - 22 * PIN_SCALE}
-                    scaleX={PIN_SCALE * (selectedPinId === v.Vltn_ID ? 1.14 : 1)}
-                    scaleY={PIN_SCALE * (selectedPinId === v.Vltn_ID ? 1.14 : 1)}
-                    onClick={() => {
-                      pinPointerRef.current = false;
-                      setSelectedPinId((prev) => (prev === v.Vltn_ID ? null : v.Vltn_ID));
-                    }}
-                    onMouseDown={() => { pinPointerRef.current = true; }}
-                    onTouchStart={() => { pinPointerRef.current = true; }}
-                    onMouseEnter={(e) => { e.target.getStage().container().style.cursor = 'pointer'; }}
-                    onMouseLeave={(e) => { e.target.getStage().container().style.cursor = ''; }}
-                  >
-                    <Path
-                      data={PIN_PATH}
-                      fill={v.Vltn_Severity === 'warning' ? WARN : DANGER}
-                    />
-                    <Path
-                      data={PIN_X_PATH}
-                      stroke="#FFFFFF"
-                      strokeWidth={1.6}
-                      lineCap="round"
-                    />
-                  </Group>
-                )
-              )}
-            </Layer>
           </Stage>
         )}
       </div>
-
-      {/* Violation detail popover — anchored above the open pin, dismissed by
-          its × or by pressing anywhere outside it. */}
-      {selectedViolation && pinPoint && (
-        <div
-          ref={popoverRef}
-          className={`rb-pin-pop rb-pin-pop--${selectedViolation.Vltn_Severity === 'warning' ? 'warn' : 'critical'}`}
-          style={{
-            left: Math.min(Math.max(pinPoint.x, 128), Math.max(box.width - 128, 128)),
-            top: pinPoint.y - 30,
-          }}
-          role="dialog"
-          aria-label="Violation details"
-        >
-          <div className="rb-pin-pop-head">
-            <span className="rb-pin-pop-sev">
-              {selectedViolation.Vltn_Severity === 'warning' ? 'Warning' : 'Critical'} violation
-            </span>
-            <button
-              type="button"
-              className="rb-pin-pop-x"
-              aria-label="Close violation details"
-              onClick={() => setSelectedPinId(null)}
-            >
-              ×
-            </button>
-          </div>
-          <p className="rb-pin-pop-msg">{selectedViolation.Vltn_Description}</p>
-        </div>
-      )}
 
       <div className="rb-planctl" data-hidden={isFullscreen && controlsHidden ? 'true' : undefined}>
         <div className="rb-viewctl">

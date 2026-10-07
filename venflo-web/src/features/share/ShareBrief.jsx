@@ -10,8 +10,8 @@ import { renderEntrancePoster } from './poster';
  *
  * Produces the poster a venue tapes up at its entrance. Scanning the QR opens
  * the public Share Layout viewer (features/share/ResponderBrief.jsx):
- * floor plan, exits, occupant load, compliance status and open violations,
- * with no account required.
+ * floor plan, exits, occupant load and compliance status, with no account
+ * required.
  *
  * One active link per project by design — generating a new code revokes the
  * previous one, which is the behaviour you want when a printed QR leaves the
@@ -270,7 +270,7 @@ export default function ShareBrief() {
             <Link to={`/planner/projects/${id}/compliance`} className="font-semibold text-venflo-blue hover:underline">
               run a constraint analysis
             </Link>
-            , viewers will see no violations and no verification date.
+            , viewers will see no compliance result and no verification date.
           </p>
         </div>
       )}
@@ -578,7 +578,6 @@ export default function ShareBrief() {
           <li>Floor plan with every exit door keyed and marked on the drawing</li>
           <li>Expected occupancy against the RA 9514 maximum for the floor area</li>
           <li>The compliance percentage from the last check</li>
-          <li>Unresolved violations pinned on the plan, with details on tap</li>
         </ul>
         <p className="mt-3 text-[11.5px] leading-relaxed text-venflo-text-soft">
           The shared layout is view-only and carries no personal data, no asset costs and no project notes.

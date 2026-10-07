@@ -324,65 +324,6 @@
 
 .rb-plan:active { cursor: grabbing; }
 
-/* --- Violation pin popover ------------------------------------------------ */
-
-.rb-pin-pop {
-  position: absolute;
-  z-index: 6;
-  width: 240px;
-  transform: translate(-50%, -100%);
-  padding: 11px 12px 12px;
-  border: 1px solid var(--rb-line);
-  border-radius: 10px;
-  background: var(--rb-panel-2);
-  box-shadow: 0 10px 24px rgba(3, 6, 12, 0.55);
-}
-
-.rb-pin-pop-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.rb-pin-pop-sev {
-  font-family: var(--rb-mono);
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--rb-danger);
-}
-
-.rb-pin-pop--warn .rb-pin-pop-sev { color: var(--rb-warn); }
-
-.rb-pin-pop-x {
-  width: 22px;
-  height: 22px;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--rb-line);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--rb-text-2);
-  font-family: var(--rb-body);
-  font-size: 14px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.rb-pin-pop-x:hover {
-  border-color: var(--rb-text-3);
-  color: var(--rb-text);
-}
-
-.rb-pin-pop-msg {
-  margin-top: 7px;
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--rb-text);
-}
-
 /* View controls under the plan: fullscreen, then zoom. In fullscreen they
    center, and a tap on the plan hides them with the rest of the chrome. */
 .rb-planctl {
@@ -424,22 +365,52 @@
 /* --- Fullscreen and the landscape hand-off -------------------------------- */
 
 /* The plan wrap is the fullscreen element, so controls and legend come
-   along. On phones that support it, the orientation locks to landscape. */
+   along. A flex column lets the plan take every pixel the control row does
+   not, so no dead space pools at the bottom. On phones that support it, the
+   orientation locks to landscape. */
 .rb-plan-wrap:fullscreen,
 .rb-plan-wrap:-webkit-full-screen {
+  display: flex;
+  flex-direction: column;
   background: var(--rb-ground);
   padding: 14px;
   overflow: hidden;
+}
+
+.rb-plan-wrap:fullscreen .rb-plan,
+.rb-plan-wrap:-webkit-full-screen .rb-plan {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* The chrome floats on the plan in fullscreen: bare controls, no panel. */
+.rb-plan-wrap:fullscreen .rb-viewctl button,
+.rb-plan-wrap:-webkit-full-screen .rb-viewctl button {
+  background: transparent;
 }
 
 /* Landscape phones are short: the drag hint costs height the canvas needs. */
 .rb-plan-wrap:fullscreen .rb-plan-hint,
 .rb-plan-wrap:-webkit-full-screen .rb-plan-hint { display: none; }
 
-/* Fullscreen centers the controls: the row is the only chrome besides the
-   legend, so edge alignment reads as a toolbar instead of a viewer. */
+/* In fullscreen the control row leaves the flow entirely: the canvas takes
+   the whole screen and centers the room in it, while the controls float over
+   the plan's bottom edge, centered. */
 .rb-plan-wrap:fullscreen .rb-planctl,
-.rb-plan-wrap:-webkit-full-screen .rb-planctl { justify-content: center; }
+.rb-plan-wrap:-webkit-full-screen .rb-planctl {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  z-index: 6;
+  margin-top: 0;
+  transform: translateX(-50%);
+}
+
+/* The float needs both offsets when hidden, or only one axis survives. */
+.rb-plan-wrap:fullscreen .rb-planctl[data-hidden='true'],
+.rb-plan-wrap:-webkit-full-screen .rb-planctl[data-hidden='true'] {
+  transform: translate(-50%, 6px);
+}
 
 /* The compressed legend: an "i" over the plan opening a small overlay panel,
    so no canvas height is spent on the legend in landscape. */
@@ -565,8 +536,6 @@
   border-radius: 2px;
   flex: none;
 }
-
-.rb-legend i.dot { width: 9px; height: 9px; border-radius: 50%; }
 
 /* The signature motif, in miniature: a tick on a line. */
 .rb-legend i.rb-legend-tick {

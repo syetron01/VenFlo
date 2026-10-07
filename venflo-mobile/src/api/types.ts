@@ -32,7 +32,6 @@ export interface UserOut {
   User_CreatedAt?: string | null;
   User_LastLogin?: string | null;
   User_Preferences: UserPreferences;
-  User_EngineConfig: Record<string, unknown>;
 }
 
 export interface Door {

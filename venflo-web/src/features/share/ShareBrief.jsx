@@ -6,12 +6,12 @@ import { shareApi } from '../../api/endpoints';
 import { renderEntrancePoster } from './poster';
 
 /**
- * Response Brief sharing — planner side.
+ * Share Layout — planner side.
  *
  * Produces the poster a venue tapes up at its entrance. Scanning the QR opens
- * the public Emergency Response Brief (features/share/ResponderBrief.jsx):
- * floor plan, exits, occupant load, modelled evacuation time and open
- * violations, with no account required.
+ * the public Share Layout viewer (features/share/ResponderBrief.jsx):
+ * floor plan, exits, occupant load, compliance status and open violations,
+ * with no account required.
  *
  * One active link per project by design — generating a new code revokes the
  * previous one, which is the behaviour you want when a printed QR leaves the
@@ -34,6 +34,7 @@ export default function ShareBrief() {
   const [toast, setToast] = useState('');
   const [loading, setLoading] = useState(true);
   const [summary, setSummary] = useState(null);
+  const [revealedPasscode, setRevealedPasscode] = useState(null);
 
   const toastTimer = useRef(null);
   const shareUrl = link ? `${window.location.origin}${link.share_path}` : '';
@@ -54,7 +55,7 @@ export default function ShareBrief() {
     }
     try {
       // High error correction: a code taped to a wall gets scuffed, and a
-      // brief nobody can scan is worse than no brief.
+      // poster nobody can scan is worse than no poster.
       const dataUrl = await QRCode.toDataURL(url, {
         errorCorrectionLevel: 'H',
         margin: 2,
@@ -69,8 +70,8 @@ export default function ShareBrief() {
     }
   }, []);
 
-  /* The summary is the real brief, fetched exactly as a responder would get
-     it — so "what will they see?" is answered with data, not a promise. A
+  /* The summary is the real shared layout, fetched exactly as a viewer would
+     get it — so "what will they see?" is answered with data, not a promise. A
      passcoded link cannot be read back without the code the planner may no
      longer have, so that case honestly says so instead of guessing. */
   const loadSummary = useCallback(async (activeLink) => {
@@ -136,12 +137,13 @@ export default function ShareBrief() {
     try {
       const created = await shareApi.create(id, usePasscode && passcode ? passcode : null);
       setLink(created);
+      setRevealedPasscode(usePasscode && passcode ? passcode : null);
       setConfirming(null);
       await renderQr(`${window.location.origin}${created.share_path}`);
       await loadSummary(created);
       showToast(replacing
         ? 'New code generated. Reprint the poster — the previous code no longer works.'
-        : 'Response brief published. Print the poster and post it at the entrance.');
+        : 'Share Layout published. Print the poster and post it at the entrance.');
     } catch (err) {
       setError(err.message || 'Could not generate the link.');
     } finally {
@@ -159,6 +161,7 @@ export default function ShareBrief() {
       setQrDataUrl('');
       setPosterUrl('');
       setSummary(null);
+      setRevealedPasscode(null);
       setConfirming(null);
       setUsePasscode(false);
       setPasscode('');
@@ -176,6 +179,38 @@ export default function ShareBrief() {
       showToast('Link copied to the clipboard.');
     } catch {
       showToast('Could not copy. Select the link and copy it manually.');
+    }
+  };
+
+  /* Rotating the passcode must not cost the planner their QR codes, so this
+     updates the hash on the existing token instead of re-minting the link. */
+  const changePasscode = async () => {
+    if (!link) return;
+    setBusy(true);
+    setError('');
+    try {
+      const updated = await shareApi.updatePasscode(
+        id, link.Shrlk_ID, usePasscode && passcode ? passcode : null);
+      setLink(updated);
+      setRevealedPasscode(usePasscode && passcode ? passcode : null);
+      setConfirming(null);
+      setPasscode('');
+      showToast(usePasscode
+        ? 'Passcode changed. The QR code is unchanged — the old passcode no longer works.'
+        : 'Passcode removed. The link is now open to anyone with the URL — the QR code still works.');
+    } catch (err) {
+      setError(err.message || 'Could not update the passcode.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copyPasscode = async () => {
+    try {
+      await navigator.clipboard.writeText(revealedPasscode);
+      showToast('Passcode copied. It will not be shown again after you leave this page.');
+    } catch {
+      showToast('Could not copy. Write the passcode down before leaving.');
     }
   };
 
@@ -203,12 +238,12 @@ export default function ShareBrief() {
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-[22px] font-bold text-venflo-gray-900" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>
-            Emergency Response Brief
+            Share Layout
           </h1>
           <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-venflo-text-soft">
-            Post a QR code at the entrance of {venueName}. Fire marshals and responding units scan
-            it on site to get the floor plan, exits, occupant load and modelled evacuation time —
-            no account needed.
+            Share the floor plan of {venueName} by link or QR code. Reviewers — clients, venue
+            operators, BFP inspectors — open it without an account to see the plan, exits,
+            occupant load and compliance status.
           </p>
         </div>
         {!loading && (
@@ -222,20 +257,20 @@ export default function ShareBrief() {
         )}
       </header>
 
-      {/* The brief only reports what the engine has actually computed. If no
-          check has run, responders get a page full of dashes — so say it here
-          rather than letting them find out at an incident. */}
+      {/* The shared layout only reports what the engine has actually computed. If no
+          check has run, viewers get a page full of dashes — so say it here
+          rather than letting a reviewer find out after sending it on. */}
       {!loading && neverChecked && (
         <div className="rounded-xl border border-venflo-accent/40 bg-venflo-accent-light p-4">
           <p className="text-[13px] font-bold text-venflo-gray-900">
             This venue has never passed a compliance check
           </p>
           <p className="mt-1 text-[12.5px] leading-relaxed text-venflo-gray-700">
-            The brief reports only what the engine has computed. Until you{' '}
+            The shared layout reports only what the engine has computed. Until you{' '}
             <Link to={`/planner/projects/${id}/compliance`} className="font-semibold text-venflo-blue hover:underline">
               run a constraint analysis
             </Link>
-            , responders will see no violations and no verification date.
+            , viewers will see no violations and no verification date.
           </p>
         </div>
       )}
@@ -248,10 +283,10 @@ export default function ShareBrief() {
         </div>
       ) : !link ? (
         <section className="rounded-xl border border-venflo-border bg-white p-6">
-          <h2 className="text-[15px] font-bold text-venflo-gray-900">Publish the brief</h2>
+          <h2 className="text-[15px] font-bold text-venflo-gray-900">Publish the share layout</h2>
           <p className="mt-1 max-w-xl text-[13px] leading-relaxed text-venflo-text-soft">
             Publishing creates one public link and the printable poster that carries it. Nobody can
-            reach this venue&apos;s brief until you do.
+            reach this venue&apos;s shared layout until you do.
           </p>
 
           <PasscodeChoice
@@ -266,7 +301,7 @@ export default function ShareBrief() {
             disabled={busy || (usePasscode && passcode.length < 4)}
             className="mt-6 rounded-lg bg-venflo-blue px-6 py-2.5 text-[13px] font-bold text-white transition-colors hover:bg-venflo-blue-light disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {busy ? 'Publishing…' : 'Publish response brief'}
+            {busy ? 'Publishing…' : 'Publish layout link'}
           </button>
           {usePasscode && passcode.length < 4 && (
             <p className="mt-2 text-[11.5px] text-venflo-text-soft">
@@ -285,7 +320,7 @@ export default function ShareBrief() {
             {posterUrl ? (
               <img
                 src={posterUrl}
-                alt={`Printable entrance poster for ${venueName}, showing the response brief QR code`}
+                alt={`Printable entrance poster for ${venueName}, showing the Share Layout QR code`}
                 className="mt-2.5 w-full rounded-lg border border-venflo-border"
               />
             ) : (
@@ -294,7 +329,7 @@ export default function ShareBrief() {
 
             <a
               href={posterUrl || '#'}
-              download={`venflo-response-brief-poster-${id}.png`}
+              download={`venflo-share-layout-poster-${id}.png`}
               aria-disabled={!posterUrl}
               className={`mt-3 block rounded-lg px-4 py-2.5 text-center text-[13px] font-bold text-white transition-colors ${
                 posterUrl ? 'bg-venflo-blue hover:bg-venflo-blue-light' : 'pointer-events-none bg-venflo-gray-300'
@@ -305,7 +340,7 @@ export default function ShareBrief() {
             {qrDataUrl && (
               <a
                 href={qrDataUrl}
-                download={`venflo-response-brief-qr-${id}.png`}
+                download={`venflo-share-layout-qr-${id}.png`}
                 className="mt-2 block text-center text-[12px] font-semibold text-venflo-blue hover:underline"
               >
                 Download the QR code on its own
@@ -327,7 +362,7 @@ export default function ShareBrief() {
                 <input
                   readOnly
                   value={shareUrl}
-                  aria-label="Public response brief link"
+                  aria-label="Public Share Layout link"
                   onFocus={(e) => e.target.select()}
                   className="min-w-0 flex-1 rounded-lg border border-venflo-border bg-venflo-gray-50 px-3 py-2 font-mono text-[12px] text-venflo-gray-700 outline-none focus:ring-2 focus:ring-venflo-blue"
                 />
@@ -339,13 +374,37 @@ export default function ShareBrief() {
                 </button>
               </div>
 
+              {revealedPasscode && (
+                <div className="mt-3 rounded-lg border border-venflo-accent/40 bg-venflo-accent-light p-3">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-venflo-text-soft">
+                    Your passcode — shown once
+                  </p>
+                  <div className="mt-2 flex gap-2">
+                    <code className="min-w-0 flex-1 rounded-lg border border-venflo-border bg-white px-3 py-2 font-mono text-[14px] tracking-widest text-venflo-gray-900">
+                      {revealedPasscode}
+                    </code>
+                    <button
+                      onClick={copyPasscode}
+                      aria-label="Copy passcode"
+                      className="shrink-0 rounded-lg border border-venflo-border bg-white px-3.5 py-2 text-[12px] font-semibold text-venflo-text hover:bg-venflo-gray-50"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <p className="mt-2 text-[11px] leading-relaxed text-venflo-text-soft">
+                    It cannot be read back after you leave this page. Use “Change passcode” below
+                    if you lose it.
+                  </p>
+                </div>
+              )}
+
               <a
                 href={shareUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="mt-3 inline-block text-[12.5px] font-semibold text-venflo-blue hover:underline"
               >
-                Open what responders see ↗
+                Open what viewers see ↗
               </a>
             </section>
 
@@ -375,10 +434,12 @@ export default function ShareBrief() {
                       alarm={countUndersized(summary.exits) > 0 || summary.exits.length === 0}
                     />
                     <Figure
-                      label="Evac. time"
-                      value={summary.evacuation.has_simulation ? (summary.evacuation.rset_display ?? '—') : '—'}
-                      sub={summary.evacuation.has_simulation ? 'modelled RSET' : 'not simulated'}
-                      alarm={!summary.evacuation.has_simulation}
+                      label="Safety score"
+                      value={summary.compliance.safety_score != null
+                        ? `${Math.round(summary.compliance.safety_score)}%`
+                        : '—'}
+                      sub={summary.compliance.last_checked_at ? 'RA 9514 check' : 'not yet checked'}
+                      alarm={!summary.compliance.last_checked_at}
                     />
                     <Figure
                       label="Open criticals"
@@ -389,21 +450,13 @@ export default function ShareBrief() {
                   </dl>
                   <p className="mt-3 text-[11.5px] leading-relaxed text-venflo-text-soft">
                     Compliance last verified {ago(summary.compliance.last_checked_at) || 'never'}.
-                    Figures refresh on their own
-                    when you re-run the{' '}
-                    <Link to={`/planner/projects/${id}/compliance`} className="font-semibold text-venflo-blue hover:underline">
-                      compliance check
-                    </Link>{' '}
-                    or the{' '}
-                    <Link to={`/planner/projects/${id}/simulation`} className="font-semibold text-venflo-blue hover:underline">
-                      simulation
-                    </Link>
-                    — the link and the printed code stay the same.
+                    Compliance and occupancy stay current; crowd-flow figures are frozen when the
+                    layout is published — generate a new code to refresh them.
                   </p>
                 </>
               ) : (
                 <p className="mt-1.5 text-[12.5px] text-venflo-text-soft">
-                  Could not read the published brief back. Open the preview to check it.
+                  Could not read the published layout back. Open the preview to check it.
                 </p>
               )}
             </section>
@@ -423,6 +476,17 @@ export default function ShareBrief() {
                       Generate a new code
                     </button>
                     <button
+                      onClick={() => {
+                        setUsePasscode(Boolean(link.has_passcode));
+                        setPasscode('');
+                        setConfirming('passcode');
+                      }}
+                      disabled={busy}
+                      className="rounded-lg border border-venflo-border px-4 py-2 text-[12px] font-semibold text-venflo-text hover:bg-venflo-gray-50 disabled:opacity-50"
+                    >
+                      Change passcode
+                    </button>
+                    <button
                       onClick={() => setConfirming('revoke')}
                       disabled={busy}
                       className="rounded-lg border border-venflo-red/30 px-4 py-2 text-[12px] font-semibold text-venflo-red hover:bg-venflo-red-tint disabled:opacity-50"
@@ -431,8 +495,8 @@ export default function ShareBrief() {
                     </button>
                   </div>
                   <p className="mt-2.5 text-[11.5px] leading-relaxed text-venflo-text-soft">
-                    Generate a new code if the poster has left the building or you need to change
-                    the passcode. Revoke to take the brief offline entirely.
+                    Change the passcode without touching the QR code. Generate a new code if the
+                    poster has left the building. Revoke to take the layout offline entirely.
                   </p>
                 </>
               )}
@@ -460,10 +524,41 @@ export default function ShareBrief() {
                 </Confirm>
               )}
 
+              {confirming === 'passcode' && (
+                <Confirm
+                  title={usePasscode ? 'Change the passcode?' : 'Remove the passcode?'}
+                  body={usePasscode
+                    ? 'The current passcode stops working immediately. The link and every printed QR code stay valid.'
+                    : 'The shared layout becomes readable by anyone with the link or a printed QR code. The link itself stays valid.'}
+                  action={usePasscode ? 'Update passcode' : 'Remove passcode'}
+                  busy={busy}
+                  disabled={usePasscode && passcode.length < 4}
+                  onConfirm={changePasscode}
+                  onCancel={() => {
+                    setConfirming(null);
+                    setUsePasscode(false);
+                    setPasscode('');
+                  }}
+                >
+                  <PasscodeChoice
+                    enabled={usePasscode}
+                    onToggle={setUsePasscode}
+                    value={passcode}
+                    onChange={setPasscode}
+                    compact
+                    note={usePasscode && !link.has_passcode
+                      ? 'Reprint the poster afterwards so its passcode notice matches.'
+                      : link.has_passcode
+                        ? 'Enter a new code, or turn this off to make the link open.'
+                        : null}
+                  />
+                </Confirm>
+              )}
+
               {confirming === 'revoke' && (
                 <Confirm
                   title="Revoke this link?"
-                  body="The brief goes offline immediately and every printed QR code becomes dead. Anyone scanning the poster at the entrance will get an error."
+                  body="The shared layout goes offline immediately and every printed QR code becomes dead. Anyone scanning the poster at the entrance will get an error."
                   action="Revoke the link"
                   destructive
                   busy={busy}
@@ -477,15 +572,15 @@ export default function ShareBrief() {
       )}
 
       <section className="rounded-xl border border-venflo-border bg-white p-5">
-        <h2 className="text-[13px] font-bold text-venflo-gray-900">What responders get</h2>
+              <h2 className="text-[15px] font-bold text-venflo-gray-900">What viewers get</h2>
         <ul className="mt-2.5 space-y-1.5 text-[12.5px] leading-relaxed text-venflo-text-soft">
-          <li>Floor plan with every egress door keyed, measured and marked on the drawing</li>
+          <li>Floor plan with every exit door keyed, measured and marked on the drawing</li>
           <li>Expected occupancy against the RA 9514 maximum for the floor area</li>
-          <li>Modelled full-egress time (RSET) and the predicted congestion point</li>
-          <li>Any unresolved critical violations, pinned at their coordinates</li>
+          <li>The safety score from the last compliance check</li>
+          <li>Unresolved findings pinned at their coordinates, with crowd flow in a collapsed section</li>
         </ul>
         <p className="mt-3 text-[11.5px] leading-relaxed text-venflo-text-soft">
-          The brief is view-only and carries no personal data, no asset costs and no project notes.
+          The shared layout is view-only and carries no personal data, no asset costs and no project notes.
         </p>
       </section>
     </div>
@@ -509,7 +604,7 @@ function PasscodeChoice({ enabled, onToggle, value, onChange, compact, note }) {
             Require a passcode
           </span>
           <span className="block text-[11.5px] leading-relaxed text-venflo-text-soft">
-            Adds a second barrier. Keep it short — a responder has to type it under pressure, and
+            Adds a second barrier. Keep it short — a reviewer has to type it from the poster, and
             venue staff have to be able to recite it.
           </span>
         </span>

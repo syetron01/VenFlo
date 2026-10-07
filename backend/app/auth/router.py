@@ -1,5 +1,5 @@
 """
-Auth endpoints — register, login, profile, preferences, engine config.
+Auth endpoints — register, login, profile, preferences.
 Prefix: /auth
 """
 
@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.models import User
 from app.schemas import (
-    UserOut, UserUpdate, PreferencesUpdate, EngineConfigUpdate,
+    UserOut, UserUpdate, PreferencesUpdate,
 )
 from app.auth.middleware import get_current_user
 from app.config import settings
@@ -65,10 +65,6 @@ async def register(
             "realTimeAuditor": True,
             "notifications": {"push": True, "sms": False},
             "theme": "navy",
-        },
-        User_EngineConfig={
-            "ruleSensitivity": "standard", "occupancyBuffer": 10,
-            "simulationSpeed": 1.0, "defaultZoneDistribution": "uniform",
         },
     )
     db.add(user)
@@ -198,29 +194,6 @@ async def update_preferences(
     return prefs
 
 
-# ---- Engine Config ----
-@router.get("/me/engine-config")
-async def get_engine_config(current_user: User = Depends(get_current_user)):
-    return parse_json(current_user.User_EngineConfig)
-
-
-@router.put("/me/engine-config")
-async def update_engine_config(
-    data: EngineConfigUpdate,
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    # Copy, for the same reason as update_preferences above: mutating the
-    # JSONB dict in place and reassigning it is invisible to SQLAlchemy.
-    config = dict(parse_json(current_user.User_EngineConfig))
-    for key, val in data.model_dump(exclude_unset=True).items():
-        if val is not None:
-            config[key] = val
-    current_user.User_EngineConfig = config
-    await db.commit()
-    return config
-
-
 # ---- Tier ----
 @router.post("/me/upgrade-tier")
 async def upgrade_tier(
@@ -298,5 +271,4 @@ def _user_to_response(user: User) -> dict:
         "User_CreatedAt": user.User_CreatedAt.isoformat() if user.User_CreatedAt else None,
         "User_LastLogin": user.User_LastLogin.isoformat() if user.User_LastLogin else None,
         "User_Preferences": parse_json(user.User_Preferences),
-        "User_EngineConfig": parse_json(user.User_EngineConfig),
     }

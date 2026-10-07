@@ -4,7 +4,7 @@
  * A bare QR code taped to a wall does not get scanned: nobody standing in a
  * doorway knows what it is or why it is worth their time. The poster gives
  * the code a caption, the venue it belongs to, and the one sentence that
- * makes a fire marshal stop and raise their phone.
+ * makes a reviewer stop and open the plan.
  *
  * Drawn at A4 / 150 dpi so it prints full-page without resampling.
  */
@@ -19,8 +19,8 @@ const SOFT = '#5A6070';
 const RED = '#C4322F';
 const RULE = '#D8DCE6';
 
-const DISPLAY = "'Archivo', 'Inter', sans-serif";
-const BODY = "'Inter', sans-serif";
+const DISPLAY = "'Overpass', 'Archivo', 'Inter', sans-serif";
+const BODY = "'IBM Plex Sans', 'Inter', sans-serif";
 const MONO = "'IBM Plex Mono', monospace";
 
 /** Greedy word wrap, capped at `maxLines` with an ellipsis on the last one. */
@@ -78,8 +78,17 @@ export async function renderEntrancePoster({ qrDataUrl, venueName, shareUrl, has
   qr.src = qrDataUrl;
   await qr.decode();
 
-  // Without this the first render falls back to a system face and the poster
-  // looks nothing like the one the planner previewed.
+  // Canvas draws whatever font is already available, so the exact faces are
+  // requested before drawing. Without this the first render falls back to a
+  // system face and the poster looks nothing like the one the planner saw.
+  if (document.fonts?.load) {
+    await Promise.all([
+      document.fonts.load(`700 44px ${DISPLAY}`),
+      document.fonts.load(`800 62px ${DISPLAY}`),
+      document.fonts.load(`400 27px ${BODY}`),
+      document.fonts.load(`600 26px ${MONO}`),
+    ]).catch(() => {});
+  }
   if (document.fonts?.ready) await document.fonts.ready;
 
   const canvas = document.createElement('canvas');
@@ -97,7 +106,7 @@ export async function renderEntrancePoster({ qrDataUrl, venueName, shareUrl, has
   ctx.fillStyle = '#FFFFFF';
   ctx.textBaseline = 'alphabetic';
   ctx.font = `700 44px ${DISPLAY}`;
-  tracked(ctx, 'EMERGENCY RESPONSE BRIEF', M, 88, 2.5);
+  tracked(ctx, 'SHARE LAYOUT', M, 88, 2.5);
 
   ctx.fillStyle = 'rgba(255,255,255,0.72)';
   ctx.font = `500 22px ${MONO}`;
@@ -139,7 +148,7 @@ export async function renderEntrancePoster({ qrDataUrl, venueName, shareUrl, has
   ctx.textAlign = 'center';
   const blurb = wrap(
     ctx,
-    'Opens this venue’s exit locations and widths, its occupant load against the code maximum, and the modelled evacuation time. No app, no account.',
+    'Opens this venue’s floor plan with every exit location and width, its occupancy against the code maximum, and its compliance status. No app, no account.',
     W - M * 2 - 60
   );
   y = drawLines(ctx, blurb, W / 2, y, 40);

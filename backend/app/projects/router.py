@@ -7,9 +7,9 @@ import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
+from sqlalchemy import select, func, update
 from sqlalchemy.orm import selectinload
-from app.models import User, Project, ProjectVersion, VenueType
+from app.models import User, Project, ProjectVersion, VenueType, SharedLink
 from app.schemas import (
     ProjectCreate, ProjectUpdate, ProjectOut, ProjectListOut,
     ProjectVersionOut, VersionCreate, VersionPreviewOut,
@@ -180,6 +180,21 @@ async def delete_project(
 ):
     project = await _get_owned_project(proj_id, current_user.User_ID, db)
     project.Proj_DeletedAt = func.now()
+    # A share link outlives the planner's dashboard: kill the public layout in
+    # the same transaction, or a poster on a wall keeps serving a deleted
+    # project. The public routes also refuse soft-deleted projects, so this is
+    # the first of two locks.
+    result = await db.execute(
+        update(SharedLink)
+        .where(SharedLink.Proj_ID == proj_id,
+               SharedLink.Shrlk_IsActive == True)  # noqa: E712
+        .values(Shrlk_IsActive=False)
+    )
+    if result.rowcount:
+        write_log(db, severity="warning", module="Sharing",
+                  event="Share links revoked",
+                  source=current_user.User_ID, subject=current_user.User_ID,
+                  detail=f"'{project.Proj_Name}' deleted — {result.rowcount} active link(s) deactivated")
     write_log(db, severity="warning", module="Projects", event="Project deleted",
               source=current_user.User_ID, subject=current_user.User_ID,
               detail=f"'{project.Proj_Name}'")

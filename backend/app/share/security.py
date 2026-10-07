@@ -16,7 +16,7 @@ import secrets
 
 # Cost parameters. 200k iterations is ~100ms on the target hardware — slow
 # enough to make offline guessing of a 6-digit passcode unattractive, fast
-# enough that a responder scanning a QR code at an incident does not wait.
+# enough that a reviewer opening a shared link does not wait.
 _ITERATIONS = 200_000
 _ALGO = "pbkdf2_sha256"
 

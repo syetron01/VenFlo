@@ -186,7 +186,7 @@ The **`venflo_knowledge_base/`** directory is the authoritative specification. I
 
 | # | Module | Owner | Planner Access | Admin Access |
 |---|---|---|---|---|
-| 1 | Account & System Settings Management | Mendez | Register, Login, Profile, Password, Preferences, Engine Config | Login, 2FA, Profile, Manage Users, Admin Settings |
+| 1 | Account & System Settings Management | Mendez | Register, Login, Profile, Password, Preferences | Login, 2FA, Profile, Manage Users, Admin Settings |
 | 2 | Project & Layout Lifecycle Management | Malalay | Dashboard, Create Project, Project List, Notifications, Stats | View System Logs |
 | 3 | Generative Layout Design Canvas | Flores | Venue/Asset selection, Drag-drop, Auto-Arrange, Asset Properties, Mobile viewer, Flag Issue | Manage Assets, Manage Venue Types |
 | 4 | Constraint Analytics & Safety Verification | Flores | Real-time Auditing, Violation Markers, NLP Query, Path Clearances, Egress Trace, Export BFP Audit | Edit Fire Code Rules, Commit/Propagate, Rollback |

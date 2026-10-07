@@ -37,7 +37,6 @@ class User(Base):
     User_CreatedAt      = Column("User_CreatedAt", DateTime(timezone=True), server_default=func.now(), quote=False)
     User_LastLogin      = Column("User_LastLogin", DateTime(timezone=True), nullable=True, quote=False)
     User_Preferences    = Column("User_Preferences", JSONB, nullable=False, default=dict, quote=False)    # JSONB via Text
-    User_EngineConfig   = Column("User_EngineConfig", JSONB, nullable=False, default=dict, quote=False)
 
     # Relationships
     projects        = relationship("Project", back_populates="owner", foreign_keys="Project.Owner_ID")

@@ -187,4 +187,10 @@ export const shareApi = {
 
   revoke: (projId: number, linkId: number) =>
     apiFetch<null>(`/share/projects/${projId}/links/${linkId}`, { method: 'DELETE' }),
+
+  updatePasscode: (projId: number, linkId: number, passcode?: string | null) =>
+    apiFetch<ShareLinkOut>(`/share/projects/${projId}/links/${linkId}`, {
+      method: 'PATCH',
+      body: { passcode: passcode ?? null },
+    }),
 };

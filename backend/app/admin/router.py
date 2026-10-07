@@ -124,7 +124,6 @@ async def create_user(
         User_Tier="free",
         User_Status="active",
         User_Preferences="{}",
-        User_EngineConfig="{}",
     )
     db.add(user)
     # Flush so the new row has an ID the log can point at as its subject.

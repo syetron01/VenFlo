@@ -23,13 +23,6 @@ class UserPreferences(BaseModel):
     theme: str = "navy"
 
 
-class UserEngineConfig(BaseModel):
-    ruleSensitivity: str = "standard"
-    occupancyBuffer: int = 10
-    simulationSpeed: float = 1.0
-    defaultZoneDistribution: str = "uniform"
-
-
 class UserOut(BaseModel):
     User_ID: int
     User_FirebaseUID: str
@@ -45,7 +38,6 @@ class UserOut(BaseModel):
     User_CreatedAt: Optional[datetime] = None
     User_LastLogin: Optional[datetime] = None
     User_Preferences: dict = {}
-    User_EngineConfig: dict = {}
 
     class Config:
         from_attributes = True
@@ -66,13 +58,6 @@ class PreferencesUpdate(BaseModel):
     realTimeAuditor: Optional[bool] = None
     notifications: Optional[dict] = None
     theme: Optional[str] = None
-
-
-class EngineConfigUpdate(BaseModel):
-    ruleSensitivity: Optional[str] = None
-    occupancyBuffer: Optional[int] = None
-    simulationSpeed: Optional[float] = None
-    defaultZoneDistribution: Optional[str] = None
 
 
 # ============================================================================

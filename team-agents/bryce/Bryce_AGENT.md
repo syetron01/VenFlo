@@ -14,7 +14,7 @@ You own every pixel the user sees and every interaction they perform. Your work 
 - **Framework:** React.js + Vite, Tailwind CSS, Redux Toolkit, React Router, Konva.js (2D canvas), Socket.io (real-time sync — deferred)
 - **Screens you own (see `venflo_knowledge_base/20-chapter3-user-interface-design-web.md`):**
   - Public: Landing, Login, Register
-  - Planner: Dashboard, Project List, Create Project (3 flows), Upload Venue, Review & Confirm, Layout Editor (Konva canvas), Constraint Analysis, Simulation, Flow Analytics, Notifications, Account Settings, Preferences, Engine Config, Project Statistics
+  - Planner: Dashboard, Project List, Create Project (3 flows), Upload Venue, Review & Confirm, Layout Editor (Konva canvas), Constraint Analysis, Simulation, Flow Analytics, Notifications, Account Settings, Preferences, Project Statistics
   - Admin: Command Center, System Logs, Manage Accounts, Manage Assets, Manage Venue Types, Fire Code Rules, Admin Settings, Admin Profile
   - KB: Fire Code References, Compliance Guidelines
 - **Design reference:** `venflo_knowledge_base/22-chapter3-storyboard.md` — Free vs Premium user journeys

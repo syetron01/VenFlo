@@ -7,7 +7,7 @@ Reference document for the build sequence from prototype to defense-ready system
 *Last verified 2026-08-20, after merging `hackathon/resilient-systems` into
 `main`. That merge landed AI venue capture, the layout assistant, auto-resolve,
 occupancy classification, the extracted constraint solver, rewritten KB content,
-the BFP audit PDF and the Emergency Response Brief, so several rows below moved
+the BFP audit PDF and the Share Layout viewer, so several rows below moved
 from red or 501 to built. The hackathon's fire/earthquake hazard scenarios were
 NOT kept: the KB's simulation screen configures an event phase, a crowd
 distribution, a speed multiplier and spawn points, and nothing else. That work
@@ -22,7 +22,7 @@ is preserved on the `hackathon/resilient-systems` branch.*
 | Admin web UI | 🟡 Connected to the API; rule version history and log filters still incomplete |
 | AI venue capture | ✅ Built — Gemini segmentation + OpenCV geometry, calibrated four-corner pipeline with hand-traced fallback |
 | BFP audit PDF | ✅ Built — 2-page export after BFP-QSF-FSED-061 |
-| Emergency Response Brief | ✅ Built — tokenised public QR view for responders (`/r/:token`) |
+| Share Layout | ✅ Built — tokenised public QR view with pan/zoom, layer toggles and compliance badge (`/r/:token`) |
 | Mobile app | ❌ Not started — prototype HTML exists (21 pages) |
 | Tests / CI / deploy | 🟡 282 backend tests across 12 modules (`backend/tests/`); no CI, no Dockerfile |
 
@@ -37,12 +37,19 @@ is preserved on the `hackathon/resilient-systems` branch.*
   fire engineering.
 - **PostGIS** — installed and indexed, but no query uses it.
 - **Space Syntax engine, Socket.io real-time sync** — spec'd, absent.
-- **Deleting a project does not revoke its published brief.** Project delete is
-  soft (`Proj_DeletedAt`), but the share router's `_active_link` and
-  `_load_engine_inputs` do not filter on it, so a QR code posted at a venue
-  entrance keeps serving the brief for a project the planner believes is gone.
-  The delete dialog says so; the real fix is deactivating the project's
-  SharedLink rows on delete.
+- ~~**Deleting a project does not revoke its published brief.**~~ **Resolved
+  (2026-10-06):** project delete now deactivates the project's active
+  `SharedLink` rows in the same transaction (with a `Sharing` audit entry), and
+  the share router's `_active_link` also rejects tokens whose project is
+  soft-deleted, so a QR code posted at a venue entrance can no longer serve a
+  project the planner believes is gone.
+- **Simulation & Compliance Engine Configuration — removed (2026-10-06).**
+  The screen persisted per-user engine preferences (rule sensitivity, occupancy
+  buffer, simulation speed, zone-distribution default) that no engine ever read.
+  The screen, its `/auth/me/engine-config` endpoints, the `EngineConfigUpdate`
+  schema and the `User_EngineConfig` column (migration 021) were removed with
+  it. The KB (UI Figure 25, functional module M1_SA7) still describes the
+  screen; treat it as future work if the panel asks for it.
 - **`DEMO_CAPTURE_DIMENSIONS`** — an off-by-default config that makes venue
   capture report a fixed room size instead of a measured one, for walkthroughs
   where the same photographs are used every time. Room size drives occupant load
@@ -74,7 +81,7 @@ Set up the data layer and API foundation.
 
 Build endpoints organized by module. Each module returns real data, replacing what the frontends currently get from mockData.js.
 
-- **Auth:** register, login, 2FA, profile, password, preferences, engine config
+- **Auth:** register, login, 2FA, profile, password, preferences
 - **Projects:** CRUD, duplicate, stats, tier enforcement (free = 2 max)
 - **Canvas:** asset library, venue types, placement CRUD, auto-arrange
 - **Compliance:** fire code rule engine, violation detection, NLP query (Gemini), BFP audit export

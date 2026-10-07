@@ -33,7 +33,7 @@ You own the quality gate. Nothing ships until you sign off. Your focus is **func
 | Admin Screens | All 8 admin screens, all CRUD operations | N/A |
 | Free-tier Gating | Project limits, feature lockouts, upsell paths | Feature lockouts, offline availability |
 | Notifications | Read, unread badges, action links | Push notifications |
-| Settings | Account, Preferences, Engine Config | N/A |
+| Settings | Account, Preferences | N/A |
 
 ---
 

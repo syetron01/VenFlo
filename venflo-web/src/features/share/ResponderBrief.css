@@ -1,39 +1,48 @@
 /* ==========================================================================
-   Emergency Response Brief — the public placard.
+   Share Layout — the public review page.
 
-   Read standing up, one-handed, by someone in a doorway who may be in poor
-   light and in a hurry. That audience sets every rule here:
+   Opened from a shared link or QR code by a client, venue operator or BFP
+   inspector, often on a phone on a site walk, sometimes in daylight. That
+   audience sets every rule here:
 
      - nothing below 4.5:1 against the ground, at any size. The old page used
        white at 25–45% opacity for its provenance line, which measured around
        2:1 — unreadable in daylight on a phone.
-     - the verdict comes before the data. A responder needs to know whether
-       there is anything wrong before they need to know what it is.
+     - anything wrong is surfaced before anything else. A reviewer needs to
+       know whether there is a problem before they need to know what it is.
      - meaning is never carried by colour alone. Every red thing also says
        what is wrong in words.
      - the three safety colours are the ones already used on signage:
-       green for egress, red for a hazard, amber for caution.
+       green for an exit, red for a hazard, amber for caution.
 
    Scoped under `.rb` — this page is served outside the app shell.
    ========================================================================== */
 
 .rb {
-  --rb-ground: #0A0C10;
-  --rb-panel: #14171E;
-  --rb-panel-2: #1B1F28;
-  --rb-line: #2A3040;
+  --rb-ground: #0B0F17;     /* navy-cast black: an alarm panel, not a void */
+  --rb-panel: #121826;
+  --rb-panel-2: #1A2130;
+  --rb-line: #263043;
 
-  --rb-text: #FFFFFF;       /* 18.9:1 */
-  --rb-text-2: #B8C0CC;     /* 10.7:1 */
-  --rb-text-3: #8A93A3;     /*  6.3:1 — the floor, never go quieter */
+  --rb-text: #F4F7FB;       /* 18.5:1 */
+  --rb-text-2: #A9B4C6;     /*  9.0:1 */
+  --rb-text-3: #7C8798;     /*  5.4:1 — the floor, never go quieter */
 
-  --rb-danger: #FF5B5B;     /*  6.4:1 */
-  --rb-safe: #35D28A;       /* 10.1:1 */
-  --rb-warn: #FFB020;       /* 10.6:1 */
+  --rb-danger: #FF5A5A;     /*  6.7:1 */
+  --rb-safe: #3DD68C;       /*  9.7:1 */
+  --rb-warn: #FFB020;       /* 10.4:1 */
 
-  --rb-display: 'Archivo', 'Inter', system-ui, sans-serif;
-  --rb-body: 'Inter', system-ui, sans-serif;
+  /* Overpass is a signage grotesque (Highway-Gothic lineage) for the placard
+     voice; IBM Plex Sans is the technical-documentation body; Plex Mono
+     carries every measurement. */
+  --rb-display: 'Overpass', 'Archivo', 'Inter', system-ui, sans-serif;
+  --rb-body: 'IBM Plex Sans', 'Inter', system-ui, sans-serif;
   --rb-mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+  /* Responsive shell: the page grows in steps (phone → tablet → desktop) and
+     every rule below reads these, so one breakpoint moves the whole page. */
+  --rb-page-max: 560px;
+  --rb-gutter: 16px;
 
   min-height: 100vh;
   min-height: 100dvh;
@@ -66,7 +75,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 11px 16px;
+  /* Content lines up with the page column on every breakpoint. */
+  padding: 11px calc(max(0px, (100% - var(--rb-page-max)) / 2) + var(--rb-gutter));
   background: var(--rb-ground);
   border-bottom: 1px solid var(--rb-line);
 }
@@ -88,10 +98,32 @@
   white-space: nowrap;
 }
 
+/* --- Signal stripe -------------------------------------------------------- */
+
+/* The placard's edge. One stripe in the safety state's colour, drawn once on load
+   — the only entrance animation on the page. */
+.rb-signal { height: 3px; }
+
+.rb-signal--alarm { background: var(--rb-danger); }
+.rb-signal--clear { background: var(--rb-safe); }
+.rb-signal--unknown { background: var(--rb-warn); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .rb-signal {
+    transform-origin: left;
+    animation: rb-signal-in 480ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+
+  @keyframes rb-signal-in {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
+}
+
 .rb-page {
-  max-width: 560px;
+  max-width: var(--rb-page-max);
   margin: 0 auto;
-  padding: 16px 16px 40px;
+  padding: 16px var(--rb-gutter) 40px;
 }
 
 /* --- Shared label --------------------------------------------------------- */
@@ -104,58 +136,6 @@
   text-transform: uppercase;
   color: var(--rb-text-3);
 }
-
-/* --- The verdict ---------------------------------------------------------- */
-
-/* Document order is venue → verdict (sound heading order, and a screen
-   reader says where you are before what is wrong). Visual order is the
-   reverse, because a glance lands on the verdict. */
-.rb-lede { display: flex; flex-direction: column; }
-.rb-lede .rb-verdict { order: 1; }
-.rb-lede .rb-venue { order: 2; }
-
-.rb-verdict {
-  display: flex;
-  align-items: flex-start;
-  gap: 13px;
-  padding: 16px;
-  border: 1px solid;
-  border-radius: 12px;
-  margin-bottom: 18px;
-}
-
-.rb-verdict-mark {
-  flex: none;
-  width: 30px;
-  height: 30px;
-  margin-top: 1px;
-}
-
-.rb-verdict-head {
-  display: block;
-  font-family: var(--rb-display);
-  font-size: clamp(19px, 5.6vw, 23px);
-  font-weight: 800;
-  letter-spacing: -0.015em;
-  line-height: 1.12;
-}
-
-.rb-verdict-sub {
-  display: block;
-  margin-top: 5px;
-  font-size: 13.5px;
-  line-height: 1.5;
-  color: var(--rb-text-2);
-}
-
-.rb-verdict--alarm { border-color: rgba(255, 91, 91, 0.5); background: rgba(255, 91, 91, 0.12); }
-.rb-verdict--alarm .rb-verdict-head { color: var(--rb-danger); }
-
-.rb-verdict--clear { border-color: rgba(53, 210, 138, 0.45); background: rgba(53, 210, 138, 0.1); }
-.rb-verdict--clear .rb-verdict-head { color: var(--rb-safe); }
-
-.rb-verdict--unknown { border-color: rgba(255, 176, 32, 0.5); background: rgba(255, 176, 32, 0.11); }
-.rb-verdict--unknown .rb-verdict-head { color: var(--rb-warn); }
 
 /* --- Venue identity ------------------------------------------------------- */
 
@@ -178,12 +158,49 @@
 
 /* --- Hazard list ---------------------------------------------------------- */
 
-.rb-hazards {
+/* --- Findings ------------------------------------------------------------- */
+
+.rb-hazards-card {
   border: 1px solid rgba(255, 91, 91, 0.4);
   border-radius: 12px;
   background: rgba(255, 91, 91, 0.07);
   padding: 14px 16px;
   margin-bottom: 18px;
+}
+
+.rb-hazards-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rb-hazards-count {
+  font-family: var(--rb-mono);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--rb-danger);
+  border: 1px solid rgba(255, 91, 91, 0.45);
+  border-radius: 999px;
+  padding: 1px 9px;
+}
+
+/* The list owns its own scroll: a room with forty findings must not stretch
+   the page past the figures and reports that follow it. `overscroll-behavior`
+   keeps a flick inside the card from scrolling the page behind it. */
+.rb-hazards {
+  max-height: min(46vh, 460px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 91, 91, 0.5) transparent;
+}
+
+.rb-hazards::-webkit-scrollbar { width: 8px; }
+.rb-hazards::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: rgba(255, 91, 91, 0.4);
 }
 
 .rb-hazards li {
@@ -221,8 +238,8 @@
   border: 1px solid var(--rb-line);
   border-radius: 12px;
   background: var(--rb-panel);
-  padding: 12px 10px 13px;
-  text-align: center;
+  padding: 12px 12px 13px;
+  text-align: left;
   min-width: 0;
 }
 
@@ -247,15 +264,50 @@
 }
 
 .rb-figure-sub {
-  margin: 7px 0 0;
-  font-size: 11.5px;
-  line-height: 1.35;
-  color: var(--rb-text-2);
+  margin: 5px 0 0;
+  font-family: var(--rb-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+  color: var(--rb-text-3);
 }
 
-.rb-figure--alarm { border-color: rgba(255, 91, 91, 0.45); background: rgba(255, 91, 91, 0.09); }
+.rb-figure--alarm { border-color: rgba(255, 90, 90, 0.45); background: rgba(255, 90, 90, 0.08); }
 .rb-figure--alarm .rb-figure-value { color: var(--rb-danger); }
 .rb-figure--safe .rb-figure-value { color: var(--rb-safe); }
+
+/* --- The code line -------------------------------------------------------- */
+
+/* Every measured value is drawn against its RA 9514 threshold. The bar is
+   decorative (the text beside it states the same fact); the tick is the legal
+   line the room is judged by. */
+.rb-measure {
+  position: relative;
+  height: 6px;
+  margin-top: 11px;
+  border-radius: 3px;
+  background: var(--rb-line);
+}
+
+.rb-measure-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 3px;
+  background: var(--rb-safe);
+}
+
+.rb-measure-fill--bad { background: var(--rb-danger); }
+
+.rb-measure-tick {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--rb-text);
+}
 
 /* --- Cards ---------------------------------------------------------------- */
 
@@ -286,11 +338,200 @@
 
 /* --- Floor plan ----------------------------------------------------------- */
 
+/* The violation popover anchors to the wrapper, not the clipped canvas. */
+.rb-plan-wrap { position: relative; }
+
 .rb-plan {
   width: 100%;
   overflow: hidden;
   border-radius: 8px;
-  background: #11151C;
+  background: #0D111C;
+  /* The plan owns one-finger drags; without this the page scrolls instead. */
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+
+.rb-plan:active { cursor: grabbing; }
+
+/* --- Violation pin popover ------------------------------------------------ */
+
+.rb-pin-pop {
+  position: absolute;
+  z-index: 6;
+  width: 240px;
+  transform: translate(-50%, -100%);
+  padding: 11px 12px 12px;
+  border: 1px solid var(--rb-line);
+  border-radius: 10px;
+  background: var(--rb-panel-2);
+  box-shadow: 0 10px 24px rgba(3, 6, 12, 0.55);
+}
+
+.rb-pin-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rb-pin-pop-sev {
+  font-family: var(--rb-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--rb-danger);
+}
+
+.rb-pin-pop--warn .rb-pin-pop-sev { color: var(--rb-warn); }
+
+.rb-pin-pop-x {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--rb-line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--rb-text-2);
+  font-family: var(--rb-body);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.rb-pin-pop-x:hover {
+  border-color: var(--rb-text-3);
+  color: var(--rb-text);
+}
+
+.rb-pin-pop-msg {
+  margin-top: 7px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--rb-text);
+}
+
+/* Layer chips left, zoom controls right, on one control row under the plan. */
+.rb-planctl {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 9px 14px;
+  margin-top: 9px;
+}
+
+.rb-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.rb-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border: 1px solid var(--rb-line);
+  border-radius: 8px;
+  background: var(--rb-panel-2);
+  color: var(--rb-text-2);
+  font-family: var(--rb-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+/* State dot, like an indicator lamp on a panel: dark when the layer is off,
+   lit amber when it is on. */
+.rb-chip::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--rb-line);
+}
+
+.rb-chip[aria-pressed='true'] {
+  border-color: rgba(255, 176, 32, 0.55);
+  background: rgba(255, 176, 32, 0.12);
+  color: var(--rb-text);
+}
+
+.rb-chip[aria-pressed='true']::before { background: var(--rb-warn); }
+
+.rb-viewctl {
+  display: flex;
+  justify-content: flex-end;
+  gap: 7px;
+  /* Stays right-aligned even when the chips wrap onto their own line. */
+  margin-left: auto;
+}
+
+.rb-viewctl button {
+  min-width: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--rb-line);
+  border-radius: 9px;
+  background: var(--rb-panel-2);
+  color: var(--rb-text);
+  font-family: var(--rb-body);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.rb-plan-hint {
+  margin-top: 8px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--rb-text-3);
+}
+
+/* --- At a glance counts --------------------------------------------------- */
+
+.rb-counts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (min-width: 460px) {
+  .rb-counts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+.rb-count {
+  border: 1px solid var(--rb-line);
+  border-radius: 10px;
+  background: var(--rb-panel-2);
+  padding: 10px 12px 12px;
+  text-align: left;
+  min-width: 0;
+}
+
+.rb-count dt {
+  font-family: var(--rb-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--rb-text-3);
+}
+
+.rb-count dd {
+  margin: 6px 0 0;
+  font-family: var(--rb-display);
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--rb-text);
 }
 
 .rb-legend {
@@ -317,13 +558,28 @@
 
 .rb-legend i.dot { width: 9px; height: 9px; border-radius: 50%; }
 
+/* The signature motif, in miniature: a tick on a line. */
+.rb-legend i.rb-legend-tick {
+  width: 2px;
+  height: 13px;
+  border-radius: 1px;
+  background: var(--rb-text);
+}
+
+.rb-legend i.rb-legend-outline {
+  height: 9px;
+  border: 1px dashed var(--rb-text-2);
+  border-radius: 2px;
+  background: transparent;
+}
+
 /* --- Exit inventory ------------------------------------------------------- */
 
 .rb-exit {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 11px 0;
+  display: grid;
+  grid-template-columns: 27px minmax(0, 1fr);
+  gap: 0 12px;
+  padding: 12px 0;
   border-bottom: 1px solid var(--rb-line);
 }
 .rb-exit:last-child { border-bottom: 0; padding-bottom: 0; }
@@ -332,6 +588,7 @@
    this list are the same exit, so "B is undersized" is findable on the plan. */
 .rb-key {
   flex: none;
+  align-self: start;
   width: 27px;
   height: 27px;
   display: grid;
@@ -340,13 +597,20 @@
   font-family: var(--rb-mono);
   font-size: 13px;
   font-weight: 700;
-  color: #06210F;
+  color: #04200F;
   background: var(--rb-safe);
 }
 
 .rb-key--bad { background: var(--rb-danger); color: #2A0505; }
 
-.rb-exit-body { flex: 1; min-width: 0; }
+.rb-exit-body { min-width: 0; }
+
+.rb-exit-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
 
 .rb-exit-name {
   font-size: 14.5px;
@@ -354,23 +618,13 @@
   color: var(--rb-text);
 }
 
-.rb-exit-meta {
-  margin-top: 2px;
-  font-family: var(--rb-mono);
-  font-size: 11.5px;
-  color: var(--rb-text-3);
-}
-
-.rb-exit-width {
-  flex: none;
-  text-align: right;
-}
+.rb-exit-width { flex: none; text-align: right; }
 
 .rb-exit-width b {
   display: block;
   font-family: var(--rb-display);
-  font-size: 17px;
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 800;
   font-variant-numeric: tabular-nums;
   color: var(--rb-safe);
 }
@@ -386,6 +640,17 @@
   color: var(--rb-text-3);
 }
 
+.rb-exit-caption {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 5px;
+  font-family: var(--rb-mono);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  color: var(--rb-text-3);
+}
+
 .rb-exit--bad .rb-exit-width b { color: var(--rb-danger); }
 .rb-exit--bad .rb-exit-width span { color: var(--rb-danger); }
 
@@ -395,6 +660,46 @@
   color: var(--rb-danger);
   font-weight: 600;
 }
+
+/* --- Crowd flow (collapsed) ----------------------------------------------- */
+
+/* Simulation output is secondary to the layout review, so it is a closed
+   disclosure by default. The summary carries RSET without opening. */
+.rb-card.rb-flow-card { padding: 0; }
+
+.rb-flow-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.rb-flow-summary::-webkit-details-marker { display: none; }
+
+.rb-flow-summary::after {
+  content: '+';
+  margin-left: auto;
+  font-family: var(--rb-mono);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--rb-text-3);
+}
+
+.rb-flow-card[open] .rb-flow-summary::after { content: '−'; }
+
+.rb-flow-tag {
+  font-family: var(--rb-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  color: var(--rb-text-3);
+  border: 1px solid var(--rb-line);
+  border-radius: 999px;
+  padding: 2px 9px;
+}
+
+.rb-flow-body { padding: 0 16px 16px; }
 
 /* --- Label / value rows --------------------------------------------------- */
 
@@ -443,13 +748,14 @@
   border-radius: 12px;
   background: var(--rb-panel);
   padding: 22px 18px 20px;
-  margin-top: 8px;
+  margin: 8px auto 0;
+  max-width: 480px;
 }
 
 .rb-gate h1 {
-  font-size: 21px;
+  font-size: 25px;
   font-weight: 800;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.015em;
 }
 
 .rb-gate p {
@@ -496,9 +802,10 @@
   border-radius: 10px;
   background: var(--rb-text);
   color: var(--rb-ground);
-  font-family: var(--rb-body);
+  font-family: var(--rb-display);
   font-size: 15px;
   font-weight: 700;
+  letter-spacing: 0.01em;
   cursor: pointer;
 }
 
@@ -514,6 +821,11 @@
 
 /* --- Loading skeleton ----------------------------------------------------- */
 
+.rb-loading {
+  max-width: 640px;
+  margin: 0 auto;
+}
+
 .rb-skel {
   border-radius: 12px;
   background: var(--rb-panel);
@@ -527,6 +839,73 @@
 
 @media (prefers-reduced-motion: reduce) {
   .rb-skel { animation: none; }
+}
+
+/* ==========================================================================
+   Responsive steps
+
+   Phone (base) keeps the single column it was designed for. Tablet widens the
+   column and lets the plan grow. Desktop becomes a two-column instrument
+   panel: the plan pins on the left so it stays in view while the findings
+   scroll on the right. DOM order is untouched — grid placement moves the
+   blocks, so the phone reading order (findings, readings, plan) is
+   exactly what a reviewer still gets.
+   ========================================================================== */
+
+@media (min-width: 640px) {
+  .rb {
+    --rb-page-max: 760px;
+    --rb-gutter: 24px;
+  }
+
+  .rb-page { padding-top: 22px; }
+}
+
+@media (min-width: 1024px) {
+  .rb {
+    --rb-page-max: 1180px;
+    --rb-gutter: 28px;
+  }
+
+  .rb-page--wide {
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(340px, 1fr);
+    column-gap: 28px;
+    row-gap: 16px;
+    padding-top: 24px;
+  }
+
+  .rb-page--wide > * { margin-bottom: 0; }
+
+  .rb-page--wide > .rb-lede { grid-column: 1 / -1; }
+
+  /* The plan is the reference document: pinned while the findings scroll. */
+  .rb-page--wide > .rb-plan-card {
+    grid-column: 1;
+    grid-row: 2 / span 4;
+    align-self: start;
+    position: sticky;
+    top: 64px;
+  }
+
+  .rb-page--wide > .rb-counts-card { grid-column: 1; }
+
+  .rb-page--wide > .rb-hazards-card,
+  .rb-page--wide > .rb-figures,
+  .rb-page--wide > .rb-egress-card,
+  .rb-page--wide > .rb-flow-card { grid-column: 2; }
+
+  .rb-page--wide > .rb-foot { grid-column: 1 / -1; }
+
+  .rb-card { padding: 18px 20px 20px; }
+  .rb-flow-summary { padding: 18px 20px; }
+  .rb-flow-body { padding: 0 20px 20px; }
+  .rb-venue h1 { font-size: clamp(28px, 2.6vw, 36px); }
+  .rb-count dd { font-size: 27px; }
+}
+
+@media (min-width: 1440px) {
+  .rb { --rb-page-max: 1240px; }
 }
 
 /* --- Very small phones ---------------------------------------------------- */

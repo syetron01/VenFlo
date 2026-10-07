@@ -731,9 +731,9 @@ function DeleteDialog({ project, busy, onCancel, onConfirm }) {
           Delete “{project.Proj_Name}”?
         </h2>
         <p className="mt-2 text-[13px] leading-relaxed text-venflo-text-soft">
-          It leaves your projects along with its layout and compliance history. If you have posted
-          a response brief for this venue, revoke the link separately — taking the project out of
-          your list does not take the brief offline.
+          It leaves your projects along with its layout and compliance history. If you have published
+          a share link for this venue, deleting the project also takes its shared layout offline and
+          kills every printed QR code.
         </p>
         <div className="mt-5 flex flex-wrap gap-2">
           <button onClick={onConfirm} disabled={busy}

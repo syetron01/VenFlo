@@ -23,12 +23,6 @@ export const mockUsers = [
       notifications: { push: true, sms: false },
       theme: 'navy',
     },
-    User_EngineConfig: {
-      ruleSensitivity: 'standard',
-      occupancyBuffer: 10,
-      simulationSpeed: 1.0,
-      defaultZoneDistribution: 'uniform',
-    },
   },
   {
     User_ID: 'u2',
@@ -52,12 +46,6 @@ export const mockUsers = [
       realTimeAuditor: true,
       notifications: { push: true, sms: false },
       theme: 'teal',
-    },
-    User_EngineConfig: {
-      ruleSensitivity: 'standard',
-      occupancyBuffer: 10,
-      simulationSpeed: 1.0,
-      defaultZoneDistribution: 'uniform',
     },
   },
   {

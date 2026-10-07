@@ -98,17 +98,6 @@ export const updatePreferencesAsync = createAsyncThunk(
   }
 );
 
-export const updateEngineConfigAsync = createAsyncThunk(
-  'auth/updateEngineConfigAsync',
-  async (config, { rejectWithValue }) => {
-    try {
-      return await authApi.updateEngineConfig(config);
-    } catch (err) {
-      return rejectWithValue(err.message);
-    }
-  }
-);
-
 export const upgradeTierAsync = createAsyncThunk(
   'auth/upgradeTierAsync',
   async (_, { rejectWithValue }) => {
@@ -170,12 +159,6 @@ const authSlice = createSlice({
           notifications: { push: true, sms: false },
           theme: 'navy',
         },
-        User_EngineConfig: {
-          ruleSensitivity: 'standard',
-          occupancyBuffer: 10,
-          simulationSpeed: 1.0,
-          defaultZoneDistribution: 'uniform',
-        },
       };
       state.users.push(newUser);
       state.currentUser = { ...newUser };
@@ -209,13 +192,6 @@ const authSlice = createSlice({
         state.currentUser.User_Preferences = { ...state.currentUser.User_Preferences, ...action.payload };
         const idx = state.users.findIndex((u) => u.User_ID === state.currentUser.User_ID);
         if (idx >= 0) state.users[idx].User_Preferences = state.currentUser.User_Preferences;
-      }
-    },
-    updateEngineConfig(state, action) {
-      if (state.currentUser) {
-        state.currentUser.User_EngineConfig = { ...state.currentUser.User_EngineConfig, ...action.payload };
-        const idx = state.users.findIndex((u) => u.User_ID === state.currentUser.User_ID);
-        if (idx >= 0) state.users[idx].User_EngineConfig = state.currentUser.User_EngineConfig;
       }
     },
     upgradeTier(state) {
@@ -323,12 +299,6 @@ const authSlice = createSlice({
           state.currentUser.User_Preferences = { ...state.currentUser.User_Preferences, ...action.payload };
         }
       })
-      // updateEngineConfigAsync
-      .addCase(updateEngineConfigAsync.fulfilled, (state, action) => {
-        if (state.currentUser) {
-          state.currentUser.User_EngineConfig = { ...state.currentUser.User_EngineConfig, ...action.payload };
-        }
-      })
       // upgradeTierAsync
       .addCase(upgradeTierAsync.fulfilled, (state) => {
         if (state.currentUser) {
@@ -341,7 +311,7 @@ const authSlice = createSlice({
 export const {
   login, verify2FA, register, logout,
   updateProfile, changePassword, updatePreferences,
-  updateEngineConfig, upgradeTier,
+  upgradeTier,
   blockUser, flagUser, deleteUser, revokeAllSessions,
 } = authSlice.actions;
 

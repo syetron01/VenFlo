@@ -1,16 +1,14 @@
 """
-Emergency Response Brief — tokenized, view-only sharing.
+Share Layout — tokenized, view-only sharing.
 Prefix: /share
 
-Closes the loop between design-time planning and incident response: a planner
-generates a QR code, and anyone who scans it at the venue — a fire marshal,
-a security officer, a responding BFP unit — gets the evacuation-critical facts
-about the room without needing a VenFlo account.
-
-The brief deliberately carries only what a responder acts on: room geometry,
-exits and their widths, occupant load, modelled evacuation time, the predicted
-congestion point, and unresolved critical violations. It never exposes the
-owner's identity, other projects, or account data.
+Lets a planner hand the final floor plan to external reviewers — clients,
+venue operators, BFP inspectors — by link or QR code, without asking anyone
+to create a VenFlo account. The shared layout deliberately carries only what
+a reviewer acts on: room geometry, exits and their widths, occupant load, the
+compliance verdict and findings, and — collapsed — the crowd-flow figures
+from the last simulation. It never exposes the owner's identity, other
+projects, or account data.
 
 Backed by the SharedLink table, which was specified in the KB (tokenized
 view-only sharing with QR/link + passcode) and had no implementation.
@@ -35,8 +33,11 @@ from app.compliance.router import (
     _door_center,
     _load_engine_inputs,
     _violation_to_response,
+    evaluate_layout,
 )
 from app.models import (
+    Asset,
+    AssetPlacement,
     ComplianceViolation,
     FireCodeRule,
     FlowAnalyticsReport,
@@ -48,6 +49,9 @@ from app.models import (
 from app.occupancy import normalize_occupancy_class
 from app.ownership import get_owned_project
 from app.share.security import generate_token, hash_passcode, verify_passcode
+from app.share.throttle import throttle
+from app.simulation.engine import parse_behavior_rules
+from app.simulation.storage import load_run_payload
 from app.system_log import write_log
 from database import get_db
 
@@ -58,14 +62,20 @@ router = APIRouter(prefix="/share", tags=["share"])
 # SCHEMAS
 # ========================================================================
 class ShareCreate(BaseModel):
-    # 4-10 chars keeps it typeable on a phone at an incident. Optional: an
+    # 4-10 chars keeps it typeable on a phone during a site walk. Optional: an
     # unlisted 43-character token is already a meaningful barrier, and a
-    # passcode a responder cannot enter is worse than none.
+    # passcode a reviewer cannot enter is worse than none.
     passcode: str | None = Field(default=None, min_length=4, max_length=10)
 
 
 class ShareUnlock(BaseModel):
     passcode: str | None = None
+
+
+class SharePasscodeUpdate(BaseModel):
+    # Same 4-10 constraint as creation. `null` removes the passcode and makes
+    # the link open again; an empty string is rejected.
+    passcode: str | None = Field(default=None, min_length=4, max_length=10)
 
 
 class ShareOut(BaseModel):
@@ -88,7 +98,7 @@ async def create_share_link(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Mint a response-brief link for a project the caller owns.
+    """Mint a share-layout link for a project the caller owns.
 
     Any previously active link for the project is revoked, so a project has at
     most one live token. Re-sharing therefore invalidates old QR codes — the
@@ -101,11 +111,18 @@ async def create_share_link(
             SharedLink.Shrlk_IsActive == True,  # noqa: E712
         )
     )
+    superseded = 0
     for link in existing.scalars().all():
         link.Shrlk_IsActive = False
+        superseded += 1
+    if superseded:
+        write_log(db, severity="warning", module="Sharing",
+                  event="Share link revoked",
+                  source=current_user.User_ID, subject=current_user.User_ID,
+                  detail=f"Superseded by a new link for '{project.Proj_Name}'")
 
     # Attach the latest flow analytics report if the project has one, so the
-    # brief can quote a real RSET rather than recomputing at scan time.
+    # layout view can quote a real RSET rather than recomputing when opened.
     far_id = await _latest_far_id(proj_id, db)
 
     link = SharedLink(
@@ -149,7 +166,7 @@ async def revoke_share_link(
     db: AsyncSession = Depends(get_db),
 ):
     """Revoke a link. Soft delete — the row stays for the audit trail."""
-    await get_owned_project(proj_id, current_user.User_ID, db)
+    project = await get_owned_project(proj_id, current_user.User_ID, db)
     result = await db.execute(
         select(SharedLink).where(
             SharedLink.Shrlk_ID == link_id, SharedLink.Proj_ID == proj_id
@@ -159,11 +176,53 @@ async def revoke_share_link(
     if not link:
         raise HTTPException(status_code=404, detail="Share link not found")
     link.Shrlk_IsActive = False
+    write_log(db, severity="warning", module="Sharing",
+              event="Share link revoked",
+              source=current_user.User_ID, subject=current_user.User_ID,
+              detail=f"'{project.Proj_Name}' — every printed code stopped working")
     await db.commit()
 
 
+@router.patch("/projects/{proj_id}/links/{link_id}", response_model=ShareOut)
+async def update_share_passcode(
+    proj_id: int,
+    link_id: int,
+    body: SharePasscodeUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Change or remove a passcode without invalidating the link.
+
+    The token is deliberately untouched: posters already on a wall keep
+    working, and the passcode can be rotated independently of the artifact
+    that carries the URL. A revoked link cannot be revived — it 404s.
+    """
+    project = await get_owned_project(proj_id, current_user.User_ID, db)
+    result = await db.execute(
+        select(SharedLink).where(
+            SharedLink.Shrlk_ID == link_id,
+            SharedLink.Proj_ID == proj_id,
+            SharedLink.Shrlk_IsActive == True,  # noqa: E712
+        )
+    )
+    link = result.scalar_one_or_none()
+    if not link:
+        raise HTTPException(status_code=404, detail="Share link not found")
+
+    had_passcode = link.Shrlk_PasscodeHash is not None
+    link.Shrlk_PasscodeHash = hash_passcode(body.passcode) if body.passcode else None
+    write_log(db, severity="info", module="Sharing",
+              event="Share link passcode updated",
+              source=current_user.User_ID, subject=current_user.User_ID,
+              detail=f"{passcode_change_detail(had_passcode, body.passcode is not None)}"
+                     f" · '{project.Proj_Name}'")
+    await db.commit()
+    await db.refresh(link)
+    return _link_to_response(link)
+
+
 # ========================================================================
-# PUBLIC RESPONDER ROUTES (no authentication)
+# PUBLIC VIEWER ROUTES (no authentication)
 # ========================================================================
 @router.get("/{token}/meta")
 async def get_share_meta(token: str, db: AsyncSession = Depends(get_db)):
@@ -183,28 +242,38 @@ async def get_response_brief(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    """The Emergency Response Brief for a valid token.
+    """The Share Layout document for a valid token.
 
-    Public and unauthenticated by design — a responder holding a phone at an
-    incident cannot be asked to create an account.
+    Public and unauthenticated by design — a reviewer opening a shared link
+    cannot be asked to create an account.
     """
     link = await _active_link(token, db)
 
     if link.Shrlk_PasscodeHash is not None:
+        key = f"{token}:{request.client.host}"
+        wait = throttle.retry_after(key)
+        if wait is not None:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many incorrect attempts. Try again shortly.",
+                headers={"Retry-After": str(wait)},
+            )
         if not verify_passcode(body.passcode or "", link.Shrlk_PasscodeHash):
+            throttle.record_failure(key)
             raise HTTPException(status_code=401, detail="Incorrect passcode.")
+        throttle.reset(key)
 
     return await _build_brief(link, db)
 
 
 # ========================================================================
-# BRIEF BUILDER
+# LAYOUT BUILDER
 # ========================================================================
 async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
-    """Assemble the responder-facing document.
+    """Assemble the reviewer-facing document.
 
     Everything here is derived from the same inputs the compliance engine and
-    simulation already use, so the brief cannot drift from what the planner saw.
+    simulation already use, so the shared layout cannot drift from what the planner saw.
     """
     proj_id = link.Proj_ID
     inputs = await _load_engine_inputs(proj_id, db)
@@ -260,7 +329,12 @@ async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
     max_occupancy = int(floor_area / load_factor) if load_factor else None
 
     # ---- evacuation figures from the latest simulation
-    evacuation = await _evacuation_summary(link, proj_id, db)
+    evacuation = await _evacuation_summary(link, db)
+
+    # ---- live egress route, frozen density grid, read-only item counts
+    _, engine_summary = evaluate_layout(proj_id, inputs)
+    density = await _density_grid(link, db)
+    legend = await _legend_summary(proj_id, inputs["placements"], len(exits), db)
 
     # ---- unresolved violations, criticals first
     violations_result = await db.execute(
@@ -291,7 +365,16 @@ async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
         },
         "exits": exits,
         "exit_count": len(exits),
+        # The code line every exit is measured against, so the public viewer
+        # can draw the threshold rather than only saying "undersized".
+        "exit_width_min_m": round(min_exit_width, 2),
         "evacuation": evacuation,
+        # The same deterministic walk-around-obstacles trace the compliance
+        # screen draws: the worst point in the room to the nearest egress.
+        "egress_route": engine_summary.get("travel_trace"),
+        # Pinned run heatmap, frozen at publish with the RSET above.
+        "density": density,
+        "legend": legend,
         "compliance": {
             "safety_score": project.Proj_SafetyScore,
             "last_checked_at": project.Proj_LastCheckedAt.isoformat()
@@ -300,25 +383,28 @@ async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
             "unresolved_critical": len(critical),
             "violations": violations,
         },
-        # Placements let the responder view draw the real floor plan rather
+        # Placements let the reviewer view draw the real floor plan rather
         # than an abstract diagram — "the stage is blocking the north exit"
         # is only actionable if you can see the stage.
         "layout": {
             "placements": inputs["placements"],
             "windows": inputs.get("windows", []),
             "doors": doors,
+            "columns": inputs.get("columns", []),
         },
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
 
 
-async def _evacuation_summary(link: SharedLink, proj_id: int, db: AsyncSession) -> dict:
-    """RSET and congestion data from the pinned or latest flow report.
+async def _evacuation_summary(link: SharedLink, db: AsyncSession) -> dict:
+    """RSET and congestion data from the report pinned when the link was published.
 
-    Reports the run's integrity caveats alongside its figures: an evacuation
-    time computed from a run that lost a third of its agents to the geometry
-    is not a number anyone should stake a decision on, and the brief says so
-    rather than presenting a bare RSET.
+    Later simulation runs do not rewrite a layout already shared; the
+    planner publishes a new code to refresh it. Reports the run's integrity
+    caveats alongside its figures: an evacuation time computed from a run that
+    lost a third of its agents to the geometry is not a number anyone should
+    stake a decision on, and the shared layout says so rather than presenting a bare
+    RSET.
     """
     far = None
     if link.Far_ID:
@@ -326,18 +412,11 @@ async def _evacuation_summary(link: SharedLink, proj_id: int, db: AsyncSession) 
             select(FlowAnalyticsReport).where(FlowAnalyticsReport.Far_ID == link.Far_ID)
         )
         far = result.scalar_one_or_none()
-    if far is None:
-        far_id = await _latest_far_id(proj_id, db)
-        if far_id:
-            result = await db.execute(
-                select(FlowAnalyticsReport).where(FlowAnalyticsReport.Far_ID == far_id)
-            )
-            far = result.scalar_one_or_none()
 
     if far is None:
         return {
             "has_simulation": False,
-            "note": "No evacuation simulation has been run for this venue.",
+            "note": "No evacuation simulation was run when this layout was published.",
         }
 
     sim_result = await db.execute(
@@ -358,13 +437,18 @@ async def _evacuation_summary(link: SharedLink, proj_id: int, db: AsyncSession) 
         "bottleneck": bottleneck,
         # ASET is a placeholder linear function of floor area, not a fire
         # model (see SIMULATION-ENGINE.md). It is deliberately NOT included:
-        # presenting an RSET-vs-ASET margin to a responder would imply a
+        # presenting an RSET-vs-ASET margin to a reviewer would imply a
         # safety calculation the system has not performed.
         "aset_excluded_reason": "ASET is not modelled; no survivability margin is implied.",
     }
 
 
 async def _latest_far_id(proj_id: int, db: AsyncSession) -> int | None:
+    """Newest report for pinning at link-creation time.
+
+    Never used to refresh an existing shared layout — a published link keeps the
+    figures it was published with.
+    """
     result = await db.execute(
         select(FlowAnalyticsReport.Far_ID)
         .join(SimulationRun, SimulationRun.Sim_ID == FlowAnalyticsReport.Sim_ID)
@@ -375,22 +459,89 @@ async def _latest_far_id(proj_id: int, db: AsyncSession) -> int | None:
     return result.scalar_one_or_none()
 
 
+# Beyond this the grid stops being a floor plan overlay and starts being a
+# payload the public route should not carry. The venue scope is small function
+# rooms, so real grids sit far below it.
+MAX_DENSITY_CELLS = 10_000
+
+
+def count_tables(placements: list[dict]) -> int:
+    """Placements whose display name reads as a table."""
+    return sum(1 for p in placements if "table" in str(p.get("name") or "").lower())
+
+
+def declared_seats(rules_rows: list[tuple]) -> int:
+    """Sum of seats declared in Asset_BehaviorRules across placements.
+
+    An upper bound on the room's chair count: the simulation dedups seats that
+    overlap at run time, which a read-only legend does not attempt.
+    """
+    return sum(parse_behavior_rules(raw, name)["seats"] for raw, name in rules_rows)
+
+
+async def _legend_summary(proj_id: int, placements: list[dict],
+                          exit_count: int, db: AsyncSession) -> dict:
+    """Read-only item counts for the public viewer's legend."""
+    result = await db.execute(
+        select(Asset.Asset_BehaviorRules, Asset.Asset_Name)
+        .join(AssetPlacement, AssetPlacement.Asset_ID == Asset.Asset_ID)
+        .where(AssetPlacement.Proj_ID == proj_id)
+    )
+    return {
+        "exits": exit_count,
+        "tables": count_tables(placements),
+        "seats": declared_seats(result.all()),
+        "items": len(placements),
+    }
+
+
+async def _density_grid(link: SharedLink, db: AsyncSession) -> dict | None:
+    """Pinned run heatmap, frozen at publish. None when absent or oversized."""
+    if not link.Far_ID:
+        return None
+    result = await db.execute(
+        select(FlowAnalyticsReport).where(FlowAnalyticsReport.Far_ID == link.Far_ID)
+    )
+    far = result.scalar_one_or_none()
+    if far is None:
+        return None
+    heatmap = load_run_payload(far.Sim_ID).get("heatmap")
+    if not heatmap or len(heatmap.get("grid") or []) > MAX_DENSITY_CELLS:
+        return None
+    return heatmap
+
+
 async def _active_link(token: str, db: AsyncSession) -> SharedLink:
     """Resolve an active token, or 404.
 
-    Unknown and revoked tokens return the identical response so a scanner
-    cannot distinguish "never existed" from "was revoked".
+    Unknown, revoked, and deleted-project tokens return the identical
+    response so a scanner cannot distinguish "never existed" from "was
+    revoked".
     """
     result = await db.execute(
-        select(SharedLink).where(
+        select(SharedLink)
+        .join(Project, Project.Proj_ID == SharedLink.Proj_ID)
+        .where(
             SharedLink.Shrlk_Token == token,
             SharedLink.Shrlk_IsActive == True,  # noqa: E712
+            Project.Proj_DeletedAt.is_(None),
         )
     )
     link = result.scalar_one_or_none()
     if not link:
         raise HTTPException(status_code=404, detail="This link is not valid or has been revoked.")
     return link
+
+
+def passcode_change_detail(had_passcode: bool, has_passcode: bool) -> str:
+    """Audit copy for a passcode transition. Never includes the value."""
+    if has_passcode and had_passcode:
+        return "Passcode changed"
+    if has_passcode:
+        return "Passcode added"
+    if had_passcode:
+        return "Passcode removed — link is now open to anyone with the URL"
+    return "Passcode unchanged — link was already open"
 
 
 def _format_duration(seconds: float | None) -> str | None:

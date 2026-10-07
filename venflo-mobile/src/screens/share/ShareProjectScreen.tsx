@@ -34,6 +34,7 @@ export default function ShareProjectScreen({ route }: Props) {
 
   const [links, setLinks] = useState<ShareLinkOut[]>([]);
   const [passcode, setPasscode] = useState('');
+  const [newPasscode, setNewPasscode] = useState('');
   const [justCreatedPasscode, setJustCreatedPasscode] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -95,7 +96,7 @@ export default function ShareProjectScreen({ route }: Props) {
 
   const handleShare = async () => {
     if (!shareUrl || !project) return;
-    await Share.share({ message: `${project.Proj_Name} — VenFlo emergency response brief: ${shareUrl}` });
+    await Share.share({ message: `${project.Proj_Name} — VenFlo shared layout: ${shareUrl}` });
   };
 
   const handleRevoke = () => {
@@ -119,6 +120,46 @@ export default function ShareProjectScreen({ route }: Props) {
     ]);
   };
 
+  /* Rotating the passcode updates the hash on the existing token, so printed
+     QR codes survive the change. */
+  const applyPasscode = async (value: string | null) => {
+    if (!activeLink) return;
+    setBusy(true);
+    setBanner(null);
+    try {
+      const updated = await shareApi.updatePasscode(projectId, activeLink.Shrlk_ID, value);
+      setLinks([updated]);
+      setJustCreatedPasscode(value);
+      setNewPasscode('');
+      setBanner({
+        tone: 'success',
+        message: value
+          ? 'Passcode updated. The QR code is unchanged — the old passcode no longer works.'
+          : 'Passcode removed. The link is now open to anyone with the URL — the QR code still works.',
+      });
+    } catch (err) {
+      setBanner({ tone: 'error', message: err instanceof Error ? err.message : 'Could not update the passcode.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUpdatePasscode = () => {
+    const trimmed = newPasscode.trim();
+    if (trimmed.length < PASSCODE_MIN || trimmed.length > PASSCODE_MAX) {
+      setBanner({ tone: 'error', message: `A passcode needs ${PASSCODE_MIN}–${PASSCODE_MAX} characters.` });
+      return;
+    }
+    return applyPasscode(trimmed);
+  };
+
+  const handleRemovePasscode = () => {
+    Alert.alert('Remove the passcode?', 'The shared layout becomes readable by anyone with the link or QR code.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Remove', style: 'destructive', onPress: () => applyPasscode(null) },
+    ]);
+  };
+
   return (
     <ProjectShell projectId={projectId} active="share">
       <ScrollView className="flex-1" contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
@@ -126,15 +167,15 @@ export default function ShareProjectScreen({ route }: Props) {
 
         {activeLink && shareUrl ? (
           <>
-            <SectionHeader title="Active response brief" />
+            <SectionHeader title="Active share link" />
             <Card className="items-center p-4">
               <QRCode value={shareUrl} size={190} color="#0E1740" backgroundColor="#FFFFFF" />
               <AppText variant="mono" tone="soft" className="mt-3 text-center text-[10px] leading-relaxed">
                 {shareUrl}
               </AppText>
               <AppText tone="soft" className="mt-2 text-center text-[11px] leading-snug">
-                Anyone — including a BFP responder without a VenFlo account — can scan this for the room plan, exits, occupant
-                load, and modelled evacuation time.
+                Anyone — a client, venue operator or BFP inspector — can open this without a VenFlo
+                account to review the room plan, exits, occupant load, and compliance status.
               </AppText>
               {activeLink.has_passcode ? (
                 <View style={{ backgroundColor: '#FBF2E1' }} className="mt-3 rounded-lg px-3 py-2">
@@ -164,6 +205,38 @@ export default function ShareProjectScreen({ route }: Props) {
               </View>
             </View>
 
+            <SectionHeader title="Change passcode" />
+            <Card className="p-4">
+              <AppText tone="soft" className="mb-3 text-[11.5px] leading-relaxed">
+                Set a new passcode or remove the current one. The link and every printed QR code stay
+                valid either way.
+              </AppText>
+              <FormField
+                label="New passcode (4–10 characters)"
+                value={newPasscode}
+                onChangeText={setNewPasscode}
+                autoCapitalize="none"
+                autoCorrect={false}
+                maxLength={PASSCODE_MAX}
+                placeholder="Type a new code"
+              />
+              <PrimaryButton
+                label={busy ? 'Updating…' : 'Update passcode'}
+                busy={busy}
+                onPress={handleUpdatePasscode}
+              />
+              {activeLink.has_passcode ? (
+                <TouchableOpacity
+                  onPress={handleRemovePasscode}
+                  className="mt-3 items-center rounded-lg border border-venflo-border py-2.5"
+                >
+                  <AppText variant="body-semibold" tone="soft" className="text-[12px]">
+                    Remove passcode
+                  </AppText>
+                </TouchableOpacity>
+              ) : null}
+            </Card>
+
             <TouchableOpacity onPress={handleRevoke} className="mt-3 flex-row items-center justify-center gap-1.5 rounded-xl border border-venflo-red/30 bg-venflo-red-tint py-2.5">
               <IconTrash size={13} color="#D33B3B" />
               <AppText variant="body-semibold" tone="red" className="text-[12px]">
@@ -181,10 +254,10 @@ export default function ShareProjectScreen({ route }: Props) {
               </Card>
             ) : (
               <>
-                <SectionHeader title="Create a response brief" />
+                <SectionHeader title="Create a share link" />
                 <Card className="p-4">
                   <AppText tone="soft" className="mb-3 text-[11.5px] leading-relaxed">
-                    Generate a QR code and link that opens the emergency response brief on the web. Only one link stays active
+                    Generate a QR code and link that opens the shared layout on the web. Only one link stays active
                     per project — creating a new one revokes the old QR code.
                   </AppText>
                   <FormField
@@ -202,8 +275,8 @@ export default function ShareProjectScreen({ route }: Props) {
                 <View className="mt-4 flex-row items-start gap-2 rounded-xl border border-venflo-border bg-white p-3.5">
                   <IconExport size={14} color="#6B7280" />
                   <AppText tone="soft" className="flex-1 text-[11px] leading-relaxed">
-                    The brief shows {project?.Proj_Name ?? 'this project'}&apos;s plan, exits with widths, occupant load against
-                    the code maximum, and the latest simulated evacuation time. It never exposes your account or other projects.
+                    The shared layout shows {project?.Proj_Name ?? 'this project'}&apos;s plan, exits with widths, occupant load against
+                    the code maximum, and the compliance findings. It never exposes your account or other projects.
                   </AppText>
                 </View>
               </>

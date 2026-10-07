@@ -25,7 +25,6 @@ import RegulationsComplianceGuidelines from './features/kb/RegulationsCompliance
 import Notifications from './features/planner/Notifications';
 import AccountSettings from './features/planner/AccountSettings';
 import Preferences from './features/planner/Preferences';
-import EngineConfig from './features/planner/EngineConfig';
 import ShareBrief from './features/share/ShareBrief';
 import ResponderBrief from './features/share/ResponderBrief';
 import AdminDashboard from './features/admin/AdminDashboard';
@@ -89,7 +88,7 @@ export default function App() {
       <Route path="/register" element={<PublicRoute><Register /></PublicRoute>} />
       <Route path="/2fa" element={<TwoFA />} />
 
-      {/* Emergency Response Brief — public by design. No auth guard of any
+      {/* Share Layout — public by design. No auth guard of any
           kind: a responder scanning a QR code at an incident has no account,
           and an authenticated planner must still be able to preview it. */}
       <Route path="/r/:token" element={<ResponderBrief />} />
@@ -112,7 +111,6 @@ export default function App() {
         <Route path="regulations/guidelines" element={<RegulationsComplianceGuidelines />} />
         <Route path="settings/account" element={<AccountSettings />} />
         <Route path="settings/preferences" element={<Preferences />} />
-        <Route path="settings/engine" element={<EngineConfig />} />
       </Route>
 
       {/* Admin */}

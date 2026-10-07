@@ -26,8 +26,6 @@ export const authApi = {
 
   updatePreferences: (data) => apiFetch('/auth/me/preferences', { method: 'PUT', body: data }),
 
-  updateEngineConfig: (data) => apiFetch('/auth/me/engine-config', { method: 'PUT', body: data }),
-
   // Dev-only self-service upgrade; the backend refuses it when ENV=production
   // because there is no billing step behind it yet.
   upgradeTier: () => apiFetch('/auth/me/upgrade-tier', { method: 'POST' }),
@@ -354,7 +352,7 @@ export const adminApi = {
 };
 
 // ================================================================
-// SHARE — Emergency Response Brief (tokenized, view-only)
+// SHARE — Share Layout (tokenized, view-only)
 // ================================================================
 export const shareApi = {
   // Owner-side
@@ -369,8 +367,14 @@ export const shareApi = {
   revoke: (projId, linkId) =>
     apiFetch(`/share/projects/${projId}/links/${linkId}`, { method: 'DELETE' }),
 
+  updatePasscode: (projId, linkId, passcode) =>
+    apiFetch(`/share/projects/${projId}/links/${linkId}`, {
+      method: 'PATCH',
+      body: { passcode: passcode || null },
+    }),
+
   // Public — no account required. `meta` reveals only whether a passcode is
-  // needed; `brief` returns the document itself.
+  // needed; `brief` returns the shared layout document itself.
   meta: (token) => apiFetch(`/share/${token}/meta`),
 
   brief: (token, passcode) =>

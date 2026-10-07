@@ -37,7 +37,6 @@ const sectionSidebars = {
     items: [
       { to: '/planner/settings/account', label: 'Account', icon: 'user-profile' },
       { to: '/planner/settings/preferences', label: 'Preferences', icon: 'sliders' },
-      { to: '/planner/settings/engine', label: 'Simulation & Compliance Engine', icon: 'cpu' },
     ],
   },
 };
@@ -127,14 +126,6 @@ function IconSliders({ size = 16 }) {
     </svg>
   );
 }
-function IconCpu({ size = 16 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <rect x="7" y="7" width="10" height="10" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
-      <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.5 5.5l2 2M16.5 16.5l2 2M5.5 18.5l2-2M16.5 7.5l2-2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-    </svg>
-  );
-}
 
 function IconHome({ size = 16 }) {
   return (
@@ -160,7 +151,7 @@ function IconGear({ size = 16 }) {
   );
 }
 
-const iconMap = { home: IconHome, gear: IconGear, projects: IconProjects, flame: IconFlame, clipboard: IconClipboard, 'user-profile': IconUserProfile, sliders: IconSliders, cpu: IconCpu };
+const iconMap = { home: IconHome, gear: IconGear, projects: IconProjects, flame: IconFlame, clipboard: IconClipboard, 'user-profile': IconUserProfile, sliders: IconSliders };
 function IconShare({ size = 16 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -227,7 +218,7 @@ export default function PlannerLayout() {
     // Reports freezes what the steps above produced: version statistics, the
     // compliance audit, and a completed flow run.
     { to: id ? `/planner/projects/${id}/reports` : '/planner/projects', label: 'Reports', sub: 'Export', icon: 'reports' },
-    // Final step: publish the venue's Emergency Response Brief so on-site
+    // Final step: publish the venue's Share Layout so on-site
     // responders can reach the plan without an account.
     { to: id ? `/planner/projects/${id}/share` : '/planner/projects', label: 'Share\nLayout', sub: 'Deploy', icon: 'share' },
   ];

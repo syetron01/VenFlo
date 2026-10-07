@@ -14,7 +14,6 @@ series) as JSON under backend/storage/simulation/, and notifies the owner.
 import io
 import json
 import logging
-from pathlib import Path
 
 import anyio
 from fastapi import APIRouter, Depends, HTTPException
@@ -31,6 +30,7 @@ from app.schemas import SimulationCreate, SimulationRunOut
 from app.simulation.engine import (ALLOWED_PHASES, PHASE_BUCKETS, parse_behavior_rules,
                                   run_simulation as run_simulation_builtin)
 from app.simulation.flow_export import build_flow_csv, build_flow_pdf
+from app.simulation.storage import STORAGE_DIR, load_run_payload
 from app.venue_types import resolve_geometry
 from database import get_db
 
@@ -65,9 +65,6 @@ def _run_engine(inputs, config):
     result.setdefault("engine", "builtin-sfm")
     result.setdefault("engine_model", "social-force-model")
     return result
-
-STORAGE_DIR = Path(__file__).resolve().parent.parent.parent / "storage" / "simulation"
-
 
 def _parse_json(value, default):
     if value is None:
@@ -365,13 +362,7 @@ async def _get_far(run_id, db, user_id):
 
 def _load_payload(run_id):
     """Load the stored engine payload for a run ({} if the file is missing)."""
-    path = STORAGE_DIR / f"run_{run_id}.json"
-    if not path.exists():
-        return {}
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    return load_run_payload(run_id)
 
 
 @router.get("/runs/{run_id}/analytics")

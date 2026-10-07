@@ -2,8 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Stage, Layer, Group, Rect, Line, Circle, Path, Text as KText } from 'react-konva';
 import { shareApi } from '../../api/endpoints';
-import { formatDateLong, formatDateTime } from '../../utils/datetime';
-import { heatColor } from '../flow/heat';
+import { formatDateTime } from '../../utils/datetime';
 import { clampScale, clampView, fitScale, panBy, planViewportHeight, zoomAround } from './planView';
 import './ResponderBrief.css';
 
@@ -14,12 +13,13 @@ import './ResponderBrief.css';
  * a venue operator, a BFP inspector. No account, often a phone on a site walk.
  * Design consequences:
  *
- *   - anything wrong comes first. The findings list sits at the top of the
- *     page, because whether there is a problem changes what you do next.
- *   - every exit door carries a letter, drawn on the plan and repeated in
- *     the list, so "B is below code width" can be found on the drawing.
- *   - the safety score says when the venue was last checked. A green score
- *     on a venue that was never checked is worse than no page at all.
+ *   - four things only: the event, the plan, the occupant figure against the
+ *     code maximum, and the compliance percentage. Everything else the
+ *     planner knows stays in the planner's screens.
+ *   - every exit door carries a letter, drawn on the plan, so "B is below
+ *     code width" can be found on the drawing.
+ *   - the stripe and the readings state the room's condition at a glance;
+ *     violation detail lives on the plan, behind the pins.
  *   - nothing is shown that the system did not actually compute.
  *
  * See ResponderBrief.css for the contrast floor this page holds to.
@@ -133,7 +133,7 @@ export default function ResponderBrief() {
 
 /* ------------------------------------------------------------------ shell */
 
-function Shell({ children, wide, tone }) {
+function Shell({ children, tone }) {
   return (
     <div className="rb">
       <div className="rb-bar">
@@ -143,7 +143,7 @@ function Shell({ children, wide, tone }) {
       {/* The placard's edge: one stripe, in the safety state's colour. It is the
           first thing readable from across a doorway. */}
       {tone && <div className={`rb-signal rb-signal--${tone}`} aria-hidden="true" />}
-      <div className={`rb-page${wide ? ' rb-page--wide' : ''}`}>{children}</div>
+      <div className="rb-page">{children}</div>
     </div>
   );
 }
@@ -162,10 +162,7 @@ function LoadingBrief() {
 /* ------------------------------------------------------------------- body */
 
 function BriefBody({ brief }) {
-  const { venue, occupancy, exits, evacuation, compliance, layout } = brief;
-  const density = brief.density || null;
-  const egressRoute = brief.egress_route || null;
-  const legend = brief.legend || null;
+  const { venue, occupancy, exits, compliance, layout } = brief;
 
   const name = venue.venue_name || venue.project_name;
   useEffect(() => {
@@ -177,9 +174,10 @@ function BriefBody({ brief }) {
   const keyed = keyExits(exits);
   const undersized = keyed.filter((e) => !e.meets_min_width);
   const criticals = (compliance.violations || []).filter((v) => v.Vltn_Severity === 'critical');
-  const exitWidthMin = brief.exit_width_min_m ?? null;
-  const doors = layout.doors || [];
 
+  /* Hazards are not listed anywhere: they exist so the signal stripe and the
+     readings can state the room's condition at a glance. The detail lives on
+     the plan, behind the violation pins. */
   const hazards = [];
   if (exits.length === 0) hazards.push('No exit doors are recorded for this venue.');
   if (occupancy.over_capacity) {
@@ -195,43 +193,25 @@ function BriefBody({ brief }) {
   /* Nothing wrong and a check on record → clear; problems on file → alarm;
      never checked → unknown. The tone drives the signal stripe under the bar. */
   const tone = hazards.length ? 'alarm' : neverChecked ? 'unknown' : 'clear';
+  const compliancePct = compliance.safety_score != null
+    ? Math.round(compliance.safety_score)
+    : null;
+
+  /* Event details: the event name earns a place only when it differs from
+     the venue; the date lives in its own reading card, dimensions and area
+     are what a reviewer checks the plan against. */
+  const eventMeta = [
+    venue.project_name && venue.project_name !== name ? venue.project_name : null,
+    `${venue.width_m} × ${venue.height_m} m`,
+    `${venue.floor_area_sqm} m²`,
+  ].filter(Boolean).join(' · ');
 
   return (
-    <Shell wide tone={tone}>
-      <div className="rb-lede">
-        <div className="rb-venue">
-          <h1>{name}</h1>
-          <p className="rb-venue-meta">
-            {venue.width_m} × {venue.height_m} m · {venue.floor_area_sqm} m²
-            {venue.event_date && ` · event ${isoDate(venue.event_date)}`}
-          </p>
-        </div>
+    <Shell tone={tone}>
+      <div className="rb-venue">
+        <h1>{name}</h1>
+        <p className="rb-venue-meta">{eventMeta}</p>
       </div>
-
-      {hazards.length > 0 && (
-        <section className="rb-hazards-card" aria-labelledby="rb-hazards-title">
-          <div className="rb-hazards-head">
-            <span className="rb-label" id="rb-hazards-title">Findings</span>
-            <span className="rb-hazards-count">{hazards.length}</span>
-          </div>
-          {/* A room can carry dozens of findings. The list scrolls inside its
-              own card so the figures and reports below stay on the page
-              instead of being pushed off it. Focusable only when it actually
-              scrolls, so short lists add no tab stop. */}
-          <ul
-            className="rb-hazards"
-            tabIndex={hazards.length > 5 ? 0 : undefined}
-            aria-labelledby="rb-hazards-title"
-          >
-            {hazards.map((h, i) => (
-              <li key={h}>
-                <b>{String(i + 1).padStart(2, '0')}</b>
-                <span>{h}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
 
       <dl className="rb-figures">
         <Figure
@@ -248,19 +228,18 @@ function BriefBody({ brief }) {
           ) : null}
         />
         <Figure
-          label="Doors"
-          value={doors.length}
-          sub={doors.length === 0 ? 'none recorded'
-            : exits.length === 0 ? 'no exit doors recorded'
-              : undersized.length ? `${undersized.length} below code width`
-                : 'all meet code width'}
-          tone={exits.length === 0 || undersized.length ? 'alarm' : 'safe'}
+          label="Compliance"
+          value={compliancePct != null ? `${compliancePct}%` : '—'}
+          sub={neverChecked ? 'not yet checked' : 'RA 9514 checks'}
+          tone={neverChecked ? 'warn' : 'normal'}
+          bar={<MeasureBar value={compliancePct ?? 0} max={100} />}
         />
         <Figure
-          label="Safety score"
-          value={compliance.safety_score != null ? `${Math.round(compliance.safety_score)}%` : '—'}
-          sub={neverChecked ? 'not yet checked' : 'RA 9514 check'}
-          tone={neverChecked ? 'alarm' : 'normal'}
+          variant="date"
+          label="Event date"
+          value={venue.event_date ? shortDate(venue.event_date) : '—'}
+          sub={<LiveClock />}
+          bar={<EventStatus date={venue.event_date} />}
         />
       </dl>
 
@@ -270,104 +249,9 @@ function BriefBody({ brief }) {
           venue={venue}
           exits={keyed}
           layout={layout}
-          bottleneck={evacuation.bottleneck}
           violations={criticals}
-          egressRoute={egressRoute}
-          density={density}
         />
       </section>
-
-      {legend && (
-        <section className="rb-card rb-counts-card">
-          <span className="rb-label">On this plan</span>
-          <dl className="rb-counts">
-            <Count label="Emergency exits" value={legend.exits} />
-            <Count label="Tables" value={legend.tables} />
-            <Count label="Seats" value={legend.seats} />
-            <Count label="Items" value={legend.items} />
-          </dl>
-          <p className="rb-card-note">
-            Read-only counts from the published plan. Seats are the declared total, before on-site
-            arrangement.
-          </p>
-        </section>
-      )}
-
-      <section className="rb-card rb-egress-card">
-        <span className="rb-label">Exit doors</span>
-        {keyed.length === 0 ? (
-          <p className="rb-empty">
-            No exit doors are recorded for this venue. Flag this to the planner before the event.
-          </p>
-        ) : (
-          keyed.map((e) => (
-            <div key={e.id} className={`rb-exit${e.meets_min_width ? '' : ' rb-exit--bad'}`}>
-              <span className={`rb-key${e.meets_min_width ? '' : ' rb-key--bad'}`}>{e.key}</span>
-              <div className="rb-exit-body">
-                <div className="rb-exit-line">
-                  <span className="rb-exit-name">{cap(e.wall)} wall · {cap(e.type)}</span>
-                  <span className="rb-exit-width">
-                    <b>{e.width_m} m</b>
-                    <span>{e.meets_min_width ? 'meets code' : 'undersized'}</span>
-                  </span>
-                </div>
-                {/* The width drawn against the code line: the tick is the
-                    RA 9514 minimum. An undersized bar visibly stops short of
-                    it rather than only saying "undersized". */}
-                <MeasureBar value={e.width_m} threshold={exitWidthMin} alarm={!e.meets_min_width} />
-                <div className="rb-exit-caption">
-                  <span>at {e.x} m, {e.y} m</span>
-                  {exitWidthMin != null && <span>code min {exitWidthMin} m</span>}
-                </div>
-              </div>
-            </div>
-          ))
-        )}
-      </section>
-
-      {/* Crowd flow is simulation output, not part of the layout review, so it
-          sits collapsed at the end. The summary carries the one number a
-          reviewer might look for without opening it. */}
-      <details className="rb-card rb-flow-card">
-        <summary className="rb-flow-summary">
-          <span className="rb-label">Crowd flow</span>
-          <span className="rb-flow-tag">
-            {evacuation.has_simulation
-              ? (evacuation.rset_display ? `RSET ${evacuation.rset_display}` : 'RSET —')
-              : 'not simulated'}
-          </span>
-        </summary>
-        <div className="rb-flow-body">
-          {evacuation.has_simulation ? (
-            <>
-              <dl>
-                <Row label="Full egress time (RSET)" value={evacuation.rset_display ?? 'not reached'} />
-                <Row label="Scenario" value={evacuation.phase ?? '—'} />
-                <Row label="Reached an exit" value={pct(evacuation.crowd_reach_percent)} />
-                <Row label="Peak crowd at one point" value={evacuation.max_crowd_count ?? '—'} />
-                <Row
-                  label="Mean distance to nearest exit"
-                  value={evacuation.avg_distance_to_exit_m != null ? `${evacuation.avg_distance_to_exit_m} m` : '—'}
-                />
-                {evacuation.bottleneck?.cell && (
-                  <Row
-                    label="Congestion forms at"
-                    value={`${evacuation.bottleneck.zone ?? 'unknown'} zone · ${evacuation.bottleneck.cell[0]}, ${evacuation.bottleneck.cell[1]} m`}
-                  />
-                )}
-                {evacuation.simulated_at && (
-                  <Row label="Simulated" value={ago(evacuation.simulated_at)} />
-                )}
-              </dl>
-              <p className="rb-card-note">
-                Modelled with an agent-based Social Force Model. {evacuation.aset_excluded_reason}
-              </p>
-            </>
-          ) : (
-            <p className="rb-note">{evacuation.note}</p>
-          )}
-        </div>
-      </details>
 
       <footer className="rb-foot">
         <p>View-only · Generated {formatDateTime(brief.generated_at)}</p>
@@ -388,17 +272,22 @@ const PIN_SCALE = 26 / 24;
 const PIN_PATH = 'M12 2C8 2 5 5.2 5 9.2 5 14.5 12 22 12 22s7-7.5 7-12.8C19 5.2 16 2 12 2z';
 const PIN_X_PATH = 'M9.3 9.3l5.4 5.4M14.7 9.3l-5.4 5.4';
 
-function PlanCanvas({ venue, exits, layout, bottleneck, violations, egressRoute, density }) {
+function PlanCanvas({ venue, exits, layout, violations }) {
   const wrapRef = useRef(null);
   const pointersRef = useRef(new Map());
   const pinchRef = useRef(null);
   const [box, setBox] = useState({ width: 320, height: 300 });
   const [fit, setFit] = useState(1);
   const [view, setView] = useState(null);
-  const [layers, setLayers] = useState({ obstacles: true, egress: false, density: false });
   const [selectedPinId, setSelectedPinId] = useState(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [rotating, setRotating] = useState(false);
+  const [controlsHidden, setControlsHidden] = useState(false);
+  const [legendOpen, setLegendOpen] = useState(false);
   const pinPointerRef = useRef(false);
   const popoverRef = useRef(null);
+  const rotateTimersRef = useRef([]);
+  const tapRef = useRef(null);
 
   const W = venue.width_m || 20;
   const H = venue.height_m || 15;
@@ -407,9 +296,16 @@ function PlanCanvas({ venue, exits, layout, bottleneck, violations, egressRoute,
     const el = wrapRef.current;
     if (!el) return;
     const width = el.offsetWidth || 320;
-    // Height follows the column but is capped by the viewport, so a wide
-    // desktop column cannot produce a plan taller than the screen.
-    setBox({ width, height: planViewportHeight(width, window.innerHeight) });
+    // In fullscreen the canvas nearly fills the screen; otherwise it follows
+    // the column, capped by the viewport so a wide desktop column cannot
+    // produce a plan taller than the screen.
+    const fullscreen = document.fullscreenElement != null;
+    setBox({
+      width,
+      height: fullscreen
+        ? Math.max(200, window.innerHeight - 170)
+        : planViewportHeight(width, window.innerHeight),
+    });
   }, []);
 
   useEffect(() => {
@@ -417,6 +313,63 @@ function PlanCanvas({ venue, exits, layout, bottleneck, violations, egressRoute,
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
   }, [measure]);
+
+  useEffect(() => {
+    const onChange = () => {
+      const active = document.fullscreenElement != null;
+      setIsFullscreen(active);
+      setControlsHidden(false);
+      setLegendOpen(false);
+      if (!active) {
+        try { window.screen?.orientation?.unlock?.(); } catch { /* noop */ }
+      }
+    };
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+
+  useEffect(() => () => {
+    rotateTimersRef.current.forEach((id) => clearTimeout(id));
+  }, []);
+
+  /* Fullscreen the whole plan wrap — canvas, controls and legend come along —
+     and, where the platform allows it, lock the phone to landscape. The cover
+     is the mobile app's rotate hand-off: the phone icon turns a quarter over
+     700ms, the orientation locks at that mark, and the cover fades at 1080ms. */
+  const toggleFullscreen = useCallback(() => {
+    const el = wrapRef.current?.parentElement;
+    if (!el) return;
+
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.();
+      return;
+    }
+
+    try {
+      const request = el.requestFullscreen || el.webkitRequestFullscreen;
+      if (request) Promise.resolve(request.call(el)).catch(() => {});
+    } catch { /* fullscreen is unavailable on this platform */ }
+
+    const lock = () => {
+      const orientation = window.screen?.orientation;
+      if (!orientation?.lock) return;
+      try {
+        const result = orientation.lock('landscape');
+        if (result && typeof result.catch === 'function') result.catch(() => {});
+      } catch { /* orientation lock is unavailable */ }
+    };
+
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
+      lock();
+      return;
+    }
+
+    setRotating(true);
+    rotateTimersRef.current = [
+      window.setTimeout(lock, 700),
+      window.setTimeout(() => setRotating(false), 1340),
+    ];
+  }, []);
 
   const settle = useCallback(
     (next) => clampView(next, { width: W, height: H }, box),
@@ -484,6 +437,10 @@ function PlanCanvas({ venue, exits, layout, bottleneck, violations, egressRoute,
 
   const onPointerDown = (e) => {
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY, captured: false });
+    // A single pointer may still turn out to be a tap; a second cancels that.
+    tapRef.current = pointersRef.current.size === 1
+      ? { x: e.clientX, y: e.clientY, t: Date.now(), moved: false }
+      : null;
   };
 
   const onPointerMove = (e) => {
@@ -493,6 +450,10 @@ function PlanCanvas({ venue, exits, layout, bottleneck, violations, egressRoute,
     const next = { x: e.clientX, y: e.clientY };
 
     if (pointers.size === 1) {
+      if (tapRef.current
+          && Math.abs(next.x - tapRef.current.x) + Math.abs(next.y - tapRef.current.y) > 6) {
+        tapRef.current.moved = true;
+      }
       /* Capture only once the pointer is actually dragging. Capturing on
          pointerdown retargets pointerup to this wrapper, so Konva never sees
          the up half of the pair and a violation pin can never be clicked. */
@@ -504,6 +465,7 @@ function PlanCanvas({ venue, exits, layout, bottleneck, violations, egressRoute,
       return;
     }
 
+    tapRef.current = null;
     if (!prev.captured) e.currentTarget.setPointerCapture?.(e.pointerId);
     pointers.set(e.pointerId, { ...next, captured: true });
     const [a, b] = [...pointers.values()];
@@ -521,6 +483,18 @@ function PlanCanvas({ venue, exits, layout, bottleneck, violations, egressRoute,
   const onPointerEnd = (e) => {
     pointersRef.current.delete(e.pointerId);
     if (pointersRef.current.size < 2) pinchRef.current = null;
+
+    /* In fullscreen, a clean tap on the plan toggles the chrome. The pin flag
+       keeps a tap on a violation pin from doing both. */
+    const tap = tapRef.current;
+    if (tap && !tap.moved && Date.now() - tap.t < 500
+        && pointersRef.current.size === 0 && !pinPointerRef.current && isFullscreen) {
+      setControlsHidden((hidden) => {
+        if (!hidden) setLegendOpen(false);
+        return !hidden;
+      });
+    }
+    if (pointersRef.current.size === 0) tapRef.current = null;
   };
 
   const windows = (layout.windows || []).map((w) => ({ ...w, ...wallCenter(w, W, H) }));
@@ -536,6 +510,20 @@ function PlanCanvas({ venue, exits, layout, bottleneck, violations, egressRoute,
   const pinPoint = selectedViolation && selectedViolation.Vltn_X != null && selectedViolation.Vltn_Y != null
     ? { x: px(selectedViolation.Vltn_X), y: py(selectedViolation.Vltn_Y) }
     : null;
+
+  /* One legend body, rendered inline outside fullscreen and inside the "i"
+     overlay panel in fullscreen. */
+  const legendBody = (
+    <div className="rb-legend">
+      <span><i style={{ background: SAFE }} />Exit door</span>
+      <span><i style={{ background: DANGER }} />Below code width</span>
+      <span><i className="rb-legend-tick" />Code minimum</span>
+      <span><i style={{ background: WINDOW }} />Window</span>
+      {violations.length > 0 && (
+        <span><i className="dot" style={{ background: DANGER }} />Violation</span>
+      )}
+    </div>
+  );
 
   return (
     <div className="rb-plan-wrap">
@@ -553,20 +541,6 @@ function PlanCanvas({ venue, exits, layout, bottleneck, violations, egressRoute,
             <Layer listening={false}>
               <Rect x={px(0)} y={py(0)} width={W * view.scale} height={H * view.scale}
                     fill="#1A2029" stroke="#465471" strokeWidth={2} />
-
-              {/* Density first: it is context under the furniture, not a thing
-                  on top of it. Frozen with the crowd-flow figures. */}
-              {layers.density && density.grid.map((v, i) => {
-                const color = v > 0 ? heatColor(v / (density.max || 1)) : null;
-                if (!color) return null;
-                const cx = (i % density.gx) * density.cell;
-                const cy = Math.floor(i / density.gx) * density.cell;
-                return (
-                  <Rect key={`d${i}`} x={px(cx)} y={py(cy)}
-                        width={density.cell * view.scale} height={density.cell * view.scale}
-                        fill={color} opacity={0.5} />
-                );
-              })}
 
               {/* Furniture — muted, for orientation. Labelled where it fits,
                   because "the stage is blocking the north exit" only helps if
@@ -609,21 +583,6 @@ function PlanCanvas({ venue, exits, layout, bottleneck, violations, egressRoute,
                       width={(c.width || 0.4) * view.scale} height={(c.height || 0.4) * view.scale}
                       fill="#1F2633" stroke="#465471" strokeWidth={1.5} />
               ))}
-
-              {/* Obstacle outlines make the blocking shapes explicit without
-                  changing what the plan contains. */}
-              {layers.obstacles && (layout.placements || []).map((p) => {
-                const w = (p.w || 1) * view.scale;
-                const h = (p.h || 1) * view.scale;
-                return (
-                  <Group key={`o${p.id}`} x={px(p.x)} y={py(p.y)}>
-                    <Group x={w / 2} y={h / 2} offsetX={w / 2} offsetY={h / 2}
-                           rotation={p.rotation || 0}>
-                      <Rect width={w} height={h} stroke="#9AA6BC" strokeWidth={1.25} dash={[4, 3]} />
-                    </Group>
-                  </Group>
-                );
-              })}
 
               {/* Windows — secondary openings, drawn thin so they never read as
                   a way out. */}
@@ -672,29 +631,6 @@ function PlanCanvas({ venue, exits, layout, bottleneck, violations, egressRoute,
                          fill={e.meets_min_width ? '#04200F' : '#2A0505'} />
                 );
               })}
-
-              {/* The longest walk to an exit, as the rule engine measured it. */}
-              {layers.egress && egressRoute?.path?.length > 1 && (
-                <>
-                  <Line
-                    points={egressRoute.path.flatMap(([x, y]) => [px(x), py(y)])}
-                    stroke={WARN} strokeWidth={3} dash={[8, 6]} lineCap="round"
-                  />
-                  <Circle x={px(egressRoute.from[0])} y={py(egressRoute.from[1])}
-                          radius={5} fill={WARN} />
-                  <Circle x={px(egressRoute.to[0])} y={py(egressRoute.to[1])}
-                          radius={5} fill={SAFE} />
-                </>
-              )}
-
-              {layers.density && bottleneck?.cell && (
-                <>
-                  <Circle x={px(bottleneck.cell[0])} y={py(bottleneck.cell[1])}
-                          radius={15} fill={WARN} opacity={0.3} />
-                  <Circle x={px(bottleneck.cell[0])} y={py(bottleneck.cell[1])}
-                          radius={5} fill={WARN} />
-                </>
-              )}
 
               {/* Scale ruler and note are viewport-fixed, so they measure the
                   room at the current zoom instead of hiding under the plan. */}
@@ -787,39 +723,16 @@ function PlanCanvas({ venue, exits, layout, bottleneck, violations, egressRoute,
         </div>
       )}
 
-      <div className="rb-planctl">
-        <div className="rb-chips">
-          {egressRoute?.path?.length > 1 && (
-            <button
-              type="button"
-              className="rb-chip"
-              aria-pressed={layers.egress}
-              onClick={() => setLayers((l) => ({ ...l, egress: !l.egress }))}
-            >
-              Path to exit
-            </button>
-          )}
+      <div className="rb-planctl" data-hidden={isFullscreen && controlsHidden ? 'true' : undefined}>
+        <div className="rb-viewctl">
           <button
             type="button"
-            className="rb-chip"
-            aria-pressed={layers.obstacles}
-            onClick={() => setLayers((l) => ({ ...l, obstacles: !l.obstacles }))}
+            aria-label={isFullscreen ? 'Exit full screen' : 'View full screen'}
+            aria-pressed={isFullscreen}
+            onClick={toggleFullscreen}
           >
-            Obstacle outlines
+            <FullscreenIcon exit={isFullscreen} />
           </button>
-          {density?.grid?.length > 0 && (
-            <button
-              type="button"
-              className="rb-chip"
-              aria-pressed={layers.density}
-              onClick={() => setLayers((l) => ({ ...l, density: !l.density }))}
-            >
-              Density
-            </button>
-          )}
-        </div>
-
-        <div className="rb-viewctl">
           <button type="button" aria-label="Zoom out"
                   onClick={() => zoomAt(1 / 1.4, { x: box.width / 2, y: box.height / 2 })}>−</button>
           <button type="button" onClick={resetView}>Fit</button>
@@ -830,30 +743,44 @@ function PlanCanvas({ venue, exits, layout, bottleneck, violations, egressRoute,
 
       <p className="rb-plan-hint">Drag to pan, pinch or scroll to zoom. The plan is view-only.</p>
 
-      <div className="rb-legend">
-        <span><i style={{ background: SAFE }} />Exit door</span>
-        <span><i style={{ background: DANGER }} />Below code width</span>
-        <span><i className="rb-legend-tick" />Code minimum</span>
-        <span><i style={{ background: WINDOW }} />Window</span>
-        {layers.egress && <span><i style={{ background: WARN }} />Longest path to an exit</span>}
-        {layers.density && <span><i style={{ background: '#E8722C' }} />Predicted density</span>}
-        {layers.obstacles && <span><i className="rb-legend-outline" />Obstacle outline</span>}
-        {layers.density && bottleneck?.cell && (
-          <span><i className="dot" style={{ background: WARN }} />Congestion</span>
-        )}
-        {violations.length > 0 && (
-          <span><i className="dot" style={{ background: DANGER }} />Violation</span>
-        )}
-      </div>
+      {isFullscreen ? (
+        <>
+          {/* In fullscreen the legend compresses to an "i" over the plan, and
+              a tap on the plan hides the whole chrome layer. */}
+          <button
+            type="button"
+            className={`rb-info${controlsHidden ? ' rb-info--hidden' : ''}`}
+            aria-label="Plan legend"
+            aria-pressed={legendOpen}
+            onClick={() => setLegendOpen((open) => !open)}
+          >
+            <InfoIcon />
+          </button>
+          {legendOpen && !controlsHidden && (
+            <div className="rb-legend-panel" role="region" aria-label="Plan legend">
+              {legendBody}
+            </div>
+          )}
+        </>
+      ) : (
+        legendBody
+      )}
+
+      {rotating && <RotateOverlay />}
     </div>
   );
 }
 
 /* ----------------------------------------------------------------- atoms */
 
-function Figure({ label, value, sub, tone = 'normal', bar = null }) {
+function Figure({ label, value, sub, tone = 'normal', bar = null, variant = null }) {
+  const toneClass = tone === 'alarm' ? ' rb-figure--alarm'
+    : tone === 'safe' ? ' rb-figure--safe'
+      : tone === 'warn' ? ' rb-figure--warn'
+        : '';
+  const variantClass = variant ? ` rb-figure--${variant}` : '';
   return (
-    <div className={`rb-figure${tone === 'alarm' ? ' rb-figure--alarm' : tone === 'safe' ? ' rb-figure--safe' : ''}`}>
+    <div className={`rb-figure${toneClass}${variantClass}`}>
       <dt>{label}</dt>
       <dd className="rb-figure-value">{value}</dd>
       {sub && <dd className="rb-figure-sub">{sub}</dd>}
@@ -866,43 +793,126 @@ function Figure({ label, value, sub, tone = 'normal', bar = null }) {
  *
  * The bar is the whole thesis of the product in miniature: RA 9514 does not
  * care about the number, it cares where the number sits relative to the line.
- * Decorative only — the text beside every bar states the same fact, so no
- * meaning is carried by the visual alone. */
-function MeasureBar({ value = 0, threshold, alarm = false }) {
-  const span = Math.max(value || 0, threshold || 0) * 1.15 || 1;
-  const pct = (n) => `${Math.min(100, Math.max(0, ((n || 0) / span) * 100))}%`;
+ * `max` pins the scale (compliance runs 0–100); otherwise the span grows to
+ * fit value and threshold. Decorative only — the text beside every bar states
+ * the same fact, so no meaning is carried by the visual alone. */
+function MeasureBar({ value = 0, threshold = null, max = null, alarm = false }) {
+  const span = max ?? (Math.max(value || 0, threshold || 0) * 1.15 || 1);
+  const offsetOf = (n) => `${Math.min(100, Math.max(0, ((n || 0) / span) * 100))}%`;
   return (
     <div className="rb-measure" aria-hidden="true">
       <span
         className={`rb-measure-fill${alarm ? ' rb-measure-fill--bad' : ''}`}
-        style={{ width: pct(value) }}
+        style={{ width: offsetOf(value) }}
       />
       {threshold != null && (
-        <span className="rb-measure-tick" style={{ left: pct(threshold) }} />
+        <span className="rb-measure-tick" style={{ left: offsetOf(threshold) }} />
       )}
     </div>
   );
 }
 
-function Row({ label, value }) {
+/** The ambient clock under the event date: local time, ticking each second in
+ *  12-hour form. Decorative — hidden from assistive tech, which does not need
+ *  a fresh announcement every second. The colons blink when motion is allowed,
+ *  the way a clock's do. */
+function LiveClock() {
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const hours = now.getHours() % 12 || 12;
+  const pad = (n) => String(n).padStart(2, '0');
+  const suffix = now.getHours() >= 12 ? 'PM' : 'AM';
+
   return (
-    <div className="rb-row">
-      <dt>{label}</dt>
-      <dd>{value}</dd>
-    </div>
+    <span className="rb-clock" aria-hidden="true">
+      {pad(hours)}
+      <span className="rb-clock-colon">:</span>
+      {pad(now.getMinutes())}
+      <span className="rb-clock-colon">:</span>
+      {pad(now.getSeconds())} {suffix}
+    </span>
   );
 }
 
-function Count({ label, value }) {
+/** Whole days from today to a date-only string, in local calendar terms. */
+function daysUntil(dateStr) {
+  const [y, m, d] = String(dateStr).split('-').map(Number);
+  if (!y || !m || !d) return null;
+  const today = new Date();
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const target = new Date(y, m - 1, d);
+  return Math.round((target - start) / 86400000);
+}
+
+/** The event card's lit bar: green while the event is ahead or today, amber
+ *  once it has passed — the same weight as the two measure bars beside it,
+ *  with the count written out underneath. */
+function EventStatus({ date }) {
+  const days = date ? daysUntil(date) : null;
+  if (days == null) return null;
+
+  const past = days < 0;
+  const label = days === 0
+    ? 'Today'
+    : days > 0
+      ? `In ${days} day${days === 1 ? '' : 's'}`
+      : `Passed ${-days} day${days === -1 ? '' : 's'} ago`;
+
   return (
-    <div className="rb-count">
-      <dt>{label}</dt>
-      <dd>{value ?? '—'}</dd>
+    <div className="rb-status">
+      <span className={`rb-status-bar${past ? ' rb-status-bar--past' : ''}`} aria-hidden="true" />
+      <span className={`rb-status-label${past ? ' rb-status-label--past' : ''}`}>{label}</span>
     </div>
   );
 }
 
 /* ------------------------------------------------------------------ marks */
+
+/** Corner brackets out to enter fullscreen, in when leaving it. */
+function FullscreenIcon({ exit }) {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      {exit ? (
+        <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"
+              stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      ) : (
+        <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"
+              stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      )}
+    </svg>
+  );
+}
+
+/** The fullscreen legend toggle: a plain information mark. */
+function InfoIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.7" />
+      <path d="M12 10.6v5.4" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+      <circle cx="12" cy="7.6" r="1.05" fill="currentColor" />
+    </svg>
+  );
+}
+
+/** The mobile app's rotate hand-off, ported to web: navy cover, phone icon
+ *  turning a quarter, then the cover fades. Timings live in the CSS. */
+function RotateOverlay() {
+  return (
+    <div className="rb-rotate" aria-hidden="true">
+      <svg className="rb-rotate-icon" width="56" height="56" viewBox="0 0 24 24" fill="none">
+        <rect x="7" y="2.4" width="10" height="19.2" rx="2.4" stroke="#FFFFFF" strokeWidth="1.6" />
+        <path d="M10.5 18.8h3" stroke="#FFFFFF" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+      <p className="rb-rotate-title">Rotating to landscape…</p>
+      <p className="rb-rotate-sub">The workspace is wider this way</p>
+    </div>
+  );
+}
 
 function MarkLock({ className }) {
   return (
@@ -965,26 +975,10 @@ function inward(wall, x, y, d) {
 }
 
 /** Date-only strings are rendered from their parts: parsing them as UTC and
-    formatting them locally slides the event a day west of the meridian. */
-function isoDate(s) {
+    formatting them locally slides the event a day west of the meridian.
+    MM/DD/YY keeps the written date as compact as its neighbours' numbers. */
+function shortDate(s) {
   const [y, m, d] = String(s).split('-').map(Number);
-  if (!y || !m || !d) return s;
-  return formatDateLong(s);
+  if (!y || !m || !d) return '—';
+  return `${String(m).padStart(2, '0')}/${String(d).padStart(2, '0')}/${String(y % 100).padStart(2, '0')}`;
 }
-
-function ago(iso) {
-  if (!iso) return 'never';
-  const then = new Date(iso).getTime();
-  if (Number.isNaN(then)) return 'at an unknown time';
-  const s = Math.max(0, (Date.now() - then) / 1000);
-  if (s < 90) return 'just now';
-  if (s < 3600) return `${Math.round(s / 60)} minutes ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} hours ago`;
-  const days = Math.round(s / 86400);
-  if (days < 31) return `${days} day${days === 1 ? '' : 's'} ago`;
-  const months = Math.round(days / 30);
-  return `${months} month${months === 1 ? '' : 's'} ago`;
-}
-
-const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : '');
-const pct = (v) => (v == null ? '—' : `${v}%`);

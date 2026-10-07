@@ -434,11 +434,11 @@ export default function ShareBrief() {
                       alarm={countUndersized(summary.exits) > 0 || summary.exits.length === 0}
                     />
                     <Figure
-                      label="Safety score"
+                      label="Compliance"
                       value={summary.compliance.safety_score != null
                         ? `${Math.round(summary.compliance.safety_score)}%`
                         : '—'}
-                      sub={summary.compliance.last_checked_at ? 'RA 9514 check' : 'not yet checked'}
+                      sub={summary.compliance.last_checked_at ? 'RA 9514 checks' : 'not yet checked'}
                       alarm={!summary.compliance.last_checked_at}
                     />
                     <Figure
@@ -450,8 +450,8 @@ export default function ShareBrief() {
                   </dl>
                   <p className="mt-3 text-[11.5px] leading-relaxed text-venflo-text-soft">
                     Compliance last verified {ago(summary.compliance.last_checked_at) || 'never'}.
-                    Compliance and occupancy stay current; crowd-flow figures are frozen when the
-                    layout is published — generate a new code to refresh them.
+                    The figures refresh whenever the compliance check re-runs — the link and every
+                    printed code stay the same.
                   </p>
                 </>
               ) : (
@@ -574,10 +574,11 @@ export default function ShareBrief() {
       <section className="rounded-xl border border-venflo-border bg-white p-5">
               <h2 className="text-[15px] font-bold text-venflo-gray-900">What viewers get</h2>
         <ul className="mt-2.5 space-y-1.5 text-[12.5px] leading-relaxed text-venflo-text-soft">
-          <li>Floor plan with every exit door keyed, measured and marked on the drawing</li>
+          <li>The event details: venue, event, date and room dimensions</li>
+          <li>Floor plan with every exit door keyed and marked on the drawing</li>
           <li>Expected occupancy against the RA 9514 maximum for the floor area</li>
-          <li>The safety score from the last compliance check</li>
-          <li>Unresolved findings pinned at their coordinates, with crowd flow in a collapsed section</li>
+          <li>The compliance percentage from the last check</li>
+          <li>Unresolved violations pinned on the plan, with details on tap</li>
         </ul>
         <p className="mt-3 text-[11.5px] leading-relaxed text-venflo-text-soft">
           The shared layout is view-only and carries no personal data, no asset costs and no project notes.

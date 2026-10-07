@@ -22,13 +22,8 @@ const brief = {
   occupancy: { expected: 100, code_maximum: 200, over_capacity: false },
   exits: [],
   exit_count: 0,
-  evacuation: { has_simulation: false, note: 'No evacuation simulation was run when this layout was published.' },
   compliance: { safety_score: 90, last_checked_at: null, unresolved_total: 0, unresolved_critical: 0, violations: [] },
   layout: { placements: [], windows: [], doors: [], columns: [] },
-  egress_route: { from: [2, 2], to: [18, 13], path: [[2, 2], [18, 13]], distance: 15, max_allowed: 30 },
-  density: null,
-  legend: { exits: 0, tables: 1, seats: 6, items: 3 },
-  exit_width_min_m: 0.91,
   generated_at: '2026-10-06T00:00:00Z',
 };
 
@@ -59,22 +54,25 @@ describe('ResponderBrief', () => {
     expect(await screen.findByText('Grand Hall')).toBeInTheDocument();
   });
 
-  it('shows the layer toggles and legend counts', async () => {
+  it('shows the readings and layer toggles', async () => {
     shareApi.meta.mockResolvedValue({ requires_passcode: false });
     shareApi.brief.mockResolvedValue({
       ...brief,
+      venue: { ...brief.venue, event_date: '2026-10-06' },
       exits: [{ id: 'd1', wall: 'bottom', type: 'exit', x: 10, y: 15, width_m: 1.2, meets_min_width: true }],
       exit_count: 1,
       compliance: { ...brief.compliance, last_checked_at: '2026-10-01T00:00:00Z' },
-      legend: { exits: 1, tables: 1, seats: 6, items: 3 },
     });
     render(<ResponderBrief />);
 
-    expect(await screen.findByText('Seats')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /path to exit/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /obstacle outlines/i })).toBeInTheDocument();
+    expect(await screen.findByText('Occupants')).toBeInTheDocument();
+    expect(screen.getByText('Compliance')).toBeInTheDocument();
+    expect(screen.getByText('Event date')).toBeInTheDocument();
+    expect(screen.getByText('10/06/26')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /view full screen/i })).toBeInTheDocument();
     expect(screen.getByText(/code minimum/i)).toBeInTheDocument();
-    expect(screen.getByText('Crowd flow')).toBeInTheDocument();
+    expect(screen.queryByText(/longest path to an exit/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/obstacle outline/i)).not.toBeInTheDocument();
   });
 
   it('shows the not-live gate for an unknown token', async () => {

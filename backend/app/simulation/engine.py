@@ -97,32 +97,79 @@ SQ2 = 1.4142135624        # deterministic jitter constants (√2, √3, √5 are
 SQ3 = 1.7320508076        # linearly independent, so (x, y) pairs do not collapse
 SQ5 = 2.2360679775        # onto a line and patience does not track position)
 
-ALLOWED_PHASES = ("Registration", "Lunch Break", "Keynote Rush", "Event Close")
+# Generic event scenarios (asset-driven rework). The four names are stored
+# verbatim; the legacy conference phase names are read-time aliases, so old
+# runs and old clients keep resolving to the scenario that replaced them.
+SCENARIOS = ("Arrival & Settling", "Circulation & Activity", "Disperse", "Evacuation")
+LEGACY_PHASE_ALIASES = {
+    "Registration": "Arrival & Settling",
+    "Lunch Break": "Circulation & Activity",
+    "Keynote Rush": "Circulation & Activity",
+    "Event Close": "Evacuation",
+}
+DEFAULT_SCENARIO = "Evacuation"
 
-# Placement label keywords → zone (matched case-insensitively against label + name)
-ZONE_KEYWORDS = {
-    "food": ("buffet", "food", "catering", "canteen"),
-    "comfort": ("restroom", "comfort", "toilet", "c.r."),
+
+def resolve_scenario(name, strict=False):
+    """Canonical scenario for a stored/legacy phase name.
+
+    strict=True returns None for anything unknown (the router turns that into a
+    400); strict=False keeps the historical safe default, Event Close ->
+    Evacuation, for direct engine calls.
+    """
+    if not isinstance(name, str) or not name.strip():
+        return None if strict else DEFAULT_SCENARIO
+    text = name.strip()
+    if text in SCENARIOS:
+        return text
+    if text in LEGACY_PHASE_ALIASES:
+        return LEGACY_PHASE_ALIASES[text]
+    return None if strict else DEFAULT_SCENARIO
+
+
+# Placement label keywords → activity zone, matched case-insensitively against
+# the placement label + asset name. Used when Asset_BehaviorRules declares a
+# barrier (or nothing): shipped catalog rows authored before migration 022 are
+# plain barriers, so the asset's identity is the only classification left.
+ROLE_KEYWORDS = {
     "registration": ("registration", "reception", "check-in"),
+    "food": ("buffet", "food", "catering", "canteen"),
     "stage": ("stage", "platform"),
+    "booth": ("booth", "exhibit"),
+}
+ROLE_FOR_ZONE = {
+    "registration": "queue",
+    "food": "queue",
+    "stage": "attract",
+    "booth": "dwell",
 }
 
-PRIMARY_ZONE = {
-    "Registration": "registration",
-    "Lunch Break": "food",
-    "Keynote Rush": "stage",
-    "Event Close": "exit",
-}
+# Survey-calibrated per-person service clocks (see the Queue model note above)
+# keyed by zone, with clamps that keep an authored rule physically plausible.
+ROLE_SERVICE_DEFAULTS = {"registration": 10.0, "food": 12.0}
+DWELL_DEFAULT = 120.0
+SERVICE_CLAMP = (1.0, 120.0)
+DWELL_CLAMP = (10.0, 1800.0)
+BOOTH_ZONE_FALLBACK = (0.5, 0.5)   # booth anchor fallback as a fraction of w/h
 
-# Sim_ZoneDistribution keys per phase. The distribution is always a
+# Bottleneck / max-crowd tracking zone per scenario. Circulation & Activity
+# derives its primary from the largest participant bucket (Task 4).
+PRIMARY_ZONE = {"Arrival & Settling": "registration", "Disperse": "exit", "Evacuation": "exit"}
+
+# Sim_ZoneDistribution keys per scenario. The distribution is always a
 # destination/participation split of the occupants; it never decides where
 # anybody starts (origins come from the seating plan).
-PHASE_BUCKETS = {
-    "Registration": ("queue",),
-    "Lunch Break": ("food", "comfort", "exit"),
-    "Keynote Rush": ("stage", "seated"),
-    "Event Close": ("exit", "seated"),
+SCENARIO_BUCKETS = {
+    "Arrival & Settling": ("queue",),
+    "Circulation & Activity": ("food", "booth", "stage", "comfort", "exit", "seated"),
+    "Disperse": ("exit", "stay"),
+    "Evacuation": ("exit", "stay"),
 }
+
+# Compatibility aliases during the staged rollout (JuPedSim imports these
+# until the adapter migrates).
+ALLOWED_PHASES = SCENARIOS
+PHASE_BUCKETS = SCENARIO_BUCKETS
 
 # ---------------------------------------------------------------------------
 # Seating model (Asset_BehaviorRules — KB Table 10, TEXT column holding JSON)
@@ -140,7 +187,7 @@ SEAT_ARRIVAL_RADIUS = 0.8  # m from an occupant's own seat before it sits down. 
                            # crowd-join shortcut; jams are handled by the same
                            # FORCED_AFTER rule as every other waypoint.
 MAX_SEATS_PER_ASSET = 40  # sanity cap on a single Asset_BehaviorRules value
-BARRIER_TYPES = ("barrier", "structure", "obstacle", "booth")
+BARRIER_TYPES = ("barrier", "structure", "obstacle")  # legacy "booth" maps to dwell
 _SEATER_RE = re.compile(r"(\d+)\s*-?\s*seater", re.I)
 
 # ---------------------------------------------------------------------------
@@ -268,43 +315,52 @@ def normalize_distribution(raw):
     return out
 
 
-def phase_buckets(phase, dist, n):
-    """Deterministic per-phase bucket counts from Sim_ZoneDistribution.
+def phase_buckets(scenario, dist, n):
+    """Deterministic per-scenario bucket counts from Sim_ZoneDistribution.
 
-        Registration   ignored - everyone queues at the desk
-        Lunch Break    {food, comfort, exit}  where each occupant goes
-        Keynote Rush   {stage, seated}        share that stands up and rushes
-        Event Close    {exit, seated}         share that evacuates
+        Arrival & Settling      ignored - everyone queues at the desk
+        Circulation & Activity  where each occupant goes; unused keys stay 0
+        Disperse / Evacuation   {exit, stay} share that leaves vs stays put
 
     Legacy runs stored the pre-fix {food, comfort, exit} keys for every phase.
-    In Keynote Rush and Event Close those keys encoded *origins* and the whole
-    room took part, so a legacy payload maps to 100% participation - the honest
-    reproduction of what those runs actually simulated.
+    In the exit scenarios those keys encoded *origins*, not a destination
+    split, so they route through this order with 100% participation - the
+    honest reproduction of what those runs actually simulated. The legacy
+    `seated` key is the synonym of `stay`: an old Event Close payload stored
+    the share that stayed put, not a destination.
     """
-    order = PHASE_BUCKETS[phase]
-    if phase == "Registration":
+    order = SCENARIO_BUCKETS[scenario]
+    if order == ("queue",):
         return {"queue": n}
-    if len(order) == 2 and not any(k in dist for k in order):
-        return {order[0]: n, order[1]: 0}
+    if "seated" in dist and "seated" not in order:
+        seated = dist["seated"]
+        dist = {k: v for k, v in dist.items() if k != "seated"}
+        dist.setdefault("stay", seated)
     return _largest_remainder(dist, n, order)
 
 
 def parse_behavior_rules(raw, asset_name=""):
-    """Normalize Asset_BehaviorRules (KB Table 10) into the engine's seat model.
+    """Normalize Asset_BehaviorRules (KB Table 10) into the engine's role model.
 
     Recognized shapes:
-        {"seats": 10, "seat_radius": 0.55}   seated asset (round/banquet table)
-        {"type": "booth", "dwell_s": 120}    exhibition booth
-        {"type": "barrier"}                  stage/structure - obstacle only
+        {"seats": 10, "seat_radius": 0.55}                  seating
+        {"type": "queue", "zone": "food", "service_s": 12}  service point
+        {"type": "dwell", "zone": "booth", "dwell_s": 120}  browsing booth
+        {"type": "attract", "zone": "stage"}                gathering point
+        {"type": "barrier"}                                 obstacle only
 
-    Assets with no rules fall back to an explicit "N-seater" declaration in the
-    asset name (the shipped catalog names them that way); everything else is a
-    bare obstacle, exactly as this module treated every placement before it
-    grew a seat concept.
+    An explicit role type wins: an admin who marks a table as a barrier keeps
+    it a barrier. A barrier (or an asset with no rules at all) falls back to
+    the asset name keywords, because the shipped catalog was authored before
+    migration 022 as plain barriers - the asset's identity is all that is left
+    to classify it. Declared seats, and an explicit "N-seater" name with no
+    type, make the asset seating, exactly as this module behaved before it
+    grew a role concept. A role rule with no zone is classified by its name
+    too (the design requires a zone for queue/dwell/attract).
 
-    v1 scope: booths are obstacles with no seats. `dwell_s` is parsed and
-    returned so an authored rule round-trips intact, but no phase consumes it
-    yet - the trade-exhibition browsing phase it belongs to is not built.
+    The legacy {"type": "booth"} is the pre-022 spelling of a browsing booth
+    and normalizes to dwell/booth. service_s (queue) and dwell_s (dwell) are
+    clamped so an authored rule always yields a plausible crowd behavior.
     """
     data = {}
     if isinstance(raw, dict):
@@ -318,6 +374,12 @@ def parse_behavior_rules(raw, asset_name=""):
             data = parsed
 
     kind = str(data.get("type") or "").strip().lower()
+    zone = data.get("zone")
+    zone = zone.strip().lower() if isinstance(zone, str) and zone.strip() else None
+    if kind == "booth":
+        kind = "dwell"
+        zone = zone or "booth"
+
     try:
         seats = int(data.get("seats") or 0)
     except (TypeError, ValueError):
@@ -326,9 +388,33 @@ def parse_behavior_rules(raw, asset_name=""):
         match = _SEATER_RE.search(asset_name or "")
         if match:
             seats = int(match.group(1))
-    if kind in BARRIER_TYPES:
+
+    role = kind if kind in ("queue", "dwell", "attract") else None
+    if role is not None:
+        # An explicit role is the asset's identity, so declared seats are not
+        # consumed: a queue desk is not seating, whatever else the row says.
+        type_ = role
         seats = 0
-    seats = max(0, min(seats, MAX_SEATS_PER_ASSET))
+    elif seats > 0 or kind == "seating":
+        type_ = "seating"
+        seats = max(0, min(seats, MAX_SEATS_PER_ASSET))
+    else:
+        type_, zone = "barrier", None
+        if kind in ("",) + BARRIER_TYPES:
+            label = (asset_name or "").lower()
+            for candidate, keywords in ROLE_KEYWORDS.items():
+                if any(kw in label for kw in keywords):
+                    type_, zone = ROLE_FOR_ZONE[candidate], candidate
+                    break
+    if type_ in ("seating", "barrier"):
+        zone = None
+    elif zone is None:
+        # A role with no declared zone is still classified by its name.
+        label = (asset_name or "").lower()
+        for candidate, keywords in ROLE_KEYWORDS.items():
+            if any(kw in label for kw in keywords):
+                zone = candidate
+                break
 
     try:
         radius = float(data.get("seat_radius") or SEAT_RADIUS)
@@ -336,14 +422,29 @@ def parse_behavior_rules(raw, asset_name=""):
         radius = SEAT_RADIUS
     radius = min(max(radius, 0.2), 2.0)
 
-    dwell = data.get("dwell_s")
-    try:
-        dwell = float(dwell) if dwell is not None else None
-    except (TypeError, ValueError):
+    if type_ == "queue":
+        raw_service = data.get("service_s")
+        try:
+            service = (float(raw_service) if raw_service is not None
+                       else ROLE_SERVICE_DEFAULTS.get(zone, SERVICE_REGISTRATION))
+        except (TypeError, ValueError):
+            service = ROLE_SERVICE_DEFAULTS.get(zone, SERVICE_REGISTRATION)
+        service = min(max(service, SERVICE_CLAMP[0]), SERVICE_CLAMP[1])
+    else:
+        service = None
+
+    if type_ == "dwell":
+        raw_dwell = data.get("dwell_s")
+        try:
+            dwell = (float(raw_dwell) if raw_dwell is not None else DWELL_DEFAULT)
+        except (TypeError, ValueError):
+            dwell = DWELL_DEFAULT
+        dwell = min(max(dwell, DWELL_CLAMP[0]), DWELL_CLAMP[1])
+    else:
         dwell = None
 
     return {"seats": seats, "seat_radius": round(radius, 3),
-            "type": kind or ("seating" if seats else "barrier"), "dwell_s": dwell}
+            "type": type_, "zone": zone, "service_s": service, "dwell_s": dwell}
 
 
 def _seat_ring(rx, ry, rw, rh, count, radius, rotation=0):

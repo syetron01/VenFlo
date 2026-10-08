@@ -55,12 +55,15 @@ def test_arrival_is_not_dependent_on_the_distribution():
 
 
 def test_holding_area_keeps_the_arrival_flow_moving():
-    # The old model packed 100 arrivals against a 15-slot line; with the
-    # holding area the run completes the flow instead of jamming. Builtin
-    # Arrival reached ~94% before the rework (old Registration notes), so the
-    # regression bar sits well below that but far above a jam.
+    # With a registration desk the arrivals must queue and settle, not leave:
+    # a pre-rework engine pushed the canonical scenario into the Event Close
+    # fallback and 99 of 100 walked out through the exits, which the reach bar
+    # alone cannot see (evacuating scores 100%). exited_count is the queue
+    # regression lock; the reach bar then guards that the holding area keeps
+    # the flow moving instead of jamming.
     result = run_simulation(INPUTS, CONFIG)
     m = result["metrics"]
+    assert m["exited_count"] == 0
     assert m["ejected_count"] == 0
     assert m["spawn_failed_count"] == 0
     assert (m["crowd_reach_percent"] or 0) >= 80.0

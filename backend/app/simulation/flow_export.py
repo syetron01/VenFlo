@@ -34,6 +34,11 @@ HEAT_RAMP = [
     (1.0, colors.HexColor("#D33B3B")),
 ]
 
+# Activities whose availability depends on placed assets (keep in sync with
+# router.py ASSET_GATED_ZONES): a `fallback` source means the distribution's
+# share used the geometric default rather than where the layout points.
+ASSET_GATED_ZONES = ("food", "booth", "stage")
+
 METRIC_ROWS = [
     ("Venue Occupancy (requested)", "requested_occupancy", ""),
     ("Agents Simulated", "agent_count", ""),
@@ -95,13 +100,13 @@ def build_flow_csv(payload: dict, run_id: int) -> bytes:
         ])
     writer.writerow([])
     writer.writerow(["Time (s)", "Walking Crowd", "Seated",
-                     "Food", "Comfort", "Registration", "Stage", "Exit"])
+                     "Food", "Booth", "Stage", "Comfort", "Registration", "Exit"])
     for row in payload.get("per_minute", []):
         z = row.get("zones", {})
         writer.writerow([
             row.get("t", ""), row.get("active", ""), row.get("seated", 0),
-            z.get("food", 0), z.get("comfort", 0), z.get("registration", 0),
-            z.get("stage", 0), z.get("exit", 0),
+            z.get("food", 0), z.get("booth", 0), z.get("stage", 0),
+            z.get("comfort", 0), z.get("registration", 0), z.get("exit", 0),
         ])
     writer.writerow([])
     writer.writerow(["Zone Distribution (%)", "Value"])
@@ -143,6 +148,21 @@ def flow_limitations(payload: dict) -> list:
         limitations.append(
             f"{unseated} occupant(s) had no seat and were simulated standing "
             f"(seating plan holds {metrics.get('seat_capacity') or 0}).")
+    # A gated activity resolved to its geometric default means the layout had
+    # no asset for the share the planner assigned it; the export must not
+    # present that as where the distribution pointed.
+    zone_sources = payload.get("zone_sources") or {}
+    distribution = (payload.get("config") or {}).get("zone_distribution") or {}
+    for zone in ASSET_GATED_ZONES:
+        if zone_sources.get(zone) != "fallback":
+            continue
+        try:
+            share = float(distribution.get(zone) or 0)
+        except (TypeError, ValueError):
+            share = 0.0
+        if share > 0:
+            limitations.append(
+                f"No {zone} asset placed — the {zone} zone used the default position.")
     if metrics.get("aset") is not None:
         model = metrics.get("aset_model") or "unspecified"
         limitations.append(

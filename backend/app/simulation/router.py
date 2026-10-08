@@ -1,6 +1,6 @@
 """
-Simulation endpoints — create runs (SFM engine), list runs, flow analytics,
-heatmap data, export.
+Simulation endpoints — create runs (SFM engine), list runs, capabilities,
+flow analytics, heatmap data, export.
 
 Prefix: /simulation
 
@@ -27,7 +27,11 @@ from app.models import (Asset, AssetPlacement, FlowAnalyticsReport, Notification
 from app.notifications.service import in_app_enabled
 from app.ownership import get_owned_project, get_owned_run
 from app.schemas import SimulationCreate, SimulationRunOut
-from app.simulation.engine import (ALLOWED_PHASES, PHASE_BUCKETS, parse_behavior_rules,
+from app.simulation.engine import (DWELL_DEFAULT, LEGACY_PHASE_ALIASES, SCENARIOS,
+                                  SCENARIO_BUCKETS, SERVICE_FOOD,
+                                  SERVICE_REGISTRATION, build_seats,
+                                  parse_behavior_rules, placement_behavior,
+                                  resolve_scenario, resolve_zone_anchors,
                                   run_simulation as run_simulation_builtin)
 from app.simulation.flow_export import build_flow_csv, build_flow_pdf
 from app.simulation.storage import STORAGE_DIR, load_run_payload
@@ -36,9 +40,39 @@ from database import get_db
 
 logger = logging.getLogger("simulation")
 
-# Runs stored before the distribution became phase-specific used these three
-# keys for every phase; the engine still reads them (see `phase_buckets`).
-LEGACY_DISTRIBUTION_KEYS = {"food", "comfort", "exit"}
+# Activities that only exist in Circulation & Activity when the layout actually
+# places an asset for them. The capabilities endpoint hides their sliders and
+# the completion notification flags a geometric fallback for them; comfort and
+# exit are facilities, and the residual key is a share, not a destination.
+ASSET_GATED_ZONES = ("food", "booth", "stage")
+
+# Scenario copy shown verbatim by the run-setup UIs.
+SCENARIO_NOTES = {
+    "Arrival & Settling": (
+        "Everyone enters, checks in at a desk when one is placed, then takes a seat."
+    ),
+    "Circulation & Activity": (
+        "Where each seated occupant goes: only activities with placed assets are offered."
+    ),
+    "Disperse": (
+        "Casual end-of-event leaving. No RSET; people still inside are not a safety finding."
+    ),
+    "Evacuation": (
+        "Emergency egress. RSET is measured; the stay share is reported as not evacuated."
+    ),
+}
+
+# Distribution key -> slider/legend label (the `exit` label varies by scenario
+# and is supplied when the key is built).
+ACTIVITY_LABELS = {
+    "checkin": "Check-in desk",
+    "food": "Queue at the buffet",
+    "booth": "Browse exhibition booths",
+    "stage": "Gather at the stage",
+    "comfort": "Go to the comfort room",
+    "seated": "Stay seated",
+    "stay": "Stay inside",
+}
 
 router = APIRouter(prefix="/simulation", tags=["simulation"])
 
@@ -178,6 +212,167 @@ async def _load_simulation_inputs(proj_id, db):
 
 
 # ========================================================================
+# RUN CONFIG VALIDATION + CAPABILITIES
+# ========================================================================
+def _validate_run_config(phase, dist):
+    """Canonical scenario for a run request, or HTTPException(400).
+
+    Pure (no DB, no engine) so the rules are unit-testable: the four canonical
+    scenario names and their legacy aliases are accepted; a non-empty
+    distribution must total 100 +/- 1 and use only the scenario's bucket keys
+    plus the legacy `seated` synonym for the stay share. Returns the canonical
+    scenario the caller should store and simulate.
+    """
+    scenario = resolve_scenario(phase, strict=True)
+    if scenario is None:
+        raise HTTPException(
+            status_code=400,
+            detail=(f"Sim_EventPhase must be one of {list(SCENARIOS)} "
+                    f"or a legacy phase name {list(LEGACY_PHASE_ALIASES)}"),
+        )
+    dist = dist or {}
+    try:
+        total = sum(float(v or 0) for v in dist.values())
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=400,
+            detail="Sim_ZoneDistribution values must be numbers",
+        ) from None
+    if total and abs(total - 100.0) > 1.0:
+        raise HTTPException(
+            status_code=400,
+            detail="Sim_ZoneDistribution percentages must total 100",
+        )
+    allowed = set(SCENARIO_BUCKETS[scenario]) | {"seated"}
+    keys = {str(k) for k in dist}
+    if keys - allowed:
+        raise HTTPException(
+            status_code=400,
+            detail=(f"Sim_ZoneDistribution for '{scenario}' must use the keys "
+                    f"{sorted(allowed)}"),
+        )
+    return scenario
+
+
+def _build_capabilities(inputs: dict) -> dict:
+    """Scenario/activity model for the run-setup UI (pure: no DB, no RNG).
+
+    Anchors are resolved with the same `resolve_zone_anchors` the engines use,
+    so a slider's markers can never disagree with where a run sends people.
+    `available` is False only for an asset-gated activity the layout cannot
+    serve - the UI hides those sliders instead of offering one the run would
+    silently resolve to a geometric fallback.
+    """
+    width = max(float(inputs.get("width") or 20.0), 5.0)
+    height = max(float(inputs.get("height") or 15.0), 5.0)
+    doors = list(inputs.get("doors") or [])
+    placements = list(inputs.get("placements") or [])
+    if not doors:
+        # Mirror the engine's default blueprint so capabilities and a run on
+        # the same inputs always describe the same room.
+        doors = [
+            {"id": "d1", "wall": "bottom", "position": width / 2, "width": 1.2,
+             "type": "entrance"},
+            {"id": "d2", "wall": "top", "position": width * 0.75, "width": 0.91,
+             "type": "exit"},
+        ]
+    resolved = resolve_zone_anchors(width, height, doors, placements,
+                                    inputs.get("spawn_points") or [])
+
+    def zone_key(key, zone, label, gated=False, **timing):
+        """One capability entry, anchored where the run resolver puts the zone."""
+        source = resolved["sources"].get(zone, "fallback")
+        asset_anchors = resolved["assets"].get(zone) or []
+        anchors = asset_anchors or [resolved["zones"][zone]]
+        return {
+            "key": key,
+            "label": label,
+            "available": not (gated and source == "fallback"),
+            "source": source,
+            "count": len(asset_anchors) if source != "fallback" else 0,
+            "anchors": [[float(x), float(y)] for x, y in anchors],
+            **timing,
+        }
+
+    def behavior_value(zone, behavior_type, field, default):
+        """The first placed asset's timing for an activity (placement order)."""
+        for p in placements:
+            behavior = placement_behavior(p)
+            if behavior["type"] == behavior_type and behavior["zone"] == zone:
+                value = behavior.get(field)
+                if value is not None:
+                    return value
+        return default
+
+    def exit_key(label):
+        centers = resolved["exit_centers"]
+        return {
+            "key": "exit",
+            "label": label,
+            "available": True,
+            "source": "doors",
+            "count": len(centers),
+            "anchors": [[float(x), float(y)] for x, y in centers],
+        }
+
+    scenarios = [
+        {
+            "name": "Arrival & Settling",
+            "note": SCENARIO_NOTES["Arrival & Settling"],
+            "keys": [
+                zone_key("checkin", "registration", ACTIVITY_LABELS["checkin"],
+                         service_s=behavior_value(
+                             "registration", "queue", "service_s",
+                             SERVICE_REGISTRATION)),
+            ],
+        },
+        {
+            "name": "Circulation & Activity",
+            "note": SCENARIO_NOTES["Circulation & Activity"],
+            "keys": [
+                zone_key("food", "food", ACTIVITY_LABELS["food"], gated=True,
+                         service_s=behavior_value("food", "queue", "service_s",
+                                                  SERVICE_FOOD)),
+                zone_key("booth", "booth", ACTIVITY_LABELS["booth"], gated=True,
+                         dwell_s=behavior_value("booth", "dwell", "dwell_s",
+                                                DWELL_DEFAULT)),
+                zone_key("stage", "stage", ACTIVITY_LABELS["stage"], gated=True),
+                zone_key("comfort", "comfort", ACTIVITY_LABELS["comfort"]),
+                exit_key("Leave the venue"),
+                {"key": "seated", "label": ACTIVITY_LABELS["seated"],
+                 "available": True, "residual": True},
+            ],
+        },
+        {
+            "name": "Disperse",
+            "note": SCENARIO_NOTES["Disperse"],
+            "keys": [
+                exit_key("Leave the venue"),
+                {"key": "stay", "label": ACTIVITY_LABELS["stay"],
+                 "available": True, "residual": True},
+            ],
+        },
+        {
+            "name": "Evacuation",
+            "note": SCENARIO_NOTES["Evacuation"],
+            "keys": [
+                exit_key("Evacuate to the nearest exit"),
+                {"key": "stay", "label": ACTIVITY_LABELS["stay"],
+                 "available": True, "residual": True},
+            ],
+        },
+    ]
+
+    rects = [(float(p["x"]), float(p["y"]), float(p["w"]), float(p["h"]),
+              float(p.get("rotation") or 0)) for p in placements]
+    return {
+        "scenarios": scenarios,
+        "seat_capacity": len(build_seats(placements, width, height, rects)),
+        "occupancy": int(inputs.get("occupancy") or 0),
+    }
+
+
+# ========================================================================
 # RUNS
 # ========================================================================
 @router.post("/projects/{proj_id}/runs", status_code=201)
@@ -193,30 +388,11 @@ async def create_simulation(
     # someone else's project and the completion notification would be
     # delivered to that other person.
     await get_owned_project(proj_id, current_user.User_ID, db)
-    phase = data.Sim_EventPhase
-    if phase not in ALLOWED_PHASES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Sim_EventPhase must be one of {list(ALLOWED_PHASES)}",
-        )
+    # One validation path: legacy phase names and their key sets are mapped to
+    # the canonical scenario here, and only the canonical name is ever stored,
+    # simulated or reported.
     dist = data.Sim_ZoneDistribution or {}
-    total = sum(float(v or 0) for v in dist.values())
-    if total and abs(total - 100.0) > 1.0:
-        raise HTTPException(
-            status_code=400,
-            detail="Sim_ZoneDistribution percentages must total 100",
-        )
-    # The distribution means something different in each phase, so its keys are
-    # phase-specific. Reject a mismatched key set instead of accepting it and
-    # quietly simulating something the planner never asked for.
-    allowed = set(PHASE_BUCKETS[phase])
-    keys = {str(k) for k in dist}
-    if keys and not (keys <= allowed or keys <= LEGACY_DISTRIBUTION_KEYS):
-        raise HTTPException(
-            status_code=400,
-            detail=(f"Sim_ZoneDistribution for '{phase}' must use the keys "
-                    f"{sorted(allowed)}"),
-        )
+    scenario = _validate_run_config(data.Sim_EventPhase, dist)
     mult = min(3.0, max(0.25, float(data.Sim_SpeedMultiplier or 1.0)))
 
     inputs = await _load_simulation_inputs(proj_id, db)
@@ -229,7 +405,7 @@ async def create_simulation(
         inputs["occupancy"] = max(0, min(int(data.Sim_Occupancy), 5000))
 
     config = {
-        "phase": phase,
+        "phase": scenario,
         "zone_distribution": dist,
         "speed_multiplier": mult,
         "spawn_points": data.Sim_SpawnPoints or [],
@@ -241,7 +417,7 @@ async def create_simulation(
 
     run = SimulationRun(
         Proj_ID=proj_id,
-        Sim_EventPhase=phase,
+        Sim_EventPhase=scenario,
         Sim_ZoneDistribution=dist,
         Sim_SpeedMultiplier=mult,
         Sim_SpawnPoints=data.Sim_SpawnPoints or [],
@@ -289,10 +465,27 @@ async def create_simulation(
             f"{unseated} occupant(s) had no seat (seating plan holds "
             f"{metrics.get('seat_capacity') or 0}) and were simulated standing")
     if still_seated:
-        notes.append(
-            f"{still_seated} occupant(s) stayed seated and did not evacuate"
-            if phase == "Event Close"
-            else f"{still_seated} occupant(s) stayed seated and took no part in this phase")
+        if scenario == "Evacuation":
+            notes.append(f"{still_seated} occupant(s) stayed seated and did not evacuate")
+        elif scenario == "Disperse":
+            notes.append(f"{still_seated} occupant(s) stayed seated and stayed inside")
+        else:
+            notes.append(
+                f"{still_seated} occupant(s) stayed seated and took no part in this phase")
+    # A gated activity running on its geometric default was simulated as asked,
+    # but the planner should know the layout has no asset for it: that share
+    # did not go where the slider implies.
+    zone_sources = result.get("zone_sources") or {}
+    for zone in ASSET_GATED_ZONES:
+        if zone_sources.get(zone) != "fallback":
+            continue
+        try:
+            share = float(dist.get(zone) or 0)
+        except (TypeError, ValueError):
+            share = 0.0
+        if share > 0:
+            notes.append(
+                f"no {zone} asset placed — the {zone} zone used the default position")
     caveats = problems + notes
     caveat_text = f" Note: {'; '.join(caveats)}." if caveats else ""
 
@@ -307,7 +500,7 @@ async def create_simulation(
             Notif_Type="simulation",
             Notif_Severity="warning" if problems else "info",
             Notif_Message=(
-                f"{project.Proj_Name}: {phase} flow simulation complete — "
+                f"{project.Proj_Name}: {scenario} flow simulation complete — "
                 f"{round(metrics.get('crowd_reach_percent') or 0, 1)}% of the crowd reached their zone. "
                 f"(engine: {ENGINE_NAME}){caveat_text}"
             ),
@@ -329,6 +522,18 @@ async def create_simulation(
         "analytics": _far_to_response(far),
         **result,
     }
+
+
+@router.get("/projects/{proj_id}/capabilities")
+async def get_capabilities(
+    proj_id: int,
+    current_user: User = Depends(require_premium),
+    db: AsyncSession = Depends(get_db),
+):
+    """Scenario/activity model for the run-setup UI (premium, owner only)."""
+    await get_owned_project(proj_id, current_user.User_ID, db)
+    inputs = await _load_simulation_inputs(proj_id, db)
+    return _build_capabilities(inputs)
 
 
 @router.get("/projects/{proj_id}/runs", response_model=list[SimulationRunOut])
@@ -389,6 +594,10 @@ async def get_flow_analytics(
         "heatmap": payload.get("heatmap"),
         "per_minute": payload.get("per_minute", []),
         "zone_anchors": payload.get("zone_anchors"),
+        # Zone provenance travels with the analytics so web/mobile can show
+        # "default position used" caveats when a reopened run is viewed.
+        "zone_sources": payload.get("zone_sources", {}),
+        "zone_assets": payload.get("zone_assets", {}),
         "bottleneck": payload.get("bottleneck"),
         "agent_count": metrics.get("agent_count"),
         # Run-integrity fields — the UI must be able to qualify the headline

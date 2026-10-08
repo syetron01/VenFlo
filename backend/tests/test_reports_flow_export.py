@@ -22,7 +22,7 @@ from app.simulation.flow_export import (  # noqa: E402
 
 def make_payload(**overrides):
     payload = {
-        "phase": "Lunch Break",
+        "phase": "Circulation & Activity",
         "engine": "builtin-sfm",
         "config": {
             "speed_multiplier": 1.0,
@@ -66,7 +66,7 @@ def make_payload(**overrides):
 
 
 def make_run():
-    return SimpleNamespace(Sim_ID=7, Proj_ID=2, Sim_EventPhase="Lunch Break",
+    return SimpleNamespace(Sim_ID=7, Proj_ID=2, Sim_EventPhase="Circulation & Activity",
                            Sim_RunAt=datetime(2026, 5, 1, 10, 0, tzinfo=timezone.utc))
 
 
@@ -80,7 +80,7 @@ def test_build_flow_csv_keeps_metric_rows():
     assert "Run ID|7" in flat
     assert "RSET (s)|95.2" in flat
     assert "ASET Model|placeholder-linear-area" in flat
-    assert any(r.startswith("Time (s)|Walking Crowd") for r in flat)
+    assert "Time (s)|Walking Crowd|Seated|Food|Booth|Stage|Comfort|Registration|Exit" in flat
     assert "Zone Distribution (%)|Value" in flat
 
 
@@ -106,7 +106,7 @@ def test_build_flow_pdf_survives_missing_payload_sections():
 def test_flow_meta_preserves_missing_values():
     meta = flow_meta({}, make_run())
     assert meta["sim_id"] == 7
-    assert meta["phase"] == "Lunch Break"
+    assert meta["phase"] == "Circulation & Activity"
     assert meta["agent_count"] is None
     assert meta["rset"] is None
 
@@ -124,3 +124,18 @@ def test_flow_limitations_report_integrity_problems():
 
 def test_flow_limitations_silent_on_clean_run():
     assert flow_limitations({"metrics": {"agent_count": 100, "requested_occupancy": 100}}) == []
+
+
+def test_flow_limitations_report_zone_fallback_shares():
+    payload = make_payload(zone_sources={"food": "fallback", "booth": "none",
+                                         "stage": "none"})
+    lines = flow_limitations(payload)
+    assert any("No food asset placed" in line for line in lines)
+
+
+def test_flow_limitations_skip_fallback_zones_with_zero_share():
+    payload = make_payload(zone_sources={"food": "asset", "booth": "fallback",
+                                         "stage": "fallback"})
+    lines = flow_limitations(payload)
+    assert not any("booth" in line for line in lines)
+    assert not any("stage" in line for line in lines)

@@ -292,6 +292,13 @@ class ViolationOut(BaseModel):
 # SIMULATION
 # ============================================================================
 class SimulationCreate(BaseModel):
+    """Run request. Sim_EventPhase accepts the canonical scenario names
+    (Arrival & Settling, Circulation & Activity, Disperse, Evacuation) and the
+    legacy conference phase names, which the router maps to the scenario that
+    replaced them. Sim_ZoneDistribution keys are scenario-specific: only the
+    activities in the scenario's bucket set, or the legacy `seated` synonym of
+    `stay`, are accepted."""
+
     Sim_EventPhase: str
     Sim_ZoneDistribution: dict = {}
     Sim_SpeedMultiplier: float = 1.0

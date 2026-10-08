@@ -134,6 +134,10 @@ async def _load_simulation_inputs(proj_id, db):
             "seats": behavior["seats"],
             "seat_radius": behavior["seat_radius"],
             "behavior": behavior["type"],
+            "role": behavior["type"],
+            "role_zone": behavior["zone"],
+            "service_s": behavior["service_s"],
+            "dwell_s": behavior["dwell_s"],
         })
 
     # Structural columns are fixed obstacles in the crowd model. The engines
@@ -152,6 +156,10 @@ async def _load_simulation_inputs(proj_id, db):
             "seats": 0,
             "seat_radius": 0,
             "behavior": "barrier",
+            "role": "barrier",
+            "role_zone": None,
+            "service_s": None,
+            "dwell_s": None,
         })
 
     return {

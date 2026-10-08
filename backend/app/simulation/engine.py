@@ -144,6 +144,19 @@ ROLE_FOR_ZONE = {
     "booth": "dwell",
 }
 
+# Zones an explicit role may claim. A declared role paired with anything else
+# cannot anchor anything, so `placement_behavior` discards it and lets the
+# asset name re-classify — Task 1 left the role/zone pairing unvalidated.
+ROLE_ZONES = {
+    "queue": ("registration", "food"),
+    "dwell": ("booth",),
+    "attract": ("stage",),
+}
+
+# Activity zones in payload order: the historical anchor insertion order
+# (bottleneck tie-breaks depend on it) with booth appended by the rework.
+ACTIVITY_ZONES = ("food", "comfort", "registration", "stage", "booth")
+
 # Survey-calibrated per-person service clocks (see the Queue model note above)
 # keyed by zone, with clamps that keep an authored rule physically plausible.
 ROLE_SERVICE_DEFAULTS = {"registration": 10.0, "food": 12.0}
@@ -187,7 +200,6 @@ SEAT_ARRIVAL_RADIUS = 0.8  # m from an occupant's own seat before it sits down. 
                            # crowd-join shortcut; jams are handled by the same
                            # FORCED_AFTER rule as every other waypoint.
 MAX_SEATS_PER_ASSET = 40  # sanity cap on a single Asset_BehaviorRules value
-BARRIER_TYPES = ("barrier", "structure", "obstacle")  # legacy "booth" maps to dwell
 _SEATER_RE = re.compile(r"(\d+)\s*-?\s*seater", re.I)
 
 # ---------------------------------------------------------------------------
@@ -350,13 +362,14 @@ def parse_behavior_rules(raw, asset_name=""):
         {"type": "barrier"}                                 obstacle only
 
     An explicit role type wins: an admin who marks a table as a barrier keeps
-    it a barrier. A barrier (or an asset with no rules at all) falls back to
-    the asset name keywords, because the shipped catalog was authored before
-    migration 022 as plain barriers - the asset's identity is all that is left
-    to classify it. Declared seats, and an explicit "N-seater" name with no
-    type, make the asset seating, exactly as this module behaved before it
-    grew a role concept. A role rule with no zone is classified by its name
-    too (the design requires a zone for queue/dwell/attract).
+    it a barrier. A barrier, an unrecognized type, or an asset with no rules at
+    all falls back to the asset name keywords, because the shipped catalog was
+    authored before migration 022 as plain barriers - the asset's identity is
+    all that is left to classify it. Declared seats, and an explicit
+    "N-seater" name with no type, make the asset seating, exactly as this
+    module behaved before it grew a role concept. A role rule with no zone is
+    classified by its name too (the design requires a zone for queue/dwell/
+    attract).
 
     The legacy {"type": "booth"} is the pre-022 spelling of a browsing booth
     and normalizes to dwell/booth. service_s (queue) and dwell_s (dwell) are
@@ -399,13 +412,16 @@ def parse_behavior_rules(raw, asset_name=""):
         type_ = "seating"
         seats = max(0, min(seats, MAX_SEATS_PER_ASSET))
     else:
+        # No role and no declared seats: the asset name is the only
+        # classification left - for a declared barrier, an unrecognized type,
+        # or no rules at all alike. (An unknown non-empty type must not skip
+        # this fallback and silently become a bare barrier.)
         type_, zone = "barrier", None
-        if kind in ("",) + BARRIER_TYPES:
-            label = (asset_name or "").lower()
-            for candidate, keywords in ROLE_KEYWORDS.items():
-                if any(kw in label for kw in keywords):
-                    type_, zone = ROLE_FOR_ZONE[candidate], candidate
-                    break
+        label = (asset_name or "").lower()
+        for candidate, keywords in ROLE_KEYWORDS.items():
+            if any(kw in label for kw in keywords):
+                type_, zone = ROLE_FOR_ZONE[candidate], candidate
+                break
     if type_ in ("seating", "barrier"):
         zone = None
     elif zone is None:
@@ -445,6 +461,39 @@ def parse_behavior_rules(raw, asset_name=""):
 
     return {"seats": seats, "seat_radius": round(radius, 3),
             "type": type_, "zone": zone, "service_s": service, "dwell_s": dwell}
+
+
+def placement_behavior(p):
+    """Normalized behavior for a placement dict, from either caller shape.
+
+    Router-fed placements carry the explicit role fields (`role`, `role_zone`,
+    `service_s`, `dwell_s`); direct engine callers carry only the legacy
+    `behavior`/`name`/`seats` triple and are re-derived through
+    `parse_behavior_rules`. A role that names no usable zone - missing, or a
+    zone the role cannot claim - is discarded and the asset re-classifies by
+    name, so a placement can never carry a role no anchor could serve; a name
+    that matches no keyword is a barrier.
+    """
+    name = str(p.get("name") or p.get("label") or "")
+    type_ = p.get("behavior")
+    zone = p.get("role_zone")
+    zone = zone.strip().lower() if isinstance(zone, str) and zone.strip() else None
+    if "role" in p:
+        role = p.get("role")
+        role = role.strip().lower() if isinstance(role, str) and role.strip() else None
+        if role in ROLE_ZONES:
+            # Router-fed: the explicit role wins over any stale behavior field.
+            type_ = role
+    behavior = parse_behavior_rules(
+        {"type": type_, "zone": zone, "seats": p.get("seats"),
+         "seat_radius": p.get("seat_radius"), "service_s": p.get("service_s"),
+         "dwell_s": p.get("dwell_s")}, name)
+    if behavior["type"] in ROLE_ZONES and behavior["zone"] not in ROLE_ZONES[behavior["type"]]:
+        # The declared role could not anchor where it was pointed: treat it as
+        # absent and let the name classify the asset.
+        behavior = parse_behavior_rules(
+            {"seats": p.get("seats"), "seat_radius": p.get("seat_radius")}, name)
+    return behavior
 
 
 def _seat_ring(rx, ry, rw, rh, count, radius, rotation=0):
@@ -529,8 +578,18 @@ def seat_order(count):
     return [(i * step) % count for i in range(count)]
 
 
-def _resolve_anchors(width, height, doors, placements, spawn_points):
-    """Zone anchor resolution: spawn points → placement labels → geometric fallback."""
+def resolve_zone_anchors(width, height, doors, placements, spawn_points):
+    """Zone anchor resolution: placed assets → planner override → geometric fallback.
+
+    Assets anchor by role, not by label: each placement's normalized behavior
+    (see `placement_behavior`) maps a queue at registration/food, a dwell at
+    booth and an attract at stage to one anchor at the placement centre. Every
+    matching placement contributes, in placement order, so several buffets
+    yield several food anchors; `comfort` is a facility, never an asset. A
+    planner override replaces the zone's whole anchor list with its single
+    point; only when neither asset nor override exists does the geometric
+    default apply (`registration` defaults to the entrance).
+    """
     # Occupants evacuate through ANY egress door, not only ones labelled
     # "exit" — most people leave the way they came in. This previously routed
     # to type == "exit" alone, which disagreed with the compliance engine
@@ -543,28 +602,45 @@ def _resolve_anchors(width, height, doors, placements, spawn_points):
     entrance = next((d for d in doors if d.get("type") == "entrance"), (doors[0] if doors else None))
     entrance_center = _door_center(entrance, width, height) if entrance else (width / 2, height)
 
-    anchors = {}
-    for zone in ("food", "comfort", "registration", "stage"):
-        pt = None
-        for sp in spawn_points:
-            if isinstance(sp, dict) and sp.get("zone") == zone and sp.get("x") is not None:
-                pt = (float(sp["x"]), float(sp["y"]))
-                break
-        if pt is None:
-            for p in placements:
-                label = f"{p.get('label') or ''} {p.get('name') or ''}".lower()
-                if any(k in label for k in ZONE_KEYWORDS[zone]):
-                    pt = (p["x"] + p["w"] / 2, p["y"] + p["h"] / 2)
-                    break
-        if pt is None:
-            pt = {
-                "registration": entrance_center,
-                "stage": (0.5 * width, 0.25 * height),
-                "food": (0.8 * width, 0.2 * height),
-                "comfort": (0.2 * width, 0.85 * height),
-            }[zone]
-        anchors[zone] = pt
-    return anchors, exit_doors, exit_centers, entrance_center
+    assets = {zone: [] for zone in ACTIVITY_ZONES}
+    for p in placements:
+        behavior = placement_behavior(p)
+        if behavior["type"] in ROLE_ZONES and behavior["zone"] in ROLE_ZONES[behavior["type"]]:
+            assets[behavior["zone"]].append(
+                (p["x"] + p["w"] / 2, p["y"] + p["h"] / 2))
+
+    fallbacks = {
+        "registration": entrance_center,
+        "food": (0.8 * width, 0.2 * height),
+        "stage": (0.5 * width, 0.25 * height),
+        "comfort": (0.2 * width, 0.85 * height),
+        "booth": (BOOTH_ZONE_FALLBACK[0] * width, BOOTH_ZONE_FALLBACK[1] * height),
+    }
+    zones, sources = {}, {}
+    for zone in ACTIVITY_ZONES:
+        override = next((sp for sp in spawn_points
+                         if isinstance(sp, dict) and sp.get("zone") == zone
+                         and sp.get("x") is not None), None)
+        if override is not None:
+            assets[zone] = [(float(override["x"]), float(override["y"]))]
+            zones[zone] = assets[zone][0]
+            sources[zone] = "override"
+        elif assets[zone]:
+            zones[zone] = assets[zone][0]
+            sources[zone] = "asset"
+        else:
+            zones[zone] = fallbacks[zone]
+            sources[zone] = "fallback"
+    return {"zones": zones, "assets": assets, "sources": sources,
+            "exit_doors": exit_doors, "exit_centers": exit_centers,
+            "entrance_center": entrance_center}
+
+
+def _resolve_anchors(width, height, doors, placements, spawn_points):
+    """Compatibility wrapper for the JuPedSim adapter (imported until Task 7)."""
+    resolved = resolve_zone_anchors(width, height, doors, placements, spawn_points)
+    return (resolved["zones"], resolved["exit_doors"], resolved["exit_centers"],
+            resolved["entrance_center"])
 
 
 def _jitter_around(anchor, i, w, h, spread=3.0):
@@ -921,12 +997,37 @@ def _zone_snapshot(agents, anchors, exit_centers, t):
     return {"t": round(t, 2), "active": active, "seated": seated, "zones": zone_counts}
 
 
-def _empty_result(w, h, gx, gy, phase, anchors, exit_centers):
+def _zone_payload(scenario, resolved):
+    """`zone_sources`/`zone_assets` for the run payload.
+
+    Activities the scenario never consumes report source "none" even when
+    assets for them are placed; the rest carry the resolver's provenance.
+    `zone_assets` always lists every asset-derived anchor - it is layout
+    information, not a participation claim. A call without a resolved dict
+    (the JuPedSim adapter until Task 7) reports the geometric default source
+    rather than guessing an asset.
+    """
+    used = set(SCENARIO_BUCKETS.get(scenario, ()))
+    if "queue" in used:
+        used.add("registration")   # Arrival's queue activity
+    assets = resolved.get("assets") or {}
+    sources = resolved.get("sources") or {}
+    return (
+        {z: (sources.get(z, "fallback") if z in used else "none")
+         for z in ACTIVITY_ZONES},
+        {z: (assets.get(z) or []) for z in ACTIVITY_ZONES},
+    )
+
+
+def _empty_result(w, h, gx, gy, phase, anchors, exit_centers, resolved=None):
+    zone_sources, zone_assets = _zone_payload(resolve_scenario(phase), resolved or {})
     return {
         "heatmap": {"grid": [0.0] * (gx * gy), "gx": gx, "gy": gy, "cell": CELL, "max": 0.0},
         "timesteps": {"frames": [], "dt": DT, "stride": RECORD_STRIDE},
         "per_minute": [],
         "zone_anchors": {**anchors, "exits": [list(c) for c in exit_centers]},
+        "zone_sources": zone_sources,
+        "zone_assets": zone_assets,
         "bottleneck": None,
         "metrics": {
             "agent_count": 0, "requested_occupancy": 0,
@@ -971,10 +1072,13 @@ def run_simulation(inputs, config):
     v_max = V_MAX_FACTOR * speed
     gx, gy = max(1, int(math.ceil(w / CELL))), max(1, int(math.ceil(h / CELL)))
 
-    anchors, exit_doors, exit_centers, _entrance_center = _resolve_anchors(w, h, doors, placements, spawn_points)
+    resolved = resolve_zone_anchors(w, h, doors, placements, spawn_points)
+    anchors = resolved["zones"]
+    exit_doors, exit_centers = resolved["exit_doors"], resolved["exit_centers"]
+    zone_sources, zone_assets = _zone_payload(resolve_scenario(phase), resolved)
 
     if n == 0:
-        return _empty_result(w, h, gx, gy, phase, anchors, exit_centers)
+        return _empty_result(w, h, gx, gy, phase, anchors, exit_centers, resolved)
 
     rects = [(float(p["x"]), float(p["y"]), float(p["w"]), float(p["h"]),
               float(p.get("rotation") or 0)) for p in placements]
@@ -1301,6 +1405,8 @@ def run_simulation(inputs, config):
         "timesteps": {"frames": frames, "dt": DT, "stride": record_every},
         "per_minute": per_minute,
         "zone_anchors": {**anchors, "exits": [list(c) for c in exit_centers]},
+        "zone_sources": zone_sources,
+        "zone_assets": zone_assets,
         "bottleneck": bottleneck,
         "metrics": {
             "agent_count": n,

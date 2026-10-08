@@ -103,3 +103,82 @@ def test_phase_buckets_evacuation_maps_legacy_seated_to_stay():
     assert phase_buckets("Evacuation", {"exit": 95, "seated": 5}, 100) == \
         {"exit": 95, "stay": 5}
     assert phase_buckets("Disperse", {"exit": 100}, 100) == {"exit": 100, "stay": 0}
+
+
+from app.simulation.engine import resolve_zone_anchors  # noqa: E402
+
+
+W, H = 20.0, 15.0
+DOORS = [{"id": "d1", "wall": "bottom", "position": 10.0, "width": 1.2, "type": "entrance"},
+         {"id": "d2", "wall": "top", "position": 15.0, "width": 0.91, "type": "exit"}]
+
+
+def _placement(pid, x, y, w, h, role="barrier", zone=None, **kw):
+    return {"id": pid, "x": x, "y": y, "w": w, "h": h, "rotation": 0,
+            "label": "", "name": "", "seats": 0, "seat_radius": 0.55,
+            "behavior": role, "role": role, "role_zone": zone,
+            "service_s": kw.get("service_s"), "dwell_s": kw.get("dwell_s")}
+
+
+def test_multiple_buffets_produce_multiple_anchors_in_id_order():
+    placements = [
+        _placement(1, 2.0, 2.0, 3.0, 0.8, role="queue", zone="food"),
+        _placement(2, 12.0, 11.0, 3.0, 0.8, role="queue", zone="food"),
+    ]
+    r = resolve_zone_anchors(W, H, DOORS, placements, [])
+    assert r["assets"]["food"] == [(3.5, 2.4), (13.5, 11.4)]
+    assert r["zones"]["food"] == (3.5, 2.4)         # primary = first in id order
+    assert r["sources"]["food"] == "asset"
+    assert r["assets"]["booth"] == [] and r["sources"]["booth"] == "fallback"
+
+
+def test_override_replaces_the_whole_anchor_list():
+    placements = [_placement(1, 2.0, 2.0, 3.0, 0.8, role="queue", zone="food")]
+    r = resolve_zone_anchors(W, H, DOORS, placements,
+                             [{"zone": "food", "x": 7.0, "y": 7.0}])
+    assert r["assets"]["food"] == [(7.0, 7.0)]
+    assert r["zones"]["food"] == (7.0, 7.0)
+    assert r["sources"]["food"] == "override"
+
+
+def test_missing_zone_falls_back_to_the_geometric_default():
+    r = resolve_zone_anchors(W, H, DOORS, [], [])
+    assert r["sources"]["food"] == "fallback"
+    assert r["zones"]["food"] == (W * 0.8, H * 0.2)
+    assert r["zones"]["comfort"] == (W * 0.2, H * 0.85)
+    assert r["zones"]["booth"] == (W * 0.5, H * 0.5)
+
+
+def test_exit_doors_include_entrances():
+    r = resolve_zone_anchors(W, H, DOORS, [], [])
+    assert len(r["exit_centers"]) == 2
+
+
+from app.simulation.engine import placement_behavior  # noqa: E402
+
+
+def test_placement_behavior_prefers_the_router_role():
+    p = _placement(1, 2.0, 2.0, 3.0, 0.8, role="dwell", zone="booth", dwell_s=90)
+    p["behavior"] = "barrier"          # a stale direct-call field must not win
+    b = placement_behavior(p)
+    assert (b["type"], b["zone"], b["dwell_s"]) == ("dwell", "booth", 90.0)
+
+
+def test_placement_behavior_discards_a_role_with_an_unusable_zone():
+    # A role pointed at a zone it cannot claim must not flow through as a
+    # phantom anchor: the asset name re-classifies it...
+    misplaced = _placement(1, 2.0, 2.0, 3.0, 0.8, role="queue", zone="stage")
+    misplaced["name"] = "Buffet Station"
+    assert (placement_behavior(misplaced)["type"],
+            placement_behavior(misplaced)["zone"]) == ("queue", "food")
+    # ...and a name that matches nothing is a barrier, not a floating role.
+    stray = _placement(2, 2.0, 2.0, 3.0, 0.8, role="dwell", zone=None)
+    assert placement_behavior(stray)["type"] == "barrier"
+
+
+def test_unknown_behavior_type_still_classifies_by_name():
+    # An unrecognized non-empty type must not skip the name-keyword fallback.
+    rules = parse_behavior_rules('{"type": "vendor stall"}', "Registration Desk")
+    assert (rules["type"], rules["zone"]) == ("queue", "registration")
+    assert parse_behavior_rules('{"type": "vendor stall"}',
+                                "Fire Extinguisher Station")["type"] == "barrier"

@@ -11,9 +11,11 @@
 -- actually walking accumulate density.
 --
 -- Shapes the engine understands (app/simulation/engine.py parse_behavior_rules):
---     {"seats": N, "seat_radius": m}   seating: N seat points ringing the asset
---     {"type": "booth", "dwell_s": s}  exhibition booth (obstacle in v1)
---     {"type": "barrier"}              stage/desk/signage — obstacle only
+--     {"seats": N, "seat_radius": m}                  seating: N seat points
+--     {"type": "queue", "zone": ..., "service_s": s}  service point
+--     {"type": "dwell", "zone": ..., "dwell_s": s}    browsing booth
+--     {"type": "attract", "zone": ...}                gathering point
+--     {"type": "barrier"}                             obstacle only
 --
 -- Only rows that have no rules yet are touched, so an admin's own edits in
 -- Display Management survive a re-run.
@@ -28,15 +30,15 @@ UPDATE Asset SET Asset_BehaviorRules = '{"seats": 3, "seat_radius": 0.5}'
     WHERE Asset_ID = 4  AND Asset_BehaviorRules IS NULL;
 UPDATE Asset SET Asset_BehaviorRules = '{"seats": 4, "seat_radius": 0.5}'
     WHERE Asset_ID = 5  AND Asset_BehaviorRules IS NULL;
-UPDATE Asset SET Asset_BehaviorRules = '{"type": "barrier"}'
+UPDATE Asset SET Asset_BehaviorRules = '{"type": "attract", "zone": "stage"}'
     WHERE Asset_ID = 6  AND Asset_BehaviorRules IS NULL;
-UPDATE Asset SET Asset_BehaviorRules = '{"type": "barrier"}'
+UPDATE Asset SET Asset_BehaviorRules = '{"type": "attract", "zone": "stage"}'
     WHERE Asset_ID = 7  AND Asset_BehaviorRules IS NULL;
-UPDATE Asset SET Asset_BehaviorRules = '{"type": "booth", "dwell_s": 120}'
+UPDATE Asset SET Asset_BehaviorRules = '{"type": "dwell", "zone": "booth", "dwell_s": 120}'
     WHERE Asset_ID = 8  AND Asset_BehaviorRules IS NULL;
-UPDATE Asset SET Asset_BehaviorRules = '{"type": "barrier"}'
+UPDATE Asset SET Asset_BehaviorRules = '{"type": "queue", "zone": "registration", "service_s": 10}'
     WHERE Asset_ID = 9  AND Asset_BehaviorRules IS NULL;
-UPDATE Asset SET Asset_BehaviorRules = '{"type": "barrier"}'
+UPDATE Asset SET Asset_BehaviorRules = '{"type": "queue", "zone": "food", "service_s": 12}'
     WHERE Asset_ID = 10 AND Asset_BehaviorRules IS NULL;
 UPDATE Asset SET Asset_BehaviorRules = '{"type": "barrier"}'
     WHERE Asset_ID IN (11, 12, 13) AND Asset_BehaviorRules IS NULL;

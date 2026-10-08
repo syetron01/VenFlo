@@ -1207,37 +1207,52 @@ def run_simulation(inputs, config):
         # they wait at a dispersed holding spot around the first desk and
         # retry when a slot frees instead of pressing in. Served and balked
         # attendees walk to their own seat, or aside to the post point.
-        q_anchors = assets["registration"] or [anchors["registration"]]
-        q_services = []
-        if sources.get("registration") == "asset":
-            for p in placements:
-                behavior = placement_behavior(p)
-                if behavior["type"] == "queue" and behavior["zone"] == "registration":
-                    q_services.append(behavior["service_s"] or SERVICE_REGISTRATION)
-        for idx, q_anchor in enumerate(q_anchors):
-            # Override and geometric-fallback anchors carry no placement rule,
-            # so they take the survey default clock.
-            service = q_services[idx] if idx < len(q_services) else SERVICE_REGISTRATION
-            slots, post = _queue_slots(
-                _project_out_of_rect(q_anchor, rects, w, h), w, h, rects)
-            queues.append({"slots": slots,
-                           "post": (*post, None, "registration"),
-                           "service": service, "zone": "registration",
-                           "list": [], "head": None})
-        holding = holding_positions(anchors["registration"], w, h, rects, n)
+        # No check-in point in the layout (source fallback): nobody queues -
+        # the design says walk straight to seats, so the unseated step aside
+        # to the post point and stand it out.
         bx, by = entrance
-        for i in range(n):
-            tx, ty = _jitter_around((bx, by), i, w, h, spread=0.6)
-            qi = assign_nearest((tx, ty), [q["slots"][0] for q in queues])
-            ag = _Agent(tx, ty, [(*queues[qi]["slots"][0], None, "registration")],
-                        patience=_patience_factor(i))
-            ag.q_skip_arrival = True
-            ag.seat = seat_for(i)
-            ag.post_wp = ((*ag.seat, None, "seat") if ag.seat is not None
-                          else queues[qi]["post"])
-            qstate[id(ag)] = {"queue": qi, "hold": holding[i], "target": "tail",
-                              "joined": False, "served": False, "balked": False}
-            pending.append((int(i * 1.2), ag))
+        if sources.get("registration") == "fallback":
+            _slots, post = _queue_slots(
+                _project_out_of_rect(anchors["registration"], rects, w, h), w, h, rects)
+            post_wp = (*post, None, "registration")
+            for i in range(n):
+                tx, ty = _jitter_around((bx, by), i, w, h, spread=0.6)
+                seat = seat_for(i)
+                target = (*seat, None, "seat") if seat is not None else post_wp
+                ag = _Agent(tx, ty, [target])
+                ag.seat = seat
+                pending.append((int(i * 1.2), ag))
+        else:
+            q_anchors = assets["registration"]
+            q_services = []
+            if sources.get("registration") == "asset":
+                for p in placements:
+                    behavior = placement_behavior(p)
+                    if behavior["type"] == "queue" and behavior["zone"] == "registration":
+                        q_services.append(behavior["service_s"] or SERVICE_REGISTRATION)
+            for idx, q_anchor in enumerate(q_anchors):
+                # Override anchors carry no placement rule, so they take the
+                # survey default clock.
+                service = q_services[idx] if idx < len(q_services) else SERVICE_REGISTRATION
+                slots, post = _queue_slots(
+                    _project_out_of_rect(q_anchor, rects, w, h), w, h, rects)
+                queues.append({"slots": slots,
+                               "post": (*post, None, "registration"),
+                               "service": service, "zone": "registration",
+                               "list": [], "head": None})
+            holding = holding_positions(anchors["registration"], w, h, rects, n)
+            for i in range(n):
+                tx, ty = _jitter_around((bx, by), i, w, h, spread=0.6)
+                qi = assign_nearest((tx, ty), [q["slots"][0] for q in queues])
+                ag = _Agent(tx, ty, [(*queues[qi]["slots"][0], None, "registration")],
+                            patience=_patience_factor(i))
+                ag.q_skip_arrival = True
+                ag.seat = seat_for(i)
+                ag.post_wp = ((*ag.seat, None, "seat") if ag.seat is not None
+                              else queues[qi]["post"])
+                qstate[id(ag)] = {"queue": qi, "hold": holding[i], "target": "tail",
+                                  "joined": False, "served": False, "balked": False}
+                pending.append((int(i * 1.2), ag))
         # NOTE: pending agents' wp_since is set to their spawn tick at activation
         # (see the main loop) so late-streaming agents do not inherit a huge
         # arrival-radius bonus from the run start.

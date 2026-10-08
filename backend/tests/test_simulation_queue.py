@@ -23,6 +23,12 @@ INPUTS = {
 }
 CONFIG = {"phase": "Arrival & Settling", "zone_distribution": {},
           "speed_multiplier": 1.0, "spawn_points": []}
+INPUTS_NO_DESK = {**INPUTS, "placements": [
+    {"id": 2, "x": 5.0, "y": 7.0, "w": 1.5, "h": 1.5, "rotation": 0,
+     "label": "Round Table", "name": "Round Table", "seats": 6,
+     "seat_radius": 0.55, "behavior": "seating", "role": "seating",
+     "role_zone": None, "service_s": None, "dwell_s": None},
+]}
 
 
 def test_arrival_simulation_is_deterministic():
@@ -58,3 +64,21 @@ def test_holding_area_keeps_the_arrival_flow_moving():
     assert m["ejected_count"] == 0
     assert m["spawn_failed_count"] == 0
     assert (m["crowd_reach_percent"] or 0) >= 80.0
+
+
+def test_arrival_without_a_checkin_asset_settles_without_queueing():
+    # Design: "No check-in asset: walk straight to seats." With no
+    # registration point nobody queues, so the flow cannot need a 15-slot
+    # line's service time: occupants with a seat walk to it, the unseated
+    # step aside to the post point, and everyone is reached well inside the
+    # cap. Determinism must hold on this path too.
+    a = run_simulation(INPUTS_NO_DESK, CONFIG)
+    b = run_simulation(INPUTS_NO_DESK, CONFIG)
+    m = a["metrics"]
+    assert a["zone_sources"]["registration"] == "fallback"
+    assert m["participant_count"] == 100
+    assert m["seat_capacity"] == 6 and m["unseated_count"] == 94
+    assert (m["crowd_reach_percent"] or 0) >= 80.0
+    assert m["sim_seconds"] < 120.0, "a queued arrival would run to the 5-minute cap"
+    assert a["timesteps"]["frames"] == b["timesteps"]["frames"]
+    assert a["metrics"] == b["metrics"]

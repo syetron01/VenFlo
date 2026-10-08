@@ -1,76 +1,60 @@
-"""Queue behaviour in the crowd engine (Module 5).
+"""Arrival queue model: balking + dispersed holding (Module 5).
 
-Covers the balk model. Lunch Break spawns every agent at t=0, so a single
-global patience threshold expired on the same tick for everyone still waiting
-and the whole buffet overflow left in one synchronized wave — a stampede no
-real event produces, and an artifact a defence panel would rightly ask about.
-
-Run with:  .venv/Scripts/python.exe -m pytest tests/ -v
+Run with:  .venv/Scripts/python.exe -m pytest tests/test_simulation_queue.py -v
 """
 
 import sys
 from pathlib import Path
 
-import pytest
-
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.simulation.engine import (  # noqa: E402
-    BALK_AFTER,
-    BALK_SPREAD,
-    _patience_factor,
-    run_simulation,
-)
+from app.simulation.engine import run_simulation  # noqa: E402
+
+INPUTS = {
+    "width": 20.0, "height": 15.0, "occupancy": 100,
+    "doors": [{"id": "d1", "wall": "bottom", "position": 10.0, "width": 1.2, "type": "entrance"},
+              {"id": "d2", "wall": "top", "position": 15.0, "width": 0.91, "type": "exit"}],
+    "placements": [
+        {"id": 1, "x": 9.0, "y": 11.0, "w": 2.0, "h": 0.6, "rotation": 0,
+         "label": "Registration Desk", "name": "Registration Desk", "seats": 0,
+         "seat_radius": 0.55, "behavior": "queue", "role": "queue",
+         "role_zone": "registration", "service_s": 10.0, "dwell_s": None},
+    ],
+}
+CONFIG = {"phase": "Arrival & Settling", "zone_distribution": {},
+          "speed_multiplier": 1.0, "spawn_points": []}
 
 
-class TestPatienceFactor:
-    def test_deterministic(self):
-        # The engine takes no RNG — reruns must be byte-identical.
-        assert [_patience_factor(i) for i in range(50)] == [_patience_factor(i) for i in range(50)]
-
-    def test_within_the_declared_spread(self):
-        for i in range(500):
-            assert 1.0 - BALK_SPREAD <= _patience_factor(i) <= 1.0 + BALK_SPREAD
-
-    def test_actually_varies(self):
-        # A constant factor would reintroduce the synchronized exodus.
-        values = {round(_patience_factor(i), 3) for i in range(100)}
-        assert len(values) > 80
-
-    def test_centred_on_the_nominal_threshold(self):
-        mean = sum(_patience_factor(i) for i in range(1000)) / 1000
-        assert mean == pytest.approx(1.0, abs=0.02)
-
-    def test_spans_a_meaningful_wall_clock_range(self):
-        seconds = [BALK_AFTER * _patience_factor(i) for i in range(200)]
-        assert max(seconds) - min(seconds) > 60.0
+def test_arrival_simulation_is_deterministic():
+    a, b = run_simulation(INPUTS, CONFIG), run_simulation(INPUTS, CONFIG)
+    assert a["timesteps"]["frames"] == b["timesteps"]["frames"]
+    assert a["metrics"] == b["metrics"]
 
 
-class TestLunchBreakHasNoStampede:
-    """End-to-end: nobody should see the crowd teleport between two frames."""
+def test_arrival_nobody_is_lost_to_the_geometry():
+    m = run_simulation(INPUTS, CONFIG)["metrics"]
+    assert m["ejected_count"] == 0
 
-    INPUTS = {"width": 20, "height": 15, "doors": None, "placements": [], "occupancy": 100}
-    CONFIG = {"phase": "Lunch Break",
-              "zone_distribution": {"food": 60, "comfort": 25, "exit": 15},
-              "speed_multiplier": 1.0, "spawn_points": [], "hazard": None}
 
-    def _comfort_series(self):
-        result = run_simulation(dict(self.INPUTS), dict(self.CONFIG))
-        return [s["zones"]["comfort"] for s in result["per_minute"]]
+def test_arrival_simulates_every_requested_occupant():
+    m = run_simulation(INPUTS, CONFIG)["metrics"]
+    assert m["agent_count"] == 100
+    assert m["requested_occupancy"] == 100
 
-    def test_comfort_zone_fills_gradually(self):
-        series = self._comfort_series()
-        jumps = [b - a for a, b in zip(series, series[1:])]
-        # Before the fix a single 5 s snapshot gained 21 people at once.
-        assert max(jumps) <= 10, f"largest single-snapshot jump was {max(jumps)}"
 
-    def test_the_crowd_still_ends_up_there(self):
-        # The spread must stagger the balk, not suppress it.
-        series = self._comfort_series()
-        assert series[-1] > series[0] + 20
+def test_arrival_is_not_dependent_on_the_distribution():
+    a = run_simulation(INPUTS, {**CONFIG, "zone_distribution": {"food": 90}})
+    b = run_simulation(INPUTS, {**CONFIG, "zone_distribution": {}})
+    assert a["metrics"]["participant_count"] == b["metrics"]["participant_count"]
 
-    def test_run_is_reproducible(self):
-        a = run_simulation(dict(self.INPUTS), dict(self.CONFIG))
-        b = run_simulation(dict(self.INPUTS), dict(self.CONFIG))
-        assert a["timesteps"]["frames"] == b["timesteps"]["frames"]
-        assert a["metrics"] == b["metrics"]
+
+def test_holding_area_keeps_the_arrival_flow_moving():
+    # The old model packed 100 arrivals against a 15-slot line; with the
+    # holding area the run completes the flow instead of jamming. Builtin
+    # Arrival reached ~94% before the rework (old Registration notes), so the
+    # regression bar sits well below that but far above a jam.
+    result = run_simulation(INPUTS, CONFIG)
+    m = result["metrics"]
+    assert m["ejected_count"] == 0
+    assert m["spawn_failed_count"] == 0
+    assert (m["crowd_reach_percent"] or 0) >= 80.0

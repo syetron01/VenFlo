@@ -26,7 +26,9 @@ where most of the crowd is sitting at a table.
 Phase behaviors (Sim_EventPhase). Sim_ZoneDistribution is ALWAYS a
 destination/participation split of the occupants — never an origin split:
     Registration  — attendees stream in through the entrance door, queue at the
-                    desk, and take a seat once served (distribution unused)
+                    desk, and take a seat once served; when a line is full the
+                    overflow waits in a dispersed holding area around the desk
+                    and retries as slots free (distribution unused)
     Lunch Break   — occupants start seated; {food, comfort, exit} is where each
                     one goes. The food share queues at the buffet and returns to
                     its own seat; the others walk to the comfort room or leave.
@@ -83,6 +85,11 @@ SERVICE_FOOD = 12.0           # s per person at the buffet (Q9)
 QUEUE_SLOTS = 15              # visible line length; overflow balks (Q15)
 QUEUE_SPACING = 0.8           # m between queue positions — must exceed the SFM
                               # repulsion equilibrium (~0.8 m) or the line jams
+HOLD_MIN_RADIUS = 1.5         # dispersed holding band around the queue anchor:
+HOLD_MAX_RADIUS = 4.0         # near enough to retry a free slot, far enough
+                              # from the line that the overflow does not press in
+HOLD_MIN_SPACING = 0.5        # m between holding spots (the seating-model floor)
+HOLD_RING_STEP = 0.5          # m between ring scans while packing the band
 BALK_AFTER = 90.0             # s approaching without joining → skip the line (Q15)
 BALK_QUEUED_AFTER = 240.0     # s waiting *in* the line before leaving it (Q15)
 BALK_SPREAD = 0.4         # ± fraction by which an individual’s patience varies.
@@ -765,6 +772,88 @@ def _queue_slots(service_point, w, h, rects):
     return slots, post
 
 
+def assign_nearest(origin, anchors):
+    """Index of the anchor nearest to `origin`; ties keep the earliest index.
+
+    Occupants pick the physically nearest asset rather than the shortest line
+    (accepted v1 behavior: deterministic and explainable). Anchors are in
+    placement order, so a tie anchors on the first-placed asset. An empty list
+    returns 0, which keeps a fallback zone callable without a special case.
+    """
+    ox, oy = origin
+    best_i, best_d2 = 0, None
+    for i, (ax, ay) in enumerate(anchors):
+        d2 = (ox - ax) ** 2 + (oy - ay) ** 2
+        if best_d2 is None or d2 < best_d2:
+            best_i, best_d2 = i, d2
+    return best_i
+
+
+def holding_positions(anchor, w, h, rects, count):
+    """Deterministic holding spots in a 1.5-4 m band around the queue anchor.
+
+    The dispersed holding area that keeps a full line from crushing its
+    approach: a waiting attendee walks to its own spot instead of pressing in
+    (survey Q15 - 67.4% avoid long queues - so the overflow has to wait
+    somewhere real). Candidate points ring outward from the anchor with a
+    fixed angular step, so the area nearest the queue packs first; each
+    candidate is projected clear of the furniture and clamped inside the room,
+    and anything the projection pulls out of the band is dropped. Accepted
+    spots keep at least HOLD_MIN_SPACING from each other. When the band cannot
+    hold everyone - a small or heavily furnished room - the scan continues on
+    a fixed grid over the whole venue, so every occupant still gets a distinct
+    spot; a room too cramped even for the grid reuses the packed spots in
+    order rather than crash the run. No RNG: the list is a pure function of
+    the geometry and count.
+    """
+    if count <= 0:
+        return []
+    ax, ay = float(anchor[0]), float(anchor[1])
+    spots = []
+    limit2 = HOLD_MIN_SPACING ** 2
+
+    def spaced(x, y):
+        return all((x - sx) ** 2 + (y - sy) ** 2 >= limit2 for sx, sy in spots)
+
+    radius = HOLD_MIN_RADIUS
+    while radius <= HOLD_MAX_RADIUS + 1e-9 and len(spots) < count:
+        steps = max(1, int(round(2 * math.pi * radius / HOLD_RING_STEP)))
+        for k in range(steps):
+            angle = 2 * math.pi * k / steps
+            x, y = _project_out_of_rect(
+                (ax + radius * math.cos(angle), ay + radius * math.sin(angle)),
+                rects, w, h)
+            d2 = (x - ax) ** 2 + (y - ay) ** 2
+            if d2 < HOLD_MIN_RADIUS ** 2 or d2 > HOLD_MAX_RADIUS ** 2:
+                continue
+            if spaced(x, y):
+                spots.append((x, y))
+                if len(spots) >= count:
+                    break
+        radius += HOLD_RING_STEP
+
+    # Grid fallback: the band is full or blocked, so the overflow holds
+    # anywhere the room is clear (still deterministic, still spaced).
+    stride = HOLD_MIN_SPACING
+    cols = int((w - 2 * WALL_MARGIN) // stride) + 1
+    rows = int((h - 2 * WALL_MARGIN) // stride) + 1
+    for row in range(rows):
+        for col in range(cols):
+            if len(spots) >= count:
+                break
+            x, y = _project_out_of_rect(
+                (WALL_MARGIN + col * stride, WALL_MARGIN + row * stride),
+                rects, w, h)
+            if spaced(x, y):
+                spots.append((x, y))
+        if len(spots) >= count:
+            break
+
+    if not spots:
+        spots.append(_project_out_of_rect((ax, ay), rects, w, h))
+    return [spots[i % len(spots)] for i in range(count)]
+
+
 class _Agent:
     __slots__ = ("x", "y", "vx", "vy", "waypoints", "wi", "sx", "sy",
                  "zone", "wp_since", "done", "exited", "arrived_at",
@@ -1059,9 +1148,11 @@ def run_simulation(inputs, config):
             {"id": "d2", "wall": "top", "position": w * 0.75, "width": 0.91, "type": "exit"},
         ]
 
+    # `phase` stays the stored/legacy tag: the Lunch Break / Keynote Rush
+    # branches below still dispatch on it until Task 4 rewrites them
+    # scenario-native, and `scenario` carries the canonical vocabulary.
     phase = str(config.get("phase") or "Event Close")
-    if phase not in ALLOWED_PHASES:
-        phase = "Event Close"
+    scenario = resolve_scenario(phase)
     dist = normalize_distribution(config.get("zone_distribution"))
     mult = min(3.0, max(0.25, float(config.get("speed_multiplier") or 1.0)))
     spawn_points = list(config.get("spawn_points") or [])
@@ -1073,12 +1164,13 @@ def run_simulation(inputs, config):
     gx, gy = max(1, int(math.ceil(w / CELL))), max(1, int(math.ceil(h / CELL)))
 
     resolved = resolve_zone_anchors(w, h, doors, placements, spawn_points)
-    anchors = resolved["zones"]
-    exit_doors, exit_centers = resolved["exit_doors"], resolved["exit_centers"]
-    zone_sources, zone_assets = _zone_payload(resolve_scenario(phase), resolved)
+    anchors, assets, sources = resolved["zones"], resolved["assets"], resolved["sources"]
+    exit_doors, exit_centers, entrance = (resolved["exit_doors"], resolved["exit_centers"],
+                                          resolved["entrance_center"])
+    zone_sources, zone_assets = _zone_payload(scenario, resolved)
 
     if n == 0:
-        return _empty_result(w, h, gx, gy, phase, anchors, exit_centers, resolved)
+        return _empty_result(w, h, gx, gy, scenario, anchors, exit_centers, resolved)
 
     rects = [(float(p["x"]), float(p["y"]), float(p["w"]), float(p["h"]),
               float(p.get("rotation") or 0)) for p in placements]
@@ -1101,36 +1193,51 @@ def run_simulation(inputs, config):
             _grid_spawn(i, w, h), rects, w, h)
 
     # ------------------------------------------------------------------ agents
-    agents, pending = [], []  # pending: [(spawn_tick, agent)] for Registration streaming
-    primary = PRIMARY_ZONE[phase]
-    queue = None             # {"slots", "post" (4-tuple waypoint), "service", "zone"}
-    queue_list = []          # agent refs, front first
-    head_clock = None        # sim seconds when the current head reached the front
-    qstate = {}              # id(ag) -> {"joined", "served", "balked"}
-    counts = phase_buckets(phase, dist, n)
+    agents, pending = [], []  # pending: [(spawn_tick, agent)] for Arrival streaming
+    primary = PRIMARY_ZONE.get(scenario, "exit")  # Circulation sizes its own in Task 4
+    queues = []              # service queues: one dict per check-in desk / buffet
+    qstate = {}              # id(ag) -> queue index, holding spot, join/serve/balk flags
+    counts = phase_buckets(scenario, dist, n)
 
-    if phase == "Registration":
-        # Queue at the registration desk (survey Q7/Q9/Q15 calibration):
-        # agents stream in, line up at the asset front, are served every
-        # SERVICE_REGISTRATION seconds, then go and take their seat. Occupants
-        # with no seat step aside to the post point and remain standing.
-        entrance = next((d for d in doors if d.get("type") == "entrance"), doors[0])
-        bx, by = _door_inside_point(entrance, w, h)
-        queue_slots, post_point = _queue_slots(
-            _project_out_of_rect(anchors["registration"], rects, w, h), w, h, rects)
-        queue = {"slots": queue_slots,
-                 "post": (*post_point, None, "registration"),
-                 "service": SERVICE_REGISTRATION, "zone": "registration"}
+    if scenario == "Arrival & Settling":
+        # Check-in queues: one per registration desk, each with its own line
+        # geometry and survey-calibrated service clock (survey Q7/Q9/Q15).
+        # Attendees stream in through the entrance on the existing 1.2 s
+        # stagger and walk to the nearest desk's line; when the line is full
+        # they wait at a dispersed holding spot around the first desk and
+        # retry when a slot frees instead of pressing in. Served and balked
+        # attendees walk to their own seat, or aside to the post point.
+        q_anchors = assets["registration"] or [anchors["registration"]]
+        q_services = []
+        if sources.get("registration") == "asset":
+            for p in placements:
+                behavior = placement_behavior(p)
+                if behavior["type"] == "queue" and behavior["zone"] == "registration":
+                    q_services.append(behavior["service_s"] or SERVICE_REGISTRATION)
+        for idx, q_anchor in enumerate(q_anchors):
+            # Override and geometric-fallback anchors carry no placement rule,
+            # so they take the survey default clock.
+            service = q_services[idx] if idx < len(q_services) else SERVICE_REGISTRATION
+            slots, post = _queue_slots(
+                _project_out_of_rect(q_anchor, rects, w, h), w, h, rects)
+            queues.append({"slots": slots,
+                           "post": (*post, None, "registration"),
+                           "service": service, "zone": "registration",
+                           "list": [], "head": None})
+        holding = holding_positions(anchors["registration"], w, h, rects, n)
+        bx, by = entrance
         for i in range(n):
             tx, ty = _jitter_around((bx, by), i, w, h, spread=0.6)
-            ag = _Agent(tx, ty, [(*queue_slots[0], None, "registration")],
+            qi = assign_nearest((tx, ty), [q["slots"][0] for q in queues])
+            ag = _Agent(tx, ty, [(*queues[qi]["slots"][0], None, "registration")],
                         patience=_patience_factor(i))
             ag.q_skip_arrival = True
             ag.seat = seat_for(i)
             ag.post_wp = ((*ag.seat, None, "seat") if ag.seat is not None
-                          else queue["post"])
+                          else queues[qi]["post"])
+            qstate[id(ag)] = {"queue": qi, "hold": holding[i], "target": "tail",
+                              "joined": False, "served": False, "balked": False}
             pending.append((int(i * 1.2), ag))
-            qstate[id(ag)] = {"joined": False, "served": False, "balked": False}
         # NOTE: pending agents' wp_since is set to their spawn tick at activation
         # (see the main loop) so late-streaming agents do not inherit a huge
         # arrival-radius bonus from the run start.
@@ -1140,10 +1247,11 @@ def run_simulation(inputs, config):
             # (survey Q9/Q15) — served and balked alike
             food_slots, _food_post = _queue_slots(
                 _project_out_of_rect(anchors["food"], rects, w, h), w, h, rects)
-            queue = {"slots": food_slots,
-                     "post": (anchors["comfort"][0], anchors["comfort"][1], None, "comfort"),
-                     "service": SERVICE_FOOD, "zone": "food"}
-        order = PHASE_BUCKETS[phase]
+            queues.append({"slots": food_slots,
+                           "post": (anchors["comfort"][0], anchors["comfort"][1], None, "comfort"),
+                           "service": SERVICE_FOOD, "zone": "food",
+                           "list": [], "head": None})
+        order = SCENARIO_BUCKETS[scenario]
         for i in range(n):
             # bucket assignment: the distribution splits occupants by what they
             # DO, never by where they start — origins come from the seating plan
@@ -1155,13 +1263,15 @@ def run_simulation(inputs, config):
                     break
             seat = seat_for(i)
             x, y = start_point(i, seat)
-            passive = bucket == "seated"
+            # `stay` is the canonical key for the stay-put share; `seated` is
+            # its legacy synonym (old Lunch/Keynote payloads).
+            passive = bucket in ("seated", "stay")
             wps = None
             if passive:
                 pass  # stays put for the whole run
             elif phase == "Lunch Break":
                 if bucket == "food":
-                    wps = [(*queue["slots"][0], None, "food")]
+                    wps = [(*queues[0]["slots"][0], None, "food")]
                 elif bucket == "comfort":
                     wps = [(anchors["comfort"][0], anchors["comfort"][1], None, "comfort")]
                 else:
@@ -1169,7 +1279,7 @@ def run_simulation(inputs, config):
                     wps = [(ex, ey, ei, "exit")]
             elif phase == "Keynote Rush":
                 wps = [(anchors["stage"][0], anchors["stage"][1], None, "stage")]
-            else:  # Event Close
+            else:  # Event Close / Evacuation & Disperse until Task 4
                 ex, ey, ei = _nearest_exit(x, y, exit_centers)
                 wps = [(ex, ey, ei, "exit")]
 
@@ -1188,8 +1298,9 @@ def run_simulation(inputs, config):
             elif phase == "Lunch Break" and bucket == "food":
                 ag.q_skip_arrival = True
                 ag.post_wp = ((*seat, None, "seat") if seat is not None
-                              else queue["post"])
-                qstate[id(ag)] = {"joined": False, "served": False, "balked": False}
+                              else queues[0]["post"])
+                qstate[id(ag)] = {"queue": 0, "hold": None, "target": "tail",
+                                  "joined": False, "served": False, "balked": False}
             agents.append(ag)
 
     # primary-zone proximity check (per tick, for Far_MaxCrowdCount)
@@ -1223,19 +1334,39 @@ def run_simulation(inputs, config):
             if not ag.exited and not ag.seated:
                 buckets.setdefault((int(ag.x), int(ag.y)), []).append(ag)
 
-        # queue line: joined agents shift up to their current slot; approaching
-        # agents steer toward the current tail (survey-calibrated queue model)
-        if queue is not None:
-            for idx, ag in enumerate(queue_list):
+        # queue lines: joined agents shift up to their current slot; waiting
+        # agents steer toward the current tail, or fall back to their holding
+        # spot while the line is full (Arrival's dispersed holding area). The
+        # waypoint is refreshed in place so a retarget never resets wp_since —
+        # the balk clock must keep counting while an attendee waits.
+        for qi, q in enumerate(queues):
+            qlist = q["list"]
+            for idx, ag in enumerate(qlist):
                 if not ag.done and not ag.exited and not ag.seated:
-                    ag.waypoints[ag.wi] = (*queue["slots"][min(idx, QUEUE_SLOTS - 1)], None, queue["zone"])
-            tail_slot = queue["slots"][min(len(queue_list), QUEUE_SLOTS - 1)]
+                    ag.waypoints[ag.wi] = (*q["slots"][min(idx, QUEUE_SLOTS - 1)], None, q["zone"])
+            tail_slot = q["slots"][min(len(qlist), QUEUE_SLOTS - 1)]
             for ag in agents:
                 if ag.done or ag.exited:
                     continue
                 st = qstate.get(id(ag))
-                if st is not None and not st["joined"] and not st["served"] and not st["balked"]:
-                    ag.waypoints[ag.wi] = (*tail_slot, None, queue["zone"])
+                if st is None or st["queue"] != qi:
+                    continue
+                if st["joined"] or st["served"] or st["balked"]:
+                    continue
+                hold = st["hold"]
+                if len(qlist) >= QUEUE_SLOTS:
+                    # Full line: wait at the holding spot instead of pressing in.
+                    if hold is not None:
+                        st["target"] = "hold"
+                elif st["target"] == "hold" and hold is not None:
+                    # Retry once settled at the holding spot — an attendee still
+                    # walking there keeps its place instead of oscillating.
+                    if math.hypot(ag.x - hold[0], ag.y - hold[1]) <= ZONE_RADIUS:
+                        st["target"] = "tail"
+                if st["target"] == "hold" and hold is not None:
+                    ag.waypoints[ag.wi] = (*hold, None, q["zone"])
+                else:
+                    ag.waypoints[ag.wi] = (*tail_slot, None, q["zone"])
 
         for ag in agents:
             if ag.done or ag.exited:
@@ -1249,10 +1380,10 @@ def run_simulation(inputs, config):
                     _sit_down(ag)
             # Forced completion: an agent jammed for 4+ min of sim time is part of
             # the crowd in reality (people do reach the buffet); the jam is an
-            # artifact of soft repulsion. Event Close is exempt — exit doors must
+            # artifact of soft repulsion. Evacuation is exempt — exit doors must
             # be physically crossed for RSET to stay honest. Joined queue agents
             # are exempt too (waiting in line is their purpose, not a jam).
-            elif (phase != "Event Close") and (tick - ag.wp_since) * DT >= FORCED_AFTER \
+            elif (scenario != "Evacuation") and (tick - ag.wp_since) * DT >= FORCED_AFTER \
                     and not qstate.get(id(ag), {}).get("joined", False):
                 ag.arrived_at = tick * DT
                 ag.done = True
@@ -1260,28 +1391,32 @@ def run_simulation(inputs, config):
                     _sit_down(ag)
 
         # queue joins, balking (survey Q15), and head service
-        if queue is not None:
+        if queues:
             for ag in agents:
                 if ag.done or ag.exited:
                     continue
                 st = qstate.get(id(ag))
                 if st is None or st["joined"] or st["served"] or st["balked"]:
                     continue
-                # only join when a slot is free — overflow waits at the tail
-                # and eventually balks (survey Q15), never queueing forever
-                if len(queue_list) >= QUEUE_SLOTS:
+                q = queues[st["queue"]]
+                qlist = q["list"]
+                # only join when a slot is free — overflow waits at the tail or
+                # its holding spot and eventually balks (survey Q15), never
+                # queueing forever
+                if len(qlist) >= QUEUE_SLOTS:
                     continue
-                tail_slot = queue["slots"][min(len(queue_list), QUEUE_SLOTS - 1)]
+                tail_slot = q["slots"][min(len(qlist), QUEUE_SLOTS - 1)]
                 if math.hypot(ag.x - tail_slot[0], ag.y - tail_slot[1]) < 1.0:
                     st["joined"] = True
                     st["joined_at"] = tick
-                    queue_list.append(ag)
+                    qlist.append(ag)
             for ag in agents:
                 if ag.done or ag.exited:
                     continue
                 st = qstate.get(id(ag))
                 if st is None or st["served"] or st["balked"]:
                     continue
+                q = queues[st["queue"]]
                 if st["joined"]:
                     # waited in line for 4+ min — leave it (survey Q15)
                     if ((tick - st.get("joined_at", tick)) * DT
@@ -1289,34 +1424,37 @@ def run_simulation(inputs, config):
                         st["balked"] = True
                         ag.q_skip_arrival = False
                         ag.wi = 0
-                        ag.waypoints = [ag.post_wp or queue["post"]]
+                        ag.waypoints = [ag.post_wp or q["post"]]
                         ag.wp_since = tick
-                        if ag in queue_list:
-                            queue_list.remove(ag)
+                        if ag in q["list"]:
+                            q["list"].remove(ag)
                     continue
                 if (tick - ag.wp_since) * DT >= BALK_AFTER * ag.patience:
                     # never accepted into the line — leave it (survey Q15)
                     st["balked"] = True
                     ag.q_skip_arrival = False
                     ag.wi = 0
-                    ag.waypoints = [ag.post_wp or queue["post"]]
+                    ag.waypoints = [ag.post_wp or q["post"]]
                     ag.wp_since = tick
-            if queue_list:
-                head = queue_list[0]
-                if math.hypot(head.x - queue["slots"][0][0],
-                              head.y - queue["slots"][0][1]) < 1.2:
-                    if head_clock is None:
-                        head_clock = tick * DT
-                    elif tick * DT - head_clock >= queue["service"]:
+            for q in queues:
+                qlist = q["list"]
+                if not qlist:
+                    continue
+                head = qlist[0]
+                if math.hypot(head.x - q["slots"][0][0],
+                              head.y - q["slots"][0][1]) < 1.2:
+                    if q["head"] is None:
+                        q["head"] = tick * DT
+                    elif tick * DT - q["head"] >= q["service"]:
                         qstate[id(head)]["served"] = True
                         head.q_skip_arrival = False
                         head.wi = 0
-                        head.waypoints = [head.post_wp or queue["post"]]
+                        head.waypoints = [head.post_wp or q["post"]]
                         head.wp_since = tick
-                        queue_list.pop(0)
-                        head_clock = None
+                        qlist.pop(0)
+                        q["head"] = None
                 else:
-                    head_clock = None
+                    q["head"] = None
 
         # peak crowd within the primary zone (every tick; crowd-footprint radius)
         cnt = sum(1 for ag in agents
@@ -1440,5 +1578,5 @@ def run_simulation(inputs, config):
             "nearest_exit_dist": nearest_exit,
             "sim_seconds": round(sim_seconds, 2),
         },
-        "phase": phase,
+        "phase": scenario,
     }

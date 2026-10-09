@@ -243,8 +243,9 @@ SFM behavioral parameters:
 - **Dispersed holding area.** Overflow that cannot take a queue slot waits at its
   own holding spot in a 1.5–4 m band around the primary desk (0.5 m minimum
   spacing, rings packed nearest-first). When the band is full or blocked the scan
-  continues on a fixed grid over the whole venue, so every attendee still gets a
-  distinct spot. A holding attendee retries the line once it has settled at its
+  continues on a fixed grid over the whole venue; a room too cramped even for the
+  grid reuses the packed spots in order rather than crashing the run. A holding
+  attendee retries the line once it has settled at its
   spot and a slot has freed; it never oscillates (a still-walking attendee keeps
   its place). The jupedsim adapter models the same behavior with a per-attendee
   holding waypoint and an admission gate: it switches the attendee into the
@@ -275,9 +276,9 @@ through the soft walls at ~10% reach.
 `router.py` prefers JuPedSim when the wheel imports, falls back to the builtin
 when it does not, and also falls back if a jupedsim run raises. Both engines are
 pure (plain dicts in/out, no DB or async I/O), single-threaded, and use no RNG:
-spawn jitter uses √2/√3 fractional sequences, seat/queue ordering uses co-prime
-permutations, percentage splits use largest-remainder rounding, and the jupedsim
-packer is seeded.
+spawn jitter uses √2/√3 fractional sequences, seat assignment and booth tours
+use co-prime permutations, percentage splits use largest-remainder rounding, and
+the jupedsim packer is seeded.
 
 ### Builtin SFM-lite engine (fallback)
 
@@ -358,10 +359,9 @@ Wraps JuPedSim (Forschungszentrum Jülich) behind the same contract:
   are added with no transitions and the tracker switches the agent to the next
   stop.
 - **Streaming parity**: Arrival streams occupant `i` at tick `int(i * 1.2)` —
-  the builtin's literal formula at DT = 0.1 s, i.e. **0.12 s per attendee**
-  (~8.3 attendees/s). (An earlier revision of this file claimed a 1.2 s stagger
-  and a 10× engine mismatch; that was wrong — the activation has always been
-  `int(i * 1.2)` ticks in both engines.)
+  the builtin's literal formula, in both engines. At `DT = 0.1 s` that is
+  **0.12 s per attendee** (~8.3 attendees/s): read `int(i * 1.2)` as a *tick
+  count*, not seconds (it is emphatically **not** a 1.2 s stagger).
 - **Ejection handling**: SFM's walls are soft; under extreme crowd pressure
   jupedsim can push an agent through the geometry boundary and raise. That is a
   **failure of the run**, not an outcome: the agent is marked `ejected`, removed,

@@ -66,7 +66,7 @@ export default function FlowAnalyticsPanel({ project, generating, onGenerate }) 
   const perMinute = a?.perMinute || [];
   const bottleneck = a?.bottleneck || report?.Far_Bottleneck || null;
   const agentCount = a?.agentCount ?? 0;
-  const zoneDist = selectedRun?.Sim_ZoneDistribution || { food: 0, comfort: 0, exit: 0 };
+  const zoneDist = selectedRun?.Sim_ZoneDistribution || {};
   const runLabel = selectedRun
     ? `${selectedRun.Sim_EventPhase}${selectedRun.Sim_RunAt ? ` — ${formatDateTime(selectedRun.Sim_RunAt, prefs)}` : ''}`
     : '';

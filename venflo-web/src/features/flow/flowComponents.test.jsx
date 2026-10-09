@@ -71,8 +71,15 @@ describe('RunLimitations', () => {
 
 describe('ZoneBars', () => {
   it('renders the configured distribution', () => {
-    render(<ZoneBars zoneDist={{ food: 60, comfort: 20, exit: 20 }} agentCount={100} />);
+    render(<ZoneBars zoneDist={{ food: 60, booth: 20, exit: 20 }} agentCount={100} />);
     expect(screen.getByText('60%')).toBeInTheDocument();
     expect(screen.getByText('Food Area')).toBeInTheDocument();
+    expect(screen.getByText('Exhibition Booths')).toBeInTheDocument();
+    expect(screen.getByText('Exit')).toBeInTheDocument();
+  });
+
+  it('renders no zone rows when the run has no distribution', () => {
+    render(<ZoneBars zoneDist={{}} agentCount={100} />);
+    expect(screen.queryByText('Food Area')).toBeNull();
   });
 });

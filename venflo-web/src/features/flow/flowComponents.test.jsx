@@ -31,7 +31,7 @@ describe('RunStatsCards', () => {
         Far_Aset: null,
       }} />
     );
-    expect(screen.getByText('Run an Event Close simulation to compute the evacuation time.')).toBeInTheDocument();
+    expect(screen.getByText('Run an Evacuation simulation to compute the evacuation time.')).toBeInTheDocument();
     expect(screen.queryByText('PASS')).toBeNull();
   });
 

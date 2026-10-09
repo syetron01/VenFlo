@@ -197,11 +197,6 @@ SCENARIO_BUCKETS = {
     "Evacuation": ("exit", "stay"),
 }
 
-# Compatibility aliases during the staged rollout (JuPedSim imports these
-# until the adapter migrates).
-ALLOWED_PHASES = SCENARIOS
-PHASE_BUCKETS = SCENARIO_BUCKETS
-
 # ---------------------------------------------------------------------------
 # Seating model (Asset_BehaviorRules — KB Table 10, TEXT column holding JSON)
 # ---------------------------------------------------------------------------
@@ -329,7 +324,8 @@ def _largest_remainder(dist, n, order=("food", "comfort", "exit")):
 def normalize_distribution(raw):
     """Sim_ZoneDistribution -> {key: non-negative percentage}, keys kept verbatim.
 
-    Deliberately generic: the key set is phase-specific (see PHASE_BUCKETS), so
+    Deliberately generic: the key set is scenario-specific (see
+    SCENARIO_BUCKETS), so
     the engine must not flatten every payload onto food/comfort/exit the way it
     did while the same three sliders silently meant something different in each
     phase.
@@ -686,13 +682,6 @@ def resolve_zone_anchors(width, height, doors, placements, spawn_points):
     return {"zones": zones, "assets": assets, "sources": sources,
             "exit_doors": exit_doors, "exit_centers": exit_centers,
             "entrance_center": entrance_center}
-
-
-def _resolve_anchors(width, height, doors, placements, spawn_points):
-    """Compatibility wrapper for the JuPedSim adapter (imported until Task 7)."""
-    resolved = resolve_zone_anchors(width, height, doors, placements, spawn_points)
-    return (resolved["zones"], resolved["exit_doors"], resolved["exit_centers"],
-            resolved["entrance_center"])
 
 
 def _jitter_around(anchor, i, w, h, spread=3.0):
@@ -1159,9 +1148,8 @@ def _zone_payload(scenario, resolved):
     Activities the scenario never consumes report source "none" even when
     assets for them are placed; the rest carry the resolver's provenance.
     `zone_assets` always lists every asset-derived anchor - it is layout
-    information, not a participation claim. A call without a resolved dict
-    (the JuPedSim adapter until Task 7) reports the geometric default source
-    rather than guessing an asset.
+    information, not a participation claim. An empty resolved dict reports the
+    geometric default source rather than guessing an asset.
     """
     used = set(SCENARIO_BUCKETS.get(scenario, ()))
     if "queue" in used:
@@ -1506,7 +1494,7 @@ def run_simulation(inputs, config):
                     ag.arrived_at = tick * DT
                 if _reached_own_seat(ag):
                     _sit_down(ag)
-            # Forced completion: an agent jammed for 4+ min of sim time is part of
+            # Forced completion: an agent jammed for 2.5+ min of sim time is part of
             # the crowd in reality (people do reach the buffet); the jam is an
             # artifact of soft repulsion. Evacuation is exempt — exit doors must
             # be physically crossed for RSET to stay honest. Joined queue agents

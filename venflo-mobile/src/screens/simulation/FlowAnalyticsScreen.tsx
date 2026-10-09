@@ -23,11 +23,25 @@ import type { ChipOption } from '../../components/FilterChips';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import { generateAndShareReport } from '../../utils/reportExport';
+import { colors } from '../../theme/colors';
 import { useTheme } from '../../theme/ThemeProvider';
 
 type Props = NativeStackScreenProps<ProjectStackParamList, 'FlowAnalytics'>;
 
 type Tab = 'heatmap' | 'status' | 'chart';
+
+/* Mirrors venflo-web's flow zone labels — legacy keys (and any key an older
+ * run stored) simply render verbatim via the fallback. */
+const ZONE_LABELS: Record<string, string> = {
+  food: 'Food Area',
+  comfort: 'Comfort Room',
+  exit: 'Exit',
+  booth: 'Exhibition Booths',
+  stage: 'Stage',
+  registration: 'Registration',
+};
+
+const ZONE_COLOR_FALLBACK = '#6B7280';
 
 const TABS: ChipOption<Tab>[] = [
   { value: 'heatmap', label: 'Heatmap' },
@@ -85,6 +99,18 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
   }, [selectedRunId, analyticsByRun, dispatch]);
 
   const selectedRun = runs.find((r) => r.Sim_ID === selectedRunId) ?? null;
+
+  /* Stored distribution of the selected run — dynamic keys, so legacy runs
+   * that predate the booth zone render exactly the zones they carry. */
+  const zoneRows = Object.entries(selectedRun?.Sim_ZoneDistribution ?? {});
+  const zoneColors: Record<string, string> = {
+    food: colors.accent,
+    comfort: palette.blue,
+    booth: '#8B5CF6',
+    stage: '#F59E0B',
+    registration: colors.green,
+    exit: colors.red,
+  };
 
   const blueprint = useBlueprint(project);
   const { width: venueWidth, height: venueHeight, doors: blueprintDoors, windows: blueprintWindows } = blueprint;
@@ -362,6 +388,43 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
                     Moving and seated counts sampled every 5 seconds of simulated time. Values come from the frozen run — re-run
                     the simulation after any layout change to refresh them.
                   </AppText>
+                </Card>
+
+                <SectionHeader title="Crowd per zone" />
+                <Card className="p-4">
+                  {zoneRows.length === 0 ? (
+                    <AppText tone="soft" className="text-[11.5px] leading-relaxed">
+                      No zone distribution was recorded for this run.
+                    </AppText>
+                  ) : (
+                    <>
+                      {zoneRows.map(([zone, share], index) => {
+                        const color = zoneColors[zone] ?? ZONE_COLOR_FALLBACK;
+                        const width = Math.min(100, Math.max(0, share));
+                        return (
+                          <View key={zone} className={index === zoneRows.length - 1 ? '' : 'mb-3'}>
+                            <View className="flex-row items-center justify-between">
+                              <View className="flex-row items-center gap-1.5">
+                                <View className="h-2.5 w-2.5 rounded-[3px]" style={{ backgroundColor: color }} />
+                                <AppText variant="body-semibold" className="text-[11.5px]">
+                                  {ZONE_LABELS[zone] ?? zone}
+                                </AppText>
+                              </View>
+                              <AppText variant="body-semibold" className="text-[11.5px]">
+                                {Math.round(width)}%
+                              </AppText>
+                            </View>
+                            <View className="mt-1.5 h-1.5 overflow-hidden rounded bg-venflo-gray-100">
+                              <View className="h-full rounded" style={{ width: `${width}%`, backgroundColor: color }} />
+                            </View>
+                          </View>
+                        );
+                      })}
+                      <AppText tone="soft" className="mt-1 text-[10px] leading-relaxed">
+                        Zone distribution configured for this run (crowd split at spawn).
+                      </AppText>
+                    </>
+                  )}
                 </Card>
                 <View className="mt-3">
                   <PrimaryButton

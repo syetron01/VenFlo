@@ -26,6 +26,10 @@ interface FlowTabProps {
 
 type TabBanner = { tone: 'error' | 'success' | 'info'; message: string };
 
+/* Zone-fallback caveat names, matching the planner-facing copy: a fallback
+ * food/booth/stage zone means the layout had no asset of that role. */
+const FALLBACK_ZONE_NAMES: Record<string, string> = { food: 'buffet', booth: 'booth', stage: 'stage' };
+
 export default function FlowTab({ projectId, isPremium }: FlowTabProps) {
   const dispatch = useAppDispatch();
   const navigation = useNavigation<NativeStackNavigationProp<ProjectStackParamList>>();
@@ -140,11 +144,23 @@ export default function FlowTab({ projectId, isPremium }: FlowTabProps) {
   const rset = analytics?.Far_Rset ?? null;
   const aset = analytics?.Far_Aset ?? null;
 
+  /* Stored phase names are rendered verbatim; the only era-aware copy is the
+   * RSET hint, where the legacy `Event Close` label must keep its own name. */
+  const phaseName = analytics?.phase || selectedRun?.Sim_EventPhase || '';
+  const evacuationLabel = phaseName === 'Event Close' ? 'Event Close' : 'Evacuation';
+
+  const fallbackZones = Object.entries(analytics?.zone_sources ?? {})
+    .filter(([zone, source]) => source === 'fallback' && zone in FALLBACK_ZONE_NAMES)
+    .map(([zone]) => FALLBACK_ZONE_NAMES[zone] ?? zone);
+
   const limitations = [
     analytics?.requested_occupancy != null &&
     analytics.agent_count != null &&
     analytics.agent_count < analytics.requested_occupancy
       ? `Only ${analytics.agent_count} of ${analytics.requested_occupancy} occupants were simulated.`
+      : null,
+    fallbackZones.length
+      ? `No ${fallbackZones.join('/')} asset placed — a default position was used for that zone.`
       : null,
     analytics?.ejected_count
       ? `${analytics.ejected_count} agent(s) were lost to the venue geometry.`
@@ -207,7 +223,7 @@ export default function FlowTab({ projectId, isPremium }: FlowTabProps) {
             <MetricCard
               label="RSET"
               value={rset == null ? 'Not measured' : `${Math.round(rset * 10) / 10} s`}
-              hint={rset == null ? 'Only Event Close runs measure evacuation' : undefined}
+              hint={rset == null ? `Only ${evacuationLabel} runs measure evacuation` : undefined}
             />
             <MetricCard
               label="ASET"

@@ -4,57 +4,170 @@ Deterministic, rule-based v1 crowd simulation. **No RNG, no ML** — identical i
 always produce identical outputs, so every run is reproducible and explainable
 (consistent with the project's "Balanced Integration" and rule-based-engine philosophy).
 
+The engine is **asset-driven**: the four generic event scenarios consume the
+activity roles placed assets declare in `Asset_BehaviorRules` (KB Table 10), so a
+layout's check-in desks, buffets, booths and stages decide what the crowd does —
+and how multiple assets of the same kind split it.
+
 **Engines** (auto-selected by `backend/app/simulation/router.py`):
 
 | Engine | File | Notes |
 |---|---|---|
-| **JuPedSim** (primary) | `engine_jupedsim.py` | Academically validated SFM (Helbing & Molnár 1995, DOI 10.1038/35035023) from FZ Jülich — LGPLv3, pip-installable. Runs when the wheel is available; `"engine": "jupedsim-1.4.2"` in every payload. |
-| **Builtin SFM** (fallback) | `engine.py` | Hand-rolled SFM-lite (below). Used when the JuPedSim wheel is unavailable or the run fails; `"engine": "builtin-sfm"`. |
+| **JuPedSim** (primary) | `engine_jupedsim.py` | Academically validated SFM (Helbing & Molnár 1995, DOI 10.1038/35035023) from FZ Jülich — LGPLv3, pip-installable. Used when the wheel imports and its run does not raise; `"engine": "jupedsim-1.4.2"` in every payload (version as installed). |
+| **Builtin SFM-lite** (fallback) | `engine.py` | Hand-rolled SFM-lite (below), hard-walled and fully deterministic. Used when the JuPedSim wheel is unavailable or a jupedsim run raises; `"engine": "builtin-sfm"`. |
 
 Both engines implement the identical `run_simulation(inputs, config) -> dict`
-contract — the frontend and DB schema never see the difference. Engine runs are
-offloaded to a worker thread (`anyio.to_thread`) so the FastAPI event loop
-stays free.
+contract with `engine_model: "social-force-model"` — the frontend and DB schema
+never see the difference. Engine runs are offloaded to a worker thread
+(`anyio.to_thread`) so the FastAPI event loop stays free.
 
-**JuPedSim adapter notes:** internal dt 0.01 s (evacuations) / 0.02 s (crowd
-phases); exit stages float just inside each door opening (verified requirement);
-zone anchors project out of placement holes for waypoint routing; arrival
-tracking with a growing radius + forced completion mirrors the builtin semantics;
-SFM's soft walls are guarded by an out-of-bounds recovery handler.
+## Scenario model (Sim_EventPhase)
 
-## Occupant state: seated vs. walking (added 2026-08-20)
+`Sim_EventPhase` stores one of four canonical scenarios verbatim.
+`Sim_ZoneDistribution` is **always** a destination/participation split of the
+occupants, never an origin split — origins come from the seating plan (Arrival is
+the exception: everyone streams in through the entrance).
+
+| Scenario | Distribution keys | Behavior |
+|---|---|---|
+| `Arrival & Settling` | not consumed (`queue` accepted; empty allowed) | Attendees stream in through the entrance one at a time (0.12 s per attendee — see Engines), walk to the nearest check-in desk's line, queue, and take **their own seat** once served. When a line is full the overflow waits in a **dispersed holding area** around the desks and retries as slots free instead of pressing in. With no check-in asset in the layout, nobody queues: the unseated step aside to the post point and stand it out. |
+| `Circulation & Activity` | `{food, booth, stage, comfort, exit, seated}` | Occupants start seated; each share does exactly one thing. `food` queues at the nearest buffet and returns to its own seat; `booth` tours the exhibition (nearest booth first, then a co-prime stride, holding `dwell_s` at every stop) and returns to its own seat; `stage` gathers at the nearest stage; `comfort` walks to the comfort room; `exit` leaves through the nearest door (a casual leaving, no RSET); `seated` sits the transition out. |
+| `Disperse` | `{exit, stay}` | Casual end-of-event leaving: the `exit` share walks out through the nearest door; `stay` sits it out. No RSET — nothing was evacuated under threat. |
+| `Evacuation` | `{exit, stay}` | The `exit` share evacuates past the nearest door and RSET is measured (last exit time); `stay` sits it out and is reported as `seated_static_count` — the "did not evacuate" safety finding. |
+
+The run-request router accepts only a scenario's own keys plus the legacy `seated`
+synonym of `stay`; a non-empty distribution must total 100 ± 1. An unknown phase
+name is rejected with a 400. Direct engine calls resolve unknown/blank phases to
+`Evacuation` (the safe default) and ignore any distribution keys the scenario does
+not consume.
+
+**Legacy aliases.** Rework runs and old clients used conference phase names. They
+are read-time aliases, so old runs keep resolving to the scenario that replaced
+them; only the canonical name is ever stored or reported:
+
+| Stored/legacy phase | Resolves to |
+|---|---|
+| `Registration` | `Arrival & Settling` |
+| `Lunch Break` | `Circulation & Activity` |
+| `Keynote Rush` | `Circulation & Activity` |
+| `Event Close` | `Evacuation` |
+
+Pre-rework runs stored `{food, comfort, exit}` for every phase. In the exit
+scenarios those keys encoded *origins*, so they route through the canonical
+buckets with 100% participation — the honest reproduction of what those runs
+actually simulated. The legacy `seated` key reads as `stay` wherever `stay` is
+the canonical stay-put key (`Lunch Break`/`Keynote Rush` runs keep `seated` as
+their real residual key because `Circulation & Activity` declares it).
+
+## Asset identity → activity roles (Asset_BehaviorRules)
+
+`Asset_BehaviorRules` (KB Table 10, TEXT holding JSON) is normalized by
+`parse_behavior_rules` into the engine's role model:
+
+| Value | Normalized to | Meaning |
+|---|---|---|
+| `{"seats": 10, "seat_radius": 0.55}` | `seating` | 10 seat points ringing the asset footprint, 0.55 m outside it |
+| `{"type": "queue", "zone": "registration", "service_s": 10}` | role `queue` | a service point occupants line up at; `zone` is `registration` or `food` |
+| `{"type": "dwell", "zone": "booth", "dwell_s": 120}` | role `dwell` | a browsing booth; visitors hold `dwell_s` at each stop; `zone` is `booth` |
+| `{"type": "attract", "zone": "stage"}` | role `attract` | a gathering point; `zone` is `stage` |
+| `{"type": "barrier"}` | `barrier` | obstacle only |
+| `{"type": "booth", "dwell_s": 120}` (legacy) | role `dwell`, zone `booth` | the pre-022 spelling of a browsing booth |
+
+Parsing rules:
+
+- **An explicit role type wins.** An admin who marks a table as a barrier keeps it
+  a barrier. A `queue`/`dwell`/`attract` role paired with a zone it cannot claim
+  (`queue` → registration|food, `dwell` → booth, `attract` → stage) is discarded
+  and the asset re-classifies by name, so a placement can never carry a role no
+  anchor could serve. A role rule with no zone is classified by name too.
+- **Name-keyword fallback.** A barrier, an unrecognized type, or no rules at all
+  falls back to keywords matched case-insensitively against the placement label
+  and asset name (the shipped catalog predates migration 022, so the asset's
+  identity is all that is left to classify it):
+  `registration|reception|check-in` → queue/registration;
+  `buffet|food|catering|canteen` → queue/food;
+  `stage|platform` → attract/stage; `booth|exhibit` → dwell/booth.
+- **Seating.** Declared `seats` (capped at 40 per asset) or an `N-seater` name
+  (e.g. `Round Table (10-seater)`) makes the asset `seating` — exactly as the
+  module behaved before it grew a role concept. A role consumes the asset's
+  identity, so declared seats are not consumed by a queue/dwell/attract asset.
+- **Clamps.** `service_s` 1–120 s (defaults: registration 10 s, food 12 s);
+  `dwell_s` 10–1800 s (default 120 s); `seat_radius` 0.2–2.0 m.
+
+**Migration 022** (`backend/migrations/022_asset_simulation_roles.sql`) gives the
+shipped catalog explicit roles, guarded on the exact legacy seed value so admin
+edits are never overwritten:
+
+| Catalog asset | New value |
+|---|---|
+| Registration Desk | `{"type": "queue", "zone": "registration", "service_s": 10}` |
+| Buffet Station | `{"type": "queue", "zone": "food", "service_s": 12}` |
+| Stage Platform (Small/Large) | `{"type": "attract", "zone": "stage"}` |
+| Exhibition Booth (3x3m) | `{"type": "dwell", "zone": "booth", "dwell_s": 120}` |
+
+**Multiple assets of a kind split the crowd by nearest assignment.** Each occupant
+is assigned to the nearest anchor *measured from its own origin* (spawn point, or
+seat for booth tours), not to the shortest line — deterministic and explainable,
+accepted v1 behavior. Anchors are in placement order (the router loads placements
+ordered by `AsstP_ID`) and ties keep the earliest index, so a tie anchors on the
+first-placed (lowest placement id) asset. Booth tours start at the nearest booth
+and stride through the hall with a step co-prime to the booth count (7, increased
+until co-prime), so every booth is visited exactly once and consecutive visitors
+spread across the exhibition.
+
+## Destination resolution (anchors, overrides, provenance)
+
+`resolve_zone_anchors` resolves every activity zone through the same priority
+chain in both engines:
+
+1. **Placed assets** — each matching placement contributes one anchor at its
+   centre, in placement order. Several buffets therefore yield several food
+   anchors (the zone is the union of them). Zones: `food`, `registration`,
+   `stage`, `booth` from roles; `comfort` is a facility and never an asset.
+2. **Planner override** — a `Sim_SpawnPoints` entry
+   `{"zone": "...", "x": ..., "y": ...}` replaces the zone's **whole anchor list**
+   with that single point (`zone_sources` reports `override`).
+3. **Geometric fallback** — used only when neither asset nor override exists:
+   `registration` = entrance door centre, `food` = (0.8·W, 0.2·H),
+   `stage` = (0.5·W, 0.25·H), `comfort` = (0.2·W, 0.85·H),
+   `booth` = (0.5·W, 0.5·H).
+
+Exit doors are every door typed `exit` **or** `entrance` (most people leave the
+way they came in); a venue with neither falls back to all doors. Exit anchors are
+door centre coordinates.
+
+The run payload carries the resolver's provenance so the UI can qualify a result:
+
+- `zone_anchors` — the primary point per zone plus every exit centre.
+- `zone_sources` — per zone: `asset`, `override`, `fallback`, or `none` for
+  activities the scenario never consumes (even when assets for them are placed).
+- `zone_assets` — every asset-derived anchor per zone. This is layout
+  information, not a participation claim.
+
+The capabilities endpoint (`GET /simulation/projects/{id}/capabilities`) uses the
+same resolver, so the run-setup UI's markers can never disagree with where a run
+sends people. Asset-gated activities (`food`, `booth`, `stage`) are unavailable
+when their source is `fallback`; a run that still gives such a zone a non-zero
+share gets a caveat in the completion notification and the export ("no booth
+asset placed — the booth zone used the default position"). Reopened analytics
+carry `zone_sources`/`zone_assets` too, so the caveat survives a page reload.
+
+**Dynamic primary zone.** The bottleneck and peak-crowd metrics watch one zone
+per scenario: `registration` for Arrival, `exit` for Disperse/Evacuation. For
+`Circulation & Activity` there is no single destination, so the largest
+participant bucket leads — checked in the fixed order `booth`, `stage`, `food`,
+`comfort`, ties to the earlier key — and with no activity bucket active (everyone
+seated) the exits are the fallback watch zone.
+
+**Booth tours count as reached at the first dwell completion.** A visitor holds
+`dwell_s` inside a booth's arrival radius before moving on; the moment its first
+dwell completes the visitor is "reached" (`arrived_at`), even when the remaining
+stops are cut off by the 5-minute cap. The later stops only enrich the heatmap.
+
+## Occupant state: seated vs. walking
 
 Every occupant is either **seated** or **walking**, and the two are counted
-differently. Before this, every occupant was a walking particle for the whole
-run and a 10-seat banquet table was a wall — so a 250-person Lunch Break
-simulated 250 people walking at once, and every density figure and heatmap
-hotspot was inflated by the ~80% of the room that should have been sitting.
-
-**Where seats come from.** `Asset_BehaviorRules` (KB Table 10, TEXT,
-*"Interaction/proximity rules for the solver"*) holds JSON:
-
-| Value | Meaning |
-|---|---|
-| `{"seats": 10, "seat_radius": 0.55}` | seating: 10 seat points ringing the asset, 0.55 m outside its footprint |
-| `{"type": "booth", "dwell_s": 120}` | exhibition booth. **v1: obstacle only** — `dwell_s` round-trips but no phase consumes it (the trade-exhibition browsing phase is not built) |
-| `{"type": "barrier"}` | stage / desk / signage — obstacle only, as every placement used to be |
-
-No rules? The loader falls back to an explicit `N-seater` in `Asset_Name` (the
-shipped catalog names them that way), then to obstacle-only. A project whose
-assets declare nothing therefore simulates exactly as it did before — see the
-`unseated-legacy` scenario in `validation/verify_determinism.py`.
-
-**Seat geometry.** `_seat_ring()` spaces N points evenly around the rect
-perimeter, offset outward by `seat_radius`. Zero RNG: the ring's starting
-offset is a fraction of the perimeter derived from the rect origin through the
-same SQ2/SQ3 fractional sequence the spawn jitter uses. Seats closer than
-`SEAT_MIN_SPACING` (0.5 m) to an already-emitted seat are dropped, so an
-over-wide `seat_radius` or shoulder-to-shoulder tables honestly *reduce
-capacity* instead of producing a plan nobody can sit in. Occupants are matched
-to seats through a co-prime-stride permutation so the distribution's buckets
-spread across the whole seating plan rather than filling the first table.
-
-**What "seated" costs and buys.**
+differently:
 
 | | Seated occupant | Walking occupant |
 |---|---|---|
@@ -62,54 +175,43 @@ spread across the whole seating plan rather than filling the first table.
 | Heatmap + bottleneck + `Far_MaxCrowdCount` | **not counted** | counted |
 | Playback frames | drawn, clustered at the tables | drawn |
 | Occupant load (RA 9514) | **counted** | counted |
-| `crowd_reach_percent` / `Far_AvgTimeToZone` | excluded when it never took part (`seated_static_count`) | counted |
+| `crowd_reach_percent` / `Far_AvgTimeToZone` | excluded when it took no part (`seated_static_count`) | counted |
 
+**Where seats come from.** Seats are declared in `Asset_BehaviorRules` (see the
+role table above) or by an `N-seater` asset name. `_seat_ring()` spaces N seat
+points evenly around the rect perimeter, offset outward by `seat_radius`. Zero
+RNG: the ring's starting offset is a fraction of the perimeter derived from the
+rect origin through the same SQ2/SQ3 fractional sequence the spawn jitter uses,
+and a rotated table turns its ring with it. Seats closer than
+`SEAT_MIN_SPACING` (0.5 m) to an already-emitted seat are dropped, so an
+over-wide `seat_radius` or shoulder-to-shoulder tables honestly *reduce
+capacity* instead of producing a plan nobody can sit in. Seats landing inside
+neighbouring furniture are projected to the nearest walkable point. Occupants
+are matched to seats through a co-prime-stride permutation so buckets spread
+across the whole seating plan instead of filling the first table.
+
+An occupant walks to its own seat with a fixed 0.8 m arrival radius (a chair is
+one specific point, not a zone — no growing radius, no crowd-join shortcut) and
+snaps onto it; from then on it is static: it does not repel walkers and
+accumulates no density, but it is drawn and counted in the occupant load.
 Modelling seated people as static rather than as slow agents is a v1
-simplification: they do not repel walkers. Both engines do it the same way,
-which is what keeps the identical `run_simulation(inputs, config)` contract
-honest — jupedsim cannot hold a crowd of agents motionless on their chairs
-without SFM shoving them off.
+simplification; both engines do it the same way, which is what keeps the shared
+contract honest — jupedsim cannot hold a crowd motionless on its chairs without
+SFM shoving them off.
 
-**Overflow.** When occupancy exceeds seat capacity the surplus stands. In the
-builtin engine they take the deterministic grid, projected clear of the
-furniture (they used to spawn *inside* tables and get shoved out on tick 1 — an
-artifact, not congestion). In the jupedsim adapter they come from the seeded
-packer with candidates that would land on a seated occupant rejected; without
-that rejection the add-time nudge walks them into the furniture and SFM ejects
-them (45 of 100 in a furnished 20x15 m test room). The surplus is reported as
+**Overflow (standing occupants).** When occupancy exceeds seat capacity the
+surplus stands. In the builtin engine the surplus takes the deterministic grid,
+projected clear of the furniture (they used to spawn *inside* tables and get
+shoved out on tick 1 — an artifact, not congestion). In the jupedsim adapter
+the surplus comes from the seeded jupedsim packer with candidates that would
+land on a seated occupant rejected, and a 0.35 m clearance from the geometry so
+SFM's soft walls do not eject them. The surplus is reported as
 `unseated_count`, a non-fatal finding in the same family as
 `spawn_failed_count` and `ejected_count`.
 
-## Sim_ZoneDistribution: a destination/participation split
+## Arrival queue model (survey-calibrated)
 
-The distribution is **always** a split of what occupants *do*. It never decides
-where anybody starts — origins come from the seating plan. Its keys are
-phase-specific, because one set of three sliders previously meant four
-different things (ignored in Registration, destinations in Lunch Break,
-*origins* in Keynote Rush and Event Close) with nothing in the UI to say so.
-
-| Phase | Keys | Meaning |
-|---|---|---|
-| `Registration` | — | ignored; everyone queues at the desk, then takes a seat. The UI says so instead of showing a live-looking slider. |
-| `Lunch Break` | `{food, comfort, exit}` | where each seated occupant goes. The food share queues at the buffet and returns to **its own seat**. |
-| `Keynote Rush` | `{stage, seated}` | share that stands up and rushes the stage; the rest stay in their chairs. |
-| `Event Close` | `{exit, seated}` | share that evacuates; the rest stay seated and are reported as **not evacuated** — a safety finding, not a bug. |
-
-Runs stored before this change used `{food, comfort, exit}` for every phase. In
-Keynote Rush and Event Close those keys encoded origins and the whole room took
-part, so a legacy payload maps to 100% participation — the honest reproduction
-of what those runs actually simulated. `Sim_ZoneDistribution` is still a
-percentage split in a TEXT column; no schema change (Table 17/18 untouched).
-
-## Queue / line-up behavior (survey-calibrated)
-
-Served and balked attendees now walk to **their own seat** rather than to a
-shared post point (Registration) or to the comfort room (Lunch food share);
-occupants with no seat still step aside to the post point and stay standing.
-
-Registration and Lunch food zones form **single-file queues at the placed
-asset** (native JuPedSim `QueueStage`; FIFO state machine in the builtin
-fallback). Parameters are calibrated from the project's own **Event Attendees
+Service parameters are calibrated from the project's own **Event Attendees
 Survey** (n = 46, KB appendix 32), which the manuscript cites as the source of
 SFM behavioral parameters:
 
@@ -118,60 +220,69 @@ SFM behavioral parameters:
 | Registration service | 10 s/person | Q7 — dominant 5–15 min dwell in the registration area |
 | Buffet service | 12 s/person | Q9 — dominant 5–15 min dwell at the food area |
 | Queue length | 15 slots × 0.8 m | visible line; spacing exceeds the SFM repulsion equilibrium so the line doesn't jam |
-| Balking | leave the line after 90 s without joining, or 240 s waiting | Q15 — 67.4% *avoid long queues and take another route / come back later* |
+| Balking | leave after 90 s approaching without joining, or 240 s waiting in line | Q15 — 67.4% *avoid long queues and take another route / come back later* |
 
-Queue geometry: the line extends from the asset front along the wall-aligned
-axis with the longest clear run (so a desk against a wall queues along the
-wall, never into it); served/balked agents walk to a post point 2.5 m
-perpendicular (Registration) or on to the comfort room (Lunch). Served times
-include the queue wait, so `Far_AvgTimeToZone` reflects realistic waiting.
-Agents still in line when the 5-minute phase window closes are reported
-honestly as unfinished. Q14 (41.3% feel crowded once they "weave around
-people") is the cited basis for the Flow Analytics density-warning threshold.
+- **Per-desk queues.** Arrival builds one queue per registration anchor, in
+  placement order, each with its own service clock (the asset's `service_s`, or
+  the 10 s survey default for an override/fallback anchor). An attendee picks the
+  nearest queue from where it activates. Circulation builds one queue per food
+  anchor the same way. When the registration source is `fallback` (no check-in
+  asset placed) there is no queue at all — the design says walk straight to
+  seats, and the unseated step aside to the post point.
+- **Queue geometry.** The line extends from the asset front along the cardinal
+  axis with the longest clear run (so a desk against a wall queues along the
+  wall, never into it). Served and balked attendees walk to **their own seat**;
+  occupants with no seat step aside to the post point (2.5 m perpendicular to
+  the line) and stay standing. Circulation's served/balked diners return to
+  their own seat, and unseated diners go to the comfort room.
+- **Staging spread.** Builtin attendees spawn jittered (spread 0.6 m) around the
+  entrance and stream in on the 0.12 s-per-attendee activation (below). The
+  jupedsim adapter stages up to 12 entry points in a 2×2 m box 1.6 m inside the
+  entrance door and recycles them; an add-time proximity failure defers that
+  attendee deterministically to a later tick.
+- **Dispersed holding area.** Overflow that cannot take a queue slot waits at its
+  own holding spot in a 1.5–4 m band around the primary desk (0.5 m minimum
+  spacing, rings packed nearest-first). When the band is full or blocked the scan
+  continues on a fixed grid over the whole venue, so every attendee still gets a
+  distinct spot. A holding attendee retries the line once it has settled at its
+  spot and a slot has freed; it never oscillates (a still-walking attendee keeps
+  its place). The jupedsim adapter models the same behavior with a per-attendee
+  holding waypoint and an admission gate: it switches the attendee into the
+  native `QueueStage` only when that queue's targeting count is below 15, which
+  prevents the mass switch a full queue cannot bounce back that used to crush the
+  line against the desk.
+- **Balking.** The 90 s / 240 s thresholds are per-attendee, spread ±40% by a
+  deterministic multiplier derived from the occupant index (√5 fractional
+  sequence, no RNG), so a crowd that starts waiting together stops waiting
+  gradually instead of abandoning in one synchronized stampede. A balked
+  attendee walks to its seat or post point; served times include the queue wait,
+  so `Far_AvgTimeToZone` reflects realistic waiting. Attendees still in line when
+  the 5-minute window closes are reported honestly as unfinished. Q14 (41.3%
+  feel crowded once they "weave around people") is the cited basis for the Flow
+  Analytics density-warning threshold.
 
-## Validation (defense evidence — `backend/validation/`)
+**Fix result (the old "Registration open issue" is resolved).** The dispersed
+holding area plus the admission gate removed the geometry ejections: on the
+furnished validation room (registration desk + tables, 100 occupants) Arrival now
+reaches **99.0% (jupedsim) / 98.0% (builtin)** with **0 ejected** in both
+engines. Before the rework the same jupedsim run lost ~90 of 100 attendees
+through the soft walls at ~10% reach.
 
-*Results are committed under `backend/validation/output/` (`*.json` / `*.md`)
-so the figures below can be checked against the repo. The multi-megabyte
-trajectory `.sqlite` files stay untracked — re-run the scripts to regenerate
-them. All four results below were re-verified after the run-integrity change
-above and are unchanged: that fix only affects runs whose physics actually
-failed.*
+## Engines
 
-- **RiMEA Test 6 (corner)**: 20/20 agents exit a 90° corner — PASS.
-- **RiMEA Test 12 (double bottleneck)**: 150/150 exit; the jam forms at the
-  FIRST bottleneck only (density 1.00 vs 0.72 p/m²) — PASS.
-- **Wuppertal 2018 bottleneck (DOI 10.34735/ped.2018.1)**: simulation
-  evacuation time **69.0 s vs experiment 66.2 s (4% deviation)**, N-t flow
-  curve RMSE 2.3 pedestrians.
-- **Seating model / slider semantics**: `validation/verify_seating.py` asserts,
-  for both engines, that every phase's distribution does what the UI says
-  (participation and destination counts match the promise), that a phase with
-  no walkers produces an empty heatmap, that seated occupants still hold the
-  occupant load, and that the seating plan is deterministic, non-overlapping
-  and clear of the furniture — PASS.
-- **Determinism**: both engines byte-identical across repeated runs
-  (`validation/verify_determinism.py`), over three scenarios — a full
-  evacuation, a seated Lunch Break, and an `unseated-legacy` project with no
-  `Asset_BehaviorRules` and a pre-fix `{food, comfort, exit}` payload.
+### Shared contract and selection
 
-*Re-verified on 2026-08-20 after the seating model landed: RiMEA 6 (20/20,
-median 17.82 s), RiMEA 12 (150/150, density 0.999 vs 0.723, jam at the first
-bottleneck), and Wuppertal (69.04 s vs 66.24 s, RMSE 2.27) are unchanged to the
-last decimal — those scripts drive jupedsim directly and never touch
-`app/simulation/`. The jupedsim `unseated-legacy` figures (RSET 17.1 s, 100%
-reach) also reproduce the committed baseline exactly. The builtin engine's
-Event Close numbers do move (RSET 16.3 s → 19.7 s) because its origins changed
-on purpose: occupants no longer start jittered around three anchors chosen by
-the distribution, so the farthest occupant is genuinely farther from an exit.*
+`router.py` prefers JuPedSim when the wheel imports, falls back to the builtin
+when it does not, and also falls back if a jupedsim run raises. Both engines are
+pure (plain dicts in/out, no DB or async I/O), single-threaded, and use no RNG:
+spawn jitter uses √2/√3 fractional sequences, seat/queue ordering uses co-prime
+permutations, percentage splits use largest-remainder rounding, and the jupedsim
+packer is seeded.
 
----
+### Builtin SFM-lite engine (fallback)
 
-## Builtin SFM-lite engine (fallback)
-
-## Model — Social Force Model (simplified Helbing & Molnár 1995)
-
-Unit-mass agents integrate three forces per tick:
+Simplified Helbing & Molnár 1995 social force model, unit-mass agents
+integrating three forces per tick:
 
 ```
 F_des = (V0 · ê − v) / TAU                      motive force toward current waypoint
@@ -181,9 +292,8 @@ v ← v + (F_des + F_obs + F_ped) · DT ;  |v| ≤ V_MAX ;  x ← x + v · DT
 ```
 
 Walls are solid except at door openings (segments split at door spans); placement
-rects get hard collision projection in addition to soft repulsion. Neighbor lookup
-uses a 1 m spatial hash. Zero RNG: spawn jitter uses √2/√3 fractional sequences and
-percentage splits use largest-remainder rounding.
+rects get hard collision projection in addition to soft repulsion (rotation
+included). Neighbor lookup uses a 1 m spatial hash (3×3 buckets).
 
 | Parameter | Value | Meaning |
 |---|---|---|
@@ -191,56 +301,87 @@ percentage splits use largest-remainder rounding.
 | `MAX_STEPS` | 3000 | 5-min cap — evacuations: agents left inside are reported as "did not evacuate" (safety finding, not a bug) |
 | `V0` | 1.3 m/s | desired walking speed (× user speed multiplier, clamped 0.25–3.0) |
 | `TAU` | 0.5 s | relaxation time |
+| `V_MAX_FACTOR` | 1.6 | speed clamp multiplier |
 | `A_W, B_W, R_W` | 8.0 / 0.25 / 0.45 m | obstacle repulsion strength / falloff / range |
 | `A_P, B_P, R_P` | 4.0 / 0.35 / 1.2 m | pedestrian repulsion strength / falloff / range |
 | `ZONE_RADIUS` | 3.0 m | base arrival radius |
-| `ZONE_CROWD_RADIUS` | 6.0 m | crowd footprint: arrival-radius cap, crowd-join gate, and metric counting radius (Far_MaxCrowdCount, per-minute zone snapshots) |
-| `MAX_AGENTS` | 600 | cap derived from Proj_Occupancy |
+| `ZONE_CROWD_RADIUS` | 6.0 m | crowd footprint: arrival-radius cap, crowd-join gate, and metric counting radius |
+| `CELL` | 1.0 m | heatmap cell |
+| `RECORD_STRIDE` | 5 ticks | playback frame every 0.5 s of sim time |
+| `MAX_AGENTS` | 600 | hard cap derived from `Proj_Occupancy` |
 
-## Event phases (Sim_EventPhase)
-
-| Phase | Behavior |
-|---|---|
-| `Registration` | Attendees stream in through the entrance door (~12/s), queue at the desk, and sit down once served |
-| `Lunch Break` | Everyone starts seated; the food share queues at the buffet and returns to its seat, the rest walk to the comfort room or leave, per the distribution |
-| `Keynote Rush` | Everyone starts seated; the `stage` share stands up and rushes the platform, the rest stay seated |
-| `Event Close` | Everyone starts seated; the `exit` share evacuates to the nearest exit door → RSET, the rest stay seated and are reported as not evacuated |
-
-Zone anchors resolve deterministically: user spawn points → placement label match
-(`buffet|food|catering`, `restroom|comfort|toilet`, `registration|reception|check-in`,
-`stage|platform`) → geometric fallback. Exit doors = door center coordinates.
-
-### Anti-jam rules (documented for the defense)
+**Anti-jam rules (documented for the defense):**
 
 - **Crowd-join**: arriving within 1.2 m of someone already settled in the same
-  zone (within 6 m of the anchor) counts as arriving — realistic for dense gatherings.
-- **Growing arrival radius**: 3 m → 6 m over 20 s of waiting — packed zones jam at
-  a repulsion equilibrium just outside the zone edge, so a fixed radius would
-  stall the last arrivals indefinitely.
+  zone (within 6 m of the zone's anchors) counts as arriving — realistic for
+  dense gatherings.
+- **Growing arrival radius**: 3 m → 6 m over 20 s of waiting (`ARRIVAL_GROWTH`
+  0.015 m/tick) — packed zones jam at a repulsion equilibrium just outside the
+  zone edge, so a fixed radius would stall the last arrivals indefinitely.
 - **Forced completion**: non-evacuation phases force-complete agents jammed for
-  150+ s (people do reach the buffet). *Event Close is exempt* — exit doors must
-  be physically crossed so RSET stays honest.
+  150+ s (people do reach the buffet). *Evacuation is exempt* — exit doors must
+  be physically crossed so RSET stays honest. Joined queue agents are exempt too
+  (waiting in line is their purpose; the balk clocks own them), and so is an
+  agent holding a booth dwell (it is doing exactly what it was told).
 
-## Metrics → FlowAnalyticsReport
+### JuPedSim adapter
 
-### Run integrity (added 2026-08-16)
+Wraps JuPedSim (Forschungszentrum Jülich) behind the same contract:
 
-SFM's walls are soft: under extreme crowd pressure JuPedSim can push an agent
-through the geometry boundary and raise a `RuntimeError`. That is a **failure
-of the run**, not an outcome for the agent.
+- **SFM everywhere** (`jps.SocialForceModel`) — matches the manuscript KB's
+  "Agent-Based Model using Social Force Model" claim.
+- **Internal dt** 0.01 s for `Evacuation` and `Arrival & Settling` (Evacuation
+  packs bodies at the doors; Arrival packs them in the queue holding band), 0.02 s
+  for the other scenarios; frames are emitted every 0.5 s of sim time, the same
+  playback stride as the builtin.
+- **Softened body-contact force for the queue scenarios only.** Arrival and
+  Circulation run `SocialForceModel(body_force=6000, friction=12000)` — 20×
+  softer than the published defaults (`1.2e5` / `2.4e5`). The social and motive
+  forces are untouched, so queueing/balking/walking semantics are unchanged;
+  the softer contact keeps explicit Euler from flinging packed queue bodies
+  through the walls at the affordable 0.01–0.02 s steps. **Disperse and
+  Evacuation keep the published defaults** so their results stay comparable with
+  earlier runs (and with the direct-driver validation suite).
+- **Exit stages** are 0.3 m-deep boxes floating just inside each door opening
+  (jupedsim requires exits fully inside the walkable area — flush or straddling
+  stages fail).
+- **Zone anchors** are projected to the nearest walkable point for waypoint
+  routing, but the output `zone_anchors` stays unprojected for frontend-marker
+  parity with the builtin engine.
+- **Seating parity**: seated occupants are never handed to the C++ core (and are
+  removed the moment they sit back down); their fixed positions are appended to
+  every recorded frame so playback shows them while physics/density see walkers
+  only.
+- **Native `QueueStage`** for Arrival and Circulation food queues, with the
+  holding-area retry and admission gate described above. Booth dwell is enforced
+  by the adapter's tracker (jupedsim has no per-stage dwell clock); tour stages
+  are added with no transitions and the tracker switches the agent to the next
+  stop.
+- **Streaming parity**: Arrival streams occupant `i` at tick `int(i * 1.2)` —
+  the builtin's literal formula at DT = 0.1 s, i.e. **0.12 s per attendee**
+  (~8.3 attendees/s). (An earlier revision of this file claimed a 1.2 s stagger
+  and a 10× engine mismatch; that was wrong — the activation has always been
+  `int(i * 1.2)` ticks in both engines.)
+- **Ejection handling**: SFM's walls are soft; under extreme crowd pressure
+  jupedsim can push an agent through the geometry boundary and raise. That is a
+  **failure of the run**, not an outcome: the agent is marked `ejected`, removed,
+  excluded from every success metric, and counted as not reached. If no agent
+  can be recovered the run ends at the cap-equivalent tick. `spawn_failed_count`
+  reports intended participants the model never placed.
 
-The handler previously marked each ejected agent as having *arrived at its
-destination*, which fed straight into `crowd_reach_percent`. The effect was
-that 37 of 49 stored runs reported exactly **100.0%** crowd reach — including a
-250-agent Keynote Rush in which 168 agents were ejected in the first seconds
-and `avg_time_to_zone` came out at 2.42 s, a physically impossible figure for
-crossing a 20 m room.
+## Metrics and run integrity (FlowAnalyticsReport)
 
-Ejected agents are now tracked separately, excluded from every success metric,
-and counted as *not reached* (the conservative reading for a safety tool). The
-same 250-agent scenario now reports **32.8%** with `ejected_count: 168`.
+### Run integrity
 
-Every payload therefore carries the run's own caveats:
+Ejected agents used to be marked as having *arrived*, which fed straight into
+`crowd_reach_percent` — historically 37 of 49 stored runs reported exactly
+**100.0%** crowd reach, including a 250-agent run in which 168 agents were
+ejected in the first seconds and `avg_time_to_zone` came out at 2.42 s, a
+physically impossible figure for crossing a 20 m room. Ejected agents are now
+tracked separately and counted as *not reached* (the conservative reading for a
+safety tool).
+
+Every payload carries the run's own caveats:
 
 | Field | Meaning |
 |---|---|
@@ -249,53 +390,104 @@ Every payload therefore carries the run's own caveats:
 | `occupant_load` | same head count, named for the RA 9514 / occupancy reading: seated occupants count here even though they never count toward density |
 | `seat_capacity` | seats the placed assets declare, after the min-spacing filter |
 | `unseated_count` | occupants with no seat — simulated standing, not an error |
-| `seated_static_count` | occupants that took no part in this phase (for Event Close: did not evacuate) |
+| `seated_static_count` | occupants that took no part in this phase (for Evacuation: did not evacuate) |
 | `participant_count` | occupants that took part — the denominator of `crowd_reach_percent` |
-| `spawn_failed_count` | agents never placed (minimum-spacing constraint, or never streamed in before the cap) |
-| `ejected_count` | agents lost through the geometry — simulation failures, excluded from success metrics |
+| `spawn_failed_count` | agents never placed (minimum-spacing constraint, or never streamed in before the cap); structurally 0 in the builtin engine |
+| `ejected_count` | agents lost through the geometry — simulation failures, excluded from success metrics and counted as not reached; structurally 0 in the builtin engine |
 
 A run where these are non-zero is reported as such in the completion
-notification and the CSV export rather than presented as a clean result. A high
-`ejected_count` means the scenario is not physically simulable at those
-parameters and the result should not be trusted.
+notification (warning severity for true run problems, an informational note for
+ordinary seating/fallback findings) and in the CSV/PDF export rather than
+presented as a clean result. A high `ejected_count` means the scenario is not
+physically simulable at those parameters and the result should not be trusted.
+
+### Metrics
 
 | Metric | Column | Definition |
 |---|---|---|
-| RSET | `Far_Rset` | last exit time (evacuation phases; NULL when nobody evacuates) |
-| ASET | `Far_Aset` | ⚠️ **placeholder, not a fire model.** `60 + 0.6·(W·H)` s — a linear function of floor area with no heat-release rate, ceiling height, or fire-growth coefficient. Reported as `aset_model: "placeholder-linear-area"`. Because it depends only on area, 47 of 49 stored runs share the identical value. **Do not present any RSET-vs-ASET verdict as fire engineering** until a t-squared growth model replaces it. |
-| Avg time to zone | `Far_AvgTimeToZone` | mean completion time of agents that reached their destination |
-| Crowd reach % | `Far_CrowdReachPercent` | `100 · reached / participants`, where *reached* = completed the destination the distribution assigned it (not arrival at one primary zone — with a per-occupant destination split those differ, and the two engines disagreed 2% vs 100% on the same run because of it). Occupants that sat the phase out are neither successes nor failures; they are reported as `seated_static_count`. |
-| Max crowd count | `Far_MaxCrowdCount` | peak **walking** agents within 6 m of the primary zone anchor (any exit center for Event Close) |
+| RSET | `Far_Rset` | last exit time — **Evacuation only** (NULL for every other scenario and when nobody exits). Disperse/Circulation exit legs are casual leavings, so they report exit flow without an RSET claim. This is the travel term only: fire-engineering RSET is detection + alarm + pre-movement + travel, and this engine measures only the last of those. |
+| ASET | `Far_Aset` | **placeholder, not a fire model.** `60 + 0.6·(W·H)` s — a linear function of floor area with no heat-release rate, ceiling height, or fire-growth coefficient. Reported as `aset_model: "placeholder-linear-area"`. Because it depends only on the room, every run in the same room shares the value. **Do not present any RSET-vs-ASET verdict as fire engineering** until a t-squared growth model replaces it. |
+| Avg time to zone | `Far_AvgTimeToZone` | mean completion time (`arrived_at`) of agents that finished their assigned journey; includes queue waiting |
+| Crowd reach % | `Far_CrowdReachPercent` | `100 · finished / participants`, where *finished* = completed the destination the distribution assigned (arrival, exit crossing, or first booth dwell). Occupants that sat the phase out are neither successes nor failures (`seated_static_count`); ejected agents count as not reached. |
+| Max crowd count | `Far_MaxCrowdCount` | peak **walking** agents within 6 m of the primary zone's anchors (any exit centre when the primary zone is `exit`), checked every tick |
 | Nearest exit dist | `Far_NearestExitDist` | mean straight-line spawn→nearest-exit distance |
-| Bottleneck | `Far_Bottleneck` | `{cell, count, zone, step}` — highest simultaneous 1 m² cell occupancy |
+| Bottleneck | `Far_Bottleneck` | `{cell, count, zone, step}` — highest simultaneous 1 m² cell occupancy (walkers) |
 
-Per-minute chart series = crowd snapshots every 5 s of sim time, carrying the
-walking crowd (`active`), the seated head count (`seated`), and per-zone
-counts of walkers only. Heatmap = time-averaged density per 1 m² cell over
-**walking** agents, normalized for the frontend ramp.
+### Charts, heatmap and per-minute zones
 
-## Known open issue: Registration under the JuPedSim engine
+- **Per-minute series** = crowd snapshots every 5 s of sim time carrying the
+  walking crowd (`active`), the seated head count (`seated`), and per-zone counts
+  of walkers only for `food`, `comfort`, `registration`, `stage`, `booth` and
+  `exit`. Zones are inclusive of the rework: `booth` is a first-class series (the
+  web charts and the CSV export label it explicitly). Membership is proximity
+  (≤ 6 m) to **any** anchor of the zone — several buffets are one `food` zone —
+  falling back to the primary anchor when no asset anchors it; an occupant counts
+  in the first activity zone it matches (fixed `ACTIVITY_ZONES` order: food,
+  comfort, registration, stage, booth) and exits are counted separately.
+- **Heatmap** = time-averaged density per 1 m² cell over **walking** agents
+  only, normalized for the frontend ramp.
+- **Playback** = flat `[x1,y1,x2,y2,...]` frames every 0.5 s; seated occupants
+  are drawn (appended at the tail of each frame), walkers accumulate density.
+  The record stride doubles automatically past a 400,000-number budget so a
+  stuck run cannot blow up the payload.
 
-On a furnished room, streaming ~100 attendees at 12/s into a 15-slot line
-presses the whole arriving crowd against the desk and SFM's soft walls eject
-most of it: 90 of 100 agents lost, `crowd_reach_percent` 10%. The builtin
-engine, whose walls are hard, completes the same scenario at 94%.
+**Zone-fallback caveats.** Asset-gated zones (`food`, `booth`, `stage`) can run
+on their geometric fallback when the layout places no asset for them. The
+capabilities endpoint marks such sliders unavailable; a run that still assigns
+them a non-zero share carries `zone_sources: {zone: "fallback"}` and a caveat in
+the completion notification and export, so the fraction that "went to the
+buffet" is never silently read as asset-driven.
 
-This predates the seating model — HEAD ejected 93 of 100 on the identical
-layout — and it is **reported, not hidden**: `ejected_count` excludes those
-agents from every success metric, the completion notification carries the
-caveat, and `validation/verify_seating.py` raises a run-integrity warning.
-Reducing the streaming spawn to a rotating set of 12 entry points (rather than
-packing all N into a 2×2 m box, where the packer gave up and stacked them)
-improved an unfurnished room from 20% to 42% reach, but the real fix is a
-dispersed holding area for attendees who cannot join the line — a separate
-change to the queue model, not to the seating model. **Until then, treat
-JuPedSim Registration results on a furnished venue as unusable and read the
-builtin figures instead.**
+## Validation (defense evidence — `backend/validation/`)
+
+*Results are committed under `backend/validation/output/` (`*.json` / `*.md`) so
+the figures below can be checked against the repo. The multi-megabyte trajectory
+`.sqlite` files stay untracked — re-run the scripts to regenerate them.
+`run_rimea.py` and `run_wuppertal.py` drive jupedsim directly and never touch
+`app/simulation/`, so their results are unchanged by the asset-driven rework
+(Disperse/Evacuation keep the published SFM defaults on purpose).*
+
+- **RiMEA Test 6 (corner)**: 20/20 agents exit a 90° corner (exit times
+  10.08–24.56 s, median 17.82 s) — PASS.
+- **RiMEA Test 12 (double bottleneck)**: 150/150 exit; the jam forms at the
+  FIRST bottleneck only (mean density 0.999 vs 0.723 pedestrians/m²) — PASS.
+- **Wuppertal 2018 bottleneck (DOI 10.34735/ped.2018.1)**: simulation
+  evacuation time **69.04 s vs experiment 66.24 s** (4.2% deviation), N-t flow
+  curve RMSE 2.27 pedestrians.
+- **Determinism**: `validation/verify_determinism.py` runs four scenarios —
+  `Arrival & Settling` (furnished desk + tables), `Circulation & Activity`
+  (buffets + booths + stage), `Evacuation`, and a `legacy-alias` run where a
+  pre-fix `Lunch Break` `{food, comfort, exit}` payload must reproduce
+  `Circulation & Activity` fed the mapped keys — twice per engine. Both engines
+  are byte-identical across repeats (metrics, playback frames, heatmap) and the
+  alias matches its canonical run in both. Committed: `output/determinism.json`.
+- **Seating / scenario semantics**: `validation/verify_seating.py` — all 12
+  canonical distribution cases match their UI promise in **both** engines
+  (participation and destination counts; Arrival's distribution is inert), layout
+  gating reports `asset` vs `fallback` sources, a scenario with no walkers
+  produces an empty heatmap, seated occupants still hold the occupant load, a
+  pure-booth tour reaches only after its first `dwell_s` completes (**62.06 s
+  jupedsim / 63.64 s builtin** against a 60 s dwell), and the 80-seat plan is
+  deterministic with 0.821 m minimum seat spacing and no seat inside furniture.
+  Committed: `output/seating_model.json`.
+- **Arrival run integrity (the old open issue, now fixed)**: on the furnished
+  room that used to eject ~90 of 100 attendees under JuPedSim at ~10% reach,
+  both engines complete with **0 ejected** and **99.0% (JuPedSim) / 98.0%
+  (builtin)** crowd reach.
+
+**ASET remains a placeholder.** `aset_model: "placeholder-linear-area"`; the
+model caveat above still applies to every run and every export. ASET was not
+reworked and must not be presented as a fire model.
 
 ## Performance
 
-Synchronous engine run: ~0.8 s (Event Close, 300 agents) to ~7 s (dense crowd
-phases, 300 agents, 2.5 min of sim time) in CPython — acceptable for a prototype;
-the UI shows a "Simulating…" state during the POST. Playback payload (600 recorded
-frames × N agents) is stored as JSON under `backend/storage/simulation/`.
+Engine runs are synchronous — the web UI shows a "Simulating…" state during the
+POST — and are offloaded to a worker thread server-side. The direct-jupedsim
+validation drivers carry their own wall-clock figures in the committed
+artifacts: Wuppertal (75 pedestrians, ~70 s sim time) 9.31 s; RiMEA Test 12
+(150 agents, 169.2 s sim time) 27.22 s; RiMEA Test 6 (20 agents, 24.6 s sim
+time) 0.4 s. Packed contact scenarios cost more at the fine integration steps
+(dense `dt = 0.01` runs take minutes of wall time); the builtin CPython engine
+runs the same scenarios without C++ and is the slower of the two on dense
+crowds, which is acceptable for a prototype. Playback payloads (recorded frames
+× agents) are stored as JSON under `backend/storage/simulation/`.

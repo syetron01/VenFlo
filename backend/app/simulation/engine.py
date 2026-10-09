@@ -1268,8 +1268,10 @@ def run_simulation(inputs, config):
     if scenario == "Arrival & Settling":
         # Check-in queues: one per registration desk, each with its own line
         # geometry and survey-calibrated service clock (survey Q7/Q9/Q15).
-        # Attendees stream in through the entrance on the existing 1.2 s
-        # stagger and walk to the nearest desk's line; when the line is full
+        # Attendees stream in through the entrance on the existing stagger:
+        # occupant i activates at tick int(i * 1.2) with DT = 0.1 s, i.e. one
+        # attendee every 0.12 s (NOT 1.2 s). They walk to the nearest desk's
+        # line; when the line is full
         # they wait at a dispersed holding spot around the first desk and
         # retry when a slot frees instead of pressing in. Served and balked
         # attendees walk to their own seat, or aside to the post point.

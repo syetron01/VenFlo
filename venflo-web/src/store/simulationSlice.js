@@ -7,8 +7,9 @@ import { simulationApi } from '../api/endpoints';
 // consume them directly.
 
 const initialState = {
-  runs: {},        // hydrated by fetchRuns, keyed by project id
-  analytics: {},   // hydrated by fetchAnalytics, keyed by run id
+  runs: {},          // hydrated by fetchRuns, keyed by project id
+  analytics: {},     // hydrated by fetchAnalytics, keyed by run id
+  capabilities: {},  // hydrated by fetchCapabilities, keyed by project id
   currentRunId: null,
   status: 'idle',
   error: null,
@@ -34,6 +35,18 @@ export const fetchRunsAsync = createAsyncThunk(
     try {
       const runs = await simulationApi.list(projId);
       return { projId, runs };
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const fetchCapabilitiesAsync = createAsyncThunk(
+  'simulation/fetchCapabilitiesAsync',
+  async (projId, { rejectWithValue }) => {
+    try {
+      const data = await simulationApi.capabilities(projId);
+      return { projId, data };
     } catch (err) {
       return rejectWithValue(err.message);
     }
@@ -99,6 +112,10 @@ function payloadToAnalytics(data) {
     heatmap: data.heatmap || null,
     perMinute: data.per_minute || [],
     zoneAnchors: data.zone_anchors || null,
+    // Zone provenance — which anchors came from placed assets vs. geometric
+    // fallbacks. Both POST responses and GET analytics pass these top-level.
+    zoneSources: data.zone_sources || {},
+    zoneAssets: data.zone_assets || {},
     bottleneck: data.bottleneck || null,
     timesteps: data.timesteps || null,
   };
@@ -143,6 +160,14 @@ const simulationSlice = createSlice({
       })
       .addCase(fetchRunsAsync.rejected, (state, action) => {
         state.error = action.payload || 'Failed to load simulation runs';
+      })
+      // fetchCapabilitiesAsync
+      .addCase(fetchCapabilitiesAsync.fulfilled, (state, action) => {
+        const { projId, data } = action.payload;
+        state.capabilities[projId] = data;
+      })
+      .addCase(fetchCapabilitiesAsync.rejected, (state, action) => {
+        state.error = action.payload || 'Failed to load simulation capabilities';
       })
       // fetchAnalyticsAsync
       .addCase(fetchAnalyticsAsync.pending, (state) => {

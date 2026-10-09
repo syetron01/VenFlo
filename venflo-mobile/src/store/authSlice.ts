@@ -1,7 +1,7 @@
 import { createAsyncThunk, createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import { authApi } from '../api/endpoints';
 import { clearToken, setToken } from '../api/client';
-import type { UserOut } from '../api/types';
+import type { UserOut, UserPreferences } from '../api/types';
 
 interface AuthState {
   currentUser: UserOut | null;
@@ -152,8 +152,10 @@ const authSlice = createSlice({
       .addCase(updateProfileAsync.fulfilled, (state, action: PayloadAction<UserOut>) => {
         state.currentUser = action.payload;
       })
-      .addCase(updatePreferencesAsync.fulfilled, (state, action: PayloadAction<UserOut>) => {
-        state.currentUser = action.payload;
+      .addCase(updatePreferencesAsync.fulfilled, (state, action: PayloadAction<UserPreferences>) => {
+        if (state.currentUser) {
+          state.currentUser.User_Preferences = { ...state.currentUser.User_Preferences, ...action.payload };
+        }
       })
       .addCase(upgradeTierAsync.fulfilled, (state) => {
         if (state.currentUser) state.currentUser.User_Tier = 'premium';

@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import type { NativeStackScreenProps, NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useNavigation } from '@react-navigation/native';
 import { Alert, ScrollView, Share, TouchableOpacity, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import QRCode from 'react-native-qrcode-svg';
-import type { ProjectStackParamList } from '../../navigation/types';
+import type { ProjectStackParamList, RootStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchProject } from '../../store/projectSlice';
 import { shareApi } from '../../api/endpoints';
@@ -29,6 +30,7 @@ export default function ShareProjectScreen({ route }: Props) {
   const { projectId } = route.params;
   const dispatch = useAppDispatch();
   const prefs = useDateTimePrefs();
+  const rootNavigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
 
   const project = useAppSelector((state) => state.projects.projects.find((p) => p.Proj_ID === projectId) || state.projects.currentProject);
 
@@ -204,6 +206,15 @@ export default function ShareProjectScreen({ route }: Props) {
                 <PrimaryButton label="Share" onPress={handleShare} />
               </View>
             </View>
+
+            <TouchableOpacity
+              onPress={() => rootNavigation.navigate('ShareViewer', { token: activeLink.Shrlk_Token })}
+              className="mt-3 items-center rounded-lg border border-venflo-border py-2.5"
+            >
+              <AppText variant="body-semibold" tone="blue" className="text-[12px]">
+                Preview as viewer
+              </AppText>
+            </TouchableOpacity>
 
             <SectionHeader title="Change passcode" />
             <Card className="p-4">

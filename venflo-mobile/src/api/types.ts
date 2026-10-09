@@ -480,6 +480,68 @@ export interface ShareLinkOut {
 }
 
 /* ------------------------------------------------------------------ */
+/* Share Layout — public viewer payload (unauthenticated)               */
+/* ------------------------------------------------------------------ */
+
+export interface ShareMeta {
+  requires_passcode: boolean;
+}
+
+export interface ShareBriefExit {
+  id: string;
+  wall: 'top' | 'bottom' | 'left' | 'right';
+  type?: string | null;
+  /** Centre of the opening, in metres. */
+  x: number;
+  y: number;
+  width_m: number;
+  meets_min_width: boolean;
+}
+
+export interface ShareBriefPlacement {
+  id: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rotation?: number;
+  label?: string | null;
+  category?: string | null;
+  name?: string | null;
+}
+
+export interface ShareBrief {
+  venue: {
+    project_name?: string | null;
+    venue_name?: string | null;
+    width_m: number;
+    height_m: number;
+    floor_area_sqm: number;
+    event_date?: string | null;
+  };
+  occupancy: {
+    expected?: number | null;
+    code_maximum?: number | null;
+    over_capacity?: boolean;
+  };
+  exits: ShareBriefExit[];
+  exit_count: number;
+  exit_width_min_m?: number | null;
+  compliance: {
+    safety_score?: number | null;
+    last_checked_at?: string | null;
+    unresolved_total?: number;
+    unresolved_critical?: number;
+  };
+  layout: {
+    placements: ShareBriefPlacement[];
+    windows: Window[];
+    doors: Door[];
+  };
+  generated_at: string;
+}
+
+/* ------------------------------------------------------------------ */
 /* Project version history (stats)                                      */
 /* ------------------------------------------------------------------ */
 

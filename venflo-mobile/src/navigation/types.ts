@@ -37,6 +37,7 @@ export type AppTabParamList = {
 export type RootStackParamList = {
   Auth: NavigatorScreenParams<AuthStackParamList>;
   App: NavigatorScreenParams<AppTabParamList>;
+  ShareViewer: { token: string };
 };
 
 declare global {

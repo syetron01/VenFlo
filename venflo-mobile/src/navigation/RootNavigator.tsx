@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
 import { DefaultTheme, NavigationContainer, useNavigationContainerRef } from '@react-navigation/native';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import * as Linking from 'expo-linking';
 import { ActivityIndicator, View } from 'react-native';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import { fetchProfile, logout, setBootstrapped } from '../store/authSlice';
@@ -8,6 +10,23 @@ import { LANDSCAPE_ROUTES, lockPortrait } from '../utils/orientation';
 import { useTheme } from '../theme/ThemeProvider';
 import AuthStack from './AuthStack';
 import AppTabs from './AppTabs';
+import ShareViewerScreen from '../screens/share/ShareViewerScreen';
+import type { RootStackParamList } from './types';
+
+const Stack = createNativeStackNavigator<RootStackParamList>();
+
+/**
+ * `venflo://r/<token>` opens the public Share Layout viewer, logged in or not —
+ * the screen is registered beside the auth/app trees rather than inside them.
+ */
+const linking = {
+  prefixes: [Linking.createURL('/'), 'venflo://'],
+  config: {
+    screens: {
+      ShareViewer: 'r/:token',
+    },
+  },
+};
 
 export default function RootNavigator() {
   const dispatch = useAppDispatch();
@@ -56,10 +75,18 @@ export default function RootNavigator() {
     <NavigationContainer
       ref={navigationRef}
       theme={navTheme}
+      linking={linking}
       onReady={syncOrientation}
       onStateChange={syncOrientation}
     >
-      {isAuthenticated ? <AppTabs /> : <AuthStack />}
+      <Stack.Navigator screenOptions={{ headerShown: false }}>
+        {isAuthenticated ? (
+          <Stack.Screen name="App" component={AppTabs} />
+        ) : (
+          <Stack.Screen name="Auth" component={AuthStack} />
+        )}
+        <Stack.Screen name="ShareViewer" component={ShareViewerScreen} />
+      </Stack.Navigator>
     </NavigationContainer>
   );
 }

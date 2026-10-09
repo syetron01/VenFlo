@@ -25,7 +25,9 @@ import type {
   ProjectVersionOut,
   ReportCreate,
   ReportOut,
+  ShareBrief,
   ShareLinkOut,
+  ShareMeta,
   SimulationAnalytics,
   SimulationConfig,
   SimulationRunOut,
@@ -57,7 +59,7 @@ export const authApi = {
     apiFetch<UserOut>('/auth/me', { method: 'PUT', body: data }),
 
   updatePreferences: (data: Partial<UserPreferences>) =>
-    apiFetch<UserOut>('/auth/me/preferences', { method: 'PUT', body: data }),
+    apiFetch<UserPreferences>('/auth/me/preferences', { method: 'PUT', body: data }),
 
   upgradeTier: () => apiFetch<{ detail: string; tier: string }>('/auth/me/upgrade-tier', { method: 'POST' }),
 };
@@ -192,5 +194,15 @@ export const shareApi = {
     apiFetch<ShareLinkOut>(`/share/projects/${projId}/links/${linkId}`, {
       method: 'PATCH',
       body: { passcode: passcode ?? null },
+    }),
+
+  // Public viewer — no account required. `meta` reveals only whether a
+  // passcode is needed; `brief` returns the shared layout document.
+  meta: (token: string) => apiFetch<ShareMeta>(`/share/${token}/meta`),
+
+  brief: (token: string, passcode?: string | null) =>
+    apiFetch<ShareBrief>(`/share/${token}/brief`, {
+      method: 'POST',
+      body: { passcode: passcode || null },
     }),
 };

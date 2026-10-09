@@ -82,6 +82,17 @@ export interface CanvasViolation {
   ruleMetric?: string | null;
 }
 
+export interface CanvasExitMarker {
+  id: string;
+  wall: 'top' | 'bottom' | 'left' | 'right';
+  /** Centre of the opening in metres along the wall. */
+  position: number;
+  width: number;
+  meetsMin: boolean;
+  /** Letter shown on the badge, matching the legend key. */
+  key: string;
+}
+
 interface FloorPlanCanvasProps {
   width: number;
   height: number;
@@ -90,6 +101,8 @@ interface FloorPlanCanvasProps {
   scale: number;
   placements?: CanvasPlacement[];
   violations?: CanvasViolation[];
+  /** Shared-layout exit overlay: opening tint + lettered badge. */
+  exitMarkers?: CanvasExitMarker[];
   heatmap?: HeatmapData | null;
   travelTrace?: TravelTrace | null;
   crowdPath?: string | null;
@@ -115,6 +128,7 @@ export default function FloorPlanCanvas({
   scale,
   placements = [],
   violations = [],
+  exitMarkers = [],
   heatmap,
   travelTrace,
   crowdPath,
@@ -284,6 +298,46 @@ export default function FloorPlanCanvas({
                 </SvgText>
               </G>
             ) : null}
+          </G>
+        );
+      })}
+
+      {/* Shared-layout exit overlay: the opening tinted by code compliance,
+          with a lettered badge nudged into the room. */}
+      {exitMarkers.map((exit) => {
+        const halfW = (exit.width / 2) * scale;
+        const horiz = exit.wall === 'bottom' || exit.wall === 'top';
+        const gx = horiz ? exit.position * scale : exit.wall === 'left' ? 0 : W;
+        const gy = horiz ? (exit.wall === 'bottom' ? H : 0) : exit.position * scale;
+        const color = exit.meetsMin ? colors.green : colors.red;
+        const badge = {
+          top: [gx, gy + 19],
+          bottom: [gx, gy - 19],
+          left: [gx + 19, gy],
+          right: [gx - 19, gy],
+        }[exit.wall];
+        return (
+          <G key={`exit-${exit.id}`}>
+            <Line
+              x1={horiz ? gx - halfW : gx}
+              y1={horiz ? gy : gy - halfW}
+              x2={horiz ? gx + halfW : gx}
+              y2={horiz ? gy : gy + halfW}
+              stroke={color}
+              strokeWidth={6}
+              strokeLinecap="round"
+            />
+            <Circle cx={badge[0]} cy={badge[1]} r={11} fill={color} />
+            <SvgText
+              x={badge[0]}
+              y={badge[1] + 4}
+              fontSize={12}
+              fontWeight="bold"
+              fill="#FFFFFF"
+              textAnchor="middle"
+            >
+              {exit.key}
+            </SvgText>
           </G>
         );
       })}

@@ -15,6 +15,7 @@ export const LANDSCAPE_ROUTES = new Set([
   'Simulation',
   'FlowAnalytics',
   'ShareProject',
+  'ShareViewer',
   'Reports',
 ]);
 

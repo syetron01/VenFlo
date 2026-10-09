@@ -6,6 +6,8 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-na
 interface PinchZoomViewProps {
   children: ReactNode;
   style?: object;
+  /** Fired on a clean single tap (exclusive of the double-tap reset). */
+  onSingleTap?: () => void;
 }
 
 export interface PinchZoomHandle {
@@ -27,7 +29,7 @@ const STEP = 1.35;
  * The imperative handle drives the viewer's +/- /fit toolbar buttons.
  */
 const PinchZoomView = forwardRef<PinchZoomHandle, PinchZoomViewProps>(function PinchZoomView(
-  { children, style },
+  { children, style, onSingleTap },
   ref
 ) {
   const scale = useSharedValue(1);
@@ -88,7 +90,17 @@ const PinchZoomView = forwardRef<PinchZoomHandle, PinchZoomViewProps>(function P
       savedTranslateY.value = 0;
     });
 
-  const composed = Gesture.Simultaneous(pinch, pan, doubleTap);
+  const singleTap = Gesture.Tap()
+    .runOnJS(true)
+    .onEnd((_event, success) => {
+      if (success && onSingleTap) onSingleTap();
+    });
+
+  /* The single tap only exists where a screen asks for it, so viewers that
+     rely on child presses keep the old composition untouched. */
+  const composed = onSingleTap
+    ? Gesture.Simultaneous(pinch, pan, Gesture.Exclusive(doubleTap, singleTap))
+    : Gesture.Simultaneous(pinch, pan, doubleTap);
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: translateX.value }, { translateY: translateY.value }, { scale: scale.value }],

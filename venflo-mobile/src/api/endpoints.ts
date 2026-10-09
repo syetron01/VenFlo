@@ -29,6 +29,7 @@ import type {
   ShareLinkOut,
   ShareMeta,
   SimulationAnalytics,
+  SimulationCapabilities,
   SimulationConfig,
   SimulationRunOut,
   SimulationRunResult,
@@ -126,6 +127,10 @@ export const complianceApi = {
 
 export const simulationApi = {
   list: (projId: number) => apiFetch<SimulationRunOut[]>(`/simulation/projects/${projId}/runs`),
+
+  /** Scenario/activity model for the run-setup UI (premium + owner, server-gated). */
+  capabilities: (projId: number) =>
+    apiFetch<SimulationCapabilities>(`/simulation/projects/${projId}/capabilities`),
 
   create: (projId: number, config: SimulationConfig) =>
     apiFetch<SimulationRunResult>(`/simulation/projects/${projId}/runs`, { method: 'POST', body: config }),

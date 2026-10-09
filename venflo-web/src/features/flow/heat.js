@@ -23,7 +23,15 @@ export function formatSeconds(sec) {
 }
 
 export function zoneLabel(z) {
-  return { food: 'Food Area', comfort: 'Comfort Room', exit: 'Exit' }[z] || z;
+  const labels = {
+    food: 'Food Area',
+    comfort: 'Comfort Room',
+    exit: 'Exit',
+    booth: 'Exhibition Booths',
+    stage: 'Stage',
+    registration: 'Registration',
+  };
+  return labels[z] || z;
 }
 
 export const CHART_LAYOUT = { w: 280, h: 150, l: 26, r: 270, t: 8, b: 120 };

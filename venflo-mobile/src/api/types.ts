@@ -331,10 +331,44 @@ export interface SimulationRunResult {
   timesteps: Timesteps | null;
   per_minute: PerMinutePoint[];
   zone_anchors: ZoneAnchors | null;
+  /** Zone provenance: activity -> "asset" | "override" | "fallback" | "none". */
+  zone_sources?: Record<string, string>;
+  /** Every asset-derived anchor per activity, [[x, y], ...]. */
+  zone_assets?: Record<string, number[][]>;
   bottleneck: Bottleneck | null;
   metrics: SimulationMetrics;
   phase: string;
   config?: Record<string, unknown>;
+}
+
+/** One activity slider/row on the run-setup screen. `source`, `count` and
+ *  `anchors` are absent on residual keys ("stay seated" / "stay inside"). */
+export interface SimulationCapabilityKey {
+  key: string;
+  label: string;
+  available: boolean;
+  /** Where the run anchors this activity: "asset" | "override" | "fallback" |
+   *  "none" | "doors". */
+  source?: string;
+  count?: number;
+  anchors?: [number, number][];
+  service_s?: number;
+  dwell_s?: number;
+  /** True when the key is the auto-computed remainder of the split. */
+  residual?: boolean;
+}
+
+export interface SimulationScenarioCaps {
+  name: string;
+  note: string;
+  keys: SimulationCapabilityKey[];
+}
+
+/** `GET /simulation/projects/{id}/capabilities` (premium + owner only). */
+export interface SimulationCapabilities {
+  scenarios: SimulationScenarioCaps[];
+  seat_capacity: number;
+  occupancy: number;
 }
 
 export interface HeatmapData {
@@ -374,6 +408,10 @@ export interface FlowAnalyticsOut {
 export interface SimulationAnalytics extends FlowAnalyticsOut {
   per_minute?: PerMinutePoint[];
   zone_anchors?: ZoneAnchors | null;
+  /** Zone provenance: activity -> "asset" | "override" | "fallback" | "none". */
+  zone_sources?: Record<string, string>;
+  /** Every asset-derived anchor per activity, [[x, y], ...]. */
+  zone_assets?: Record<string, number[][]>;
   agent_count?: number | null;
   requested_occupancy?: number | null;
   spawn_failed_count?: number | null;

@@ -1,13 +1,19 @@
 export function runCaveats(run) {
   const integrity = run?.integrity || {};
+  const fallbackZones = Object.entries(run?.zoneSources || {})
+    .filter(([zone, source]) => source === 'fallback' && ['food', 'booth', 'stage'].includes(zone))
+    .map(([zone]) => zone);
   return [
     integrity.unseatedCount
       ? `${integrity.unseatedCount} occupant(s) had no seat and were simulated standing`
       : null,
     integrity.seatedStaticCount
-      ? (run?.phase === 'Event Close'
+      ? (run?.phase === 'Evacuation'
         ? `${integrity.seatedStaticCount} occupant(s) stayed seated and did not evacuate`
         : `${integrity.seatedStaticCount} occupant(s) stayed seated and took no part in this phase`)
+      : null,
+    fallbackZones.length
+      ? `No ${fallbackZones.join('/')} asset placed — the run used a default position for that zone`
       : null,
     integrity.ejectedCount
       ? `${integrity.ejectedCount} agent(s) lost to the geometry — excluded from the results`

@@ -104,7 +104,7 @@ export default function FlowAnalytics() {
   const perMinute = a?.perMinute || [];
   const bottleneck = a?.bottleneck || report?.Far_Bottleneck || null;
   const agentCount = a?.agentCount ?? 0;
-  const zoneDist = selectedRun?.Sim_ZoneDistribution || { food: 0, comfort: 0, exit: 0 };
+  const zoneDist = selectedRun?.Sim_ZoneDistribution || {};
   const { peakPoint } = crowdSeries(perMinute);
 
   // After the hooks, never before them - an early return above would change the

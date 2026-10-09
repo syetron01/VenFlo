@@ -77,7 +77,7 @@ export default function RunStatsCards({ report, agentCount = 0 }) {
         <div className="text-[11px] leading-relaxed text-venflo-text-soft">
           {rset != null
             ? `${rset < aset ? 'All occupants evacuated within the available safe egress time.' : 'Evacuation exceeds the available safe egress time — revise the layout.'}`
-            : 'Run an Event Close simulation to compute the evacuation time.'}
+            : 'Run an Evacuation simulation to compute the evacuation time.'}
         </div>
       </div>
     </>

@@ -1,71 +1,109 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { Stage, Layer, Group, Rect, Text, Circle, Shape } from 'react-konva';
 import BlueprintVenue from '../canvas/BlueprintVenue';
 import { fetchPlacementsAsync } from '../../store/projectSlice';
 import {
-  createRunAsync, fetchRunsAsync, fetchAnalyticsAsync, setCurrentRun,
+  createRunAsync, fetchRunsAsync, fetchCapabilitiesAsync, fetchAnalyticsAsync, setCurrentRun,
 } from '../../store/simulationSlice';
 import { fetchNotifications } from '../../store/notificationSlice';
 import { resolveVenueGeometry } from '../../utils/venueGeometry';
 import { runCaveats } from '../../utils/runCaveats';
 
-/* Event-phase presets → canonical KB Sim_EventPhase names for the engine.
- *
- * Crowd Distribution is a DESTINATION / PARTICIPATION split of the occupants,
- * and it means something different in each phase — so each phase declares its
- * own sliders and its own Sim_ZoneDistribution keys rather than reusing one set
- * of three sliders whose meaning silently inverted from phase to phase.
- *
- * `derived: true` marks the residual share (100% minus the rest). It is shown
- * read-only so the split always adds up without the planner balancing it. */
-const phases = [
-  {
-    value: 'reg', label: 'Registration Queue', name: 'Registration', speed: 0.5,
-    distribution: null,
-    note: 'Everyone queues at the registration desk, then takes a seat — there is no split to set for this phase.',
-  },
-  {
-    value: 'lunch', label: 'Lunch Break', name: 'Lunch Break', speed: 1,
-    note: 'Where each seated guest goes during the break. Guests who queue at the buffet return to their own seat afterwards.',
-    distribution: [
-      { key: 'food', label: 'Queue at the buffet', value: 60, swatch: 'bg-venflo-accent' },
-      { key: 'comfort', label: 'Go to the comfort room', value: 25, swatch: 'bg-venflo-blue' },
-      { key: 'exit', label: 'Leave the venue', value: 15, swatch: 'bg-venflo-red' },
-    ],
-  },
-  {
-    value: 'rush', label: 'Keynote Announcement Rush', name: 'Keynote Rush', speed: 2,
-    note: 'Share of seated occupants who stand up and move to the stage. Everyone else stays in their seat.',
-    distribution: [
-      { key: 'stage', label: 'Rush the stage', value: 90, swatch: 'bg-venflo-blue' },
-      { key: 'seated', label: 'Stay seated', value: 10, swatch: 'bg-venflo-border', derived: true },
-    ],
-  },
-  {
-    value: 'close', label: 'Event Close / Egress', name: 'Event Close', speed: 1,
-    note: 'Share of seated occupants who evacuate. The rest stay seated and are reported as having not evacuated.',
-    distribution: [
-      { key: 'exit', label: 'Evacuate to the nearest exit', value: 95, swatch: 'bg-venflo-red' },
-      { key: 'seated', label: 'Stay seated', value: 5, swatch: 'bg-venflo-border', derived: true },
-    ],
-  },
-];
+/* Canonical scenario vocabulary (asset-driven rework) plus the legacy phase
+ * names the engine still resolves, so runs recorded before the rework render
+ * with the same primary-zone highlight as new ones. */
+const SCENARIO_NAMES = ['Arrival & Settling', 'Circulation & Activity', 'Disperse', 'Evacuation'];
+const LEGACY_SCENARIO_ALIASES = {
+  Registration: 'Arrival & Settling',
+  'Lunch Break': 'Circulation & Activity',
+  'Keynote Rush': 'Circulation & Activity',
+  'Event Close': 'Evacuation',
+};
 
-/* Zone anchors the planner can relocate by clicking the floor plan. These are
- * NOT spawn points — they tell the engine where the buffet / stage / desk /
- * comfort room actually is when the label match cannot find it. */
-const ANCHOR_ZONES = [
-  { key: 'food', label: 'Buffet / food area' },
-  { key: 'comfort', label: 'Comfort room' },
-  { key: 'registration', label: 'Registration desk' },
-  { key: 'stage', label: 'Stage' },
-];
+/* Starter split for Circulation & Activity, applied only to the keys the
+ * layout can actually serve. The residual share ("stay seated") absorbs the
+ * rest, so the split always totals 100 without the planner balancing it. */
+const CIRCULATION_DEFAULTS = { food: 60, booth: 15, stage: 10, comfort: 10, exit: 5 };
 
-function defaultDistribution(phaseDef) {
+/* Capability key → the zone name the engine matches a click-to-place override
+ * against. `checkin` anchors the registration zone; the residual keys carry no
+ * anchor and `exit` is deliberately absent — exits are the venue doors. */
+const OVERRIDE_ZONE_FOR_KEY = {
+  checkin: 'registration',
+  food: 'food',
+  booth: 'booth',
+  stage: 'stage',
+  comfort: 'comfort',
+};
+
+const ZONE_SWATCHES = {
+  food: 'bg-venflo-accent',
+  booth: 'bg-venflo-green',
+  stage: 'bg-venflo-blue',
+  comfort: 'bg-venflo-blue',
+  exit: 'bg-venflo-red',
+  checkin: 'bg-venflo-blue',
+  seated: 'bg-venflo-border',
+  stay: 'bg-venflo-border',
+};
+
+const ZONE_MARKER_COLORS = {
+  food: '#E0A82E',
+  booth: '#1E8E5A',
+  stage: '#1A2B6D',
+  comfort: '#1A2B6D',
+  exit: '#D33B3B',
+  checkin: '#1A2B6D',
+};
+
+/* Fallback labels for overrides set under an earlier scenario. */
+const ZONE_LABELS = {
+  registration: 'Registration desk',
+  food: 'Buffet / food area',
+  booth: 'Exhibition booths',
+  stage: 'Stage',
+  comfort: 'Comfort room',
+};
+
+/* Circulation's watched zone is its largest participating activity bucket,
+ * checked in the engine's tie-break order; exits lead when nobody takes part. */
+const CIRCULATION_PARTICIPANT_ORDER = ['booth', 'stage', 'food', 'comfort'];
+
+function canonicalScenario(name) {
+  if (!name) return null;
+  if (SCENARIO_NAMES.includes(name)) return name;
+  return LEGACY_SCENARIO_ALIASES[name] || null;
+}
+
+function primaryZoneFor(phase, distribution) {
+  const scenario = canonicalScenario(phase);
+  if (scenario === 'Arrival & Settling') return 'registration';
+  if (scenario === 'Disperse' || scenario === 'Evacuation') return 'exit';
+  if (scenario === 'Circulation & Activity') {
+    const dist = distribution || {};
+    let best = null;
+    CIRCULATION_PARTICIPANT_ORDER.forEach((zone) => {
+      const share = Number(dist[zone] || 0);
+      if (share > 0 && (best === null || share > Number(dist[best] || 0))) best = zone;
+    });
+    return best || 'exit';
+  }
+  return 'exit';
+}
+
+/* Per-scenario slider defaults. Arrival has no split; the exit scenarios lead
+ * with the evacuees and derive the stay share. */
+function defaultDistribution(scenario) {
+  if (!scenario) return {};
+  if (scenario.name === 'Disperse' || scenario.name === 'Evacuation') return { exit: 95 };
+  if (scenario.name === 'Arrival & Settling') return {};
   const out = {};
-  (phaseDef.distribution || []).forEach((z) => { out[z.key] = z.value; });
+  (scenario.keys || []).forEach((k) => {
+    if (k.residual || k.available === false || k.key === 'checkin') return;
+    if (CIRCULATION_DEFAULTS[k.key] != null) out[k.key] = CIRCULATION_DEFAULTS[k.key];
+  });
   return out;
 }
 
@@ -84,15 +122,15 @@ export default function Simulation() {
   const { projects, placements } = useSelector((state) => state.projects);
   const { assets, venueTypes } = useSelector((state) => state.assets);
   const { currentUser } = useSelector((state) => state.auth);
-  const { runs, analytics, currentRunId, status } = useSelector((state) => state.simulation);
+  const { runs, analytics, capabilities, currentRunId, status } = useSelector((state) => state.simulation);
 
   const isFree = currentUser?.User_Tier === 'free';
   const project = projects.find((p) => String(p.Proj_ID) === String(id));
 
-  const [phase, setPhase] = useState('lunch');
+  const [scenarioName, setScenarioName] = useState(null);
   const [playing, setPlaying] = useState(false);
   const [playbackRate, setPlaybackRate] = useState('1x');
-  const [dist, setDist] = useState(() => defaultDistribution(phases[1]));
+  const [dist, setDist] = useState({});
   const [speedMult, setSpeedMult] = useState(1);
   const [addingAnchor, setAddingAnchor] = useState(false);
   const [anchorZone, setAnchorZone] = useState('food');
@@ -100,29 +138,88 @@ export default function Simulation() {
   const [stepIndex, setStepIndex] = useState(0);
   const [toast, setToast] = useState('');
 
-  const currentPhase = phases.find((p) => p.value === phase) || phases[1];
+  const cap = capabilities[id];
+  const scenarios = useMemo(() => cap?.scenarios || [], [cap]);
+  const currentScenario = scenarios.find((s) => s.name === scenarioName) || null;
   const run = analytics[currentRunId] || null;
+  /* The stored run row carries the distribution the primary-zone highlight
+   * reads (the analytics payload does not). */
+  const selectedRunRow = (runs[id] || []).find((r) => String(r.Sim_ID) === String(currentRunId)) || null;
 
-  /* Derived shares ("stay seated") are always the remainder, so a phase with a
-   * single participation slider can never be left at an invalid total. */
-  const sliders = currentPhase.distribution || [];
-  const editable = sliders.filter((z) => !z.derived);
-  const editableTotal = editable.reduce((sum, z) => sum + (dist[z.key] ?? 0), 0);
+  /* Capability keys for the selected scenario. Gated activities
+   * (available: false) get no slider — the layout cannot serve them — and the
+   * informational `checkin` row is shown but never part of the split. */
+  const capKeys = currentScenario?.keys || [];
+  const infoKeys = capKeys.filter((k) => k.key === 'checkin');
+  const sliderKeys = capKeys.filter((k) => !k.residual && k.available !== false && k.key !== 'checkin');
+  const derivedKeys = capKeys.filter((k) => k.residual);
+  const sliders = [...sliderKeys, ...derivedKeys];
+
+  /* Derived shares ("stay seated" / "stay inside") are always the remainder, so
+   * a scenario with a single participation slider can never sit at an invalid
+   * total without the planner balancing it. */
+  const editable = sliderKeys;
+  const editableTotal = editable.reduce((sum, k) => sum + (dist[k.key] ?? 0), 0);
   const effectiveDist = { ...dist };
-  sliders.filter((z) => z.derived).forEach((z) => {
-    effectiveDist[z.key] = Math.max(0, 100 - editableTotal);
+  derivedKeys.forEach((k) => {
+    effectiveDist[k.key] = Math.max(0, 100 - editableTotal);
   });
   const zoneTotal = sliders.length
-    ? sliders.reduce((sum, z) => sum + (effectiveDist[z.key] ?? 0), 0)
+    ? sliders.reduce((sum, k) => sum + (effectiveDist[k.key] ?? 0), 0)
     : 100;
 
-  const applyPreset = (value) => {
-    const p = phases.find((ph) => ph.value === value);
-    if (!p) return;
-    setPhase(value);
-    setDist(defaultDistribution(p));
-    setSpeedMult(p.speed);
+  const applyScenario = (value) => {
+    const s = scenarios.find((sc) => sc.name === value);
+    if (!s) return;
+    setScenarioName(value);
+    setDist(defaultDistribution(s));
+    setSpeedMult(1);
+    setAddingAnchor(false);
   };
+
+  /* Default the scenario (and its per-key slider defaults) once the capability
+   * model arrives; the planner's later choice is kept. */
+  useEffect(() => {
+    if (!scenarios.length || scenarios.some((s) => s.name === scenarioName)) return;
+    const preferred = scenarios.find((s) => s.name === 'Circulation & Activity') || scenarios[0];
+    setScenarioName(preferred.name);
+    setDist(defaultDistribution(preferred));
+    setSpeedMult(1);
+    setAddingAnchor(false);
+  }, [scenarios, scenarioName]);
+
+  /* Override-capable zones for the selected scenario: every activity key the
+   * engine can anchor, gated or not, minus the residual shares. */
+  const anchorOptions = useMemo(() => {
+    const out = [];
+    (currentScenario?.keys || []).forEach((k) => {
+      const zone = OVERRIDE_ZONE_FOR_KEY[k.key];
+      if (zone && !out.some((o) => o.zone === zone)) out.push({ zone, label: k.label });
+    });
+    return out;
+  }, [currentScenario]);
+
+  useEffect(() => {
+    if (anchorOptions.length && !anchorOptions.some((o) => o.zone === anchorZone)) {
+      setAnchorZone(anchorOptions[0].zone);
+    }
+  }, [anchorOptions, anchorZone]);
+
+  const zoneLabel = (zone) => (
+    anchorOptions.find((o) => o.zone === zone)?.label || ZONE_LABELS[zone] || zone
+  );
+
+  /* Every anchor the engine resolved for the selected scenario, minus zones the
+   * planner has overridden — the override marker replaces that zone's list. */
+  const overriddenZones = new Set(zoneAnchors.map((a) => a.zone));
+  const capabilityAnchors = [];
+  capKeys.forEach((k) => {
+    const zone = OVERRIDE_ZONE_FOR_KEY[k.key] || k.key;
+    if (overriddenZones.has(zone)) return;
+    (k.anchors || []).forEach((point, idx) => {
+      capabilityAnchors.push({ id: `${k.key}-${idx}`, key: k.key, label: k.label, point, first: idx === 0 });
+    });
+  });
 
   /* ---- Blueprint geometry (read-only view of the project's layout) ---- */
   const venueType = project?.Proj_VenueTypeID
@@ -165,9 +262,12 @@ export default function Simulation() {
     if (id) {
       dispatch(fetchPlacementsAsync(Number(id)));
       dispatch(fetchRunsAsync(Number(id)));
+      // The capability model is premium-gated server-side and every control it
+      // feeds is locked for free users, so don't ask for it on the free tier.
+      if (!isFree) dispatch(fetchCapabilitiesAsync(Number(id)));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
+  }, [id, isFree]);
 
   useEffect(() => {
     const list = runs[id] || [];
@@ -199,13 +299,15 @@ export default function Simulation() {
 
   /* ---- Run the engine ---- */
   const handleRun = async () => {
-    if (zoneTotal !== 100 || status === 'loading' || isFree) return;
+    if (!currentScenario || zoneTotal !== 100 || status === 'loading' || isFree) return;
     try {
       const res = await dispatch(createRunAsync({
         projId: Number(id),
         config: {
-          Sim_EventPhase: currentPhase.name,
-          // Phase-specific keys — see `phases` above
+          Sim_EventPhase: currentScenario.name,
+          // The scenario's own key set. Arrival has no split: post an empty
+          // object rather than the informational `checkin` key (that
+          // scenario's accepted key is `queue`, which the engine ignores).
           Sim_ZoneDistribution: sliders.length ? effectiveDist : {},
           Sim_SpeedMultiplier: speedMult,
           // Sim_SpawnPoints carries the zone-anchor overrides; each entry must
@@ -261,12 +363,13 @@ export default function Simulation() {
   /* ---- Playback frame + zone coloring ---- */
   const frameIndex = Math.min(Math.floor(stepIndex), (timesteps?.frames?.length || 1) - 1);
   const frame = timesteps?.frames?.[frameIndex] || [];
-  const primaryZone = run?.phase === 'Event Close' ? 'exit'
-    : run?.phase === 'Registration' ? 'registration'
-    : run?.phase === 'Keynote Rush' ? 'stage' : 'food';
-  const zoneCenters = primaryZone === 'exit'
-    ? (run?.zoneAnchors?.exits || [])
-    : [run?.zoneAnchors?.[primaryZone] || [0, 0]];
+  const primaryZone = primaryZoneFor(run?.phase, selectedRunRow?.Sim_ZoneDistribution);
+  const primaryAnchors = run?.zoneAssets?.[primaryZone];
+  const zoneCenters = (primaryAnchors && primaryAnchors.length)
+    ? primaryAnchors
+    : primaryZone === 'exit'
+      ? (run?.zoneAnchors?.exits || [])
+      : [run?.zoneAnchors?.[primaryZone] || [0, 0]];
   const isAtZone = (x, y) => zoneCenters.some(([cx, cy]) => (x - cx) ** 2 + (y - cy) ** 2 <= 36);
   const activeDots = frame.length / 2;
   const simSeconds = stepIndex * (timesteps?.stride || 5) * (timesteps?.dt || 0.1);
@@ -323,9 +426,10 @@ export default function Simulation() {
       <div className="bg-white border border-venflo-border rounded-xl px-4 py-2.5 flex items-center justify-between mb-3.5 flex-wrap gap-3.5">
         <div className="flex items-center gap-4 flex-wrap">
           <div className="flex flex-col gap-[5px]">
-            <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Event Phase</label>
-            <select value={phase} onChange={(e) => applyPreset(e.target.value)} className="border border-venflo-border rounded-lg px-2.5 py-2 text-[12.5px] text-venflo-text bg-white min-w-[230px]">
-              {phases.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+            <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Scenario</label>
+            <select value={scenarioName || ''} onChange={(e) => applyScenario(e.target.value)} disabled={scenarios.length === 0} className="border border-venflo-border rounded-lg px-2.5 py-2 text-[12.5px] text-venflo-text bg-white min-w-[230px] disabled:opacity-60">
+              {scenarios.length === 0 && <option value="">{isFree ? 'Premium scenarios' : 'Loading scenarios…'}</option>}
+              {scenarios.map((s) => <option key={s.name} value={s.name}>{s.name}</option>)}
             </select>
           </div>
           {run && (
@@ -390,6 +494,17 @@ export default function Simulation() {
                         </Group>
                       );
                     })}
+                    {/* Resolved activity anchors — where the run would place
+                        each zone today. An overridden zone shows only the
+                        override marker below. */}
+                    {capabilityAnchors.map((a) => (
+                      <Group key={a.id} x={a.point[0] * scale} y={a.point[1] * scale} listening={false}>
+                        <Circle radius={4} fill={ZONE_MARKER_COLORS[a.key] || '#1A2B6D'} stroke="#FFFFFF" strokeWidth={1} />
+                        {a.first && (
+                          <Text text={a.label} fontSize={9} fill="#6B7280" fontStyle="bold" x={9} y={-4} />
+                        )}
+                      </Group>
+                    ))}
                     {/* Zone anchor overrides */}
                     {zoneAnchors.map((sp) => (
                       <Group key={sp.zone} x={sp.x * scale} y={sp.y * scale} listening={false}>
@@ -419,7 +534,7 @@ export default function Simulation() {
             {/* Zone anchor hint */}
             {addingAnchor && (
               <div className="absolute top-12 left-1/2 -translate-x-1/2 bg-venflo-blue text-white text-[11px] font-bold px-3 py-1.5 rounded-lg shadow-lg">
-                Click the floor plan to set the {ANCHOR_ZONES.find((z) => z.key === anchorZone)?.label} anchor
+                Click the floor plan to set the {zoneLabel(anchorZone)} anchor
               </div>
             )}
           </div>
@@ -491,7 +606,7 @@ export default function Simulation() {
         {/* RIGHT: EVENT CONFIG PANEL (312px) */}
         <div className="w-[312px] min-w-[312px] bg-white border border-venflo-border rounded-xl flex flex-col overflow-hidden">
           <div className="px-4 py-3.5 border-b border-venflo-border flex items-center justify-between">
-            <div className="text-[13px] font-bold text-venflo-text">Event Config — {currentPhase.label}</div>
+            <div className="text-[13px] font-bold text-venflo-text">Event Config{currentScenario ? ` — ${currentScenario.name}` : ''}</div>
           </div>
           <div className="p-4 overflow-y-auto flex-1">
             {isFree && (
@@ -502,36 +617,62 @@ export default function Simulation() {
                 </div>
               </div>
             )}
-            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-2">Crowd Distribution</div>
-            <p className="text-[10.5px] text-venflo-text-soft leading-relaxed -mt-1 mb-2.5">{currentPhase.note}</p>
+            {currentScenario ? (
+              <>
+                <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-2">Crowd Distribution</div>
+                <p className="text-[10.5px] text-venflo-text-soft leading-relaxed -mt-1 mb-2.5">{currentScenario.note}</p>
 
-            {sliders.map((z) => (
-              <div key={z.key} className="mb-3.5">
-                <div className="flex items-center justify-between mb-1.5">
-                  <div className="flex items-center gap-[7px] text-[12.5px] font-semibold text-venflo-text">
-                    <span className={`w-[9px] h-[9px] rounded-[3px] flex-shrink-0 ${z.swatch}`} />{z.label}
+                {/* Arrival's check-in desk is informational: everyone queues,
+                    so there is no destination split to set. */}
+                {infoKeys.map((k) => (
+                  <div key={k.key} className="mb-3.5">
+                    <div className="flex items-center justify-between mb-1.5">
+                      <div className="flex items-center gap-[7px] text-[12.5px] font-semibold text-venflo-text">
+                        <span className={`w-[9px] h-[9px] rounded-[3px] flex-shrink-0 ${ZONE_SWATCHES[k.key] || 'bg-venflo-blue'}`} />{k.label}
+                      </div>
+                      <div className="text-[11px] font-bold text-venflo-text-soft">
+                        {k.source === 'asset' ? `${k.count} placed` : k.source === 'override' ? 'Override set' : 'None placed'}
+                      </div>
+                    </div>
+                    <div className="text-[10.5px] text-venflo-text-soft leading-relaxed">
+                      {k.source === 'asset'
+                        ? `Attendees queue at ${k.count === 1 ? 'the placed desk' : `the ${k.count} placed desks`}, then take a seat — no split to set.`
+                        : 'No desk is placed, so attendees head straight to their seats — no split to set.'}
+                    </div>
                   </div>
-                  <div className="text-[12.5px] font-bold text-venflo-text">{effectiveDist[z.key] ?? 0}%</div>
-                </div>
-                {z.derived ? (
-                  <div className="text-[10.5px] text-venflo-text-soft">Whatever is left over — no chair is vacated.</div>
-                ) : (
-                  <input type="range" min="0" max="100" value={dist[z.key] ?? 0} disabled={isFree}
-                    onChange={(e) => setDist((prev) => ({ ...prev, [z.key]: parseInt(e.target.value, 10) }))}
-                    className={`w-full h-1 accent-venflo-blue disabled:opacity-40 ${z.key === 'food' ? '[&::-webkit-slider-thumb]:bg-venflo-accent' : z.key === 'exit' ? '[&::-webkit-slider-thumb]:bg-venflo-red' : ''}`} />
-                )}
-              </div>
-            ))}
+                ))}
 
-            {sliders.length === 0 ? (
+                {sliders.map((z) => (
+                  <div key={z.key} className="mb-3.5">
+                    <div className="flex items-center justify-between mb-1.5">
+                      <div className="flex items-center gap-[7px] text-[12.5px] font-semibold text-venflo-text">
+                        <span className={`w-[9px] h-[9px] rounded-[3px] flex-shrink-0 ${ZONE_SWATCHES[z.key] || 'bg-venflo-blue'}`} />{z.label}
+                      </div>
+                      <div className="text-[12.5px] font-bold text-venflo-text">{effectiveDist[z.key] ?? 0}%</div>
+                    </div>
+                    {z.residual ? (
+                      <div className="text-[10.5px] text-venflo-text-soft">
+                        Whatever is left over — {z.key === 'stay' ? 'they remain inside the venue.' : 'they stay in their seats.'}
+                      </div>
+                    ) : (
+                      <input type="range" min="0" max="100" value={dist[z.key] ?? 0} disabled={isFree}
+                        onChange={(e) => setDist((prev) => ({ ...prev, [z.key]: parseInt(e.target.value, 10) }))}
+                        className={`w-full h-1 accent-venflo-blue disabled:opacity-40 ${z.key === 'food' ? '[&::-webkit-slider-thumb]:bg-venflo-accent' : z.key === 'exit' ? '[&::-webkit-slider-thumb]:bg-venflo-red' : ''}`} />
+                    )}
+                  </div>
+                ))}
+
+                {editable.length > 1 ? (
+                  <div className={`flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-bold mt-1 ${zoneTotal === 100 ? 'bg-venflo-green-tint text-venflo-green' : 'bg-venflo-red-tint text-venflo-red'}`}>
+                    Total: {zoneTotal}%{zoneTotal === 100 ? ' — valid split' : ' — must equal 100% to play'}
+                  </div>
+                ) : null}
+              </>
+            ) : (
               <div className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-venflo-navy-tint text-[11.5px] text-venflo-text-soft leading-relaxed">
-                No distribution for this phase.
+                {isFree ? 'Scenario setup is part of Premium.' : 'Loading scenario options…'}
               </div>
-            ) : editable.length > 1 ? (
-              <div className={`flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-bold mt-1 ${zoneTotal === 100 ? 'bg-venflo-green-tint text-venflo-green' : 'bg-venflo-red-tint text-venflo-red'}`}>
-                Total: {zoneTotal}%{zoneTotal === 100 ? ' — valid split' : ' — must equal 100% to play'}
-              </div>
-            ) : null}
+            )}
 
             <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mt-4 mb-2">Crowd Walking Speed</div>
             <p className="text-[10.5px] text-venflo-text-soft leading-relaxed -mt-1 mb-2.5">How fast people move inside the simulation — 2× for an announcement rush, 0.5× for a slow queue. This is the only control that changes the physics; Playback Rate only changes how fast you watch it.</p>
@@ -549,14 +690,14 @@ export default function Simulation() {
             <div className="flex flex-col gap-1.5 mb-1.5">
               {zoneAnchors.length === 0 && (
                 <div className="flex items-center gap-2 px-2.5 py-2 border border-venflo-border rounded-lg text-xs text-venflo-text-soft">
-                  Zones resolved from asset labels (default).
+                  Zones resolved from placed assets (default).
                 </div>
               )}
               {zoneAnchors.map((sp) => (
                 <div key={sp.zone} className="flex items-center gap-2 px-2.5 py-2 border border-venflo-border rounded-lg text-xs">
                   <span className="w-2 h-2 rounded-full bg-venflo-blue flex-shrink-0" />
                   <span className="flex-1 font-semibold text-venflo-text">
-                    {ANCHOR_ZONES.find((z) => z.key === sp.zone)?.label || sp.zone} — ({sp.x}m, {sp.y}m)
+                    {zoneLabel(sp.zone)} — ({sp.x}m, {sp.y}m)
                   </span>
                   <button
                     onClick={() => setZoneAnchors((prev) => prev.filter((a) => a.zone !== sp.zone))}
@@ -568,21 +709,29 @@ export default function Simulation() {
                 </div>
               ))}
             </div>
-            <select
-              value={anchorZone}
-              onChange={(e) => setAnchorZone(e.target.value)}
-              disabled={isFree}
-              className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-xs text-venflo-text bg-white mb-1.5 disabled:opacity-40"
-            >
-              {ANCHOR_ZONES.map((z) => <option key={z.key} value={z.key}>{z.label}</option>)}
-            </select>
-            <button
-              onClick={() => setAddingAnchor(!addingAnchor)}
-              disabled={isFree}
-              className={`w-full border-[1.5px] border-dashed rounded-lg bg-none py-[9px] text-xs font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${addingAnchor ? 'bg-venflo-navy-tint border-venflo-blue text-venflo-blue' : 'border-venflo-border text-venflo-blue hover:bg-venflo-navy-tint hover:border-venflo-blue'}`}
-            >
-              {addingAnchor ? 'Click the floor plan to place…' : 'Set Zone Anchor'}
-            </button>
+            {anchorOptions.length > 0 ? (
+              <>
+                <select
+                  value={anchorZone}
+                  onChange={(e) => setAnchorZone(e.target.value)}
+                  disabled={isFree}
+                  className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-xs text-venflo-text bg-white mb-1.5 disabled:opacity-40"
+                >
+                  {anchorOptions.map((z) => <option key={z.zone} value={z.zone}>{z.label}</option>)}
+                </select>
+                <button
+                  onClick={() => setAddingAnchor(!addingAnchor)}
+                  disabled={isFree}
+                  className={`w-full border-[1.5px] border-dashed rounded-lg bg-none py-[9px] text-xs font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${addingAnchor ? 'bg-venflo-navy-tint border-venflo-blue text-venflo-blue' : 'border-venflo-border text-venflo-blue hover:bg-venflo-navy-tint hover:border-venflo-blue'}`}
+                >
+                  {addingAnchor ? 'Click the floor plan to place…' : 'Set Zone Anchor'}
+                </button>
+              </>
+            ) : (
+              <div className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-venflo-navy-tint text-[11.5px] text-venflo-text-soft leading-relaxed">
+                This scenario follows the venue&apos;s doors and seats — there is no activity anchor to override.
+              </div>
+            )}
           </div>
           <div className="px-4 py-3.5 border-t border-venflo-border flex flex-col gap-2">
             {isFree ? (
@@ -592,7 +741,7 @@ export default function Simulation() {
             ) : (
               <button
                 onClick={handleRun}
-                disabled={zoneTotal !== 100 || status === 'loading'}
+                disabled={!currentScenario || zoneTotal !== 100 || status === 'loading'}
                 className="w-full bg-venflo-blue border border-venflo-blue rounded-lg py-2.5 text-[12.5px] font-bold text-white cursor-pointer flex items-center justify-center gap-[7px] hover:bg-venflo-blue-light disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {status === 'loading' ? (

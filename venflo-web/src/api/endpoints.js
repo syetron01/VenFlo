@@ -281,6 +281,9 @@ export const simulationApi = {
 
   list: (projId) => apiFetch(`/simulation/projects/${projId}/runs`),
 
+  // Scenario/activity model for the run-setup UI (premium + owner, server-gated).
+  capabilities: (projId) => apiFetch(`/simulation/projects/${projId}/capabilities`),
+
   getAnalytics: (runId, { includeTimesteps } = {}) =>
     apiFetch(`/simulation/runs/${runId}/analytics${includeTimesteps ? '?include_timesteps=true' : ''}`),
 

@@ -1,10 +1,16 @@
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
 import { simulationApi } from '../api/endpoints';
-import type { SimulationAnalytics, SimulationConfig, SimulationRunOut } from '../api/types';
+import type {
+  SimulationAnalytics,
+  SimulationCapabilities,
+  SimulationConfig,
+  SimulationRunOut,
+} from '../api/types';
 
 interface SimulationState {
   runsByProject: Record<number, SimulationRunOut[]>;
   analyticsByRun: Record<number, SimulationAnalytics>;
+  capabilitiesByProject: Record<number, SimulationCapabilities>;
   status: 'idle' | 'loading' | 'succeeded' | 'failed';
   error: string | null;
 }
@@ -12,6 +18,7 @@ interface SimulationState {
 const initialState: SimulationState = {
   runsByProject: {},
   analyticsByRun: {},
+  capabilitiesByProject: {},
   status: 'idle',
   error: null,
 };
@@ -26,6 +33,19 @@ export const fetchRuns = createAsyncThunk('simulation/fetchRuns', async (projId:
     return rejectWithValue((err as Error).message);
   }
 });
+
+/** Scenario/activity model for the run-setup UI (premium + owner; 402 for free). */
+export const fetchCapabilities = createAsyncThunk(
+  'simulation/fetchCapabilities',
+  async (projId: number, { rejectWithValue }) => {
+    try {
+      const capabilities = await simulationApi.capabilities(projId);
+      return { projId, capabilities };
+    } catch (err) {
+      return rejectWithValue((err as Error).message);
+    }
+  }
+);
 
 export const fetchAnalytics = createAsyncThunk(
   'simulation/fetchAnalytics',
@@ -72,8 +92,16 @@ const simulationSlice = createSlice({
         state.status = 'failed';
         state.error = (action.payload as string) || 'Failed to load simulation runs';
       })
+      .addCase(fetchCapabilities.fulfilled, (state, action) => {
+        state.capabilitiesByProject[action.payload.projId] = action.payload.capabilities;
+      })
       .addCase(fetchAnalytics.fulfilled, (state, action) => {
-        state.analyticsByRun[action.payload.runId] = action.payload.analytics;
+        const { runId, analytics } = action.payload;
+        state.analyticsByRun[runId] = {
+          ...analytics,
+          zone_sources: analytics.zone_sources ?? {},
+          zone_assets: analytics.zone_assets ?? {},
+        };
       })
       .addCase(createRun.pending, (state) => {
         state.status = 'loading';
@@ -92,6 +120,8 @@ const simulationSlice = createSlice({
           heatmap: result.heatmap,
           per_minute: result.per_minute,
           zone_anchors: result.zone_anchors,
+          zone_sources: result.zone_sources ?? {},
+          zone_assets: result.zone_assets ?? {},
           bottleneck: result.bottleneck,
           phase: result.phase,
           timesteps: result.timesteps,

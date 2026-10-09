@@ -1,5 +1,117 @@
 {
-  "engines": {
+  "arrival": {
+    "jupedsim": {
+      "deterministic": true,
+      "contract_valid": true,
+      "engine": "jupedsim-1.4.2",
+      "metrics": {
+        "agent_count": 100,
+        "requested_occupancy": 100,
+        "spawn_failed_count": 0,
+        "ejected_count": 0,
+        "seat_capacity": 32,
+        "unseated_count": 68,
+        "seated_static_count": 0,
+        "participant_count": 100,
+        "occupant_load": 100,
+        "reached_count": 99,
+        "exited_count": 0,
+        "rset": null,
+        "aset": 240.0,
+        "aset_model": "placeholder-linear-area",
+        "avg_time_to_zone": 120.67,
+        "crowd_reach_percent": 99.0,
+        "max_crowd_count": 96,
+        "nearest_exit_dist": 1.77,
+        "sim_seconds": 300.0
+      },
+      "heatmap_max": 3.0
+    },
+    "builtin-sfm": {
+      "deterministic": true,
+      "contract_valid": true,
+      "engine": "builtin-sfm",
+      "metrics": {
+        "agent_count": 100,
+        "requested_occupancy": 100,
+        "spawn_failed_count": 0,
+        "ejected_count": 0,
+        "seat_capacity": 32,
+        "unseated_count": 68,
+        "seated_static_count": 0,
+        "participant_count": 100,
+        "occupant_load": 100,
+        "reached_count": 98,
+        "exited_count": 0,
+        "rset": null,
+        "aset": 240.0,
+        "aset_model": "placeholder-linear-area",
+        "avg_time_to_zone": 113.43,
+        "crowd_reach_percent": 98.0,
+        "max_crowd_count": 94,
+        "nearest_exit_dist": 0.57,
+        "sim_seconds": 300.0
+      },
+      "heatmap_max": 3.51
+    }
+  },
+  "circulation": {
+    "jupedsim": {
+      "deterministic": true,
+      "contract_valid": true,
+      "engine": "jupedsim-1.4.2",
+      "metrics": {
+        "agent_count": 100,
+        "requested_occupancy": 100,
+        "spawn_failed_count": 0,
+        "ejected_count": 0,
+        "seat_capacity": 32,
+        "unseated_count": 68,
+        "seated_static_count": 5,
+        "participant_count": 95,
+        "occupant_load": 100,
+        "reached_count": 95,
+        "exited_count": 10,
+        "rset": null,
+        "aset": 240.0,
+        "aset_model": "placeholder-linear-area",
+        "avg_time_to_zone": 62.91,
+        "crowd_reach_percent": 100.0,
+        "max_crowd_count": 85,
+        "nearest_exit_dist": 6.52,
+        "sim_seconds": 300.0
+      },
+      "heatmap_max": 2.87
+    },
+    "builtin-sfm": {
+      "deterministic": true,
+      "contract_valid": true,
+      "engine": "builtin-sfm",
+      "metrics": {
+        "agent_count": 100,
+        "requested_occupancy": 100,
+        "spawn_failed_count": 0,
+        "ejected_count": 0,
+        "seat_capacity": 32,
+        "unseated_count": 68,
+        "seated_static_count": 5,
+        "participant_count": 95,
+        "occupant_load": 100,
+        "reached_count": 92,
+        "exited_count": 10,
+        "rset": null,
+        "aset": 240.0,
+        "aset_model": "placeholder-linear-area",
+        "avg_time_to_zone": 61.49,
+        "crowd_reach_percent": 96.84,
+        "max_crowd_count": 84,
+        "nearest_exit_dist": 7.15,
+        "sim_seconds": 300.0
+      },
+      "heatmap_max": 4.22
+    }
+  },
+  "evacuation": {
     "jupedsim": {
       "deterministic": true,
       "contract_valid": true,
@@ -55,11 +167,10 @@
       "heatmap_max": 1.0
     }
   },
-  "seated": {
+  "legacy-alias": {
     "jupedsim": {
-      "deterministic": true,
-      "contract_valid": true,
-      "engine": "jupedsim-1.4.2",
+      "alias_matches_canonical": true,
+      "phase": "Circulation & Activity",
       "metrics": {
         "agent_count": 100,
         "requested_occupancy": 100,
@@ -72,21 +183,20 @@
         "occupant_load": 100,
         "reached_count": 100,
         "exited_count": 15,
-        "rset": 45.0,
+        "rset": null,
         "aset": 240.0,
         "aset_model": "placeholder-linear-area",
-        "avg_time_to_zone": 71.2,
+        "avg_time_to_zone": 83.15,
         "crowd_reach_percent": 100.0,
-        "max_crowd_count": 40,
-        "nearest_exit_dist": 6.6,
-        "sim_seconds": 300.0
+        "max_crowd_count": 66,
+        "nearest_exit_dist": 6.52,
+        "sim_seconds": 293.3
       },
-      "heatmap_max": 3.22
+      "heatmap_max": 3.09
     },
     "builtin-sfm": {
-      "deterministic": true,
-      "contract_valid": true,
-      "engine": "builtin-sfm",
+      "alias_matches_canonical": true,
+      "phase": "Circulation & Activity",
       "metrics": {
         "agent_count": 100,
         "requested_occupancy": 100,
@@ -97,74 +207,18 @@
         "seated_static_count": 0,
         "participant_count": 100,
         "occupant_load": 100,
-        "reached_count": 98,
+        "reached_count": 97,
         "exited_count": 15,
-        "rset": 25.4,
+        "rset": null,
         "aset": 240.0,
         "aset_model": "placeholder-linear-area",
-        "avg_time_to_zone": 73.1,
-        "crowd_reach_percent": 98.0,
+        "avg_time_to_zone": 77.04,
+        "crowd_reach_percent": 97.0,
         "max_crowd_count": 61,
-        "nearest_exit_dist": 7.14,
+        "nearest_exit_dist": 7.15,
         "sim_seconds": 300.0
       },
-      "heatmap_max": 6.62
-    }
-  },
-  "unseated-legacy": {
-    "jupedsim": {
-      "deterministic": true,
-      "contract_valid": true,
-      "engine": "jupedsim-1.4.2",
-      "metrics": {
-        "agent_count": 100,
-        "requested_occupancy": 100,
-        "spawn_failed_count": 0,
-        "ejected_count": 0,
-        "seat_capacity": 0,
-        "unseated_count": 100,
-        "seated_static_count": 0,
-        "participant_count": 100,
-        "occupant_load": 100,
-        "reached_count": 100,
-        "exited_count": 100,
-        "rset": 11.7,
-        "aset": 240.0,
-        "aset_model": "placeholder-linear-area",
-        "avg_time_to_zone": 5.38,
-        "crowd_reach_percent": 100.0,
-        "max_crowd_count": 58,
-        "nearest_exit_dist": 6.64,
-        "sim_seconds": 11.8
-      },
-      "heatmap_max": 1.12
-    },
-    "builtin-sfm": {
-      "deterministic": true,
-      "contract_valid": true,
-      "engine": "builtin-sfm",
-      "metrics": {
-        "agent_count": 100,
-        "requested_occupancy": 100,
-        "spawn_failed_count": 0,
-        "ejected_count": 0,
-        "seat_capacity": 0,
-        "unseated_count": 100,
-        "seated_static_count": 0,
-        "participant_count": 100,
-        "occupant_load": 100,
-        "reached_count": 99,
-        "exited_count": 99,
-        "rset": 15.5,
-        "aset": 240.0,
-        "aset_model": "placeholder-linear-area",
-        "avg_time_to_zone": 6.97,
-        "crowd_reach_percent": 99.0,
-        "max_crowd_count": 53,
-        "nearest_exit_dist": 7.48,
-        "sim_seconds": 300.0
-      },
-      "heatmap_max": 1.0
+      "heatmap_max": 5.3
     }
   }
 }

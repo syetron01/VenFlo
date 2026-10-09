@@ -1,7 +1,12 @@
 # VenFlo Simulation Validation Suite
 
-Empirical and guideline-based validation of the crowd-simulation engine
-(JuPedSim integration), producing defense-ready artifacts in `output/`.
+Empirical and guideline-based validation of the crowd-simulation engine,
+producing defense-ready artifacts in `output/`.
+
+`run_rimea.py` and `run_wuppertal.py` drive jupedsim **directly** — they never
+import `app/simulation/`, so they are unaffected by engine-layer changes.
+`verify_determinism.py` and `verify_seating.py` exercise **both** engines through
+the production `run_simulation` contract.
 
 ## Run
 
@@ -20,10 +25,10 @@ on first run; it skips gracefully when offline.
 
 | Script | Output | Proves |
 |---|---|---|
-| `run_rimea.py` | `output/rimea_corner.{json,md}`, `rimea_double_bottleneck.{json,md}` (+ trajectory SQLite files) | **RiMEA Test 6** (20 agents, 2 m corridor, 90° corner): all agents exit, funnel-shaped corner behavior, no wall penetration. **RiMEA Test 12** (150 agents, two rooms joined by a 1 m corridor): the jam forms at the FIRST bottleneck only — flow/density at the second bottleneck stays below the first (the test's qualitative acceptance criterion). |
-| `run_wuppertal.py` | `output/wuppertal_flow.{json,md}` | **Quantitative validity**: sim vs experiment (75 pedestrians) cumulative N-t flow curves through the bottleneck — total evacuation time, peak flow, and RMSE. |
-| `verify_determinism.py` | stdout + `output/determinism.json` | The v1 determinism claim: two identical runs produce byte-identical payloads (both the JuPedSim adapter and the builtin SFM engine), plus contract-shape assertions. Three scenarios: a full evacuation, a seated Lunch Break, and an `unseated-legacy` project that declares no `Asset_BehaviorRules` and sends a pre-fix `{food, comfort, exit}` payload. |
-| `verify_seating.py` | stdout + `output/seating_model.json` | The occupant-state model: every phase's Crowd Distribution slider does what the UI promises (a destination/participation split, never an origin split) in **both** engines; a phase with no walkers produces an empty heatmap; seated occupants still hold the occupant load; and the seating plan is deterministic, non-overlapping and clear of the furniture. Runs that lose agents to the geometry are flagged as run-integrity warnings rather than passing quietly. |
+| `run_rimea.py` | `output/rimea_corner.{json,md}`, `rimea_double_bottleneck.{json,md}` (+ trajectory SQLite files) | **RiMEA Test 6** (20 agents, 2 m corridor, 90° corner): all agents exit, funnel-shaped corner behavior, no wall penetration. **RiMEA Test 12** (150 agents, two rooms joined by a 1 m corridor): the jam forms at the FIRST bottleneck only — flow/density at the second bottleneck stays below the first (the test's qualitative acceptance criterion). Drives jupedsim directly. |
+| `run_wuppertal.py` | `output/wuppertal_flow.{json,md}` | **Quantitative validity**: sim vs experiment (75 pedestrians) cumulative N-t flow curves through the bottleneck — total evacuation time, peak flow, and RMSE. Drives jupedsim directly. |
+| `verify_determinism.py` | stdout + `output/determinism.json` | The v1 determinism claim: two identical runs produce byte-identical metrics, playback frames and heatmap (both the JuPedSim adapter and the builtin SFM engine), plus contract-shape assertions. Scenarios: `Arrival & Settling` (furnished desk + tables), `Circulation & Activity` (buffets + booths + stage), `Evacuation`, and a `legacy-alias` run where the pre-fix `Lunch Break` `{food, comfort, exit}` payload must reproduce `Circulation & Activity` fed the mapped keys. |
+| `verify_seating.py` | stdout + `output/seating_model.json` | The occupant-state model, across the four canonical scenarios: all 12 distribution cases do what the UI promises (a destination/participation split, never an origin split; Arrival's is inert) in **both** engines; layout gating reports `asset` vs `fallback` zone sources for placed vs unplaced activities; a scenario with no walkers produces an empty heatmap; seated occupants still hold the occupant load; a pure-booth tour reaches only after `dwell_s` completes (62.06 s jupedsim / 63.64 s builtin against a 60 s dwell); and the seating plan is deterministic, non-overlapping and clear of the furniture. The Arrival reach on the furnished room is recorded (99.0% jupedsim / 98.0% builtin, 0 ejected), and a run that ejects more than 10% of its crowd is flagged as a run-integrity warning rather than passing quietly. |
 
 ## Citation chain
 

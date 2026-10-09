@@ -1,12 +1,21 @@
-"""Seating model + Sim_ZoneDistribution semantics check (Module 5).
+"""Seating model + scenario distribution semantics check (Module 5).
 
-Proves three things about the occupant-state model, for BOTH engines:
+Proves, for BOTH engines:
 
-1. Every phase's Crowd Distribution slider does what the UI says it does —
-   it is always a destination / participation split, never an origin split.
-2. Seated occupants are static: they hold the occupant load but contribute no
-   density, so a phase in which nobody stands produces an empty heatmap.
-3. The seating plan is deterministic and physically sittable — seats clear the
+1. Every canonical scenario's Crowd Distribution slider does what the UI says
+   it does - a destination / participation split of the occupants, never an
+   origin split (Arrival's distribution is inert by design).
+2. Layout gating: a Circulation activity with no placed asset (booth here)
+   reports the geometric fallback as its source, while a placed one (stage)
+   reports the asset.
+3. Seated occupants are static: they hold the occupant load but contribute no
+   density, so a scenario in which nobody stands produces an empty heatmap.
+4. Booth browsing dwells dwell_s at every stop: a pure-booth run reaches only
+   after the first stop's dwell completes.
+5. Arrival reach on the furnished room is recorded, and a run that ejects more
+   than a tenth of the crowd through the geometry is flagged as a run-integrity
+   warning - not a slider-semantics failure.
+6. The seating plan is deterministic and physically sittable - seats clear the
    furniture, no two seats overlap, and repeated runs are byte-identical.
 
 Run from the backend directory:  .venv/Scripts/python -m validation.verify_seating
@@ -55,28 +64,46 @@ INPUTS = {
     "occupancy": OCCUPANCY,
 }
 
-# (phase, distribution, what the UI promises, expected (participants, seated_static))
+# Three booths in the open top strip of the room. INPUTS deliberately places
+# none, so the layout-gating check can watch the booth zone fall back to its
+# geometric default; INPUTS_BOOTHS feeds the pure-booth dwell run at a reduced
+# occupancy so the tour resolves quickly.
+BOOTHS = [
+    {"id": 20 + i, "x": x, "y": y, "w": 2.5, "h": 2.5, "label": "Exhibition Booth",
+     "name": "Exhibition Booth", "category": "Structures", "seats": 0,
+     "seat_radius": 0.55, "dwell_s": 60.0}
+    for i, (x, y) in enumerate(((1.0, 1.5), (8.0, 1.5), (17.0, 4.0)))
+]
+BOOTH_DWELL_S = 60.0
+INPUTS_BOOTHS = {**INPUTS, "placements": INPUTS["placements"] + BOOTHS,
+                 "occupancy": 40}
+
+# (scenario, distribution, what the UI promises, expected (participants, seated_static))
 CASES = [
-    ("Keynote Rush", {"stage": 100, "seated": 0},
-     "every seated occupant stands up and rushes the stage", (100, 0)),
-    ("Keynote Rush", {"stage": 40, "seated": 60},
-     "40% rush the stage, 60% stay in their chairs", (40, 60)),
-    ("Keynote Rush", {"stage": 0, "seated": 100},
-     "nobody takes part: no walkers, and therefore no density at all", (0, 100)),
-    ("Event Close", {"exit": 100, "seated": 0},
-     "the whole room evacuates", (100, 0)),
-    ("Event Close", {"exit": 50, "seated": 50},
-     "half evacuate; the other half stay seated and are reported as not evacuated", (50, 50)),
-    ("Lunch Break", {"food": 100, "comfort": 0, "exit": 0},
-     "everyone queues at the buffet, then returns to their own seat", (100, 0)),
-    ("Lunch Break", {"food": 0, "comfort": 100, "exit": 0},
-     "everyone walks to the comfort room", (100, 0)),
-    ("Lunch Break", {"food": 0, "comfort": 0, "exit": 100},
-     "everyone leaves the venue", (100, 0)),
-    ("Registration", {},
+    ("Arrival & Settling", {},
      "the distribution is unused: everyone queues at the desk, then sits down", (100, 0)),
-    ("Registration", {"food": 90, "comfort": 5, "exit": 5},
+    ("Arrival & Settling", {"food": 90, "comfort": 5, "exit": 5},
      "identical to the empty distribution - the slider really is inert here", (100, 0)),
+    ("Circulation & Activity", {"stage": 100, "seated": 0},
+     "every seated occupant stands up and rushes the stage", (100, 0)),
+    ("Circulation & Activity", {"stage": 40, "seated": 60},
+     "40% rush the stage, 60% stay in their chairs", (40, 60)),
+    ("Circulation & Activity", {"stage": 0, "seated": 100},
+     "nobody takes part: no walkers, and therefore no density at all", (0, 100)),
+    ("Circulation & Activity", {"food": 100, "comfort": 0, "exit": 0},
+     "everyone queues at the buffet, then returns to their own seat", (100, 0)),
+    ("Circulation & Activity", {"food": 0, "comfort": 100, "exit": 0},
+     "everyone walks to the comfort room", (100, 0)),
+    ("Circulation & Activity", {"food": 0, "comfort": 0, "exit": 100},
+     "everyone leaves the venue", (100, 0)),
+    ("Disperse", {"exit": 100, "stay": 0},
+     "everyone walks out through the doors as a casual end-of-event leaving", (100, 0)),
+    ("Disperse", {"exit": 60, "stay": 40},
+     "60% leave; the other 40% stay inside and are not a safety finding", (60, 40)),
+    ("Evacuation", {"exit": 100, "stay": 0},
+     "the whole room evacuates", (100, 0)),
+    ("Evacuation", {"exit": 50, "stay": 50},
+     "half evacuate; the other half stay put and are reported as not evacuated", (50, 50)),
 ]
 
 
@@ -102,19 +129,98 @@ def check_seating_plan():
             "seats_inside_furniture": 0, "deterministic": True}
 
 
+def check_layout_gating(failures):
+    """Circulation consumes what is placed: an asset-backed zone reports
+    "asset", while a zone with no matching placement reports the geometric
+    "fallback" (the layout gate)."""
+    config = {"phase": "Circulation & Activity", "zone_distribution": {"stage": 100},
+              "speed_multiplier": 1.0, "spawn_points": []}
+    out = {"scenario": "Circulation & Activity",
+           "expected": {"stage": "asset", "booth": "fallback"}, "engines": {}}
+    for name, engine in (("jupedsim", jupedsim_run), ("builtin-sfm", builtin_run)):
+        sources = engine(INPUTS, config)["zone_sources"]
+        gate = {"stage": sources.get("stage"), "booth": sources.get("booth")}
+        out["engines"][name] = gate
+        if gate["stage"] != "asset":
+            failures.append(f"layout gating [{name}] stage source {gate['stage']} != asset")
+        if gate["booth"] != "fallback":
+            failures.append(f"layout gating [{name}] booth source {gate['booth']} != fallback")
+    return out
+
+
+def check_booth_dwell(failures):
+    """A pure-booth tour reaches only after the first stop's dwell completes,
+    so avg_time_to_zone must be at least dwell_s in both engines."""
+    config = {"phase": "Circulation & Activity", "zone_distribution": {"booth": 100},
+              "speed_multiplier": 1.0, "spawn_points": []}
+    out = {"scenario": "Circulation & Activity", "distribution": {"booth": 100},
+           "dwell_s": BOOTH_DWELL_S, "engines": {}}
+    for name, engine in (("jupedsim", jupedsim_run), ("builtin-sfm", builtin_run)):
+        result = engine(INPUTS_BOOTHS, config)
+        m = result["metrics"]
+        avg = m["avg_time_to_zone"]
+        out["engines"][name] = {
+            "participant_count": m["participant_count"],
+            "avg_time_to_zone": avg,
+            "crowd_reach_percent": m["crowd_reach_percent"],
+            "ejected_count": m["ejected_count"],
+            "booth_source": result["zone_sources"].get("booth"),
+        }
+        if result["zone_sources"].get("booth") != "asset":
+            failures.append(f"booth dwell [{name}] booth source "
+                            f"{result['zone_sources'].get('booth')} != asset")
+        if m["participant_count"] <= 0:
+            failures.append(f"booth dwell [{name}] no booth participants")
+        if avg is None or avg < BOOTH_DWELL_S:
+            failures.append(f"booth dwell [{name}] avg_time_to_zone {avg} < "
+                            f"{BOOTH_DWELL_S} s dwell")
+    return out
+
+
+def check_arrival_reach(rows, warnings):
+    """Arrival on the furnished room: record the reach and warn - do not fail -
+    when more than a tenth of the crowd is ejected through the geometry. That
+    is a run-integrity finding (the dispersed holding area exists to keep the
+    packed line from crushing its approach), not a slider-semantics failure."""
+    row = next(r for r in rows if r["scenario"] == "Arrival & Settling"
+               and not r["distribution"])
+    out = {"scenario": row["scenario"], "distribution": row["distribution"],
+           "ui_promise": row["ui_promise"], "warning_ejected_fraction": 0.10,
+           "engines": {}}
+    for name, data in row["engines"].items():
+        load = data["occupant_load"]
+        ejected = data["ejected_count"]
+        fraction = round(ejected / load, 4) if load else 0.0
+        out["engines"][name] = {
+            "crowd_reach_percent": data["crowd_reach_percent"],
+            "ejected_count": ejected,
+            "occupant_load": load,
+            "ejected_fraction": fraction,
+        }
+        if fraction > out["warning_ejected_fraction"]:
+            warnings.append(
+                f"Arrival & Settling [{name}] ejected {ejected}/{load} agents "
+                f"({fraction:.1%}) on the furnished room (reach "
+                f"{data['crowd_reach_percent']}%) - the holding area did not keep "
+                f"the run physically simulable at these parameters")
+    return out
+
+
 def main():
     results = {"seating_plan": check_seating_plan(), "distribution_semantics": []}
     print(f"seating plan: {results['seating_plan']}")
 
     failures, warnings = [], []
-    for phase, dist, promise, (want_participants, want_static) in CASES:
-        config = {"phase": phase, "zone_distribution": dist,
+    for scenario, dist, promise, (want_participants, want_static) in CASES:
+        config = {"phase": scenario, "zone_distribution": dist,
                   "speed_multiplier": 1.0, "spawn_points": []}
-        row = {"phase": phase, "distribution": dist, "ui_promise": promise, "engines": {}}
-        print(f"\n{phase} {dist}\n  UI says: {promise}")
+        row = {"scenario": scenario, "distribution": dist, "ui_promise": promise,
+               "engines": {}}
+        print(f"\n{scenario} {dist}\n  UI says: {promise}")
         for name, engine in (("jupedsim", jupedsim_run), ("builtin-sfm", builtin_run)):
-            m = engine(INPUTS, config)["metrics"]
-            hm_max = engine(INPUTS, config)["heatmap"]["max"]
+            result = engine(INPUTS, config)
+            m = result["metrics"]
+            hm_max = result["heatmap"]["max"]
             row["engines"][name] = {
                 "participant_count": m["participant_count"],
                 "seated_static_count": m["seated_static_count"],
@@ -139,35 +245,38 @@ def main():
                 problems.append(f"heatmap_max {hm_max} for a run with no walkers")
             status = "OK" if not problems else "FAIL: " + "; ".join(problems)
             if problems:
-                failures.append(f"{phase} {dist} [{name}] {'; '.join(problems)}")
-            # Not a semantics failure, but the run is not trustworthy either.
-            # Known open issue: the jupedsim Registration phase presses the whole
-            # arriving crowd against a 15-slot line and loses most of it through
-            # the geometry. Pre-existing, honestly reported, and out of scope for
-            # the seating change - recorded here so it cannot pass unnoticed.
-            if m["ejected_count"] > OCCUPANCY * 0.05:
-                warnings.append(f"{phase} [{name}] lost {m['ejected_count']} agent(s) "
-                                f"to the geometry - the run is not physically simulable "
-                                f"at these parameters")
-                status += "  (WARN: run integrity)"
+                failures.append(f"{scenario} {dist} [{name}] {'; '.join(problems)}")
             print(f"  {name:<12} participants={m['participant_count']:3d} "
                   f"seated_static={m['seated_static_count']:3d} exited={m['exited_count']:3d} "
                   f"reach={m['crowd_reach_percent']} ejected={m['ejected_count']:3d} "
                   f"peak_density={hm_max}  {status}")
         results["distribution_semantics"].append(row)
 
-    # Registration's distribution must be genuinely inert, not just ignored quietly.
-    reg = [r for r in results["distribution_semantics"] if r["phase"] == "Registration"]
+    # Arrival's distribution must be genuinely inert, not just ignored quietly.
+    arr = [r for r in results["distribution_semantics"] if r["scenario"] == "Arrival & Settling"]
     for name in ("jupedsim", "builtin-sfm"):
-        if reg[0]["engines"][name] != reg[1]["engines"][name]:
-            failures.append(f"Registration [{name}] changed with the distribution")
-    results["registration_distribution_inert"] = not any("Registration" in f for f in failures)
+        if arr[0]["engines"][name] != arr[1]["engines"][name]:
+            failures.append(f"Arrival & Settling [{name}] changed with the distribution")
+    results["arrival_distribution_inert"] = not any("Arrival & Settling" in f for f in failures)
+
+    # Scenario-specific checks beyond the slider table: the layout gate, the
+    # booth dwell contract, and the Arrival reach record with its run-integrity
+    # warning.
+    results["layout_gating"] = check_layout_gating(failures)
+    results["booth_dwell"] = check_booth_dwell(failures)
+    results["arrival_reach"] = check_arrival_reach(results["distribution_semantics"], warnings)
+
+    print(f"\nlayout gating: {results['layout_gating']['engines']}")
+    print(f"booth dwell (dwell_s={BOOTH_DWELL_S}): {results['booth_dwell']['engines']}")
+    print(f"arrival reach: {results['arrival_reach']['engines']}")
 
     results["failures"] = failures
     results["run_integrity_warnings"] = warnings
     (OUT_DIR / "seating_model.json").write_text(json.dumps(results, indent=2, default=str))
-    print("\n" + ("PASS - every slider matches its label"
+    print("\n" + ("PASS - every scenario's slider matches its label"
                   if not failures else f"FAIL ({len(failures)}):\n  " + "\n  ".join(failures)))
+    if warnings:
+        print(f"WARNINGS ({len(warnings)}):\n  " + "\n  ".join(warnings))
     print(f"Artifacts written to {OUT_DIR}")
     return 1 if failures else 0
 

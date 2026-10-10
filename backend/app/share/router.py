@@ -335,6 +335,21 @@ async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
     _, engine_summary = evaluate_layout(proj_id, inputs)
     density = await _density_grid(link, db)
     legend = await _legend_summary(proj_id, inputs["placements"], len(exits), db)
+    # Artwork is served through the authorized brief, independently of engines.
+    artwork_result = await db.execute(
+        select(Asset).join(AssetPlacement, AssetPlacement.Asset_ID == Asset.Asset_ID)
+        .where(AssetPlacement.Proj_ID == proj_id)
+    )
+    artwork_by_asset = {asset.Asset_ID: asset for asset in artwork_result.scalars().all()}
+    shared_placements = []
+    shared_artwork = {}
+    for placement in inputs["placements"]:
+        asset = artwork_by_asset.get(placement.get("asset_id"))
+        shared_placements.append({**placement,
+            "artwork_key": getattr(asset, "Asset_ArtworkKey", None),
+        })
+        if asset is not None and getattr(asset, "Asset_ArtworkImage", None):
+            shared_artwork[str(asset.Asset_ID)] = asset.Asset_ArtworkImage
 
     # ---- unresolved violations, criticals first
     violations_result = await db.execute(
@@ -387,7 +402,8 @@ async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
         # than an abstract diagram — "the stage is blocking the north exit"
         # is only actionable if you can see the stage.
         "layout": {
-            "placements": inputs["placements"],
+            "placements": shared_placements,
+            "artwork": shared_artwork,
             "windows": inputs.get("windows", []),
             "doors": doors,
             "columns": inputs.get("columns", []),

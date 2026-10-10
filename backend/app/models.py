@@ -127,6 +127,8 @@ class Asset(Base):
     Asset_Width         = Column("Asset_Width", Float, nullable=False, quote=False)
     Asset_Length        = Column("Asset_Length", Float, nullable=False, quote=False)
     Asset_Color         = Column("Asset_Color", String(7), nullable=True, quote=False)
+    Asset_ArtworkKey    = Column("Asset_ArtworkKey", String(60), nullable=True, quote=False)
+    Asset_ArtworkImage  = Column("Asset_ArtworkImage", Text, nullable=True, quote=False)
     Asset_IsPro         = Column("Asset_IsPro", Boolean, nullable=False, default=False, quote=False)
     Asset_BehaviorRules = Column("Asset_BehaviorRules", Text, nullable=True, quote=False)
     Asset_Constraints   = Column("Asset_Constraints", Text, nullable=True, quote=False)

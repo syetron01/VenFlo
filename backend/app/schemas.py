@@ -165,7 +165,26 @@ class ProjectListOut(BaseModel):
 # ============================================================================
 # ASSET
 # ============================================================================
-class AssetOut(BaseModel):
+class AssetArtworkFields(BaseModel):
+    Asset_ArtworkKey: Optional[str] = None
+    Asset_ArtworkImage: Optional[str] = None
+
+
+class AssetArtworkWrite(AssetArtworkFields):
+    @field_validator("Asset_ArtworkKey")
+    @classmethod
+    def artwork_key(cls, value):
+        from app.artwork import validate_artwork_key
+        return validate_artwork_key(value)
+
+    @field_validator("Asset_ArtworkImage")
+    @classmethod
+    def artwork_image(cls, value):
+        from app.artwork import validate_artwork_image
+        return validate_artwork_image(value)
+
+
+class AssetOut(AssetArtworkFields):
     Asset_ID: int
     Asset_Name: str
     Asset_Category: str
@@ -185,7 +204,49 @@ class AssetOut(BaseModel):
         from_attributes = True
 
 
-class AssetCreate(BaseModel):
+class AssetConfigurationWrite(AssetArtworkWrite):
+    @field_validator("Asset_Name", "Asset_Category", check_fields=False)
+    @classmethod
+    def asset_text(cls, value, info):
+        limit = 150 if info.field_name == "Asset_Name" else 100
+        if value is None or not value.strip() or len(value.strip()) > limit:
+            raise ValueError(f"Enter a value between 1 and {limit} characters.")
+        return value.strip()
+
+    @field_validator("Asset_Width", "Asset_Length", check_fields=False)
+    @classmethod
+    def asset_dimension(cls, value):
+        import math
+        if value is None or not math.isfinite(value) or value <= 0:
+            raise ValueError("Asset dimensions must be positive finite numbers in meters.")
+        return value
+
+    @field_validator("Asset_BehaviorRules", "Asset_Constraints", check_fields=False)
+    @classmethod
+    def asset_rules(cls, value, info):
+        import json
+        import math
+        if value is None:
+            return None
+        if len(value) > 16000:
+            raise ValueError("Asset rules must be smaller than 16 KB.")
+        def reject_constant(_):
+            raise ValueError("Non-finite numbers are not valid asset rules.")
+        try:
+            rules = json.loads(value, parse_constant=reject_constant)
+        except ValueError as exc:
+            raise ValueError("Asset rules must contain a valid JSON object.") from exc
+        if not isinstance(rules, dict):
+            raise ValueError("Asset rules must contain a valid JSON object.")
+        if info.field_name == "Asset_BehaviorRules":
+            for key, minimum, maximum in (("seats", 0, 40), ("seat_radius", 0.2, 2), ("service_s", 1, 120), ("dwell_s", 10, 1800)):
+                number = rules.get(key)
+                if number is not None and (isinstance(number, bool) or not isinstance(number, (int, float)) or not math.isfinite(number) or not minimum <= number <= maximum or (key == "seats" and number != int(number))):
+                    raise ValueError(f"{key} must be a number between {minimum} and {maximum}" + (" (whole seats)." if key == "seats" else "."))
+        return json.dumps(rules, separators=(",", ":"), allow_nan=False)
+
+
+class AssetCreate(AssetConfigurationWrite):
     Asset_Name: str
     Asset_Category: str
     Asset_Width: float
@@ -196,7 +257,7 @@ class AssetCreate(BaseModel):
     Asset_Constraints: Optional[str] = None
 
 
-class AssetUpdate(BaseModel):
+class AssetUpdate(AssetConfigurationWrite):
     Asset_Name: Optional[str] = None
     Asset_Category: Optional[str] = None
     Asset_Width: Optional[float] = None

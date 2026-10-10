@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.models import User, Asset, VenueType, AssetPlacement, Project
 from app.schemas import (
-    AssetOut, AssetCreate, AssetUpdate,
+    AssetOut, AssetCreate, AssetUpdate, AssetArtworkFields,
     VenueTypeOut, VenueTypeCreate,
     PlacementOut, PlacementCreate, PlacementUpdate,
 )
@@ -28,6 +28,22 @@ router = APIRouter(prefix="/canvas", tags=["canvas"])
 # ========================================================================
 # ASSETS
 # ========================================================================
+@router.post("/artwork", response_model=AssetArtworkFields)
+async def prepare_artwork(
+    data: AssetArtworkFields,
+    current_user: User = Depends(require_admin),
+):
+    """Validate artwork before showing its preview; persistence occurs on save."""
+    from app.artwork import validate_artwork_image
+    if not data.Asset_ArtworkImage:
+        raise HTTPException(status_code=400, detail="Choose an artwork file.")
+    try:
+        image = validate_artwork_image(data.Asset_ArtworkImage)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"Asset_ArtworkKey": None, "Asset_ArtworkImage": image}
+
+
 @router.get("/assets", response_model=list[AssetOut])
 async def list_assets(
     category: str | None = Query(None),
@@ -40,7 +56,7 @@ async def list_assets(
     # Pro Asset Library is premium (KB feature matrix). Filtered here rather
     # than hidden in the client, so the catalogue a free planner can place is
     # exactly the one the API returns.
-    if current_user.User_Tier != "premium":
+    if current_user.User_Tier != "premium" and current_user.User_Type != "admin":
         query = query.where(Asset.Asset_IsPro.is_(False))
     result = await db.execute(query.order_by(Asset.Asset_Category, Asset.Asset_Name))
     return [_asset_to_response(a) for a in result.scalars().all()]
@@ -58,6 +74,8 @@ async def create_asset(
         Asset_Width=data.Asset_Width,
         Asset_Length=data.Asset_Length,
         Asset_Color=data.Asset_Color,
+        Asset_ArtworkKey=data.Asset_ArtworkKey,
+        Asset_ArtworkImage=data.Asset_ArtworkImage,
         Asset_IsPro=data.Asset_IsPro,
         Asset_BehaviorRules=data.Asset_BehaviorRules,
         Asset_Constraints=data.Asset_Constraints,
@@ -97,6 +115,9 @@ async def delete_asset(
     asset = result.scalar_one_or_none()
     if not asset:
         raise HTTPException(status_code=404, detail="Asset not found")
+    in_use = await db.execute(select(AssetPlacement.AsstP_ID).where(AssetPlacement.Asset_ID == asset_id).limit(1))
+    if in_use.scalar_one_or_none() is not None:
+        raise HTTPException(status_code=409, detail="This asset is used in a project. Remove its placements before deleting it.")
     await db.delete(asset)
     await db.commit()
 
@@ -469,6 +490,8 @@ def _asset_to_response(a: Asset) -> dict:
         "Asset_Width": float(a.Asset_Width),
         "Asset_Length": float(a.Asset_Length),
         "Asset_Color": a.Asset_Color,
+        "Asset_ArtworkKey": getattr(a, "Asset_ArtworkKey", None),
+        "Asset_ArtworkImage": getattr(a, "Asset_ArtworkImage", None),
         "Asset_IsPro": a.Asset_IsPro,
         "Asset_BehaviorRules": a.Asset_BehaviorRules,
         "Asset_Constraints": a.Asset_Constraints,

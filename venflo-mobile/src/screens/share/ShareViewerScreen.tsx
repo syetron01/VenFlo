@@ -273,10 +273,12 @@ function ViewerBody({
         w: p.w,
         h: p.h,
         label: p.label || p.name || '',
+        name: p.name || '', artworkKey: p.artwork_key,
+        artworkImage: p.asset_id != null ? brief.layout.artwork?.[String(p.asset_id)] : null,
         rotation: p.rotation || 0,
         color: placementColor(p.category),
       })),
-    [brief.layout.placements]
+    [brief.layout.placements, brief.layout.artwork]
   );
 
   const plan = useMemo(() => {

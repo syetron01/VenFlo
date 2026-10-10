@@ -11,6 +11,7 @@
  */
 import { Circle, G, Line, Path, Polyline, Rect, Text as SvgText } from 'react-native-svg';
 import { colors, heatColor } from '../../theme/colors';
+import AssetArtwork from './AssetArtwork';
 import type { Bottleneck, Door, HeatmapData, TravelTrace, Window as VenueWindow, ZoneAnchors } from '../../api/types';
 
 const WALL_T = 0.25;
@@ -68,6 +69,9 @@ export interface CanvasPlacement {
   h: number;
   label: string;
   color: string;
+  name?: string;
+  artworkKey?: string | null;
+  artworkImage?: string | null;
   /** Degrees, applied about the rect centre — AsstP_X/Y stay top-left. */
   rotation?: number;
 }
@@ -395,7 +399,7 @@ export default function FloorPlanCanvas({
         </G>
       ) : null}
 
-      {/* Placements — rotated about their centre, web-style translucent tint */}
+      {/* Artwork and measured footprints rotate about the same centre. */}
       {placements.map((p) => {
         const w = p.w * scale;
         const h = p.h * scale;
@@ -404,19 +408,11 @@ export default function FloorPlanCanvas({
           <G key={p.AsstP_ID} onPress={() => onSelectPlacement?.(p.AsstP_ID)}>
             <G transform={`translate(${p.x * scale} ${p.y * scale})`}>
               <G transform={`rotate(${p.rotation || 0} ${w / 2} ${h / 2})`}>
-                <Rect
-                  x={0}
-                  y={0}
-                  width={w}
-                  height={h}
-                  fill={p.color}
-                  fillOpacity={0.12}
-                  rx={2}
-                  stroke={selected ? '#1A2B6D' : colors.text}
-                  strokeWidth={selected ? 2.5 : 1.5}
-                />
-                {showLabels ? (
-                  <SvgText x={w / 2} y={h / 2 + 3} fontSize={9} fill={colors.text} textAnchor="middle">
+                <Rect width={w} height={h} fill="transparent" />
+                <AssetArtwork width={w} height={h} name={p.name} artworkKey={p.artworkKey} artworkImage={p.artworkImage} color={p.color} />
+                {selected && <Rect width={w} height={h} fill="none" stroke="#1A2B6D" strokeWidth={2} strokeDasharray="4 2" />}
+                {showLabels && w >= 38 && h >= 18 ? (
+                  <SvgText x={w / 2} y={h + 11} fontSize={9} fill={colors.text} textAnchor="middle">
                     {p.label}
                   </SvgText>
                 ) : null}

@@ -93,6 +93,8 @@ export interface AssetOut {
   Asset_Width: number;
   Asset_Length: number;
   Asset_Color?: string | null;
+  Asset_ArtworkKey?: string | null;
+  Asset_ArtworkImage?: string | null;
   Asset_IsPro: boolean;
   /** JSON string, e.g. {"seats": 10} — present on the API, optional for safety. */
   Asset_BehaviorRules?: string | null;
@@ -537,6 +539,8 @@ export interface ShareBriefExit {
 }
 
 export interface ShareBriefPlacement {
+  asset_id?: number;
+  artwork_key?: string | null;
   id: number;
   x: number;
   y: number;
@@ -573,6 +577,7 @@ export interface ShareBrief {
   };
   layout: {
     placements: ShareBriefPlacement[];
+    artwork?: Record<string, string>;
     windows: Window[];
     doors: Door[];
   };

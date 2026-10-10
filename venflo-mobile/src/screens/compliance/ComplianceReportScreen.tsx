@@ -229,6 +229,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
           w: p.AsstP_Width || asset?.Asset_Width || 1,
           h: p.AsstP_Height || asset?.Asset_Length || 1,
           label: p.AsstP_Label || asset?.Asset_Name || '',
+          name: asset?.Asset_Name, artworkKey: asset?.Asset_ArtworkKey, artworkImage: asset?.Asset_ArtworkImage,
           color: asset?.Asset_Color || CATEGORY_COLOR[asset?.Asset_Category || 'default'] || CATEGORY_COLOR.default,
           rotation: p.AsstP_Rotation || 0,
         };

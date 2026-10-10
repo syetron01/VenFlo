@@ -1,13 +1,17 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import {
-  addAsset, updateAsset, deleteAsset,
+  createAssetAsync, updateAssetAsync, deleteAssetAsync,
   createVenueTypeAsync, updateVenueTypeAsync, deleteVenueTypeAsync, duplicateVenueTypeAsync,
 } from '../../store/assetSlice';
-import { canvasApi } from '../../api/endpoints';
+import AssetThumbnail from '../../components/AssetThumbnail';
+import { ARTWORK_CATALOG, normalizeArtworkUpload } from '../../utils/assetArtwork';
 import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import VenueTypeEditor from './VenueTypeEditor';
+import AssetBehaviorEditor from './AssetBehaviorEditor';
+import { readBehavior } from '../../utils/assetBehavior';
+import { canvasApi } from '../../api/endpoints';
 
 const CATEGORY_CHIP = {
   'Furniture & Seating': 'bg-venflo-navy-tint text-venflo-blue',
@@ -29,7 +33,7 @@ function structureSummary(vt) {
 
 export default function DisplayManagement() {
   const dispatch = useDispatch();
-  const { assets, venueTypes, venueTypeStatus } = useSelector((state) => state.assets);
+  const { assets, venueTypes, venueTypeStatus, assetMutationStatus } = useSelector((state) => state.assets);
   const dtPrefs = useDateTimePrefs();
 
   /* Asset modal state */
@@ -37,6 +41,12 @@ export default function DisplayManagement() {
   const [assetForm, setAssetForm] = useState({ Asset_Name: '', Asset_Category: 'Furniture & Seating', Asset_Dimensions: { width: 1, height: 1 }, Asset_Color: '#888888', Asset_IsPro: false });
   const [assetSearch, setAssetSearch] = useState('');
   const [deleteAssetTarget, setDeleteAssetTarget] = useState(null);
+  const [assetError, setAssetError] = useState('');
+  const [uploadingArtwork, setUploadingArtwork] = useState(false);
+  const [artworkFileName, setArtworkFileName] = useState('');
+  const artworkInputRef = useRef(null);
+  const [behaviorChanged, setBehaviorChanged] = useState(false);
+  const assetSaving = assetMutationStatus === 'saving';
 
   /* Venue type state */
   const [vtModal, setVtModal] = useState(null); // { mode: 'create'|'edit', vt? }
@@ -56,51 +66,73 @@ export default function DisplayManagement() {
 
   /* ---------- Asset handlers ---------- */
   const openCreateAsset = () => {
-    setAssetForm({ Asset_Name: '', Asset_Category: 'Furniture & Seating', Asset_Dimensions: { width: 1, height: 1 }, Asset_Color: '#888888', Asset_IsPro: false });
+    setAssetError('');
+    setArtworkFileName('');
+    setBehaviorChanged(false);
+    setAssetForm({ Asset_Name: '', Asset_Category: 'Furniture & Seating', Asset_Dimensions: { width: 1, height: 1 }, Asset_Color: '#888888', Asset_IsPro: false, Asset_ArtworkKey: null, Asset_ArtworkImage: null });
     setAssetModal({ mode: 'create' });
   };
 
   const openEditAsset = (asset) => {
-    setAssetForm({ Asset_Name: asset.Asset_Name, Asset_Category: asset.Asset_Category, Asset_Dimensions: { ...asset.Asset_Dimensions }, Asset_Color: asset.Asset_Color || '#888888', Asset_IsPro: asset.Asset_IsPro });
+    setAssetError('');
+    setArtworkFileName('');
+    setBehaviorChanged(false);
+    setAssetForm({ Asset_Name: asset.Asset_Name, Asset_Category: asset.Asset_Category, Asset_Dimensions: { ...asset.Asset_Dimensions }, Asset_Color: asset.Asset_Color || '#888888', Asset_IsPro: asset.Asset_IsPro, Asset_ArtworkKey: asset.Asset_ArtworkKey || null, Asset_ArtworkImage: asset.Asset_ArtworkImage || null, Asset_BehaviorRules: asset.Asset_BehaviorRules || null });
     setAssetModal({ mode: 'edit', asset });
   };
 
   const saveAsset = async () => {
-    if (!assetForm.Asset_Name.trim()) return;
-    if (assetModal.mode === 'create') {
-      dispatch(addAsset(assetForm));
-      try {
-        await canvasApi.createAsset({
-          Asset_Name: assetForm.Asset_Name,
-          Asset_Category: assetForm.Asset_Category,
-          Asset_Width: assetForm.Asset_Dimensions.width,
-          Asset_Length: assetForm.Asset_Dimensions.height,
-          Asset_Color: assetForm.Asset_Color,
-          Asset_IsPro: assetForm.Asset_IsPro,
-        });
-      } catch { /* API offline */ }
-    } else {
-      dispatch(updateAsset({ id: assetModal.asset.Asset_ID, updates: assetForm }));
-      try {
-        await canvasApi.updateAsset(assetModal.asset.Asset_ID, {
-          Asset_Name: assetForm.Asset_Name,
-          Asset_Category: assetForm.Asset_Category,
-          Asset_Width: assetForm.Asset_Dimensions.width,
-          Asset_Length: assetForm.Asset_Dimensions.height,
-          Asset_Color: assetForm.Asset_Color,
-          Asset_IsPro: assetForm.Asset_IsPro,
-        });
-      } catch { /* API offline */ }
+    if (assetSaving || uploadingArtwork) return;
+    if (!assetForm.Asset_Name.trim() || assetForm.Asset_Dimensions.width <= 0 || assetForm.Asset_Dimensions.height <= 0) {
+      setAssetError('Enter a name and positive width and depth.');
+      return;
     }
-    setAssetModal(null);
+    const rules = readBehavior(assetForm.Asset_BehaviorRules);
+    if (behaviorChanged) {
+      const ranges = { seats: [1, 40], seat_radius: [0.2, 2], service_s: [1, 120], dwell_s: [10, 1800] };
+      for (const [key, [min, max]] of Object.entries(ranges)) {
+        if (rules[key] != null && (typeof rules[key] !== 'number' || !Number.isFinite(rules[key]) || rules[key] < min || rules[key] > max || (key === 'seats' && !Number.isInteger(rules[key])))) {
+          setAssetError(key === 'seats' ? 'Seats per asset must be a whole number from 1 to 40.' : `Enter a value from ${min} to ${max} for ${key === 'seat_radius' ? 'seat offset' : key === 'service_s' ? 'service time' : 'visit time'}.`);
+          return;
+        }
+      }
+    }
+    setAssetError('');
+    const payload = {
+      Asset_Name: assetForm.Asset_Name.trim(), Asset_Category: assetForm.Asset_Category,
+      Asset_Width: assetForm.Asset_Dimensions.width, Asset_Length: assetForm.Asset_Dimensions.height,
+      Asset_Color: assetForm.Asset_Color, Asset_IsPro: assetForm.Asset_IsPro,
+      Asset_ArtworkKey: assetForm.Asset_ArtworkKey || null, Asset_ArtworkImage: assetForm.Asset_ArtworkImage || null,
+      ...(behaviorChanged || assetModal.mode === 'create' ? { Asset_BehaviorRules: assetForm.Asset_BehaviorRules || null } : {}),
+    };
+    try {
+      await dispatch(assetModal.mode === 'create' ? createAssetAsync(payload)
+        : updateAssetAsync({ id: assetModal.asset.Asset_ID, payload })).unwrap();
+      setAssetModal(null);
+    } catch (err) { setAssetError(typeof err === 'string' ? err : err.message || 'Could not save the asset.'); }
+  };
+
+  const uploadArtwork = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setUploadingArtwork(true);
+    setAssetError('');
+    try {
+      const image = await normalizeArtworkUpload(file);
+      const prepared = await canvasApi.prepareArtwork({ Asset_ArtworkImage: image });
+      setAssetForm(form => ({ ...form, Asset_ArtworkImage: prepared.Asset_ArtworkImage, Asset_ArtworkKey: null }));
+      setArtworkFileName(file.name);
+    } catch (err) { setAssetError(err.message); }
+    finally { setUploadingArtwork(false); }
   };
 
   const confirmDeleteAsset = async () => {
-    dispatch(deleteAsset(deleteAssetTarget.Asset_ID));
+    setAssetError('');
     try {
-      await canvasApi.deleteAsset(deleteAssetTarget.Asset_ID);
-    } catch { /* API offline */ }
-    setDeleteAssetTarget(null);
+      await dispatch(deleteAssetAsync(deleteAssetTarget.Asset_ID)).unwrap();
+      setDeleteAssetTarget(null);
+    } catch (err) { setAssetError(typeof err === 'string' ? err : err.message || 'Could not delete the asset.'); }
   };
 
   /* ---------- Venue type handlers (awaited; state comes from the server) ---------- */
@@ -210,7 +242,7 @@ export default function DisplayManagement() {
               <tr key={a.Asset_ID} className="border-b border-venflo-border last:border-b-0 hover:bg-[#FBFBFD]">
                 <td className="px-5 py-3">
                   <div className="flex items-center gap-2.5">
-                    <span className="w-3.5 h-3.5 rounded-sm flex-shrink-0" style={{ backgroundColor: a.Asset_Color || '#888' }} />
+                    <AssetThumbnail asset={a} className="w-10 h-10" />
                     <span className="text-[13px] font-semibold text-venflo-gray-900">{a.Asset_Name}</span>
                   </div>
                 </td>
@@ -312,22 +344,23 @@ export default function DisplayManagement() {
 
       {/* ============ Asset Create/Edit modal ============ */}
       {assetModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(14,23,64,0.55)' }} onClick={() => setAssetModal(null)}>
-          <div className="bg-white rounded-xl w-[480px]" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(14,23,64,0.55)' }} onClick={() => { if (!assetSaving && !uploadingArtwork) setAssetModal(null); }}>
+          <div className="bg-white rounded-xl w-[560px] max-w-[95vw] max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between p-5 border-b border-venflo-border">
               <h3 className="text-[15px] font-bold text-venflo-gray-900">{assetModal.mode === 'create' ? 'Create New Asset' : 'Edit Asset'}</h3>
-              <button onClick={() => setAssetModal(null)} className="text-venflo-text-soft">✕</button>
+              <button disabled={assetSaving || uploadingArtwork} onClick={() => setAssetModal(null)} className="text-venflo-text-soft">✕</button>
             </div>
-            <div className="p-5 space-y-4">
+            <fieldset disabled={assetSaving} className="p-5 space-y-4">
+              {assetError && <p role="alert" className="text-sm text-venflo-red">{assetError}</p>}
               <div>
-                <label className="block text-[11px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Asset Name</label>
-                <input type="text" placeholder="e.g. Cocktail Table" value={assetForm.Asset_Name}
+                <label htmlFor="asset-name" className="block text-[11px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Asset Name</label>
+                <input id="asset-name" type="text" maxLength={150} placeholder="e.g. Cocktail Table" value={assetForm.Asset_Name}
                   onChange={(e) => setAssetForm({ ...assetForm, Asset_Name: e.target.value })}
                   className="w-full px-3 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none focus:ring-2 focus:ring-venflo-blue" />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Category</label>
-                <select value={assetForm.Asset_Category} onChange={(e) => setAssetForm({ ...assetForm, Asset_Category: e.target.value })}
+                <label htmlFor="asset-category" className="block text-[11px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Category</label>
+                <select id="asset-category" value={assetForm.Asset_Category} onChange={(e) => setAssetForm({ ...assetForm, Asset_Category: e.target.value })}
                   className="w-full px-3 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none">
                   <option>Furniture & Seating</option>
                   <option>Structures</option>
@@ -336,14 +369,14 @@ export default function DisplayManagement() {
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-[11px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Width (m)</label>
-                  <input type="number" step="0.1" min="0.1" value={assetForm.Asset_Dimensions.width}
+                  <label htmlFor="asset-width" className="block text-[11px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Width (m)</label>
+                  <input id="asset-width" type="number" step="0.1" min="0.1" value={assetForm.Asset_Dimensions.width}
                     onChange={(e) => setAssetForm({ ...assetForm, Asset_Dimensions: { ...assetForm.Asset_Dimensions, width: parseFloat(e.target.value) || 0 } })}
                     className="w-full px-3 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none" />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Depth (m)</label>
-                  <input type="number" step="0.1" min="0.1" value={assetForm.Asset_Dimensions.height}
+                  <label htmlFor="asset-depth" className="block text-[11px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Depth (m)</label>
+                  <input id="asset-depth" type="number" step="0.1" min="0.1" value={assetForm.Asset_Dimensions.height}
                     onChange={(e) => setAssetForm({ ...assetForm, Asset_Dimensions: { ...assetForm.Asset_Dimensions, height: parseFloat(e.target.value) || 0 } })}
                     className="w-full px-3 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none" />
                 </div>
@@ -362,11 +395,62 @@ export default function DisplayManagement() {
                   <span className="text-[13px] font-semibold text-venflo-gray-700">Pro Asset (premium only)</span>
                 </label>
               </div>
-            </div>
+              <div className="border border-venflo-border rounded-lg p-4 space-y-3">
+                <label htmlFor="asset-artwork" className="block text-[11px] font-bold text-venflo-text-soft uppercase tracking-wider">Artwork</label>
+                <select id="asset-artwork" value={assetForm.Asset_ArtworkKey || ''} disabled={uploadingArtwork || assetSaving}
+                  onChange={e => { setArtworkFileName(''); setAssetForm({ ...assetForm, Asset_ArtworkKey: e.target.value || null, Asset_ArtworkImage: null }); }}
+                  className="w-full px-3 py-2 border border-venflo-border rounded-lg text-[13px]">
+                  <option value="">{assetForm.Asset_ArtworkImage ? 'Custom artwork' : 'Automatic'}</option>
+                  {ARTWORK_CATALOG.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}
+                </select>
+                <div className="rounded-lg border border-dashed border-venflo-border bg-[#FBFBFD] p-3.5" aria-busy={uploadingArtwork}>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-venflo-blue-tint text-venflo-blue" aria-hidden="true">
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M12 16V4m-4 4 4-4 4 4M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" />
+                      </svg>
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <label htmlFor="asset-artwork-upload" className="block text-[12px] font-semibold text-venflo-gray-900">Upload custom artwork</label>
+                      <p id="asset-artwork-file-status" role="status" className="mt-0.5 break-all text-[11px] text-venflo-text-soft">
+                        {uploadingArtwork ? 'Preparing your file…' : artworkFileName || (assetForm.Asset_ArtworkImage
+                          ? assetForm.Asset_ArtworkImage.startsWith('data:image/svg+xml;') ? 'Saved SVG artwork' : 'Saved custom artwork'
+                          : 'No file selected')}
+                      </p>
+                    </div>
+                    <button type="button" onClick={() => artworkInputRef.current?.click()} disabled={uploadingArtwork || assetSaving}
+                      aria-describedby="asset-artwork-file-status asset-artwork-upload-help"
+                      className="shrink-0 rounded-lg border border-venflo-blue bg-white px-3.5 py-2 text-[12px] font-semibold text-venflo-blue transition-colors hover:bg-venflo-blue-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue disabled:cursor-wait disabled:opacity-50">
+                      {uploadingArtwork ? 'Preparing…' : assetForm.Asset_ArtworkImage ? 'Replace file' : 'Choose file'}
+                    </button>
+                    <input ref={artworkInputRef} id="asset-artwork-upload" aria-label="Upload custom artwork" aria-describedby="asset-artwork-upload-help"
+                      type="file" accept=".svg,image/svg+xml,image/png,image/jpeg,image/webp" className="hidden"
+                      onChange={uploadArtwork} disabled={uploadingArtwork || assetSaving} />
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                    <p id="asset-artwork-upload-help" className="text-[11px] text-venflo-text-soft">SVG up to 1 MB; PNG, JPEG, or WebP up to 8 MB.</p>
+                    {assetForm.Asset_ArtworkImage && <button type="button" disabled={uploadingArtwork || assetSaving} className="text-xs text-venflo-red"
+                      onClick={() => { setArtworkFileName(''); setAssetForm({ ...assetForm, Asset_ArtworkImage: null }); }}>Remove custom artwork</button>}
+                  </div>
+                </div>
+                <div className="bg-[#F4F7FA] rounded-lg p-4 flex items-center justify-center min-h-[110px]">
+                  <AssetThumbnail asset={assetForm} style={{
+                    width: Math.max(1, 120 * assetForm.Asset_Dimensions.width / Math.max(assetForm.Asset_Dimensions.width, assetForm.Asset_Dimensions.height, 0.01)),
+                    height: Math.max(1, 120 * assetForm.Asset_Dimensions.height / Math.max(assetForm.Asset_Dimensions.width, assetForm.Asset_Dimensions.height, 0.01)),
+                    border: '1px dashed #A4B2C2',
+                  }} />
+                </div>
+                <p className="text-[11px] text-venflo-text-soft">{assetForm.Asset_Dimensions.width} m × {assetForm.Asset_Dimensions.height} m footprint. Use an overhead view with a transparent background. Artwork does not change seating or clearance rules.</p>
+              </div>
+              <AssetBehaviorEditor value={assetForm.Asset_BehaviorRules} onChange={value => {
+                setBehaviorChanged(true);
+                setAssetForm(form => ({ ...form, Asset_BehaviorRules: value }));
+              }} />
+            </fieldset>
             <div className="p-5 border-t border-venflo-border flex justify-end gap-3">
-              <button onClick={() => setAssetModal(null)} className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC]">Cancel</button>
-              <button onClick={saveAsset} className="px-5 py-2 bg-venflo-blue text-white rounded-lg text-[12px] font-bold hover:bg-venflo-blue-light">
-                {assetModal.mode === 'create' ? 'Create Asset' : 'Save Changes'}
+              <button disabled={assetSaving || uploadingArtwork} onClick={() => setAssetModal(null)} className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC]">Cancel</button>
+              <button onClick={saveAsset} disabled={assetSaving || uploadingArtwork} className="px-5 py-2 bg-venflo-blue text-white rounded-lg text-[12px] font-bold hover:bg-venflo-blue-light disabled:opacity-50">
+                {assetSaving ? 'Saving…' : assetModal.mode === 'create' ? 'Create Asset' : 'Save Changes'}
               </button>
             </div>
           </div>
@@ -383,12 +467,13 @@ export default function DisplayManagement() {
             </div>
             <div className="p-5">
               <div className="bg-venflo-red-tint border border-[#F3C9C9] rounded-lg p-4 text-[12.5px] text-venflo-red leading-relaxed">
-                Deleting <strong>{deleteAssetTarget.Asset_Name}</strong> will remove it from the library. Placements already on a project's floor plan keep their stored dimensions. This cannot be undone.
+                Deleting <strong>{deleteAssetTarget.Asset_Name}</strong> will remove it from the library. Assets used in a project cannot be deleted. This cannot be undone.
               </div>
             </div>
+            {assetError && <p role="alert" className="px-5 text-sm text-venflo-red">{assetError}</p>}
             <div className="p-5 border-t border-venflo-border flex justify-end gap-3">
               <button onClick={() => setDeleteAssetTarget(null)} className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC]">Cancel</button>
-              <button onClick={confirmDeleteAsset} className="px-5 py-2 bg-venflo-red text-white rounded-lg text-[12px] font-bold hover:bg-red-700">Delete Asset</button>
+              <button onClick={confirmDeleteAsset} disabled={assetSaving} className="px-5 py-2 bg-venflo-red text-white rounded-lg text-[12px] font-bold hover:bg-red-700 disabled:opacity-50">{assetSaving ? 'Deleting…' : 'Delete Asset'}</button>
             </div>
           </div>
         </div>

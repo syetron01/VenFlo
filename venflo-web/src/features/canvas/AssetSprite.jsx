@@ -1,0 +1,37 @@
+import { useEffect, useState } from 'react';
+import { Group, Image as KonvaImage, Rect, Text } from 'react-konva';
+import { loadArtwork, resolveArtwork } from '../../utils/assetArtwork';
+
+/** Draw inside the parent's existing rotation/drag group. Units are pixels.
+ * The hit area and selected outline always use the physical footprint.
+ */
+export default function AssetSprite({ asset, width, height, selected = false, label = '', showLabel = true, muted = false }) {
+  const artwork = resolveArtwork(asset);
+  const src = artwork?.src;
+  const [loaded, setLoaded] = useState(null);
+  useEffect(() => {
+    let active = true;
+    loadArtwork(src).then(image => { if (active) setLoaded({ src, image }); });
+    return () => { active = false; };
+  }, [src]);
+  const img = loaded && loaded.src === src ? loaded.image : null;
+  const color = asset?.Asset_Color || '#888888';
+  const factor = img ? Math.min(width / img.width, height / img.height) : 1;
+  const iw = img ? img.width * factor : 0, ih = img ? img.height * factor : 0;
+  const hasLabel = showLabel && label && width >= 38 && height >= 18;
+  return (
+    <Group>
+      <Rect width={width} height={height} fill="transparent" />
+      {img ? <KonvaImage image={img} x={(width - iw) / 2} y={(height - ih) / 2}
+        width={iw} height={ih} opacity={muted ? 0.7 : 1} listening={false} />
+        : <Rect width={width} height={height} fill={color + '1F'} stroke="#536274" strokeWidth={1} cornerRadius={2} listening={false} />}
+      {selected && <Rect width={width} height={height} stroke="#1A2B6D" strokeWidth={2}
+        dash={[4, 2]} listening={false} />}
+      {hasLabel && <Group y={height + 2} listening={false}>
+        <Rect width={width} height={12} fill="white" opacity={0.9} cornerRadius={2} />
+        <Text text={label} fontSize={9} fill="#253246" width={width} height={12}
+          align="center" verticalAlign="middle" wrap="none" ellipsis />
+      </Group>}
+    </Group>
+  );
+}

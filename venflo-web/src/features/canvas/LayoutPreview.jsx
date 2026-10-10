@@ -16,12 +16,12 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { Stage, Layer, Group, Rect, Text, Line, Circle } from 'react-konva';
+import { Stage, Layer, Group, Line, Circle } from 'react-konva';
 import BlueprintVenue from './BlueprintVenue';
+import AssetSprite from './AssetSprite';
 
 /* Room for the dimension lines BlueprintVenue draws outside the walls. */
 const PAD = 46;
-const ACCENT = '#1A2B6D';
 const TARGET = '#D9932F';
 
 export default function LayoutPreview({
@@ -93,7 +93,6 @@ export default function LayoutPreview({
                 const asset = assets.find((a) => String(a.Asset_ID) === String(p.AsstP_AssetID));
                 const wPx = (p.AsstP_Width || asset?.Asset_Dimensions?.width || 1) * scale;
                 const hPx = (p.AsstP_Height || asset?.Asset_Dimensions?.height || 1) * scale;
-                const color = asset?.Asset_Color || '#888888';
                 const isNew = highlighted.has(String(p.AsstP_ID));
                 return (
                   <Group key={p.AsstP_ID} listening={false}
@@ -102,18 +101,8 @@ export default function LayoutPreview({
                     offsetX={wPx / 2}
                     offsetY={hPx / 2}
                     rotation={p.AsstP_Rotation || 0}>
-                    <Rect width={wPx} height={hPx}
-                      fill={isNew ? color + '4D' : color + '1F'}
-                      stroke={isNew ? ACCENT : '#1B1D29'}
-                      strokeWidth={isNew ? 2.4 : 1.2}
-                      cornerRadius={2} />
-                    {/* Below ~34 px a label is unreadable noise on a preview. */}
-                    {wPx > 34 && hPx > 16 && (
-                      <Text text={p.AsstP_Label || asset?.Asset_Name || ''}
-                        fontSize={Math.min(9, wPx / 5)} fill="#1B1D29"
-                        width={wPx} height={hPx} align="center" verticalAlign="middle"
-                        wrap="char" fontStyle="bold" />
-                    )}
+                    <AssetSprite asset={asset} width={wPx} height={hPx} selected={isNew}
+                      label={p.AsstP_Label || asset?.Asset_Name || ''} />
                   </Group>
                 );
               })}

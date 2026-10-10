@@ -6,6 +6,8 @@ const initialState = {
   venueTypes: [],   // hydrated by fetchVenueTypes
   status: 'idle',
   error: null,
+  assetMutationStatus: 'idle',
+  assetMutationError: null,
   // Venue-type mutations are awaited: the list only changes from the server's
   // own row, so an id that came back from a create or duplicate is a real
   // database id a planner can select immediately.
@@ -108,6 +110,19 @@ export const duplicateVenueTypeAsync = createAsyncThunk(
   }
 );
 
+export const createAssetAsync = createAsyncThunk('assets/createAssetAsync', async (payload, { rejectWithValue }) => {
+  try { return normalizeAsset(await canvasApi.createAsset(payload)); }
+  catch (err) { return rejectWithValue(err.message); }
+});
+export const updateAssetAsync = createAsyncThunk('assets/updateAssetAsync', async ({ id, payload }, { rejectWithValue }) => {
+  try { return normalizeAsset(await canvasApi.updateAsset(id, payload)); }
+  catch (err) { return rejectWithValue(err.message); }
+});
+export const deleteAssetAsync = createAsyncThunk('assets/deleteAssetAsync', async (id, { rejectWithValue }) => {
+  try { await canvasApi.deleteAsset(id); return id; }
+  catch (err) { return rejectWithValue(err.message); }
+});
+
 const assetSlice = createSlice({
   name: 'assets',
   initialState,
@@ -128,6 +143,19 @@ const assetSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder
+      .addCase(createAssetAsync.fulfilled, (state, action) => {
+        state.assets.push(action.payload);
+        state.assetMutationStatus = 'idle';
+      })
+      .addCase(updateAssetAsync.fulfilled, (state, action) => {
+        const idx = state.assets.findIndex(a => String(a.Asset_ID) === String(action.payload.Asset_ID));
+        if (idx >= 0) state.assets[idx] = action.payload;
+        state.assetMutationStatus = 'idle';
+      })
+      .addCase(deleteAssetAsync.fulfilled, (state, action) => {
+        state.assets = state.assets.filter(a => String(a.Asset_ID) !== String(action.payload));
+        state.assetMutationStatus = 'idle';
+      })
       .addCase(fetchAssets.pending, (state) => {
         state.status = 'loading';
         state.error = null;
@@ -202,6 +230,16 @@ const assetSlice = createSlice({
         state.venueTypeStatus = 'failed';
         state.venueTypeError = action.payload || 'Could not duplicate the venue type.';
       });
+    for (const mutation of [createAssetAsync, updateAssetAsync, deleteAssetAsync]) {
+      builder.addCase(mutation.pending, state => {
+        state.assetMutationStatus = 'saving';
+        state.assetMutationError = null;
+      });
+      builder.addCase(mutation.rejected, (state, action) => {
+        state.assetMutationStatus = 'failed';
+        state.assetMutationError = action.payload || 'Could not save the asset.';
+      });
+    }
   },
 });
 

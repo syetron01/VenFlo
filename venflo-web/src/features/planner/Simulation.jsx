@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
-import { Stage, Layer, Group, Rect, Text, Circle, Shape } from 'react-konva';
+import { Stage, Layer, Group, Text, Circle, Shape } from 'react-konva';
+import AssetSprite from '../canvas/AssetSprite';
 import BlueprintVenue from '../canvas/BlueprintVenue';
 import { fetchPlacementsAsync } from '../../store/projectSlice';
 import {
@@ -480,16 +481,14 @@ export default function Simulation() {
                       if (!asset) return null;
                       const w = (p.AsstP_Width || asset.Asset_Dimensions?.width || 1) * scale;
                       const h = (p.AsstP_Height || asset.Asset_Dimensions?.height || 1) * scale;
-                      const color = asset.Asset_Color || '#888888';
                       return (
                         <Group key={p.AsstP_ID} x={p.AsstP_X * scale} y={p.AsstP_Y * scale} listening={false}>
                           {/* Rotation about the asset centre — the crowd engine
                               now routes around the same footprint. */}
                           <Group x={w / 2} y={h / 2} offsetX={w / 2} offsetY={h / 2}
                             rotation={p.AsstP_Rotation || 0}>
-                            <Rect width={w} height={h} fill={color + '1F'} stroke="#1B1D29" strokeWidth={1.5} cornerRadius={2} />
-                            <Text text={p.AsstP_Label || asset.Asset_Name || ''} fontSize={9} fill="#1B1D29"
-                              width={w} height={h} align="center" verticalAlign="middle" wrap="char" fontStyle="bold" />
+                            <AssetSprite asset={asset} width={w} height={h}
+                              label={p.AsstP_Label || asset.Asset_Name || ''} />
                           </Group>
                         </Group>
                       );

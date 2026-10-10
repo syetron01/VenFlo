@@ -6,11 +6,13 @@ import assetReducer, {
   duplicateVenueTypeAsync,
   fetchVenueTypes,
   updateVenueTypeAsync,
+  createAssetAsync, updateAssetAsync, deleteAssetAsync,
 } from './assetSlice';
 import { canvasApi } from '../api/endpoints';
 
 vi.mock('../api/endpoints', () => ({
   canvasApi: {
+    createAsset: vi.fn(), updateAsset: vi.fn(), deleteAsset: vi.fn(),
     listVenueTypes: vi.fn(),
     createVenueType: vi.fn(),
     updateVenueType: vi.fn(),
@@ -41,6 +43,38 @@ function makeStore() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+});
+
+describe('asset catalog persistence', () => {
+  const row = { Asset_ID: 72, Asset_Name: 'Registration Desk', Asset_Width: 2, Asset_Length: 0.6,
+    Asset_ArtworkKey: 'registration-desk', Asset_ArtworkImage: null };
+
+  it('creates from the server row with a real id and artwork reference', async () => {
+    canvasApi.createAsset.mockResolvedValue(row);
+    const store = makeStore();
+    await store.dispatch(createAssetAsync(row)).unwrap();
+    expect(store.getState().assets.assets[0]).toMatchObject({ Asset_ID: 72,
+      Asset_ArtworkKey: 'registration-desk', Asset_Dimensions: { width: 2, height: 0.6 } });
+  });
+
+  it('keeps the saved artwork when an edit fails', async () => {
+    canvasApi.createAsset.mockResolvedValue(row);
+    canvasApi.updateAsset.mockRejectedValue(new Error('Network unavailable'));
+    const store = makeStore();
+    await store.dispatch(createAssetAsync(row)).unwrap();
+    await store.dispatch(updateAssetAsync({ id: 72, payload: { Asset_ArtworkKey: 'buffet-station' } })).unwrap().catch(() => {});
+    expect(store.getState().assets.assets[0].Asset_ArtworkKey).toBe('registration-desk');
+    expect(store.getState().assets.assetMutationError).toBe('Network unavailable');
+  });
+
+  it('keeps an in-use asset when the server refuses deletion', async () => {
+    canvasApi.createAsset.mockResolvedValue(row);
+    canvasApi.deleteAsset.mockRejectedValue(new Error('This asset is used in a project.'));
+    const store = makeStore();
+    await store.dispatch(createAssetAsync(row)).unwrap();
+    await store.dispatch(deleteAssetAsync(72)).unwrap().catch(() => {});
+    expect(store.getState().assets.assets).toHaveLength(1);
+  });
 });
 
 describe('venue type thunks', () => {

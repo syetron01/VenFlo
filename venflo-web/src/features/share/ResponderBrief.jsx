@@ -5,6 +5,7 @@ import { shareApi } from '../../api/endpoints';
 import { formatDateTime } from '../../utils/datetime';
 import { clampScale, clampView, fitScale, panBy, planViewportHeight, zoomAround } from './planView';
 import './ResponderBrief.css';
+import AssetSprite from '../canvas/AssetSprite';
 
 /**
  * Share Layout — public, unauthenticated.
@@ -525,8 +526,7 @@ function PlanCanvas({ venue, exits, layout }) {
                         viewer reading the plan needs the same shape. */}
                     <Group x={w / 2} y={h / 2} offsetX={w / 2} offsetY={h / 2}
                            rotation={p.rotation || 0}>
-                      <Rect width={w} height={h}
-                            fill="#28303E" stroke="#39445A" strokeWidth={1} cornerRadius={2} />
+                      <AssetSprite asset={{ ...p, artwork_image: layout.artwork?.[p.asset_id] }} width={w} height={h} showLabel={false} />
                     </Group>
                   </Group>
                 );

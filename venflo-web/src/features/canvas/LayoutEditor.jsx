@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
-import { Stage, Layer, Rect, Group, Text, Circle, Line } from 'react-konva';
+import { Stage, Layer, Group, Circle, Line } from 'react-konva';
 import { addPlacementAsync, updatePlacementAsync, removePlacementAsync, autoArrangeAsync, clearCanvasAsync, fetchPlacementsAsync, fetchProjects, updateProjectAsync, updatePlacement, setProjectVersion } from '../../store/projectSlice';
 import { clearFocus, setFocus, setPickMode } from '../../store/assistantSlice';
 import BlueprintVenue from './BlueprintVenue';
@@ -9,6 +9,9 @@ import DragMeasureOverlay from './DragMeasureOverlay';
 import AssetPlacementChat from './AssetPlacementChat';
 import SaveVersionModal from '../planner/SaveVersionModal';
 import { doorOrientation, resolveVenueGeometry } from '../../utils/venueGeometry';
+import AssetSprite from './AssetSprite';
+import AssetThumbnail from '../../components/AssetThumbnail';
+import { preloadArtwork } from '../../utils/assetArtwork';
 
 const SCALE = 25;
 
@@ -399,9 +402,13 @@ export default function LayoutEditor() {
   };
 
   /* -------------------------------------------------------- export canvas */
-  const exportSnapshot = () => {
+  const exportSnapshot = async () => {
     const stage = stageRef.current;
     if (!stage) return;
+    await preloadArtwork(assets);
+    // Image hooks commit before capture; draw synchronously after that frame.
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    stage.draw();
     // pixelRatio 2 so the exported plan is legible when printed or pasted
     // into a report.
     const url = stage.toDataURL({ pixelRatio: 2, mimeType: 'image/png' });
@@ -827,7 +834,6 @@ export default function LayoutEditor() {
                     if (hiddenLayers[layerName]) return null; // eye-toggled off in Layers panel
                     const wPx = (p.AsstP_Width || asset.Asset_Dimensions?.width || 1) * SCALE;
                     const hPx = (p.AsstP_Height || asset.Asset_Dimensions?.height || 1) * SCALE;
-                    const color = asset.Asset_Color || '#888888';
                     const isSel = String(selectedId) === String(p.AsstP_ID);
                     return (
                       <Group key={p.AsstP_ID}
@@ -882,10 +888,8 @@ export default function LayoutEditor() {
                           commitPlacement(p.AsstP_ID, { AsstP_X: topLeft.x, AsstP_Y: topLeft.y }, { immediate: true });
                         }}
                       >
-                        <Rect width={wPx} height={hPx} fill={color + '1F'} stroke={isSel ? '#1A2B6D' : '#1B1D29'}
-                          strokeWidth={isSel ? 2.5 : 1.5} cornerRadius={2} />
-                        <Text text={p.AsstP_Label || asset.Asset_Name || ''} fontSize={9} fill="#1B1D29" width={wPx} height={hPx}
-                          align="center" verticalAlign="middle" wrap="char" fontStyle="bold" />
+                        <AssetSprite asset={asset} width={wPx} height={hPx} selected={isSel}
+                          label={p.AsstP_Label || asset.Asset_Name || ''} />
                       </Group>
                     );
                   })}
@@ -1225,9 +1229,7 @@ export default function LayoutEditor() {
                               title={`Drag ${asset.Asset_Name} onto the plan, or click to place it in the centre`}
                               className="border border-venflo-border rounded-lg p-2.5 flex flex-col items-center gap-1.5 cursor-grab active:cursor-grabbing text-center hover:border-venflo-blue hover:bg-venflo-navy-tint transition-colors"
                             >
-                              <div className="w-[26px] h-[26px] rounded flex-shrink-0 flex items-center justify-center" style={{ backgroundColor: asset.Asset_Color + '20' }}>
-                                <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: asset.Asset_Color }} />
-                              </div>
+                              <AssetThumbnail asset={asset} className="w-[32px] h-[32px]" />
                               <span className="text-[10.5px] font-semibold leading-tight text-venflo-text">{asset.Asset_Name}</span>
                             </button>
                           ))}
@@ -1247,7 +1249,7 @@ export default function LayoutEditor() {
                   {/* Asset header */}
                   <div className="flex items-center gap-2.5 pb-3.5 border-b border-venflo-border mb-3.5">
                     <div className="w-9 h-9 rounded-lg bg-venflo-navy-tint flex items-center justify-center flex-shrink-0">
-                      <div className="w-4 h-4 rounded-sm" style={{ backgroundColor: selectedAsset.Asset_Color }} />
+                      <AssetThumbnail asset={selectedAsset} className="w-8 h-8" />
                     </div>
                     <div>
                       <div className="text-[13.5px] font-bold text-venflo-text">{selectedPlacement.AsstP_Label || selectedAsset.Asset_Name}</div>

@@ -3,6 +3,8 @@ import { useParams, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { Stage, Layer, Group, Rect, Text, Line, Circle } from 'react-konva';
 import BlueprintVenue from '../canvas/BlueprintVenue';
+import AssetSprite from '../canvas/AssetSprite';
+import AssetThumbnail from '../../components/AssetThumbnail';
 import DragMeasureOverlay from '../canvas/DragMeasureOverlay';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
@@ -577,7 +579,6 @@ export default function ConstraintAnalysis() {
                     if (!asset) return null;
                     const w = (p.AsstP_Width || asset.Asset_Dimensions?.width || 1) * scale;
                     const h = (p.AsstP_Height || asset.Asset_Dimensions?.height || 1) * scale;
-                    const color = asset.Asset_Color || '#888888';
                     const isSel = String(selectedAssetId) === String(p.AsstP_ID);
                     return (
                       <Group key={p.AsstP_ID} x={p.AsstP_X * scale} y={p.AsstP_Y * scale} draggable
@@ -602,10 +603,8 @@ export default function ConstraintAnalysis() {
                             same shape the rule engine now measures. */}
                         <Group x={w / 2} y={h / 2} offsetX={w / 2} offsetY={h / 2}
                           rotation={p.AsstP_Rotation || 0}>
-                          <Rect width={w} height={h} fill={color + '1F'} stroke={isSel ? '#1A2B6D' : '#1B1D29'}
-                            strokeWidth={isSel ? 2.5 : 1.5} cornerRadius={2} />
-                          <Text text={p.AsstP_Label || asset.Asset_Name || ''} fontSize={9} fill="#1B1D29"
-                            width={w} height={h} align="center" verticalAlign="middle" wrap="char" fontStyle="bold" />
+                          <AssetSprite asset={asset} width={w} height={h} selected={isSel}
+                            label={p.AsstP_Label || asset.Asset_Name || ''} />
                         </Group>
                       </Group>
                     );
@@ -708,7 +707,7 @@ export default function ConstraintAnalysis() {
             <div className="absolute top-12 right-3.5 w-[220px] bg-white border border-venflo-border rounded-xl shadow-[0_12px_28px_rgba(10,15,40,0.15)] p-3.5 z-30">
               <div className="flex items-center justify-between mb-2.5">
                 <div className="flex items-center gap-2">
-                  <span className="w-3 h-3 rounded-sm" style={{ backgroundColor: selectedAsset.Asset_Color }} />
+                  <AssetThumbnail asset={selectedAsset} className="w-8 h-8" />
                   <span className="text-[12.5px] font-bold text-venflo-text truncate">{selectedPlacement.AsstP_Label || selectedAsset.Asset_Name}</span>
                 </div>
                 <button onClick={() => setSelectedAssetId(null)} className="text-venflo-text-soft hover:text-venflo-text text-sm leading-none">✕</button>

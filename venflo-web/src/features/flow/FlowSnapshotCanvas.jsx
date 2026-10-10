@@ -3,6 +3,7 @@ import { Stage, Layer, Group, Rect, Text, Circle } from 'react-konva';
 import BlueprintVenue from '../canvas/BlueprintVenue';
 import { resolveVenueGeometry } from '../../utils/venueGeometry';
 import { formatSeconds, heatColor } from './heat';
+import AssetSprite from '../canvas/AssetSprite';
 
 export default function FlowSnapshotCanvas({
   project,
@@ -76,16 +77,14 @@ export default function FlowSnapshotCanvas({
                 if (!asset) return null;
                 const w = (p.AsstP_Width || asset.Asset_Dimensions?.width || 1) * scale;
                 const h = (p.AsstP_Height || asset.Asset_Dimensions?.height || 1) * scale;
-                const color = asset.Asset_Color || '#888888';
                 return (
                   <Group key={p.AsstP_ID} x={p.AsstP_X * scale} y={p.AsstP_Y * scale} listening={false}>
                     {/* Rotation about the asset centre — what the simulation
                         engine treated as an obstacle when the run was made. */}
                     <Group x={w / 2} y={h / 2} offsetX={w / 2} offsetY={h / 2}
                       rotation={p.AsstP_Rotation || 0}>
-                      <Rect width={w} height={h} fill={color + '1F'} stroke="#1B1D29" strokeWidth={1.5} cornerRadius={2} />
-                      <Text text={p.AsstP_Label || asset.Asset_Name || ''} fontSize={9} fill="#1B1D29"
-                        width={w} height={h} align="center" verticalAlign="middle" wrap="char" fontStyle="bold" />
+                      <AssetSprite asset={asset} width={w} height={h} muted={heatmapOn}
+                        label={p.AsstP_Label || asset.Asset_Name || ''} />
                     </Group>
                   </Group>
                 );

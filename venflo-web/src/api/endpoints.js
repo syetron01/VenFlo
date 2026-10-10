@@ -76,6 +76,7 @@ export const projectApi = {
 // CANVAS (assets, venue types, placements)
 // ================================================================
 export const canvasApi = {
+  prepareArtwork: (payload) => apiFetch('/canvas/artwork', { method: 'POST', body: payload }),
   listAssets: (category) =>
     apiFetch(`/canvas/assets${category ? `?category=${encodeURIComponent(category)}` : ''}`),
 

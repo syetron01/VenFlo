@@ -11,6 +11,7 @@ Thumbs.db
 
 # Firecrawl CLI scratch output
 .firecrawl/
+.asset-work/
 
 # Python backend
 backend/.venv/

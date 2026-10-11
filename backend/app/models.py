@@ -186,6 +186,9 @@ class VenueCapture(Base):
     # confirmed standard (migration 013). Caps the derived confidence.
     Capture_RefEstimated        = Column("Capture_RefEstimated", Boolean, nullable=False, default=False, server_default="false", quote=False)
     Capture_RefLabel            = Column("Capture_RefLabel", String(100), nullable=True, quote=False)
+    # Which photo the pixel span was measured on (migration 024). Retaking that
+    # corner clears the calibration; see app/capture/session_state.py.
+    Capture_RefCorner          = Column("Capture_RefCorner", String(20), nullable=True, quote=False)
     Capture_DerivedWidth        = Column("Capture_DerivedWidth", Float, nullable=True, quote=False)
     Capture_DerivedHeight       = Column("Capture_DerivedHeight", Float, nullable=True, quote=False)
     Capture_Diagnostics         = Column("Capture_Diagnostics", JSONB, nullable=True, quote=False)

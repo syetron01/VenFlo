@@ -53,6 +53,8 @@ from app.capture.measure import CORNER_TARGETS, estimate_room
 from app.capture.references import (REFERENCES, estimated_candidates,
                                     rank_by_plausibility, reference_candidates,
                                     room_type_candidates)
+from app.capture.session_state import (clear_derived, replace_photo, reset_capture,
+                                       set_calibration_ref)
 from app.capture.vision import (analyse_capture, assess_quality, calibration_scale,
                                 image_size, wall_polygons)
 from app.config import settings
@@ -154,6 +156,7 @@ def _capture_response(capture, photos):
             "pixels": capture.Capture_RefPixels,
             "image_width": capture.Capture_RefImageWidth,
             "estimated": bool(capture.Capture_RefEstimated),
+            "corner": capture.Capture_RefCorner,
             "scale": calibration_scale(capture.Capture_RefLengthM, capture.Capture_RefPixels,
                                        capture.Capture_RefImageWidth,
                                        capture.Capture_RefEstimated),
@@ -205,14 +208,7 @@ async def reset_session(
     await get_owned_project(proj_id, current_user.User_ID, db)
     capture = await _get_capture(proj_id, db, create=True)
     await db.execute(delete(CapturedPhoto).where(CapturedPhoto.Capture_ID == capture.Capture_ID))
-    capture.Capture_DerivedWidth = None
-    capture.Capture_DerivedHeight = None
-    capture.Capture_GeneratedPolygon = None
-    capture.Capture_OverallConfidence = None
-    capture.Capture_Diagnostics = None
-    # Traces are outlines drawn on photos that are about to be deleted.
-    capture.Capture_ManualWalls = None
-    capture.Capture_Status = "Pending Review"
+    reset_capture(capture)
     await db.commit()
     await db.refresh(capture)
     return _capture_response(capture, {})
@@ -345,15 +341,18 @@ async def set_calibration(
             422, f"The reference spans {pixels:.0f} px but the photo is only "
                  f"{image_width} px wide.")
 
-    capture.Capture_RefLengthM = length
-    capture.Capture_RefPixels = pixels
-    capture.Capture_RefImageWidth = image_width
-    capture.Capture_RefLabel = (body.get("label") or "Custom reference")[:100]
-    capture.Capture_DefaultHeightUsed = length
+    corner = body.get("corner")
+    if corner and corner not in CORNER_ORDER:
+        raise HTTPException(422, f"Corner must be one of {', '.join(CORNER_ORDER)}.")
     # Provenance of the length, not of the pixels. Recorded because a scale
     # the model guessed and a scale measured off a published standard carry
-    # very different weight to whoever reviews the resulting audit.
-    capture.Capture_RefEstimated = bool(body.get("estimated"))
+    # very different weight to whoever reviews the resulting audit. The corner
+    # is recorded because the pixel span only means something on that photo.
+    set_calibration_ref(
+        capture,
+        length_m=length, pixels=pixels, image_width=image_width,
+        label=(body.get("label") or "Custom reference")[:100],
+        estimated=bool(body.get("estimated")), corner=corner)
     await db.commit()
     await db.refresh(capture)
     return _capture_response(capture, await _photos_for(capture, db))
@@ -404,17 +403,17 @@ async def upload_photo(
     # the segmentation step; it is normalised rather than invented.
     row.Photo_ConfidenceScore = min(1.0, round(quality.get("blur_variance", 0) / 300.0, 3))
 
-    # Any trace for this corner was drawn on the photo just replaced, so its
-    # coordinates no longer point at anything.
-    if capture.Capture_ManualWalls and corner in capture.Capture_ManualWalls:
-        remaining = {k: v for k, v in capture.Capture_ManualWalls.items() if k != corner}
-        capture.Capture_ManualWalls = remaining or None
+    # The replaced photo invalidates what was measured from it — its trace, any
+    # derived room, and the calibration itself when this was the reference's
+    # photo (the pixel span only means something on that photo).
+    calibration_cleared = replace_photo(capture, corner)
 
     await db.commit()
     capture = await _get_capture(proj_id, db)
     photos = await _photos_for(capture, db)
 
     return {"corner": corner, "quality": quality,
+            "calibration_cleared": calibration_cleared,
             "capture": _capture_response(capture, photos)}
 
 
@@ -492,9 +491,7 @@ async def trace_wall(
 
     capture.Capture_ManualWalls = traced or None
     # The outlines changed, so any previously derived room is stale.
-    capture.Capture_DerivedWidth = None
-    capture.Capture_DerivedHeight = None
-    capture.Capture_GeneratedPolygon = None
+    clear_derived(capture)
     await db.commit()
     await db.refresh(capture)
     return _capture_response(capture, await _photos_for(capture, db))

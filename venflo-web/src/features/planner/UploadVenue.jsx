@@ -260,7 +260,7 @@ export default function UploadVenue() {
                 {step === 'scale' && (
                   <CaptureScale projectId={id} capture={capture} active={active}
                     references={references}
-                    onConfirmed={(next) => { setCapture(next); setStep('result'); generate(); }}
+                    onConfirmed={(next) => { setCapture(next); setResult(null); setStep('result'); generate(); }}
                     onGenerate={generate}
                     onBackToPhotos={() => setStep('photos')} />
                 )}

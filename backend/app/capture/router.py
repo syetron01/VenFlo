@@ -353,6 +353,8 @@ async def set_calibration(
         length_m=length, pixels=pixels, image_width=image_width,
         label=(body.get("label") or "Custom reference")[:100],
         estimated=bool(body.get("estimated")), corner=corner)
+    # A new scale invalidates anything measured at the old one.
+    clear_derived(capture)
     await db.commit()
     await db.refresh(capture)
     return _capture_response(capture, await _photos_for(capture, db))

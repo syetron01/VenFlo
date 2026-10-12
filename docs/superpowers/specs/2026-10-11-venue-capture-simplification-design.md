@@ -93,7 +93,8 @@ planner folder like its siblings:
 | `captureUi.jsx` | Shared locals: `CaptureImg`/`useMediaUrl`, `Btn`, `Notice`, `Eyebrow`, `PhotoCanvas`, `Overlay` |
 
 Steps become `photos → scale → result`; `STAGE_STEP` maps server stages
-`photos→photos`, `calibration→scale`, `generate|review|applied→result`. The step
+`photos→photos`, `calibration→scale`, `generate→scale` (a set scale with nothing
+measured is the scale step's retry state), `review|applied→result`. The step
 rail shows three entries; backward jumps stay allowed (retake), forward jumps are
 gated (scale needs 4 photos, result needs calibration).
 

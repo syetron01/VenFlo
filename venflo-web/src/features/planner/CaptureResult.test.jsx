@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import CaptureResult from './CaptureResult';
 
 const baseProps = {
@@ -52,5 +52,32 @@ describe('CaptureResult', () => {
   it('shows staged progress while generating', () => {
     render(<CaptureResult {...baseProps} busy="generate" />);
     expect(screen.getByText(/measuring the room/i)).toBeInTheDocument();
+  });
+
+  it('switching the trace corner discards pending wall points', async () => {
+    const props = {
+      ...baseProps,
+      capture: {
+        photos: { 'Front-Left': { url: null }, 'Front-Right': { url: null } },
+        traced_walls: {},
+      },
+      error: {
+        kind: 'generate',
+        message: 'The AI is unreachable. You can outline the walls yourself instead.',
+        traceRequired: ['Front-Left'],
+      },
+    };
+    const { container, rerender } = render(<CaptureResult {...props} active="Front-Left" />);
+
+    await screen.findByText(/outline any wall by hand/i);
+    const img = container.querySelector('img');
+    fireEvent.click(img);
+    fireEvent.click(img);
+    fireEvent.click(img);
+    fireEvent.click(img);
+    expect(screen.getByText('Ready to save.')).toBeInTheDocument();
+
+    rerender(<CaptureResult {...props} active="Front-Right" />);
+    expect(screen.getByText(/click the wall.s corners/i)).toBeInTheDocument();
   });
 });

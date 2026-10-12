@@ -25,6 +25,12 @@ export default function CaptureResult({ capture, result, error, busy, active, on
     if (traceRequired.length > 0) setRefining(true);
   }, [traceRequired.length]);
 
+  // Points are pixel positions on one specific photo. Switching the corner
+  // mid-trace would save them against an image they were never drawn on.
+  useEffect(() => {
+    setWallPoints([]);
+  }, [active]);
+
   const tapWall = (e) => {
     const box = e.currentTarget.getBoundingClientRect();
     const p = { x: (e.clientX - box.left) / box.width, y: (e.clientY - box.top) / box.height };

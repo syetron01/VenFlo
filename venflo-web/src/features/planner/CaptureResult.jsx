@@ -81,6 +81,11 @@ export default function CaptureResult({ capture, result, error, busy, active, on
         <div className="mb-4">
           <Notice tone="red" title={error.message}>
             <button onClick={onGenerate} className="mt-1 font-semibold underline">Measure again</button>
+            {error.estimate?.missing?.length > 0 && (
+              <button onClick={() => setRefining(true)} className="mt-1 ml-3 font-semibold underline">
+                Refine the outline by hand
+              </button>
+            )}
           </Notice>
         </div>
       )}

@@ -49,6 +49,21 @@ describe('CaptureResult', () => {
     expect(screen.getByText(/reshoot front-left/i)).toBeInTheDocument();
   });
 
+  it('keeps the manual outline reachable when a dimension is missing', () => {
+    render(<CaptureResult {...baseProps}
+      capture={{ photos: { 'Front-Left': { url: null } }, traced_walls: {} }}
+      error={{
+        kind: 'generate',
+        message: "Could not measure the room's width from these photographs.",
+        traceRequired: [], unusable: [],
+        estimate: { missing: ['width'] },
+      }} />);
+
+    expect(screen.getByRole('button', { name: /measure again/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /refine the outline by hand/i }));
+    expect(screen.getByText(/outline any wall by hand/i)).toBeInTheDocument();
+  });
+
   it('shows staged progress while generating', () => {
     render(<CaptureResult {...baseProps} busy="generate" />);
     expect(screen.getByText(/measuring the room/i)).toBeInTheDocument();

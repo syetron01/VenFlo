@@ -95,7 +95,8 @@ export default function UploadVenue() {
           .filter(([, r]) => !r.quality?.usable).map(([c]) => c)
         : [];
       setError(typeof d === 'object' && d
-        ? { kind: 'generate', message: d.message, traceRequired: d.trace_required || [], unusable }
+        ? { kind: 'generate', message: d.message, traceRequired: d.trace_required || [], unusable,
+            estimate: d.estimate }
         : { kind: 'generate', message: e.message });
       setStep('result');
     } finally { setBusy(''); }

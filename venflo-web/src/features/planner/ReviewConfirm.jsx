@@ -144,12 +144,8 @@ export default function ReviewConfirm() {
         </div>
         <div className="flex gap-2.5">
           <Link to={`/planner/projects/${id}/editor`}
-            className="px-4 py-2.5 border border-venflo-border rounded-lg text-sm font-semibold text-venflo-text hover:bg-[#F7F8FC]">
-            Continue to Layout Editor
-          </Link>
-          <Link to={`/planner/projects/${id}/editor`}
             className="px-5 py-2.5 bg-venflo-green text-white rounded-lg text-sm font-bold hover:bg-green-600">
-            Confirm &amp; Open Editor
+            Continue to Layout Editor
           </Link>
         </div>
       </div>
@@ -186,7 +182,8 @@ export default function ReviewConfirm() {
             </div>
           ) : (
             <div className="bg-blue-50 border border-blue-200 rounded-lg p-3.5 text-[13px] text-blue-900">
-              Venue dimensions were entered manually. AI photo capture is not available yet.
+              <span className="font-semibold">Room dimensions came from AI venue capture.</span>{' '}
+              Four corner photos, measured against a scale reference you confirmed.
             </div>
           )}
 

@@ -128,9 +128,14 @@ export default function UploadVenue() {
   };
 
   const startOver = async () => {
-    const res = await captureApi.reset(id);
-    setCapture(res);
-    setResult(null); setError(null); setStep('photos'); setActive('Front-Left');
+    setError(null);
+    try {
+      const res = await captureApi.reset(id);
+      setCapture(res);
+      setResult(null); setStep('photos'); setActive('Front-Left');
+    } catch (e) {
+      setError({ message: e.message });
+    }
   };
 
   // --- render --------------------------------------------------------------

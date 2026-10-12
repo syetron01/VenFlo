@@ -78,4 +78,27 @@ describe('CaptureScale', () => {
     expect(screen.getByText(/scale set/i)).toBeInTheDocument();
     expect(screen.getByText(/generate floor plan/i)).toBeInTheDocument();
   });
+
+  it('switching the active photo discards taps drawn on the previous one', async () => {
+    captureApi.detectReference.mockResolvedValue({ candidates: [] });
+    captureApi.estimateReference.mockResolvedValue({ candidates: [] });
+    const props = {
+      ...baseProps,
+      capture: {
+        photos: { 'Front-Left': { url: null }, 'Front-Right': { url: null } },
+        captured_corners: ['Front-Left', 'Front-Right'],
+        calibration: null,
+      },
+    };
+    const { container, rerender } = render(<CaptureScale {...props} active="Front-Left" />);
+
+    await screen.findByText(/nothing here had a size we could confirm/i);
+    const img = container.querySelector('img');
+    fireEvent.click(img);
+    fireEvent.click(img);
+    expect(screen.getByText('Click again to re-measure.')).toBeInTheDocument();
+
+    rerender(<CaptureScale {...props} active="Front-Right" />);
+    expect(screen.getByText('Click one end of the object.')).toBeInTheDocument();
+  });
 });

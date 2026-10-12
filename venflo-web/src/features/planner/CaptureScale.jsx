@@ -65,6 +65,13 @@ export default function CaptureScale({ projectId, capture, active, references,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Taps are pixel positions on one specific photo. Switching the photo
+  // mid-measure would re-attribute them to an image they were never drawn on.
+  useEffect(() => {
+    setRefPoints([]);
+    setRefNatural(null);
+  }, [active]);
+
   const tapRef = (e) => {
     const box = e.currentTarget.getBoundingClientRect();
     const p = { x: (e.clientX - box.left) / box.width, y: (e.clientY - box.top) / box.height };

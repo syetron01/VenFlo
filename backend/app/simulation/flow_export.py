@@ -1,8 +1,11 @@
-"""Flow analytics exports: raw CSV and the formatted PDF report.
+"""Heat map exports: raw CSV and the formatted PDF report.
 
-Both read the stored run payload written by app/simulation/router.py. Missing
-measurements are rendered as "Not measured" rather than zero, and the ASET
-value always carries its placeholder-model label.
+Both read the stored run payload written by app/simulation/router.py. The PDF
+carries the full post-run snapshot — venue shell, placed assets and the heat
+overlay, rendered by app/simulation/flow_canvas.py when a layout is supplied
+and falling back to the bare heat grid otherwise. Missing measurements are
+rendered as "Not measured" rather than zero, and the ASET value always
+carries its placeholder-model label.
 """
 
 import csv
@@ -20,19 +23,12 @@ from reportlab.platypus import (KeepTogether, Paragraph, SimpleDocTemplate,
                                 Spacer, Table, TableStyle)
 
 from app.reports.format import csv_cell, display_metric
+from app.simulation.flow_canvas import flow_snapshot_drawing, heat_color
 
 NAVY = colors.HexColor("#1A2B6D")
 RED = colors.HexColor("#D33B3B")
 GREY = colors.HexColor("#6B7280")
 LIGHT = colors.HexColor("#F3F4F6")
-
-HEAT_RAMP = [
-    (0.2, colors.HexColor("#2255C7")),
-    (0.4, colors.HexColor("#4FA8E8")),
-    (0.6, colors.HexColor("#E0A82E")),
-    (0.8, colors.HexColor("#E8722C")),
-    (1.0, colors.HexColor("#D33B3B")),
-]
 
 # Activities whose availability depends on placed assets (keep in sync with
 # router.py ASSET_GATED_ZONES): a `fallback` source means the distribution's
@@ -67,7 +63,7 @@ def build_flow_csv(payload: dict, run_id: int) -> bytes:
 
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(["VenFlo Flow Analytics Report"])
+    writer.writerow(["VenFlo Heat Map Report"])
     writer.writerow(["Run ID", run_id])
     writer.writerow(["Event Phase", csv_cell(payload.get("phase", ""))])
     writer.writerow(["Speed Multiplier", config.get("speed_multiplier", "")])
@@ -201,12 +197,7 @@ def _kv_table(rows, widths):
 
 
 def _heat_color(fraction):
-    if fraction <= 0:
-        return None
-    for threshold, color in HEAT_RAMP:
-        if fraction <= threshold:
-            return color
-    return HEAT_RAMP[-1][1]
+    return heat_color(fraction)
 
 
 def _heatmap_drawing(heatmap, width_pt=None, max_height_pt=None):
@@ -280,7 +271,21 @@ def _run_config_rows(payload, run) -> list:
     ]
 
 
-def build_flow_pdf(payload: dict, run, project, generated_at=None) -> bytes:
+def _metric_number(value):
+    """Trimmed dimension for the snapshot caption (no 'Not measured')."""
+    try:
+        return f"{float(value):g}"
+    except (TypeError, ValueError):
+        return "?"
+
+
+def build_flow_pdf(payload: dict, run, project, layout=None, generated_at=None) -> bytes:
+    """Render the heat-map report.
+
+    ``layout`` carries the drawn canvas — resolved geometry plus the
+    placements the app's snapshot shows (see flow_canvas.layout_from_inputs).
+    Without it the report falls back to the heat-grid-only drawing.
+    """
     st = _styles()
     generated_at = generated_at or datetime.now(timezone.utc)
     metrics = payload.get("metrics", {})
@@ -291,11 +296,11 @@ def build_flow_pdf(payload: dict, run, project, generated_at=None) -> bytes:
         buf, pagesize=A4,
         leftMargin=16 * mm, rightMargin=16 * mm,
         topMargin=14 * mm, bottomMargin=16 * mm,
-        title=f"Flow Analytics - {project_name}",
+        title=f"Heat Map - {project_name}",
         author="VenFlo",
     )
     story = [
-        Paragraph("FLOW ANALYTICS REPORT", st["title"]),
+        Paragraph("HEAT MAP REPORT", st["title"]),
         Paragraph(
             f"{project_name} · {getattr(project, 'Proj_VenueName', None) or 'Venue'} · "
             f"generated {generated_at.strftime('%d %B %Y, %H:%M UTC')}",
@@ -343,14 +348,26 @@ def build_flow_pdf(payload: dict, run, project, generated_at=None) -> bytes:
             st["body"]))
 
     heatmap = payload.get("heatmap")
-    story.append(Paragraph("4. Congestion heatmap", st["h2"]))
-    drawing = _heatmap_drawing({**(heatmap or {}), "bottleneck": payload.get("bottleneck")}) \
-        if heatmap else None
+    bottleneck = payload.get("bottleneck")
+    geometry = (layout or {}).get("geometry") or {}
+    drawing = None
+    snapshot_used = False
+    if layout:
+        drawing = flow_snapshot_drawing(geometry, layout.get("placements") or [],
+                                        heatmap=heatmap, bottleneck=bottleneck)
+        snapshot_used = drawing is not None
+    if drawing is None and heatmap:
+        drawing = _heatmap_drawing({**heatmap, "bottleneck": bottleneck})
     if drawing is None:
-        story.append(Paragraph("Heatmap data is not available for this run.", st["body"]))
+        story.append(Paragraph("4. Heat map", st["h2"]))
+        story.append(Paragraph("Heat map data is not available for this run.", st["body"]))
     else:
-        story.append(drawing)
-        bottleneck = payload.get("bottleneck")
+        story.append(KeepTogether([Paragraph("4. Heat map snapshot", st["h2"]), drawing]))
+        if snapshot_used:
+            story.append(Paragraph(
+                f"{_metric_number(geometry.get('width'))} × {_metric_number(geometry.get('height'))} m "
+                "venue · 1 m heat-grid cells · walls, openings, columns and placed assets.",
+                st["small"]))
         if bottleneck:
             story.append(Paragraph(
                 f"Peak bottleneck: {bottleneck.get('count')} agents in a single cell near the "
@@ -379,7 +396,7 @@ def build_flow_pdf(payload: dict, run, project, generated_at=None) -> bytes:
         canvas.saveState()
         canvas.setFont("Helvetica", 7)
         canvas.setFillColor(GREY)
-        canvas.drawString(16 * mm, 10 * mm, f"VenFlo · {project_name} · Flow Analytics")
+        canvas.drawString(16 * mm, 10 * mm, f"VenFlo · {project_name} · Heat Map")
         canvas.drawRightString(A4[0] - 16 * mm, 10 * mm, f"Page {doc_.page}")
         canvas.setStrokeColor(LIGHT)
         canvas.line(16 * mm, 13 * mm, A4[0] - 16 * mm, 13 * mm)

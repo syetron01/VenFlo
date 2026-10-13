@@ -2,8 +2,21 @@ import * as Sharing from 'expo-sharing';
 import { reportsApi } from '../api/endpoints';
 import type { ReportCreate } from '../api/types';
 
+/**
+ * Export-facing names for report types whose artifact is branded differently
+ * from the internal report type: the backend titles/names Flow Analytics
+ * exports "Heat Map" (Rprt_Type itself is a stored value and never changes).
+ */
+const EXPORT_LABELS: Record<string, string> = {
+  'Flow Analytics': 'Heat Map',
+};
+
+function exportLabel(type: string): string {
+  return EXPORT_LABELS[type] ?? type;
+}
+
 export function reportFileName(type: string, format: string): string {
-  return `venflo-${type.toLowerCase().replace(/\s+/g, '-')}.${format.toLowerCase()}`;
+  return `venflo-${exportLabel(type).toLowerCase().replace(/\s+/g, '-')}.${format.toLowerCase()}`;
 }
 
 /**
@@ -24,7 +37,7 @@ export async function generateAndShareReport(
   if (await Sharing.isAvailableAsync()) {
     await Sharing.shareAsync(uri, {
       mimeType: report.Rprt_Format === 'PDF' ? 'application/pdf' : 'text/csv',
-      dialogTitle: `${report.Rprt_Type} report`,
+      dialogTitle: `${exportLabel(report.Rprt_Type)} report`,
     });
     return 'shared';
   }

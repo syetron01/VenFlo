@@ -25,7 +25,7 @@ router = APIRouter(prefix="/reports", tags=["reports"])
 TYPE_LABELS = {
     "Project Statistics": "Project-Statistics",
     "Compliance Audit": "Compliance-Audit",
-    "Flow Analytics": "Flow-Analytics",
+    "Flow Analytics": "Heat-Map",
 }
 
 

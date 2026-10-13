@@ -44,7 +44,7 @@ def test_download_filename_is_stable_per_type():
     ) == "Gala-Night---Ballroom-Compliance-Audit.pdf"
     assert download_filename(
         make_report(Rprt_Type="Flow Analytics", Rprt_Format="PDF"), project
-    ) == "Gala-Night---Ballroom-Flow-Analytics.pdf"
+    ) == "Gala-Night---Ballroom-Heat-Map.pdf"
 
 
 def test_download_filename_handles_unnamed_project():

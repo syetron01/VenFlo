@@ -19,8 +19,9 @@ jupedsim==1.4.2
 pedpy==1.5.1
 shapely>=2.0,<3
 
-# PDF export (BFP compliance audit)
+# PDF export (BFP compliance audit + heat-map snapshot artwork)
 reportlab>=4.0,<6
+svglib>=1.5,<2
 
 # Testing
 pytest>=8.0,<9

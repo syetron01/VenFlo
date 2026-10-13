@@ -74,9 +74,31 @@ def make_project():
     return SimpleNamespace(Proj_Name="Gala Night", Proj_VenueName="Grand Ballroom")
 
 
+def make_layout():
+    return {
+        "geometry": {
+            "width": 20.0,
+            "height": 15.0,
+            "doors": [
+                {"id": "d1", "wall": "bottom", "position": 5.0, "width": 1.2,
+                 "type": "entrance", "hinge": "left", "swing": "inward"},
+            ],
+            "windows": [{"id": "w1", "wall": "left", "position": 3.0, "width": 1.5}],
+            "columns": [{"id": "c1", "x": 6.0, "y": 6.0, "width": 0.6, "height": 0.6}],
+            "boundary": {"kind": "rectangular"},
+        },
+        "placements": [
+            {"x": 2.0, "y": 2.0, "w": 1.8, "h": 1.8, "rotation": 30,
+             "label": "Round Table", "name": "Round Table (6-seater)",
+             "artwork_key": "round-table", "artwork_image": None, "color": "#C7946F"},
+        ],
+    }
+
+
 def test_build_flow_csv_keeps_metric_rows():
     rows = list(csv.reader(io.StringIO(build_flow_csv(make_payload(), 7).decode("utf-8"))))
     flat = ["|".join(r) for r in rows]
+    assert rows[0] == ["VenFlo Heat Map Report"]
     assert "Run ID|7" in flat
     assert "RSET (s)|95.2" in flat
     assert "ASET Model|placeholder-linear-area" in flat
@@ -96,6 +118,25 @@ def test_build_flow_pdf_generates_bytes():
     pdf = build_flow_pdf(make_payload(), make_run(), make_project())
     assert pdf.startswith(b"%PDF")
     assert len(pdf) > 1000
+
+
+def test_build_flow_pdf_is_titled_heat_map():
+    pdf = build_flow_pdf(make_payload(), make_run(), make_project())
+    # The document title travels uncompressed in the PDF info dictionary.
+    assert b"Heat Map - Gala Night" in pdf
+    assert b"Flow Analytics" not in pdf
+
+
+def test_build_flow_pdf_draws_the_full_canvas_with_a_layout():
+    pdf = build_flow_pdf(make_payload(), make_run(), make_project(), layout=make_layout())
+    assert pdf.startswith(b"%PDF")
+    assert len(pdf) > 4000
+
+
+def test_build_flow_pdf_ignores_an_empty_layout():
+    pdf = build_flow_pdf(make_payload(), make_run(), make_project(),
+                         layout={"geometry": {}, "placements": []})
+    assert pdf.startswith(b"%PDF")
 
 
 def test_build_flow_pdf_survives_missing_payload_sections():

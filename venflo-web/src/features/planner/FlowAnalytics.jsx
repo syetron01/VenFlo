@@ -65,13 +65,13 @@ export default function FlowAnalytics() {
     if (runId == null) return;
     setShowExport(false);
     try {
-      // Frozen Flow Analytics snapshot; also appears in the Reports history.
+      // Frozen Heat Map snapshot; also appears in the Reports history.
       const report = await reportsApi.generate(Number(id), {
         Rprt_Type: 'Flow Analytics',
         Rprt_Format: 'PDF',
         Sim_ID: Number(runId),
       });
-      await reportsApi.download(report.Rprt_ID, `flow-analytics-run-${runId}.pdf`);
+      await reportsApi.download(report.Rprt_ID, `heat-map-run-${runId}.pdf`);
     } catch (err) {
       setToast(err?.message || 'Could not generate the PDF report.');
       setTimeout(() => setToast(''), 3200);
@@ -86,7 +86,7 @@ export default function FlowAnalytics() {
       const blob = new Blob([res.csv], { type: 'text/csv' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = url; a.download = `flow-analytics-run-${runId}.csv`; a.click();
+      a.href = url; a.download = `heat-map-run-${runId}.csv`; a.click();
       URL.revokeObjectURL(url);
     } catch {
       setToast('Export failed — is the backend running?');

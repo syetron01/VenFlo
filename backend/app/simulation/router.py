@@ -14,6 +14,7 @@ series) as JSON under backend/storage/simulation/, and notifies the owner.
 import io
 import json
 import logging
+from functools import partial
 
 import anyio
 from fastapi import APIRouter, Depends, HTTPException
@@ -33,6 +34,7 @@ from app.simulation.engine import (DWELL_DEFAULT, LEGACY_PHASE_ALIASES, SCENARIO
                                   parse_behavior_rules, placement_behavior,
                                   resolve_scenario, resolve_zone_anchors,
                                   run_simulation as run_simulation_builtin)
+from app.simulation.flow_canvas import layout_from_inputs
 from app.simulation.flow_export import build_flow_csv, build_flow_pdf
 from app.simulation.storage import STORAGE_DIR, load_run_payload
 from app.venue_types import resolve_geometry
@@ -165,6 +167,11 @@ async def _load_simulation_inputs(proj_id, db):
             "label": p.AsstP_Label or a.Asset_Name,
             "category": a.Asset_Category,
             "name": a.Asset_Name,
+            # Carried for the exported canvas (flow_canvas.py): footprints
+            # tint with Asset_Color and artwork resolves exactly like the app.
+            "color": a.Asset_Color,
+            "artwork_key": a.Asset_ArtworkKey,
+            "artwork_image": a.Asset_ArtworkImage,
             "seats": behavior["seats"],
             "seat_radius": behavior["seat_radius"],
             "behavior": behavior["type"],
@@ -652,18 +659,21 @@ async def export_simulation(
     if format == "pdf":
         run = await get_owned_run(run_id, db, current_user.User_ID)
         project = await db.get(Project, run.Proj_ID)
-        pdf_bytes = await anyio.to_thread.run_sync(build_flow_pdf, payload, run, project)
+        # Full post-run snapshot, drawn from the same inputs the engine ran on.
+        layout = layout_from_inputs(await _load_simulation_inputs(run.Proj_ID, db))
+        pdf_bytes = await anyio.to_thread.run_sync(
+            partial(build_flow_pdf, payload, run, project, layout=layout))
         return StreamingResponse(
             io.BytesIO(pdf_bytes),
             media_type="application/pdf",
-            headers={"Content-Disposition": f"attachment; filename=flow-analytics-run-{run_id}.pdf"},
+            headers={"Content-Disposition": f"attachment; filename=heat-map-run-{run_id}.pdf"},
         )
 
     csv_bytes = build_flow_csv(payload, run_id)
     return StreamingResponse(
         io.BytesIO(csv_bytes),
         media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename=flow-analytics-run-{run_id}.csv"},
+        headers={"Content-Disposition": f"attachment; filename=heat-map-run-{run_id}.csv"},
     )
 
 

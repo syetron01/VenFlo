@@ -406,16 +406,6 @@ export default function Simulation() {
           <div className="text-[19px] font-bold text-venflo-text">Simulation</div>
         </div>
         <div className="flex items-center gap-2.5">
-          <button
-            onClick={() => {
-              setToast('Export is available in Flow Analytics.');
-              setTimeout(() => setToast(''), 2800);
-            }}
-            className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC]"
-          >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="currentColor" strokeWidth="1.6"/></svg>
-            Export Run
-          </button>
           <Link to={`/planner/projects/${id}/flow-analytics`} className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-venflo-blue-light">
             Continue to Flow Analytics
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2 6h8M6 2l4 4-4 4" stroke="white" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>

@@ -6,6 +6,10 @@ const initialState = {
   venueTypes: [],   // hydrated by fetchVenueTypes
   status: 'idle',
   error: null,
+  assetLoadStatus: 'idle',
+  assetLoadError: null,
+  venueLoadStatus: 'idle',
+  venueLoadError: null,
   assetMutationStatus: 'idle',
   assetMutationError: null,
   // Venue-type mutations are awaited: the list only changes from the server's
@@ -50,7 +54,8 @@ export const fetchAssets = createAsyncThunk(
     } catch (err) {
       return rejectWithValue(err.message);
     }
-  }
+  },
+  {condition:(_, {getState})=>getState().assets.assetLoadStatus!=='loading'}
 );
 
 export const fetchVenueTypes = createAsyncThunk(
@@ -62,7 +67,8 @@ export const fetchVenueTypes = createAsyncThunk(
     } catch (err) {
       return rejectWithValue(err.message);
     }
-  }
+  },
+  {condition:(_, {getState})=>getState().assets.venueLoadStatus!=='loading'}
 );
 
 export const createVenueTypeAsync = createAsyncThunk(
@@ -157,26 +163,36 @@ const assetSlice = createSlice({
         state.assetMutationStatus = 'idle';
       })
       .addCase(fetchAssets.pending, (state) => {
+        state.assetLoadStatus = 'loading';
+        state.assetLoadError = null;
         state.status = 'loading';
         state.error = null;
       })
       .addCase(fetchAssets.fulfilled, (state, action) => {
+        state.assetLoadStatus = 'succeeded';
         state.status = 'succeeded';
         state.assets = action.payload;
       })
       .addCase(fetchAssets.rejected, (state, action) => {
+        state.assetLoadStatus = 'failed';
+        state.assetLoadError = action.payload || 'Failed to load assets';
         state.status = 'failed';
         state.error = action.payload || 'Failed to load assets';
       })
       .addCase(fetchVenueTypes.pending, (state) => {
+        state.venueLoadStatus = 'loading';
+        state.venueLoadError = null;
         state.status = 'loading';
         state.error = null;
       })
       .addCase(fetchVenueTypes.fulfilled, (state, action) => {
+        state.venueLoadStatus = 'succeeded';
         state.status = 'succeeded';
         state.venueTypes = action.payload;
       })
       .addCase(fetchVenueTypes.rejected, (state, action) => {
+        state.venueLoadStatus = 'failed';
+        state.venueLoadError = action.payload || 'Failed to load venue types';
         state.status = 'failed';
         state.error = action.payload || 'Failed to load venue types';
       })

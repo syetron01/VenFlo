@@ -24,8 +24,16 @@ import LayoutPreview from '../canvas/LayoutPreview';
 import LayoutAssistant from './LayoutAssistant';
 import ReviewNotices from './ReviewNotices';
 import { resolveVenueGeometry } from '../../utils/venueGeometry';
+import BlueprintReview from './BlueprintReview';
 
 export default function ReviewConfirm() {
+  const {id}=useParams();
+  const location=useLocation();
+  return location.state?.mode==='blueprint' || new URLSearchParams(location.search).get('source')==='blueprint'
+    ? <BlueprintReview projectId={id}/> : <LayoutReviewConfirm/>;
+}
+
+function LayoutReviewConfirm() {
   const { id } = useParams();
   const dispatch = useDispatch();
   const location = useLocation();
@@ -182,8 +190,11 @@ export default function ReviewConfirm() {
             </div>
           ) : (
             <div className="bg-blue-50 border border-blue-200 rounded-lg p-3.5 text-[13px] text-blue-900">
-              <span className="font-semibold">Room dimensions came from AI venue capture.</span>{' '}
-              Four corner photos, measured against a scale reference you confirmed.
+              <span className="font-semibold">{mode==='blueprint' || project?.Proj_CustomDimensions?.capture_provenance?.kind==='blueprint'
+                ? 'Floor plan created from your reviewed blueprint.' : 'Room dimensions came from AI venue capture.'}</span>{' '}
+              {mode==='blueprint' || project?.Proj_CustomDimensions?.capture_provenance?.kind==='blueprint'
+                ? 'Structure and scale were confirmed in capture. Add event assets here or continue to the Layout Editor.'
+                : 'Four corner photos, measured against a scale reference you confirmed.'}
             </div>
           )}
 

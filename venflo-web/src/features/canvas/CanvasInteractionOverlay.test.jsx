@@ -1,0 +1,39 @@
+import { createRef } from 'react';
+import { act, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import CanvasInteractionOverlay from './CanvasInteractionOverlay';
+
+vi.mock('react-konva', () => ({ Rect: ({ x, y }) => <span data-testid="marquee">{x},{y}</span> }));
+vi.mock('./DragMeasureOverlay', () => ({ default: ({ asset }) => <output>{asset.x},{asset.y}</output> }));
+afterEach(() => vi.useRealTimers());
+
+describe('canvas pointer previews', () => {
+  it('updates only the overlay, coalescing pointer positions without rendering its parent', () => {
+    vi.useFakeTimers();
+    const ref = createRef(), parentRender = vi.fn();
+    function Editor() {
+      parentRender();
+      return <CanvasInteractionOverlay ref={ref} width={20} height={15} placements={[]} scale={25} />;
+    }
+    render(<Editor />);
+    act(() => {
+      for (let i = 0; i < 100; i++) ref.current.update({ measure: { id: 1, x: i, y: 2 } });
+      vi.advanceTimersByTime(17);
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('99,2');
+    expect(parentRender).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels a pending preview when dragging or marquee selection ends', () => {
+    vi.useFakeTimers();
+    const ref = createRef();
+    render(<CanvasInteractionOverlay ref={ref} width={20} height={15} placements={[]} scale={25} />);
+    act(() => {
+      ref.current.update({ marquee: { x: 10, y: 20, width: 30, height: 40 } });
+      ref.current.clear();
+      vi.runAllTimers();
+    });
+    expect(screen.queryByTestId('marquee')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+});

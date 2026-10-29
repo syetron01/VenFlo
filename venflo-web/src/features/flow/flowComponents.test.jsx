@@ -20,6 +20,16 @@ describe('CrowdChart', () => {
 });
 
 describe('RunStatsCards', () => {
+  it('keeps outside arrivals in the denominator and shows each arrival state', () => {
+    render(<RunStatsCards report={{ Far_CrowdReachPercent: 21.39 }} agentCount={43}
+      simulation={{ arrival: { requested: 201, admitted: 43, seated: 21, standing: 22,
+        settling: 0, waiting_to_enter: 158 },
+        integrity: { participantCount: 43, reachDenominator: 201, reachedCount: 43 } }} />);
+    expect(screen.getByText('43 of 201 requested people')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Arrival outcome' })).toHaveTextContent('Waiting to enter158');
+    expect(screen.getByText('Standing at destination')).toBeInTheDocument();
+    expect(screen.queryByText('43 of 43 participants')).toBeNull();
+  });
   it('never fabricates a passing evacuation from missing metrics', () => {
     render(
       <RunStatsCards report={{
@@ -31,11 +41,11 @@ describe('RunStatsCards', () => {
         Far_Aset: null,
       }} />
     );
-    expect(screen.getByText('Run an Evacuation simulation to compute the evacuation time.')).toBeInTheDocument();
+    expect(screen.getByText(/Full RSET and ASET are not measured/)).toBeInTheDocument();
     expect(screen.queryByText('PASS')).toBeNull();
   });
 
-  it('renders the evacuation verdict when RSET and ASET exist', () => {
+  it('does not issue a safety pass from historical placeholder metrics', () => {
     render(
       <RunStatsCards report={{
         Far_Rset: 90,
@@ -46,7 +56,20 @@ describe('RunStatsCards', () => {
         Far_AvgTimeToZone: 40,
       }} agentCount={100} />
     );
-    expect(screen.getByText('PASS')).toBeInTheDocument();
+    expect(screen.queryByText('PASS')).toBeNull();
+    expect(screen.queryByText('AT RISK')).toBeNull();
+    expect(screen.getByText(/Full RSET and ASET are not measured/)).toBeInTheDocument();
+  });
+
+  it('shows an incomplete evacuation and its integrity warnings', () => {
+    render(<RunStatsCards report={{Far_CrowdReachPercent: 100}} agentCount={100}
+      simulation={{evacuationComplete: false, notEvacuatedCount: 40,
+        integrity: {participantCount: 60}, quality: {status: 'incomplete',
+          warnings: ['40 occupants stayed inside.']}, engine: 'jupedsim-1.4.2'}} />);
+    expect(screen.getByText('60 of 60 participants')).toBeInTheDocument();
+    expect(screen.getByText(/40 occupants not confirmed outside/)).toBeInTheDocument();
+    expect(screen.getByText('40 occupants stayed inside.')).toBeInTheDocument();
+    expect(screen.queryByText('PASS')).toBeNull();
   });
 });
 

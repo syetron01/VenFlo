@@ -20,6 +20,7 @@ from app.notifications.router import router as notifications_router
 from app.admin.router import router as admin_router
 from app.share.router import router as share_router
 from app.capture.router import router as capture_router
+from app.capture.blueprint_router import router as blueprint_router
 from app.assistant.router import router as assistant_router
 from app.reports.router import router as reports_router
 
@@ -49,7 +50,11 @@ async def lifespan(_app: FastAPI):
             "accepted as user IDs. Never expose this outside local development.",
             settings.ENV,
         )
-    yield
+    try:
+        yield
+    finally:
+        from app.simulation.jobs import manager
+        await manager.shutdown()
 
 
 app = FastAPI(
@@ -80,6 +85,7 @@ app.include_router(notifications_router)
 app.include_router(admin_router)
 app.include_router(share_router)
 app.include_router(capture_router)
+app.include_router(blueprint_router)
 app.include_router(assistant_router)
 app.include_router(reports_router)
 

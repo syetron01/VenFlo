@@ -1,0 +1,68 @@
+"""Arrival destinations and counts shared by both simulation solvers."""
+
+import math
+import random
+
+from shapely.geometry import Point
+from app.venue_geometry import opening_inside
+
+STANDING_RADIUS = 0.55
+STANDING_SPACING = 1.0
+DOOR_KEEP_CLEAR = 3.0
+
+
+def door_point(door, w, h, inset=0.6):
+    return opening_inside(door, w, h, inset)
+
+
+def arrival_space(walkable, entrance, w, h):
+    """Body-clear floor connected to the entrance, including around furniture.
+
+    Erosion can split a connected drawing at an impassably narrow gap. Only
+    the component touching the entrance's inside approach can receive guests.
+    """
+    safe = walkable.buffer(-0.35)
+    approach = Point(door_point(entrance, w, h))
+    components = [part for part in getattr(safe, "geoms", [safe])
+                  if part.geom_type == "Polygon" and not part.is_empty]
+    return next((part for part in components if part.covers(approach)), None)
+
+
+def standing_destinations(space, doors, w, h, seats, count, seed):
+    """Unique, reproducible spots; a shortfall stays visible outside the room.
+
+    Do not project inaccessible points across furniture or recycle an occupied
+    spot. A seeded grid reserves a clear band around every opening and around
+    seats. Grid spacing is a planning assumption, not a legal capacity rule.
+    """
+    if space is None or count <= 0:
+        return []
+    step = max(STANDING_SPACING, math.sqrt(space.area / 50000))
+    x0, y0, x1, y1 = space.bounds
+    openings = [door_point(door, w, h) for door in doors]
+    candidates = []
+    for row in range(int((y1 - y0) / step)):
+        for col in range(int((x1 - x0) / step)):
+            x, y = x0 + (col + 0.5) * step, y0 + (row + 0.5) * step
+            if (space.contains(Point(x, y))
+                    and all(math.hypot(x - dx, y - dy) >= DOOR_KEEP_CLEAR for dx, dy in openings)
+                    and all(math.hypot(x - sx, y - sy) >= 0.8 for sx, sy in seats)):
+                candidates.append((x, y))
+    random.Random(seed).shuffle(candidates)
+    return candidates[:count]
+
+
+def entry_positions(space, entrance, w, h):
+    if space is None:
+        return []
+    bx, by = door_point(entrance, w, h, inset=1.6)
+    return [(bx + dx, by + dy) for dy in (-0.9, -0.3, 0.3, 0.9)
+            for dx in (-0.9, -0.3, 0.3, 0.9)
+            if space.contains(Point(bx + dx, by + dy))]
+
+
+def arrival_counts(requested, admitted, seated, standing, lost=0, no_target=0):
+    return {"requested": requested, "admitted": admitted, "seated": seated,
+            "standing": standing, "settling": max(0, admitted - seated - standing - lost),
+            "waiting_to_enter": max(0, requested - admitted), "lost": lost,
+            "without_standing_target": no_target}

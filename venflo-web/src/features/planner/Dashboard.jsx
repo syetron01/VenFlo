@@ -609,8 +609,8 @@ const MODES = [
   {
     id: 'capture',
     icon: <IconCapture />,
-    title: 'Snap-a-photos',
-    body: 'Shoot the venue’s four corners and VenFlo builds the scaled floor plan.',
+      title: 'Captured photos',
+      body: 'Use venue photos or a blueprint image to build a reviewed, scaled floor plan.',
     premium: true,
   },
 ];
@@ -844,8 +844,8 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
         {step === 'capture' && (
           <div className="mt-4 space-y-4">
             <p className="text-[13px] leading-relaxed text-venflo-text-soft">
-              Name the project, then shoot the four corners of the room. VenFlo returns a scaled 2D
-              plan with the walls and openings placed.
+                Name the project, then choose venue photos or a blueprint image.
+                Review the detected structure and confirm its scale before applying the floor plan.
             </p>
             <Field label="Project name" required>
               <input ref={firstField} type="text" value={name} onChange={(e) => setName(e.target.value)}
@@ -860,7 +860,7 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
               busy={busy}
               disabled={Boolean(blocker)}
               hint={blocker}
-              label="Continue to photo capture"
+                label="Continue to capture"
               busyLabel="Creating…"
               onSubmit={() => createAndOpen('/planner/projects/:id/upload')}
             />

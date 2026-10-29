@@ -51,12 +51,11 @@ interface ProjectOptionsPanelProps {
   open: boolean;
   onToggle: () => void;
   topInset: number;
-  leftInset: number;
 }
 
 /**
- * Slidable landscape options panel. Closed by default; the notch tab at the
- * top-left is the only chrome on screen. Tapping the tab slides the panel
+ * Slidable landscape options panel. Closed by default; the full-width tab at
+ * the top is the only chrome on screen. Tapping the tab slides the panel
  * down, tapping an option or the backdrop closes it again.
  */
 export default function ProjectOptionsPanel({
@@ -65,7 +64,6 @@ export default function ProjectOptionsPanel({
   open,
   onToggle,
   topInset,
-  leftInset,
 }: ProjectOptionsPanelProps) {
   const navigation = useNavigation<NativeStackNavigationProp<ProjectStackParamList>>();
   const { palette } = useTheme();
@@ -196,24 +194,22 @@ export default function ProjectOptionsPanel({
         </View>
 
         {/* Notch tab */}
-        <TouchableOpacity
-          onPress={onToggle}
-          accessibilityLabel={open ? 'Hide options' : 'Show options'}
-          activeOpacity={0.85}
-          style={{
-            position: 'absolute',
-            bottom: 0,
-            left: leftInset + 4,
-            width: 52,
-            height: TAB_HEIGHT,
-            backgroundColor: palette.blue,
-          }}
-          className="items-center justify-center rounded-b-xl"
+        <View
+          style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: TAB_HEIGHT }}
+          className="overflow-hidden rounded-b-xl"
         >
-          <Animated.View style={chevronStyle}>
-            <IconChevronDown size={14} color="#FFFFFF" />
-          </Animated.View>
-        </TouchableOpacity>
+          <TouchableOpacity
+            onPress={onToggle}
+            accessibilityLabel={open ? 'Hide options' : 'Show options'}
+            activeOpacity={0.85}
+            style={{ flex: 1, backgroundColor: palette.blue }}
+            className="items-center justify-center"
+          >
+            <Animated.View style={chevronStyle}>
+              <IconChevronDown size={14} color="#FFFFFF" />
+            </Animated.View>
+          </TouchableOpacity>
+        </View>
       </Animated.View>
     </>
   );

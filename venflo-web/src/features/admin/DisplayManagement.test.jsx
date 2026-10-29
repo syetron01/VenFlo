@@ -99,6 +99,19 @@ describe('DisplayManagement — artwork assignment', () => {
   const asset = { Asset_ID: 72, Asset_Name: 'Desk', Asset_Category: 'Structures', Asset_Color: '#888888',
     Asset_Dimensions: { width: 2, height: 0.6 }, Asset_IsPro: false, Asset_ArtworkKey: 'registration-desk' };
 
+  it('creates an asset with an explicit obstacle-only behavior by default', async () => {
+    canvasApi.createAsset.mockResolvedValue({ ...asset, Asset_ID: 601, Asset_Name: 'Stage prop' });
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: '+ Create New Asset' }));
+    fireEvent.change(screen.getByLabelText('Asset Name'), { target: { value: 'Stage prop' } });
+    expect(screen.getByLabelText('Simulation behavior')).toHaveValue('barrier');
+    expect(screen.getByText(/Every placed footprint blocks walking/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Create Asset' }));
+    await vi.waitFor(() => expect(canvasApi.createAsset).toHaveBeenCalledWith(expect.objectContaining({
+      Asset_Name: 'Stage prop', Asset_BehaviorRules: '{"type":"barrier"}',
+    })));
+  });
+
   it('saves the selected artwork and physical dimensions together', async () => {
     canvasApi.updateAsset.mockResolvedValue({ ...asset, Asset_Width: 2, Asset_Length: 0.6, Asset_ArtworkKey: 'buffet-station' });
     renderPage([asset]);

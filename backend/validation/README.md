@@ -3,6 +3,11 @@
 Empirical and guideline-based validation of the crowd-simulation engine,
 producing defense-ready artifacts in `output/`.
 
+Production integrity and walking-pace sensitivity can now be checked with
+`python -m validation.verify_production`. This writes
+`output/production_integrity.json`. See `../../SIMULATION-RELIABILITY.md` for
+the distinction between verification, empirical validation and venue accuracy.
+
 `run_rimea.py` and `run_wuppertal.py` drive jupedsim **directly** — they never
 import `app/simulation/`, so they are unaffected by engine-layer changes.
 `verify_determinism.py` and `verify_seating.py` exercise **both** engines through

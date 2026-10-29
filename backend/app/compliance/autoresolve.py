@@ -55,6 +55,8 @@ from app.compliance.router import (
     _worst_reachable,
 )
 from app.venue_types import point_in_polygon
+from app.venue_geometry import structural_floor, structural_placements, placement_polygon, room_polygon
+from shapely.ops import unary_union
 
 __all__ = ["plan_resolution", "plan_venue_and_event", "apply_to_inputs",
            "EXTINGUISHER_NAME"]
@@ -164,9 +166,11 @@ def _candidates(p, w, h):
     return out
 
 
-def _find_spot(p, others, doors, w, h, aisle_min, clearance_min):
+def _find_spot(p, others, doors, w, h, aisle_min, clearance_min, floor=None):
     """Nearest legal position for p, or None if the room has no room."""
     for _, cx, cy in _candidates(p, w, h):
+        if floor is not None and not floor.covers(placement_polygon({**p, "x": cx, "y": cy})):
+            continue
         if not _clears_doors(cx, cy, p, doors, w, h, clearance_min):
             continue
         if not _clears_neighbours(cx, cy, p, others, aisle_min):
@@ -175,7 +179,7 @@ def _find_spot(p, others, doors, w, h, aisle_min, clearance_min):
     return None
 
 
-def _offenders(placements, doors, w, h, aisle_min, clearance_min):
+def _offenders(placements, doors, w, h, aisle_min, clearance_min, floor=None):
     """Relocatable assets currently breaking an aisle or clearance rule.
 
     Returned worst-first — an asset in several violations at once is the one
@@ -185,6 +189,9 @@ def _offenders(placements, doors, w, h, aisle_min, clearance_min):
     counts = {}
     reasons = {}
     for p in movable:
+        if floor is not None and not floor.covers(placement_polygon(p)):
+            counts[p["id"]] = counts.get(p["id"], 0) + 1
+            reasons.setdefault(p["id"], []).append("geometry")
         others = [o for o in movable if o["id"] != p["id"]]
         if not _clears_doors(p["x"], p["y"], p, doors, w, h, clearance_min):
             counts[p["id"]] = counts.get(p["id"], 0) + 1
@@ -197,7 +204,7 @@ def _offenders(placements, doors, w, h, aisle_min, clearance_min):
     return [(by_id[pid], reasons[pid]) for pid in ordered]
 
 
-def _plan_moves(placements, doors, w, h, aisle_min, clearance_min):
+def _plan_moves(placements, doors, w, h, aisle_min, clearance_min, floor=None):
     """Greedy relocation. Returns (actions, unfixable_labels).
 
     Works on a copy, so the caller's placements are untouched until it applies.
@@ -208,7 +215,7 @@ def _plan_moves(placements, doors, w, h, aisle_min, clearance_min):
     stuck = []
 
     for _ in range(MAX_PASSES):
-        problems = _offenders(work, doors, w, h, aisle_min, clearance_min)
+        problems = _offenders(work, doors, w, h, aisle_min, clearance_min, floor)
         if not problems:
             break
         moved_any = False
@@ -216,7 +223,7 @@ def _plan_moves(placements, doors, w, h, aisle_min, clearance_min):
             live = by_id[p["id"]]
             others = [o for o in work
                       if o["id"] != live["id"] and o["category"] in RELOCATABLE]
-            spot = _find_spot(live, others, doors, w, h, aisle_min, clearance_min)
+            spot = _find_spot(live, others, doors, w, h, aisle_min, clearance_min, floor)
             if spot is None:
                 if live["label"] not in stuck:
                     stuck.append(live["label"])
@@ -293,6 +300,10 @@ def extinguisher_blocks_doorway(x, y, p, doors, w, h):
     for d in doors:
         if not _is_egress(d):
             continue
+        if d.get("segment") and d.get("normal"):
+            if _touches_opening(x,y,p,d,DOOR_OPENING_DEPTH):
+                return True
+            continue
         if _touches_wall_rect(x, y, p, d.get("wall", "bottom"),
                               d.get("position") or 0.0, d.get("width") or 0.0,
                               DOOR_OPENING_DEPTH, w, h):
@@ -305,11 +316,21 @@ def extinguisher_blocks_approach(x, y, p, doors, w, h):
     for d in doors:
         if not _is_egress(d):
             continue
+        if d.get("segment") and d.get("normal"):
+            if _touches_opening(x,y,p,d,DOOR_APPROACH_DEPTH):
+                return True
+            continue
         if _touches_wall_rect(x, y, p, d.get("wall", "bottom"),
                               d.get("position") or 0.0, d.get("width") or 0.0,
                               DOOR_APPROACH_DEPTH, w, h):
             return True
     return False
+
+
+def _touches_opening(x,y,p,door,depth):
+    ax,ay,bx,by=door["segment"]
+    nx,ny=door["normal"]
+    return _polys_intersect(_placement_poly(x,y,p),[(ax,ay),(bx,by),(bx+nx*depth,by+ny*depth),(ax+nx*depth,ay+ny*depth)])
 
 
 def _swing_frame(wall, hinge_left):
@@ -352,9 +373,16 @@ def extinguisher_in_door_swing(x, y, p, doors, w, h):
             unverified.append(d.get("id"))
             continue
         ax, ay, bx, by = _door_segment(d, w, h)
-        hx, hy = (ax, ay) if hinge == "left" else (bx, by)
+        near_hinge=hinge in ("left","top")
+        hx, hy = (ax, ay) if near_hinge else (bx, by)
         radius = float(d.get("width") or 0.0)
-        (ux, uy), (nx, ny) = _swing_frame(d.get("wall", "bottom"), hinge == "left")
+        if d.get("normal"):
+            length=math.hypot(bx-ax,by-ay) or 1
+            ux,uy=(bx-ax)/length,(by-ay)/length
+            if not near_hinge:ux,uy=-ux,-uy
+            nx,ny=d["normal"]
+        else:
+            (ux, uy), (nx, ny) = _swing_frame(d.get("wall", "bottom"), near_hinge)
         for px, py in _placement_poly(x, y, p):
             dx, dy = px - hx, py - hy
             along = dx * ux + dy * uy
@@ -368,6 +396,8 @@ def _blocking_shapes(placements):
     """Axis-aligned rects and rotated OBBs that obstruct walking."""
     rects, obbs = [], []
     for p in placements:
+        if p.get("structural"):
+            continue
         if p.get("category") not in BLOCKING_CATEGORIES:
             continue
         rot = int(round(p.get("rotation") or 0)) % 180
@@ -378,7 +408,15 @@ def _blocking_shapes(placements):
     return rects, obbs
 
 
-def _access_field(doors, w, h, placements, cell=0.5):
+def _scene_floor(w,h,placements,boundary=None):
+    fixed=[placement_polygon(p) for p in placements if p.get("structural")]
+    if not fixed and (boundary or {}).get("kind") != "polygon":
+        return None
+    room=room_polygon(w,h,boundary)
+    return room.difference(unary_union(fixed)) if fixed else room
+
+
+def _access_field(doors, w, h, placements, cell=0.5, boundary=None):
     """Walkable distance from every point to the nearest egress door.
 
     Half-metre cells are enough for candidate filtering and for choosing
@@ -390,7 +428,7 @@ def _access_field(doors, w, h, placements, cell=0.5):
         return None
     rects, obbs = _blocking_shapes(placements)
     return _distance_field(w, h, [_door_segment(d, w, h) for d in egress], rects,
-                           obbs=obbs, cell=cell)
+                           obbs=obbs, cell=cell, floor=_scene_floor(w,h,placements,boundary))
 
 
 def _front_reachable(x, y, wall, item, access, w, h):
@@ -416,11 +454,11 @@ def _front_reachable(x, y, wall, item, access, w, h):
     return not blocked[idx] and dist[idx] != math.inf
 
 
-def _coverage(units, placements, w, h, cell=TRAVEL_CELL):
+def _coverage(units, placements, w, h, cell=TRAVEL_CELL, boundary=None):
     """(worst walk, worst idx, unreachable area, idx) from the extinguisher set."""
     rects, obbs = _blocking_shapes(placements)
     sources = [(ux, uy, ux, uy) for ux, uy in units]
-    dist, blk, gx, gy, cs = _distance_field(w, h, sources, rects, obbs=obbs, cell=cell)
+    dist, blk, gx, gy, cs = _distance_field(w, h, sources, rects, obbs=obbs, cell=cell, floor=_scene_floor(w,h,placements,boundary))
     worst, worst_idx, unreachable, unreachable_idx = _worst_reachable(dist, blk)
     return worst, worst_idx, unreachable, unreachable_idx, (dist, blk, gx, gy, cs)
 
@@ -437,12 +475,13 @@ def wall_candidates(item, doors, w, h, placements, access=None, step=STEP,
     extinguisher's own accessibility test.
     """
     if access is None:
-        access = _access_field(doors, w, h, placements)
+        access = _access_field(doors, w, h, placements, boundary=boundary)
 
     ew, eh = item["w"], item["h"]
     candidates = []
     unverified = set()
     seen = set()
+    floor=_scene_floor(w,h,placements,boundary)
 
     def consider(x, y, wall):
         x, y = round(x, 2), round(y, 2)
@@ -452,10 +491,8 @@ def wall_candidates(item, doors, w, h, placements, access=None, step=STEP,
             return
         if x + ew > w - WALL_MARGIN + 1e-9 or y + eh > h - WALL_MARGIN + 1e-9:
             return
-        if boundary and boundary.get("kind") == "polygon":
-            points = boundary.get("points") or []
-            if points and not point_in_polygon(x + ew / 2.0, y + eh / 2.0, points):
-                return
+        if floor is not None and not floor.covers(placement_polygon({"x":x,"y":y,"w":ew,"h":eh})):
+            return
         probe = {"w": ew, "h": eh, "rotation": 0.0}
         for o in placements:
             if _shapes_overlap(x, y, ew, eh, 0.0, o["x"], o["y"], o["w"], o["h"],
@@ -488,6 +525,20 @@ def wall_candidates(item, doors, w, h, placements, access=None, step=STEP,
         consider(WALL_MARGIN, y, "left")
         consider(w - ew - WALL_MARGIN, y, "right")
 
+    if (boundary or {}).get("kind") == "polygon":
+        points=boundary["points"]
+        signed=sum(points[i][0]*points[(i+1)%len(points)][1]-points[(i+1)%len(points)][0]*points[i][1] for i in range(len(points)))
+        for i,a in enumerate(points):
+            b=points[(i+1)%len(points)];length=math.dist(a,b)
+            if length<=0:continue
+            ux,uy=(b[0]-a[0])/length,(b[1]-a[1])/length
+            nx,ny=(-uy,ux) if signed>0 else (uy,-ux)
+            if abs(nx)>1e-6 and abs(ny)>1e-6:continue
+            wall="left" if nx>.5 else "right" if nx<-.5 else "top" if ny>.5 else "bottom"
+            inset=(abs(nx)*ew+abs(ny)*eh)/2+WALL_MARGIN
+            for k in range(1,int(length/step)):
+                consider(a[0]+ux*k*step+nx*inset-ew/2,a[1]+uy*k*step+ny*inset-eh/2,wall)
+
     return candidates, sorted(str(i) for i in unverified if i)
 
 
@@ -508,7 +559,7 @@ def _spread_targets(dist, blocked, gx, gy, cs, n=3, min_sep=2.0):
     return out
 
 
-def rank_wall_candidates(candidates, units, doors, w, h, placements, item):
+def rank_wall_candidates(candidates, units, doors, w, h, placements, item, boundary=None):
     """Best safe wall position by walkable-distance coverage, or None.
 
     Ranks against the same walkable field the fr6 check measures. All egress
@@ -520,7 +571,7 @@ def rank_wall_candidates(candidates, units, doors, w, h, placements, item):
         return None
 
     if not units:
-        access = _access_field(doors, w, h, placements)
+        access = _access_field(doors, w, h, placements, boundary=boundary)
         if access is None:
             targets = [(w / 2.0, h / 2.0)]
         else:
@@ -528,7 +579,7 @@ def rank_wall_candidates(candidates, units, doors, w, h, placements, item):
             targets = _spread_targets(dist, blocked, gx, gy, cs) or [(w / 2.0, h / 2.0)]
     else:
         _worst, worst_idx, _unreachable, unreachable_idx, field = _coverage(
-            units, placements, w, h, cell=0.5)
+            units, placements, w, h, cell=0.5, boundary=boundary)
         _dist, _blk, gx, gy, cs = field
         target_idx = unreachable_idx if unreachable_idx is not None else worst_idx
         targets = ([_cell_center(target_idx, gx, cs)] if target_idx is not None
@@ -553,7 +604,7 @@ def rank_wall_candidates(candidates, units, doors, w, h, placements, item):
             (c[0] + item["w"] / 2.0, c[1] + item["h"] / 2.0,
              c[0] + item["w"] / 2.0, c[1] + item["h"] / 2.0)]
         dist, blk, _gx, _gy, _cs = _distance_field(w, h, sources, rects,
-                                                   obbs=obbs, cell=0.5)
+                                                   obbs=obbs, cell=0.5, floor=_scene_floor(w,h,placements,boundary))
         worst, _wi, unreachable, _ui = _worst_reachable(dist, blk)
         score = (unreachable, round(worst, 3))
         if best is None or score < best[0]:
@@ -567,10 +618,10 @@ def safe_wall_spot(item, units, doors, w, h, placements, boundary=None):
     Returns (None, ...) when no safe wall position exists so the caller reports
     the unit instead of dropping it in a doorway or on the open floor.
     """
-    access = _access_field(doors, w, h, placements)
+    access = _access_field(doors, w, h, placements, boundary=boundary)
     candidates, unverified = wall_candidates(item, doors, w, h, placements,
                                              access=access, boundary=boundary)
-    return rank_wall_candidates(candidates, units, doors, w, h, placements, item), unverified
+    return rank_wall_candidates(candidates, units, doors, w, h, placements, item, boundary), unverified
 
 
 def _plan_extinguishers(work, doors, w, h, strict, asset_id, fixed=(), boundary=None):
@@ -594,7 +645,7 @@ def _plan_extinguishers(work, doors, w, h, strict, asset_id, fixed=(), boundary=
     unplaceable = None
     for _ in range(MAX_NEW_EXTINGUISHERS):
         if units:
-            worst, _wi, unreachable, _ui, _field = _coverage(units, scene, w, h)
+            worst, _wi, unreachable, _ui, _field = _coverage(units, scene, w, h, boundary=boundary)
             if worst <= strict and not unreachable:
                 break
         pick, _unverified = safe_wall_spot({"w": ew, "h": eh}, units, doors, w, h,
@@ -661,17 +712,7 @@ def _plan_extinguisher_moves(work, doors, w, h, stuck, fixed=(), boundary=None):
 
 def _fixed_placements(inputs):
     """Structural columns shaped like placements, as fixed obstacles."""
-    return [{
-        "id": f"column-{column.get('id', index)}",
-        "x": float(column["x"]),
-        "y": float(column["y"]),
-        "w": float(column["width"]),
-        "h": float(column["height"]),
-        "rotation": 0,
-        "label": "Structural Column",
-        "category": "Structures",
-        "name": "Structural Column",
-    } for index, column in enumerate(inputs.get("columns") or [])]
+    return structural_placements(inputs)
 
 
 def _free_run_on_wall(wall, doors, w, h):
@@ -882,7 +923,8 @@ def plan_resolution(inputs, checks, summary):
     ext_strict = float(strict_rule.Frcode_Value) if strict_rule else 10.0
 
     moves, stuck, work = _plan_moves(
-        inputs["placements"], doors, w, h, aisle_min, clearance_min)
+        inputs["placements"], doors, w, h, aisle_min, clearance_min,
+        structural_floor(w, h, inputs.get("boundary"), inputs.get("columns"), inputs.get("partitions")))
     for m in moves:
         m["id"] = f"move:{m['placement_id']}"
         m["tier"] = "layout"
@@ -909,6 +951,10 @@ def plan_resolution(inputs, checks, summary):
 
 def plan_venue_and_event(inputs, checks, summary):
     """Venue/event actions for whatever the layout pass could not settle."""
+    if (inputs.get("boundary") or {}).get("kind") == "polygon":
+        # The legacy door-add/widen planner addresses four named walls. Do not
+        # silently put a proposed opening on an imaginary bounding-box wall.
+        return []
     rules = inputs["rules"]
     aisle_rule = rules.get("Aisle_Width_Min")
     aisle_min = float(aisle_rule.Frcode_Value) if aisle_rule else 1.12

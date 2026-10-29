@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { NativeStackScreenProps, NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useNavigation } from '@react-navigation/native';
 import { Alert, ScrollView, Share, TouchableOpacity, View } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
+import { canCopyText, copyText } from '../../utils/clipboard';
 import QRCode from 'react-native-qrcode-svg';
 import type { ProjectStackParamList, RootStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
@@ -86,14 +86,28 @@ export default function ShareProjectScreen({ route }: Props) {
 
   const handleCopyLink = async () => {
     if (!shareUrl) return;
-    await Clipboard.setStringAsync(shareUrl);
-    setBanner({ tone: 'info', message: 'Link copied to the clipboard.' });
+    try {
+      if (await copyText(shareUrl)) {
+        setBanner({ tone: 'info', message: 'Link copied to the clipboard.' });
+      } else {
+        await Share.share({ message: shareUrl });
+      }
+    } catch (err) {
+      setBanner({ tone: 'error', message: err instanceof Error ? err.message : 'Could not copy the link.' });
+    }
   };
 
   const handleCopyPasscode = async () => {
     if (!justCreatedPasscode) return;
-    await Clipboard.setStringAsync(justCreatedPasscode);
-    setBanner({ tone: 'info', message: 'Passcode copied. It will not be shown again after you leave this screen.' });
+    try {
+      if (await copyText(justCreatedPasscode)) {
+        setBanner({ tone: 'info', message: 'Passcode copied. It will not be shown again after you leave this screen.' });
+      } else {
+        await Share.share({ message: justCreatedPasscode });
+      }
+    } catch (err) {
+      setBanner({ tone: 'error', message: err instanceof Error ? err.message : 'Could not share the passcode.' });
+    }
   };
 
   const handleShare = async () => {
@@ -189,7 +203,7 @@ export default function ShareProjectScreen({ route }: Props) {
               {justCreatedPasscode ? (
                 <TouchableOpacity onPress={handleCopyPasscode} className="mt-2 rounded-lg bg-venflo-navy-tint px-3 py-2">
                   <AppText variant="mono-medium" tone="blue" className="text-[13px] tracking-[0.2em]">
-                    {justCreatedPasscode} · tap to copy
+                    {justCreatedPasscode} · tap to {canCopyText ? 'copy' : 'share'}
                   </AppText>
                 </TouchableOpacity>
               ) : null}
@@ -199,9 +213,9 @@ export default function ShareProjectScreen({ route }: Props) {
             </Card>
 
             <View className="mt-4 flex-row gap-3">
-              <View className="flex-1">
+              {canCopyText ? <View className="flex-1">
                 <PrimaryButton label="Copy link" variant="secondary" onPress={handleCopyLink} />
-              </View>
+              </View> : null}
               <View className="flex-1">
                 <PrimaryButton label="Share" onPress={handleShare} />
               </View>

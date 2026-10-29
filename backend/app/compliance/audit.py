@@ -12,10 +12,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import FlowAnalyticsReport, SimulationRun
+from app.simulation.storage import load_run_payload
 
 
 async def _latest_evacuation(proj_id: int, db: AsyncSession) -> dict | None:
-    """RSET from the project's most recent simulation, if any."""
+    """Latest simulation context; full RSET is not measured by this model."""
     result = await db.execute(
         select(FlowAnalyticsReport, SimulationRun)
         .join(SimulationRun, SimulationRun.Sim_ID == FlowAnalyticsReport.Sim_ID)
@@ -27,11 +28,12 @@ async def _latest_evacuation(proj_id: int, db: AsyncSession) -> dict | None:
     if not row:
         return None
     far, sim = row
+    payload = load_run_payload(sim.Sim_ID)
     return {
-        "rset_seconds": far.Far_Rset,
+        "rset_seconds": None,  # Historical travel-time aliases are not full RSET.
         "phase": sim.Sim_EventPhase,
-        "engine": "Social Force Model",
-        "agent_count": far.Far_MaxCrowdCount,
+        "engine": payload.get("engine") or "Unknown",
+        "agent_count": (payload.get("metrics") or {}).get("agent_count"),
     }
 
 
@@ -70,7 +72,7 @@ def assemble_audit_data(project, inputs, violations, summary, evacuation):
             continue
         dw = float(door.get("width") or 0.0)
         exits.append({
-            "wall": door.get("wall"), "type": door.get("type"),
+            "wall": door.get("wall") or f"Edge {int(door.get('edge', 0)) + 1}", "type": door.get("type"),
             "width_m": dw, "min_required": min_width,
             "meets_min_width": dw >= min_width,
         })
@@ -100,11 +102,13 @@ def assemble_audit_data(project, inputs, violations, summary, evacuation):
             "venue_name": project.Proj_VenueName,
             "event_date": project.Proj_EventDate.isoformat() if project.Proj_EventDate else None,
             "width": width, "height": height,
+            "floor_area": summary.get("floor_area", width * height),
         },
         "summary": {
             "score": summary.get("score"),
+            "assessment_complete":summary.get('assessment_complete',True),
             "occupant_load": summary.get("occupant_load"),
-            "max_occupant_load": int(width * height / load_factor) if load_factor else None,
+            "max_occupant_load": summary.get("max_occupant_load", int(summary.get("floor_area", width * height) / load_factor) if load_factor else None),
             # Without the classification, the maximum occupant load is a number
             # an inspector cannot check. It is the input that produced it.
             "occupancy_class": summary.get("occupancy_class"),

@@ -7,6 +7,8 @@ pinned run's heatmap without importing the engine modules.
 import json
 from pathlib import Path
 
+from app.simulation.quality import qualify_legacy_payload
+
 STORAGE_DIR = Path(__file__).resolve().parent.parent.parent / "storage" / "simulation"
 
 
@@ -16,6 +18,7 @@ def load_run_payload(sim_id: int) -> dict:
     if not path.exists():
         return {}
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        return qualify_legacy_payload(payload) if isinstance(payload, dict) else {}
     except (OSError, ValueError):
         return {}

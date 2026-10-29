@@ -7,7 +7,7 @@ from mock data to real API without changing Redux slices or components.
 
 from datetime import date, datetime
 from typing import Optional, Any, Literal
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 
 # ============================================================================
@@ -118,6 +118,18 @@ class ProjectUpdate(BaseModel):
     Proj_Occupancy: Optional[int] = None
     Proj_OccupancyClass: Optional[str] = None
     Proj_CustomDimensions: Optional[dict] = None
+
+    @field_validator("Proj_CustomDimensions")
+    @classmethod
+    def _validate_room_structure(cls, value):
+        if value and value.get('floorplan') is not None and not all(key in value for key in ('width','height')):
+            raise ValueError('Architectural floor plans require overall width and height.')
+        if value is None or not all(key in value for key in ("width", "height")):
+            return value
+        from app.venue_types import validate_venue_type
+        shape = "irregular" if (value.get("boundary") or {}).get("kind") == "polygon" else "rectangular"
+        _, dims, structure, _, _ = validate_venue_type("Project floor plan", value, value, shape, None)
+        return {**value, **dims, **structure}
 
     @field_validator("Proj_Name", mode="after")
     @classmethod
@@ -243,6 +255,31 @@ class AssetConfigurationWrite(AssetArtworkWrite):
                 number = rules.get(key)
                 if number is not None and (isinstance(number, bool) or not isinstance(number, (int, float)) or not math.isfinite(number) or not minimum <= number <= maximum or (key == "seats" and number != int(number))):
                     raise ValueError(f"{key} must be a number between {minimum} and {maximum}" + (" (whole seats)." if key == "seats" else "."))
+            kind = rules.get("type")
+            allowed_zones = {"queue": ("registration", "food"),
+                             "dwell": ("booth",), "attract": ("stage",)}
+            if kind is not None and (not isinstance(kind, str) or kind not in ("seating", "barrier", "booth", *allowed_zones)):
+                raise ValueError("Simulation behavior must be seating, queue, dwell, attract, or barrier.")
+            if kind in allowed_zones and rules.get("zone") not in allowed_zones[kind]:
+                raise ValueError(f"{kind} behavior needs a valid {kind} area: {', '.join(allowed_zones[kind])}.")
+            if kind == "seating" and not rules.get("seats"):
+                raise ValueError("Seating behavior needs at least one seat.")
+            if kind == "barrier" and rules.get("seats"):
+                raise ValueError("Obstacle-only behavior cannot also declare seats.")
+            if kind in ("seating", "barrier") and rules.get("zone") is not None:
+                raise ValueError("Seating and obstacle-only behavior cannot target an activity area.")
+            used_by = {"seats": ("seating",), "seat_radius": ("seating",),
+                       "service_s": ("queue",), "dwell_s": ("dwell", "booth")}
+            if kind is not None:
+                for parameter, roles in used_by.items():
+                    if rules.get(parameter) is not None and kind not in roles:
+                        raise ValueError(f"{parameter} does not affect {kind} behavior. Choose a matching role or remove it.")
+            used_by = {"seats": ("seating",), "seat_radius": ("seating",),
+                       "service_s": ("queue",), "dwell_s": ("dwell", "booth")}
+            if kind is not None:
+                for parameter, roles in used_by.items():
+                    if rules.get(parameter) is not None and kind not in roles:
+                        raise ValueError(f"{parameter} does not affect {kind} behavior. Choose a matching role or remove it.")
         return json.dumps(rules, separators=(",", ":"), allow_nan=False)
 
 
@@ -253,7 +290,7 @@ class AssetCreate(AssetConfigurationWrite):
     Asset_Length: float
     Asset_Color: Optional[str] = None
     Asset_IsPro: bool = False
-    Asset_BehaviorRules: Optional[str] = None
+    Asset_BehaviorRules: Optional[str] = '{"type":"barrier"}'
     Asset_Constraints: Optional[str] = None
 
 
@@ -362,12 +399,52 @@ class SimulationCreate(BaseModel):
 
     Sim_EventPhase: str
     Sim_ZoneDistribution: dict = {}
-    Sim_SpeedMultiplier: float = 1.0
+    Sim_SpeedMultiplier: float = Field(default=1.0, ge=0.25, le=3.0, allow_inf_nan=False)
     Sim_SpawnPoints: list = []
     # Attendees to simulate. Defaults to the project's Proj_Occupancy when
     # omitted; supplied per-run so a planner can ask "what if 300 show up?"
     # without editing the project.
-    Sim_Occupancy: Optional[int] = None
+    Sim_Occupancy: Optional[int] = Field(default=None, ge=0, le=5000)
+    Sim_ArrivalWindowS: Optional[int] = Field(default=None, ge=1, le=1500)
+    Sim_DepartureWindowS: Optional[int] = Field(default=None, ge=0, le=1500)
+    Sim_PreMovementDelayS: Optional[int] = Field(default=None, ge=0, le=900)
+    Sim_DesiredSpeedMps: Optional[float] = Field(default=None, ge=0.3, le=2.2, allow_inf_nan=False)
+    Sim_ActivityCounts: Optional[dict[str, int]] = None
+    Sim_DepartingCount: Optional[int] = Field(default=None, ge=0, le=5000)
+    Sim_Seed: int = Field(default=42, ge=0, le=4294967295, strict=True)
+    Sim_TrialCount: Literal[1, 3, 5] = 1
+    Sim_SpeedStdMps: float = Field(default=0, ge=0, le=0.5, allow_inf_nan=False)
+    Sim_PersonalSpaceScale: float = Field(default=1, ge=0.5, le=2, allow_inf_nan=False)
+    Sim_CalibrationSource: Literal["assumptions", "observations"] = "assumptions"
+    Sim_CalibrationNotes: str = Field(default="", max_length=500)
+
+    @field_validator("Sim_CalibrationNotes")
+    @classmethod
+    def clean_calibration_notes(cls, value):
+        return value.strip()
+
+    @model_validator(mode="after")
+    def require_observation_reference(self):
+        if self.Sim_CalibrationSource == "observations" and not self.Sim_CalibrationNotes:
+            raise ValueError("Describe the observations used for calibration, including their source.")
+        return self
+
+    @field_validator("Sim_SpawnPoints")
+    @classmethod
+    def validate_simulation_anchors(cls, value):
+        import math
+
+        zones = {"food", "booth", "stage", "comfort", "registration"}
+        for point in value:
+            if not isinstance(point, dict) or point.get("zone") not in zones:
+                raise ValueError("Each anchor must name a supported activity zone")
+            try:
+                coords = [float(point[k]) for k in ("x", "y")]
+            except (KeyError, TypeError, ValueError):
+                raise ValueError("Anchor coordinates must be finite non-negative numbers") from None
+            if any(not math.isfinite(n) or n < 0 for n in coords):
+                raise ValueError("Anchor coordinates must be finite non-negative numbers")
+        return value
 
 
 class SimulationRunOut(BaseModel):

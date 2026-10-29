@@ -113,6 +113,11 @@ class TestApplyProjectUpdate:
 
 
 class TestFieldLabels:
+    def test_geometry_change_invalidates_the_previous_assessment(self):
+        project=_Project(Proj_SafetyScore=100,Proj_LastCheckedAt='earlier')
+        apply_project_update(project,ProjectUpdate(Proj_CustomDimensions={'width':20,'height':15,'doors':[],'windows':[]}))
+        assert project.Proj_SafetyScore is None and project.Proj_LastCheckedAt is None
+
     def test_every_update_field_has_a_human_label(self):
         # A future ProjectUpdate field without a label would KeyError the audit
         # writer at runtime; fail here instead.

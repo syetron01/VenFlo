@@ -70,7 +70,6 @@ export default function ProfileScreen() {
 
         <SectionHeader title="Account" />
         <Card className="p-4">
-          <InfoRow label="Role" value={currentUser?.User_Type ?? '—'} />
           <InfoRow label="Plan" value={isPremium ? 'Premium' : 'Free tier'} />
           <InfoRow label="Member since" value={formatDate(currentUser?.User_CreatedAt, prefs)} />
           <InfoRow label="Last login" value={formatDate(currentUser?.User_LastLogin, prefs)} last />

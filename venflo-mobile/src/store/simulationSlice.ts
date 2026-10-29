@@ -117,6 +117,9 @@ const simulationSlice = createSlice({
         state.analyticsByRun[result.run.Sim_ID] = {
           ...result.analytics,
           ...result.metrics,
+          quality: result.quality,
+          layout: result.layout,
+          engine: result.engine,
           heatmap: result.heatmap,
           per_minute: result.per_minute,
           zone_anchors: result.zone_anchors,

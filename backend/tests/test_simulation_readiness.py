@@ -1,0 +1,115 @@
+"""Pre-run findings explain deliberate layout choices without changing them."""
+
+import asyncio
+from copy import deepcopy
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from app.schemas import SimulationCreate
+from app.simulation import router
+
+INPUTS = {
+    "width": 20, "height": 15, "occupancy": 100,
+    "doors": [
+        {"id": "d1", "type": "entrance", "wall": "bottom", "position": 8.72, "width": 1.2},
+        {"id": "d2", "type": "exit", "wall": "top", "position": 15, "width": 0.91},
+    ],
+    "placements": [{"id": 134, "name": "Fire Extinguisher Station", "x": 8.52,
+                    "y": 14.6, "w": 0.4, "h": 0.3, "rotation": 0}],
+}
+
+
+def scenarios(inputs):
+    return {s["name"]: s["readiness"] for s in router._build_capabilities(inputs)["scenarios"]}
+
+
+def test_blocked_arrival_identifies_the_door_asset_and_recovery_without_moving_it():
+    inputs = deepcopy(INPUTS)
+    readiness = scenarios(inputs)
+    arrival = readiness["Arrival & Settling"]
+    assert arrival["ready"] is False
+    issue = arrival["blockers"][0]
+    assert issue["code"] == "blocked_entrance"
+    assert issue["door_id"] == "d1"
+    assert issue["asset_ids"] == [134]
+    assert "Fire Extinguisher Station blocks entrance d1" in issue["message"]
+    assert "Move" in issue["action"] and "d1" in issue["action"]
+    assert issue["location"] == {"x": 8.72, "y": 15}
+    assert inputs == INPUTS
+
+
+@pytest.mark.parametrize("phase", ["Circulation & Activity", "Disperse", "Evacuation"])
+def test_other_scenarios_stay_available_and_explain_the_lost_exit(phase):
+    readiness = scenarios(INPUTS)[phase]
+    assert readiness["ready"] is True
+    assert readiness["blockers"] == []
+    assert readiness["usable_exit_count"] == 1
+    assert readiness["warnings"][0]["code"] == "blocked_exit"
+    assert "other usable exits" in readiness["warnings"][0]["message"]
+
+
+def test_clear_layout_has_no_blockers_or_obstruction_warnings():
+    for readiness in scenarios({**INPUTS, "placements": []}).values():
+        assert readiness["ready"] is True
+        assert readiness["blockers"] == readiness["warnings"] == []
+        assert readiness["usable_exit_count"] == 2
+
+
+def test_partial_opening_warns_but_does_not_block_arrival():
+    inputs = deepcopy(INPUTS)
+    inputs["doors"][0]["width"] = 3
+    readiness = scenarios(inputs)["Arrival & Settling"]
+    assert readiness["ready"] is True
+    assert readiness["warnings"][0]["code"] == "partially_obstructed_door"
+    assert "partially blocks" in readiness["warnings"][0]["message"]
+
+
+def test_no_usable_exit_blocks_each_scenario():
+    inputs = {**INPUTS, "doors": INPUTS["doors"][:1]}
+    for readiness in scenarios(inputs).values():
+        assert readiness["ready"] is False
+        assert readiness["blockers"]
+        assert readiness["usable_exit_count"] == 0
+
+
+def test_disconnected_room_is_a_pre_run_finding_instead_of_a_failed_capabilities_request():
+    inputs = {**INPUTS, "placements": [{"id": 1, "x": 9, "y": 0, "w": 1, "h": 15}]}
+    for readiness in scenarios(inputs).values():
+        assert readiness["ready"] is False
+        assert readiness["blockers"][0]["code"] == "invalid_walkable_area"
+
+
+def test_rotated_asset_is_identified_using_its_drawn_footprint():
+    inputs = deepcopy(INPUTS)
+    inputs["placements"][0]["rotation"] = 90
+    issue = scenarios(inputs)["Arrival & Settling"]["blockers"][0]
+    assert issue["asset_ids"] == [134]
+
+
+def test_server_rechecks_layout_before_running_or_persisting(monkeypatch):
+    inputs = {**deepcopy(INPUTS), "project": object()}
+
+    async def load(*args):
+        return inputs
+
+    async def owned(*args):
+        return inputs["project"]
+
+    def forbidden(*args):
+        pytest.fail("A blocked scenario must not run or persist")
+
+    monkeypatch.setattr(router, "_load_simulation_inputs", load)
+    monkeypatch.setattr(router, "get_owned_project", owned)
+    monkeypatch.setattr(router, "_run_engine", forbidden)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(router.create_simulation(
+            14, SimulationCreate(Sim_EventPhase="Arrival & Settling"),
+            current_user=SimpleNamespace(User_ID=1), db=SimpleNamespace(add=forbidden)))
+    assert exc.value.status_code == 422
+    assert "Fire Extinguisher Station blocks entrance d1" in exc.value.detail

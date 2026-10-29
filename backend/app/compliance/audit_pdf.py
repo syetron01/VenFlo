@@ -104,18 +104,20 @@ def build_audit_pdf(data: dict) -> bytes:
         ["Venue", project.get("venue_name") or "—"],
         ["Event date", project.get("event_date") or "—"],
         ["Room dimensions", f"{project['width']} m × {project['height']} m "
-                            f"({project['width'] * project['height']:.1f} m²)"],
+                            f"(available floor: {project.get('floor_area', project['width'] * project['height']):.1f} m²)"],
         ["Assessed on", datetime.now(timezone.utc).strftime("%d %B %Y, %H:%M UTC")],
         ["Rule set", f"{data.get('rule_count', 0)} active RA 9514 parameters"],
     ], [38 * mm, 130 * mm]))
 
     # ------------------------------------------------------------ assessment
     score = summary.get("score")
+    incomplete=summary.get('assessment_complete') is False or any(c.get('status')=='not_evaluated' for c in checks)
     critical = sum(1 for v in violations if v.get("severity") == "critical")
     warning = sum(1 for v in violations if v.get("severity") == "warning")
-    verdict_color = RED if critical else (AMBER if warning else GREEN)
+    verdict_color = RED if critical else (AMBER if warning or incomplete else GREEN)
     verdict_text = ("NON-COMPLIANT — critical breaches present" if critical
                     else "CONDITIONAL — advisory items present" if warning
+                    else "ASSESSMENT INCOMPLETE — room and route checks outstanding" if incomplete
                     else "NO BREACHES DETECTED")
 
     story.append(Paragraph("2. Assessment result", st["h2"]))
@@ -193,7 +195,7 @@ def build_audit_pdf(data: dict) -> bytes:
         rows.append([
             Paragraph(f"<b>{c.get('rule_id', '').upper()}</b><br/>{c.get('title', '')}", st["cell"]),
             Paragraph(c.get("metric", "").replace("_", " "), st["cell"]),
-            (c.get("status") or "").upper(),
+            Paragraph('NOT<br/>ASSESSED' if c.get('status')=='not_evaluated' else (c.get("status") or "").upper(),st['cell']),
             Paragraph(c.get("detail", ""), st["cell"]),
         ])
     t = Table(rows, colWidths=[36 * mm, 34 * mm, 16 * mm, 82 * mm], hAlign="LEFT", repeatRows=1)
@@ -210,7 +212,7 @@ def build_audit_pdf(data: dict) -> bytes:
     for i, c in enumerate(checks, 1):
         s = c.get("status")
         style.append(("TEXTCOLOR", (2, i), (2, i),
-                      RED if s == "fail" else AMBER if s == "warn" else GREEN))
+                      RED if s == "fail" else AMBER if s in ("warn","not_evaluated") else GREEN))
         style.append(("FONTNAME", (2, i), (2, i), "Helvetica-Bold"))
     t.setStyle(TableStyle(style))
     story.append(t)

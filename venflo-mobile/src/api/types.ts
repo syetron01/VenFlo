@@ -52,6 +52,7 @@ export interface Window {
 }
 
 export interface ProjectCustomDimensions {
+  boundary?: import('../screens/floorplan/ArchitectureVenue').VenueBoundary | null;
   width?: number;
   height?: number;
   doors?: Door[];
@@ -108,7 +109,7 @@ export interface VenueTypeDims {
 
 /** Reusable structural template geometry (KB Table 12, Vntyp_StructuralData). */
 export interface VenueTypeStructuralData {
-  boundary?: { kind?: string; points?: number[][] } | null;
+  boundary?: import('../screens/floorplan/ArchitectureVenue').VenueBoundary | null;
   doors?: Door[];
   windows?: Window[];
   columns?: { id?: string; x: number; y: number; width: number; height: number }[];
@@ -307,6 +308,10 @@ export interface SimulationMetrics {
   reached_count?: number | null;
   exited_count?: number | null;
   rset?: number | null;
+  evacuation_travel_time?: number | null;
+  evacuation_complete?: boolean | null;
+  not_evacuated_count?: number | null;
+  last_exit_time?: number | null;
   aset?: number | null;
   aset_model?: string | null;
   avg_time_to_zone?: number | null;
@@ -324,9 +329,41 @@ export interface SimulationConfig {
   /** Zone-anchor overrides; each entry carries its `zone`. */
   Sim_SpawnPoints: { zone: string; x: number; y: number }[];
   Sim_Occupancy?: number;
+  Sim_ActivityCounts?: Record<string, number>;
+  Sim_DepartingCount?: number;
+  Sim_ArrivalWindowS?: number;
+  Sim_DepartureWindowS?: number;
+  Sim_PreMovementDelayS?: number;
+  Sim_DesiredSpeedMps?: number;
+}
+
+export interface SimulationQuality {
+  status: 'empty' | 'invalid' | 'incomplete' | 'complete' | 'unverified';
+  warnings: string[];
+  limitations: string[];
+  venue_validated: boolean;
+}
+
+export interface SimulationLayout {
+  geometry: {
+    boundary?: import('../screens/floorplan/ArchitectureVenue').VenueBoundary | null;
+    width: number;
+    height: number;
+    doors: Door[];
+    windows: Window[];
+    columns?: { x: number; y: number; width: number; height: number }[];
+  };
+  placements: {
+    x: number; y: number; w: number; h: number; rotation?: number;
+    label?: string; name?: string; color?: string | null;
+    artwork_key?: string | null; artwork_image?: string | null;
+  }[];
 }
 
 export interface SimulationRunResult {
+  layout?: SimulationLayout | null;
+  quality?: SimulationQuality | null;
+  engine?: string | null;
   run: SimulationRunOut;
   analytics: FlowAnalyticsOut;
   heatmap: HeatmapData | null;
@@ -364,13 +401,53 @@ export interface SimulationScenarioCaps {
   name: string;
   note: string;
   keys: SimulationCapabilityKey[];
+  readiness?: SimulationReadiness;
+}
+
+export interface SimulationLayoutIssue {
+  code: string;
+  title: string;
+  message: string;
+  action: string;
+  door_id?: string;
+  asset_ids: (number | string)[];
+  location?: { x: number; y: number };
+}
+
+export interface SimulationReadiness {
+  ready: boolean;
+  blockers: SimulationLayoutIssue[];
+  warnings: SimulationLayoutIssue[];
+  usable_exit_count: number;
+}
+
+export interface SimulationAssetEffect {
+  id: number | string;
+  name: string;
+  role: string;
+  zone: string | null;
+  activity_scenarios: string[];
+  activity_effect: string;
+  physical_effect: string;
+}
+
+export interface SimulationActivityGroup {
+  key: string;
+  label: string;
+  routing: string;
+  assets: { id: number | string | null; name: string }[];
 }
 
 /** `GET /simulation/projects/{id}/capabilities` (premium + owner only). */
 export interface SimulationCapabilities {
   scenarios: SimulationScenarioCaps[];
+  asset_effects?: SimulationAssetEffect[];
+  activity_groups?: SimulationActivityGroup[];
   seat_capacity: number;
   occupancy: number;
+  max_simulated_people?: number;
+  assumed_speed_mps?: number;
+  base_horizon_s?: number;
 }
 
 export interface HeatmapData {
@@ -408,6 +485,13 @@ export interface FlowAnalyticsOut {
  * Far_* report row plus the stored engine payload and integrity metrics.
  */
 export interface SimulationAnalytics extends FlowAnalyticsOut {
+  layout?: SimulationLayout | null;
+  quality?: SimulationQuality | null;
+  engine?: string | null;
+  evacuation_travel_time?: number | null;
+  evacuation_complete?: boolean | null;
+  not_evacuated_count?: number | null;
+  last_exit_time?: number | null;
   per_minute?: PerMinutePoint[];
   zone_anchors?: ZoneAnchors | null;
   /** Zone provenance: activity -> "asset" | "override" | "fallback" | "none". */
@@ -576,6 +660,7 @@ export interface ShareBrief {
     unresolved_critical?: number;
   };
   layout: {
+    boundary?: import('../screens/floorplan/ArchitectureVenue').VenueBoundary | null;
     placements: ShareBriefPlacement[];
     artwork?: Record<string, string>;
     windows: Window[];

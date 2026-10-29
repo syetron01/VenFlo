@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { Group, Image as KonvaImage, Rect, Text } from 'react-konva';
 import { loadArtwork, resolveArtwork } from '../../utils/assetArtwork';
 
 /** Draw inside the parent's existing rotation/drag group. Units are pixels.
  * The hit area and selected outline always use the physical footprint.
  */
-export default function AssetSprite({ asset, width, height, selected = false, label = '', showLabel = true, muted = false }) {
+function AssetSprite({ asset, width, height, selected = false, label = '', showLabel = true, muted = false, stretchArtwork = false }) {
   const artwork = resolveArtwork(asset);
   const src = artwork?.src;
   const [loaded, setLoaded] = useState(null);
@@ -17,7 +17,8 @@ export default function AssetSprite({ asset, width, height, selected = false, la
   const img = loaded && loaded.src === src ? loaded.image : null;
   const color = asset?.Asset_Color || '#888888';
   const factor = img ? Math.min(width / img.width, height / img.height) : 1;
-  const iw = img ? img.width * factor : 0, ih = img ? img.height * factor : 0;
+  const iw = img ? (stretchArtwork ? width : img.width * factor) : 0;
+  const ih = img ? (stretchArtwork ? height : img.height * factor) : 0;
   const hasLabel = showLabel && label && width >= 38 && height >= 18;
   return (
     <Group>
@@ -35,3 +36,5 @@ export default function AssetSprite({ asset, width, height, selected = false, la
     </Group>
   );
 }
+
+export default memo(AssetSprite);

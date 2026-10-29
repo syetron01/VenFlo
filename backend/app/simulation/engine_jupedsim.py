@@ -18,7 +18,7 @@ so the router can swap engines transparently and the frontend needs no changes.
   with packed bodies at 0.1), 0.02 s for the other scenarios, so every
   builtin semantic maps 1:1; frames are recorded every 0.5 s of sim time —
   the same playback stride as the builtin.
-- Deterministic: fixed seeds, single-threaded C++ core, no RNG elsewhere.
+- Reproducible: saved placement/speed seeds and a single-threaded C++ core.
 - Pure module: no DB, no async I/O — same purity contract as engine.py.
 
 Seating parity: occupants sit in the seats their assets declare
@@ -42,12 +42,20 @@ frontend-marker parity with the builtin engine.
 
 import importlib.metadata
 import logging
+import time
+import numpy as np
+import shapely
 import math
 
 import jupedsim as jps
 from jupedsim.serialization import TrajectoryWriter
-from shapely.geometry import Point, Polygon, box
-from shapely.ops import unary_union
+from shapely.geometry import Point, box
+
+from app.simulation.quality import SimulationGeometryError, qualify_result
+from app.simulation.event_config import DEFAULT_SEED, WalkingSpeeds, release_tick, run_horizon_s, validate_calibration
+from app.simulation.geometry import (build_walkable_geometry,
+                                     exit_stage_polygon as _exit_stage_polygon,
+                                     exit_stage_regions)
 
 # Contract source + reusable pure helpers/constants (no circular imports)
 from app.simulation.engine import (
@@ -68,12 +76,17 @@ from app.simulation.engine import (
     resolve_zone_anchors, seat_order,
 )
 
+from app.simulation.progress import report
+from app.simulation.arrival import (STANDING_RADIUS, arrival_counts, arrival_space,
+                                    standing_destinations)
+from app.venue_geometry import enrich_opening, opening_inside, simulation_placements
+
 logger = logging.getLogger("simulation")
 
 # Logic-tick mapping: 10 internal iterations (dt 0.01) = 1 logic tick (0.1 s)
 ITERS_PER_TICK = 10
 FRAME_ITERS = RECORD_STRIDE * ITERS_PER_TICK       # 50 → a frame every 0.5 s sim
-MAX_ITERATIONS = MAX_STEPS * ITERS_PER_TICK        # 30,000 → 300 s (5-min cap)
+MAX_ITERATIONS = MAX_STEPS * ITERS_PER_TICK        # Legacy baseline; timing can extend it.
 ARRIVAL_GROWTH_PER_SEC = ARRIVAL_GROWTH / DT       # 0.15 m/s (builtin: 0.015 m/tick)
 STREAM_SLOTS = 12                                  # distinct entry points just inside the
                                                    # door; attendees cycle through them as
@@ -92,9 +105,6 @@ SPAWN_CLEARANCE = 0.35     # m an agent must keep from the geometry when it is
 SPAWN_SPACING = 0.6        # m an unseated occupant must keep from a seated one —
                            # jps.distribute_by_number only spaces the agents it
                            # places itself, so the seats have to be carved out.
-EXIT_RADIUS = 1.0          # m from the exit-stage center → agent has evacuated
-                           # (an agent can move ~0.4 m per logic tick, so the
-                           # radius must exceed that to catch it before the wall)
 ENGINE_MODEL = "social-force-model"
 
 # Queue model — calibrated from the Event Attendees Survey (n = 46,
@@ -139,6 +149,7 @@ class _MemTrajectoryWriter(TrajectoryWriter):
         # `walking_lens[i]` marks where the walkers end in frames[i] — density
         # aggregation reads only that prefix.
         self.static = []
+        self.waiting = {}
         self.walking_lens = []
 
     def begin_writing(self, simulation):
@@ -153,6 +164,8 @@ class _MemTrajectoryWriter(TrajectoryWriter):
             frame += [round(pos[0], 2), round(pos[1], 2)]
         self.walking_lens.append(len(frame))
         frame += self.static
+        for x, y in self.waiting.values():
+            frame += [round(x, 2), round(y, 2)]
         self.frames.append(frame)
         self.frame_ticks.append(simulation.iteration_count() // self._iters_per_tick)
         self.total_numbers += len(frame)
@@ -172,33 +185,14 @@ class _MemTrajectoryWriter(TrajectoryWriter):
 # Geometry
 # ---------------------------------------------------------------------------
 
-def _build_geometry(w, h, placements):
+def _build_geometry(w, h, placements, boundary=None):
     """Walkable area = room minus placement footprints (shapely), with cleanup.
 
     Placements are cut out as their ROTATED footprint — the shape the canvas
     draws — so a turned stage is an obstacle the crowd walks around exactly as
     the planner sees it.
     """
-    room = box(0.0, 0.0, w, h)
-    holes = []
-    for p in placements:
-        corners = _obb_corners(float(p["x"]), float(p["y"]), float(p["w"]),
-                               float(p["h"]), float(p.get("rotation") or 0))
-        hole = Polygon(corners).intersection(room)
-        if not hole.is_empty and hole.area > 1e-9:
-            holes.append(hole)
-    try:
-        walkable = room.difference(unary_union(holes)) if holes else room
-        walkable = walkable.buffer(0)  # cleans degenerate hole boundaries
-        if walkable.geom_type == "MultiPolygon":
-            # a hole spanning wall-to-wall splits the venue: keep the largest part
-            walkable = max(walkable.geoms, key=lambda g: g.area)
-        if walkable.is_empty or walkable.area < 1.0:
-            raise ValueError("walkable area too small")
-        return walkable, holes
-    except Exception:
-        logger.warning("Invalid geometry from placements — falling back to the bare room")
-        return room, []
+    return build_walkable_geometry(w, h, placements, _obb_corners, boundary)
 
 
 def _clamp_room(pt, w, h):
@@ -234,26 +228,34 @@ def _project(pt, walkable, holes, w, h):
     return (float(rep.x), float(rep.y))
 
 
-def _exit_stage_polygon(door, w, h):
-    """0.3 m-deep exit-stage box just INSIDE the door opening.
+def _exit_stage_regions(door, w, h, walkable):
+    return exit_stage_regions(door, w, h, walkable, agent_radius=AGENT_RADIUS)
 
-    Empirically verified (jps_exit_test): exit stages must FLOAT fully inside
-    the walkable area with a gap from the wall — flush-inside stages never
-    trigger removal and boundary-straddling stages raise ("not inside walkable
-    area"). The KB getting-started Wuppertal exit uses the same floating style.
-    """
-    p, hw = door["position"], door["width"] / 2
-    lo = max(0.15, p - hw + 0.05)
-    hi = min({"bottom": w - 0.15, "top": w - 0.15, "left": h - 0.15, "right": h - 0.15}[door.get("wall", "bottom")], p + hw - 0.05)
-    if hi <= lo:  # door narrower than the inset: center a minimal box
-        mid = min(max(p, 0.15), {"bottom": w, "top": w, "left": h, "right": h}[door.get("wall", "bottom")] - 0.15)
-        lo, hi = mid - 0.2, mid + 0.2
-    return {
-        "bottom": box(lo, h - 0.45, hi, h - 0.15),
-        "top": box(lo, 0.15, hi, 0.45),
-        "left": box(0.15, lo, 0.45, hi),
-        "right": box(w - 0.45, lo, w - 0.15, hi),
-    }.get(door.get("wall", "bottom"))
+
+def _build_exit_stages(sim, doors, w, h, walkable):
+    ids, centers, blocked, warnings = [], [], [], []
+    for door in doors:
+        regions, obstructed = _exit_stage_regions(door, w, h, walkable)
+        label = str(door.get("id") or door.get("wall", "unknown"))
+        if not regions:
+            blocked.append(door)
+            warnings.append(
+                f"Exit {label} is obstructed or too narrow for the model's 0.5 m body diameter; "
+                "it was excluded from egress routes. Move the blocking asset or revise the doorway.")
+            continue
+        if obstructed:
+            warnings.append(f"Exit {label} is partially obstructed; only its clear opening was used.")
+        for region in regions:
+            try:
+                ids.append(sim.add_exit_stage(region))
+            except RuntimeError as exc:
+                raise SimulationGeometryError(
+                    f"Exit {label} could not be placed inside the walkable area. Check assets near that doorway.") from exc
+            centers.append((region.centroid.x, region.centroid.y))
+    if not ids:
+        raise SimulationGeometryError(
+            "No usable exit remains: the door approaches are obstructed or narrower than the model's 0.5 m body diameter.")
+    return ids, centers, blocked, warnings
 
 
 def _queue_slots(service_point, walkable, holes, w, h):
@@ -289,7 +291,7 @@ def _queue_slots(service_point, walkable, holes, w, h):
     return slots, post
 
 
-def _standing_positions(walkable, taken, count):
+def _standing_positions(walkable, taken, count, seed=SEED):
     """Deterministic positions for occupants the seating plan cannot hold.
 
     jupedsim's own seeded packer does the placing, so the model's minimum
@@ -302,11 +304,12 @@ def _standing_positions(walkable, taken, count):
     """
     if count <= 0:
         return []
+    report("placing", requested_standing=count, occupied_seats=len(taken))
     if taken:
         limit = SPAWN_SPACING ** 2
         for factor in (3, 6, 12):
             candidates = _distribute(walkable, min(count * factor, 2000),
-                                     distance_to_polygon=SPAWN_CLEARANCE)
+                                     distance_to_polygon=SPAWN_CLEARANCE, seed=seed)
             if candidates is None:
                 break
             kept = [p for p in candidates
@@ -315,20 +318,49 @@ def _standing_positions(walkable, taken, count):
                 return kept[:count]
         logger.warning("standing occupants could not be kept clear of the seats "
                        "(%d needed) - falling back to a plain distribution", count)
-    return _distribute(walkable, count, distance_to_polygon=SPAWN_CLEARANCE)
+    return _distribute(walkable, count, distance_to_polygon=SPAWN_CLEARANCE, seed=seed)
 
 
-def _distribute(polygon, n, distance_to_polygon=0.2):
-    """Seeded jupedsim distribution; relaxes the minimum spacing on failure."""
+def _distribute(polygon, n, distance_to_polygon=0.2, seed=SEED):
+    """Seeded rejection sampling with batched geometry tests.
+
+    Match JuPedSim 1.4.2's seed, candidate order, strict interior test,
+    minimum distances and 10,000 consecutive-failure budget. Its Python
+    helper measures every obstacle ring separately for every candidate;
+    GEOS can compute the same boundary distance in one vectorized call.
+    The solver's forces, time step and occupant count are untouched.
+    """
+    if polygon.geom_type != "Polygon":
+        return None
+    boundary = polygon.boundary
+    minx, miny, maxx, maxy = polygon.bounds
     for spacing in (0.5, 0.45, 0.4, 0.35):
-        try:
-            return list(jps.distribute_by_number(
-                polygon=polygon, number_of_agents=n,
-                distance_to_agents=spacing, distance_to_polygon=distance_to_polygon,
-                seed=SEED,
-            ))
-        except Exception:
-            continue
+        report("packing", requested_candidates=n, spacing_m=spacing,
+               usable_area_m2=round(polygon.area, 2))
+        rng = np.random.RandomState(seed)
+        samples, cells = [], {}
+        rejected = 0
+        while len(samples) < n and rejected <= 10000:
+            candidates = rng.uniform((minx, miny), (maxx, maxy), size=(2048, 2))
+            valid = shapely.contains_xy(polygon, candidates[:, 0], candidates[:, 1]) & (
+                shapely.distance(boundary, shapely.points(candidates)) >= distance_to_polygon)
+            for index, point in enumerate(candidates):
+                if rejected > 10000 or len(samples) >= n:
+                    break
+                x, y = float(point[0]), float(point[1])
+                cell = (int((x - minx) // spacing), int((y - miny) // spacing))
+                clear = valid[index] and all(
+                    math.hypot(x - sx, y - sy) >= spacing
+                    for dx in (-1, 0, 1) for dy in (-1, 0, 1)
+                    for sx, sy in cells.get((cell[0] + dx, cell[1] + dy), ()))
+                if clear:
+                    samples.append((x, y))
+                    cells.setdefault(cell, []).append((x, y))
+                    rejected = 0
+                else:
+                    rejected += 1
+        if len(samples) == n:
+            return samples
     logger.warning("distribute_by_number failed — falling back to jitter spawn")
     return None
 
@@ -379,12 +411,12 @@ def _build_seats(placements, walkable, holes, w, h):
     return seats
 
 
-def run_simulation(inputs, config):
+def _simulate(inputs, config):
     """Run the JuPedSim SFM simulation. Returns the builtin contract dict."""
     w = max(float(inputs.get("width") or 20.0), 5.0)
     h = max(float(inputs.get("height") or 15.0), 5.0)
-    doors = list(inputs.get("doors") or [])
-    placements = list(inputs.get("placements") or [])
+    doors = [enrich_opening(d, w, h, inputs.get("boundary")) for d in inputs.get("doors") or []]
+    placements = simulation_placements(inputs)
     if not doors:
         # Default blueprint (mirrors app/compliance/router.py default fallback)
         doors = [
@@ -399,7 +431,7 @@ def run_simulation(inputs, config):
     phase = str(config.get("phase") or "Event Close")
     scenario = resolve_scenario(phase)
     dist = normalize_distribution(config.get("zone_distribution"))
-    mult = min(3.0, max(0.25, float(config.get("speed_multiplier") or 1.0)))
+    horizon_s = run_horizon_s(config)
     spawn_points = list(config.get("spawn_points") or [])
     requested_occupancy = max(int(inputs.get("occupancy") or 0), 0)
     n = min(requested_occupancy, MAX_AGENTS)
@@ -409,7 +441,7 @@ def run_simulation(inputs, config):
     # Shared asset-driven resolver: anchors, per-activity asset lists and the
     # source provenance ("asset" / "override" / "fallback") both engines and
     # the payload agree on.
-    resolved = resolve_zone_anchors(w, h, doors, placements, spawn_points)
+    resolved = resolve_zone_anchors(w, h, doors, placements, spawn_points, inputs.get('boundary'))
     anchors, assets = resolved["zones"], resolved["assets"]
     sources = resolved["sources"]
     exit_doors, exit_centers = resolved["exit_doors"], resolved["exit_centers"]
@@ -422,7 +454,8 @@ def run_simulation(inputs, config):
         return result
 
     # ---------------------------------------------------------------- geometry
-    walkable, holes = _build_geometry(w, h, placements)
+    report("geometry", placements=len(placements), requested_people=n)
+    walkable, holes = _build_geometry(w, h, placements, inputs.get("boundary"))
     rects = [(float(p["x"]), float(p["y"]), float(p["w"]), float(p["h"]),
               float(p.get("rotation") or 0)) for p in placements]
     waypoints = {z: _project(anchors[z], walkable, holes, w, h) for z in ACTIVITY_ZONES}
@@ -463,19 +496,34 @@ def run_simulation(inputs, config):
         trajectory_writer=writer,
         dt=dt_internal,
     )
-    exit_ids = [sim.add_exit_stage(_exit_stage_polygon(d, w, h)) for d in exit_doors]
+    exit_ids, routing_exit_centers, blocked_exits, geometry_warnings = _build_exit_stages(
+        sim, exit_doors, w, h, walkable)
+    if scenario == "Arrival & Settling":
+        entrance = next((d for d in doors if d.get("type") == "entrance"), doors[0])
+        if entrance in blocked_exits:
+            raise SimulationGeometryError(
+                f"Entrance {entrance.get('id') or entrance.get('wall')} is obstructed. "
+                "Clear the entrance before simulating arrivals.")
     wp_ids = {z: sim.add_waypoint_stage(waypoints[z], 1.0) for z in ACTIVITY_ZONES}
 
-    speed = V0 * mult
+    walking_speeds = WalkingSpeeds(config, V0)
+    next_speed = walking_speeds.sample()
+    seed = config.get("seed", DEFAULT_SEED)
     tracker = {}          # agent_id -> per-agent journey bookkeeping (see scenario setup)
     static_seated = []    # positions of occupants that stay put for the whole run
     queues = []           # queue configs: {stage, service, post_jid, post_sid, ...}
+    pending_departures = []  # (release tick, index, journey, stage, position, record)
 
     def add_agent(jid, sid, pos):
+        nonlocal next_speed
         aid = sim.add_agent(jps.SocialForceModelAgentParameters(
             journey_id=jid, stage_id=sid, position=pos,
-            desired_speed=speed, radius=AGENT_RADIUS,
+            desired_speed=next_speed, radius=AGENT_RADIUS,
+            agent_scale=2000 * config.get("personal_space_scale", 1),
         ))
+        # A rejected placement keeps its sampled speed on every retry; do not
+        # bias the distribution or consume new draws when an entrance is busy.
+        next_speed = walking_speeds.sample()
         return aid
 
     def add_agent_safe(jid, sid, pos):
@@ -501,13 +549,19 @@ def run_simulation(inputs, config):
     # Occupants sit in the seats their placed assets declare; whatever the
     # seating plan cannot hold stands instead, spread by the seeded jupedsim
     # packer exactly as every occupant used to be.
+    report("seating", requested_people=n)
     seats = _build_seats(placements, walkable, holes, w, h)
     seat_perm = seat_order(len(seats))
     overflow_n = max(0, n - len(seats))
     overflow_pos = []
-    if overflow_n:
+    entry_space = None
+    if scenario == "Arrival & Settling":
+        entry_space = arrival_space(walkable, entrance, w, h)
+        overflow_pos = standing_destinations(
+            entry_space, doors, w, h, seats, overflow_n, seed)
+    elif overflow_n:
         taken = [seats[seat_perm[i]] for i in range(min(n, len(seats)))]
-        overflow_pos = (_standing_positions(walkable, taken, overflow_n)
+        overflow_pos = (_standing_positions(walkable, taken, overflow_n, seed)
                         or [_grid_spawn(i, w, h) for i in range(overflow_n)])
 
     def seat_for(i):
@@ -529,6 +583,7 @@ def run_simulation(inputs, config):
         return bucket_order[-1]
 
     # ------------------------------------------------------------- scenarios
+    report("journeys", requested_people=n, seat_capacity=len(seats))
     arrival_plans = []    # (jid, sid, rec template) per occupant, streamed on the builtin stagger
     stream_positions = []
 
@@ -538,46 +593,45 @@ def run_simulation(inputs, config):
         # walk to the nearest registration desk's line (survey Q7/Q9/Q15).
         # When the line is full they wait at a dispersed holding spot around
         # the desk and retry as slots free; served and balked attendees walk
-        # to their own chair, or aside to the post point. No check-in asset in
+        # to their own chair or separate standing destination. No check-in asset in
         # the layout (`sources["registration"] == "fallback"`): nobody queues
-        # — the design says walk straight to seats, so the unseated step aside
-        # to the post point and stand it out.
+        # — guests walk directly to their assigned seat or standing spot.
         entrance = next((d for d in doors if d.get("type") == "entrance"), doors[0])
-        bx, by = _door_inside_point(entrance, w, h)
-        wall = entrance.get("wall", "bottom")
+        bx, by = opening_inside(entrance, w, h, 1.6)
         # spawn 1.6 m inside the door (0.6 m inside point + 1.0 m inward shift):
         # streaming right at the wall packs the doorway and SFM's soft walls
         # can eject agents through the boundary under crowd pressure.
-        if wall == "bottom":
-            by -= 1.0
-        elif wall == "top":
-            by += 1.0
-        elif wall == "left":
-            bx += 1.0
-        else:
-            bx -= 1.0
-        spawn_poly = box(bx - 1.0, by - 1.0, bx + 1.0, by + 1.0).intersection(walkable)
-        slots = min(n, STREAM_SLOTS)
+        if entry_space is None:
+            raise SimulationGeometryError("The entrance has no body-clear route into the venue. Clear its approach.")
+        spawn_poly = box(bx - 1.0, by - 1.0, bx + 1.0, by + 1.0).intersection(entry_space)
+        # Keep alternate entry positions even for a small arriving population.
+        slots = STREAM_SLOTS
         positions = None
         if not spawn_poly.is_empty:
-            positions = _distribute(spawn_poly, slots, distance_to_polygon=0.15)
+            positions = _distribute(spawn_poly, slots, distance_to_polygon=0.15, seed=seed)
         if positions is None:
             positions = [_jitter_around((bx, by), i, w, h, spread=1.0) for i in range(slots)]
-        stream_positions = [_project(p, walkable, holes, w, h) for p in positions]
+        stream_positions = [p for p in positions if entry_space.covers(Point(p))]
+        if not stream_positions:
+            raise SimulationGeometryError("No clear arrival position fits inside the entrance. Clear its approach.")
+
+        def destination_for(i):
+            seat = seat_for(i)
+            if seat is not None:
+                return seat
+            index = i - len(seats)
+            return overflow_pos[index] if index < len(overflow_pos) else None
 
         if sources.get("registration") == "fallback":
-            # No check-in point: walk straight to seats; the unseated step
-            # aside to the queue's post point and stay on their feet.
-            _slots, post = _queue_slots(waypoints["registration"], walkable, holes, w, h)
-            post_sid = sim.add_waypoint_stage(post, 1.0)
-            post_jid = sim.add_journey(jps.JourneyDescription([post_sid]))
+            # Each guest has a distinct final destination, including overflow.
             for i in range(n):
                 seat = seat_for(i)
-                if seat is None:
-                    jid, sid, targets = post_jid, post_sid, [post]
-                else:
-                    sid = sim.add_waypoint_stage(seat, SEAT_ARRIVAL_RADIUS)
-                    jid, targets = sim.add_journey(jps.JourneyDescription([sid])), [seat]
+                destination = destination_for(i)
+                if destination is None:
+                    arrival_plans.append(None)
+                    continue
+                sid = sim.add_waypoint_stage(destination, SEAT_ARRIVAL_RADIUS if seat else STANDING_RADIUS)
+                jid, targets = sim.add_journey(jps.JourneyDescription([sid])), [destination]
                 arrival_plans.append({
                     "jid": jid, "sid": sid,
                     "rec": {"mode": None, "targets": targets, "holds": None,
@@ -585,6 +639,7 @@ def run_simulation(inputs, config):
                             "wp_since": 0.0, "wp_arrived": None, "arrived_at": None,
                             "exited": False, "ejected": False, "spawn": None,
                             "exit_center": None, "seat": seat,
+                            "standing_target": seat is None,
                             "seat_target": seat is not None, "post_done": True}})
         else:
             # One queue per registration anchor, in placement order, each with
@@ -621,13 +676,21 @@ def run_simulation(inputs, config):
                 hold_sid = sim.add_waypoint_stage(hold_pt, ZONE_RADIUS)
                 hold_jid = sim.add_journey(jps.JourneyDescription([hold_sid]))
                 seat = seat_for(i)
+                destination = destination_for(i)
+                if destination is None:
+                    arrival_plans.append(None)
+                    continue
                 # nearest-queue assignment from the spawn point, exactly as
                 # the builtin does at activation
                 qi = assign_nearest(stream_positions[i % len(stream_positions)], queue_tails)
                 q = queues[qi]
                 if seat is None:
-                    enter_jid, post_jid = q["enter_jid"], q["post_jid"]
-                    post_sid, post_targets = q["post_sid"], [q["post"]]
+                    post_sid = sim.add_waypoint_stage(destination, STANDING_RADIUS)
+                    enter = jps.JourneyDescription([q["stage"], post_sid])
+                    enter.set_transition_for_stage(q["stage"], jps.Transition.create_fixed_transition(post_sid))
+                    enter_jid = sim.add_journey(enter)
+                    post_jid = sim.add_journey(jps.JourneyDescription([post_sid]))
+                    post_targets = [destination]
                 else:
                     seat_sid = sim.add_waypoint_stage(seat, SEAT_ARRIVAL_RADIUS)
                     enter = jps.JourneyDescription([q["stage"], seat_sid])
@@ -643,6 +706,7 @@ def run_simulation(inputs, config):
                             "wp_since": 0.0, "wp_arrived": None, "arrived_at": None,
                             "exited": False, "ejected": False, "spawn": None,
                             "exit_center": None, "seat": seat, "seat_target": False,
+                            "standing_target": seat is None,
                             "post_done": False, "queue_id": q["stage"],
                             "switched": False, "joined_at": None,
                             "was_enqueued": False, "since": 0.0,
@@ -816,17 +880,17 @@ def run_simulation(inputs, config):
                                 "post_done": True}
                 continue
             # exit: leave through the nearest door
-            ex, ey, ei = _nearest_exit(x, y, exit_centers)
+            ex, ey, ei = _nearest_exit(x, y, routing_exit_centers)
             jid = sim.add_journey(jps.JourneyDescription([exit_ids[ei]]))
-            aid = add_agent_safe(jid, exit_ids[ei], pos)
-            if aid is None:
-                continue
-            tracker[aid] = {"mode": None, "targets": None, "holds": None,
+            rec = {"mode": None, "targets": None, "holds": None,
                             "stage_ids": None, "jid": jid, "stage": 0,
                             "wp_since": 0.0, "wp_arrived": None, "arrived_at": None,
                             "exited": False, "ejected": False, "spawn": pos,
                             "exit_center": (ex, ey), "seat": seat,
                             "seat_target": False, "post_done": True}
+            aid = add_agent_safe(jid, exit_ids[ei], pos)
+            if aid is not None:
+                tracker[aid] = rec
 
     else:  # Disperse / Evacuation
         # The exit share walks out through the nearest door — a casual
@@ -840,24 +904,46 @@ def run_simulation(inputs, config):
             if bucket_for(i) in ("seated", "stay"):
                 sit_out(pos)
                 continue
-            ex, ey, ei = _nearest_exit(pos[0], pos[1], exit_centers)
+            ex, ey, ei = _nearest_exit(pos[0], pos[1], routing_exit_centers)
             jid = sim.add_journey(jps.JourneyDescription([exit_ids[ei]]))
-            aid = add_agent_safe(jid, exit_ids[ei], pos)
-            if aid is None:
-                continue
-            tracker[aid] = {"mode": None, "targets": None, "holds": None,
+            rec = {"mode": None, "targets": None, "holds": None,
                             "stage_ids": None, "jid": jid, "stage": 0,
                             "wp_since": 0.0, "wp_arrived": None, "arrived_at": None,
                             "exited": False, "ejected": False, "spawn": pos,
                             "exit_center": (ex, ey), "seat": seat,
                             "seat_target": False, "post_done": True}
+            if scenario == "Disperse" and config.get("departure_window_s") is not None:
+                release = release_tick(len(pending_departures), counts["exit"],
+                                       config["departure_window_s"], DT)
+                pending_departures.append((release, i, jid, exit_ids[ei], pos, rec))
+                writer.waiting[i] = pos
+            elif scenario == "Evacuation" and config.get("pre_movement_delay_s"):
+                release = 1 + int(math.ceil(float(config["pre_movement_delay_s"]) / DT))
+                pending_departures.append((release, i, jid, exit_ids[ei], pos, rec))
+                writer.waiting[i] = pos
+            else:
+                aid = add_agent_safe(jid, exit_ids[ei], pos)
+                if aid is not None:
+                    tracker[aid] = rec
 
     # ---------------------------------------------------------------- main loop
+    prepared_positions = ([stream_positions[i % len(stream_positions)] for i in range(n)]
+                          if scenario == "Arrival & Settling" else
+                          [ag.position for ag in sim.agents()] + static_seated + list(writer.waiting.values()))
+    prepared_frame = [round(coordinate, 2) for pos in prepared_positions for coordinate in pos]
     max_crowd = 0
     per_minute = []
     seen_removed = set()
     q_clocks = {}         # queue stage id -> t when the current service interval started
     next_i = 0            # Arrival streaming index
+
+    def arrival_state():
+        return arrival_counts(requested_occupancy, len(tracker),
+                              sum(bool(rec.get("seated")) for rec in tracker.values()),
+                              sum(bool(rec.get("standing_target")) and rec["arrived_at"] is not None
+                                  and not rec.get("ejected") for rec in tracker.values()),
+                              sum(bool(rec.get("ejected")) for rec in tracker.values()),
+                              max(0, overflow_n - len(overflow_pos)))
 
     def _sit(rec, agent_id):
         """An occupant that has finished its errand sits back down: it leaves the
@@ -944,7 +1030,7 @@ def run_simulation(inputs, config):
         # a seat is one specific chair, not a zone: fixed tight radius, no
         # growing-radius allowance (builtin `SEAT_ARRIVAL_RADIUS`)
         heading_home = rec.get("seat") is not None
-        radius = (SEAT_ARRIVAL_RADIUS if heading_home else
+        radius = (SEAT_ARRIVAL_RADIUS if heading_home else STANDING_RADIUS if rec.get("standing_target") else
                   min(ZONE_RADIUS + ARRIVAL_GROWTH_PER_SEC * (t - rec["wp_since"]),
                       ZONE_CROWD_RADIUS))
         if d < radius:
@@ -955,7 +1041,7 @@ def run_simulation(inputs, config):
                 if rec["arrived_at"] is None:
                     rec["arrived_at"] = t
                 _sit(rec, ag.id)
-        elif scenario != "Evacuation" and (t - rec["wp_since"]) >= FORCED_AFTER:
+        elif scenario not in ("Evacuation", "Arrival & Settling") and (t - rec["wp_since"]) >= FORCED_AFTER:
             rec["post_done"] = True
             if rec["arrived_at"] is None:
                 rec["arrived_at"] = t
@@ -1007,21 +1093,53 @@ def run_simulation(inputs, config):
             except RuntimeError:
                 pass
 
-    for tick in range(1, MAX_STEPS + 1):
+    run_steps = (int(round(horizon_s / DT)) if any(config.get(k) is not None for k in
+                 ("arrival_window_s", "departure_window_s", "pre_movement_delay_s")) else MAX_STEPS)
+    next_progress = 0.0
+    for tick in range(1, run_steps + 1):
         t = tick * DT
+        now = time.monotonic()
+        if now >= next_progress:
+            report("simulating", engine=ENGINE_NAME, simulated_seconds=round(t, 2),
+                   horizon_seconds=horizon_s, active_agents=sim.agent_count(),
+                   pending_agents=(n - next_i if scenario == "Arrival & Settling" else len(pending_departures)),
+                   exited_agents=sum(bool(rec.get("exited")) for rec in tracker.values()),
+                   ejected_agents=sum(bool(rec.get("ejected")) for rec in tracker.values()),
+                   static_agents=len(static_seated), requested_people=n,
+                   **({"arrival": arrival_state()} if scenario == "Arrival & Settling" else {}))
+            next_progress = now + 1
+
+        while pending_departures and tick >= pending_departures[0][0]:
+            _release, index, jid, sid, pos, rec = pending_departures[0]
+            aid = add_agent_safe(jid, sid, pos)
+            if aid is None:
+                break
+            rec["wp_since"] = t
+            tracker[aid] = rec
+            writer.waiting.pop(index, None)
+            pending_departures.pop(0)
 
         if scenario == "Arrival & Settling":
-            # Builtin streaming parity: occupant i activates at tick
-            # int(i * 1.2) (engine.py `pending`). jupedsim's proximity
+            # Builtin streaming parity: the configured arrival period determines
+            # each release (legacy requests retain their old stagger). JuPedSim's proximity
             # constraint can block a spawn — retry on a later tick
             # (deterministic deferral).
-            while next_i < n and tick >= int(next_i * 1.2):
+            while next_i < n and tick >= release_tick(
+                    next_i, n, config.get("arrival_window_s"), DT,
+                    legacy_arrival=True):
                 plan = arrival_plans[next_i]
-                pos = stream_positions[next_i % len(stream_positions)]
-                try:
-                    aid = add_agent(plan["jid"], plan["sid"], pos)
-                except RuntimeError:
-                    break  # spawn blocked; retry next tick
+                if plan is None:
+                    break  # No standing space: retain the shortfall outside.
+                aid = None
+                for offset in range(len(stream_positions)):
+                    pos = stream_positions[(next_i + offset) % len(stream_positions)]
+                    try:
+                        aid = add_agent(plan["jid"], plan["sid"], pos)
+                        break
+                    except RuntimeError:
+                        continue
+                if aid is None:
+                    break  # Every entry position is busy; retry next tick.
                 rec = dict(plan["rec"])
                 rec["spawn"] = pos
                 rec["wp_since"] = t
@@ -1109,18 +1227,10 @@ def run_simulation(inputs, config):
                 continue
             if rec["arrived_at"] is not None:
                 continue
-            # exit journeys: Disperse/Evacuation exits complete near the
-            # exit-stage center (jupedsim silently drops agents at exits —
-            # the tracker owns truth)
+            # Only JuPedSim's exit-stage removal confirms an exit (reconciled
+            # above). Proximity to a doorway cannot establish that someone
+            # passed its obstacles or reached the usable part of the opening.
             if rec["targets"] is None and rec["exit_center"] is not None:
-                ec = rec["exit_center"]
-                if (ag.position[0] - ec[0]) ** 2 + (ag.position[1] - ec[1]) ** 2 < EXIT_RADIUS ** 2:
-                    rec["arrived_at"] = t
-                    rec["exited"] = True
-                    try:
-                        sim.mark_agent_for_removal(ag.id)
-                    except RuntimeError:
-                        pass
                 continue
             # waypoint arrival (growing radius) + forced completion (every
             # scenario but Evacuation: an exit must be physically crossed for
@@ -1132,7 +1242,7 @@ def run_simulation(inputs, config):
                 # aim at one (fallback Arrival) and take the fixed radius
                 is_seat = bool(rec.get("seat_target")) \
                     and rec["stage"] == len(rec["targets"]) - 1
-                radius = (SEAT_ARRIVAL_RADIUS if is_seat else
+                radius = (SEAT_ARRIVAL_RADIUS if is_seat else STANDING_RADIUS if rec.get("standing_target") else
                           min(ZONE_RADIUS + ARRIVAL_GROWTH_PER_SEC * (t - rec["wp_since"]),
                               ZONE_CROWD_RADIUS))
                 if d < radius:
@@ -1142,7 +1252,7 @@ def run_simulation(inputs, config):
                         rec["arrived_at"] = t
                         if is_seat:
                             _sit(rec, ag.id)
-            if rec["arrived_at"] is None and scenario != "Evacuation" \
+            if rec["arrived_at"] is None and scenario not in ("Evacuation", "Arrival & Settling") \
                     and (t - rec["wp_since"]) >= FORCED_AFTER:
                 rec["arrived_at"] = t  # jammed agents are part of the crowd in reality
                 if rec.get("seat_target"):
@@ -1158,13 +1268,15 @@ def run_simulation(inputs, config):
         # crowd snapshot every 5 s of sim time
         if tick % 50 == 0:
             per_minute.append(_snapshot(agents_now, anchors, assets, exit_centers, t,
-                                        seated=len(writer.static) // 2))
+                                        seated=len(writer.static) // 2 + len(writer.waiting)))
+            if scenario == "Arrival & Settling":
+                per_minute[-1]["arrival"] = arrival_state()
 
         # adaptive stride for very long/stuck runs
         if writer.total_numbers > RECORD_BUDGET and writer.every_nth_frame() < writer._cap:
             writer.double_stride()
 
-        pending_stream = scenario == "Arrival & Settling" and next_i < n
+        pending_stream = (scenario == "Arrival & Settling" and next_i < n) or bool(pending_departures)
         if not pending_stream and sim.agent_count() == 0:
             break
         # A run is over once every participant has resolved (arrived, or
@@ -1176,9 +1288,18 @@ def run_simulation(inputs, config):
             break
 
     sim_seconds = tick * DT
+    if not writer.frames or writer.frame_ticks[-1] < tick:
+        frame = [round(coordinate, 2) for ag in sim.agents() for coordinate in ag.position]
+        writer.walking_lens.append(len(frame))
+        frame += writer.static
+        frame += [round(coordinate, 2) for pos in writer.waiting.values() for coordinate in pos]
+        writer.frames.append(frame)
+        writer.frame_ticks.append(tick)
     if not per_minute or per_minute[-1]["t"] < sim_seconds:
         per_minute.append(_snapshot(list(sim.agents()), anchors, assets, exit_centers,
-                                    sim_seconds, seated=len(writer.static) // 2))
+                                    sim_seconds, seated=len(writer.static) // 2 + len(writer.waiting)))
+    if scenario == "Arrival & Settling" and per_minute:
+        per_minute[-1]["arrival"] = arrival_state()
 
     try:
         writer.close()
@@ -1186,6 +1307,7 @@ def run_simulation(inputs, config):
         pass
 
     # ---------------------------------------------------------------- aggregation
+    report("aggregating", frames=len(writer.frames), simulated_seconds=sim_seconds)
     heatmap_acc = [0.0] * (gx * gy)
     best_cell = None
     for fi, frame in enumerate(writer.frames):
@@ -1242,9 +1364,13 @@ def run_simulation(inputs, config):
             for sx, sy in all_spawns) / len(all_spawns), 2) if all_spawns else None
 
     return {
+        "arrival": arrival_state() if scenario == "Arrival & Settling" else None,
         "heatmap": {"grid": grid, "gx": gx, "gy": gy, "cell": CELL, "max": round(grid_max, 2)},
         "timesteps": {"frames": writer.frames, "dt": DT,
-                      "stride": writer.every_nth_frame() // iters_per_tick},
+                      "stride": writer.every_nth_frame() // iters_per_tick,
+                      "frame_times": [round(t * DT, 2) for t in writer.frame_ticks],
+                      "prepared_frame": prepared_frame,
+                      "preview_kind": "arrival-staging" if scenario == "Arrival & Settling" else "initial-positions"},
         "per_minute": per_minute,
         "zone_anchors": {**anchors, "exits": [list(c) for c in exit_centers]},
         "zone_sources": zone_sources,
@@ -1264,6 +1390,7 @@ def run_simulation(inputs, config):
             "unseated_count": max(0, n - len(seats)),
             "seated_static_count": static_count,
             "participant_count": placed,
+            "reach_denominator": requested_occupancy if scenario == "Arrival & Settling" else placed,
             # Occupant load for RA 9514 counts EVERY occupant in the room,
             # seated included — only the density figures above are walkers-only.
             "occupant_load": placed + static_count,
@@ -1273,12 +1400,14 @@ def run_simulation(inputs, config):
             # pre-movement + travel; this engine measures the travel term, and
             # SIMULATION-ENGINE.md says so rather than implying the rest.
             "rset": rset,
-            "aset": round(60 + 0.6 * w * h, 2),
-            "aset_model": "placeholder-linear-area",  # NOT a fire model — see SIMULATION-ENGINE.md
+            "aset": None,
+            "aset_model": "not-modelled",
             "avg_time_to_zone": avg_time,
-            # Denominator is every agent placed, so ejected agents count as
-            # "did not reach" — the conservative reading for a safety tool.
-            "crowd_reach_percent": round(100.0 * len(finished) / placed, 2) if placed else None,
+            # Arrival includes everyone requested, even those still outside.
+            # Other scenarios retain the placed-participant denominator.
+            "crowd_reach_percent": (round(100.0 * len(finished) / requested_occupancy, 2)
+                                    if scenario == "Arrival & Settling" else
+                                    round(100.0 * len(finished) / placed, 2) if placed else None),
             "max_crowd_count": max_crowd,
             "nearest_exit_dist": nearest_exit,
             "sim_seconds": round(sim_seconds, 2),
@@ -1286,4 +1415,24 @@ def run_simulation(inputs, config):
         "phase": scenario,
         "engine": ENGINE_NAME,
         "engine_model": ENGINE_MODEL,
+        "geometry_model": "venue-floor-v2",
+        "geometry_warnings": geometry_warnings,
+        "blocked_exits": [d.get("id") or d.get("wall") for d in blocked_exits],
+        "usable_exit_count": len(exit_doors) - len(blocked_exits),
     }
+
+
+def run_simulation(inputs, config):
+    validate_calibration(config)
+    scenario = resolve_scenario(config.get("phase"))
+    return qualify_result(_simulate(inputs, config), inputs, config,
+                          engine=ENGINE_NAME, parameters={
+                              "dt_s": 0.01 if scenario in ("Evacuation", "Arrival & Settling") else 0.02,
+                              "seed": config.get("seed", DEFAULT_SEED), "base_speed_m_s": V0,
+                              "speed_std_mps": config.get("speed_std_mps", 0),
+                              "personal_space_scale": config.get("personal_space_scale", 1),
+                              "placement_sampler": "seeded-vectorized-v1",
+                               "max_duration_s": run_horizon_s(config),
+                              "body_force": 6000 if scenario in ("Arrival & Settling", "Circulation & Activity") else 120000,
+                              "friction": 12000 if scenario in ("Arrival & Settling", "Circulation & Activity") else 240000,
+                          })

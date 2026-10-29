@@ -250,7 +250,8 @@ describe('Reports page', () => {
     renderReports(makeState({ runs: [] }));
     fireEvent.click(screen.getByRole('tab', { name: /Flow Analytics/ }));
 
-    expect(await screen.findByText('PASS')).toBeInTheDocument();
+    expect(await screen.findByText(/Full RSET and ASET are not measured/)).toBeInTheDocument();
+    expect(screen.queryByText('PASS')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
 
     await waitFor(() => {

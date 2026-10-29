@@ -37,6 +37,12 @@ from app.canvas.solver import (AISLE_SLACK, STEP, WALL_MARGIN, _against_wall,
                                _place_near, _wall_without_doors, best_grid,
                                grid_cells)
 from app.compliance.router import _door_center
+from app.venue_geometry import structural_placements, placement_polygon
+
+
+def _geometry_options(inputs):
+    return {"boundary": inputs.get("boundary"),
+            "fixed": [placement_polygon(p) for p in structural_placements(inputs)]}
 
 # Fallbacks matching app/canvas/solver.py, used only when a rule row is absent.
 DEFAULT_AISLE = 1.12
@@ -526,6 +532,7 @@ def _batch_cells(n, zone, item, accept, inputs, placements, aisle, clearance):
     """
     width, height, doors = inputs["width"], inputs["height"], inputs["doors"]
     zx, zy, zw, zh = zone
+    geometry = _geometry_options(inputs)
     cols, rows, pitch_x, pitch_y, ox, oy = _grid_shape(n, zone, item, aisle)
 
     # Bounded to the block the shape asked for, so `cols x rows` is what comes
@@ -533,18 +540,18 @@ def _batch_cells(n, zone, item, accept, inputs, placements, aisle, clearance):
     cells = grid_cells(ox, oy, item, pitch_x, pitch_y, placements, doors,
                        width, height, aisle, clearance, accept,
                        x1=ox + (cols - 1) * pitch_x + item["w"] + 0.01,
-                       y1=oy + (rows - 1) * pitch_y + item["h"] + 0.01)
+                       y1=oy + (rows - 1) * pitch_y + item["h"] + 0.01, **geometry)
     if len(cells) < n:
         swept = best_grid(item, pitch_x, pitch_y, placements, doors, width, height,
                           aisle, clearance, n, x0=max(WALL_MARGIN, ox - pitch_x / 2),
-                          y0=max(WALL_MARGIN, oy - pitch_y / 2), accept=accept)
+                          y0=max(WALL_MARGIN, oy - pitch_y / 2), accept=accept, **geometry)
         if len(swept) > len(cells):
             cells = swept
     if len(cells) < n:
         tight_x = item["w"] + aisle + AISLE_SLACK
         tight_y = item["h"] + aisle + AISLE_SLACK
         tight = best_grid(item, tight_x, tight_y, placements, doors, width, height,
-                          aisle, clearance, n, x0=zx, y0=zy, accept=accept)
+                          aisle, clearance, n, x0=zx, y0=zy, accept=accept, **geometry)
         if len(tight) > len(cells):
             cells, pitch_x, pitch_y = tight, tight_x, tight_y
 
@@ -678,7 +685,7 @@ def _plan_add(intent, inputs, assets_by_name):
             here = ([anchor if not named else preferred], 0.0, 0.0) \
                 if _place_near(anchor if not named else preferred, item, placements, doors,
                                width, height, aisle, clearance,
-                               accept=zone_accept if not named else accept) else ([], 0.0, 0.0)
+                               accept=zone_accept if not named else accept, **_geometry_options(inputs)) else ([], 0.0, 0.0)
         else:
             here = _batch_cells(count, zone, item, zone_accept if not named else accept,
                                 inputs, placements, aisle, clearance)
@@ -696,7 +703,7 @@ def _plan_add(intent, inputs, assets_by_name):
             break
         bound = accept if pitch_x == 0.0 else _near_cell(cell, pitch_x, pitch_y, accept)
         spot = _place_near(cell, item, placements, doors, width, height, aisle, clearance,
-                           accept=bound)
+                           accept=bound, **_geometry_options(inputs))
         # One blocked cell in the middle of a grid must not truncate the batch.
         # `continue`, not `break`: the difference between "8 of 9 fit" and
         # "3 of 9 fit" is entirely this line.
@@ -808,7 +815,7 @@ def _plan_move(intent, inputs, assets_by_name):
         # own size, and the assets being moved need not be the same size.
         _, _, subject_accept = _target(intent["location"], subject_item, inputs, placements)
         spot = _place_near(preferred, subject_item, others, doors, width, height, aisle,
-                           clearance, accept=subject_accept)
+                           clearance, accept=subject_accept, **_geometry_options(inputs))
         if spot is None:
             stuck.append(subject["label"])
             continue
@@ -873,6 +880,8 @@ def _plan_set_room(intent, inputs):
     absurd number is far more likely to be a typo or a misread than a request,
     so it is reported back rather than quietly turned into something else.
     """
+    if (inputs.get('boundary') or {}).get('architecture'):
+        return _plan(message='This project has an architectural floor plan. Use Structure in the Layout Editor to change shared walls, room dimensions or openings without replacing the plan.')
     if inputs["placements"]:
         n = len(inputs["placements"])
         return _plan(message=f"This room already has {n} asset{'s' if n != 1 else ''} placed, "

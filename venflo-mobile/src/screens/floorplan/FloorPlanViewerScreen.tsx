@@ -177,6 +177,7 @@ export default function FloorPlanViewerScreen({ route }: Props) {
               viewBox={`${-pad} ${-pad} ${venueWidth * scale + 2 * pad} ${venueHeight * scale + 2 * pad}`}
             >
               <FloorPlanCanvas
+                boundary={blueprint.boundary}
                 width={venueWidth}
                 height={venueHeight}
                 doors={doors}

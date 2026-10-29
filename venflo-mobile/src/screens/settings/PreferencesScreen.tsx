@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ScrollView, Switch, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
@@ -11,7 +11,7 @@ import SectionHeader from '../../components/SectionHeader';
 import { IconCheck } from '../../components/icons/Icons';
 import { THEMES, type ThemeName } from '../../theme/themes';
 import { useTheme } from '../../theme/ThemeProvider';
-import { DATE_FORMAT_OPTIONS, TIMEZONE_OPTIONS } from '../../utils/datetime';
+import { DATE_FORMAT_OPTIONS, TIMEZONE_OPTIONS, formatDate } from '../../utils/datetime';
 import type { DateFormat, UserPreferences } from '../../api/types';
 
 type NotifChannel = 'push' | 'sms';
@@ -19,7 +19,7 @@ type NotifChannel = 'push' | 'sms';
 export default function PreferencesScreen() {
   const dispatch = useAppDispatch();
   const currentUser = useAppSelector((state) => state.auth.currentUser);
-  const { palette } = useTheme();
+  const { palette, previewTheme } = useTheme();
 
   const stored = currentUser?.User_Preferences ?? {};
   const [theme, setTheme] = useState<ThemeName>(stored.theme ?? 'navy');
@@ -30,23 +30,33 @@ export default function PreferencesScreen() {
     sms: stored.notifications?.sms ?? false,
   });
   const [saving, setSaving] = useState(false);
+  const [themeSaving, setThemeSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
 
-  const save = async (patch: Partial<UserPreferences>) => {
+  useEffect(() => () => previewTheme(null), [previewTheme]);
+
+  const save = async (patch: Partial<UserPreferences>): Promise<boolean> => {
     setError('');
     try {
       await dispatch(updatePreferencesAsync(patch)).unwrap();
+      return true;
     } catch (err) {
       setError(typeof err === 'string' ? err : 'Could not save preferences.');
+      return false;
     }
   };
 
   const handleTheme = async (value: ThemeName) => {
+    if (themeSaving) return;
+    setThemeSaving(true);
     setTheme(value);
-    // Theme repaints immediately through the provider; persist right away so
-    // the choice survives a reload even if the planner never taps Save.
-    await save({ theme: value });
+    previewTheme(value);
+    if (!(await save({ theme: value }))) {
+      setTheme(stored.theme ?? 'navy');
+    }
+    previewTheme(null);
+    setThemeSaving(false);
   };
 
   const toggleNotification = (channel: NotifChannel) => {
@@ -56,9 +66,9 @@ export default function PreferencesScreen() {
   const handleSave = async () => {
     setSaving(true);
     setSaved(false);
-    await save({ timezone, dateFormat, notifications });
+    const success = await save({ timezone, dateFormat, notifications });
     setSaving(false);
-    setSaved(true);
+    if (success) setSaved(true);
   };
 
   return (
@@ -77,6 +87,7 @@ export default function PreferencesScreen() {
               <TouchableOpacity
                 key={option.value}
                 onPress={() => handleTheme(option.value)}
+                disabled={themeSaving}
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}
                 className="flex-1 items-center"
@@ -125,6 +136,9 @@ export default function PreferencesScreen() {
             />
           ))}
         </Card>
+        <AppText tone="soft" className="mt-2 text-[11px]">
+          Example: {formatDate('2026-10-27', { dateFormat, timezone })}
+        </AppText>
 
         <SectionHeader title="Units" />
         <Card className="p-4">

@@ -112,7 +112,7 @@ export default function FlowAnalytics() {
   if (isFree) {
     return (
       <PremiumGate title="Flow Analytics is a Premium feature">
-        Density heatmaps, RSET, bottleneck analysis and the per-minute crowd chart
+        Density heatmaps, evacuation travel time, bottleneck analysis and the per-minute crowd chart
         come from a simulation run, which is Premium. Real-time RA 9514 compliance
         checking stays available on the Free plan.
       </PremiumGate>
@@ -218,6 +218,7 @@ export default function FlowAnalytics() {
           </div>
         ) : (
           <FlowSnapshotCanvas
+            layout={a?.layout}
             project={project}
             venueTypes={venueTypes}
             placements={placements[id] || []}
@@ -246,7 +247,7 @@ export default function FlowAnalytics() {
                   No analytics for this run yet.
                 </div>
               )}
-              {report && <RunStatsCards report={report} agentCount={agentCount} />}
+              {report && <RunStatsCards report={report} agentCount={agentCount} simulation={a} />}
             </div>
           )}
 

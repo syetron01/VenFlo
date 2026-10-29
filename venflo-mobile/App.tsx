@@ -6,6 +6,8 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { store } from './src/store';
 import RootNavigator from './src/navigation/RootNavigator';
+import UpdatePrompt from './src/components/UpdatePrompt';
+import AppUpdateProvider from './src/utils/AppUpdateProvider';
 import { useAppFonts } from './src/theme/fonts';
 import { ThemeProvider } from './src/theme/ThemeProvider';
 
@@ -25,8 +27,11 @@ export default function App() {
       <SafeAreaProvider>
         <Provider store={store}>
           <ThemeProvider>
-            <RootNavigator />
-            <StatusBar style="auto" />
+            <AppUpdateProvider>
+              <RootNavigator />
+              <StatusBar style="auto" />
+              <UpdatePrompt />
+            </AppUpdateProvider>
           </ThemeProvider>
         </Provider>
       </SafeAreaProvider>

@@ -21,6 +21,7 @@ Security posture for the public routes:
 """
 
 import math
+from app.venue_geometry import structural_floor
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -304,12 +305,14 @@ async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
             "x": round(cx, 2),
             "y": round(cy, 2),
             "width_m": round(door_width, 2),
+            "segment": door.get("segment"),
+            "normal": door.get("normal"),
             "meets_min_width": door_width >= min_exit_width,
         })
 
     # ---- occupant load against the code maximum
     occupancy = int(project.Proj_Occupancy or 0)
-    floor_area = width * height
+    floor_area = structural_floor(width,height,inputs.get("boundary"),inputs.get("columns"),inputs.get("partitions")).area
     load_factor = 0.65
     # There is one load-factor rule per occupancy classification (A-1 at 0.65,
     # A-2 at 1.40), so this must select by the project's classification —
@@ -327,6 +330,8 @@ async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
     if lf:
         load_factor = float(lf.Frcode_Value) or 0.65
     max_occupancy = int(floor_area / load_factor) if load_factor else None
+    active_spaces=[s for s in (inputs.get('boundary') or {}).get('architecture',{}).get('spaces',[]) if s.get('active') and s.get('use')!='outdoor']
+    if len(active_spaces)>1:max_occupancy=None
 
     # ---- evacuation figures from the latest simulation
     evacuation = await _evacuation_summary(link, db)
@@ -407,6 +412,8 @@ async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
             "windows": inputs.get("windows", []),
             "doors": doors,
             "columns": inputs.get("columns", []),
+            "boundary": inputs.get("boundary"),
+            "partitions": inputs.get("partitions", []),
         },
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -443,8 +450,8 @@ async def _evacuation_summary(link: SharedLink, db: AsyncSession) -> dict:
     bottleneck = far.Far_Bottleneck or None
     return {
         "has_simulation": True,
-        "rset_seconds": far.Far_Rset,
-        "rset_display": _format_duration(far.Far_Rset),
+        "rset_seconds": None,
+        "rset_display": "Not measured",
         "phase": sim.Sim_EventPhase if sim else None,
         "simulated_at": far.Far_GeneratedAt.isoformat() if far.Far_GeneratedAt else None,
         "crowd_reach_percent": far.Far_CrowdReachPercent,

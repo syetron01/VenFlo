@@ -3,7 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { Stage, Layer, Group, Rect, Text, Line, Circle } from 'react-konva';
 import BlueprintVenue from '../canvas/BlueprintVenue';
-import AssetSprite from '../canvas/AssetSprite';
+import AssetFootprint from '../canvas/AssetFootprint';
 import AssetThumbnail from '../../components/AssetThumbnail';
 import DragMeasureOverlay from '../canvas/DragMeasureOverlay';
 import { formatDateTime } from '../../utils/datetime';
@@ -330,7 +330,8 @@ export default function ConstraintAnalysis() {
   const selectedPlacement = (placements[id] || []).find((p) => String(p.AsstP_ID) === String(selectedAssetId));
   const selectedAsset = selectedPlacement ? assets.find((a) => String(a.Asset_ID) === String(selectedPlacement.AsstP_AssetID)) : null;
 
-  const score = summary?.score ?? 100;
+  const incomplete = summary?.assessment_complete === false;
+  const score = incomplete ? 0 : summary?.score ?? 100;
   const totalExits = summary?.total_exits ?? bpDoors.filter((d) => ['entrance', 'exit'].includes(d.type)).length;
   const occupantLoad = summary?.occupant_load ?? project.Proj_Occupancy ?? 0;
   const obstructions = summary?.obstructions ?? projectViolations.filter((v) => !v.CmpV_Resolved).length;
@@ -472,11 +473,11 @@ export default function ConstraintAnalysis() {
               <circle cx="26" cy="26" r="22" stroke={score >= 70 ? '#1E8E5A' : score >= 40 ? '#E0A82E' : '#D33B3B'}
                 strokeWidth="5" fill="none" strokeLinecap="round" strokeDasharray={circumference} strokeDashoffset={offset} />
             </svg>
-            <div className="absolute inset-0 flex items-center justify-center text-xs font-bold text-venflo-blue">{score}%</div>
+            <div className="absolute inset-0 flex items-center justify-center text-xs font-bold text-venflo-blue">{incomplete?'—':`${score}%`}</div>
           </div>
           <div>
             <div className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Safety Compliance Score</div>
-            <div className="text-[13px] font-bold text-venflo-text">{score}% — Overall layout &amp; space compliance</div>
+            <div className="text-[13px] font-bold text-venflo-text">{incomplete?'Assessment incomplete':`${score}% — Overall layout & space compliance`}</div>
           </div>
         </div>
       </div>
@@ -566,6 +567,7 @@ export default function ConstraintAnalysis() {
                     width={bpWidth} height={bpHeight}
                     doors={bpDoors} windows={bpWindows}
                     columns={resolvedGeometry.columns}
+                    partitions={resolvedGeometry.partitions}
                     boundary={resolvedGeometry.boundary}
                     scale={scale}
                     interactive={!irregularBoundary}
@@ -601,11 +603,8 @@ export default function ConstraintAnalysis() {
                         }}>
                         {/* Rotation turns the asset about its own centre — the
                             same shape the rule engine now measures. */}
-                        <Group x={w / 2} y={h / 2} offsetX={w / 2} offsetY={h / 2}
-                          rotation={p.AsstP_Rotation || 0}>
-                          <AssetSprite asset={asset} width={w} height={h} selected={isSel}
-                            label={p.AsstP_Label || asset.Asset_Name || ''} />
-                        </Group>
+                        <AssetFootprint asset={asset} width={w} height={h} selected={isSel}
+                          rotation={p.AsstP_Rotation || 0} label={p.AsstP_Label || asset.Asset_Name || ''} />
                       </Group>
                     );
                   })}

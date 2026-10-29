@@ -25,6 +25,9 @@ from __future__ import annotations
 import copy
 import json
 import math
+from shapely.geometry import LineString
+from app.venue_geometry import (enrich_opening, partition_parts, room_polygon,
+                                structural_placements, placement_polygon)
 
 ALLOWED_SHAPES = ("rectangular", "irregular", "l-shaped")
 WALLS = ("top", "bottom", "left", "right")
@@ -40,8 +43,8 @@ MAX_OPENINGS = 100
 MAX_COLUMNS = 200
 MAX_POLYGON_POINTS = 64
 
-STRUCTURE_KEYS = ("doors", "windows", "columns", "boundary")
-GEOMETRY_KEYS = ("width", "height", "doors", "windows", "columns", "boundary")
+STRUCTURE_KEYS = ("doors", "windows", "columns", "boundary", "partitions", "floorplan")
+GEOMETRY_KEYS = ("width", "height", *STRUCTURE_KEYS)
 
 
 class VenueTypeValidationError(ValueError):
@@ -167,6 +170,12 @@ def validate_venue_type(name, dimensions, structural_data, shape, max_capacity):
 
 
 def _validate_structure(source: dict, shape: str, width: float, height: float) -> dict:
+    if source.get('floorplan') is not None:
+        from app.floorplan import compile_floorplan
+        try:
+            return compile_floorplan(source['floorplan'],width,height)
+        except (ValueError,TypeError,KeyError) as exc:
+            raise VenueTypeValidationError('Vntyp_StructuralData',str(exc)) from exc
     boundary = source.get("boundary") or {"kind": "rectangular"}
     if not isinstance(boundary, dict):
         raise VenueTypeValidationError("Vntyp_StructuralData", "Boundary must be an object.")
@@ -202,6 +211,16 @@ def _validate_structure(source: dict, shape: str, width: float, height: float) -
     boundary_out = {"kind": kind}
     if kind == "polygon":
         boundary_out["points"] = points
+        edge_ids = boundary.get("edge_ids") or [f"edge-{i}" for i in range(len(points))]
+        if (not isinstance(edge_ids, list) or len(edge_ids) != len(points)
+                or any(not isinstance(key, str) or not key.strip() for key in edge_ids)
+                or len(set(edge_ids)) != len(edge_ids)):
+            raise VenueTypeValidationError("Vntyp_StructuralData", "Every boundary edge needs a unique ID.")
+        boundary_out["edge_ids"] = edge_ids
+    try:
+        room = room_polygon(width, height, boundary_out)
+    except (ValueError, TypeError) as exc:
+        raise VenueTypeValidationError("Vntyp_StructuralData", str(exc)) from exc
 
     seen_ids = set()
 
@@ -252,13 +271,17 @@ def _validate_structure(source: dict, shape: str, width: float, height: float) -
                     "Vntyp_StructuralData", "Opening widths must be positive numbers of metres.")
             if kind == "polygon":
                 edge = entry.get("edge")
+                if entry.get("edge_id"):
+                    if entry["edge_id"] not in boundary_out["edge_ids"]:
+                        raise VenueTypeValidationError("Vntyp_StructuralData", "An opening references a deleted edge.")
+                    edge = boundary_out["edge_ids"].index(entry["edge_id"])
                 if isinstance(edge, bool) or not isinstance(edge, int) or not (0 <= edge < len(points)):
                     raise VenueTypeValidationError(
                         "Vntyp_StructuralData", "Every opening must name a boundary edge.")
                 wall_len = _polygon_length(points, edge)
                 position = opening_position(entry, open_width, wall_len)
                 item = {"id": ident, "edge": edge, "position": position,
-                        "width": round(open_width, 2)}
+                        "width": round(open_width, 2), "edge_id": boundary_out["edge_ids"][edge]}
             else:
                 wall = str(entry.get("wall") or "").lower()
                 if wall not in WALLS:
@@ -306,17 +329,50 @@ def _validate_structure(source: dict, shape: str, width: float, height: float) -
             y = float(raw.get("y"))
         except (TypeError, ValueError):
             x = y = None
-        if col_w is None or col_h is None or x is None or y is None or not (math.isfinite(x) and math.isfinite(y)):
+        if col_w is None or col_h is None or col_w < .05 or col_h < .05 or x is None or y is None or not (math.isfinite(x) and math.isfinite(y)):
             raise VenueTypeValidationError(
                 "Vntyp_StructuralData", "Every column needs x, y and positive width/height in metres.")
         if x < -1e-9 or y < -1e-9 or x + col_w > width + 1e-9 or y + col_h > height + 1e-9:
             raise VenueTypeValidationError(
                 "Vntyp_StructuralData", "Columns must stay inside the template dimensions.")
+        shape = raw.get("shape", "rectangle")
+        if shape not in ("rectangle", "circle") or (shape == "circle" and abs(col_w - col_h) > .001):
+            raise VenueTypeValidationError("Vntyp_StructuralData", "Circular columns need equal width and height (diameter).")
         columns.append({"id": ident, "x": round(x, 2), "y": round(y, 2),
-                        "width": round(col_w, 2), "height": round(col_h, 2)})
+                        "width": round(col_w, 2), "height": round(col_h, 2), "shape": shape})
 
-    return {"format": 1, "boundary": boundary_out, "doors": doors,
-            "windows": windows, "columns": columns}
+    raw_partitions = source.get("partitions") or []
+    if not isinstance(raw_partitions, list) or len(raw_partitions) > 100:
+        raise VenueTypeValidationError("Vntyp_StructuralData", "Partitions must be a list of at most 100 items.")
+    partitions = []
+    for index, raw in enumerate(raw_partitions):
+        try:
+            ident = check_id(raw.get("id"), f"p{index + 1}")
+            item = {"id": ident, **{k: round(float(raw[k]), 2) for k in ("x1", "y1", "x2", "y2")},
+                    "thickness": round(float(raw.get("thickness", .15)), 2)}
+            if not all(math.isfinite(item[k]) for k in ("x1", "y1", "x2", "y2", "thickness")) or not .05 <= item["thickness"] <= 2:
+                raise ValueError("Partition thickness must be between 0.05 and 2 m.")
+            if not room.buffer(1e-7).covers(LineString([(item['x1'], item['y1']), (item['x2'], item['y2'])])):
+                raise ValueError("Partitions must stay inside the venue outline.")
+            openings = raw.get("openings") or []
+            if not isinstance(openings, list) or len(openings) > 30:
+                raise ValueError("A partition supports at most 30 openings.")
+            item["openings"] = []
+            for oi, opening in enumerate(openings):
+                position, span = float(opening["position"]), float(opening["width"])
+                if not math.isfinite(position) or not math.isfinite(span) or span < .1:
+                    raise ValueError("Partition openings need finite positions and widths of at least 0.1 m.")
+                item["openings"].append({"id": str(opening.get("id") or f"{ident}-o{oi}"), "position": position, "width": span})
+            partition_parts(item)
+            partitions.append(item)
+        except (TypeError, KeyError, ValueError, AttributeError) as exc:
+            raise VenueTypeValidationError("Vntyp_StructuralData", f"Invalid partition: {exc}") from exc
+    for column in structural_placements({"columns": columns}):
+        if not room.buffer(1e-7).covers(placement_polygon(column)):
+            raise VenueTypeValidationError("Vntyp_StructuralData", "Columns must stay inside the actual venue outline.")
+
+    return {"format": 2, "boundary": boundary_out, "doors": doors,
+            "windows": windows, "columns": columns, "partitions": partitions}
 
 
 def duplicate_payload(venue_type) -> dict:
@@ -381,6 +437,12 @@ def resolve_geometry(project, venue_type) -> dict:
     custom = _as_dict(getattr(project, "Proj_CustomDimensions", None))
     dims = _as_dict(getattr(venue_type, "Vntyp_Dimensions", None)) if venue_type else {}
     structure = _as_dict(getattr(venue_type, "Vntyp_StructuralData", None)) if venue_type else {}
+    if custom.get('floorplan') is not None:
+        from app.floorplan import compile_floorplan
+        custom={**custom,**compile_floorplan(custom['floorplan'],custom.get('width',DEFAULT_WIDTH),custom.get('height',DEFAULT_HEIGHT))}
+    elif structure.get('floorplan') is not None:
+        from app.floorplan import compile_floorplan
+        structure=compile_floorplan(structure['floorplan'],dims.get('width',DEFAULT_WIDTH),dims.get('height',DEFAULT_HEIGHT))
 
     width = (_positive_number(custom.get("width")) or _positive_number(dims.get("width"))
              or DEFAULT_WIDTH)
@@ -416,18 +478,19 @@ def resolve_geometry(project, venue_type) -> dict:
         columns = list(structure.get("columns") or [])
 
     boundary = custom.get("boundary") or structure.get("boundary") or {"kind": "rectangular"}
-    doors = _enrich_openings(doors, boundary)
-    windows = _enrich_openings(windows, boundary)
+    room_polygon(width, height, boundary)
+    doors = [enrich_opening(d, width, height, boundary) for d in doors]
+    windows = [enrich_opening(d, width, height, boundary) for d in windows]
+    partitions = list(custom.get("partitions") if "partitions" in custom else structure.get("partitions") or [])
 
     limitations = []
+    limitations.extend((boundary.get('architecture') or {}).get('notes',[]))
+    if _as_dict(custom.get("capture_provenance")).get("scale_basis") == "estimated":
+        limitations.append("Blueprint dimensions are AI estimates. Verify them against the venue before relying on analysis results.")
     if source == "template":
         limitations.append(
             "Geometry comes from the venue template. Verify dimensions, openings and columns "
             "against the physical venue before relying on compliance or egress results.")
-    if boundary.get("kind") == "polygon":
-        limitations.append(
-            f"Irregular boundary is stored and drawn; compliance and simulation measure the "
-            f"bounding rectangle ({width:g} × {height:g} m) — verify against the physical venue.")
 
     return {
         "width": width,
@@ -436,7 +499,9 @@ def resolve_geometry(project, venue_type) -> dict:
         "doors": doors,
         "windows": windows,
         "columns": columns,
+        "partitions": partitions,
         "boundary": boundary,
         "geometry_source": source,
         "geometry_limitations": limitations,
+        "floorplan": custom.get('floorplan') or structure.get('floorplan'),
     }

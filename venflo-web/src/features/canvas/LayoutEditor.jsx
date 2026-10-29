@@ -1,19 +1,29 @@
-import { useState, useRef, useEffect } from 'react';
+import { Fragment, memo, useCallback, useMemo, useState, useRef, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { Stage, Layer, Group, Circle, Line } from 'react-konva';
 import { addPlacementAsync, updatePlacementAsync, removePlacementAsync, autoArrangeAsync, clearCanvasAsync, fetchPlacementsAsync, fetchProjects, updateProjectAsync, updatePlacement, setProjectVersion } from '../../store/projectSlice';
 import { clearFocus, setFocus, setPickMode } from '../../store/assistantSlice';
 import BlueprintVenue from './BlueprintVenue';
-import DragMeasureOverlay from './DragMeasureOverlay';
+import CanvasInteractionOverlay from './CanvasInteractionOverlay';
 import AssetPlacementChat from './AssetPlacementChat';
 import SaveVersionModal from '../planner/SaveVersionModal';
-import { doorOrientation, resolveVenueGeometry } from '../../utils/venueGeometry';
+import { resolveVenueGeometry, fitsVenue } from '../../utils/venueGeometry';
+import useVenueStructure from './useVenueStructure';
 import AssetSprite from './AssetSprite';
+import AssetLabel from './AssetLabel';
+import AssetTransformControls from './AssetTransformControls';
+import { assetLabelPosition } from './assetTransform';
 import AssetThumbnail from '../../components/AssetThumbnail';
 import { preloadArtwork } from '../../utils/assetArtwork';
+import useCanvasViewport, { fitViewport, isTypingTarget } from './useCanvasViewport';
+import { getCanvasScale, CANVAS_SCALE } from './canvasScale';
+import useEditorLoading from './useEditorLoading';
+import EditorLoadingScreen from './EditorLoadingScreen';
 
-const SCALE = 25;
+const SCALE = CANVAS_SCALE;
+const EMPTY_PLACEMENTS = [];
+const MemoBlueprintVenue = memo(BlueprintVenue);
 
 /* ---- Inline SVG icons matching HTML prototype ---- */
 function IconUndo() {
@@ -66,7 +76,8 @@ export default function LayoutEditor() {
   const { assets, venueTypes } = useSelector((state) => state.assets);
 
   const project = projects.find((p) => String(p.Proj_ID) === String(id));
-  const projectPlacements = placements[id] || [];
+  const projectPlacements = placements[id] || EMPTY_PLACEMENTS;
+  const editorLoad=useEditorLoading(id,project,projectPlacements);
   /* No `|| venueTypes[0]` fallback. A project with no venue type would have
      borrowed the first admin template's dimensions and drawn a room nobody
      chose — while the compliance engine, the solver and the assistant all
@@ -74,9 +85,11 @@ export default function LayoutEditor() {
      agree about the room, or assets land where the plan does not show them. */
   const venueType = venueTypes.find((v) => String(v.VenuT_ID) === String(project?.Proj_VenueTypeID)) || null;
 
-  const [selectedId, setSelectedId] = useState(null);
-  const [zoom, setZoom] = useState(100);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const selectedId = selectedIds.at(-1) ?? null;
+  const setSelectedId = (value) => setSelectedIds(value == null ? [] : [value]);
   const [showGrid, setShowGrid] = useState(true);
+  const [showAssetNames, setShowAssetNames] = useState(true);
   const [showClearModal, setShowClearModal] = useState(false);
   const [showSaveVersion, setShowSaveVersion] = useState(false);
   const [versionToast, setVersionToast] = useState('');
@@ -89,18 +102,63 @@ export default function LayoutEditor() {
   const chatExpanded = aiChatOpen && aiChatMax;
   const [hiddenLayers, setHiddenLayers] = useState({});
   const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
+  const canvasSizeRef = useRef(canvasSize);
+  canvasSizeRef.current = canvasSize;
   const canvasContainerRef = useRef(null);
-  const [isPanning, setIsPanning] = useState(false);
-  const [stagePos, setStagePos] = useState({ x: 0, y: 0 });
-  const lastMouseRef = useRef({ x: 0, y: 0 });
-  const [dragMeasure, setDragMeasure] = useState(null); // live measurement overlay while dragging an asset
+  const gridRef = useRef(null);
+  const zoomLabelRef = useRef(null);
+  const toolbarRef = useRef(null);
+  const scaleLineRef = useRef(null);
+  const scaleLabelRef = useRef(null);
+  const projectMenuRef = useRef(null);
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [layersOpen, setLayersOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const interactionOverlayRef = useRef(null);
+  const marqueeRef = useRef(null);
+  const assetNodesRef = useRef(new Map());
+  const assetLabelNodesRef = useRef(new Map());
+  const transformActiveRef = useRef(false);
+  const assetSceneRef = useRef(null);
+  const dragLayerRef = useRef(null);
+  const placementCountRef = useRef(projectPlacements.length);
+  placementCountRef.current = projectPlacements.length;
+  const dragSessionRef = useRef(null);
 
   /* Leaving the Asset tab also disarms the picker — the chat goes out of
      sight, so the crosshair would have nothing explaining it. The transcript
      survives because AssetPlacementChat stays mounted while hidden. */
   useEffect(() => {
-    if (rightTab !== 'asset') dispatch(setPickMode(false));
-  }, [rightTab, dispatch]);
+    if (rightTab !== 'asset' || !inspectorOpen) dispatch(setPickMode(false));
+  }, [rightTab, inspectorOpen, dispatch]);
+
+  const toggleInspector = (tab) => {
+    if(tab==='venue')setSelectedId(null);
+    setInspectorOpen((open) => rightTab === tab ? !open : true);
+    setRightTab(tab);
+  };
+
+  useEffect(() => {
+    if (!projectMenuOpen) return undefined;
+    const outside = (event) => { if (!projectMenuRef.current?.contains(event.target)) setProjectMenuOpen(false); };
+    const escape = (event) => {
+      if (event.key === 'Escape') { setProjectMenuOpen(false); projectMenuRef.current?.querySelector('button')?.focus(); }
+    };
+    window.addEventListener('pointerdown', outside);
+    window.addEventListener('keydown', escape);
+    return () => { window.removeEventListener('pointerdown', outside); window.removeEventListener('keydown', escape); };
+  }, [projectMenuOpen]);
+
+  useEffect(() => {
+    const toolbar = toolbarRef.current, canvas = canvasContainerRef.current;
+    if (!toolbar || !canvas) return undefined;
+    const measure = () => canvas.parentElement?.style.setProperty('--editor-toolbar-height', `${toolbar.getBoundingClientRect().height}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(toolbar);
+    return () => observer.disconnect();
+  }, [project?.Proj_ID]);
 
   /* ---- Layout Assistant ----
      The panel lives in the planner shell now, so it survives navigation. What
@@ -133,7 +191,10 @@ export default function LayoutEditor() {
     windows: resolvedGeometry.windows,
     columns: resolvedGeometry.columns,
     boundary: resolvedGeometry.boundary,
+    partitions: resolvedGeometry.partitions,
+    floorplan: resolvedGeometry.floorplan,
   });
+  const [geometryNotice,setGeometryNotice]=useState('');
   const [selectedElement, setSelectedElement] = useState(null); // { kind: 'door'|'window', id }
   const bpTimerRef = useRef(null);
   // A chat turn is answered by a callback captured when the planner hit send.
@@ -148,6 +209,50 @@ export default function LayoutEditor() {
   // Pan mode: while active, assets are not draggable so dragging anywhere
   // moves the canvas. The toolbar's Pan button had no handler at all.
   const [panMode, setPanMode] = useState(false);
+  const presentViewport = useCallback((next, { settled }) => {
+    const scene = assetSceneRef.current;
+    if (scene) {
+      if (settled) {
+        if (scene.isCached()) scene.clearCache();
+      } else if (placementCountRef.current >= 100 && !scene.isCached()) {
+        // Reuse a bounded bitmap while navigating a dense layout. Release it
+        // at rest so selections, artwork updates and exports stay crisp.
+        const bounds = scene.getClientRect({ skipTransform: true });
+        const pixelRatio = Math.min(window.devicePixelRatio || 1, 2, 2048 / Math.max(bounds.width, bounds.height));
+        if (bounds.width > 0 && bounds.height > 0 && pixelRatio >= 0.25) scene.cache({ ...bounds, pixelRatio, offset: 2 });
+      }
+    }
+    stageRef.current?.setAttrs({ x: next.x, y: next.y, scaleX: next.zoom / 100, scaleY: next.zoom / 100 });
+    const grid = gridRef.current;
+    if (grid) {
+      const minor = SCALE * next.zoom / 100, major = minor * 5;
+      grid.style.backgroundSize = `${minor}px ${minor}px, ${minor}px ${minor}px, ${major}px ${major}px, ${major}px ${major}px`;
+      grid.style.backgroundPosition = `${next.x}px ${next.y}px`;
+    }
+    if (zoomLabelRef.current) zoomLabelRef.current.textContent = `${Math.round(next.zoom)}%`;
+    const scale = getCanvasScale(next.zoom, canvasSizeRef.current.w, SCALE);
+    if (scaleLineRef.current) scaleLineRef.current.style.width = `${scale.pixels}px`;
+    if (scaleLabelRef.current) scaleLabelRef.current.textContent = `${scale.metres} m`;
+  }, []);
+  const { view, viewRef, setView, zoomAt, spacePressed, isPanning, onPointerDownCapture } = useCanvasViewport(canvasContainerRef, panMode, Boolean(project)&&!editorLoad.blocked, presentViewport);
+  const zoom = view.zoom;
+  const stagePos = { x: view.x, y: view.y };
+  const handActive = panMode || spacePressed || isPanning;
+  const venueEditing=rightTab==='venue'&&!showClearModal&&!showSaveVersion&&!projectMenuOpen&&!editorLoad.blocked;
+  const venue=useVenueStructure({projectId:Number(id),geometry:blueprint,active:venueEditing,enabled:Boolean(project)&&!editorLoad.blocked,stageRef,viewRef,handActive:handActive||pickMode,
+    onReady:next=>{
+      setBlueprint(next);
+      const custom=project?.Proj_CustomDimensions;
+      if(project?.Proj_ID&&!project?.Proj_VenueTypeID&&!(custom&&('doors' in custom||'windows' in custom)))persistBlueprint(next);
+    },
+    onToolChange:()=>{setPanMode(false);if(canvasSizeRef.current.w<700)setInspectorOpen(false);},
+    onSelect:entity=>{setSelectedId(null);setSelectedElement(null);setRightTab('venue');if(entity?.kind==='opening'||canvasSizeRef.current.w>=700)setInspectorOpen(true);},
+    onSave:async next=>{
+      if(bpTimerRef.current)clearTimeout(bpTimerRef.current);
+      setBlueprint(next);
+      await dispatch(updateProjectAsync({projectId:Number(id),updates:{Proj_CustomDimensions:{...project.Proj_CustomDimensions,...next}}})).unwrap();
+    }});
+  useEffect(() => { assetSceneRef.current?.clearCache(); }, [projectPlacements, assets, hiddenLayers, selectedIds, showAssetNames]);
 
   useEffect(() => {
     const resolved = resolveVenueGeometry(project, venueType);
@@ -158,23 +263,10 @@ export default function LayoutEditor() {
       windows: resolved.windows,
       columns: resolved.columns,
       boundary: resolved.boundary,
+      partitions: resolved.partitions,
+      floorplan: resolved.floorplan,
     };
     setBlueprint(next);
-    /* Write the default room down only when the project has neither its own
-       openings nor a venue template. A template keeps supplying the room (so an
-       administrator's later edit still reaches this project); the moment the
-       planner edits, the write below turns the room into project geometry, and
-       project geometry is what every consumer then measures. */
-    const custom = project?.Proj_CustomDimensions;
-    const customHasOpenings = Boolean(custom && ('doors' in custom || 'windows' in custom));
-    if (project?.Proj_ID && !project?.Proj_VenueTypeID && !customHasOpenings) {
-      persistBlueprint({
-        width: next.width,
-        height: next.height,
-        doors: next.doors,
-        windows: next.windows,
-      });
-    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project?.Proj_ID, project?.Proj_CustomDimensions, venueType?.VenuT_ID]);
 
@@ -206,33 +298,6 @@ export default function LayoutEditor() {
     });
   };
 
-  /* Venue dimensions: resize + keep every opening inside the new bounds */
-  const handleVenueDimChange = (key, value) => {
-    const num = Math.min(60, Math.max(5, parseFloat(value) || 20));
-    applyBlueprint((prev) => {
-      const next = { ...prev, [key]: num };
-      next.doors = prev.doors.map((d) => ({ ...d, position: clampToWall(d.wall, d.position, d.width) }));
-      next.windows = prev.windows.map((w) => ({ ...w, position: clampToWall(w.wall, w.position, w.width) }));
-      return next;
-    });
-  };
-
-  /* Element CRUD */
-  const addDoor = () => {
-    const newDoor = {
-      id: `d${Date.now()}`, wall: 'bottom', position: blueprint.width / 2, width: 0.9,
-      type: 'standard', hinge: 'left', swing: 'inward',
-    };
-    applyBlueprint((prev) => ({ ...prev, doors: [...prev.doors, newDoor] }));
-    setSelectedElement({ kind: 'door', id: newDoor.id });
-  };
-
-  const addWindow = () => {
-    const newWin = { id: `w${Date.now()}`, wall: 'left', position: blueprint.height / 2, width: 1.5 };
-    applyBlueprint((prev) => ({ ...prev, windows: [...prev.windows, newWin] }));
-    setSelectedElement({ kind: 'window', id: newWin.id });
-  };
-
   const removeElement = (kind, elId) => {
     applyBlueprint((prev) => ({
       ...prev,
@@ -259,14 +324,13 @@ export default function LayoutEditor() {
   /* BlueprintVenue calls onMove({ kind, id }, position, { final }) */
   const moveElement = ({ kind, id: elId }, newPosition) => updateElement(kind, elId, { position: newPosition });
 
-  const handleVenueTypeChange = (vtId) => {
-    dispatch(updateProjectAsync({ projectId: Number(id), updates: { Vntyp_ID: vtId ? Number(vtId) : null } }));
+  const handleVenueTypeChange = async(vtId) => {
+    try{
+      await dispatch(updateProjectAsync({projectId:Number(id),updates:{Vntyp_ID:vtId?Number(vtId):null,Proj_CustomDimensions:vtId?null:blueprint}})).unwrap();
+      setSelectedId(null);setHistory([]);setFuture([]);setGeometryNotice('Venue updated. Review the placed assets against the new floor plan.');
+    }catch(error){setGeometryNotice(String(error));}
   };
 
-  const selectedDoor = selectedElement?.kind === 'door' ? blueprint.doors.find((d) => d.id === selectedElement.id) : null;
-  const selectedWindow = selectedElement?.kind === 'window' ? blueprint.windows.find((w) => w.id === selectedElement.id) : null;
-  const editingElement = selectedDoor || selectedWindow;
-  const editingKind = selectedDoor ? 'door' : selectedWindow ? 'window' : null;
 
   /* The Konva stage is sized from a measurement, so anything that changes the
      canvas column's width has to re-measure it. A window listener alone only
@@ -289,15 +353,74 @@ export default function LayoutEditor() {
       observer.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, []);
+  }, [project?.Proj_ID]);
 
-  /* Load the project's placements from the API when the editor mounts */
-  useEffect(() => {
-    if (id) dispatch(fetchPlacementsAsync(Number(id)));
-  }, [dispatch, id]);
-
+  const assetById = useMemo(() => new Map(assets.map((asset) => [String(asset.Asset_ID), asset])), [assets]);
+  const selectedIdSet = useMemo(() => new Set(selectedIds.map(String)), [selectedIds]);
   const selectedPlacement = projectPlacements.find((p) => String(p.AsstP_ID) === String(selectedId));
-  const selectedAsset = selectedPlacement ? assets.find((a) => String(a.Asset_ID) === String(selectedPlacement.AsstP_AssetID)) : null;
+  const selectedAsset = selectedPlacement ? assetById.get(String(selectedPlacement.AsstP_AssetID)) : null;
+  const isSelected = (placementId) => selectedIdSet.has(String(placementId));
+  const visiblePlacements = useMemo(() => projectPlacements.filter((p) => {
+    const asset = assetById.get(String(p.AsstP_AssetID));
+    return asset && !hiddenLayers[asset.Asset_Name || p.AsstP_Label || 'Unknown'];
+  }), [projectPlacements, assetById, hiddenLayers]);
+  const selection = useMemo(() => visiblePlacements.filter((p) => selectedIdSet.has(String(p.AsstP_ID))), [visiblePlacements, selectedIdSet]);
+  const measurePlacements = useMemo(() => visiblePlacements.map((p) => {
+    const asset = assetById.get(String(p.AsstP_AssetID));
+    return { id: p.AsstP_ID, x: p.AsstP_X, y: p.AsstP_Y,
+      w: p.AsstP_Width || asset.Asset_Dimensions?.width || 1,
+      h: p.AsstP_Height || asset.Asset_Dimensions?.height || 1, rotation: p.AsstP_Rotation || 0 };
+  }), [visiblePlacements, assetById]);
+  useEffect(() => {
+    setSelectedIds((previous) => {
+      const next = previous.filter((value) => visiblePlacements.some((p) => String(p.AsstP_ID) === String(value)));
+      return next.length === previous.length ? previous : next;
+    });
+    // Hidden or externally deleted rows cannot remain active keyboard targets.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectPlacements, assets, hiddenLayers]);
+  const selectAsset = (placementId, additive = false) => {
+    setSelectedElement(null);
+    setSelectedIds((previous) => additive
+      ? previous.some((value) => String(value) === String(placementId))
+        ? previous.filter((value) => String(value) !== String(placementId)) : [...previous, placementId]
+      : [placementId]);
+    setRightTab('properties');
+  };
+  const openAssetProperties = (placementId) => {
+    if (handActive || pickMode) return;
+    selectAsset(placementId);
+    setInspectorOpen(true);
+  };
+  const placementSize = (p) => {
+    const asset = assetById.get(String(p.AsstP_AssetID));
+    return { w: p.AsstP_Width || asset?.Asset_Dimensions?.width || 1,
+      h: p.AsstP_Height || asset?.Asset_Dimensions?.height || 1 };
+  };
+  const placementBounds = (p) => {
+    const { w, h } = placementSize(p);
+    const radians = (p.AsstP_Rotation || 0) * Math.PI / 180;
+    const width = (Math.abs(Math.cos(radians)) * w + Math.abs(Math.sin(radians)) * h) * SCALE;
+    const height = (Math.abs(Math.sin(radians)) * w + Math.abs(Math.cos(radians)) * h) * SCALE;
+    return { x: (p.AsstP_X + w / 2) * SCALE - width / 2, y: (p.AsstP_Y + h / 2) * SCALE - height / 2, width, height };
+  };
+  const fitRoom = () => setView(fitViewport({ x: -50, y: -50,
+    width: blueprint.width * SCALE + 100, height: blueprint.height * SCALE + 100 }, canvasSize, 24));
+  const fitSelection = () => {
+    if (!selection.length) { fitRoom(); return; }
+    const boxes = selection.map(placementBounds);
+    const x = Math.min(...boxes.map((b) => b.x)), y = Math.min(...boxes.map((b) => b.y));
+    setView(fitViewport({ x, y, width: Math.max(...boxes.map((b) => b.x + b.width)) - x,
+      height: Math.max(...boxes.map((b) => b.y + b.height)) - y }, canvasSize));
+  };
+  const fittedProjectRef = useRef(null);
+  useEffect(() => {
+    if (editorLoad.blocked || !project || !canvasSize.w || !canvasSize.h || fittedProjectRef.current === id) return;
+    fittedProjectRef.current = id;
+    fitRoom();
+    // Fit once after measurement; subsequent edits preserve the user's view.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, Boolean(project), canvasSize.w, canvasSize.h, editorLoad.blocked]);
 
   const categories = [...new Set(assets.map((a) => a.Asset_Category))];
 
@@ -326,6 +449,13 @@ export default function LayoutEditor() {
    *  once the user pauses. */
   const writeTimersRef = useRef({});
   const commitPlacement = (placementId, updates, { immediate = false, delay = 350 } = {}) => {
+    if(Object.keys(updates).some(k=>['AsstP_X','AsstP_Y','AsstP_Width','AsstP_Height','AsstP_Rotation'].includes(k))) {
+      const original=projectPlacements.find(p=>String(p.AsstP_ID)===String(placementId));
+      if(original){const next={...original,...updates};const size=placementSize(next);
+        if(!fitsVenue({x:next.AsstP_X,y:next.AsstP_Y,w:size.w,h:size.h,rotation:next.AsstP_Rotation||0},blueprint)) {
+          setGeometryNotice('That footprint leaves the venue or overlaps fixed structure. Choose a clear position or smaller dimensions.');return;
+        }}
+    }
     dispatch(updatePlacement({ projectId: Number(id), placementId, updates }));
     const key = `${placementId}:${Object.keys(updates).sort().join(',')}`;
     if (writeTimersRef.current[key]) clearTimeout(writeTimersRef.current[key]);
@@ -348,7 +478,9 @@ export default function LayoutEditor() {
   }, []);
 
   /** Add an asset at a specific point in metres (from a drop), or centred. */
-  const handleDropFromPalette = (asset, atX, atY) => {
+  const handleDropFromPalette = async (asset, atX, atY) => {
+    if (historyBusyRef.current) return;
+    setBusy(true);
     const wM = asset.Asset_Dimensions?.width || 1;
     const hM = asset.Asset_Dimensions?.height || 1;
     // Drop point is the cursor, so centre the asset under it. With no point
@@ -357,61 +489,197 @@ export default function LayoutEditor() {
     const rawX = atX != null ? atX - wM / 2 : (blueprint.width - wM) / 2;
     const rawY = atY != null ? atY - hM / 2 : (blueprint.height - hM) / 2;
     const snap = (v) => Math.round(v * 2) / 2;
-    const { x, y } = clampToRoom(snap(rawX), snap(rawY), wM, hM, 0);
-    dispatch(addPlacementAsync({
-      projectId: Number(id),
-      placement: {
-        AsstP_AssetID: asset.Asset_ID,
-        AsstP_X: x, AsstP_Y: y, AsstP_Rotation: 0,
-        AsstP_Width: wM, AsstP_Height: hM,
-        AsstP_Label: asset.Asset_Name,
-      },
-    }));
+    let { x, y } = clampToRoom(snap(rawX), snap(rawY), wM, hM, 0);
+    if(!fitsVenue({x,y,w:wM,h:hM},blueprint)) {
+      let found=null;
+      if(atX==null){let tested=0;
+        for(let radius=1;radius<=Math.max(blueprint.width,blueprint.height)*2&&!found&&tested<5000;radius++){
+          for(let dx=-radius;dx<=radius&&!found;dx++)for(const dy of [-radius,radius]){
+            tested++;const p={x:x+dx*.5,y:y+dy*.5,w:wM,h:hM};if(fitsVenue(p,blueprint)){found=p;break;}}
+          for(let dy=-radius+1;dy<radius&&!found;dy++)for(const dx of [-radius,radius]){
+            tested++;const p={x:x+dx*.5,y:y+dy*.5,w:wM,h:hM};if(fitsVenue(p,blueprint)){found=p;break;}}
+        }
+      }
+      if(!found){setGeometryNotice('Choose a clear point inside the venue outline. This asset does not fit at that position.');setBusy(false);return;}
+      x=found.x;y=found.y;
+    }
+    setGeometryNotice('');
+    try {
+      const action = await dispatch(addPlacementAsync({
+        projectId: Number(id),
+        placement: {
+          AsstP_AssetID: asset.Asset_ID,
+          AsstP_X: x, AsstP_Y: y, AsstP_Rotation: 0,
+          AsstP_Width: wM, AsstP_Height: hM,
+          AsstP_Label: asset.Asset_Name,
+        },
+      }));
+      if (addPlacementAsync.fulfilled.match(action)) {
+        pushHistory({ type: 'create', placements: [action.payload.placement] });
+        setSelectedId(action.payload.placement.AsstP_ID);
+      }
+    } finally { setBusy(false); }
   };
 
   /* ------------------------------------------------------------ undo/redo */
-  // Covers position and rotation changes — the interactions a user actually
-  // wants to take back. The toolbar buttons previously had no handler at all,
-  // so clicking Undo did nothing and made the whole canvas feel fake. They are
-  // now disabled when there is nothing to undo, which at least tells the truth.
   const [history, setHistory] = useState([]);
   const [future, setFuture] = useState([]);
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const historyBusyRef = useRef(false);
+  // Restoring deleted rows creates new server IDs. Resolve older commands
+  // through this map so moving, deleting and restoring remain one history.
+  const restoredIdsRef = useRef(new Map());
   const rotateBeforeRef = useRef(null);
+  useEffect(() => {
+    setSelectedId(null); setSelectedElement(null); setHistory([]); setFuture([]);
+    restoredIdsRef.current.clear();
+    // Route changes can reuse this component for a different project.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+  const livePlacementId = (value) => {
+    let next = value;
+    while (restoredIdsRef.current.has(next)) next = restoredIdsRef.current.get(next);
+    return next;
+  };
 
   const pushHistory = (entry) => {
     setHistory((h) => [...h.slice(-49), entry]);   // bounded: last 50 actions
     setFuture([]);
   };
 
-  const undo = () => {
-    const entry = history[history.length - 1];
-    if (!entry) return;
-    setHistory((h) => h.slice(0, -1));
-    setFuture((f) => [...f, entry]);
-    setSelectedId(entry.placementId);
-    commitPlacement(entry.placementId, entry.before, { immediate: true });
+  const setBusy = (value) => { historyBusyRef.current = value; setHistoryBusy(value); };
+  const cancelPlacementWrites = (placementId) => {
+    Object.keys(writeTimersRef.current).forEach((key) => {
+      if (key.startsWith(`${placementId}:`)) {
+        clearTimeout(writeTimersRef.current[key]);
+        delete writeTimersRef.current[key];
+      }
+    });
+  };
+  const replayHistory = async (direction) => {
+    const entry = (direction === 'undo' ? history : future).at(-1);
+    if (!entry || historyBusyRef.current) return;
+    setBusy(true);
+    try {
+      if (entry.type === 'create' || entry.type === 'delete') {
+        const recreate = (entry.type === 'delete') === (direction === 'undo');
+        const results = await Promise.all(entry.placements.map(async (p) => {
+          const placementId = livePlacementId(p.AsstP_ID);
+          cancelPlacementWrites(placementId);
+          if (recreate) {
+            const action = await dispatch(addPlacementAsync({ projectId: Number(id), placement: p }));
+            if (addPlacementAsync.fulfilled.match(action)) {
+              restoredIdsRef.current.set(placementId, action.payload.placement.AsstP_ID);
+              return action.payload.placement.AsstP_ID;
+            }
+          } else {
+            const action = await dispatch(removePlacementAsync({ projectId: Number(id), placementId }));
+            if (removePlacementAsync.fulfilled.match(action)) return placementId;
+          }
+          return null;
+        }));
+        if (results.some((value) => value == null)) {
+          // A partial server failure must never leave commands targeting rows
+          // that only partly exist. The existing canvas error offers reload.
+          setHistory([]); setFuture([]); setSelectedId(null);
+          return;
+        }
+        setSelectedIds(recreate ? results : []);
+      } else {
+        const changes = entry.changes || [entry];
+        changes.forEach((change) => commitPlacement(livePlacementId(change.placementId),
+          change[direction === 'undo' ? 'before' : 'after'], { immediate: true }));
+        setSelectedIds(changes.map((change) => livePlacementId(change.placementId)));
+      }
+      if (direction === 'undo') {
+        setHistory((h) => h.slice(0, -1)); setFuture((f) => [...f, entry]);
+      } else {
+        setFuture((f) => f.slice(0, -1)); setHistory((h) => [...h, entry]);
+      }
+    } finally { setBusy(false); }
+  };
+  const undo = () => replayHistory('undo');
+  const redo = () => replayHistory('redo');
+
+  const deleteSelection = async () => {
+    if (!selection.length || historyBusyRef.current) return;
+    setBusy(true);
+    try {
+      const deleted = await Promise.all(selection.map(async (p) => {
+        cancelPlacementWrites(p.AsstP_ID);
+        const action = await dispatch(removePlacementAsync({ projectId: Number(id), placementId: p.AsstP_ID }));
+        return removePlacementAsync.fulfilled.match(action) ? p : null;
+      }));
+      const placements = deleted.filter(Boolean);
+      if (placements.length) pushHistory({ type: 'delete', placements });
+      setSelectedIds((previous) => previous.filter((value) => !placements.some((p) => String(p.AsstP_ID) === String(value))));
+    } finally { setBusy(false); }
+  };
+  const duplicateSelection = async () => {
+    if (!selection.length || historyBusyRef.current) return;
+    setBusy(true);
+    try {
+      const duplicated = await Promise.all(selection.map(async (p) => {
+        const { w, h } = placementSize(p);
+        const point = clampToRoom(p.AsstP_X + 0.5, p.AsstP_Y + 0.5, w, h, p.AsstP_Rotation);
+        if(!fitsVenue({x:point.x,y:point.y,w,h,rotation:p.AsstP_Rotation||0},blueprint)){
+          setGeometryNotice('The duplicate does not fit clear of fixed structure. Move the original to a clearer position first.');return null;
+        }
+        const action = await dispatch(addPlacementAsync({ projectId: Number(id),
+          placement: { ...p, AsstP_X: point.x, AsstP_Y: point.y } }));
+        return addPlacementAsync.fulfilled.match(action) ? action.payload.placement : null;
+      }));
+      const placements = duplicated.filter(Boolean);
+      if (placements.length) {
+        pushHistory({ type: 'create', placements });
+        setSelectedIds(placements.map((p) => p.AsstP_ID));
+      }
+    } finally { setBusy(false); }
   };
 
-  const redo = () => {
-    const entry = future[future.length - 1];
-    if (!entry) return;
-    setFuture((f) => f.slice(0, -1));
-    setHistory((h) => [...h, entry]);
-    setSelectedId(entry.placementId);
-    commitPlacement(entry.placementId, entry.after, { immediate: true });
+  // Clamp the common delta, preserving spacing when a group reaches a wall.
+  const groupDelta = (placements, dx, dy) => {
+    let x = dx, y = dy;
+    placements.forEach((p) => {
+      const { w, h } = placementSize(p);
+      const next = clampToRoom(p.AsstP_X + x, p.AsstP_Y + y, w, h, p.AsstP_Rotation);
+      x = next.x - p.AsstP_X; y = next.y - p.AsstP_Y;
+    });
+    if(!placements.every(p=>{const size=placementSize(p);return fitsVenue({x:p.AsstP_X+x,y:p.AsstP_Y+y,w:size.w,h:size.h,rotation:p.AsstP_Rotation||0},blueprint);}))return{x:0,y:0};
+    return { x, y };
+  };
+  const moveSelection = (dx, dy) => {
+    if (!selection.length || historyBusyRef.current) return;
+    const delta = groupDelta(selection, dx, dy);
+    const changes = selection.map((p) => ({ placementId: p.AsstP_ID,
+      before: { AsstP_X: p.AsstP_X, AsstP_Y: p.AsstP_Y },
+      after: { AsstP_X: Math.round((p.AsstP_X + delta.x) * 1000) / 1000,
+        AsstP_Y: Math.round((p.AsstP_Y + delta.y) * 1000) / 1000 } }));
+    if (!delta.x && !delta.y) return;
+    pushHistory({ type: 'update', changes });
+    changes.forEach((change) => commitPlacement(change.placementId, change.after));
   };
 
   /* -------------------------------------------------------- export canvas */
   const exportSnapshot = async () => {
+    if(!await venue.flush())return;
     const stage = stageRef.current;
     if (!stage) return;
+    setView(viewRef.current);
     await preloadArtwork(assets);
     // Image hooks commit before capture; draw synchronously after that frame.
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    stage.draw();
-    // pixelRatio 2 so the exported plan is legible when printed or pasted
-    // into a report.
-    const url = stage.toDataURL({ pixelRatio: 2, mimeType: 'image/png' });
+    const handles = [...stage.find('.asset-transform-controls'),...stage.find('.venue-edit-controls')];
+    const handlesVisible = handles.map(node=>node.visible());
+    let url;
+    try {
+      handles.forEach(node=>node.visible(false));
+      stage.draw();
+      // Keep editing handles out of the exported floor plan.
+      url = stage.toDataURL({ pixelRatio: 2, mimeType: 'image/png' });
+    } finally {
+      handles.forEach((node,i)=>node.visible(handlesVisible[i]));stage.batchDraw();
+    }
     const a = document.createElement('a');
     a.href = url;
     a.download = `${(project?.Proj_Name || 'venflo-layout').replace(/[^\w-]+/g, '-')}.png`;
@@ -425,10 +693,11 @@ export default function LayoutEditor() {
     const stage = stageRef.current;
     if (!stage) return {};
     const box = stage.container().getBoundingClientRect();
-    const scale = zoom / 100;
+    const liveView = viewRef.current;
+    const scale = liveView.zoom / 100;
     return {
-      x: (evt.clientX - box.left - stagePos.x) / scale / SCALE,
-      y: (evt.clientY - box.top - stagePos.y) / scale / SCALE,
+      x: (evt.clientX - box.left - liveView.x) / scale / SCALE,
+      y: (evt.clientY - box.top - liveView.y) / scale / SCALE,
     };
   };
 
@@ -467,7 +736,7 @@ export default function LayoutEditor() {
         setRightTab((t) => (t === 'properties' ? 'asset' : t));
       }
     }
-    setDragMeasure(null);                  // measured against a layout that is gone
+    interactionOverlayRef.current?.clear(); // measured against a layout that is gone
 
     // The toolbar's undo stack replays by writing a specific placement id back
     // to a stored position. After an assistant turn those entries describe a
@@ -541,8 +810,92 @@ export default function LayoutEditor() {
     if (!canAutoArrange) return;
     dispatch(autoArrangeAsync(Number(id)));
     setSelectedId(null);
+    setHistory([]); setFuture([]);
   };
-  const handleClearCanvas = () => { dispatch(clearCanvasAsync(Number(id))); setShowClearModal(false); setSelectedId(null); };
+  const handleClearCanvas = () => {
+    Object.values(writeTimersRef.current).forEach(clearTimeout);
+    writeTimersRef.current = {};
+    dispatch(clearCanvasAsync(Number(id))); setShowClearModal(false); setSelectedId(null);
+    setHistory([]); setFuture([]);
+  };
+
+  useEffect(() => {
+    const keydown = (event) => {
+      if (editorLoad.blocked || !canvasContainerRef.current?.contains(document.activeElement) || isTypingTarget(event.target)
+        || showClearModal || showSaveVersion || projectMenuOpen || historyBusyRef.current || transformActiveRef.current) return;
+      const key = event.key.toLowerCase();
+      if(venueEditing&&!['v','h','+','=','-','?','0','1','2'].includes(key))return;
+      const command = event.ctrlKey || event.metaKey;
+      if (command && key === 'z') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); }
+      else if (command && key === 'y') { event.preventDefault(); redo(); }
+      else if (command && key === 'a') {
+        event.preventDefault(); setSelectedElement(null); setSelectedIds(visiblePlacements.map((p) => p.AsstP_ID));
+      } else if (command && key === 'd') { event.preventDefault(); if (!event.repeat) duplicateSelection(); }
+      else if (key === 'delete' || key === 'backspace') {
+        event.preventDefault();
+        if (selectedElement) removeElement(selectedElement.kind, selectedElement.id);
+        else deleteSelection();
+      } else if (key === 'escape') {
+        event.preventDefault(); setSelectedId(null); setSelectedElement(null); setPanMode(false);
+        interactionOverlayRef.current?.clear(); marqueeRef.current = null; setShowShortcuts(false); dispatch(setPickMode(false));
+      } else if (event.shiftKey && (key === '1' || event.code === 'Digit1')) { event.preventDefault(); fitRoom(); }
+      else if (event.shiftKey && (key === '2' || event.code === 'Digit2')) { event.preventDefault(); fitSelection(); }
+      else if (key === '+' || key === '=') { event.preventDefault(); zoomAt(viewRef.current.zoom * 1.2); }
+      else if (key === '-') { event.preventDefault(); zoomAt(viewRef.current.zoom / 1.2); }
+      else if (command && key === '0') { event.preventDefault(); zoomAt(100); }
+      else if (!command && !event.altKey && key === 'h') { event.preventDefault(); setPanMode(true); dispatch(setPickMode(false)); }
+      else if (!command && !event.altKey && key === 'v') { event.preventDefault(); venue.chooseTool('select'); setPanMode(false); dispatch(setPickMode(false)); }
+      else if (key.startsWith('arrow')) {
+        event.preventDefault();
+        const step = event.shiftKey ? 1 : 0.1;
+        moveSelection(key === 'arrowleft' ? -step : key === 'arrowright' ? step : 0,
+          key === 'arrowup' ? -step : key === 'arrowdown' ? step : 0);
+      } else if (key === '?') { event.preventDefault(); setShowShortcuts((open) => !open); }
+    };
+    window.addEventListener('keydown', keydown);
+    return () => window.removeEventListener('keydown', keydown);
+  });
+
+  // Window listeners finish the marquee even when the pointer leaves the plan.
+  useEffect(() => {
+    const point = (event) => {
+      const box = canvasContainerRef.current.getBoundingClientRect();
+      const v = viewRef.current;
+      return { x: (event.clientX - box.left - v.x) / (v.zoom / 100),
+        y: (event.clientY - box.top - v.y) / (v.zoom / 100) };
+    };
+    const move = (event) => {
+      if (!marqueeRef.current) return;
+      const end = point(event), start = marqueeRef.current.start;
+      interactionOverlayRef.current?.update({ marquee: { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y),
+        width: Math.abs(start.x - end.x), height: Math.abs(start.y - end.y) } });
+    };
+    const finish = (event) => {
+      const pending = marqueeRef.current;
+      if (!pending) return;
+      const end = point(event), start = pending.start;
+      const x = Math.min(start.x, end.x), y = Math.min(start.y, end.y);
+      const width = Math.abs(start.x - end.x), height = Math.abs(start.y - end.y);
+      if (Math.max(width, height) * viewRef.current.zoom / 100 > 3) {
+        const hits = visiblePlacements.filter((p) => {
+          const b = placementBounds(p);
+          return b.x <= x + width && b.x + b.width >= x && b.y <= y + height && b.y + b.height >= y;
+        }).map((p) => p.AsstP_ID);
+        setSelectedIds([...new Set([...pending.previous, ...hits])]);
+        if (hits.length) setRightTab('properties');
+      }
+      marqueeRef.current = null; interactionOverlayRef.current?.clear();
+    };
+    const cancel = () => { marqueeRef.current = null; interactionOverlayRef.current?.clear(); };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', finish);
+    window.addEventListener('blur', cancel);
+    return () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', finish);
+      window.removeEventListener('blur', cancel);
+    };
+  });
 
   const handleVersionSaved = (version) => {
     dispatch(setProjectVersion({ projectId: Number(id), version: version.ProjV_Version }));
@@ -556,8 +909,10 @@ export default function LayoutEditor() {
 
   const filteredAssets = assets.filter((a) => !assetSearch || a.Asset_Name.toLowerCase().includes(assetSearch.toLowerCase()) || a.Asset_Category.toLowerCase().includes(assetSearch.toLowerCase()));
   const standardAssets = filteredAssets.filter((a) => !isFree || !a.Asset_IsPro);
+  const scaleBar = getCanvasScale(zoom, canvasSize.w, SCALE);
 
   if (!project) {
+    if(editorLoad.blocked)return <div className="relative flex min-h-80 flex-1"><EditorLoadingScreen phase={editorLoad.phase} error={editorLoad.error} onRetry={editorLoad.retry}/></div>;
     return (
       <div className="text-center py-12">
         <p className="text-venflo-text-soft mb-4">Project not found. Create one first.</p>
@@ -567,7 +922,8 @@ export default function LayoutEditor() {
   }
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="relative flex flex-col h-full min-h-0">
+      <div className="contents" inert={editorLoad.blocked} aria-busy={editorLoad.pending}>
       {/* Canvas write failures were previously silent: the optimistic change
           stayed on screen and the user believed it had saved. */}
       {canvasError && (
@@ -588,75 +944,60 @@ export default function LayoutEditor() {
           {versionToast}
         </div>
       )}
-      {/* ===== PAGE HEADER ===== */}
-      <div className="flex items-center justify-between mb-3.5 flex-shrink-0">
-        <div className="flex flex-col gap-[3px]">
-          <div className="text-[11px] text-venflo-text-soft font-semibold">
-            Project List / <b className="text-venflo-blue">{project.Proj_Name}</b>
+      {/* Full canvas workspace with floating controls. */}
+      <div className="editor-body relative flex flex-1 overflow-hidden min-h-0">
+        {/* CENTER: CANVAS — CSS grid background + transparent Konva stage filling the container */}
+        <div
+          ref={canvasContainerRef}
+          role="region" aria-label="Layout canvas" aria-describedby="canvas-shortcuts-hint" tabIndex={0}
+          className="flex-1 min-w-0 bg-white border border-venflo-border rounded-xl relative overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue"
+          style={{ touchAction: 'none' }}
+          onPointerDownCapture={onPointerDownCapture}
+          onMouseDownCapture={(event) => { if (event.target.closest('[data-canvas-ui]')) return; if (handActive || event.button === 1) { event.preventDefault(); event.stopPropagation(); } }}
+          onAuxClick={(event) => { if (event.button === 1) event.preventDefault(); }}
+          /* Real drop target. The palette advertised "Drag from the Asset
+             panel" but was wired to onClick, so dragging did nothing at all. */
+          onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }}
+          onDrop={(e) => {
+            e.preventDefault();
+            const roomShape=e.dataTransfer.getData('application/venflo-room');
+            if(['square','l','u','t'].includes(roomShape)){
+              const point=dropPointToMetres(e);setRightTab('venue');setPanMode(false);
+              venue.placeRoom(roomShape,[point.x,point.y]);return;
+            }
+            const assetId = e.dataTransfer.getData('application/venflo-asset');
+            if (!assetId) return;
+            const asset = assets.find((a) => String(a.Asset_ID) === String(assetId));
+            if (!asset) return;
+            const { x, y } = dropPointToMetres(e);
+            handleDropFromPalette(asset, x, y);
+          }}
+        >
+          <div ref={projectMenuRef} data-canvas-ui="" className="editor-project-menu">
+            <button type="button" aria-label={project.Proj_Name + ' — Layout Editor menu'} aria-haspopup="menu"
+              aria-expanded={projectMenuOpen} aria-controls="editor-project-actions"
+              onClick={() => setProjectMenuOpen(!projectMenuOpen)}
+              className="editor-project-trigger flex w-full items-center justify-between gap-4 rounded-xl border border-venflo-border bg-white px-4 py-3 text-left shadow-sm hover:bg-[#FAFBFE]">
+              <span className="flex min-w-0 flex-col gap-[3px]">
+                <span className="truncate text-[18px] font-bold leading-tight text-venflo-text">{project.Proj_Name}</span>
+                <span className="text-[11px] font-semibold text-venflo-text-soft">Layout Editor</span>
+              </span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true" className={projectMenuOpen ? 'rotate-180 shrink-0' : 'shrink-0'}>
+                <path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+            {projectMenuOpen && (
+              <div id="editor-project-actions" role="menu" aria-label="Project actions" className="mt-2 rounded-xl border border-venflo-border bg-white p-1.5 shadow-lg">
+                <button role="menuitem" onClick={async() => { setProjectMenuOpen(false);if(await venue.flush())setShowSaveVersion(true); }} className="editor-project-action">Save version</button>
+                <button role="menuitem" onClick={() => { setProjectMenuOpen(false); exportSnapshot(); }} className="editor-project-action">Snapshot / Export</button>
+                <button role="menuitem" aria-expanded={layersOpen} aria-controls="editor-layers"
+                  onClick={() => { setProjectMenuOpen(false); setLayersOpen(!layersOpen); }} className="editor-project-action">Layers</button>
+              </div>
+            )}
           </div>
-          <div className="text-[19px] font-bold text-venflo-text">Layout Editor</div>
-        </div>
-        <div className="flex items-center gap-2.5">
-          <button onClick={() => setShowSaveVersion(true)}
-            title="Freeze the current layout as the next saved version"
-            className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC]">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M12 3v12M12 15l-4-4M12 15l4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/><path d="M5 19h14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>
-            Save version
-          </button>
-          <button onClick={exportSnapshot} title="Download the floor plan as a PNG"
-            className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC]">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="currentColor" strokeWidth="1.6"/></svg>
-            Snapshot / Export
-          </button>
-          <Link to={`/planner/projects/${id}/compliance`} className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-venflo-blue-light">
-            Continue to Constraint Analysis
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2 6h8M6 2l4 4-4 4" stroke="white" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
-          </Link>
-        </div>
-      </div>
-
-      {/* ===== TOOLBAR ===== */}
-      <div className="bg-white border border-venflo-border rounded-xl px-3.5 py-2.5 flex items-center justify-between mb-3.5 flex-wrap gap-2.5 flex-shrink-0">
-        <div className="flex items-center">
-          <div className="flex items-center gap-1 px-2.5 border-r border-venflo-border">
-            <button onClick={undo} disabled={history.length === 0}
-              className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center text-venflo-text hover:bg-venflo-navy-tint disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-              title={history.length ? 'Undo' : 'Nothing to undo'}><IconUndo /></button>
-            <button onClick={redo} disabled={future.length === 0}
-              className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center text-venflo-text hover:bg-venflo-navy-tint disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
-              title={future.length ? 'Redo' : 'Nothing to redo'}><IconRedo /></button>
-          </div>
-          <div className="flex items-center gap-1 px-2.5 border-r border-venflo-border">
-            <button className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center cursor-pointer text-venflo-text hover:bg-venflo-navy-tint" title="Zoom out" onClick={() => setZoom(Math.max(50, zoom - 10))}><IconZoomOut /></button>
-            <span className="text-xs font-bold text-venflo-text-soft w-11 text-center">{zoom}%</span>
-            <button className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center cursor-pointer text-venflo-text hover:bg-venflo-navy-tint" title="Zoom in" onClick={() => setZoom(Math.min(200, zoom + 10))}><IconZoomIn /></button>
-            <button onClick={() => setPanMode(!panMode)}
-              className={`w-8 h-8 rounded-[7px] border flex items-center justify-center cursor-pointer ${panMode ? 'bg-venflo-navy-tint text-venflo-blue border-venflo-blue' : 'bg-none border-transparent text-venflo-text hover:bg-venflo-navy-tint'}`}
-              title={panMode ? 'Pan mode on — assets are locked' : 'Pan mode'}><IconPan /></button>
-            <button className={`w-8 h-8 rounded-[7px] border flex items-center justify-center cursor-pointer ${showGrid ? 'bg-venflo-navy-tint text-venflo-blue border-venflo-blue' : 'bg-none border-transparent text-venflo-text hover:bg-venflo-navy-tint'}`} title="Toggle grid" onClick={() => setShowGrid(!showGrid)}><IconGrid /></button>
-          </div>
-          <div className="flex items-center gap-1 px-2.5 border-r border-venflo-border last:border-r-0">
-            <button
-              onClick={handleAutoArrange}
-              disabled={!canAutoArrange}
-              title={canAutoArrange ? 'Arrange the placed assets into a compliant layout' : 'Place some assets first — Auto-Arrange works on what is on the canvas'}
-              className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white"
-            ><IconThunder />Auto-Arrange</button>
-            {/* The assistant lives in the Asset tab's AI chat (AssetPlacementChat).
-                The floating launcher stands down on this screen so the editor
-                has exactly one assistant. */}
-          </div>
-        </div>
-        <button onClick={() => setShowClearModal(true)} className="bg-white border border-[#F3D3D3] rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-red flex items-center gap-1.5 hover:bg-venflo-red-tint">
-          <IconTrash />Clear Canvas / Reset
-        </button>
-      </div>
-
-      {/* ===== EDITOR BODY: layers | canvas | asset+properties ===== */}
-      <div className="flex gap-3.5 items-stretch flex-1 overflow-hidden min-h-0">
-        {/* LEFT: LAYERS PANEL (216px) */}
-        <div className="w-[216px] min-w-[216px] bg-white border border-venflo-border rounded-xl p-3.5 flex flex-col">
-          <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-2.5">Layers</p>
+        {/* Layers opens over the plan from the project menu. */}
+        <div id="editor-layers" data-open={layersOpen} data-canvas-ui="" hidden={!layersOpen} className="editor-layers bg-white border border-venflo-border rounded-xl p-3.5 flex flex-col overflow-y-auto">
+          <div className="mb-2 flex items-center justify-between"><p className="text-[11px] font-bold text-venflo-text-soft uppercase">Layers</p><button aria-label="Close layers" onClick={() => setLayersOpen(false)} className="h-7 w-7 rounded-md hover:bg-venflo-navy-tint">×</button></div>
 
           {/* Venue structure layer */}
           <div className="flex items-center gap-2 px-1.5 py-2 rounded-[7px] text-[12.5px] cursor-pointer hover:bg-[#F7F8FC]">
@@ -675,8 +1016,8 @@ export default function LayoutEditor() {
               layerGroups[name].push(p);
             });
             return Object.entries(layerGroups).map(([name, items]) => (
-              <div key={name} className={`flex items-center gap-2 px-1.5 py-2 rounded-[7px] text-[12.5px] cursor-pointer hover:bg-[#F7F8FC] ${selectedPlacement && items.some((p) => p.AsstP_ID === selectedId) ? 'bg-venflo-navy-tint text-venflo-blue font-bold' : ''}`}
-                onClick={() => { if (items.length > 0) { setSelectedId(items[0].AsstP_ID); setRightTab('properties'); } }}>
+              <div key={name} className={`flex items-center gap-2 px-1.5 py-2 rounded-[7px] text-[12.5px] cursor-pointer hover:bg-[#F7F8FC] ${items.some((p) => isSelected(p.AsstP_ID)) ? 'bg-venflo-navy-tint text-venflo-blue font-bold' : ''}`}
+                onClick={(event) => { if (items.length > 0) { selectAsset(items[0].AsstP_ID, event.shiftKey); canvasContainerRef.current?.focus(); } }}>
                 <span className="text-venflo-text-soft flex-shrink-0 cursor-grab"><IconDrag /></span>
                 <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap">{name}{items.length > 1 ? ` (x${items.length})` : ''}</span>
                 <span className="flex-shrink-0 cursor-pointer text-venflo-text-soft" onClick={(e) => { e.stopPropagation(); setHiddenLayers({ ...hiddenLayers, [name]: !hiddenLayers[name] }); }}><IconEye off={hiddenLayers[name]} /></span>
@@ -691,77 +1032,45 @@ export default function LayoutEditor() {
           <div className="h-px bg-venflo-border my-2.5" />
 
           <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-2">Selection</p>
-          {selectedPlacement && selectedAsset ? (
+          {selection.length > 1 ? (
+            <p className="text-[11.5px] text-venflo-text-soft px-1.5">{selection.length} assets selected. Drag to move together. Shift-click to change the selection.</p>
+          ) : selectedPlacement && selectedAsset ? (
             <div className="text-[11.5px] text-venflo-text-soft leading-relaxed px-1.5">
               <span className="font-semibold text-venflo-text">{selectedAsset.Asset_Name}</span> selected.
               {selectedPlacement.AsstP_Rotation ? ` Rotated ${selectedPlacement.AsstP_Rotation}°.` : ''}
-              <br />Use handles to move, or edit in Properties tab.
+              <br />Drag to move, or edit in Properties tab.
             </div>
           ) : (
             <p className="text-[11.5px] text-venflo-text-soft leading-relaxed px-1.5">Click an asset on the canvas to select it.</p>
           )}
         </div>
 
-        {/* CENTER: CANVAS — CSS grid background + transparent Konva stage filling the container */}
-        <div
-          ref={canvasContainerRef}
-          className="flex-1 bg-white border border-venflo-border rounded-xl relative overflow-hidden"
-          /* Real drop target. The palette advertised "Drag from the Asset
-             panel" but was wired to onClick, so dragging did nothing at all. */
-          onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }}
-          onDrop={(e) => {
-            e.preventDefault();
-            const assetId = e.dataTransfer.getData('application/venflo-asset');
-            if (!assetId) return;
-            const asset = assets.find((a) => String(a.Asset_ID) === String(assetId));
-            if (!asset) return;
-            const { x, y } = dropPointToMetres(e);
-            handleDropFromPalette(asset, x, y);
-          }}
-        >
           {/* CSS grid background — synced with Konva pan position */}
+          {geometryNotice&&<div role="status" data-canvas-ui="" className="absolute bottom-24 left-4 right-4 z-30 flex items-start justify-between gap-3 rounded-lg border border-venflo-border bg-white p-3 text-xs leading-relaxed text-venflo-text shadow-lg">
+            <p>{geometryNotice}</p><button type="button" onClick={()=>setGeometryNotice('')} className="font-semibold text-venflo-blue">Dismiss</button>
+          </div>}
+          {venue.error&&!inspectorOpen&&rightTab==='venue'&&<div role="alert" data-canvas-ui="" className="absolute bottom-24 left-4 right-4 z-30 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-white p-3 text-xs text-red-700"><span>Venue changes need attention: {venue.error}</span><button type="button" onClick={()=>setInspectorOpen(true)} className="shrink-0 font-semibold text-venflo-blue">Review Venue</button></div>}
           {showGrid && (
-            <div className="absolute inset-0 pointer-events-none" style={{
+            <div ref={gridRef} className="absolute inset-0 pointer-events-none" style={{
               backgroundImage:
                 'linear-gradient(rgba(27,29,41,0.16) 1px, transparent 1px), ' +
                 'linear-gradient(90deg, rgba(27,29,41,0.16) 1px, transparent 1px), ' +
                 'linear-gradient(rgba(27,29,41,0.28) 1px, transparent 1px), ' +
                 'linear-gradient(90deg, rgba(27,29,41,0.28) 1px, transparent 1px)',
-              backgroundSize: `${24 * zoom / 100}px ${24 * zoom / 100}px, ${24 * zoom / 100}px ${24 * zoom / 100}px, ${120 * zoom / 100}px ${120 * zoom / 100}px, ${120 * zoom / 100}px ${120 * zoom / 100}px`,
+              backgroundSize: `${SCALE * zoom / 100}px ${SCALE * zoom / 100}px, ${SCALE * zoom / 100}px ${SCALE * zoom / 100}px, ${SCALE * 5 * zoom / 100}px ${SCALE * 5 * zoom / 100}px, ${SCALE * 5 * zoom / 100}px ${SCALE * 5 * zoom / 100}px`,
               backgroundPosition: `${stagePos.x}px ${stagePos.y}px`,
             }} />
           )}
 
-          {/* North arrow compass */}
-          <div className="absolute top-4 left-4 w-[34px] h-[34px] rounded-full bg-white border border-venflo-border flex items-center justify-center z-20" title="North">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M12 2l4 14-4-3-4 3 4-14z" fill="#1A2B6D"/></svg>
-          </div>
-
-          {/* Room label */}
-          <div className="absolute top-[44px] left-1/2 -translate-x-1/2 text-[11px] font-bold text-venflo-text-soft tracking-[0.04em] whitespace-nowrap z-20">
-            {(project?.Proj_VenueName || venueType?.VenuT_Name || 'VENUE').toUpperCase()} — MAIN HALL
-          </div>
-
-          {/* Konva stage — fills the container, transparent background, pannable.
-              Panning starts ONLY from the Stage's background handler below, so
-              dragging doors/windows/assets never moves the canvas. */}
+          {/* Pointer capture handles hand navigation before Konva can drag an asset. */}
           <div
             className="absolute inset-0 flex items-center justify-center z-10"
             style={{
               background: 'transparent',
-              cursor: pickMode ? 'crosshair' : isPanning ? 'grabbing' : 'auto',
+              cursor: isPanning ? 'grabbing' : handActive ? 'grab' : pickMode ? 'crosshair' : 'default',
             }}
-            onMouseMove={(e) => {
-              if (!isPanning) return;
-              const dx = e.clientX - lastMouseRef.current.x;
-              const dy = e.clientY - lastMouseRef.current.y;
-              setStagePos((prev) => ({ x: prev.x + dx, y: prev.y + dy }));
-              lastMouseRef.current = { x: e.clientX, y: e.clientY };
-            }}
-            onMouseUp={() => setIsPanning(false)}
-            onMouseLeave={() => setIsPanning(false)}
           >
-            {canvasSize.w > 0 && canvasSize.h > 0 && (
+            {!editorLoad.blocked && canvasSize.w > 0 && canvasSize.h > 0 && (
               <Stage
                 ref={stageRef}
                 width={canvasSize.w}
@@ -771,72 +1080,63 @@ export default function LayoutEditor() {
                 scaleX={zoom / 100}
                 scaleY={zoom / 100}
                 onClick={(e) => {
-                  // Picking runs ahead of selection, and only while armed, so
-                  // click-to-deselect is untouched the rest of the time.
-                  if (pickMode) { handleStagePick(); return; }
-                  // If clicking on empty stage background, deselect
-                  if (e.target === e.target.getStage()) { setSelectedId(null); setSelectedElement(null); setIsPanning(false); }
+                  if(venueEditing&&!handActive){venue.click(e);return;}
+                  if (pickMode && !handActive && e.evt.button === 0) handleStagePick();
                 }}
                 onTap={(e) => {
+                  if (handActive) return;
+                  if(venueEditing){venue.click({...e,evt:{...e.evt,button:0}});return;}
                   if (pickMode) { handleStagePick(); return; }
                   if (e.target === e.target.getStage()) { setSelectedId(null); setSelectedElement(null); }
                 }}
+                onMouseMove={venueEditing?venue.pointerMove:undefined}
                 onMouseDown={(e) => {
-                  // While armed every click reaches the stage, so without this
-                  // the press that picks a point would start a pan drag first.
-                  if (pickMode) { e.evt.preventDefault(); return; }
-                  // If clicking on stage background (not a shape), prepare for panning
+                  if (pickMode || handActive || venueEditing || e.evt.button !== 0) return;
                   if (e.target === e.target.getStage()) {
-                    setIsPanning(true);
-                    lastMouseRef.current = { x: e.evt.clientX, y: e.evt.clientY };
-                    // Prevent Konva from starting a drag on the stage itself
+                    const start = stageRef.current.getRelativePointerPosition();
+                    marqueeRef.current = { start, previous: e.evt.shiftKey ? selectedIds : [] };
+                    if (!e.evt.shiftKey) setSelectedId(null);
+                    setSelectedElement(null);
                     e.evt.preventDefault();
                   }
                 }}
-                onMouseMove={(e) => {
-                  if (!isPanning) return;
-                  if (e.target !== e.target.getStage()) return;
-                  const dx = e.evt.clientX - lastMouseRef.current.x;
-                  const dy = e.evt.clientY - lastMouseRef.current.y;
-                  setStagePos((prev) => ({ x: prev.x + dx, y: prev.y + dy }));
-                  lastMouseRef.current = { x: e.evt.clientX, y: e.evt.clientY };
-                }}
-                onMouseUp={() => setIsPanning(false)}
               >
                 <Layer>
                   {/* Architectural blueprint venue shell: walls, doors, windows, dimensions */}
-                  {!hiddenLayers.walls && (
-                    <BlueprintVenue
+                  {!hiddenLayers.walls && (venue.compiled?venue.scene:(
+                    <MemoBlueprintVenue
                       width={blueprint.width}
                       height={blueprint.height}
                       doors={blueprint.doors}
                       windows={blueprint.windows}
                       columns={blueprint.columns}
+                      partitions={blueprint.partitions}
                       boundary={blueprint.boundary}
                       scale={SCALE}
                       /* Doors and windows stop click events reaching the stage,
                          so they have to stand down while the picker is armed —
                          otherwise a point chosen over a doorway selects the
-                         door instead. An irregular template's boundary is
-                         view-only here: structural edits stay in Display
-                         Management until polygon-aware editing exists. */
-                      interactive={!pickMode && !irregularBoundary}
+                         door instead. Structural editing is handled by the same stage
+                         when the Venue inspector is open. */
+                      interactive={!pickMode && !handActive && !irregularBoundary}
                       selected={selectedElement}
-                      onSelect={setSelectedElement}
+                      onSelect={(element) => {setSelectedId(null);setSelectedElement(null);setRightTab('venue');setInspectorOpen(true);venue.setSelection({kind:element.kind==='door'||element.kind==='window'?'opening':element.kind,id:element.id});}}
                       onMove={moveElement}
                     />
-                  )}
+                  ))}
+                </Layer>
+                <Layer>
                   {/* Placed assets — technical drawing style: light tint fill, dark outline, dark label */}
-                  {projectPlacements.map((p) => {
-                    const asset = assets.find((a) => String(a.Asset_ID) === String(p.AsstP_AssetID));
-                    if (!asset) return null;
-                    const layerName = asset.Asset_Name || p.AsstP_Label || 'Unknown';
-                    if (hiddenLayers[layerName]) return null; // eye-toggled off in Layers panel
+                  <Group ref={assetSceneRef}>
+                  {visiblePlacements.map((p) => {
+                    const asset = assetById.get(String(p.AsstP_AssetID));
                     const wPx = (p.AsstP_Width || asset.Asset_Dimensions?.width || 1) * SCALE;
                     const hPx = (p.AsstP_Height || asset.Asset_Dimensions?.height || 1) * SCALE;
-                    const isSel = String(selectedId) === String(p.AsstP_ID);
+                    const isSel = isSelected(p.AsstP_ID);
                     return (
-                      <Group key={p.AsstP_ID}
+                      <Fragment key={p.AsstP_ID}>
+                      <Group
+                        ref={(node) => { if (node) assetNodesRef.current.set(p.AsstP_ID, node); else assetNodesRef.current.delete(p.AsstP_ID); }}
                         /* Rotation is applied about the asset's CENTRE, so the
                            group is positioned at the centre and offset back by
                            half its size. AsstP_X/Y stay top-left in the data.
@@ -847,75 +1147,107 @@ export default function LayoutEditor() {
                         offsetX={wPx / 2}
                         offsetY={hPx / 2}
                         rotation={p.AsstP_Rotation || 0}
-                        draggable={!panMode && !pickMode}
+                        draggable={!handActive && !pickMode && !venue.drawing && !historyBusy}
                         /* "Put a chair here" next to an existing table is an
                            ordinary request, so a point may be picked over an
                            asset — which means placed assets must not swallow
                            the click while the picker is armed. */
-                        listening={!pickMode}
-                        onClick={() => { setSelectedId(p.AsstP_ID); setRightTab('properties'); }}
-                        onTap={() => { setSelectedId(p.AsstP_ID); setRightTab('properties'); }}
-                        onDragStart={() => setIsPanning(false)}
+                        listening={!pickMode && !venue.drawing}
+                        onClick={(e) => { if (!handActive && e.evt.button === 0){venue.setSelection(null);if(venueEditing){setRightTab('properties');setInspectorOpen(true);}selectAsset(p.AsstP_ID, e.evt.shiftKey);} }}
+                        onTap={() => { if (!handActive) selectAsset(p.AsstP_ID); }}
+                        onDblClick={(e) => { if (e.evt.button === 0) openAssetProperties(p.AsstP_ID); }}
+                        onDblTap={() => openAssetProperties(p.AsstP_ID)}
+                        onDragStart={() => {
+                          const items = isSel ? selection : [p];
+                          if (!isSel) selectAsset(p.AsstP_ID);
+                          assetSceneRef.current?.clearCache();
+                          const nodes = items.flatMap((item) => [assetNodesRef.current.get(item.AsstP_ID), assetLabelNodesRef.current.get(item.AsstP_ID)]).map((node) => {
+                            if (!node?.getParent || !dragLayerRef.current) return null;
+                            return { node, parent: node.getParent(), index: node.zIndex() };
+                          }).filter(Boolean);
+                          nodes.forEach(({ node }) => node.moveTo(dragLayerRef.current));
+                          dragSessionRef.current = { placements: items.map((item) => ({ ...item })), origin: p, nodes };
+                        }}
                         onDragMove={(e) => {
-                          // Clamp during the drag so the asset cannot leave the
-                          // room at all — it used to sail through the wall and
-                          // persist with negative coordinates.
+                          const session = dragSessionRef.current;
+                          if (!session) return;
                           const wM = p.AsstP_Width || asset.Asset_Dimensions?.width || 1;
                           const hM = p.AsstP_Height || asset.Asset_Dimensions?.height || 1;
-                          const topLeft = clampToRoom(
-                            (e.target.x() - wPx / 2) / SCALE,
-                            (e.target.y() - hPx / 2) / SCALE,
-                            wM, hM, p.AsstP_Rotation || 0,
-                          );
-                          e.target.x(topLeft.x * SCALE + wPx / 2);
-                          e.target.y(topLeft.y * SCALE + hPx / 2);
-                          setDragMeasure({ id: p.AsstP_ID, x: topLeft.x, y: topLeft.y,
-                                           w: wM, h: hM, rotation: p.AsstP_Rotation || 0 });
+                          let dx = (e.target.x() - wPx / 2) / SCALE - session.origin.AsstP_X;
+                          let dy = (e.target.y() - hPx / 2) / SCALE - session.origin.AsstP_Y;
+                          if (e.evt.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+                          const delta = groupDelta(session.placements, dx, dy);
+                          session.delta = delta;
+                          session.placements.forEach((item) => {
+                            const size = placementSize(item);
+                            assetNodesRef.current.get(item.AsstP_ID)?.position({
+                              x: (item.AsstP_X + delta.x + size.w / 2) * SCALE,
+                              y: (item.AsstP_Y + delta.y + size.h / 2) * SCALE,
+                            });
+                            assetLabelNodesRef.current.get(item.AsstP_ID)?.position(assetLabelPosition({
+                              x: item.AsstP_X + delta.x, y: item.AsstP_Y + delta.y,
+                              w: size.w, h: size.h, rotation: item.AsstP_Rotation || 0 }, SCALE));
+                          });
+                          interactionOverlayRef.current?.update({ measure: { id: p.AsstP_ID, x: session.origin.AsstP_X + delta.x, y: session.origin.AsstP_Y + delta.y,
+                                           w: wM, h: hM, rotation: p.AsstP_Rotation || 0 } });
                         }}
                         onDragEnd={(e) => {
-                          setDragMeasure(null);
-                          const wM = p.AsstP_Width || asset.Asset_Dimensions?.width || 1;
-                          const hM = p.AsstP_Height || asset.Asset_Dimensions?.height || 1;
-                          const snap = (v) => Math.round(v * 2) / 2; // 0.5 m grid
-                          const topLeft = clampToRoom(
-                            snap((e.target.x() - wPx / 2) / SCALE),
-                            snap((e.target.y() - hPx / 2) / SCALE),
-                            wM, hM, p.AsstP_Rotation || 0,
-                          );
-                          pushHistory({ type: 'move', placementId: p.AsstP_ID,
-                                        before: { AsstP_X: p.AsstP_X, AsstP_Y: p.AsstP_Y },
-                                        after: { AsstP_X: topLeft.x, AsstP_Y: topLeft.y } });
-                          commitPlacement(p.AsstP_ID, { AsstP_X: topLeft.x, AsstP_Y: topLeft.y }, { immediate: true });
+                          interactionOverlayRef.current?.clear();
+                          const session = dragSessionRef.current;
+                          dragSessionRef.current = null;
+                          if (!session) return;
+                          // Return nodes to their original stacking order before
+                          // React commits the persisted placement coordinates.
+                          session.nodes?.sort((a, b) => a.index - b.index).forEach(({ node, parent, index }) => { node.moveTo(parent); node.zIndex(index); });
+                          const raw = session.delta || { x: 0, y: 0 };
+                          const snap = (value) => showGrid && !e.evt.altKey ? Math.round(value * 2) / 2 : value;
+                          const delta = groupDelta(session.placements,
+                            snap(session.origin.AsstP_X + raw.x) - session.origin.AsstP_X,
+                            snap(session.origin.AsstP_Y + raw.y) - session.origin.AsstP_Y);
+                          const changes = session.placements.map((item) => ({ placementId: item.AsstP_ID,
+                            before: { AsstP_X: item.AsstP_X, AsstP_Y: item.AsstP_Y },
+                            after: { AsstP_X: item.AsstP_X + delta.x, AsstP_Y: item.AsstP_Y + delta.y } }));
+                          changes.forEach((change) => {
+                            const item = session.placements.find((pl) => pl.AsstP_ID === change.placementId);
+                            const size = placementSize(item);
+                            assetNodesRef.current.get(change.placementId)?.position({
+                              x: (change.after.AsstP_X + size.w / 2) * SCALE,
+                              y: (change.after.AsstP_Y + size.h / 2) * SCALE,
+                            });
+                            assetLabelNodesRef.current.get(change.placementId)?.position(assetLabelPosition({
+                              x: change.after.AsstP_X, y: change.after.AsstP_Y,
+                              w: size.w, h: size.h, rotation: item.AsstP_Rotation || 0 }, SCALE));
+                            commitPlacement(change.placementId, change.after, { immediate: true });
+                          });
+                          if (delta.x || delta.y) pushHistory({ type: 'update', changes });
                         }}
                       >
-                        <AssetSprite asset={asset} width={wPx} height={hPx} selected={isSel}
-                          label={p.AsstP_Label || asset.Asset_Name || ''} />
+                        <AssetSprite asset={asset} width={wPx} height={hPx} selected={isSel} showLabel={false} stretchArtwork />
                       </Group>
+                      <AssetLabel ref={(node) => { if (node) assetLabelNodesRef.current.set(p.AsstP_ID, node); else assetLabelNodesRef.current.delete(p.AsstP_ID); }}
+                        placement={p} size={{ w: wPx / SCALE, h: hPx / SCALE }} scale={SCALE}
+                        text={p.AsstP_Label || asset.Asset_Name || ''} visible={showAssetNames} />
+                      </Fragment>
                     );
                   })}
-                  {/* Live drag measurement overlay (hidden layers excluded) */}
-                  {dragMeasure && (
-                    <DragMeasureOverlay
-                      asset={dragMeasure}
-                      width={blueprint.width}
-                      height={blueprint.height}
-                      placements={projectPlacements
-                        .filter((pl) => {
-                          const a = assets.find((as) => String(as.Asset_ID) === String(pl.AsstP_AssetID));
-                          const name = a?.Asset_Name || pl.AsstP_Label || 'Unknown';
-                          return !hiddenLayers[name];
-                        })
-                        .map((pl) => ({
-                          id: pl.AsstP_ID,
-                          x: pl.AsstP_X,
-                          y: pl.AsstP_Y,
-                          w: pl.AsstP_Width || (assets.find((a) => String(a.Asset_ID) === String(pl.AsstP_AssetID))?.Asset_Dimensions?.width) || 1,
-                          h: pl.AsstP_Height || (assets.find((a) => String(a.Asset_ID) === String(pl.AsstP_AssetID))?.Asset_Dimensions?.height) || 1,
-                          rotation: pl.AsstP_Rotation || 0,
-                        }))}
-                      scale={SCALE}
-                    />
-                  )}
+                  </Group>
+                </Layer>
+                <Layer ref={dragLayerRef}>
+                  <AssetTransformControls placement={selection.length === 1 ? selection[0] : null}
+                    size={selection.length === 1 ? placementSize(selection[0]) : null}
+                    enabled={!handActive && !pickMode && !historyBusy}
+                    nodesRef={assetNodesRef} labelNodesRef={assetLabelNodesRef} sceneRef={assetSceneRef}
+                    dragLayerRef={dragLayerRef} previewRef={interactionOverlayRef} viewRef={viewRef} room={blueprint} scale={SCALE}
+                    onActiveChange={(active) => { transformActiveRef.current = active; }}
+                    onInvalid={()=>setGeometryNotice('The resized or rotated footprint must stay inside the venue and clear of fixed structure.')}
+                    onCommit={(placementId, before, after) => {
+                      cancelPlacementWrites(placementId);
+                      pushHistory({ type: 'transform', placementId, before, after });
+                      commitPlacement(placementId, after, { immediate: true });
+                    }} />
+                </Layer>
+                <Layer listening={false}>
+                  <CanvasInteractionOverlay ref={interactionOverlayRef} width={blueprint.width} height={blueprint.height} placements={measurePlacements} scale={SCALE} />
                   {/* The spot the assistant treats as "here". Same crosshair
                       and colour the review screen's plan draws, so the pin
                       means the same thing on both. */}
@@ -934,243 +1266,104 @@ export default function LayoutEditor() {
             )}
           </div>
 
-          {/* Scale bar — bottom left */}
-          <div className="absolute bottom-4 left-4 flex items-center gap-2 text-[10px] text-venflo-text-soft font-semibold bg-white/80 px-2 py-1 rounded z-20">
-            <div className="flex items-center">
-              <span className="w-[26px] h-1 bg-venflo-text inline-block" />
-              <span className="w-[26px] h-1 bg-venflo-border border border-venflo-text inline-block" />
+          <div className="editor-scale-bar pointer-events-none" aria-label="Canvas scale">
+            <span ref={scaleLineRef} className="editor-scale-line" style={{ width: scaleBar.pixels }} />
+            <span ref={scaleLabelRef} className="whitespace-nowrap">{scaleBar.metres} m</span>
+          </div>
+          {/* ===== TOOLBAR ===== */}
+          <div ref={toolbarRef} data-canvas-ui="" role="toolbar" aria-label="Canvas tools" className="editor-toolbar">
+            <div className="editor-toolbar-tools">
+              <div className="flex items-center gap-1 px-2.5 border-r border-venflo-border">
+                <button onClick={venueEditing?venue.undo:undo} disabled={venueEditing?!venue.canUndo:history.length === 0 || historyBusy}
+                  className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center text-venflo-text hover:bg-venflo-navy-tint disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                  title={(venueEditing?venue.canUndo:history.length) ? 'Undo (Ctrl/Cmd+Z)' : 'Nothing to undo'}><IconUndo /></button>
+                <button onClick={venueEditing?venue.redo:redo} disabled={venueEditing?!venue.canRedo:future.length === 0 || historyBusy}
+                  className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center text-venflo-text hover:bg-venflo-navy-tint disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                  title={(venueEditing?venue.canRedo:future.length) ? 'Redo (Ctrl/Cmd+Shift+Z)' : 'Nothing to redo'}><IconRedo /></button>
+              </div>
+              <div className="flex items-center gap-1 px-2.5 border-r border-venflo-border">
+                <button className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center cursor-pointer text-venflo-text hover:bg-venflo-navy-tint" title="Zoom out" onClick={() => zoomAt(viewRef.current.zoom / 1.2)}><IconZoomOut /></button>
+                <span ref={zoomLabelRef} className="text-xs font-bold text-venflo-text-soft w-11 text-center">{Math.round(zoom)}%</span>
+                <button className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center cursor-pointer text-venflo-text hover:bg-venflo-navy-tint" title="Zoom in" onClick={() => zoomAt(viewRef.current.zoom * 1.2)}><IconZoomIn /></button>
+                <button onClick={() => { venue.chooseTool('select'); setPanMode(false); dispatch(setPickMode(false)); }} aria-pressed={!panMode && !venue.drawing}
+                  className={`w-8 h-8 rounded-[7px] border flex items-center justify-center ${!panMode ? 'bg-venflo-navy-tint text-venflo-blue border-venflo-blue' : 'border-transparent text-venflo-text'}`} title="Select (V)">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 3l14 10-7 1-3 7-4-18z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" /></svg>
+                </button>
+                <button onClick={() => { setPanMode(!panMode); dispatch(setPickMode(false)); }}
+                  className={`w-8 h-8 rounded-[7px] border flex items-center justify-center cursor-pointer ${panMode ? 'bg-venflo-navy-tint text-venflo-blue border-venflo-blue' : 'bg-none border-transparent text-venflo-text hover:bg-venflo-navy-tint'}`}
+                  aria-pressed={panMode} title="Hand tool (H) · Hold Space or middle-drag to pan"><IconPan /></button>
+                <button className={`w-8 h-8 rounded-[7px] border flex items-center justify-center cursor-pointer ${showGrid ? 'bg-venflo-navy-tint text-venflo-blue border-venflo-blue' : 'bg-none border-transparent text-venflo-text hover:bg-venflo-navy-tint'}`} title="Toggle grid" onClick={() => setShowGrid(!showGrid)}><IconGrid /></button>
+                <button className="editor-tool"
+                  aria-label="Asset names" aria-pressed={showAssetNames} title={showAssetNames ? 'Hide asset names' : 'Show asset names'}
+                  onClick={() => setShowAssetNames(!showAssetNames)}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 5h16M12 5v14M8 19h8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
+                </button>
+              </div>
+              <div className="flex items-center gap-1 px-2.5 border-r border-venflo-border last:border-r-0">
+                <button
+                  onClick={handleAutoArrange}
+                  aria-label="Auto-Arrange"
+                  disabled={!canAutoArrange || historyBusy}
+                  title={canAutoArrange ? 'Arrange the placed assets into a compliant layout' : 'Place some assets first — Auto-Arrange works on what is on the canvas'}
+                  className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white"
+                ><IconThunder /><span className="editor-tool-label">Auto-Arrange</span></button>
+                {/* The assistant lives in the Asset tab's AI chat (AssetPlacementChat).
+                    The floating launcher stands down on this screen so the editor
+                    has exactly one assistant. */}
+              </div>
             </div>
-            0&nbsp;&nbsp;&nbsp;5m
+            <button disabled={historyBusy} onClick={() => setShowClearModal(true)} className="bg-white border border-[#F3D3D3] rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-red flex items-center gap-1.5 hover:bg-venflo-red-tint disabled:opacity-30">
+              <IconTrash /><span className="sr-only">Clear Canvas / Reset</span>
+            </button>
+            <button className="editor-tool" title="Fit to screen (Shift+1)" onClick={fitRoom}><IconFit /></button>
+            <button className="editor-tool" title="Canvas shortcuts (?)" aria-expanded={showShortcuts} aria-controls="canvas-shortcuts" onClick={() => setShowShortcuts(!showShortcuts)}>?</button>
           </div>
 
-          {/* Floating zoom/fit controls — bottom right */}
-          <div className="absolute bottom-3.5 right-3.5 bg-white border border-venflo-border rounded-lg shadow-[0_6px_18px_rgba(10,15,40,0.10)] flex items-center gap-0.5 p-1 z-20">
-            <button className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center cursor-pointer text-venflo-text hover:bg-venflo-navy-tint" title="Zoom out" onClick={() => setZoom(Math.max(50, zoom - 10))}><IconZoomOut /></button>
-            <button className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center cursor-pointer text-venflo-text hover:bg-venflo-navy-tint" title="Fit to screen" onClick={() => setZoom(100)}><IconFit /></button>
-            <button className="w-8 h-8 rounded-[7px] border border-transparent bg-none flex items-center justify-center cursor-pointer text-venflo-text hover:bg-venflo-navy-tint" title="Zoom in" onClick={() => setZoom(Math.min(200, zoom + 10))}><IconZoomIn /></button>
-          </div>
+          <span id="canvas-shortcuts-hint" className="sr-only">Space-drag or middle-drag to pan. Scroll to pan. Control or Command and scroll to zoom. Press question mark for keyboard shortcuts.</span>
+          {showShortcuts && (
+            <div id="canvas-shortcuts" data-canvas-ui="" className="editor-shortcuts w-[320px] max-w-[calc(100%-24px)] rounded-xl border border-venflo-border bg-white p-4 text-xs text-venflo-text shadow-lg">
+              <div className="mb-3 flex items-center justify-between font-bold">Canvas shortcuts<button aria-label="Close shortcuts" onClick={() => setShowShortcuts(false)} className="rounded px-2 py-1 hover:bg-venflo-navy-tint">×</button></div>
+              <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-2">
+                <dt>Select / hand tool</dt><dd>V / H</dd>
+                <dt>Pan</dt><dd>Space + drag / middle-drag</dd>
+                <dt>Pan / horizontal pan</dt><dd>Scroll / Shift + scroll</dd>
+                <dt>Zoom at pointer</dt><dd>Ctrl/Cmd + scroll</dd>
+                <dt>Fit room / selection</dt><dd>Shift + 1 / 2</dd>
+                <dt>Multiple selection</dt><dd>Shift-click / drag box</dd>
+                <dt>Nudge 0.1m / 1m</dt><dd>Arrows / Shift + arrows</dd>
+                <dt>Constrain drag / ignore snap</dt><dd>Shift / Alt</dd>
+                <dt>Duplicate / select all</dt><dd>Ctrl/Cmd + D / A</dd>
+                <dt>Undo / redo</dt><dd>Ctrl/Cmd + Z / Shift + Z</dd>
+                <dt>Remove / deselect</dt><dd>Delete / Esc</dd>
+              </dl>
+            </div>
+          )}
         </div>
 
-        {/* RIGHT: EDITOR SIDEBAR (296px, tabbed: Venue | Asset | Properties) */}
-        <div className="w-[296px] min-w-[296px] bg-white border border-venflo-border rounded-xl flex flex-col overflow-hidden">
+        {/* Floating inspector: keep the three tabs visible when closed. */}
+        <div id="editor-inspector" data-open={inspectorOpen} data-canvas-ui="" className="editor-inspector bg-white border border-venflo-border rounded-xl flex flex-col overflow-hidden">
           <div className="flex border-b border-venflo-border">
-            <button onClick={() => setRightTab('venue')}
-              className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${rightTab === 'venue' ? 'text-venflo-blue border-venflo-blue' : 'text-venflo-text-soft border-transparent'}`}>
+            <button onClick={() => toggleInspector('venue')} aria-expanded={inspectorOpen && rightTab === 'venue'} aria-controls="editor-inspector-content"
+              className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${inspectorOpen && rightTab === 'venue' ? 'text-venflo-blue border-venflo-blue' : 'text-venflo-text-soft border-transparent'}`}>
               Venue
             </button>
-            <button onClick={() => setRightTab('asset')}
-              className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${rightTab === 'asset' ? 'text-venflo-blue border-venflo-blue' : 'text-venflo-text-soft border-transparent'}`}>
+            <button onClick={() => toggleInspector('asset')} aria-expanded={inspectorOpen && rightTab === 'asset'} aria-controls="editor-inspector-content"
+              className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${inspectorOpen && rightTab === 'asset' ? 'text-venflo-blue border-venflo-blue' : 'text-venflo-text-soft border-transparent'}`}>
               Asset
             </button>
-            <button onClick={() => setRightTab('properties')}
-              className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${rightTab === 'properties' ? 'text-venflo-blue border-venflo-blue' : 'text-venflo-text-soft border-transparent'}`}>
+            <button onClick={() => toggleInspector('properties')} aria-expanded={inspectorOpen && rightTab === 'properties'} aria-controls="editor-inspector-content"
+              className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${inspectorOpen && rightTab === 'properties' ? 'text-venflo-blue border-venflo-blue' : 'text-venflo-text-soft border-transparent'}`}>
               Properties
             </button>
           </div>
 
+          <div id="editor-inspector-content" hidden={!inspectorOpen} inert={!inspectorOpen} className={inspectorOpen ? "flex flex-1 flex-col min-h-0" : "hidden"}>
           {/* VENUE TAB */}
-          {rightTab === 'venue' && (
-            <div className="p-4 overflow-y-auto flex-1">
-              <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Venue Type</p>
-              <select
-                value={project?.Proj_VenueTypeID ?? ''}
-                onChange={(e) => handleVenueTypeChange(e.target.value)}
-                className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white mb-4 outline-none focus:ring-2 focus:ring-venflo-blue">
-                <option value="">Custom (no template)</option>
-                {venueTypes.map((vt) => (
-                  <option key={vt.VenuT_ID} value={vt.VenuT_ID}>{vt.VenuT_Name}</option>
-                ))}
-              </select>
-
-              {resolvedGeometry.limitations.length > 0 && (
-                <div className="mb-4 rounded-lg border border-venflo-accent/40 bg-venflo-accent-light p-2.5 text-[11px] leading-relaxed text-venflo-accent">
-                  {resolvedGeometry.limitations.map((line) => (
-                    <p key={line} className="mb-1 last:mb-0">{line}</p>
-                  ))}
-                </div>
-              )}
-
-              <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Room Dimensions</p>
-              <div className="flex gap-2 mb-4">
-                <div className="flex-1">
-                  <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Width (m)</label>
-                  <input type="number" min="5" max="60" step="0.5" value={blueprint.width}
-                    disabled={irregularBoundary}
-                    onChange={(e) => handleVenueDimChange('width', e.target.value)}
-                    className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue disabled:bg-[#F7F8FC] disabled:text-venflo-text-soft" />
-                </div>
-                <div className="flex-1">
-                  <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Height (m)</label>
-                  <input type="number" min="5" max="60" step="0.5" value={blueprint.height}
-                    disabled={irregularBoundary}
-                    onChange={(e) => handleVenueDimChange('height', e.target.value)}
-                    className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue disabled:bg-[#F7F8FC] disabled:text-venflo-text-soft" />
-                </div>
-              </div>
-
-              {/* ---- DOORS ---- */}
-              <div className="flex items-center justify-between mb-1.5">
-                <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Doors ({blueprint.doors.length})</p>
-                <button onClick={addDoor} disabled={irregularBoundary}
-                  className="text-[11px] font-bold text-venflo-blue hover:underline disabled:text-venflo-gray-300 disabled:no-underline">+ Add Door</button>
-              </div>
-              <div className="space-y-1.5 mb-4">
-                {blueprint.doors.map((d) => (
-                  <div key={d.id}
-                    className={`flex items-center justify-between px-2.5 py-2 border rounded-lg text-[12px] cursor-pointer transition-colors ${
-                      selectedElement?.kind === 'door' && selectedElement?.id === d.id
-                        ? 'border-venflo-blue bg-venflo-navy-tint' : 'border-venflo-border hover:bg-[#F7F8FC]'
-                    }`}
-                    onClick={() => setSelectedElement({ kind: 'door', id: d.id })}>
-                    <span className="font-semibold text-venflo-text capitalize">
-                      {d.type === 'entrance' ? '🚪 Main Entrance' : d.type === 'exit' ? '🚨 Emergency Exit' : 'Door'}
-                      <span className="font-normal text-venflo-text-soft"> · {d.wall} · {d.width}m</span>
-                    </span>
-                    <button onClick={(e) => { e.stopPropagation(); removeElement('door', d.id); }}
-                      disabled={irregularBoundary}
-                      className="text-venflo-red font-bold hover:underline text-[12px] disabled:text-venflo-gray-300 disabled:no-underline">✕</button>
-                  </div>
-                ))}
-              </div>
-
-              {/* ---- WINDOWS ---- */}
-              <div className="flex items-center justify-between mb-1.5">
-                <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Windows ({blueprint.windows.length})</p>
-                <button onClick={addWindow} disabled={irregularBoundary}
-                  className="text-[11px] font-bold text-venflo-blue hover:underline disabled:text-venflo-gray-300 disabled:no-underline">+ Add Window</button>
-              </div>
-              <div className="space-y-1.5 mb-4">
-                {blueprint.windows.map((w) => (
-                  <div key={w.id}
-                    className={`flex items-center justify-between px-2.5 py-2 border rounded-lg text-[12px] cursor-pointer transition-colors ${
-                      selectedElement?.kind === 'window' && selectedElement?.id === w.id
-                        ? 'border-venflo-blue bg-venflo-navy-tint' : 'border-venflo-border hover:bg-[#F7F8FC]'
-                    }`}
-                    onClick={() => setSelectedElement({ kind: 'window', id: w.id })}>
-                    <span className="font-semibold text-venflo-text">
-                      🪟 Window
-                      <span className="font-normal text-venflo-text-soft"> · {w.wall} · {w.width}m</span>
-                    </span>
-                    <button onClick={(e) => { e.stopPropagation(); removeElement('window', w.id); }}
-                      disabled={irregularBoundary}
-                      className="text-venflo-red font-bold hover:underline text-[12px] disabled:text-venflo-gray-300 disabled:no-underline">✕</button>
-                  </div>
-                ))}
-              </div>
-
-              {/* ---- Element edit form ---- */}
-              {editingElement && !irregularBoundary && (
-                <div className="border border-venflo-blue/30 bg-venflo-navy-tint/50 rounded-lg p-3 mb-4 space-y-3">
-                  <p className="text-[11px] font-bold text-venflo-blue tracking-[0.05em] uppercase">
-                    Edit {editingKind === 'door' ? 'Door' : 'Window'}
-                  </p>
-                  <div>
-                    <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Wall</label>
-                    <select value={editingElement.wall}
-                      onChange={(e) => updateElement(editingKind, editingElement.id, {
-                        wall: e.target.value,
-                        ...(editingKind === 'door' ? { hinge: doorOrientation({ ...editingElement, wall: e.target.value }).hinge } : {}),
-                      })}
-                      className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-[13px] text-venflo-text bg-white outline-none">
-                      <option value="bottom">Bottom</option>
-                      <option value="top">Top</option>
-                      <option value="left">Left</option>
-                      <option value="right">Right</option>
-                    </select>
-                  </div>
-                  <div className="flex gap-2">
-                    <div className="flex-1">
-                      <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Position (m)</label>
-                      <input type="number" min="0" step="0.25" value={editingElement.position}
-                        onChange={(e) => updateElement(editingKind, editingElement.id, { position: parseFloat(e.target.value) || 0 })}
-                        className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-[13px] text-venflo-text bg-white outline-none" />
-                    </div>
-                    <div className="flex-1">
-                      <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Width (m)</label>
-                      <input type="number" min="0.6" step="0.05" value={editingElement.width}
-                        onChange={(e) => updateElement(editingKind, editingElement.id, { width: Math.max(0.6, parseFloat(e.target.value) || 0.9) })}
-                        className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-[13px] text-venflo-text bg-white outline-none" />
-                    </div>
-                  </div>
-                  {editingKind === 'door' && (
-                    <>
-                      <div>
-                        <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Type</label>
-                        <select value={editingElement.type}
-                          onChange={(e) => updateElement('door', editingElement.id, { type: e.target.value })}
-                          className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-[13px] text-venflo-text bg-white outline-none">
-                          <option value="entrance">Main Entrance</option>
-                          <option value="exit">Emergency Exit</option>
-                          <option value="standard">Standard Door</option>
-                        </select>
-                      </div>
-                      <div className="flex gap-2">
-                        <div className="flex-1">
-                          <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Hinge</label>
-                          <select value={doorOrientation(editingElement).hinge}
-                            onChange={(e) => updateElement('door', editingElement.id, { hinge: e.target.value })}
-                            className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-[13px] text-venflo-text bg-white outline-none">
-                            {editingElement.wall === 'left' || editingElement.wall === 'right' ? (
-                              <>
-                                <option value="top">Top</option>
-                                <option value="bottom">Bottom</option>
-                              </>
-                            ) : (
-                              <>
-                                <option value="left">Left</option>
-                                <option value="right">Right</option>
-                              </>
-                            )}
-                          </select>
-                        </div>
-                        <div className="flex-1">
-                          <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Swing</label>
-                          <select value={doorOrientation(editingElement).swing}
-                            onChange={(e) => updateElement('door', editingElement.id, { swing: e.target.value })}
-                            className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-[13px] text-venflo-text bg-white outline-none">
-                            <option value="inward">Inward</option>
-                            <option value="outward">Outward</option>
-                          </select>
-                        </div>
-                      </div>
-                    </>
-                  )}
-                  <button onClick={() => { removeElement(editingKind, editingElement.id); }}
-                    className="w-full py-2 bg-venflo-red-tint border border-[#F3D3D3] rounded-lg text-xs font-bold text-venflo-red hover:bg-[#FADEDE]">
-                    Delete {editingKind === 'door' ? 'Door' : 'Window'}
-                  </button>
-                </div>
-              )}
-
-              <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Blueprint Legend</p>
-              <div className="space-y-2.5 text-[12px] text-venflo-text">
-                <div className="flex items-center gap-2.5">
-                  <span className="inline-block w-8 h-1.5 border-y-2 border-venflo-text" />
-                  <span>Exterior wall (0.25m)</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <svg width="22" height="16" viewBox="0 0 22 16"><line x1="2" y1="14" x2="2" y2="2" stroke="#1B1D29" strokeWidth="1.5"/><path d="M2 14 A12 12 0 0 1 14 2" fill="none" stroke="#6B7280" strokeWidth="1"/></svg>
-                  <span>Door + swing (inward)</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <span className="inline-block w-8 h-3 border-y border-venflo-text">
-                    <span className="block mx-0.5 my-1 border-t border-venflo-text" />
-                  </span>
-                  <span>Window opening</span>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <span className="inline-block w-8 h-px bg-venflo-text-soft relative">
-                    <span className="absolute -left-1 -top-0.5 w-2 h-2 border-t border-l border-venflo-text-soft transform -rotate-45" />
-                    <span className="absolute -right-1 -top-0.5 w-2 h-2 border-t border-r border-venflo-text-soft transform rotate-45" />
-                  </span>
-                  <span>Dimension line (m)</span>
-                </div>
-              </div>
-              <p className="text-[11px] text-venflo-text-soft leading-relaxed mt-4 bg-venflo-navy-tint rounded-lg p-3">
-                Dimensions update the blueprint live and are saved to your project automatically.
-              </p>
-            </div>
-          )}
+          {rightTab==='venue'&&<>
+            <div className="px-4 pt-4"><label className="block text-[11px] font-bold text-venflo-text-soft">Venue template<select disabled={venue.pending||venue.dirty} value={project?.Proj_VenueTypeID??''} onChange={e=>handleVenueTypeChange(e.target.value)} className="mt-1 w-full rounded-lg border border-venflo-border bg-white px-2 py-2 text-xs text-venflo-text"><option value="">Custom venue</option>{venueTypes.map(vt=><option key={vt.VenuT_ID} value={vt.VenuT_ID}>{vt.VenuT_Name}</option>)}</select></label></div>
+            {resolvedGeometry.limitations.length>0&&<div className="mx-4 mt-3 text-xs text-venflo-text-soft">{resolvedGeometry.limitations.map(line=><p key={line}>{line}</p>)}</div>}
+            {venue.panel}
+          </>}
 
           {/* ASSET TAB — always mounted, hidden while the other tabs are
               active. The placement chat's transcript and per-message Undo live
@@ -1244,7 +1437,14 @@ export default function LayoutEditor() {
           {/* PROPERTIES TAB */}
           {rightTab === 'properties' && (
             <div className="p-4 overflow-y-auto flex-1">
-              {selectedPlacement && selectedAsset ? (
+              {selection.length > 1 ? (
+                <div className="space-y-3 text-xs text-venflo-text-soft">
+                  <p className="text-sm font-bold text-venflo-text">{selection.length} assets selected</p>
+                  <p>Drag to move together. Use arrow keys for precise placement.</p>
+                  <button disabled={historyBusy} onClick={duplicateSelection} className="w-full rounded-lg border border-venflo-border p-2 font-semibold text-venflo-blue disabled:opacity-30">Duplicate selection</button>
+                  <button disabled={historyBusy} onClick={deleteSelection} className="w-full rounded-lg border border-[#F3D3D3] p-2 font-semibold text-venflo-red disabled:opacity-30">Remove selection</button>
+                </div>
+              ) : selectedPlacement && selectedAsset ? (
                 <div>
                   {/* Asset header */}
                   <div className="flex items-center gap-2.5 pb-3.5 border-b border-venflo-border mb-3.5">
@@ -1324,7 +1524,7 @@ export default function LayoutEditor() {
                   </div>
 
                   <button
-                    onClick={() => { dispatch(removePlacementAsync({ projectId: Number(id), placementId: selectedId })); setSelectedId(null); }}
+                    disabled={historyBusy} onClick={deleteSelection}
                     className="w-full py-2.5 bg-venflo-red-tint border border-[#F3D3D3] rounded-lg text-xs font-bold text-venflo-red cursor-pointer hover:bg-[#FADEDE]">
                     Remove Asset
                   </button>
@@ -1336,6 +1536,7 @@ export default function LayoutEditor() {
               )}
             </div>
           )}
+          </div>
         </div>
 
       </div>
@@ -1365,6 +1566,8 @@ export default function LayoutEditor() {
           onSaved={handleVersionSaved}
         />
       )}
+      </div>
+      {editorLoad.blocked&&<EditorLoadingScreen projectName={project.Proj_Name} phase={editorLoad.phase} error={editorLoad.error} onRetry={editorLoad.retry}/>}
     </div>
   );
 }

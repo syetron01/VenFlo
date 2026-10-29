@@ -12,6 +12,7 @@ import heapq
 import io
 import json
 import math
+import re
 from datetime import datetime, timezone
 
 import anyio
@@ -29,6 +30,8 @@ from app.occupancy import (OCCUPANCY_CLASSES, normalize_occupancy_class,
                            occupancy_label)
 from app.ownership import get_owned_project
 from app.venue_types import resolve_geometry
+from app.venue_geometry import room_polygon, structural_floor, structural_placements, placement_polygon
+from shapely.geometry import box, shape, Point
 from database import get_db
 
 router = APIRouter(prefix="/compliance", tags=["compliance"])
@@ -290,7 +293,7 @@ BLOCKING_CATEGORIES = ("Furniture & Seating", "Structures")
 _NEIGHBOURS = ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1))
 
 
-def _distance_field(w, h, sources, rects, obbs=(), cell=TRAVEL_CELL):
+def _distance_field(w, h, sources, rects, obbs=(), cell=TRAVEL_CELL, floor=None):
     """Walking distance from every walkable point to the nearest source.
 
     RA 9514 s 10.2.6 measures travel distance along the *path of travel*, so a
@@ -327,6 +330,9 @@ def _distance_field(w, h, sources, rects, obbs=(), cell=TRAVEL_CELL):
             cx = (i + 0.5) * cell
             x0, x1 = i * cell, (i + 1) * cell
             idx = j * gx + i
+            if floor is not None and not floor.covers(box(x0 + 1e-7, y0 + 1e-7, x1 - 1e-7, y1 - 1e-7)):
+                blocked[idx] = True
+                continue
             # Block on cell/rect *overlap*, not on the centre point being inside.
             # A partition thinner than one cell (a booth wall, a stage edge)
             # sits between sample points and would otherwise be invisible to
@@ -501,7 +507,10 @@ async def _load_engine_inputs(proj_id, db):
 
     # One resolver for project custom geometry > venue template > default room,
     # shared with the simulation loader so both engines measure the same room.
-    geometry = resolve_geometry(project, venue_type)
+    try:
+        geometry = resolve_geometry(project, venue_type)
+    except (ValueError, TypeError, IndexError, KeyError) as exc:
+        raise HTTPException(status_code=422, detail=f"Review the venue structure: {exc}") from exc
     width, height = geometry["width"], geometry["height"]
     doors = geometry["doors"]
     windows = geometry["windows"]
@@ -544,7 +553,9 @@ async def _load_engine_inputs(proj_id, db):
         # Structural columns from the resolved geometry are fixed obstacles:
         # they block walking distances exactly like furniture footprints.
         "columns": geometry["columns"],
+        "partitions": geometry["partitions"],
         "boundary": geometry["boundary"],
+        "floorplan": geometry.get("floorplan"),
         "geometry_source": geometry["geometry_source"],
         "geometry_limitations": geometry["geometry_limitations"],
         "rules": rules,
@@ -588,6 +599,16 @@ def _evaluate(proj_id, inputs):
     rules = inputs["rules"]
     placements = inputs["placements"]
     occupancy = inputs.get("occupancy", inputs["project"].Proj_Occupancy or 0)
+    architecture=(inputs.get('boundary') or {}).get('architecture') or {}
+    active_spaces=[s for s in architecture.get('spaces',[]) if s.get('active') and s.get('use')!='outdoor']
+    multi_space=len(active_spaces)>1
+    internal_openings=[o for o in architecture.get('openings',[]) if not o.get('external') and o.get('kind')!='window' and o.get('usable')]
+    # Internal apertures are checked for configured width/approach clearance,
+    # but remain absent from the final exterior exit count and separation.
+    clearance_doors=doors+internal_openings
+    def space_for(p):
+        center=Point(p['x']+p['w']/2,p['y']+p['h']/2)
+        return next((s['id'] for s in active_spaces if shape(s['polygon']).covers(center)),None)
 
     violations = []  # dicts to insert
     checks = []      # summary entries
@@ -606,9 +627,8 @@ def _evaluate(proj_id, inputs):
                      if p["category"] in BLOCKING_CATEGORIES and not _axis_aligned(p)]
     # Structural columns from the venue template are fixed obstacles: a walker
     # goes around them exactly like a table, so travel and coverage paths bend.
-    for column in inputs.get("columns") or []:
-        blocking_rects.append((float(column["x"]), float(column["y"]),
-                               float(column["width"]), float(column["height"])))
+    floor = structural_floor(W, H, inputs.get("boundary"), inputs.get("columns"), inputs.get("partitions"))
+    physical_area = floor.area
 
     def emit(rule, severity, x, y, description, frcode_id=None):
         violations.append({
@@ -624,16 +644,23 @@ def _evaluate(proj_id, inputs):
     def level_of(rule):
         return "critical" if rule.Frcode_ComplianceLevel == "mandatory" else "warning"
 
+    outside = [p for p in placements if not floor.buffer(1e-7).covers(placement_polygon(p))]
+    for p in outside:
+        emit(None, "critical", p["x"] + p["w"] / 2, p["y"] + p["h"] / 2,
+             f"'{p['label']}' extends outside the venue outline or overlaps fixed structure. Review its placement.")
+    checks.append({"rule_id": "geometry", "metric": "Venue_Geometry", "title": "Venue footprint and fixed structure",
+                   "status": "fail" if outside else "pass", "detail": f"{len(outside)} placement(s) outside usable floor."})
+
     # ---- 1. fr1 Exit Width ----
     rule = rules.get("Exit_Width_Min")
     if rule:
         fails = 0
-        for door in doors:
+        for door in clearance_doors:
             if door["width"] < float(rule.Frcode_Value):
                 fails += 1
                 cx, cy = _door_center(door, W, H)
                 emit(rule, level_of(rule), cx, cy,
-                     f"Door on the {door.get('wall')} wall is {door['width']}m wide — below the {float(rule.Frcode_Value)}m minimum ({rule.Frcode_Section}).")
+                     f"Door at {door.get('wall') or 'edge ' + str(int(door.get('edge', 0)) + 1)} is {door['width']}m wide — below the {float(rule.Frcode_Value)}m minimum ({rule.Frcode_Section}).")
         checks.append({"rule_id": "fr1", "metric": "Exit_Width_Min", "title": rule.Frcode_Title,
                        "status": "fail" if fails else "pass",
                        "detail": f"{fails} door(s) below minimum" if fails else "All doors meet the minimum width."})
@@ -650,6 +677,7 @@ def _evaluate(proj_id, inputs):
         for i in range(len(aisle_objects)):
             for j in range(i + 1, len(aisle_objects)):
                 a, b = aisle_objects[i], aisle_objects[j]
+                if multi_space and space_for(a)!=space_for(b):continue
                 gap = _aisle_gap(a["x"], a["y"], a["w"], a["h"], a.get("rotation") or 0,
                                  b["x"], b["y"], b["w"], b["h"], b.get("rotation") or 0)
                 if gap is not None and gap < required:
@@ -671,7 +699,7 @@ def _evaluate(proj_id, inputs):
     if rule:
         fails = 0
         required = float(rule.Frcode_Value)
-        for door in doors:
+        for door in clearance_doors:
             ax, ay, bx, by = _door_segment(door, W, H)
             for p in clearance_objects:
                 d = _dist_point_obb((ax + bx) / 2, (ay + by) / 2,
@@ -680,7 +708,7 @@ def _evaluate(proj_id, inputs):
                 if d < required:
                     fails += 1
                     emit(rule, level_of(rule), p["x"] + p["w"] / 2, p["y"] + p["h"] / 2,
-                         f"'{p['label']}' is {d:.2f}m from the door on the {door.get('wall')} wall — inside the {required}m exit clearance zone ({rule.Frcode_Section}).")
+                         f"'{p['label']}' is {d:.2f}m from the door at {door.get('wall') or 'edge ' + str(int(door.get('edge', 0)) + 1)} — inside the {required}m exit clearance zone ({rule.Frcode_Section}).")
         checks.append({"rule_id": "fr3", "metric": "Exit_Clearance_Min", "title": rule.Frcode_Title,
                        "status": "fail" if fails else "pass",
                        "detail": f"{fails} obstruction(s) in exit clearance zones" if fails else "Exit clearance zones are clear."})
@@ -689,9 +717,12 @@ def _evaluate(proj_id, inputs):
 
     # ---- 4. fr4 Occupant Load ----
     rule = rules.get("Occupant_Load_Factor")
-    if rule:
+    if multi_space:
+        checks.append({'rule_id':'fr4','metric':'Occupant_Load_Factor','title':'Occupant Load Factor',
+                       'status':'not_evaluated','detail':'Assign and verify occupant load and occupancy classification per room; a single facility-wide factor cannot establish room capacity.'})
+    elif rule:
         factor = float(rule.Frcode_Value)
-        max_occupancy = int((W * H) / factor)
+        max_occupancy = int(physical_area / factor)
         if occupancy > max_occupancy:
             emit(rule, level_of(rule), W / 2, H / 2,
                  f"Occupant load of {occupancy} exceeds the maximum of {max_occupancy} for this floor area at {factor} sqm/person ({rule.Frcode_Section}).")
@@ -715,7 +746,7 @@ def _evaluate(proj_id, inputs):
         egress_segs = [_door_segment(d, W, H) for d in (exit_doors or doors)]
         if egress_segs:
             dist, blk, gx, gy, cs = _distance_field(W, H, egress_segs, blocking_rects,
-                                                    obbs=blocking_obbs)
+                                                    obbs=blocking_obbs, floor=floor)
             worst, worst_idx, unreachable, unreachable_idx = _worst_reachable(dist, blk)
             if worst > required and worst_idx is not None:
                 wx, wy = _cell_center(worst_idx, gx, cs)
@@ -789,7 +820,7 @@ def _evaluate(proj_id, inputs):
             if ext_doors:
                 access_dist, access_blk, agx, agy, acs = _distance_field(
                     W, H, [_door_segment(d, W, H) for d in ext_doors],
-                    blocking_rects, obbs=blocking_obbs)
+                    blocking_rects, obbs=blocking_obbs, floor=floor)
                 for e in extinguishers:
                     ex, ey = e["x"] + e["w"] / 2, e["y"] + e["h"] / 2
                     i, j = int(ex // acs), int(ey // acs)
@@ -811,7 +842,7 @@ def _evaluate(proj_id, inputs):
             ext_points = [(e["x"] + e["w"] / 2, e["y"] + e["h"] / 2) for e in extinguishers]
             dist, blk, gx, gy, cs = _distance_field(
                 W, H, [(px, py, px, py) for px, py in ext_points], blocking_rects,
-                obbs=blocking_obbs)
+                obbs=blocking_obbs, floor=floor)
             worst, worst_idx, unreachable, unreachable_idx = _worst_reachable(dist, blk)
             if worst > permissive and worst_idx is not None:
                 fails += 1
@@ -857,13 +888,18 @@ def _evaluate(proj_id, inputs):
                        "detail": "Extinguisher rules not configured — coverage cannot be evaluated."})
 
     # ---- 7. fr7 Dead-End (dormant — single room) ----
+    has_corridors=any(s.get('use') in ('corridor','foyer') for s in active_spaces)
     checks.append({"rule_id": "fr7", "metric": "DeadEnd_Corridor_Max", "title": "Dead-End Corridor Limit",
-                   "status": "pass", "detail": "No corridors in this layout — rule dormant."})
+                   "status": "not_evaluated" if has_corridors else "pass",
+                   "detail": "Corridor dead ends require a verified route-based assessment." if has_corridors else "No corridors in this layout — rule dormant."})
 
     # ---- 8. d1 Number of Exits (derived) ----
     required_exits = 2 if occupancy < 500 else 3 if occupancy < 1000 else 4
     exit_count = len(exit_doors)
-    if exit_count < required_exits:
+    if multi_space:
+        checks.append({'rule_id':'d1','metric':'Number_Of_Exits','title':'Number of Exits','status':'not_evaluated',
+                       'detail':f'{exit_count} exterior openings identified. Room-level exit requirements and shared-route independence need assessment; internal doors are excluded from this count.'})
+    elif exit_count < required_exits:
         emit(None, "critical", W / 2, H / 2,
              f"Only {exit_count} exit door(s) placed — occupant load of {occupancy} requires at least {required_exits} exits (RA 9514 RIRR 2019, Rule 10).", None)
         checks.append({"rule_id": "d1", "metric": "Number_Of_Exits", "title": "Number of Exits",
@@ -873,9 +909,12 @@ def _evaluate(proj_id, inputs):
                        "status": "pass", "detail": f"{exit_count} exits — requirement met."})
 
     # ---- 9. d2 Exit Separation (derived) ----
-    if len(exit_doors) >= 2:
+    if multi_space:
+        checks.append({'rule_id':'d2','metric':'Exit_Separation','title':'Exit Separation','status':'not_evaluated',
+                       'detail':'A facility bounding diagonal does not establish exit separation for each enclosed room.'})
+    elif len(exit_doors) >= 2:
         centers = [_door_center(d, W, H) for d in exit_doors]
-        best_pair, best_dist = None, 0.0
+        best_pair, best_dist = (centers[0], centers[1]), 0.0
         for i in range(len(centers)):
             for j in range(i + 1, len(centers)):
                 d = math.hypot(centers[i][0] - centers[j][0], centers[i][1] - centers[j][1])
@@ -908,22 +947,24 @@ def _evaluate(proj_id, inputs):
         rows = {}
         for p in seating:
             key = None
+            room_id=(space_for(p) or '') if multi_space else ''
             for rk in rows:
-                if abs(rk - p["y"]) <= 0.5:
+                if rk[0]==room_id and abs(rk[1] - p["y"]) <= 0.5:
                     key = rk
                     break
             if key is None:
-                key = p["y"]
+                key = (room_id,p["y"])
                 rows[key] = []
             rows[key].append(p)
         sorted_rows = sorted(rows.items())
         for (ry1, row1), (ry2, row2) in zip(sorted_rows, sorted_rows[1:]):
+            if ry1[0]!=ry2[0]:continue
             h1 = max(p["h"] for p in row1)
             h2 = max(p["h"] for p in row2)
-            gap = (ry2 - h2 / 2) - (ry1 + h1 / 2)
+            gap = (ry2[1] - h2 / 2) - (ry1[1] + h1 / 2)
             if 0 < gap < 0.83:
                 row_fails += 1
-                emit(None, "warning", W / 2, (ry1 + ry2) / 2,
+                emit(None, "warning", W / 2, (ry1[1] + ry2[1]) / 2,
                      f"Back-to-back seating row spacing is {gap:.2f}m — below the 0.83m minimum (RA 9514 RIRR 2019).", None)
     checks.append({"rule_id": "d3", "metric": "Seating_Row_Spacing", "title": "Seating Row Spacing",
                    "status": "warn" if row_fails else "pass",
@@ -933,6 +974,8 @@ def _evaluate(proj_id, inputs):
     critical = sum(1 for v in violations if v["Vltn_Severity"] == "critical")
     warning = sum(1 for v in violations if v["Vltn_Severity"] == "warning")
     score = max(0, 100 - (critical * 15 + warning * 5))
+    unevaluated=[c for c in checks if c['status']=='not_evaluated']
+    if unevaluated:score=None
 
     # The occupant-load numbers are meaningless without the classification they
     # were computed under, so they always travel together.
@@ -943,16 +986,18 @@ def _evaluate(proj_id, inputs):
         "occupant_load": occupancy,
         "occupancy_class": occ_class,
         "occupancy_class_label": occupancy_label(occ_class),
-        "load_factor": float(load_rule.Frcode_Value) if load_rule else None,
-        "max_occupant_load": int((W * H) / float(load_rule.Frcode_Value)) if load_rule else None,
+        "load_factor": float(load_rule.Frcode_Value) if load_rule and not multi_space else None,
+        "max_occupant_load": int(physical_area / float(load_rule.Frcode_Value)) if load_rule and not multi_space else None,
+        "floor_area": round(physical_area, 2),
         "obstructions": len(violations),
         "score": score,
+        "assessment_complete":not unevaluated,
         "checks": checks,
         "travel_trace": travel_trace,
         # How the room was resolved and what about it is unverified. The UI uses
         # this to say whether the layout rests on template or default geometry.
         "geometry_source": inputs.get("geometry_source", "default"),
-        "geometry_limitations": list(inputs.get("geometry_limitations") or []),
+        "geometry_limitations": list(inputs.get("geometry_limitations") or [])+[c['detail'] for c in unevaluated],
     }
     return violations, summary
 
@@ -977,7 +1022,7 @@ async def apply_check_state(proj_id, violations, summary, db):
     # (Safe / Warning / Violation) from the same run.
     if any(v.get("Vltn_Severity") == "critical" for v in violations):
         summary["status"] = "violation"
-    elif violations:
+    elif violations or summary.get('assessment_complete') is False:
         summary["status"] = "warning"
     else:
         summary["status"] = "safe"
@@ -1173,6 +1218,177 @@ def compliance_citations(rule, articles) -> list[dict]:
     return out
 
 
+def compliance_project_answer_facts(inputs, violations, summary, articles, query="") -> dict:
+    """Bounded, live project context for broad layout and fire-code questions."""
+    project = inputs["project"]
+    rules = sorted(inputs["rules"].values(), key=lambda rule: rule.Frcode_Title.lower())
+    placements = inputs["placements"]
+    query_terms = [word for word in re.findall(r"[a-z0-9]+", query.lower()) if len(word) >= 4]
+    placements = sorted(
+        placements,
+        key=lambda placement: sum(
+            1 for term in query_terms
+            if term in f"{placement['label']} {placement['name']} {placement['category']}".lower()
+        ),
+        reverse=True,
+    )
+    return {
+        "project": {
+            "name": project.Proj_Name,
+            "venue_name": project.Proj_VenueName,
+            "occupancy_class": normalize_occupancy_class(project.Proj_OccupancyClass),
+            "expected_occupancy": int(inputs.get("occupancy") or 0),
+        },
+        "layout": {
+            "width_m": inputs["width"],
+            "height_m": inputs["height"],
+            "floor_area_sqm": round(inputs["width"] * inputs["height"], 2),
+            "geometry_source": inputs.get("geometry_source"),
+            "geometry_limitations": inputs.get("geometry_limitations") or [],
+            "boundary": inputs.get("boundary"),
+            "doors": inputs["doors"][:30],
+            "windows": inputs["windows"][:30],
+            "columns": (inputs.get("columns") or [])[:30],
+            "placements": [
+                {
+                    "label": placement["label"],
+                    "asset": placement["name"],
+                    "category": placement["category"],
+                    "x_m": placement["x"],
+                    "y_m": placement["y"],
+                    "width_m": placement["w"],
+                    "height_m": placement["h"],
+                    "rotation_degrees": placement["rotation"],
+                }
+                for placement in placements[:50]
+            ],
+            "placements_omitted": max(0, len(placements) - 50),
+        },
+        "current_compliance": {
+            "score": summary["score"],
+            "checks": summary["checks"][:30],
+            "travel_trace": summary.get("travel_trace"),
+            "active_violations": [
+                {
+                    "severity": violation["Vltn_Severity"],
+                    "description": violation["Vltn_Description"],
+                    "x_m": violation.get("Vltn_X"),
+                    "y_m": violation.get("Vltn_Y"),
+                    "rule_id": violation.get("Frcode_ID"),
+                }
+                for violation in violations[:40]
+            ],
+            "violations_omitted": max(0, len(violations) - 40),
+        },
+        "applicable_fire_code_rules": [
+            {
+                "title": rule.Frcode_Title,
+                "metric": rule.Frcode_Metric,
+                "threshold": float(rule.Frcode_Value),
+                "unit": rule.Frcode_Unit,
+                "operator": rule.Frcode_Operator,
+                "section": rule.Frcode_Section,
+                "description": rule.Frcode_Description,
+                "compliance_level": rule.Frcode_ComplianceLevel,
+                "occupancy_class": rule.Frcode_OccupancyClass,
+            }
+            for rule in rules[:40]
+        ],
+        "fire_code_knowledge_base": [
+            {
+                "title": article.FrcA_Title,
+                "section": article.FrcA_Section,
+                "plain_text": (article.FrcA_PlainText or "")[:1200],
+                "why": (article.FrcA_Why or "")[:300],
+                "how_checked": (article.FrcA_HowChecked or "")[:300],
+                "verification": article.FrcA_Verification,
+                "source_url": article.FrcA_SourceUrl,
+            }
+            for article in articles[:8]
+        ],
+    }
+
+
+async def _relevant_compliance_articles(query: str, history, db):
+    """Retrieve related code articles by question/history terms, with a small fallback set."""
+    stop_words = {
+        "about", "after", "also", "does", "from", "have", "into", "layout", "many",
+        "maximum", "minimum", "more", "much", "that", "them", "then", "there", "these",
+        "this", "what", "when", "where", "which", "with", "would", "your", "firecode",
+    }
+    conversation = " ".join(
+        [query, *(turn.content for turn in (history or [])[-4:])]
+    ).lower()
+    terms = list(dict.fromkeys(
+        word for word in re.findall(r"[a-z0-9]+", conversation)
+        if len(word) >= 4 and word not in stop_words
+    ))[:8]
+    if terms:
+        matches = []
+        for term in terms:
+            pattern = f"%{term}%"
+            matches.extend((
+                FireCodeArticle.FrcA_Title.ilike(pattern),
+                FireCodeArticle.FrcA_PlainText.ilike(pattern),
+                FireCodeArticle.FrcA_Why.ilike(pattern),
+            ))
+        statement = (
+            select(FireCodeArticle)
+            .where(or_(*matches))
+            .order_by(FireCodeArticle.FrcA_IsPinned.desc(), FireCodeArticle.FrcA_Order)
+            .limit(8)
+        )
+    else:
+        statement = (
+            select(FireCodeArticle)
+            .order_by(FireCodeArticle.FrcA_IsPinned.desc(), FireCodeArticle.FrcA_Order)
+            .limit(5)
+        )
+    result = await db.execute(statement)
+    return result.scalars().all()
+
+
+def compliance_context_citations(query: str, inputs, articles, preferred_metric=None) -> list[dict]:
+    """Cite a few rules and articles that best match the broad answer context."""
+    terms = [word for word in re.findall(r"[a-z0-9]+", query.lower()) if len(word) >= 4]
+    ranked = []
+    for rule in inputs["rules"].values():
+        text = " ".join((rule.Frcode_Title or "", rule.Frcode_Metric or "", rule.Frcode_Description or "")).lower()
+        score = sum(1 for term in terms if term in text)
+        if rule.Frcode_Metric == preferred_metric:
+            score += 10
+        ranked.append((score, rule))
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    if not ranked:
+        return []
+    selected = [rule for score, rule in ranked if score > 0][:3]
+    if not selected:
+        selected = [rule for _, rule in ranked[:3]]
+
+    candidates = [{
+        "title": rule.Frcode_Title,
+        "section": rule.Frcode_Section,
+        "metric": rule.Frcode_Metric,
+        "value": float(rule.Frcode_Value),
+        "unit": rule.Frcode_Unit,
+    } for rule in selected]
+    candidates.extend({
+        "title": article.FrcA_Title,
+        "section": article.FrcA_Section,
+        "metric": article.FrcA_Metric,
+        "value": None,
+        "unit": None,
+    } for article in (articles or [])[:3])
+
+    seen, citations = set(), []
+    for candidate in candidates:
+        key = str(candidate["title"] or "").strip().lower()
+        if key and key not in seen:
+            seen.add(key)
+            citations.append(candidate)
+    return citations[:6]
+
+
 @router.post("/projects/{proj_id}/nlp-query", response_model=NlpQueryResponse)
 async def nlp_query(
     proj_id: int,
@@ -1180,13 +1396,12 @@ async def nlp_query(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Keyword-based rule lookup grounded in the live FireCodeRule values.
+    """Answer fire-code and project-layout questions without changing the layout.
 
-    Answers about rules — plus, when the question maps to one, this layout's
-    unresolved violations for that rule and the knowledge-base articles linked
-    to it. Gemini phrases those same facts when a key is configured; on no key
-    or any model failure the deterministic text is returned unchanged and
-    `answer_source` says which path answered. Never changes the layout.
+    Gemini gets a fresh engine evaluation, current geometry and placements,
+    active applicable rules, and question-relevant knowledge-base articles.
+    Without Gemini (or if it fails), the deterministic keyword rule response is
+    retained as a limited fallback.
     """
     project = await get_owned_project(proj_id, current_user.User_ID, db)
     rules_result = await db.execute(select(FireCodeRule).where(FireCodeRule.Frcode_IsActive == True))
@@ -1233,15 +1448,24 @@ async def nlp_query(
             articles = articles_result.scalars().all()
             citations = compliance_citations(rule, articles)
 
-            from app.assistant import llm
-            if llm.available():
-                history = [{"role": turn.role, "content": turn.content}
-                           for turn in body.history]
-                facts = compliance_answer_facts(rule, articles, violations, body.query)
-                phrased = await llm.compose_compliance_answer(body.query, facts, history)
-                if phrased:
-                    resp = phrased
-                    answer_source = "gemini"
+    # The keyword table remains a no-key fallback. When AI is available, every
+    # question receives the current project geometry, a fresh engine verdict,
+    # all applicable rule thresholds, and relevant code articles so the model
+    # can handle natural language beyond those legacy keywords.
+    from app.assistant import llm
+    if llm.available():
+        inputs = await _load_engine_inputs(proj_id, db)
+        live_violations, live_summary = _evaluate(proj_id, inputs)
+        articles = await _relevant_compliance_articles(body.query, body.history, db)
+        facts = compliance_project_answer_facts(
+            inputs, live_violations, live_summary, articles, body.query
+        )
+        history = [{"role": turn.role, "content": turn.content} for turn in body.history]
+        phrased = await llm.compose_compliance_answer(body.query, facts, history)
+        if phrased:
+            resp = phrased
+            answer_source = "gemini"
+            citations = compliance_context_citations(body.query, inputs, articles, metric)
 
     return NlpQueryResponse(query=body.query, response=resp,
                             answer_source=answer_source, citations=citations)

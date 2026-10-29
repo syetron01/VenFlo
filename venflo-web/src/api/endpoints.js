@@ -76,6 +76,7 @@ export const projectApi = {
 // CANVAS (assets, venue types, placements)
 // ================================================================
 export const canvasApi = {
+  previewStructure: (id, body) => apiFetch(`/canvas/projects/${id}/structure/preview`, { method: 'POST', body }),
   prepareArtwork: (payload) => apiFetch('/canvas/artwork', { method: 'POST', body: payload }),
   listAssets: (category) =>
     apiFetch(`/canvas/assets${category ? `?category=${encodeURIComponent(category)}` : ''}`),
@@ -204,6 +205,22 @@ export const captureApi = {
   generate: (projId) => apiFetch(`/capture/projects/${projId}/generate`, { method: 'POST' }),
 
   apply: (projId) => apiFetch(`/capture/projects/${projId}/apply`, { method: 'POST' }),
+  chooseSource: (projId, kind, discard = false) => apiFetch(`/capture/projects/${projId}/source`, {
+    method: 'PUT', body: { kind, discard },
+  }),
+};
+
+export const blueprintApi = {
+  upload: (id, file, revision, sourceKind) => {
+    const body = new FormData();
+    body.append('file', file); body.append('revision', String(revision)); body.append('source_kind', sourceKind);
+    return apiFetch(`/capture/projects/${id}/blueprint/image`, { method: 'POST', body });
+  },
+  prepare: (id, body) => apiFetch(`/capture/projects/${id}/blueprint/prepare`, { method: 'PUT', body }),
+  analyze: (id, revision) => apiFetch(`/capture/projects/${id}/blueprint/analyze`, { method: 'POST', body: { revision } }),
+  save: (id, body) => apiFetch(`/capture/projects/${id}/blueprint/draft`, { method: 'PUT', body }),
+  generate: (id, revision) => apiFetch(`/capture/projects/${id}/blueprint/generate`, { method: 'POST', body: { revision } }),
+  apply: (id, revision, approve = false) => apiFetch(`/capture/projects/${id}/blueprint/apply`, { method: 'POST', body: { revision, approve } }),
 };
 
 // ================================================================
@@ -278,7 +295,18 @@ export const notificationApi = {
 // SIMULATION
 // ================================================================
 export const simulationApi = {
-  create: (projId, data) => apiFetch(`/simulation/projects/${projId}/runs`, { method: 'POST', body: data }),
+  create: (projId, data) => apiFetch(`/simulation/projects/${projId}/jobs`, {
+    method: 'POST', body: data, signal: AbortSignal.timeout(30_000),
+  }),
+
+  latestJob: (projId) => apiFetch(`/simulation/projects/${projId}/jobs/latest`, { signal: AbortSignal.timeout(15_000) }),
+  job: (projId, jobId) => apiFetch(`/simulation/projects/${projId}/jobs/${jobId}`, { signal: AbortSignal.timeout(15_000) }),
+  cancelJob: (projId, jobId) => apiFetch(`/simulation/projects/${projId}/jobs/${jobId}/cancel`, {
+    method: 'POST', signal: AbortSignal.timeout(15_000),
+  }),
+  jobResult: (projId, jobId) => apiFetch(`/simulation/projects/${projId}/jobs/${jobId}/result`, {
+    signal: AbortSignal.timeout(60_000),
+  }),
 
   list: (projId) => apiFetch(`/simulation/projects/${projId}/runs`),
 

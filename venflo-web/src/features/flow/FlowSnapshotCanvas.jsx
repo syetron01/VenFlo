@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Stage, Layer, Group, Rect, Text, Circle } from 'react-konva';
 import BlueprintVenue from '../canvas/BlueprintVenue';
-import { resolveVenueGeometry } from '../../utils/venueGeometry';
+import { resolveVenueGeometry, venueClip } from '../../utils/venueGeometry';
 import { formatSeconds, heatColor } from './heat';
-import AssetSprite from '../canvas/AssetSprite';
+import AssetFootprint from '../canvas/AssetFootprint';
 
 export default function FlowSnapshotCanvas({
   project,
@@ -13,11 +13,12 @@ export default function FlowSnapshotCanvas({
   heatmap = null,
   bottleneck = null,
   heatmapOn = true,
+  layout = null,
 }) {
   const venueType = project?.Proj_VenueTypeID
     ? venueTypes.find((vt) => String(vt.VenuT_ID) === String(project.Proj_VenueTypeID))
     : null;
-  const resolvedGeometry = resolveVenueGeometry(project, venueType);
+  const resolvedGeometry = layout?.geometry || resolveVenueGeometry(project, venueType);
   const bpWidth = resolvedGeometry.width;
   const bpHeight = resolvedGeometry.height;
   const bpDoors = resolvedGeometry.doors;
@@ -56,7 +57,7 @@ export default function FlowSnapshotCanvas({
       }} />
       <div className="absolute top-4 left-1/2 -translate-x-1/2 text-[11px] font-bold text-venflo-text-soft tracking-[0.04em] flex items-center gap-1.5 whitespace-nowrap">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 2v20M4.5 6l15 12M19.5 6l-15 12" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
-        {(project?.Proj_VenueName || 'VENUE').toUpperCase()} · POST-RUN SNAPSHOT
+        {(project?.Proj_VenueName || 'VENUE').toUpperCase()} · {layout ? 'SAVED RUN LAYOUT' : 'CURRENT LAYOUT — RUN PLAN NOT SAVED'}
       </div>
 
       {canvasSize.w > 0 && (
@@ -67,31 +68,29 @@ export default function FlowSnapshotCanvas({
                 width={bpWidth} height={bpHeight}
                 doors={bpDoors} windows={bpWindows}
                 columns={resolvedGeometry.columns}
+                partitions={resolvedGeometry.partitions}
                 boundary={resolvedGeometry.boundary}
                 scale={scale}
                 interactive={false}
               />
               {/* Placed assets — read-only */}
-              {placements.map((p) => {
-                const asset = assets.find((as) => String(as.Asset_ID) === String(p.AsstP_AssetID));
+              {(layout?.placements || placements).map((p, index) => {
+                const asset = layout ? p : assets.find((as) => String(as.Asset_ID) === String(p.AsstP_AssetID));
                 if (!asset) return null;
-                const w = (p.AsstP_Width || asset.Asset_Dimensions?.width || 1) * scale;
-                const h = (p.AsstP_Height || asset.Asset_Dimensions?.height || 1) * scale;
+                const w = (p.w || p.AsstP_Width || asset.Asset_Dimensions?.width || 1) * scale;
+                const h = (p.h || p.AsstP_Height || asset.Asset_Dimensions?.height || 1) * scale;
                 return (
-                  <Group key={p.AsstP_ID} x={p.AsstP_X * scale} y={p.AsstP_Y * scale} listening={false}>
+                  <Group key={p.AsstP_ID ?? index} x={(p.x ?? p.AsstP_X) * scale} y={(p.y ?? p.AsstP_Y) * scale} listening={false}>
                     {/* Rotation about the asset centre — what the simulation
                         engine treated as an obstacle when the run was made. */}
-                    <Group x={w / 2} y={h / 2} offsetX={w / 2} offsetY={h / 2}
-                      rotation={p.AsstP_Rotation || 0}>
-                      <AssetSprite asset={asset} width={w} height={h} muted={heatmapOn}
-                        label={p.AsstP_Label || asset.Asset_Name || ''} />
-                    </Group>
+                    <AssetFootprint asset={asset} width={w} height={h} muted={heatmapOn}
+                      rotation={p.rotation ?? p.AsstP_Rotation ?? 0} label={p.label || p.AsstP_Label || asset.Asset_Name || asset.name || ''} />
                   </Group>
                 );
               })}
               {/* Heatmap overlay — one rect per 1 m cell */}
               {heatmapOn && heatmap?.grid && (
-                <Group listening={false}>
+                <Group listening={false} clipFunc={venueClip(resolvedGeometry,scale)}>
                   {heatmap.grid.map((v, i) => {
                     const color = heatColor(heatmap.max > 0 ? v / heatmap.max : 0);
                     if (!color) return null;

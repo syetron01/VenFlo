@@ -55,7 +55,7 @@ export interface ResolvedBlueprint {
   doors: Door[];
   windows: Window[];
   columns: { id?: string; x: number; y: number; width: number; height: number }[];
-  boundary: { kind?: string; points?: number[][] } | null;
+  boundary: import('./ArchitectureVenue').VenueBoundary | null;
   /** 'project' | 'template' | 'default' — where the room came from. */
   source: 'project' | 'template' | 'default';
   /** True when only the last-resort default room was available. */

@@ -4,16 +4,18 @@ flow analytics, heatmap data, export.
 
 Prefix: /simulation
 
-The simulation engine (app/simulation/engine.py) is deterministic: every run
-with the same inputs produces the same outputs. POST /projects/{id}/runs runs
-the engine synchronously (≈1-8 s for 200-600 agents), persists a SimulationRun
-+ FlowAnalyticsReport, stores the full payload (heatmap, timesteps, chart
-series) as JSON under backend/storage/simulation/, and notifies the owner.
+The simulation engine is deterministic. POST /projects/{id}/jobs snapshots a
+validated configuration and starts an isolated worker; status, cancellation
+and recording endpoints support reconnecting without duplicate calculation.
+Completed calculations persist a SimulationRun + FlowAnalyticsReport and the
+full recording. The original /runs POST waits for the same job for old clients.
 """
 
 import io
 import json
 import logging
+import math
+import asyncio
 from functools import partial
 
 import anyio
@@ -29,16 +31,22 @@ from app.notifications.service import in_app_enabled
 from app.ownership import get_owned_project, get_owned_run
 from app.schemas import SimulationCreate, SimulationRunOut
 from app.simulation.engine import (DWELL_DEFAULT, LEGACY_PHASE_ALIASES, SCENARIOS,
-                                  SCENARIO_BUCKETS, SERVICE_FOOD,
-                                  SERVICE_REGISTRATION, build_seats,
+                                  SCENARIO_BUCKETS, SERVICE_FOOD, V0,
+                                  SERVICE_REGISTRATION, build_seats, _obb_corners,
                                   parse_behavior_rules, placement_behavior,
                                   resolve_scenario, resolve_zone_anchors,
                                   run_simulation as run_simulation_builtin)
 from app.simulation.flow_canvas import layout_from_inputs
 from app.simulation.flow_export import build_flow_csv, build_flow_pdf
 from app.simulation.storage import STORAGE_DIR, load_run_payload
+from app.simulation.quality import SimulationGeometryError
+from app.simulation.readiness import layout_readiness
+from app.simulation.event_config import MAX_SIMULATED_PEOPLE, run_horizon_s
+from app.simulation.execution import (ENGINE_NAME, execute, run_simulation_jupedsim)
+from app.simulation.jobs import ACTIVE, manager as job_manager, public_job, write_json, read_json
 from app.venue_types import resolve_geometry
-from database import get_db
+from app.venue_geometry import structural_placements
+from database import get_db, AsyncSessionLocal
 
 logger = logging.getLogger("simulation")
 
@@ -51,16 +59,16 @@ ASSET_GATED_ZONES = ("food", "booth", "stage")
 # Scenario copy shown verbatim by the run-setup UIs.
 SCENARIO_NOTES = {
     "Arrival & Settling": (
-        "Everyone enters, checks in at a desk when one is placed, then takes a seat."
+        "People enter over the configured period, check in where a desk is placed, then move to a seat or standing position."
     ),
     "Circulation & Activity": (
-        "Where each seated occupant goes: only activities with placed assets are offered."
+        "Assign people to placed activities; everyone else remains at their seat or standing position."
     ),
     "Disperse": (
         "Casual end-of-event leaving. No RSET; people still inside are not a safety finding."
     ),
     "Evacuation": (
-        "Emergency egress. RSET is measured; the stay share is reported as not evacuated."
+        "All people are instructed to leave after the assumed pre-movement delay. Full RSET and ASET are not measured."
     ),
 }
 
@@ -81,26 +89,8 @@ router = APIRouter(prefix="/simulation", tags=["simulation"])
 # Engine selection: prefer JuPedSim (academically validated SFM, FZ Jülich);
 # fall back to the builtin SFM when the wheel is unavailable on this
 # interpreter/platform. The engine name is persisted in every run payload.
-try:
-    from app.simulation.engine_jupedsim import run_simulation as run_simulation_jupedsim
-    ENGINE_NAME = "jupedsim"
-except ImportError:
-    run_simulation_jupedsim = None
-    ENGINE_NAME = "builtin-sfm"
-    logger.warning("jupedsim not available — using the builtin SFM engine")
-
-
 def _run_engine(inputs, config):
-    """Run the selected engine, falling back to the builtin on any failure."""
-    if run_simulation_jupedsim is not None:
-        try:
-            return run_simulation_jupedsim(inputs, config)
-        except Exception:
-            logger.warning("jupedsim engine failed — falling back to builtin SFM", exc_info=True)
-    result = run_simulation_builtin(inputs, config)
-    result.setdefault("engine", "builtin-sfm")
-    result.setdefault("engine_model", "social-force-model")
-    return result
+    return execute(inputs, config, preferred=run_simulation_jupedsim, builtin=run_simulation_builtin)
 
 def _parse_json(value, default):
     if value is None:
@@ -136,7 +126,10 @@ async def _load_simulation_inputs(proj_id, db):
     # Same resolver as the compliance loader (see the note above): project
     # custom geometry > venue template > default room, so both engines measure
     # the identical room.
-    geometry = resolve_geometry(project, venue_type)
+    try:
+        geometry = resolve_geometry(project, venue_type)
+    except (ValueError, TypeError, IndexError, KeyError) as exc:
+        raise HTTPException(status_code=422, detail=f"Review the venue structure: {exc}") from exc
     width, height = geometry["width"], geometry["height"]
     doors = geometry["doors"]
     windows = geometry["windows"]
@@ -183,25 +176,7 @@ async def _load_simulation_inputs(proj_id, db):
 
     # Structural columns are fixed obstacles in the crowd model. The engines
     # consume placements as barriers, so a column enters as one with no seats.
-    for column in geometry["columns"]:
-        placements.append({
-            "id": f"column-{column['id']}",
-            "x": float(column["x"]),
-            "y": float(column["y"]),
-            "w": float(column["width"]),
-            "h": float(column["height"]),
-            "rotation": 0,
-            "label": "Structural Column",
-            "category": "Structures",
-            "name": "Structural Column",
-            "seats": 0,
-            "seat_radius": 0,
-            "behavior": "barrier",
-            "role": "barrier",
-            "role_zone": None,
-            "service_s": None,
-            "dwell_s": None,
-        })
+    placements.extend(structural_placements(geometry))
 
     return {
         "project": project,
@@ -210,6 +185,7 @@ async def _load_simulation_inputs(proj_id, db):
         "doors": doors,
         "windows": windows,
         "columns": geometry["columns"],
+        "partitions": geometry["partitions"],
         "boundary": geometry["boundary"],
         "geometry_source": geometry["geometry_source"],
         "geometry_limitations": geometry["geometry_limitations"],
@@ -239,13 +215,16 @@ def _validate_run_config(phase, dist):
         )
     dist = dist or {}
     try:
-        total = sum(float(v or 0) for v in dist.values())
+        values = [float(v) for v in dist.values()]
+        if any(not math.isfinite(v) or v < 0 or v > 100 for v in values):
+            raise ValueError("invalid percentage")
+        total = sum(values)
     except (TypeError, ValueError):
         raise HTTPException(
             status_code=400,
-            detail="Sim_ZoneDistribution values must be numbers",
+            detail="Sim_ZoneDistribution values must be finite percentages between 0 and 100",
         ) from None
-    if total and abs(total - 100.0) > 1.0:
+    if dist and abs(total - 100.0) > 1.0:
         raise HTTPException(
             status_code=400,
             detail="Sim_ZoneDistribution percentages must total 100",
@@ -259,6 +238,43 @@ def _validate_run_config(phase, dist):
                     f"{sorted(allowed)}"),
         )
     return scenario
+
+
+def _asset_effects(placements):
+    """Explain the effective, placement-level behavior consumed by the engines.
+
+    These are model inputs, not observed visitor preferences or guaranteed seat
+    capacity. Every placement remains a collision obstacle in every scenario.
+    """
+    effects = []
+    for p in placements:
+        behavior = placement_behavior(p)
+        role, zone = behavior["type"], behavior["zone"]
+        scenarios = []
+        if role == "seating":
+            scenarios = list(SCENARIOS)
+            action = f"Declares up to {behavior['seats']} seat(s) around its footprint; overlapping or inaccessible seats may be dropped."
+        elif role == "queue" and zone == "registration":
+            scenarios = ["Arrival & Settling"]
+            action = f"Arriving people use the nearest check-in queue; one person is served every {behavior['service_s']:g} seconds. Overflow waits nearby and may skip service."
+        elif role == "queue" and zone == "food":
+            scenarios = ["Circulation & Activity"]
+            action = f"Visitors assigned to the service group use the nearest queue; one person is served here every {behavior['service_s']:g} seconds. Overflow waits nearby and may skip service."
+        elif role == "dwell" and zone == "booth":
+            scenarios = ["Circulation & Activity"]
+            action = f"Visitors assigned to the browsing group tour its stops and wait {behavior['dwell_s']:g} seconds at this one."
+        elif role == "attract" and zone == "stage":
+            scenarios = ["Circulation & Activity"]
+            action = "Visitors assigned to the gathering group move to the nearest gathering point."
+        else:
+            action = "No visitor destination or seats are added."
+        effects.append({
+            "id": p.get("id"), "name": p.get("label") or p.get("name") or "Asset",
+            "role": role, "zone": zone, "activity_scenarios": scenarios,
+            "activity_effect": action,
+            "physical_effect": "Its placed footprint blocks walking and can obstruct a doorway.",
+        })
+    return effects
 
 
 def _build_capabilities(inputs: dict) -> dict:
@@ -284,7 +300,7 @@ def _build_capabilities(inputs: dict) -> dict:
              "type": "exit"},
         ]
     resolved = resolve_zone_anchors(width, height, doors, placements,
-                                    inputs.get("spawn_points") or [])
+                                    inputs.get("spawn_points") or [],inputs.get('boundary'))
 
     def zone_key(key, zone, label, gated=False, **timing):
         """One capability entry, anchored where the run resolver puts the zone."""
@@ -370,20 +386,41 @@ def _build_capabilities(inputs: dict) -> dict:
         },
     ]
 
+    readiness = layout_readiness(inputs, resolved, _obb_corners)
+    for scenario in scenarios:
+        scenario["readiness"] = readiness[scenario["name"]]
+
+    effects = _asset_effects(placements)
+    activity_groups = []
+    for zone, role, label, routing in (
+        ("food", "queue", "Service points", "Visitors use the nearest service point."),
+        ("booth", "dwell", "Browsing stops", "Visitors tour the placed browsing stops."),
+        ("stage", "attract", "Gathering points", "Visitors move to the nearest gathering point."),
+    ):
+        group_assets = [{"id": effect["id"], "name": effect["name"]} for effect in effects
+                        if effect["zone"] == zone and effect["role"] == role]
+        if group_assets:
+            activity_groups.append({"key": zone, "label": label, "routing": routing,
+                                    "assets": group_assets})
+
     rects = [(float(p["x"]), float(p["y"]), float(p["w"]), float(p["h"]),
               float(p.get("rotation") or 0)) for p in placements]
     return {
         "scenarios": scenarios,
+        "asset_effects": effects,
+        "activity_groups": activity_groups,
         "seat_capacity": len(build_seats(placements, width, height, rects)),
         "occupancy": int(inputs.get("occupancy") or 0),
+        "max_simulated_people": MAX_SIMULATED_PEOPLE,
+        "assumed_speed_mps": V0,
+        "base_horizon_s": 300,
     }
 
 
 # ========================================================================
 # RUNS
 # ========================================================================
-@router.post("/projects/{proj_id}/runs", status_code=201)
-async def create_simulation(
+async def _prepare_simulation(
     proj_id: int,
     data: SimulationCreate,
     current_user: User = Depends(require_premium),
@@ -401,36 +438,127 @@ async def create_simulation(
     dist = data.Sim_ZoneDistribution or {}
     scenario = _validate_run_config(data.Sim_EventPhase, dist)
     mult = min(3.0, max(0.25, float(data.Sim_SpeedMultiplier or 1.0)))
+    if data.Sim_DesiredSpeedMps is not None:
+        mult = float(data.Sim_DesiredSpeedMps) / V0
 
     inputs = await _load_simulation_inputs(proj_id, db)
     project = inputs["project"]
+    if any(float(point["x"]) > inputs["width"] or float(point["y"]) > inputs["height"]
+           for point in data.Sim_SpawnPoints):
+        raise HTTPException(status_code=422, detail="Activity anchors must lie inside the venue dimensions")
 
     # Per-run attendee count. The engine caps at MAX_AGENTS and reports both
     # requested_occupancy and agent_count, so an over-large value is surfaced
     # rather than silently truncated.
     if data.Sim_Occupancy is not None:
         inputs["occupancy"] = max(0, min(int(data.Sim_Occupancy), 5000))
+    population = inputs["occupancy"]
+    if population > MAX_SIMULATED_PEOPLE:
+        raise HTTPException(status_code=422, detail=(
+            f"This solver can simulate at most {MAX_SIMULATED_PEOPLE} people in one run. "
+            "Use a smaller explicitly labelled trial or a higher-capacity solver; results cannot represent the full event."))
+
+    timing_fields = {
+        "Sim_ArrivalWindowS": (data.Sim_ArrivalWindowS, "Arrival & Settling"),
+        "Sim_DepartureWindowS": (data.Sim_DepartureWindowS, "Disperse"),
+        "Sim_PreMovementDelayS": (data.Sim_PreMovementDelayS, "Evacuation"),
+    }
+    for label, (value, allowed_scenario) in timing_fields.items():
+        if value is not None and scenario != allowed_scenario:
+            raise HTTPException(status_code=422, detail=f"{label} only applies to {allowed_scenario}.")
+
+    if data.Sim_ActivityCounts is not None:
+        if scenario != "Circulation & Activity" or dist:
+            raise HTTPException(status_code=422, detail="Activity counts require Circulation & Activity without percentage distribution.")
+        allowed = ("food", "booth", "stage")
+        counts = data.Sim_ActivityCounts
+        if any(key not in allowed or isinstance(value, bool) or not isinstance(value, int) or value < 0
+               for key, value in counts.items()):
+            raise HTTPException(status_code=422, detail="Activity counts must be non-negative whole people for placed food, booth, or stage assets.")
+        if sum(counts.values()) > population:
+            raise HTTPException(status_code=422, detail="Activity counts cannot exceed the number of people in the run.")
+        available = {key["key"] for key in
+                     next(s for s in _build_capabilities(inputs)["scenarios"] if s["name"] == scenario)["keys"]
+                     if key.get("available")}
+        if any(value and key not in available for key, value in counts.items()):
+            raise HTTPException(status_code=422, detail="An activity with people assigned needs a placed asset for that activity.")
+        if population:
+            dist = {key: 100.0 * counts.get(key, 0) / population for key in allowed}
+            dist["seated"] = 100.0 * (population - sum(counts.values())) / population
+    if data.Sim_DepartingCount is not None:
+        if scenario != "Disperse" or dist:
+            raise HTTPException(status_code=422, detail="Departing count requires Disperse without percentage distribution.")
+        if data.Sim_DepartingCount > population:
+            raise HTTPException(status_code=422, detail="Departing count cannot exceed the number of people in the run.")
+        if population:
+            dist = {"exit": 100.0 * data.Sim_DepartingCount / population,
+                    "stay": 100.0 * (population - data.Sim_DepartingCount) / population}
+
+    selected = next(s for s in _build_capabilities(inputs)["scenarios"] if s["name"] == scenario)
+    if not selected["readiness"]["ready"]:
+        raise HTTPException(status_code=422, detail=" ".join(
+            f"{issue['message']} {issue['action']}" for issue in selected["readiness"]["blockers"]))
 
     config = {
         "phase": scenario,
         "zone_distribution": dist,
         "speed_multiplier": mult,
         "spawn_points": data.Sim_SpawnPoints or [],
+        "arrival_window_s": data.Sim_ArrivalWindowS,
+        "departure_window_s": data.Sim_DepartureWindowS,
+        "pre_movement_delay_s": data.Sim_PreMovementDelayS,
+        "desired_speed_mps": data.Sim_DesiredSpeedMps,
+        "activity_counts": data.Sim_ActivityCounts,
+        "departing_count": data.Sim_DepartingCount,
+        "seed": data.Sim_Seed,
+        "trial_count": data.Sim_TrialCount,
+        "speed_std_mps": data.Sim_SpeedStdMps,
+        "personal_space_scale": data.Sim_PersonalSpaceScale,
+        "calibration_source": data.Sim_CalibrationSource,
+        "calibration_notes": data.Sim_CalibrationNotes,
     }
-    # Offload to a worker thread: both engines are CPU-bound and must not
-    # block the asyncio event loop.
-    result = await anyio.to_thread.run_sync(_run_engine, inputs, config)
+    config["max_duration_s"] = run_horizon_s(config)
+    return inputs, config
+
+
+@router.post("/projects/{proj_id}/runs", status_code=201)
+async def create_simulation(
+    proj_id: int,
+    data: SimulationCreate,
+    current_user: User = Depends(require_premium),
+    db: AsyncSession = Depends(get_db),
+):
+    """Compatibility endpoint; the web client uses the reconnectable job API."""
+    inputs, config = await _prepare_simulation(proj_id, data, current_user, db)
+    job = await _submit_prepared_job(proj_id, current_user.User_ID, inputs, config)
+    # Keep the original response contract for older clients, but execute in
+    # the same bounded worker as the job API. Disconnecting this request does
+    # not discard or start a second calculation.
+    while job["status"] in ACTIVE:
+        await asyncio.sleep(1)
+        job = await anyio.to_thread.run_sync(lambda: job_manager.store.get(job["id"]))
+    if job["status"] != "completed":
+        raise HTTPException(status_code=422 if job.get("failure", {}).get("type") == "SimulationGeometryError"
+                            else 504 if job["status"] == "timed_out" else 409,
+                            detail=job.get("error") or f"Simulation {job['status']}.")
+    path = job_manager.store.root / job["id"] / "result.json"
+    return await anyio.to_thread.run_sync(lambda: read_json(path))
+
+
+async def _persist_simulation(proj_id, inputs, config, result, project, db):
+    scenario = config["phase"]
+    dist = config["zone_distribution"]
     metrics = result["metrics"]
 
     run = SimulationRun(
         Proj_ID=proj_id,
         Sim_EventPhase=scenario,
         Sim_ZoneDistribution=dist,
-        Sim_SpeedMultiplier=mult,
-        Sim_SpawnPoints=data.Sim_SpawnPoints or [],
+        Sim_SpeedMultiplier=config["speed_multiplier"],
+        Sim_SpawnPoints=config["spawn_points"],
     )
     db.add(run)
-    await db.commit()
+    await db.flush()
     await db.refresh(run)
 
     far = FlowAnalyticsReport(
@@ -469,6 +597,8 @@ async def create_simulation(
     notes = []
     if unseated:
         notes.append(
+            f"{unseated} occupant(s) had no assigned seat; review the arrival counts for admitted and settled people"
+            if result.get("arrival") else
             f"{unseated} occupant(s) had no seat (seating plan holds "
             f"{metrics.get('seat_capacity') or 0}) and were simulated standing")
     if still_seated:
@@ -493,7 +623,8 @@ async def create_simulation(
         if share > 0:
             notes.append(
                 f"no {zone} asset placed — the {zone} zone used the default position")
-    caveats = problems + notes
+    quality_warnings = (result.get("quality") or {}).get("warnings", [])
+    caveats = list(dict.fromkeys(problems + notes + quality_warnings))
     caveat_text = f" Note: {'; '.join(caveats)}." if caveats else ""
 
     # The in-app toggle gates non-critical alerts only. A planner who turned it
@@ -505,30 +636,111 @@ async def create_simulation(
             User_ID=project.Owner_ID,
             Notif_Title="Simulation Completed",
             Notif_Type="simulation",
-            Notif_Severity="warning" if problems else "info",
+            Notif_Severity="warning" if problems or quality_warnings else "info",
             Notif_Message=(
                 f"{project.Proj_Name}: {scenario} flow simulation complete — "
                 f"{round(metrics.get('crowd_reach_percent') or 0, 1)}% of the crowd reached their zone. "
-                f"(engine: {ENGINE_NAME}){caveat_text}"
+                f"(engine: {result['engine']}){caveat_text}"
             ),
             Notif_Action="View Report",
             Notif_ActionLink=f"/planner/projects/{proj_id}/flow-analytics",
         ))
-    await db.commit()
+    await db.flush()
     await db.refresh(far)
 
     # Persist the full payload (heatmap, timesteps, chart series) for later retrieval
     STORAGE_DIR.mkdir(parents=True, exist_ok=True)
-    payload = {**result, "config": config}
-    (STORAGE_DIR / f"run_{run.Sim_ID}.json").write_text(
-        json.dumps(payload), encoding="utf-8"
-    )
+    payload = {**result, "config": config, "layout": layout_from_inputs(inputs)}
+    await anyio.to_thread.run_sync(lambda: write_json(STORAGE_DIR / f"run_{run.Sim_ID}.json", payload))
+    await db.commit()
 
     return {
         "run": _sim_to_response(run),
         "analytics": _far_to_response(far),
+        "layout": payload["layout"],
         **result,
     }
+
+
+async def _persist_job(request, result):
+    """Own the DB session; never reuse a session from an expired HTTP request."""
+    context = request["context"]
+    async with AsyncSessionLocal() as db:
+        project = await get_owned_project(context["project_id"], context["owner_id"], db)
+        return await _persist_simulation(context["project_id"], request["inputs"],
+                                         request["config"], result, project, db)
+
+
+@router.post("/projects/{proj_id}/jobs", status_code=202)
+async def start_simulation_job(
+    proj_id: int, data: SimulationCreate,
+    current_user: User = Depends(require_premium), db: AsyncSession = Depends(get_db),
+):
+    inputs, config = await _prepare_simulation(proj_id, data, current_user, db)
+    return await _submit_prepared_job(proj_id, current_user.User_ID, inputs, config)
+
+
+async def _submit_prepared_job(proj_id, owner_id, inputs, config):
+    snapshot = {key: value for key, value in inputs.items() if key != "project"}
+    try:
+        return await job_manager.submit(proj_id, owner_id, snapshot, config,
+            {"project_id": proj_id, "owner_id": owner_id}, _persist_job)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+async def _owned_job(proj_id, job_id, current_user, db):
+    await get_owned_project(proj_id, current_user.User_ID, db)
+    job = await anyio.to_thread.run_sync(lambda: job_manager.store.get(job_id))
+    if job is None or job["project_id"] != proj_id or job["owner_id"] != current_user.User_ID:
+        raise HTTPException(status_code=404, detail="Simulation job not found")
+    return job
+
+
+@router.get("/projects/{proj_id}/jobs/latest")
+async def latest_simulation_job(
+    proj_id: int, current_user: User = Depends(require_premium), db: AsyncSession = Depends(get_db),
+):
+    await get_owned_project(proj_id, current_user.User_ID, db)
+    job = await anyio.to_thread.run_sync(
+        lambda: job_manager.store.latest(proj_id, current_user.User_ID))
+    return public_job(job) if job else None
+
+
+@router.get("/projects/{proj_id}/jobs/{job_id}")
+async def simulation_job_status(
+    proj_id: int, job_id: str, current_user: User = Depends(require_premium),
+    db: AsyncSession = Depends(get_db),
+):
+    return public_job(await _owned_job(proj_id, job_id, current_user, db))
+
+
+@router.post("/projects/{proj_id}/jobs/{job_id}/cancel")
+async def cancel_simulation_job(
+    proj_id: int, job_id: str, current_user: User = Depends(require_premium),
+    db: AsyncSession = Depends(get_db),
+):
+    job = await _owned_job(proj_id, job_id, current_user, db)
+    if job["status"] == "saving":
+        raise HTTPException(status_code=409, detail="The recording is being saved. It will be ready shortly.")
+    if job["status"] in ACTIVE:
+        job = await anyio.to_thread.run_sync(lambda: job_manager.store.update(
+            job_id, status="cancelled" if job["status"] == "queued" else "cancelling"))
+        if job["status"] == "saving":
+            raise HTTPException(status_code=409, detail="The recording is being saved. It will be ready shortly.")
+    return public_job(job)
+
+
+@router.get("/projects/{proj_id}/jobs/{job_id}/result")
+async def simulation_job_result(
+    proj_id: int, job_id: str, current_user: User = Depends(require_premium),
+    db: AsyncSession = Depends(get_db),
+):
+    job = await _owned_job(proj_id, job_id, current_user, db)
+    if job["status"] != "completed":
+        raise HTTPException(status_code=409, detail="The simulation recording is not ready.")
+    path = job_manager.store.root / job["id"] / "result.json"
+    return await anyio.to_thread.run_sync(lambda: read_json(path))
 
 
 @router.get("/projects/{proj_id}/capabilities")
@@ -598,6 +810,23 @@ async def get_flow_analytics(
     metrics = payload.get("metrics", {})
     response = _far_to_response(far)
     response.update({
+        # Historical DB rows may contain the old travel-time alias and area
+        # placeholder. Neither is a measured RSET/ASET, even on legacy runs.
+        "Far_Rset": None,
+        "Far_Aset": None,
+        "evacuation_travel_time": metrics.get("evacuation_travel_time"),
+        "evacuation_complete": metrics.get("evacuation_complete"),
+        "not_evacuated_count": metrics.get("not_evacuated_count"),
+        "last_exit_time": metrics.get("last_exit_time"),
+        "engine": payload.get("engine"),
+        "layout": payload.get("layout"),
+        "engine_fallback": payload.get("engine_fallback"),
+        "blocked_exits": payload.get("blocked_exits", []),
+        "usable_exit_count": payload.get("usable_exit_count"),
+        "quality": payload.get("quality"),
+        "reproducibility": payload.get("reproducibility"),
+        "trials": payload.get("trials"),
+        "arrival": payload.get("arrival"),
         "heatmap": payload.get("heatmap"),
         "per_minute": payload.get("per_minute", []),
         "zone_anchors": payload.get("zone_anchors"),
@@ -616,6 +845,8 @@ async def get_flow_analytics(
         "unseated_count": metrics.get("unseated_count"),
         "seated_static_count": metrics.get("seated_static_count"),
         "participant_count": metrics.get("participant_count"),
+        "reached_count": metrics.get("reached_count"),
+        "reach_denominator": metrics.get("reach_denominator"),
         "occupant_load": metrics.get("occupant_load"),
         "aset_model": metrics.get("aset_model"),
         "phase": payload.get("phase"),
@@ -659,8 +890,8 @@ async def export_simulation(
     if format == "pdf":
         run = await get_owned_run(run_id, db, current_user.User_ID)
         project = await db.get(Project, run.Proj_ID)
-        # Full post-run snapshot, drawn from the same inputs the engine ran on.
-        layout = layout_from_inputs(await _load_simulation_inputs(run.Proj_ID, db))
+        # A historic heatmap must never be overlaid on the current edited plan.
+        layout = payload.get("layout")
         pdf_bytes = await anyio.to_thread.run_sync(
             partial(build_flow_pdf, payload, run, project, layout=layout))
         return StreamingResponse(
@@ -701,8 +932,8 @@ def _far_to_response(f: FlowAnalyticsReport) -> dict:
         "Far_MaxCrowdCount": f.Far_MaxCrowdCount,
         "Far_NearestExitDist": f.Far_NearestExitDist,
         "Far_GeneratedAt": f.Far_GeneratedAt.isoformat() if f.Far_GeneratedAt else None,
-        "Far_Rset": f.Far_Rset,
-        "Far_Aset": f.Far_Aset,
+        "Far_Rset": None,
+        "Far_Aset": None,
         "Far_CrowdReachPercent": f.Far_CrowdReachPercent,
         "Far_Bottleneck": f.Far_Bottleneck,
     }

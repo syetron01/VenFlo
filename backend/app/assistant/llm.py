@@ -201,8 +201,10 @@ COMPLIANCE_ANSWER_PROMPT = """You are the fire-code compliance assistant inside 
 VenFlo, a floor-planning tool for Philippine MICE events. Answer the planner's \
 question about RA 9514 (the Fire Code of the Philippines) and their current layout.
 
-These facts are the ONLY things you know. They come from the live FireCodeRule \
-rows, the curated Fire Code knowledge base, and this project's stored violations:
+These facts are the ONLY source you may use. They include this project's live \
+geometry and placements, a fresh compliance-engine evaluation, applicable \
+FireCodeRule thresholds, and relevant entries from the curated Fire Code \
+knowledge base:
 
 {facts}
 
@@ -214,7 +216,14 @@ Question: {question}
 Rules you must follow:
 - Use only numbers that appear in the facts. Never estimate, round differently \
 or infer a figure that is not there.
-- Cite the rule section when you quote a threshold.
+- Answer questions about any fact in the current layout or any fire-code rule \
+  in the supplied rule and knowledge-base context; do not require the question \
+  to match a fixed keyword list.
+- Cite the relevant rule or knowledge-base section when available.
+- Clearly distinguish a rule the engine checks from a code topic it does not \
+  evaluate. Do not imply an unimplemented check passed.
+- If a placement or required detail is missing from the supplied facts, say it \
+  is not recorded instead of guessing.
 - If the facts do not answer the question, say so plainly and name what you can \
 answer instead. Do not speculate about the venue or the fire code.
 - You cannot change the layout. Never tell the planner to move, add or remove \
@@ -314,7 +323,7 @@ async def compose_compliance_answer(question, facts, history=None):
     if not available():
         return None
     prompt = COMPLIANCE_ANSWER_PROMPT.format(
-        facts=json.dumps(facts, indent=2)[:6000],
+        facts=json.dumps(facts, indent=2)[:18000],
         history=_history_block(history),
         question=question[:500],
     )

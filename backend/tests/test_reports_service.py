@@ -100,3 +100,29 @@ def test_flow_analytics_requires_a_run():
     validate_report_request("Flow Analytics", "PDF", sim_id=4)
     validate_report_request("Project Statistics", "CSV")
     validate_report_request("Compliance Audit", "PDF")
+
+
+@pytest.mark.parametrize("snapshot", [{"geometry": {"width": 12}, "placements": []}, None])
+def test_flow_report_uses_only_the_saved_run_layout(snapshot, monkeypatch):
+    async def owned_run(*args):
+        return SimpleNamespace(Sim_ID=4, Proj_ID=2, Sim_EventPhase="Evacuation")
+
+    async def far(*args):
+        return object()
+
+    async def freeze(*args, **kwargs):
+        return kwargs["source_run"]
+
+    def build_pdf(payload, run, project, *, layout):
+        assert layout == snapshot
+        return b"%PDF-frozen-plan"
+
+    monkeypatch.setattr(service, "get_owned_run", owned_run)
+    monkeypatch.setattr(service, "_load_far", far)
+    monkeypatch.setattr(service, "_freeze", freeze)
+    monkeypatch.setattr(service, "_load_payload", lambda _: {"layout": snapshot})
+    monkeypatch.setattr(service, "build_flow_pdf", build_pdf)
+    result = asyncio.run(service.generate_report(
+        SimpleNamespace(Proj_ID=2), "Flow Analytics", "PDF",
+        SimpleNamespace(User_ID=1), object(), sim_id=4))
+    assert result == 4

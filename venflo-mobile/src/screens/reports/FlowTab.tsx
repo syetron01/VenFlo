@@ -141,19 +141,15 @@ export default function FlowTab({ projectId, isPremium }: FlowTabProps) {
 
   const fmtNum = (value?: number | null, suffix = '') =>
     value == null ? 'Not measured' : `${Math.round(value * 10) / 10}${suffix}`;
-  const rset = analytics?.Far_Rset ?? null;
-  const aset = analytics?.Far_Aset ?? null;
-
-  /* Stored phase names are rendered verbatim; the only era-aware copy is the
-   * RSET hint, where the legacy `Event Close` label must keep its own name. */
-  const phaseName = analytics?.phase || selectedRun?.Sim_EventPhase || '';
-  const evacuationLabel = phaseName === 'Event Close' ? 'Event Close' : 'Evacuation';
+  const travel = analytics?.evacuation_travel_time ?? null;
 
   const fallbackZones = Object.entries(analytics?.zone_sources ?? {})
     .filter(([zone, source]) => source === 'fallback' && zone in FALLBACK_ZONE_NAMES)
     .map(([zone]) => FALLBACK_ZONE_NAMES[zone] ?? zone);
 
   const limitations = [
+    ...(analytics?.quality?.warnings || []),
+    ...(analytics?.quality?.limitations || []),
     analytics?.requested_occupancy != null &&
     analytics.agent_count != null &&
     analytics.agent_count < analytics.requested_occupancy
@@ -221,14 +217,14 @@ export default function FlowTab({ projectId, isPremium }: FlowTabProps) {
           <SectionHeader title="Measured metrics" />
           <View className="mb-3 flex-row gap-3">
             <MetricCard
-              label="RSET"
-              value={rset == null ? 'Not measured' : `${Math.round(rset * 10) / 10} s`}
-              hint={rset == null ? `Only ${evacuationLabel} runs measure evacuation` : undefined}
+              label="Evacuation travel"
+              value={fmtNum(travel, ' s')}
+              hint="complete evacuation only"
             />
             <MetricCard
               label="ASET"
-              value={aset == null ? 'Not measured' : `${Math.round(aset * 10) / 10} s`}
-              hint={analytics.aset_model ?? 'placeholder model'}
+              value="Not measured"
+              hint="no fire or smoke model"
             />
           </View>
           <View className="mb-3 flex-row gap-3">
@@ -246,14 +242,7 @@ export default function FlowTab({ projectId, isPremium }: FlowTabProps) {
             <MetricCard label="Max crowd (zone)" value={fmtNum(analytics.Far_MaxCrowdCount)} />
             <MetricCard label="Nearest exit" value={fmtNum(analytics.Far_NearestExitDist, ' m')} />
           </View>
-          {rset != null && aset != null ? (
-            <MetricCard
-              label="Evacuation"
-              value={rset < aset ? 'PASS' : 'AT RISK'}
-              tone={rset < aset ? 'green' : 'red'}
-              hint={`RSET ${Math.round(rset * 10) / 10} s vs ASET ${Math.round(aset * 10) / 10} s`}
-            />
-          ) : null}
+          <AppText tone="soft">Travel time measures movement only. Full RSET and ASET are not measured.</AppText>
 
           <SectionHeader title="Limitations" />
           <Card className="p-4">

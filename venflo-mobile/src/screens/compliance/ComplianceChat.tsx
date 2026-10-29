@@ -18,10 +18,10 @@ interface ChatTurn {
 }
 
 const SUGGESTIONS = [
-  'How wide must exits be?',
-  'What is the maximum travel distance?',
-  'How much floor space per person?',
-  'Why is my aisle failing?',
+  'What fire-code issues does this layout have?',
+  'Which items are blocking an exit or aisle?',
+  'Does this layout fit the expected occupancy?',
+  'Where is the stage in the room?',
 ];
 
 /** Turns sent as conversation context — matches the backend's own cap. */
@@ -82,12 +82,12 @@ export default function ComplianceChat({ projectId }: { projectId: number }) {
         <View className="mb-3 flex-row items-center gap-2">
           <IconSpark size={15} color={palette.blue} />
           <AppText variant="body-semibold" className="text-[13px]">
-            Ask about RA 9514
+            Ask about this layout and RA 9514
           </AppText>
         </View>
         <AppText tone="soft" className="mb-3 text-[11px] leading-relaxed">
-          Answers are grounded in the active fire-code rules and the compliance knowledge base —
-          AI-phrased when available, otherwise quoted straight from the rule engine.
+          Ask about placements, exits, occupancy, compliance findings, or fire-code requirements.
+          Answers use this project's current layout and cite related rules or code references.
         </AppText>
 
         {error ? <Banner tone="error" message={error} onDismiss={() => setError('')} /> : null}
@@ -160,7 +160,7 @@ export default function ComplianceChat({ projectId }: { projectId: number }) {
         <View className="mt-3 flex-row items-center gap-2">
           <TextInput
             className="flex-1 rounded-xl border border-venflo-border bg-white px-3.5 py-2.5 font-body text-[13px] text-venflo-text"
-            placeholder="e.g. What is the aisle width minimum?"
+            placeholder="e.g. Is the stage blocking an exit?"
             placeholderTextColor="#9AA1B2"
             value={input}
             onChangeText={setInput}

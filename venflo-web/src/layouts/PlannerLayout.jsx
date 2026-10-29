@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Outlet, NavLink, useNavigate, useLocation, useMatch } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { logout } from '../store/authSlice';
@@ -179,6 +179,11 @@ export default function PlannerLayout() {
   const unreadCount = notifications.filter((n) => !n.Notif_IsRead && n.Notif_UserID === currentUser?.User_ID).length;
 
   const isWorkflowPage = workflowPaths.some((p) => location.pathname.includes(p));
+  const isEditorPage = location.pathname.endsWith('/editor');
+  const [workflowOpen, setWorkflowOpen] = useState(false);
+  const [navigationOpen, setNavigationOpen] = useState(false);
+
+  useEffect(() => { setNavigationOpen(false); }, [location.pathname]);
 
   /* The menu is always there; a section with sub-pages adds its own group. */
   const section = location.pathname.includes('/regulations/')
@@ -235,7 +240,7 @@ export default function PlannerLayout() {
   };
 
   return (
-    <div className="flex h-screen bg-venflo-bg" style={{ fontFamily: "'Inter', -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" }}>
+    <div className="relative flex h-dvh bg-venflo-bg" style={{ fontFamily: "'Inter', -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" }}>
       {/* ========== SIDEBAR ========== */}
       {!isWorkflowPage ? (
         /* Standard sidebar — 220px, white, Dashboard/Projects/Notifications pages */
@@ -303,8 +308,9 @@ export default function PlannerLayout() {
         </aside>
       ) : (
         /* Workflow sidebar — 104px, icon tiles, for Layout Editor / Compliance / Simulation / Flow Analytics */
-        <aside className="w-[104px] min-w-[104px] bg-white border-r border-venflo-border flex flex-col justify-between" style={{ minHeight: '100vh' }}>
-          <div style={{ padding: '20px 0' }} className="flex-1">
+        <aside id="workflow-rail" aria-label="Workflow" inert={!workflowOpen}
+          className={`planner-workflow-rail overflow-hidden bg-white flex flex-col justify-between border-r border-venflo-border ${workflowOpen ? 'is-open' : ''}`}>
+          <div style={{ padding: '20px 0' }} className="flex-1 w-[103px] overflow-y-auto">
             <p className="text-[10.5px] font-bold text-venflo-text-soft tracking-widest uppercase text-center mb-3">Workflow</p>
             {workflowTiles.map((tile) => {
               const IconComp = tileIconMap[tile.icon];
@@ -312,6 +318,7 @@ export default function PlannerLayout() {
                 <NavLink
                   key={tile.label}
                   to={tile.to}
+                  onClick={() => setWorkflowOpen(false)}
                   className={({ isActive }) =>
                     `flex flex-col items-center gap-[7px] py-[14px] px-1 mb-0.5 border-l-[3px] text-[11.5px] font-semibold cursor-pointer text-center leading-tight transition-colors ${
                       isActive
@@ -328,7 +335,7 @@ export default function PlannerLayout() {
           </div>
 
           {/* Profile (compact) */}
-          <div className="flex flex-col items-center gap-2 pt-3.5 pb-3 mx-2.5 border-t border-venflo-border mt-3">
+          <div className="flex flex-col items-center gap-2 pt-3.5 pb-3 mx-2.5 w-[83px] border-t border-venflo-border mt-3">
             <div className="w-[34px] h-[34px] rounded-full bg-venflo-blue text-white flex items-center justify-center text-[13px] font-bold">
               {getInitials()}
             </div>
@@ -343,17 +350,32 @@ export default function PlannerLayout() {
       )}
 
       {/* ========== MAIN AREA ========== */}
-      <div className="flex-1 flex flex-col overflow-hidden" style={{ minWidth: 0 }}>
-        {/* Topnav — exactly matching HTML prototype: navy bg, 64px, no right-side widgets */}
-        <header className="bg-venflo-blue h-16 flex items-center justify-between px-8 text-white flex-shrink-0">
-          <div className="flex items-center gap-9">
+      <div className={`flex-1 flex flex-col overflow-hidden relative ${isWorkflowPage ? 'planner-workspace' : ''}`} style={{ minWidth: 0 }}>
+        {isWorkflowPage && (
+          <button type="button" onClick={() => setWorkflowOpen((open) => !open)}
+            aria-label={workflowOpen ? 'Collapse workflow' : 'Expand workflow'}
+            aria-expanded={workflowOpen} aria-controls="workflow-rail"
+            title={workflowOpen ? 'Collapse workflow' : 'Expand workflow'}
+            style={{ left: workflowOpen ? 104 : 0 }}
+            className="absolute top-1/2 -translate-y-1/2 z-40 flex h-24 w-6 items-center justify-center rounded-r-lg border border-l-0 border-venflo-border bg-white text-venflo-blue shadow-sm transition-[left] duration-200 motion-reduce:transition-none hover:bg-venflo-navy-tint focus-visible:outline-2 focus-visible:outline-venflo-blue">
+            <span className="h-16 w-1 rounded-full bg-venflo-blue/60" aria-hidden="true" />
+          </button>
+        )}
+        {/* Workflow navigation overlays the page; the closed handle reserves a fixed strip. */}
+        <header onKeyDown={(event) => { if (event.key === 'Escape') setNavigationOpen(false); }}
+          className={`planner-topnav ${isWorkflowPage ? 'planner-topnav--notch' : ''} ${navigationOpen ? 'is-open' : ''} bg-venflo-blue text-white flex-shrink-0`}>
+          <button type="button" className="planner-notch-toggle" onClick={() => setNavigationOpen((open) => !open)}
+            aria-expanded={navigationOpen} aria-controls="planner-navigation" aria-label={navigationOpen ? 'Collapse navigation' : 'Expand navigation'}>
+            <span className="h-1 w-24 rounded-full bg-white/60" aria-hidden="true" />
+          </button>
+          <div id="planner-navigation" className="planner-navigation">
             {/* Brand */}
             <div className="flex items-center gap-2.5 font-bold text-[17px] tracking-[0.3px]">
               <BrandShield size={20} />
               VENFLO
             </div>
             {/* Nav links */}
-            <nav className="flex gap-7">
+            <nav aria-label="Main navigation" className="flex flex-wrap gap-x-7 gap-y-1">
               {topnavLinks.map((link) => (
                 <NavLink
                   key={link.to}
@@ -379,12 +401,10 @@ export default function PlannerLayout() {
               ))}
             </nav>
           </div>
-          {/* Right side — intentionally empty (matches HTML prototype) */}
-          <div />
         </header>
 
         {/* Page content */}
-        <main className="flex-1 overflow-auto" style={{ padding: isWorkflowPage ? '20px 24px' : '28px 32px' }}>
+        <main className={`flex-1 min-h-0 ${isEditorPage ? 'planner-editor-main overflow-hidden' : 'overflow-auto'}`} style={isEditorPage ? undefined : { padding: isWorkflowPage ? '20px 24px' : '28px 32px' }}>
           <Outlet />
         </main>
       </div>

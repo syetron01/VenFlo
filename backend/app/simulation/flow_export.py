@@ -4,12 +4,13 @@ Both read the stored run payload written by app/simulation/router.py. The PDF
 carries the full post-run snapshot — venue shell, placed assets and the heat
 overlay, rendered by app/simulation/flow_canvas.py when a layout is supplied
 and falling back to the bare heat grid otherwise. Missing measurements are
-rendered as "Not measured" rather than zero, and the ASET value always
-carries its placeholder-model label.
+rendered as "Not measured" rather than zero. Full RSET and ASET are not
+modelled; travel time and run integrity are reported separately.
 """
 
 import csv
 import io
+from html import escape
 from datetime import datetime, timezone
 
 from reportlab.graphics.charts.linecharts import HorizontalLineChart
@@ -24,6 +25,26 @@ from reportlab.platypus import (KeepTogether, Paragraph, SimpleDocTemplate,
 
 from app.reports.format import csv_cell, display_metric
 from app.simulation.flow_canvas import flow_snapshot_drawing, heat_color
+from app.simulation.quality import qualify_legacy_payload
+from app.simulation.trials import TRIAL_METRICS
+
+
+def calibration_rows(payload):
+    provenance = payload.get("reproducibility") or {}
+    config = payload.get("config") or provenance.get("config") or {}
+    parameters = provenance.get("parameters") or {}
+    rows = [
+        ["Seed", config.get("seed", parameters.get("seed", "Not recorded"))],
+        ["Trials requested", (payload.get("trials") or {}).get("count", config.get("trial_count", 1))],
+        ["Walking speed centre (m/s)", config.get("desired_speed_mps", "Not recorded")],
+        ["Speed standard deviation (m/s)", config.get("speed_std_mps", "Not recorded")],
+        ["Personal-space response multiplier", config.get("personal_space_scale", "Not recorded")],
+        ["Input basis", {"observations": "Venue observations (not independently validated)",
+                        "assumptions": "Planning assumptions"}.get(config.get("calibration_source"), "Not recorded")],
+    ]
+    if config.get("calibration_notes"):
+        rows.append(["Observation source and notes", config["calibration_notes"]])
+    return rows
 
 NAVY = colors.HexColor("#1A2B6D")
 RED = colors.HexColor("#D33B3B")
@@ -50,14 +71,31 @@ METRIC_ROWS = [
     ("Max Crowd Count in Zone", "max_crowd_count", ""),
     ("Average Distance to Nearest Exit (m)", "nearest_exit_dist", ""),
     ("RSET (s)", "rset", ""),
+    ("Complete Evacuation Travel Time (s)", "evacuation_travel_time", ""),
+    ("Last Observed Exit (s)", "last_exit_time", ""),
+    ("Occupants Not Confirmed Outside", "not_evacuated_count", ""),
     ("ASET (s)", "aset", ""),
     ("ASET Model", "aset_model", ""),
     ("Simulation Duration (s)", "sim_seconds", ""),
 ]
 
 
+def arrival_rows(payload):
+    arrival = payload.get("arrival")
+    if not arrival:
+        return []
+    return [[label, arrival.get(key)] for label, key in (
+        ("Arrival - admitted", "admitted"), ("Arrival - seated", "seated"),
+        ("Arrival - standing at destination", "standing"),
+        ("Arrival - still settling inside", "settling"),
+        ("Arrival - waiting to enter", "waiting_to_enter"),
+        ("Arrival - lost through geometry", "lost"),
+        ("Arrival - no standing destination", "without_standing_target"))]
+
+
 def build_flow_csv(payload: dict, run_id: int) -> bytes:
     """Raw metric dump; preserved from the original export for compatibility."""
+    payload = qualify_legacy_payload(payload)
     metrics = payload.get("metrics", {})
     config = payload.get("config", {})
 
@@ -66,9 +104,32 @@ def build_flow_csv(payload: dict, run_id: int) -> bytes:
     writer.writerow(["VenFlo Heat Map Report"])
     writer.writerow(["Run ID", run_id])
     writer.writerow(["Event Phase", csv_cell(payload.get("phase", ""))])
+    writer.writerow(["Engine", csv_cell(payload.get("engine", "unknown"))])
+    writer.writerow(["Run Integrity", (payload.get("quality") or {}).get("status", "unverified")])
+    writer.writerow(["Input SHA256", (payload.get("reproducibility") or {}).get("input_sha256", "")])
     writer.writerow(["Speed Multiplier", config.get("speed_multiplier", "")])
+    for label, value in calibration_rows(payload):
+        writer.writerow([label, csv_cell(value)])
+    trials = payload.get("trials")
+    if trials:
+        writer.writerow(["Trial interpretation", trials["interpretation"]])
+        writer.writerow(["Complete trials", trials["complete_count"]])
+        writer.writerow(["Trial", "Seed", "Engine", "Status", "Not placed", "Lost",
+                         "Not confirmed outside", "Evacuation elapsed (s)", "Input SHA256", "Warnings"])
+        for trial in trials["records"]:
+            m = trial["metrics"]
+            writer.writerow([trial["index"], trial["seed"], csv_cell(trial["engine"]), trial["quality"]["status"],
+                             m.get("spawn_failed_count"), m.get("ejected_count"), m.get("not_evacuated_count"),
+                             m.get("evacuation_elapsed_time"), trial["input_sha256"],
+                             csv_cell("; ".join(trial["quality"].get("warnings") or []))])
+        writer.writerow(["Complete-trial metric", "Sample count", "Mean", "Minimum", "Maximum", "Sample p95"])
+        for key, stats in trials["summary"].items():
+            writer.writerow([TRIAL_METRICS[key], stats["n"], stats["mean"], stats["min"], stats["max"], stats["p95"]])
     writer.writerow([])
     writer.writerow(["Metric", "Value"])
+    writer.writerows(arrival_rows(payload))
+    if payload.get("arrival"):
+        writer.writerow(["Destination completion denominator (requested people)", metrics.get("reach_denominator")])
     writer.writerow(["Venue Occupancy (requested)", metrics.get("requested_occupancy", "")])
     writer.writerow(["Agents Simulated", metrics.get("agent_count", 0)])
     writer.writerow(["Occupant Load (seated + walking)", metrics.get("occupant_load", "")])
@@ -78,12 +139,15 @@ def build_flow_csv(payload: dict, run_id: int) -> bytes:
     writer.writerow(["Occupants Taking Part in the Phase", metrics.get("participant_count", "")])
     writer.writerow(["Agents Not Placed", metrics.get("spawn_failed_count", 0)])
     writer.writerow(["Agents Lost to Geometry", metrics.get("ejected_count", 0)])
-    writer.writerow(["Crowd Reached Zone (%) - of participants",
+    writer.writerow(["Requested arrivals reaching destination (%)" if payload.get("arrival") else "Crowd Reached Zone (%) - of participants",
                      metrics.get("crowd_reach_percent", "")])
     writer.writerow(["Average Time to Zone (s)", metrics.get("avg_time_to_zone", "")])
     writer.writerow(["Max Crowd Count in Zone", metrics.get("max_crowd_count", 0)])
     writer.writerow(["Average Distance to Nearest Exit (m)", metrics.get("nearest_exit_dist", "")])
     writer.writerow(["RSET (s)", metrics.get("rset", "")])
+    writer.writerow(["Complete Evacuation Travel Time (s)", metrics.get("evacuation_travel_time", "")])
+    writer.writerow(["Last Observed Exit (s)", metrics.get("last_exit_time", "")])
+    writer.writerow(["Occupants Not Confirmed Outside", metrics.get("not_evacuated_count", "")])
     writer.writerow(["ASET (s)", metrics.get("aset", "")])
     writer.writerow(["ASET Model", csv_cell(metrics.get("aset_model", ""))])
     writer.writerow(["Simulation Duration (s)", metrics.get("sim_seconds", "")])
@@ -105,14 +169,27 @@ def build_flow_csv(payload: dict, run_id: int) -> bytes:
             z.get("comfort", 0), z.get("registration", 0), z.get("exit", 0),
         ])
     writer.writerow([])
+    if payload.get("arrival"):
+        writer.writerow(["Arrival time (s)", "Admitted", "Seated", "Standing at destination", "Still settling", "Waiting to enter"])
+        for row in payload.get("per_minute", []):
+            state = row.get("arrival") or {}
+            writer.writerow([row.get("t"), *[state.get(key, "") for key in
+                             ("admitted", "seated", "standing", "settling", "waiting_to_enter")]])
+        writer.writerow([])
     writer.writerow(["Zone Distribution (%)", "Value"])
     for k, v in (config.get("zone_distribution") or {}).items():
         writer.writerow([csv_cell(k), v])
+
+    writer.writerow([])
+    writer.writerow(["Limitations"])
+    for line in flow_limitations(payload):
+        writer.writerow([csv_cell(line)])
 
     return buf.getvalue().encode("utf-8")
 
 
 def flow_meta(payload: dict, run) -> dict:
+    payload = qualify_legacy_payload(payload)
     metrics = payload.get("metrics", {})
     return {
         "sim_id": getattr(run, "Sim_ID", None),
@@ -122,6 +199,9 @@ def flow_meta(payload: dict, run) -> dict:
         "rset": metrics.get("rset"),
         "aset": metrics.get("aset"),
         "aset_model": metrics.get("aset_model"),
+        "evacuation_travel_time": metrics.get("evacuation_travel_time"),
+        "quality": payload.get("quality"),
+        "input_sha256": (payload.get("reproducibility") or {}).get("input_sha256"),
     }
 
 
@@ -142,6 +222,8 @@ def flow_limitations(payload: dict) -> list:
     unseated = metrics.get("unseated_count") or 0
     if unseated:
         limitations.append(
+            f"{unseated} occupant(s) had no assigned seat; arrival counts show who entered and settled."
+            if payload.get("arrival") else
             f"{unseated} occupant(s) had no seat and were simulated standing "
             f"(seating plan holds {metrics.get('seat_capacity') or 0}).")
     # A gated activity resolved to its geometric default means the layout had
@@ -164,7 +246,10 @@ def flow_limitations(payload: dict) -> list:
         limitations.append(
             f"ASET uses the '{model}' model, a placeholder function of floor area, "
             "not a fire or smoke model.")
-    return limitations
+    quality = payload.get("quality") or {}
+    limitations.extend(quality.get("warnings") or [])
+    limitations.extend(quality.get("limitations") or [])
+    return list(dict.fromkeys(limitations))
 
 
 def _styles():
@@ -182,8 +267,11 @@ def _styles():
     }
 
 
-def _kv_table(rows, widths):
-    t = Table(rows, colWidths=widths, hAlign="LEFT")
+def _kv_table(rows, widths, repeat_rows=0):
+    style = _styles()["body"]
+    rows = [[Paragraph(escape(str(value if value is not None else "Not recorded")).replace("\n", "<br/>"), style)
+             for value in row] for row in rows]
+    t = Table(rows, colWidths=widths, hAlign="LEFT", repeatRows=repeat_rows)
     t.setStyle(TableStyle([
         ("FONTSIZE", (0, 0), (-1, -1), 8),
         ("TEXTCOLOR", (0, 0), (0, -1), GREY),
@@ -265,10 +353,12 @@ def _run_config_rows(payload, run) -> list:
         ["Event phase", payload.get("phase") or getattr(run, "Sim_EventPhase", None) or "Not recorded"],
         ["Run at", run_at or "Not recorded"],
         ["Engine", payload.get("engine") or "builtin-sfm"],
+        ["Run integrity", (payload.get("quality") or {}).get("status", "unverified")],
+        ["Model revision", (payload.get("reproducibility") or {}).get("model_revision", "Not recorded")],
         ["Speed multiplier", config.get("speed_multiplier", "Not recorded")],
         ["Zone distribution", dist_text],
         ["Spawn points", str(len(config.get("spawn_points") or []))],
-    ]
+    ] + calibration_rows(payload)
 
 
 def _metric_number(value):
@@ -288,6 +378,7 @@ def build_flow_pdf(payload: dict, run, project, layout=None, generated_at=None) 
     """
     st = _styles()
     generated_at = generated_at or datetime.now(timezone.utc)
+    payload = qualify_legacy_payload(payload)
     metrics = payload.get("metrics", {})
     project_name = getattr(project, "Proj_Name", None) or "Untitled project"
 
@@ -309,14 +400,43 @@ def build_flow_pdf(payload: dict, run, project, layout=None, generated_at=None) 
         _kv_table(_run_config_rows(payload, run), [42 * mm, 126 * mm]),
     ]
 
+    trials = payload.get("trials")
+    if trials:
+        story.append(Paragraph("Repeat-trial results", st["h2"]))
+        story.append(Paragraph(f"{trials['complete_count']} of {trials['count']} trials complete. "
+                               + escape(trials["interpretation"]), st["body"]))
+        if not trials["same_engine"]:
+            story.append(Paragraph("Solvers differ across trials. Pooled ranges are unavailable.", st["body"]))
+        rows = [["Trial", "Seed", "Solver", "Status", "Not placed", "Lost", "Evacuation elapsed (s)"]]
+        for trial in trials["records"]:
+            m = trial["metrics"]
+            rows.append([trial["index"], trial["seed"], trial["engine"], trial["quality"]["status"],
+                         m.get("spawn_failed_count"), m.get("ejected_count"), m.get("evacuation_elapsed_time")])
+        story.append(_kv_table(rows, [value * mm for value in (16, 25, 30, 24, 21, 16, 36)], repeat_rows=1))
+        for key, stats in trials["summary"].items():
+            story.append(Paragraph(f"{TRIAL_METRICS[key]}: {stats['min']} - {stats['max']}; "
+                                   f"mean {stats['mean']}; sample p95 {stats['p95']}; n={stats['n']}.", st["small"]))
+        for trial in trials["records"]:
+            for warning in trial["quality"].get("warnings") or []:
+                story.append(Paragraph(f"Trial {trial['index']}: {escape(warning)}", st["small"]))
+
     story.append(Paragraph("2. Measured metrics", st["h2"]))
+    if trials:
+        story.append(Paragraph("The following metrics, snapshot and chart describe trial 1.", st["body"]))
     if not metrics:
         story.append(Paragraph(
             "The stored run data is missing, so no metrics can be shown for this run.",
             st["body"]))
     else:
         rows = [["Metric", "Value"]]
+        rows.extend([[label, display_metric(value)] for label, value in arrival_rows(payload)])
+        if payload.get("arrival"):
+            story.append(Paragraph("Arrival counts describe the end of the run. Destination completion uses all "
+                                   "requested people, including those still waiting to enter. Separate standing "
+                                   "spots are a planning assumption, not a permitted-capacity assessment.", st["body"]))
         for label, key, suffix in METRIC_ROWS:
+            if payload.get("arrival") and key == "crowd_reach_percent":
+                label = "Requested arrivals reaching destination (%)"
             value = metrics.get(key)
             if key == "aset" and value is not None:
                 model = metrics.get("aset_model") or "unspecified model"
@@ -336,16 +456,10 @@ def build_flow_pdf(payload: dict, run, project, layout=None, generated_at=None) 
         ]))
         story.append(t)
 
-    rset = metrics.get("rset")
-    aset = metrics.get("aset")
-    if rset is not None and aset is not None:
-        story.append(Paragraph("3. Evacuation check", st["h2"]))
-        verdict = "RSET within ASET" if rset < aset else "RSET exceeds ASET"
-        story.append(Paragraph(
-            f"<b>{display_metric(rset, ' s')}</b> RSET vs "
-            f"<b>{display_metric(aset, ' s')}</b> ASET - {verdict}. ASET uses the "
-            f"'{metrics.get('aset_model') or 'unspecified'}' placeholder model, not a fire model.",
-            st["body"]))
+    story.append(Paragraph("3. Evacuation interpretation", st["h2"]))
+    story.append(Paragraph(
+        "Travel time measures movement only. Full RSET and ASET are not measured; "
+        "this report does not establish a safe-egress margin or a fire-safety pass.", st["body"]))
 
     heatmap = payload.get("heatmap")
     bottleneck = payload.get("bottleneck")

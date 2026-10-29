@@ -9,7 +9,9 @@
  *
  * All dimensions in props are meters; `scale` is pixels per meter.
  */
-import { Circle, G, Line, Path, Polyline, Rect, Text as SvgText } from 'react-native-svg';
+import { Circle, G, Line, Path, Polyline, Rect, Text as SvgText, Defs, ClipPath } from 'react-native-svg';
+import { useId } from 'react';
+import ArchitectureVenue, { meshPath, type VenueBoundary } from './ArchitectureVenue';
 import { colors, heatColor } from '../../theme/colors';
 import AssetArtwork from './AssetArtwork';
 import type { Bottleneck, Door, HeatmapData, TravelTrace, Window as VenueWindow, ZoneAnchors } from '../../api/types';
@@ -98,6 +100,7 @@ export interface CanvasExitMarker {
 }
 
 interface FloorPlanCanvasProps {
+  boundary?: VenueBoundary | null;
   width: number;
   height: number;
   doors?: Door[];
@@ -125,6 +128,7 @@ interface FloorPlanCanvasProps {
 }
 
 export default function FloorPlanCanvas({
+  boundary,
   width,
   height,
   doors = [],
@@ -148,6 +152,8 @@ export default function FloorPlanCanvas({
   onPressBackground,
 }: FloorPlanCanvasProps) {
   const W = width * scale;
+  const clipId=useId().replace(/:/g,'');
+  const architecture=boundary?.architecture;
   const H = height * scale;
   const t = WALL_T * scale;
   const dim1 = 1.2 * scale;
@@ -192,6 +198,9 @@ export default function FloorPlanCanvas({
 
   return (
     <G>
+      {architecture&&<ArchitectureVenue boundary={boundary} scale={scale} background/>}
+      {boundary?.walkable&&<Defs><ClipPath id={clipId}><Path d={meshPath(boundary.walkable)} scale={scale} clipRule="evenodd"/></ClipPath></Defs>}
+      <G clipPath={boundary?.walkable?`url(#${clipId})`:undefined}>
       {/* Heatmap grid, drawn first so lines/pins sit above it */}
       {heatmap?.grid
         ? heatmap.grid.map((v, i) => {
@@ -213,16 +222,18 @@ export default function FloorPlanCanvas({
           })
         : null}
 
+      </G>
+      {architecture&&<ArchitectureVenue boundary={boundary} scale={scale}/>}
       {/* Empty-room tap target — drawn first so shapes above still win the press */}
       {onPressBackground ? (
         <Rect x={0} y={0} width={W} height={H} fill="transparent" onPress={onPressBackground} />
       ) : null}
 
       {/* Walls */}
-      {WALLS.map((wall) => segs[wall].map(([s, e], i) => wallLine(wall, s, e, `${wall}${i}`)))}
+      {!architecture&&WALLS.map((wall) => segs[wall].map(([s, e], i) => wallLine(wall, s, e, `${wall}${i}`)))}
 
       {/* Doors — leaf, quarter-circle swing arc, jamb ticks, type pill */}
-      {doors.map((door) => {
+      {!architecture&&doors.map((door) => {
         const halfW = (door.width / 2) * scale;
         const typeColor = door.type ? DOOR_TYPE_COLORS[door.type] : null;
         const stroke = typeColor || colors.text;
@@ -347,7 +358,7 @@ export default function FloorPlanCanvas({
       })}
 
       {/* Windows — glazing lines + jamb ticks (offsets point into the room) */}
-      {windows.map((win) => {
+      {!architecture&&windows.map((win) => {
         const halfW = (win.width / 2) * scale;
         const horiz = win.wall === 'bottom' || win.wall === 'top';
         const gx = horiz ? win.position * scale : win.wall === 'left' ? 0 : W;

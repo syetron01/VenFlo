@@ -140,18 +140,22 @@ export default function DragMeasureOverlay({ asset, width, height, placements = 
   ];
 
   /* Nearest other assets (footprint-to-footprint aisle gap) */
-  const neighbors = placements
-    .filter((p) => String(p.id) !== String(asset.id))
-    .map((p) => {
-      const gap = aisleGap(asset, p);
-      if (gap === null) return null;
-      const pcx = (p.x + p.w / 2) * scale;
-      const pcy = (p.y + p.h / 2) * scale;
-      return { p, gap, dist: Math.hypot(pcx - cx, pcy - cy) };
-    })
-    .filter(Boolean)
-    .sort((a, b) => a.dist - b.dist)
-    .slice(0, 2);
+  // Maintain only the nearest two valid aisles. Once two are known, a more
+  // distant placement cannot contribute a guide, so skip its polygon math.
+  const neighbors = [];
+  for (const p of placements) {
+    if (String(p.id) === String(asset.id)) continue;
+    const dx = (p.x + p.w / 2) * scale - cx;
+    const dy = (p.y + p.h / 2) * scale - cy;
+    const dist = dx * dx + dy * dy;
+    if (neighbors.length === 2 && dist >= neighbors[1].dist) continue;
+    const gap = aisleGap(asset, p);
+    if (gap === null) continue;
+    const neighbor = { p, gap, dist };
+    if (!neighbors.length || dist >= neighbors[0].dist) neighbors.splice(1, 0, neighbor);
+    else neighbors.unshift(neighbor);
+    neighbors.length = Math.min(neighbors.length, 2);
+  }
 
   return (
     <Group listening={false}>

@@ -1,5 +1,6 @@
 """Artwork is validated independently of physical asset and behavior data."""
 import base64
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -68,6 +69,10 @@ def test_unknown_keys_are_rejected_and_custom_artwork_can_be_removed():
 def test_old_create_payloads_remain_valid():
     asset = AssetCreate(Asset_Name='Desk', Asset_Category='Structures', Asset_Width=2, Asset_Length=0.6)
     assert asset.Asset_ArtworkKey is None and asset.Asset_ArtworkImage is None
+    assert json.loads(asset.Asset_BehaviorRules) == {"type": "barrier"}
+    legacy = AssetCreate(Asset_Name='Desk', Asset_Category='Structures', Asset_Width=2,
+                         Asset_Length=0.6, Asset_BehaviorRules=None)
+    assert legacy.Asset_BehaviorRules is None
 
 
 def svg(xml):
@@ -170,7 +175,6 @@ def test_invalid_asset_configuration_cannot_be_saved(payload):
 
 
 def test_asset_configuration_is_preserved_with_uploaded_svg():
-    import json
     asset = AssetCreate(Asset_Name='  Custom table  ', Asset_Category='Furniture & Seating',
         Asset_Width=2, Asset_Length=1.2, Asset_IsPro=True,
         Asset_ArtworkImage=svg('<svg viewBox="0 0 100 60"><rect width="100" height="60"/></svg>'),
@@ -179,6 +183,23 @@ def test_asset_configuration_is_preserved_with_uploaded_svg():
     assert asset.Asset_Name == 'Custom table'
     assert json.loads(asset.Asset_BehaviorRules)['custom'] == 'preserved'
     assert json.loads(asset.Asset_Constraints)['notes'] == 'Use beside the stage'
+
+
+@pytest.mark.parametrize('rules', [
+    '{"type":"queue","zone":"stage"}',
+    '{"type":"queue"}',
+    '{"type":"dwell","zone":"food"}',
+    '{"type":"attract","zone":"booth"}',
+    '{"type":"seating","seats":0}',
+    '{"type":"barrier","seats":3}',
+    '{"type":"barrier","service_s":10}',
+    '{"type":"queue","zone":"food","dwell_s":120}',
+    '{"type":"attract","zone":"stage","seats":4}',
+    '{"type":"vendor stall"}',
+])
+def test_admin_cannot_save_a_role_the_simulator_would_ignore(rules):
+    with pytest.raises(ValidationError):
+        AssetUpdate(Asset_BehaviorRules=rules)
 
 
 def test_prepare_upload_is_admin_only_and_reports_unsafe_content_without_echoing_it():

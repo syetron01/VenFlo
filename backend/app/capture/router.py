@@ -77,7 +77,7 @@ def _parse_json(value, default):
         return default
 
 
-async def _get_capture(proj_id, db, create=False):
+async def _get_capture(proj_id, db, create=False, photos_only=False):
     result = await db.execute(
         select(VenueCapture).where(VenueCapture.Proj_ID == proj_id)
         .order_by(VenueCapture.Capture_ID.desc()))
@@ -94,6 +94,8 @@ async def _get_capture(proj_id, db, create=False):
         db.add(capture)
         await db.commit()
         await db.refresh(capture)
+    if photos_only and capture is not None and getattr(capture, "Capture_InputKind", "photos") == "blueprint":
+        raise HTTPException(409, "This is a blueprint session. Use its reviewed blueprint workflow, or explicitly switch to Venue photos.")
     return capture
 
 
@@ -142,6 +144,8 @@ def _stage(capture, photos):
 
 def _capture_response(capture, photos):
     return {
+        "input_kind": getattr(capture, "Capture_InputKind", "photos") or "photos",
+        "blueprint": getattr(capture, "Capture_BlueprintDraft", None),
         "capture_id": capture.Capture_ID,
         "status": capture.Capture_Status,
         "stage": _stage(capture, photos),
@@ -206,7 +210,7 @@ async def reset_session(
 ):
     """Start over: drops the photos and the derived outline for this project."""
     await get_owned_project(proj_id, current_user.User_ID, db)
-    capture = await _get_capture(proj_id, db, create=True)
+    capture = await _get_capture(proj_id, db, create=True, photos_only=True)
     await db.execute(delete(CapturedPhoto).where(CapturedPhoto.Capture_ID == capture.Capture_ID))
     reset_capture(capture)
     await db.commit()
@@ -230,7 +234,7 @@ async def detect_calibration_reference(
     planner decides.
     """
     await get_owned_project(proj_id, current_user.User_ID, db)
-    capture = await _get_capture(proj_id, db, create=True)
+    capture = await _get_capture(proj_id, db, create=True, photos_only=True)
     photos = await _photos_for(capture, db)
     if not photos:
         raise HTTPException(422, "Upload at least one corner photo first — "
@@ -279,7 +283,7 @@ async def estimate_calibration_reference(
     saved here.
     """
     await get_owned_project(proj_id, current_user.User_ID, db)
-    capture = await _get_capture(proj_id, db, create=True)
+    capture = await _get_capture(proj_id, db, create=True, photos_only=True)
     photos = await _photos_for(capture, db)
     if not photos:
         raise HTTPException(422, "Upload at least one corner photo first.")
@@ -319,7 +323,7 @@ async def set_calibration(
 ):
     """Record the scale reference. Mandatory — without it photos have no size."""
     await get_owned_project(proj_id, current_user.User_ID, db)
-    capture = await _get_capture(proj_id, db, create=True)
+    capture = await _get_capture(proj_id, db, create=True, photos_only=True)
 
     try:
         length = float(body.get("length_m"))
@@ -374,6 +378,7 @@ async def upload_photo(
     await get_owned_project(proj_id, current_user.User_ID, db)
     if corner not in CORNER_ORDER:
         raise HTTPException(422, f"Corner must be one of {', '.join(CORNER_ORDER)}.")
+    capture = await _get_capture(proj_id, db, create=True, photos_only=True)
 
     data = await file.read()
     content_type = file.content_type or mimetypes.guess_type(file.filename or "")[0]
@@ -388,7 +393,6 @@ async def upload_photo(
         raise HTTPException(422, f"Could not read that image: {exc}")
 
     url = storage.save(proj_id, corner, content_type, data)
-    capture = await _get_capture(proj_id, db, create=True)
     photos = await _photos_for(capture, db)
 
     row = photos.get(corner)
@@ -466,7 +470,7 @@ async def trace_wall(
     await get_owned_project(proj_id, current_user.User_ID, db)
     if corner not in CORNER_ORDER:
         raise HTTPException(422, f"Corner must be one of {', '.join(CORNER_ORDER)}.")
-    capture = await _get_capture(proj_id, db, create=True)
+    capture = await _get_capture(proj_id, db, create=True, photos_only=True)
     traced = dict(capture.Capture_ManualWalls or {})
 
     polygon = body.get("polygon")
@@ -592,7 +596,7 @@ async def generate_layout(
     regenerate or discard it.
     """
     await get_owned_project(proj_id, current_user.User_ID, db)
-    capture = await _get_capture(proj_id, db, create=True)
+    capture = await _get_capture(proj_id, db, create=True, photos_only=True)
     photos = await _photos_for(capture, db)
 
     missing = [c for c in CORNER_ORDER if c not in photos]
@@ -709,15 +713,23 @@ async def apply_capture(
     they have looked at the outline and accepted it.
     """
     project = await get_owned_project(proj_id, current_user.User_ID, db)
-    capture = await _get_capture(proj_id, db)
+    capture = await _get_capture(proj_id, db, photos_only=True)
     if capture is None or not capture.Capture_DerivedWidth:
         raise HTTPException(422, "Generate a layout before applying it.")
 
     width = float(capture.Capture_DerivedWidth)
     height = float(capture.Capture_DerivedHeight)
     custom = dict(_parse_json(project.Proj_CustomDimensions, {}) or {})
+    provenance = custom.get("capture_provenance")
+    if custom.get('floorplan') or isinstance(provenance, dict) and provenance.get("kind") == "blueprint":
+        # Accepting a room-photo replacement must not retain the previous
+        # blueprint's concave boundary or fixed obstacles at unrelated sizes.
+        custom.update(boundary={"kind": "rectangular"}, columns=[], partitions=[], windows=[], doors=[])
+        custom.pop('floorplan',None)
+        custom.pop('format',None)
     custom["width"] = width
     custom["height"] = height
+    custom["capture_provenance"] = {"kind": "photos", "capture_id": capture.Capture_ID}
     # Give the room a compliant starting pair of doors if it has none, so the
     # generated venue is immediately checkable rather than door-less.
     if not custom.get("doors"):
@@ -728,6 +740,8 @@ async def apply_capture(
              "type": "exit", "hinge": "left", "swing": "outward"},
         ]
     project.Proj_CustomDimensions = custom
+    project.Proj_SafetyScore=None
+    project.Proj_LastCheckedAt=None
     # "Confirmed" is the KB's term for a capture the planner has accepted.
     capture.Capture_Status = "Confirmed"
     await db.commit()

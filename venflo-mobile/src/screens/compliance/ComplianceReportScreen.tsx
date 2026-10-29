@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { ActivityIndicator, ScrollView, TouchableOpacity, View } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
+import { ActivityIndicator, ScrollView, Switch, TouchableOpacity, View } from 'react-native';
 import Svg from 'react-native-svg';
 import type { ProjectStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
+import { updatePreferencesAsync } from '../../store/authSlice';
 import { fetchAssets, fetchPlacements, fetchProject, fetchVenueTypes } from '../../store/projectSlice';
 import { fetchRules, fetchViolations, resolveViolationAsync, runCheck, setCheckSummary } from '../../store/complianceSlice';
 import { complianceApi } from '../../api/endpoints';
@@ -47,6 +49,7 @@ type BannerState = { tone: 'error' | 'success' | 'info'; message: string } | nul
 export default function ComplianceReportScreen({ route, navigation }: Props) {
   const { projectId } = route.params;
   const dispatch = useAppDispatch();
+  const isFocused = useIsFocused();
   const prefs = useDateTimePrefs();
   const { palette } = useTheme();
 
@@ -58,8 +61,10 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
   const assets = useAppSelector((state) => state.projects.assets);
   const currentUser = useAppSelector((state) => state.auth.currentUser);
   const isPremium = currentUser?.User_Tier === 'premium';
+  const auditorEnabled = currentUser?.User_Preferences?.realTimeAuditor !== false;
 
   const [checking, setChecking] = useState(false);
+  const [auditorSaving, setAuditorSaving] = useState(false);
   const [focusMode, setFocusMode] = useState<'clearance' | null>(null);
   const [traceOn, setTraceOn] = useState(false);
   const [selectedViolationId, setSelectedViolationId] = useState<number | null>(null);
@@ -71,11 +76,8 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
   const [resolvingId, setResolvingId] = useState<number | null>(null);
   const [popoverHeight, setPopoverHeight] = useState(150);
 
-  const autoRan = useRef(false);
-
   useEffect(() => {
     dispatch(fetchProject(projectId));
-    dispatch(fetchViolations(projectId));
     dispatch(fetchRules());
     dispatch(fetchPlacements(projectId));
     dispatch(fetchAssets());
@@ -102,13 +104,28 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
     [dispatch, projectId]
   );
 
-  // Real-time auditing: entering the screen runs a fresh check when nothing
-  // has been measured yet (new project, or first visit after a layout change).
+  const setAuditorEnabled = async (enabled: boolean) => {
+    setAuditorSaving(true);
+    try {
+      await dispatch(updatePreferencesAsync({ realTimeAuditor: enabled })).unwrap();
+      setBanner({
+        tone: 'success',
+        message: enabled ? 'Real-Time Auditor enabled for this account.' : 'Real-Time Auditor disabled.',
+      });
+    } catch (err) {
+      setBanner({ tone: 'error', message: typeof err === 'string' ? err : 'Could not update the auditor setting.' });
+    } finally {
+      setAuditorSaving(false);
+    }
+  };
+
+  // The project can change on the web while this screen stays mounted in the
+  // navigation stack. Check again on focus so a cached summary cannot hide it.
   useEffect(() => {
-    if (autoRan.current) return;
-    autoRan.current = true;
-    if (!summary) runAudit(false);
-  }, [summary, runAudit]);
+    if (!isFocused) return;
+    if (auditorEnabled) void runAudit(false);
+    else dispatch(fetchViolations(projectId));
+  }, [auditorEnabled, dispatch, isFocused, projectId, runAudit]);
 
   const refreshAfterChange = useCallback(async () => {
     await dispatch(fetchPlacements(projectId));
@@ -332,7 +349,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
                 <ActivityIndicator color="#fff" size="small" />
               ) : (
                 <AppText variant="body-bold" className="text-[12.5px] text-white">
-                  Re-check
+                  {project?.Proj_LastCheckedAt ? 'Re-check' : 'Run check'}
                 </AppText>
               )}
             </TouchableOpacity>
@@ -342,6 +359,23 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
             <Breakdown label="Critical" value={critical} color="#D33B3B" />
             <Breakdown label="Moderate" value={moderate} color="#E0A82E" />
             <Breakdown label="Passed" value={passed} sub={totalChecks != null ? `of ${totalChecks}` : undefined} color="#1E8E5A" />
+          </View>
+          <View className="mt-3 flex-row items-center justify-between border-t border-venflo-border pt-3">
+            <View className="mr-3 flex-1">
+              <AppText variant="body-semibold" className="text-[12.5px]">
+                Run Real-Time Compliance Auditing
+              </AppText>
+              <AppText tone="soft" className="text-[10.5px]">
+                Automatically check this project when you open Violations
+              </AppText>
+            </View>
+            <Switch
+              value={auditorEnabled}
+              onValueChange={setAuditorEnabled}
+              disabled={auditorSaving}
+              trackColor={{ true: palette.blue, false: '#CDD1DC' }}
+              accessibilityLabel="Run Real-Time Compliance Auditing"
+            />
           </View>
           {summary ? (
             <View className="mt-3">
@@ -365,6 +399,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
             {containerWidth > 0 && canvasPlacements.length > 0 ? (
               <Svg width={venueWidth * scale + 20} height={venueHeight * scale + 20} viewBox={`-10 -10 ${venueWidth * scale + 20} ${venueHeight * scale + 20}`}>
                 <FloorPlanCanvas
+                  boundary={blueprint.boundary}
                   width={venueWidth}
                   height={venueHeight}
                   doors={blueprintDoors}

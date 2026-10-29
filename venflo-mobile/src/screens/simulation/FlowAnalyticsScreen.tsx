@@ -113,12 +113,23 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
   };
 
   const blueprint = useBlueprint(project);
-  const { width: venueWidth, height: venueHeight, doors: blueprintDoors, windows: blueprintWindows } = blueprint;
+  const snapshot = analytics?.layout;
+  const { width: venueWidth, height: venueHeight, doors: blueprintDoors, windows: blueprintWindows } = snapshot?.geometry || blueprint;
   const scale = containerWidth > 0 ? Math.min((containerWidth - 32) / venueWidth, 280 / venueHeight) : 14;
 
   const canvasPlacements: CanvasPlacement[] = useMemo(
-    () =>
-      placements.map((p) => {
+    () => snapshot ? [
+      ...snapshot.placements.map((p, index) => ({
+        AsstP_ID: index, x: p.x, y: p.y, w: p.w, h: p.h,
+        label: p.label || p.name || '', name: p.name,
+        color: p.color || '#6B7280', rotation: p.rotation || 0,
+        artworkKey: p.artwork_key || undefined, artworkImage: p.artwork_image,
+      })),
+      ...(snapshot.geometry.columns || []).map((p, index) => ({
+        AsstP_ID: -index - 1, x: p.x, y: p.y, w: p.width, h: p.height,
+        label: 'Column', color: '#4A5568',
+      })),
+    ] : placements.map((p) => {
         const asset = assets.find((a) => a.Asset_ID === p.Asset_ID);
         return {
           AsstP_ID: p.AsstP_ID,
@@ -132,7 +143,7 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
           rotation: p.AsstP_Rotation || 0,
         };
       }),
-    [placements, assets]
+    [placements, assets, snapshot]
   );
 
   const heatmap = showHeatmap ? analytics?.heatmap ?? null : null;
@@ -260,9 +271,10 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
                     className="items-center justify-center"
                     onLayout={(e) => setContainerWidth(e.nativeEvent.layout.width)}
                   >
-                    {containerWidth > 0 && canvasPlacements.length > 0 ? (
+                    {containerWidth > 0 && snapshot ? (
                       <Svg width={venueWidth * scale + 20} height={venueHeight * scale + 20} viewBox={`-10 -10 ${venueWidth * scale + 20} ${venueHeight * scale + 20}`}>
                         <FloorPlanCanvas
+                          boundary={snapshot?.geometry?.boundary||blueprint.boundary}
                           width={venueWidth}
                           height={venueHeight}
                           doors={blueprintDoors}
@@ -322,11 +334,11 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
               <>
                 <SectionHeader title="Evacuation" />
                 <View className="flex-row gap-3">
-                  <MetricCard label="RSET" value={num(analytics.Far_Rset, 1, ' s')} hint="travel time only" />
+                  <MetricCard label="Evacuation travel" value={num(analytics.evacuation_travel_time, 1, ' s')} hint="complete evacuation only" />
                   <MetricCard
                     label="ASET"
-                    value={num(analytics.Far_Aset, 0, ' s')}
-                    hint={analytics.aset_model || 'placeholder model'}
+                    value="Not measured"
+                    hint="no fire or smoke model"
                     tone="amber"
                   />
                 </View>
@@ -345,6 +357,9 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
 
                 <SectionHeader title="Run integrity" />
                 <Card className="p-4">
+                  <InfoRow label="Status" value={analytics.quality?.status || 'unverified'} />
+                  <InfoRow label="Engine" value={analytics.engine || 'unknown'} />
+                  <InfoRow label="Not confirmed outside" value={num(analytics.not_evacuated_count, 0)} />
                   <InfoRow label="Agents simulated" value={num(analytics.agent_count, 0)} />
                   <InfoRow label="Requested occupancy" value={num(analytics.requested_occupancy, 0)} />
                   <InfoRow label="Participants" value={num(analytics.participant_count, 0)} />
@@ -354,6 +369,15 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
                   <InfoRow label="Ejected through geometry" value={num(analytics.ejected_count, 0)} />
                   <InfoRow label="Spawn failures" value={num(analytics.spawn_failed_count, 0)} last />
                 </Card>
+
+                <AppText tone="soft" className="mt-3 text-[11.5px] leading-relaxed">
+                  Travel time measures movement only. Full RSET and ASET are not measured. Run completion does not establish venue accuracy.
+                </AppText>
+                {analytics.quality?.warnings.map((warning) => (
+                  <View className="mt-3" key={warning}>
+                    <Banner tone="info" message={warning} />
+                  </View>
+                ))}
 
                 {(analytics.ejected_count ?? 0) > 0 ? (
                   <View className="mt-3">

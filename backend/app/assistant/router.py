@@ -76,6 +76,7 @@ def _venue(inputs, defined=True):
             # Additive: structural template data so the assistant can describe
             # columns/boundary and say where the geometry came from.
             "columns": list(inputs.get("columns") or []),
+            "partitions": list(inputs.get("partitions") or []),
             "boundary": inputs.get("boundary") or {"kind": "rectangular"},
             "geometry_source": inputs.get("geometry_source", "default"),
             "geometry_limitations": list(inputs.get("geometry_limitations") or [])}
@@ -95,11 +96,8 @@ async def _latest_simulation(proj_id, db):
     assistant can then say nothing about is worse than saying there is none.
     Ordering mirrors `app/simulation/router.py`'s own latest-run query.
 
-    Returned as a plain dict of stored values — every number here came out of
-    the simulation engine and was written to the database. The one derived
-    figure, the evacuation margin, is a subtraction of two of them, and it is
-    computed here because `llm.compose_answer` is forbidden from inferring a
-    number that is not already in the facts block.
+    Old database rows used travel time as RSET and an area formula as ASET.
+    Neither is a full safety measurement, so these fields remain unmeasured.
     """
     row = (await db.execute(
         select(SimulationRun, FlowAnalyticsReport)
@@ -111,14 +109,12 @@ async def _latest_simulation(proj_id, db):
         return None
 
     run, far = row
-    rset = float(far.Far_Rset) if far.Far_Rset is not None else None
-    aset = float(far.Far_Aset) if far.Far_Aset is not None else None
     return {
         "event_phase": run.Sim_EventPhase,
         "run_at": run.Sim_RunAt.isoformat() if run.Sim_RunAt else None,
-        "rset_s": rset,
-        "aset_s": aset,
-        "evac_margin_s": round(aset - rset, 1) if (rset is not None and aset is not None) else None,
+        "rset_s": None,
+        "aset_s": None,
+        "evac_margin_s": None,
         "avg_time_to_zone_s": far.Far_AvgTimeToZone,
         "max_crowd_count": far.Far_MaxCrowdCount,
         "crowd_reach_percent": far.Far_CrowdReachPercent,
@@ -523,7 +519,8 @@ async def _resolve_layout(proj_id, project, inputs, assets, db):
     from app.canvas.solver import solve_layout
 
     solved, notes = solve_layout(inputs["width"], inputs["height"], inputs["doors"],
-                                 project.Proj_Occupancy or 100, assets, inputs["rules"])
+                                 project.Proj_Occupancy or 100, assets, inputs["rules"],
+                                 columns=inputs.get("columns"), boundary=inputs.get("boundary"), partitions=inputs.get("partitions"))
     existing = await db.execute(select(AssetPlacement).where(AssetPlacement.Proj_ID == proj_id))
     for row in existing.scalars().all():
         await db.delete(row)

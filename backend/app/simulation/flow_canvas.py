@@ -28,14 +28,19 @@ import copy
 import io
 import json
 import math
+import os
 from functools import lru_cache
 from pathlib import Path
 
 from reportlab.graphics.shapes import (Circle, Drawing, Group, Image, Line,
-                                       Polygon, PolyLine, Rect, String)
+                                       Polygon, PolyLine, Rect, String, Path as DrawingPath)
 from reportlab.lib import colors
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+from reportlab.pdfbase.ttfonts import TTFont,TTFError
+from app.venue_geometry import room_polygon, structural_placements, placement_polygon, edge_index
+from shapely.geometry import box
 
 try:  # artwork is a bonus, not a hard requirement for an export
     from svglib.svglib import svg2rlg
@@ -72,8 +77,7 @@ HEAT_ALPHA = 0.45      # heat cell opacity — FlowSnapshotCanvas.jsx
 MUTED_ALPHA = 0.7      # asset opacity while the heat layer is on
 FOOTPRINT_ALPHA = 0.14
 
-LABEL_MIN_W = 26.0     # pt; below this an asset name is unreadable
-LABEL_MIN_H = 12.0
+LABEL_MIN_W = 26.0     # minimum label-pill width in points
 LABEL_FONT = 4.2
 
 CATALOG_PATH = Path(__file__).resolve().parents[2] / "reference" / "asset_artwork.json"
@@ -197,18 +201,19 @@ def _artwork_node(placement, box_w, box_h):
     if art_w <= 0 or art_h <= 0:
         return None
 
-    fit = min(box_w / art_w, box_h / art_h)
+    # Resized footprints may have a different aspect ratio than the catalog
+    # artwork. Match the editor's dimensions on both axes in the export too.
+    fit_x, fit_y = box_w / art_w, box_h / art_h
     inner = Group()
     if kind == "drawing":
         clone = copy.deepcopy(art)
-        clone.scale(fit, fit)
+        clone.scale(fit_x, fit_y)
         centred = Group()
-        centred.transform = (1, 0, 0, 1, -art_w * fit / 2, -art_h * fit / 2)
+        centred.transform = (1, 0, 0, 1, -box_w / 2, -box_h / 2)
         centred.add(clone)
         inner.add(centred)
     else:
-        inner.add(Image(-art_w * fit / 2, -art_h * fit / 2,
-                        art_w * fit, art_h * fit, art))
+        inner.add(Image(-box_w / 2, -box_h / 2, box_w, box_h, art))
     return inner
 
 
@@ -222,13 +227,14 @@ def _asset_color(value):
 
 
 def _asset_label(text, box_w, box_h):
-    """White pill under a sprite, like AssetSprite.jsx, or None when too small."""
-    if not text or box_w < LABEL_MIN_W or box_h < LABEL_MIN_H:
+    """Readable horizontal pill below the rotated footprint's bounding box."""
+    if not text:
         return None
     text = str(text).strip()
     if not text:
         return None
-    limit = box_w - 3
+    label_w = min(110.0, max(LABEL_MIN_W, pdfmetrics.stringWidth(text, "Helvetica", LABEL_FONT) + 6))
+    limit = label_w - 3
     if pdfmetrics.stringWidth(text, "Helvetica", LABEL_FONT) > limit:
         while text and pdfmetrics.stringWidth(text + "...", "Helvetica", LABEL_FONT) > limit:
             text = text[:-1]
@@ -239,7 +245,7 @@ def _asset_label(text, box_w, box_h):
     pill_top = -box_h / 2 - 1
     text_w = pdfmetrics.stringWidth(text, "Helvetica", LABEL_FONT)
     group = Group()
-    group.add(Rect(-box_w / 2, pill_top - pill_h, box_w, pill_h,
+    group.add(Rect(-label_w / 2, pill_top - pill_h, label_w, pill_h,
                    fillColor=colors.white, fillOpacity=0.9, strokeColor=None))
     group.add(String(-text_w / 2, pill_top - pill_h + 1.6, text,
                      fontSize=LABEL_FONT, fillColor=LABEL_INK))
@@ -292,7 +298,7 @@ def _openings_for(wall, doors, windows):
 def _edge_segment(boundary, opening):
     """Opening span along a polygon-boundary edge (same maths as the canvas)."""
     points = boundary.get("points") or []
-    edge = opening.get("edge")
+    edge = edge_index(boundary, opening)
     if isinstance(edge, bool) or not isinstance(edge, int) or not 0 <= edge < len(points):
         return None
     try:
@@ -502,6 +508,10 @@ def _add_columns(drawing, columns, px, py, ppt):
         y = _num(column.get("y"))
         w_m = _num(column.get("width"))
         h_m = _num(column.get("height"))
+        if column.get("shape") == "circle":
+            drawing.add(Circle(px(x + w_m / 2), py(y + h_m / 2), w_m * ppt / 2,
+                               fillColor=COLUMN_FILL, strokeColor=WALL, strokeWidth=.5))
+            continue
         drawing.add(Rect(px(x), py(y + h_m), max(w_m * ppt, 0.8), max(h_m * ppt, 0.8),
                          fillColor=COLUMN_FILL, strokeColor=WALL, strokeWidth=0.5))
 
@@ -528,13 +538,18 @@ def _add_placements(drawing, placements, px, py, ppt, heatmap_on):
                               fillColor=_asset_color(placement.get("color")),
                               fillOpacity=FOOTPRINT_ALPHA,
                               strokeColor=FOOTPRINT_STROKE, strokeWidth=0.6))
-        label = _asset_label(placement.get("label"), box_w, box_h)
-        if label is not None:
-            group.add(label)
         drawing.add(group)
+        radians = math.radians(_num(placement.get("rotation")))
+        bounding_h = abs(math.sin(radians)) * box_w + abs(math.cos(radians)) * box_h
+        label = _asset_label(placement.get("label") or placement.get("name"), box_w, bounding_h)
+        if label is not None:
+            # Labels are siblings of the rotated artwork, just like the web
+            # canvas. Translating without rotation keeps the name horizontal.
+            label.transform = (1, 0, 0, 1, cx, cy)
+            drawing.add(label)
 
 
-def _add_heat(drawing, heatmap, px, py, ppt):
+def _add_heat(drawing, heatmap, px, py, ppt, room=None):
     if not isinstance(heatmap, dict):
         return
     grid = heatmap.get("grid") or []
@@ -549,6 +564,17 @@ def _add_heat(drawing, heatmap, px, py, ppt):
             continue
         col = index % gx
         row = index // gx
+        if room is not None:
+            tile = box(col * cell, row * cell, (col + 1) * cell, (row + 1) * cell)
+            clipped = tile.intersection(room)
+            if clipped.is_empty:
+                continue
+            if not room.covers(tile):
+                for part in getattr(clipped, "geoms", [clipped]):
+                    if part.geom_type == "Polygon":
+                        drawing.add(Polygon([v for x, y in part.exterior.coords for v in (px(x), py(y))],
+                                            fillColor=color, strokeColor=None, fillOpacity=HEAT_ALPHA))
+                continue
         drawing.add(Rect(px(col * cell), py((row + 1) * cell),
                          cell * ppt, cell * ppt,
                          fillColor=color, strokeColor=None, fillOpacity=HEAT_ALPHA))
@@ -608,6 +634,80 @@ def _add_dimensions(drawing, width, height, px, py, ppt):
 # ==========================================================================
 # PUBLIC API
 # ==========================================================================
+def _architecture_mesh(drawing, mesh, px, py, fill, stroke=None):
+    polygons=[mesh['coordinates']] if mesh['type']=='Polygon' else mesh.get('coordinates',[])
+    for polygon in polygons:
+        path=DrawingPath(fillColor=fill,strokeColor=stroke,strokeWidth=.3,fillMode=0)
+        for ring in polygon:
+            path.moveTo(px(ring[0][0]),py(ring[0][1]))
+            for x,y in ring[1:]:path.lineTo(px(x),py(y))
+            path.closePath()
+        drawing.add(path)
+
+
+@lru_cache(maxsize=1)
+def _room_font():
+    # Embed a Unicode TrueType subset so exported Japanese labels do not
+    # depend on the PDF viewer having the same fonts as this server.
+    candidates=[os.environ.get('VENFLO_PDF_CJK_FONT',''),
+                'C:/Windows/Fonts/YuGothR.ttc','C:/Windows/Fonts/msgothic.ttc',
+                '/usr/share/fonts/truetype/noto/NotoSansJP-Regular.ttf',
+                '/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttf']
+    for candidate in candidates:
+        if not candidate or not Path(candidate).is_file():continue
+        try:
+            pdfmetrics.registerFont(TTFont('VenFlo-CJK',candidate,subfontIndex=0));return 'VenFlo-CJK'
+        except (TTFError,ValueError):continue
+    # A CID fallback keeps older deployments exportable. Deployments serving
+    # multilingual plans should configure VENFLO_PDF_CJK_FONT for embedding.
+    pdfmetrics.registerFont(UnicodeCIDFont('HeiseiMin-W3'))
+    return 'HeiseiMin-W3'
+
+
+def _add_architecture(drawing, architecture, px, py, ppt, background=False):
+    if background:
+        for space in architecture['spaces']:
+            _architecture_mesh(drawing,space['polygon'],px,py,colors.HexColor(architecture.get('floor_color','#FFFFFF')))
+        return
+    for wall in architecture['walls']:
+        if wall['retracted']:
+            drawing.add(Line(px(wall['a'][0]),py(wall['a'][1]),px(wall['b'][0]),py(wall['b'][1]),strokeColor=DIM,strokeWidth=.6,strokeDashArray=[2,2]))
+        else:
+            for solid in wall['solids']:_architecture_mesh(drawing,solid,px,py,colors.HexColor('#263B4A'))
+    for feature in architecture['features']:
+        drawing.add(Polygon([v for x,y in feature['points'] for v in (px(x),py(y))],fillColor=colors.HexColor('#E8E6F2') if feature['walkable'] else COLUMN_FILL,strokeColor=WALL,strokeWidth=.3))
+    for opening in architecture['openings']:
+        if opening['id'].endswith('-retracted'):continue
+        ax,ay,bx,by=opening['segment'];length=math.hypot(bx-ax,by-ay)
+        ux,uy=(bx-ax)/length,(by-ay)/length;nx,ny=opening['normal']
+        color=WINDOW if opening['kind']=='window' else colors.HexColor('#BD8033') if not opening['usable'] else DOOR_COLORS.get(opening['type'],DIM) if opening['external'] else DIM
+        drawing.add(Line(px(ax),py(ay),px(bx),py(by),strokeColor=color,strokeWidth=.7 if opening['kind']=='window' else .4))
+        if opening['kind']!='door':continue
+        if opening['style']=='sliding':
+            drawing.add(Line(px(ax+nx*.08),py(ay+ny*.08),px(bx+nx*.08),py(by+ny*.08),strokeColor=color,strokeWidth=.4));continue
+        double=opening['style']=='double';radius=length/(2 if double else 1);direction=-1 if opening['swing']=='outward' else 1
+        leaves=[(ax,ay,1),(bx,by,-1)] if double else [(bx,by,-1)] if opening['hinge']=='right' else [(ax,ay,1)]
+        for x,y,side in leaves:
+            drawing.add(Line(px(x),py(y),px(x+nx*direction*radius),py(y+ny*direction*radius),strokeColor=color,strokeWidth=.4))
+            arc=[]
+            for i in range(17):
+                angle=i*math.pi/32
+                arc.extend((px(x+ux*side*radius*math.cos(angle)+nx*direction*radius*math.sin(angle)),py(y+uy*side*radius*math.cos(angle)+ny*direction*radius*math.sin(angle))))
+            drawing.add(PolyLine(arc,strokeColor=color,strokeWidth=.25))
+    font=_room_font()
+    for space in architecture['spaces']:
+        x,y=space['label_point'];name=space['name'];size=min(7,max(3.8,ppt*.24))
+        text_width=pdfmetrics.stringWidth(name,font,size)
+        size*=min(1,6*ppt/max(1,text_width))
+        drawing.add(String(px(x),py(y)+2,name,fontName=font,fontSize=size,textAnchor='middle',fillColor=LABEL_INK))
+        label=f"{space['area']:.1f} m²"+('' if space['active'] and space['use']!='outdoor' else ' · excluded')
+        drawing.add(String(px(x),py(y)-5,label,fontName=font,fontSize=max(3,size*.8),textAnchor='middle',fillColor=DIM))
+    for dimension in architecture.get('dimensions',[]):
+        a,b=dimension['start'],dimension['end']
+        drawing.add(Line(px(a[0]),py(a[1]),px(b[0]),py(b[1]),strokeColor=DIM,strokeWidth=.25))
+        drawing.add(String(px((a[0]+b[0])/2),py((a[1]+b[1])/2)+3,dimension['text'],fontName=font,fontSize=4,textAnchor='middle',fillColor=DIM))
+
+
 def flow_snapshot_drawing(geometry, placements=None, heatmap=None, bottleneck=None,
                           width_pt=160 * mm, max_height_pt=148 * mm):
     """The whole canvas — shell, assets and heat overlay — as one drawing.
@@ -641,7 +741,10 @@ def flow_snapshot_drawing(geometry, placements=None, heatmap=None, bottleneck=No
     def py(y_m):
         return origin_y + (height - y_m) * ppt
 
-    if polygon:
+    architecture=boundary.get('architecture')
+    if architecture:
+        _add_architecture(drawing,architecture,px,py,ppt,background=True)
+    elif polygon:
         points = []
         for point in boundary["points"]:
             points.extend([px(_num(point[0])), py(_num(point[1]))])
@@ -654,7 +757,13 @@ def flow_snapshot_drawing(geometry, placements=None, heatmap=None, bottleneck=No
 
     _add_columns(drawing, columns, px, py, ppt)
     _add_placements(drawing, placements, px, py, ppt, heatmap_on=bool(heatmap))
-    _add_heat(drawing, heatmap, px, py, ppt)
+    _add_heat(drawing, heatmap, px, py, ppt, room_polygon(width, height, boundary))
+    if architecture:_add_architecture(drawing,architecture,px,py,ppt)
+    _add_columns(drawing, columns, px, py, ppt)
+    for part in structural_placements({"partitions": geometry.get("partitions")}):
+        shape = placement_polygon(part)
+        drawing.add(Polygon([v for x, y in shape.exterior.coords for v in (px(x), py(y))],
+                            fillColor=COLUMN_FILL, strokeColor=WALL, strokeWidth=.5))
     _add_bottleneck(drawing, bottleneck, px, py)
     _add_dimensions(drawing, width, height, px, py, ppt)
     return drawing
@@ -667,10 +776,10 @@ def layout_from_inputs(inputs):
     the canvas (and this drawing) takes them from the geometry instead.
     """
     geometry = {key: inputs.get(key) for key in
-                ("width", "height", "doors", "windows", "columns", "boundary")}
+                ("width", "height", "doors", "windows", "columns", "boundary", "partitions")}
     placements = []
     for placement in inputs.get("placements") or []:
-        if placement.get("category") == "Structures":
+        if placement.get("structural") or str(placement.get("id", "")).startswith(("column-", "partition-")):
             continue
         placements.append({
             "x": placement.get("x"),

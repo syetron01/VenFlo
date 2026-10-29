@@ -380,6 +380,10 @@ def apply_project_update(project: Project, data: ProjectUpdate) -> list[str]:
         if getattr(project, key) != val:
             changed.append(key)
         setattr(project, key, val)
+    if any(key in changed for key in ('Proj_CustomDimensions','Vntyp_ID','Proj_Occupancy','Proj_OccupancyClass')):
+        # A previous assessment does not describe the newly edited floor.
+        project.Proj_SafetyScore=None
+        project.Proj_LastCheckedAt=None
     return changed
 
 

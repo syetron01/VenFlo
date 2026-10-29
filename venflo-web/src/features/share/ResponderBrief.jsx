@@ -5,7 +5,9 @@ import { shareApi } from '../../api/endpoints';
 import { formatDateTime } from '../../utils/datetime';
 import { clampScale, clampView, fitScale, panBy, planViewportHeight, zoomAround } from './planView';
 import './ResponderBrief.css';
-import AssetSprite from '../canvas/AssetSprite';
+import AssetFootprint from '../canvas/AssetFootprint';
+import ArchitectureVenue from '../canvas/ArchitectureVenue';
+import { outlinePoints, partitionPolygons } from '../../utils/venueGeometry';
 
 /**
  * Share Layout — public, unauthenticated.
@@ -511,8 +513,8 @@ function PlanCanvas({ venue, exits, layout }) {
         {view && (
           <Stage width={box.width} height={box.height} listening={false}>
             <Layer listening={false}>
-              <Rect x={px(0)} y={py(0)} width={W * view.scale} height={H * view.scale}
-                    fill="#1A2029" stroke="#465471" strokeWidth={2} />
+              {layout.boundary?.architecture?<Group x={view.x} y={view.y}><ArchitectureVenue boundary={layout.boundary} width={W} height={H} scale={view.scale} dimensions={false}/></Group>:<Line points={outlinePoints({width:W,height:H,boundary:layout.boundary}).flatMap(([x,y])=>[px(x),py(y)])}
+                    closed fill="#1A2029" stroke="#465471" strokeWidth={2} />}
 
               {/* Furniture — muted, for orientation. Labelled where it fits,
                   because "the stage is blocking the north exit" only helps if
@@ -524,36 +526,22 @@ function PlanCanvas({ venue, exits, layout }) {
                   <Group key={p.id} x={px(p.x)} y={py(p.y)}>
                     {/* Turned about its centre, as the planner drew it — a
                         viewer reading the plan needs the same shape. */}
-                    <Group x={w / 2} y={h / 2} offsetX={w / 2} offsetY={h / 2}
-                           rotation={p.rotation || 0}>
-                      <AssetSprite asset={{ ...p, artwork_image: layout.artwork?.[p.asset_id] }} width={w} height={h} showLabel={false} />
-                    </Group>
-                  </Group>
-                );
-              })}
-              {(layout.placements || []).map((p) => {
-                const w = (p.w || 1) * view.scale;
-                const h = (p.h || 1) * view.scale;
-                if (w < 56 || h < 18 || !p.label) return null;
-                return (
-                  <Group key={`l${p.id}`} x={px(p.x)} y={py(p.y)}>
-                    <Group x={w / 2} y={h / 2} offsetX={w / 2} offsetY={h / 2}
-                           rotation={p.rotation || 0}>
-                      <KText x={0} y={h / 2 - 6}
-                             width={w} align="center" text={String(p.label).toUpperCase()}
-                             fontSize={9.5} fontFamily="IBM Plex Mono, monospace"
-                             fill="#94A0B5" listening={false} />
-                    </Group>
+                    <AssetFootprint asset={{ ...p, artwork_image: layout.artwork?.[p.asset_id] }} width={w} height={h}
+                      rotation={p.rotation || 0} label={p.label || p.name || ''} />
                   </Group>
                 );
               })}
 
               {/* Structural columns from the venue geometry. */}
-              {(layout.columns || []).map((c) => (
+              {(layout.columns || []).map((c) => c.shape==='circle'?(
+                <Circle key={c.id} x={px(c.x+c.width/2)} y={py(c.y+c.height/2)} radius={c.width*view.scale/2} fill="#1F2633" stroke="#465471" strokeWidth={1.5}/>
+              ):(
                 <Rect key={c.id} x={px(c.x)} y={py(c.y)}
                       width={(c.width || 0.4) * view.scale} height={(c.height || 0.4) * view.scale}
                       fill="#1F2633" stroke="#465471" strokeWidth={1.5} />
               ))}
+              {(layout.partitions||[]).flatMap(p=>partitionPolygons(p).map((poly,i)=><Line key={`${p.id}-${i}`}
+                points={poly.flatMap(([x,y])=>[px(x),py(y)])} closed fill="#1F2633" stroke="#465471" strokeWidth={1.5}/>))}
 
               {/* Windows — secondary openings, drawn thin so they never read as
                   a way out. */}
@@ -564,7 +552,7 @@ function PlanCanvas({ venue, exits, layout }) {
                 const cy = py(w.y);
                 return (
                   <Line key={w.id}
-                        points={horizontal ? [cx - half, cy, cx + half, cy] : [cx, cy - half, cx, cy + half]}
+                        points={w.segment?w.segment.map((v,i)=>i%2?py(v):px(v)):horizontal ? [cx - half, cy, cx + half, cy] : [cx, cy - half, cx, cy + half]}
                         stroke={WINDOW} strokeWidth={3} />
                 );
               })}
@@ -578,7 +566,7 @@ function PlanCanvas({ venue, exits, layout }) {
                 const cy = py(e.y);
                 return (
                   <Line key={e.id}
-                        points={horizontal ? [cx - half, cy, cx + half, cy] : [cx, cy - half, cx, cy + half]}
+                        points={e.segment?e.segment.map((v,i)=>i%2?py(v):px(v)):horizontal ? [cx - half, cy, cx + half, cy] : [cx, cy - half, cx, cy + half]}
                         stroke={e.meets_min_width ? SAFE : DANGER}
                         strokeWidth={8} lineCap="round"
                         dash={e.meets_min_width ? undefined : [7, 5]} />
@@ -587,14 +575,14 @@ function PlanCanvas({ venue, exits, layout }) {
 
               {/* The key: the same letter as the list below. */}
               {exits.map((e) => {
-                const [bx, by] = inward(e.wall, px(e.x), py(e.y), 19);
+                const [bx, by] = inward(e.wall, px(e.x), py(e.y), 19, e.normal);
                 return (
                   <Circle key={`k${e.id}`} x={bx} y={by} radius={11}
                           fill={e.meets_min_width ? SAFE : DANGER} />
                 );
               })}
               {exits.map((e) => {
-                const [bx, by] = inward(e.wall, px(e.x), py(e.y), 19);
+                const [bx, by] = inward(e.wall, px(e.x), py(e.y), 19, e.normal);
                 return (
                   <KText key={`kt${e.id}`} x={bx - 11} y={by - 5.5} width={22} align="center"
                          text={e.key} fontSize={12} fontStyle="bold"
@@ -859,6 +847,7 @@ function keyExits(exits) {
 
 /** Centre point of an opening described as wall + position along that wall. */
 function wallCenter(opening, w, h) {
+  if(opening.segment){const[a,b,c,d]=opening.segment;return{x:(a+c)/2,y:(b+d)/2};}
   switch (opening.wall) {
     case 'top': return { x: opening.position, y: 0 };
     case 'bottom': return { x: opening.position, y: h };
@@ -869,7 +858,8 @@ function wallCenter(opening, w, h) {
 }
 
 /** Nudge a marker off the wall and into the room so it stays readable. */
-function inward(wall, x, y, d) {
+function inward(wall, x, y, d, normal) {
+  if(normal)return[x+normal[0]*d,y+normal[1]*d];
   switch (wall) {
     case 'top': return [x, y + d];
     case 'bottom': return [x, y - d];

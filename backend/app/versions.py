@@ -63,7 +63,9 @@ def build_snapshot(project, inputs, summary, status):
             # Additive since format 1: snapshots written before templates
             # carried structure simply lack these keys, and readers default.
             "columns": list(inputs.get("columns") or []),
+            "partitions": list(inputs.get("partitions") or []),
             "boundary": inputs.get("boundary") or {"kind": "rectangular"},
+            "floorplan": inputs.get("floorplan"),
             "geometry_source": inputs.get("geometry_source", "default"),
             "geometry_limitations": list(inputs.get("geometry_limitations") or []),
             "venue_type_id": project.Vntyp_ID,
@@ -92,11 +94,11 @@ def build_snapshot(project, inputs, summary, status):
     }
 
 
-def status_from_violations(violations):
+def status_from_violations(violations,summary=None):
     """The same Safe / Warning / Violation derivation `_persist_check` uses."""
     if any(v.get("Vltn_Severity") == "critical" for v in violations):
         return "violation"
-    return "warning" if violations else "safe"
+    return "warning" if violations or (summary or {}).get('assessment_complete') is False else "safe"
 
 
 def _placement_index(snapshot):
@@ -160,6 +162,12 @@ def diff_snapshots(previous, current):
             f"resized room {pg['width']:g}×{pg['height']:g} → {cg['width']:g}×{cg['height']:g} m")
     changes.extend(_opening_changes("door", pg.get("doors", []), cg.get("doors", [])))
     changes.extend(_opening_changes("window", pg.get("windows", []), cg.get("windows", [])))
+    if pg.get("boundary") != cg.get("boundary"):
+        changes.append("walls, openings or named spaces changed" if cg.get('floorplan') else "venue outline changed")
+    if pg.get("columns", []) != cg.get("columns", []):
+        changes.append("structural columns changed")
+    if pg.get("partitions", []) != cg.get("partitions", []):
+        changes.append("fixed partitions changed")
 
     if previous.get("occupancy") != current.get("occupancy"):
         changes.append(f"expected guests {previous.get('occupancy')} → {current.get('occupancy')}")
@@ -225,7 +233,7 @@ async def evaluate_best_effort(proj_id, inputs):
 
     try:
         violations, summary = evaluate_layout(proj_id, inputs)
-        return summary, status_from_violations(violations)
+        return summary, status_from_violations(violations,summary)
     except Exception:
         logger.exception("version evaluation failed for project %s", proj_id)
         return None, None
@@ -275,7 +283,7 @@ async def create_version(project, db, actor_id, note=None, *, initial=False,
             logger.exception("version evaluation failed for project %s", project.Proj_ID)
             violations, summary = None, None
         if summary is not None:
-            status = status_from_violations(violations)
+            status = status_from_violations(violations,summary)
             # A saved version is a validated checkpoint: persist the same
             # verdict a compliance check would, so the project's score and
             # violation list describe this snapshot. This is not best-effort —

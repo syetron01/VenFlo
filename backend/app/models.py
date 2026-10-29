@@ -195,6 +195,8 @@ class VenueCapture(Base):
     # Wall outlines traced by the planner when the segmentation model is
     # unreachable (migration 012). Same polygons, same measurement path.
     Capture_ManualWalls         = Column("Capture_ManualWalls", JSONB, nullable=True, quote=False)
+    Capture_InputKind           = Column("Capture_InputKind", String(20), nullable=False, default="photos", server_default="photos", quote=False)
+    Capture_BlueprintDraft      = Column("Capture_BlueprintDraft", JSONB, nullable=True, quote=False)
 
     project = relationship("Project", back_populates="venue_captures")
     photos  = relationship("CapturedPhoto", back_populates="capture", cascade="all, delete-orphan")

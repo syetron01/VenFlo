@@ -1,5 +1,14 @@
 @import "tailwindcss";
 
+@keyframes simulation-progress-travel {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(400%); }
+}
+.simulation-progress-track { animation: simulation-progress-travel 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .simulation-progress-track { animation: none; width: 100%; opacity: 0.6; }
+}
+
 @theme {
   /* Primary — navy palette (matches HTML prototype) */
   --color-venflo-blue: #1A2B6D;
@@ -78,6 +87,110 @@ body {
   background-color: var(--color-venflo-bg);
   color: var(--color-venflo-text);
   -webkit-font-smoothing: antialiased;
+}
+
+.planner-topnav {
+  min-height: 64px;
+  padding: 0 32px;
+  display: flex;
+  align-items: center;
+}
+.planner-navigation { display: flex; align-items: center; gap: 36px; }
+.planner-notch-toggle { display: none; }
+.planner-workspace { padding-top: 30px; }
+.planner-workflow-rail {
+  position: absolute;
+  inset: 30px auto 0 0;
+  z-index: 40;
+  width: 104px;
+  transform: translateX(-100%);
+  transition: transform 200ms ease;
+  box-shadow: 4px 0 16px rgb(19 32 87 / 8%);
+}
+.planner-workflow-rail.is-open { transform: translateX(0); }
+.planner-topnav--notch {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 50;
+  width: 100%;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 0 16px;
+  border-radius: 0 0 20px 20px;
+  display: block;
+  box-shadow: 0 4px 12px rgb(19 32 87 / 12%);
+}
+.planner-topnav--notch .planner-notch-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 30px;
+  cursor: pointer;
+}
+.planner-topnav--notch .planner-navigation { display: none; }
+.planner-topnav--notch.is-open .planner-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  padding: 8px 0 12px;
+}
+.planner-editor-main { padding: 0; }
+.editor-body > [aria-label='Layout canvas'] { border: 0; border-radius: 0; }
+.editor-project-menu { position: absolute; top: 16px; left: 16px; z-index: 35; width: min(280px, 100% - 32px); }
+.editor-project-action { display: block; width: 100%; padding: 10px 12px; border-radius: 6px; text-align: left; font-size: 12px; font-weight: 600; color: var(--color-venflo-text); cursor: pointer; }
+.editor-project-action:hover { background: var(--color-venflo-navy-tint); }
+.editor-layers, .editor-inspector { position: absolute; z-index: 30; box-shadow: 0 8px 24px rgb(19 32 87 / 12%); }
+.editor-layers { left: 16px; top: 96px; bottom: calc(var(--editor-toolbar-height, 48px) + 56px); width: 240px; max-width: calc(100% - 32px); }
+.editor-layers[data-open='false'] { display: none; }
+.editor-inspector { top: 16px; right: 16px; width: 320px; max-width: calc(100% - 32px); }
+.editor-inspector[data-open='true'] { bottom: calc(var(--editor-toolbar-height, 48px) + 56px); }
+.editor-toolbar {
+  position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 25;
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px;
+  width: max-content; max-width: calc(100% - 32px); padding: 6px;
+  border: 1px solid var(--color-venflo-border); border-radius: 14px; background: white;
+  box-shadow: 0 6px 18px rgb(10 15 40 / 10%);
+}
+.editor-toolbar-tools { display: contents; }
+.editor-toolbar-tools > div { padding-inline: 4px; }
+.editor-tool { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: 1px solid transparent; border-radius: 7px; color: var(--color-venflo-text); font-size: 12px; font-weight: 700; cursor: pointer; }
+.editor-tool:hover { background: var(--color-venflo-navy-tint); }
+.editor-tool[aria-pressed='true'] { background: var(--color-venflo-navy-tint); border-color: var(--color-venflo-blue); color: var(--color-venflo-blue); }
+.editor-toolbar button:disabled { opacity: 0.3; cursor: not-allowed; }
+.editor-project-menu button:focus-visible, .editor-toolbar button:focus-visible, .editor-inspector button:focus-visible { outline: 2px solid var(--color-venflo-blue); outline-offset: 2px; }
+.editor-scale-bar { position: absolute; bottom: 24px; left: 16px; z-index: 20; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 32px); border-radius: 6px; padding: 6px 8px; background: rgb(255 255 255 / 85%); font-size: 10px; font-weight: 600; color: var(--color-venflo-text-soft); }
+.editor-scale-line { display: block; flex-shrink: 0; height: 6px; border: 1px solid var(--color-venflo-text); border-top: 0; }
+.editor-shortcuts { position: absolute; bottom: calc(var(--editor-toolbar-height, 48px) + 28px); left: 50%; transform: translateX(-50%); z-index: 35; max-height: calc(100% - 100px); overflow-y: auto; }
+
+@media (prefers-reduced-motion: reduce) {
+  .planner-workflow-rail { transition: none; }
+}
+
+@media (max-width: 900px) {
+  .editor-toolbar { bottom: 12px; max-width: calc(100% - 24px); }
+  .editor-toolbar-tools > div { padding-inline: 3px; gap: 2px; }
+  .editor-scale-bar { left: 12px; bottom: calc(var(--editor-toolbar-height, 84px) + 24px); }
+  .editor-tool-label { display: none; }
+  .editor-shortcuts { max-height: calc(100% - 140px); }
+}
+
+@media (max-width: 767px) {
+  .planner-topnav--notch.is-open .planner-navigation {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .planner-topnav--notch .planner-navigation nav { gap: 12px; }
+  .planner-topnav--notch .planner-navigation nav a { font-size: 12px; }
+  .editor-project-menu { top: 12px; left: 12px; width: min(280px, 100% - 24px); }
+  .editor-inspector { top: 92px; right: 12px; max-width: calc(100% - 24px); }
+  .editor-layers { left: 12px; top: 148px; max-width: calc(100% - 24px); }
+}
+
+@media (max-width: 600px) {
+  .editor-toolbar-tools > div { display: contents; }
 }
 
 /* Heading utility */

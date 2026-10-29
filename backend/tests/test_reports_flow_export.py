@@ -95,15 +95,54 @@ def make_layout():
     }
 
 
+def test_exports_retain_calibration_and_all_repeat_trial_outcomes():
+    from app.simulation.execution import execute
+    inputs = {"width": 20, "height": 15, "occupancy": 3, "placements": [],
+              "doors": [{"wall": "right", "position": 7.5, "width": 2, "type": "exit"}]}
+    config = {"phase": "Evacuation", "zone_distribution": {"exit": 100}, "seed": 42,
+              "trial_count": 3, "speed_std_mps": .15, "personal_space_scale": 1.2,
+              "desired_speed_mps": 1.3, "calibration_source": "observations",
+              "calibration_notes": "=source <observed> & measured\n" + "Long observation note " * 15}
+    payload = {**execute(inputs, config), "config": config}
+    rows = list(csv.reader(io.StringIO(build_flow_csv(payload, 7).decode())))
+    assert ["Seed", "42"] in rows
+    assert ["Trials requested", "3"] in rows
+    assert any(row[0] == "Observation source and notes" and row[1].startswith("'=source") for row in rows)
+    assert [row[1] for row in rows if row and row[0] in ("1", "2", "3")] == ["42", "43", "44"]
+    pdf = build_flow_pdf(payload, make_run(), make_project(), layout=make_layout())
+    assert pdf.startswith(b"%PDF")
+
+
 def test_build_flow_csv_keeps_metric_rows():
     rows = list(csv.reader(io.StringIO(build_flow_csv(make_payload(), 7).decode("utf-8"))))
     flat = ["|".join(r) for r in rows]
     assert rows[0] == ["VenFlo Heat Map Report"]
     assert "Run ID|7" in flat
-    assert "RSET (s)|95.2" in flat
-    assert "ASET Model|placeholder-linear-area" in flat
+    assert "RSET (s)|" in flat
+    assert "ASET (s)|" in flat
+    assert "ASET Model|not-modelled" in flat
+    assert "Run Integrity|unverified" in flat
     assert "Time (s)|Walking Crowd|Seated|Food|Booth|Stage|Comfort|Registration|Exit" in flat
     assert "Zone Distribution (%)|Value" in flat
+
+
+def test_arrival_exports_keep_outside_people_and_correct_denominator():
+    payload = make_payload(phase="Arrival & Settling", arrival={
+        "requested": 201, "admitted": 43, "seated": 21, "standing": 22,
+        "settling": 0, "waiting_to_enter": 158, "lost": 0, "without_standing_target": 0})
+    payload["metrics"].update(requested_occupancy=201, agent_count=43, participant_count=43,
+                              spawn_failed_count=158, reached_count=43, reach_denominator=201,
+                              crowd_reach_percent=21.39)
+    payload["per_minute"][-1]["arrival"] = payload["arrival"]
+    rows = list(csv.reader(io.StringIO(build_flow_csv(payload, 7).decode())))
+    assert ["Arrival - admitted", "43"] in rows
+    assert ["Arrival - seated", "21"] in rows
+    assert ["Arrival - standing at destination", "22"] in rows
+    assert ["Arrival - waiting to enter", "158"] in rows
+    assert ["Destination completion denominator (requested people)", "201"] in rows
+    assert ["Requested arrivals reaching destination (%)", "21.39"] in rows
+    assert ["60", "43", "21", "22", "0", "158"] in rows
+    assert build_flow_pdf(payload, make_run(), make_project()).startswith(b"%PDF")
 
 
 def test_build_flow_csv_guards_formula_values():

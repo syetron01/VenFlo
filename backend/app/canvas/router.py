@@ -4,6 +4,8 @@ Prefix: /canvas
 """
 
 import logging
+import math
+import anyio
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +25,15 @@ from database import get_db
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/canvas", tags=["canvas"])
+
+
+@router.post('/projects/{proj_id}/structure/preview')
+async def preview_structure(proj_id:int, body:dict, current_user:User=Depends(get_current_user), db:AsyncSession=Depends(get_db)):
+    await get_owned_project(proj_id,current_user.User_ID,db)
+    if current_user.User_Type!='planner':raise HTTPException(403,'Structure editing is available to planners.')
+    from app.floorplan import compile_floorplan, adapt_legacy
+    try:return await anyio.to_thread.run_sync(lambda:compile_floorplan(body.get('floorplan') or adapt_legacy(body),body.get('width'),body.get('height')))
+    except (ValueError,TypeError,KeyError) as exc:raise HTTPException(422,str(exc)) from None
 
 
 # ========================================================================
@@ -244,7 +255,8 @@ async def add_placement(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    await get_owned_project(proj_id, current_user.User_ID, db)
+    project=await get_owned_project(proj_id, current_user.User_ID, db)
+    await _validate_architectural_placement(project,data.model_dump(),db)
     placement = AssetPlacement(
         Proj_ID=proj_id,
         Asset_ID=data.Asset_ID,
@@ -269,7 +281,7 @@ async def update_placement(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    await get_owned_project(proj_id, current_user.User_ID, db)
+    project=await get_owned_project(proj_id, current_user.User_ID, db)
     result = await db.execute(
         select(AssetPlacement).where(
             AssetPlacement.AsstP_ID == placement_id,
@@ -279,11 +291,35 @@ async def update_placement(
     placement = result.scalar_one_or_none()
     if not placement:
         raise HTTPException(status_code=404, detail="Placement not found")
+    candidate={key:getattr(placement,key,None) for key in ('Asset_ID','AsstP_X','AsstP_Y','AsstP_Width','AsstP_Height','AsstP_Rotation')}
+    candidate.update(data.model_dump(exclude_unset=True))
+    await _validate_architectural_placement(project,candidate,db)
     for key, val in data.model_dump(exclude_unset=True).items():
         setattr(placement, key, val)
     await db.commit()
     await db.refresh(placement)
     return _placement_to_response(placement)
+
+
+async def _validate_architectural_placement(project,candidate,db):
+    from app.venue_types import resolve_geometry,_as_dict
+    from app.venue_geometry import room_polygon,placement_polygon
+    custom=_as_dict(project.Proj_CustomDimensions)
+    if not custom.get('floorplan'):return
+    geometry=resolve_geometry(project,None)
+    asset=await db.get(Asset,candidate.get('Asset_ID'))
+    if asset is None:raise HTTPException(404,'Asset not found')
+    # Asset_Dimensions is a web-store convenience, not an ORM column. Explicit
+    # placement sizes override the catalog's physical width and length.
+    footprint_data={'x':candidate.get('AsstP_X',0),'y':candidate.get('AsstP_Y',0),
+        'w':candidate.get('AsstP_Width') if candidate.get('AsstP_Width') is not None else asset.Asset_Width,
+        'h':candidate.get('AsstP_Height') if candidate.get('AsstP_Height') is not None else asset.Asset_Length,
+        'rotation':candidate.get('AsstP_Rotation') or 0}
+    if any(not isinstance(value,(int,float)) or not math.isfinite(value) for value in footprint_data.values()) or footprint_data['w']<=0 or footprint_data['h']<=0:
+        raise HTTPException(422,'Asset position and dimensions must be finite, with positive width and length.')
+    footprint=placement_polygon(footprint_data)
+    if not room_polygon(geometry['width'],geometry['height'],geometry['boundary']).buffer(1e-7).covers(footprint):
+        raise HTTPException(422,'The asset overlaps a wall, fixed feature or excluded floor. Place it inside usable indoor space.')
 
 
 @router.delete("/projects/{proj_id}/placements/{placement_id}", status_code=204)
@@ -401,7 +437,7 @@ async def _arrange_canvas(proj_id, inputs, db):
     arranged, notes = arrange_placements(
         inputs["width"], inputs["height"], inputs["doors"],
         inputs["placements"], inputs["rules"],
-        columns=inputs.get("columns"), boundary=inputs.get("boundary"))
+        columns=inputs.get("columns"), boundary=inputs.get("boundary"), partitions=inputs.get("partitions"))
 
     rows = await db.execute(select(AssetPlacement).where(AssetPlacement.Proj_ID == proj_id))
     by_id = {p.AsstP_ID: p for p in rows.scalars().all()}
@@ -447,7 +483,7 @@ async def _generate_layout(project, inputs, db):
     solved, notes = solve_layout(
         inputs["width"], inputs["height"], inputs["doors"], occupancy,
         assets_by_name, inputs["rules"],
-        columns=inputs.get("columns"), boundary=inputs.get("boundary"))
+        columns=inputs.get("columns"), boundary=inputs.get("boundary"), partitions=inputs.get("partitions"))
 
     # Clear the canvas only once the solver has actually produced something,
     # so a failed solve never leaves the planner with an empty project.

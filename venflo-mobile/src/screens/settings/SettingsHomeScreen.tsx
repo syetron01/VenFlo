@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { ScrollView, TouchableOpacity, View } from 'react-native';
+import { Alert, ScrollView, Share, TouchableOpacity, View } from 'react-native';
+import * as Updates from 'expo-updates';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, type NavigationProp } from '@react-navigation/native';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
@@ -8,7 +9,8 @@ import AppText from '../../components/AppText';
 import Card from '../../components/Card';
 import PrimaryButton from '../../components/PrimaryButton';
 import SectionHeader from '../../components/SectionHeader';
-import { IconChevronRight, IconLogout, IconSliders, IconUserProfile } from '../../components/icons/Icons';
+import { IconChevronRight, IconRefresh, IconSliders, IconUserProfile } from '../../components/icons/Icons';
+import { useAppUpdate } from '../../utils/useAppUpdate';
 import { useTheme } from '../../theme/ThemeProvider';
 import type { SettingsStackParamList } from '../../navigation/types';
 
@@ -18,9 +20,12 @@ export default function SettingsHomeScreen() {
   const currentUser = useAppSelector((state) => state.auth.currentUser);
   const { palette } = useTheme();
   const [upgrading, setUpgrading] = useState(false);
+  // The app root owns the shared update controller and foreground checks.
+  const update = useAppUpdate();
 
   const isPremium = currentUser?.User_Tier === 'premium';
-  const initials = `${currentUser?.User_FirstName?.[0] ?? ''}${currentUser?.User_LastName?.[0] ?? ''}`.toUpperCase() || 'V';
+  const initials = `${currentUser?.User_FirstName?.[0] ?? ''}${currentUser?.User_LastName?.[0] ?? ''}`.toUpperCase()
+    || currentUser?.User_Email?.[0]?.toUpperCase() || '?';
 
   const handleUpgrade = async () => {
     setUpgrading(true);
@@ -29,6 +34,52 @@ export default function SettingsHomeScreen() {
     } finally {
       setUpgrading(false);
     }
+  };
+
+  const updateStatus = !update.enabled
+    ? 'Available in the installed app'
+    : update.isUpdatePending
+      ? 'Update ready — restart to apply'
+      : update.isChecking || update.isDownloading
+        ? 'Checking for the latest version…'
+        : update.error
+          ? 'Update failed — tap to retry or open details'
+          : update.isUpToDate
+            ? 'You are on the latest version'
+            : update.checkReason ?? 'Tap to check for the latest version';
+
+  const showUpdateDetails = async () => {
+    const details = [
+      'Release: OTA repair · October 13, 2026',
+      `Updates enabled: ${Updates.isEnabled}`,
+      `Channel: ${Updates.channel ?? 'none'}`,
+      `Runtime: ${Updates.runtimeVersion ?? 'none'}`,
+      `Running bundle: ${Updates.isEmbeddedLaunch ? 'built into APK' : 'downloaded OTA'}`,
+      `Update ID: ${Updates.updateId ?? 'none'}`,
+      `Emergency launch: ${Updates.isEmergencyLaunch}`,
+      `Check result: ${update.checkReason ?? 'none'}`,
+      `Error: ${update.error ?? Updates.emergencyLaunchReason ?? 'none'}`,
+    ];
+    try {
+      const logs = await Updates.readLogEntriesAsync();
+      const failures = logs.filter((entry) => ['warn', 'error', 'fatal'].includes(entry.level)).slice(-5);
+      details.push(...failures.map((entry) => `${entry.code}: ${entry.message}`));
+    } catch {
+      details.push('Native update logs unavailable.');
+    }
+    const report = details.join('\n').replace(/Bearer\s+[^\s"']+/gi, 'Bearer [redacted]');
+    Alert.alert('Update details', report, [
+      { text: 'Close', style: 'cancel' },
+      { text: 'Share details', onPress: () => { void Share.share({ message: report }); } },
+    ]);
+  };
+
+  const handleUpdatePress = () => {
+    if (update.isUpdatePending) {
+      update.restart();
+      return;
+    }
+    update.checkNow();
   };
 
   return (
@@ -96,6 +147,34 @@ export default function SettingsHomeScreen() {
           </TouchableOpacity>
         </Card>
 
+        <SectionHeader title="App" />
+        <Card>
+          <TouchableOpacity
+            onPress={handleUpdatePress}
+            disabled={!update.enabled || update.isChecking || update.isDownloading}
+            className={`flex-row items-center px-4 py-3.5 ${
+              !update.enabled || update.isChecking || update.isDownloading ? 'opacity-60' : ''
+            }`}
+          >
+            <IconRefresh size={17} color={palette.blue} />
+            <View className="ml-3 flex-1">
+              <AppText variant="body-semibold" className="text-[13.5px]">
+                Check for updates
+              </AppText>
+              <AppText tone="soft" className="text-[11.5px]">
+                {updateStatus}
+              </AppText>
+            </View>
+            <IconChevronRight size={15} color="#9AA1B2" />
+          </TouchableOpacity>
+        </Card>
+
+        <TouchableOpacity onPress={showUpdateDetails} className="mt-2 px-1 py-2">
+          <AppText tone="soft" className="text-[11.5px]">
+            {Updates.isEmbeddedLaunch ? 'Built-in version' : `OTA ${Updates.updateId?.slice(0, 8) ?? ''}`} · Update details
+          </AppText>
+        </TouchableOpacity>
+
         {!isPremium ? (
           <>
             <SectionHeader title="Plan" />
@@ -118,12 +197,6 @@ export default function SettingsHomeScreen() {
           className="mt-8"
           onPress={() => dispatch(logout())}
         />
-        <View className="mt-3 flex-row items-center justify-center">
-          <IconLogout size={13} color="#6B7280" />
-          <AppText tone="soft" className="ml-1.5 text-[10.5px]">
-            Signed in as {currentUser?.User_Type}
-          </AppText>
-        </View>
       </ScrollView>
     </SafeAreaView>
   );

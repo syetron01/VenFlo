@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { Pressable, ScrollView, View } from 'react-native';
-import Svg, { Circle, G, Text as SvgText } from 'react-native-svg';
-import Slider from '@react-native-community/slider';
+import { useFocusEffect } from '@react-navigation/native';
+import { Pressable, ScrollView, TextInput, View } from 'react-native';
+import Svg, { Circle, G, Rect, Text as SvgText } from 'react-native-svg';
 import type { ProjectStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchAssets, fetchPlacements, fetchProject, fetchVenueTypes } from '../../store/projectSlice';
@@ -20,12 +20,14 @@ import PrimaryButton from '../../components/PrimaryButton';
 import ProgressBar from '../../components/ProgressBar';
 import ProjectShell from '../../components/ProjectShell';
 import SectionHeader from '../../components/SectionHeader';
+import SimulationReadinessNotice from '../../components/SimulationReadinessNotice';
+import SimulationAssetEffects from '../../components/SimulationAssetEffects';
 import { IconPause, IconPlay, IconRefresh } from '../../components/icons/Icons';
 import { colors } from '../../theme/colors';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import { useTheme } from '../../theme/ThemeProvider';
-import type { SimulationConfig, SimulationScenarioCaps, ZoneAnchors } from '../../api/types';
+import type { SimulationConfig } from '../../api/types';
 
 type Props = NativeStackScreenProps<ProjectStackParamList, 'Simulation'>;
 
@@ -40,35 +42,6 @@ interface AnchorMarker {
 /* Mirrors venflo-web/src/features/planner/Simulation.jsx — one scenario model
  * per project, served by the capabilities endpoint. */
 
-/* Capability key -> the zone name the engine matches a click-to-place override
- * against. `checkin` anchors the registration zone; the residual keys carry no
- * anchor and `exit` is deliberately absent — exits are the venue doors. */
-const OVERRIDE_ZONE_FOR_KEY: Record<string, string> = {
-  checkin: 'registration',
-  food: 'food',
-  booth: 'booth',
-  stage: 'stage',
-  comfort: 'comfort',
-};
-
-/* Fallback labels for overrides set under an earlier scenario (stored runs). */
-const ZONE_LABELS: Record<string, string> = {
-  registration: 'Registration desk',
-  food: 'Buffet / food area',
-  booth: 'Exhibition booths',
-  stage: 'Stage',
-  comfort: 'Comfort room',
-};
-
-/* Zones FloorPlanCanvas renders from its `zoneAnchors` prop — a capability
- * point that coincides with one of these is already on the canvas. */
-const ENGINE_DRAWN_ZONES = new Set(['food', 'comfort', 'registration', 'stage']);
-
-/* Starter split for Circulation & Activity, applied only to the keys the
- * layout can actually serve. The residual share ("stay seated") absorbs the
- * rest, so the split always totals 100 without the planner balancing it. */
-const CIRCULATION_DEFAULTS: Record<string, number> = { food: 60, booth: 15, stage: 10, comfort: 10, exit: 5 };
-
 const SPEED_OPTIONS: ChipOption<string>[] = [
   { value: '0.5', label: '0.5×' },
   { value: '1', label: '1×' },
@@ -76,20 +49,6 @@ const SPEED_OPTIONS: ChipOption<string>[] = [
 ];
 
 const PLAYBACK_FACTORS: Record<string, number> = { '0.5': 0.5, '1': 1, '2': 2 };
-
-/* Per-scenario slider defaults, identical to web: the exit scenarios lead with
- * the evacuees and derive the stay share, Arrival has no split, and every
- * other scenario starts each available starter activity at its
- * CIRCULATION_DEFAULTS share. */
-function defaultDistribution(scenario: SimulationScenarioCaps): Record<string, number> {
-  if (scenario.name === 'Disperse' || scenario.name === 'Evacuation') return { exit: 95 };
-  const out: Record<string, number> = {};
-  for (const key of scenario.keys) {
-    if (key.residual || key.available === false || key.key === 'checkin') continue;
-    if (CIRCULATION_DEFAULTS[key.key] != null) out[key.key] = CIRCULATION_DEFAULTS[key.key];
-  }
-  return out;
-}
 
 function formatSimClock(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
@@ -113,11 +72,15 @@ export default function SimulationScreen({ route, navigation }: Props) {
   const isPremium = currentUser?.User_Tier === 'premium';
 
   const [scenarioName, setScenarioName] = useState<string | null>(null);
-  const [dist, setDist] = useState<Record<string, number>>({});
-  const [speedMult, setSpeedMult] = useState('1');
-  const [anchors, setAnchors] = useState<{ zone: string; x: number; y: number }[]>([]);
-  const [anchorZone, setAnchorZone] = useState<string | null>(null);
-  const [addingAnchor, setAddingAnchor] = useState(false);
+  const [peopleCount, setPeopleCount] = useState('');
+  const [activityCounts, setActivityCounts] = useState<Record<string, string>>({ food: '0', booth: '0', stage: '0' });
+  const [departingCount, setDepartingCount] = useState('');
+  const [arrivalMinutes, setArrivalMinutes] = useState('');
+  const [departureMinutes, setDepartureMinutes] = useState('');
+  const [preMovementSeconds, setPreMovementSeconds] = useState('0');
+  const [walkingSpeedMps, setWalkingSpeedMps] = useState('1.3');
+  const [showCalibration, setShowCalibration] = useState(false);
+  const [checkingLayout, setCheckingLayout] = useState(false);
   const [selectedRunId, setSelectedRunId] = useState<number | null>(null);
   const [stepIndex, setStepIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -127,24 +90,38 @@ export default function SimulationScreen({ route, navigation }: Props) {
 
   const scenarios = useMemo(() => capabilities?.scenarios ?? [], [capabilities]);
   const currentScenario = scenarios.find((s) => s.name === scenarioName) ?? null;
+  const readiness = currentScenario?.readiness;
+  const layoutBlocked = readiness?.ready === false;
+  const affectedAssets = new Set([...(readiness?.blockers ?? []), ...(readiness?.warnings ?? [])]
+    .flatMap((issue) => issue.asset_ids).map(String));
 
-  /* Capability keys for the selected scenario. Gated activities
-   * (available: false) get no slider — the layout cannot serve them — and the
-   * informational `checkin` row is shown but never part of the split. */
   const capKeys = currentScenario?.keys ?? [];
   const infoKeys = capKeys.filter((k) => k.key === 'checkin');
-  const sliderKeys = capKeys.filter((k) => !k.residual && k.available !== false && k.key !== 'checkin');
-  const derivedKeys = capKeys.filter((k) => k.residual);
-  const sliders = [...sliderKeys, ...derivedKeys];
+  const activityKeys = (capabilities?.activity_groups ?? []).filter((group) =>
+    capKeys.some((k) => k.key === group.key && k.available));
+  const configuredActivityCounts = Object.fromEntries(activityKeys.map((k) => [k.key, Number(activityCounts[k.key] || 0)]));
+  const population = Number(peopleCount);
+  const activityTotal = Object.values(configuredActivityCounts).reduce((sum, value) => sum + value, 0);
+  const validPopulation = Number.isInteger(population) && population > 0 && population <= (capabilities?.max_simulated_people || 600);
+  const validMinutes = (value: string, allowZero = false) => value !== '' && Number.isInteger(Number(value))
+    && Number(value) >= (allowZero ? 0 : 1) && Number(value) <= 25;
+  const configValid = validPopulation && walkingSpeedMps !== '' && Number(walkingSpeedMps) >= 0.3
+    && Number(walkingSpeedMps) <= 2.2 && (
+      scenarioName === 'Arrival & Settling' ? validMinutes(arrivalMinutes) :
+        scenarioName === 'Circulation & Activity' ? activityTotal <= population
+          && activityKeys.every((k) => activityCounts[k.key] !== '' && Number.isInteger(Number(activityCounts[k.key])) && Number(activityCounts[k.key]) >= 0) :
+          scenarioName === 'Disperse' ? departingCount !== '' && Number.isInteger(Number(departingCount))
+            && Number(departingCount) >= 0 && Number(departingCount) <= population && validMinutes(departureMinutes, true) :
+            scenarioName === 'Evacuation' ? preMovementSeconds !== '' && Number.isInteger(Number(preMovementSeconds))
+              && Number(preMovementSeconds) >= 0 && Number(preMovementSeconds) <= 900 : false
+    );
 
-  /* Derived shares ("stay seated" / "stay inside") are always the remainder,
-   * so a scenario with a single participation slider can never sit at an
-   * invalid total without the planner balancing it. */
-  const editableTotal = sliderKeys.reduce((sum, k) => sum + (dist[k.key] ?? 0), 0);
-  const effectiveDist: Record<string, number> = { ...dist };
-  for (const k of derivedKeys) effectiveDist[k.key] = Math.max(0, 100 - editableTotal);
-  const zoneTotal = sliders.length ? sliders.reduce((sum, k) => sum + (effectiveDist[k.key] ?? 0), 0) : 100;
-  const totalValid = zoneTotal >= 99 && zoneTotal <= 101;
+  useEffect(() => {
+    if (capabilities?.occupancy != null && peopleCount === '') {
+      setPeopleCount(String(capabilities.occupancy));
+      setDepartingCount(String(capabilities.occupancy));
+    }
+  }, [capabilities?.occupancy, peopleCount]);
 
   /* Slider/marker colours per activity, matching web's zone palette. */
   const keyColor = (key: string): string => {
@@ -155,17 +132,20 @@ export default function SimulationScreen({ route, navigation }: Props) {
   };
 
   useEffect(() => {
-    dispatch(fetchProject(projectId));
-    dispatch(fetchPlacements(projectId));
     dispatch(fetchAssets());
     dispatch(fetchVenueTypes());
     if (isPremium) {
       dispatch(fetchRuns(projectId));
       // The capability model is premium-gated server-side and every control it
       // feeds is locked for free users, so don't ask for it on the free tier.
-      dispatch(fetchCapabilities(projectId));
     }
   }, [dispatch, projectId, isPremium]);
+
+  useFocusEffect(useCallback(() => {
+    dispatch(fetchProject(projectId));
+    dispatch(fetchPlacements(projectId));
+    if (isPremium) dispatch(fetchCapabilities(projectId));
+  }, [dispatch, projectId, isPremium]));
 
   /* Default the scenario (and its per-key slider defaults) once the capability
    * model arrives; the planner's later choice is kept. */
@@ -174,27 +154,7 @@ export default function SimulationScreen({ route, navigation }: Props) {
     if (scenarioName && scenarios.some((s) => s.name === scenarioName)) return;
     const preferred = scenarios.find((s) => s.name === 'Circulation & Activity') || scenarios[0];
     setScenarioName(preferred.name);
-    setDist(defaultDistribution(preferred));
-    setSpeedMult('1');
-    setAddingAnchor(false);
   }, [scenarios, scenarioName]);
-
-  /* Override-capable zones for the selected scenario: every activity key the
-   * engine can anchor, gated or not, minus the residual shares. */
-  const anchorOptions: { zone: string; label: string }[] = [];
-  for (const k of capKeys) {
-    const zone = OVERRIDE_ZONE_FOR_KEY[k.key];
-    if (zone && !anchorOptions.some((o) => o.zone === zone)) anchorOptions.push({ zone, label: k.label });
-  }
-  useEffect(() => {
-    if (anchorOptions.length && (anchorZone == null || !anchorOptions.some((o) => o.zone === anchorZone))) {
-      setAnchorZone(anchorOptions[0].zone);
-    }
-    // anchorOptions derives from the selected scenario; currentScenario is its stable identity.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentScenario, anchorZone]);
-
-  const zoneLabel = (zone: string) => anchorOptions.find((o) => o.zone === zone)?.label || ZONE_LABELS[zone] || zone;
 
   // Auto-select the newest run so playback is available on entry.
   useEffect(() => {
@@ -250,40 +210,18 @@ export default function SimulationScreen({ route, navigation }: Props) {
     [placements, assets]
   );
 
-  // Engine-reported anchors drive the markers during playback (legacy stored
-  // runs included); the planner's override points stand in only when no engine
-  // anchors are available and are drawn as their own dashed markers.
+  // Engine-reported anchors drive the markers during playback.
   const engineAnchors = selectedAnalytics?.zone_anchors ?? null;
-  const overrideAnchors: ZoneAnchors = useMemo(() => {
-    const out: ZoneAnchors = {};
-    for (const a of anchors) (out as Record<string, unknown>)[a.zone] = [a.x, a.y];
-    return out;
-  }, [anchors]);
-  const highlightAnchors = engineAnchors ?? overrideAnchors;
-  const anchorCentres = useMemo(() => anchorCentresOf(highlightAnchors), [highlightAnchors]);
+  const anchorCentres = useMemo(() => anchorCentresOf(engineAnchors), [engineAnchors]);
 
-  const engineZonePoint = (zone: string): [number, number] | null => {
-    if (!engineAnchors) return null;
-    const value = (engineAnchors as Record<string, unknown>)[zone];
-    return Array.isArray(value) && typeof value[0] === 'number' && typeof value[1] === 'number'
-      ? [value[0], value[1]]
-      : null;
-  };
-
-  /* Every anchor each capability key resolved, minus the points already drawn
-   * as an engine marker and zones the planner has overridden — the override
-   * marker replaces that zone's whole list. */
-  const overriddenZones = new Set(anchors.map((a) => a.zone));
+  /* Draw the actual placed destinations for the selected scenario. */
   const capabilityAnchors: AnchorMarker[] = [];
   for (const k of capKeys) {
-    const zone = OVERRIDE_ZONE_FOR_KEY[k.key] ?? k.key;
-    if (overriddenZones.has(zone)) continue;
-    const enginePoint = ENGINE_DRAWN_ZONES.has(zone) ? engineZonePoint(zone) : null;
-    const points = (k.anchors ?? []).filter(
-      (p) => !enginePoint || Math.abs(enginePoint[0] - p[0]) > 0.05 || Math.abs(enginePoint[1] - p[1]) > 0.05
-    );
-    points.forEach((point, idx) => {
-      capabilityAnchors.push({ id: `${k.key}-${idx}`, key: k.key, label: k.label, point, first: idx === 0 });
+    const group = scenarioName === 'Circulation & Activity' ? activityKeys.find((g) => g.key === k.key) : null;
+    if (scenarioName === 'Circulation & Activity' && !group) continue;
+    (k.anchors ?? []).forEach((point, idx) => {
+      capabilityAnchors.push({ id: `${k.key}-${idx}`, key: k.key,
+        label: group?.assets[idx]?.name ?? k.label, point, first: group ? true : idx === 0 });
     });
   }
   const crowd = useMemo(
@@ -297,37 +235,42 @@ export default function SimulationScreen({ route, navigation }: Props) {
     const next = scenarios.find((s) => s.name === name);
     if (!next) return;
     setScenarioName(name);
-    setDist(defaultDistribution(next));
-    setSpeedMult('1');
-    setAddingAnchor(false);
+    setActivityCounts({ food: '0', booth: '0', stage: '0' });
+    setDepartingCount(peopleCount);
   };
 
-  const handleCanvasPress = useCallback(
-    (locationX: number, locationY: number) => {
-      if (!addingAnchor || anchorZone == null) return;
-      // The Pressable wraps the SVG exactly; the viewBox padding is 10.
-      const mx = (locationX - 10) / scale;
-      const my = (locationY - 10) / scale;
-      if (mx < 0 || my < 0 || mx > venueWidth || my > venueHeight) return;
-      const point = { zone: anchorZone, x: Math.round(mx * 10) / 10, y: Math.round(my * 10) / 10 };
-      setAnchors((prev) => [...prev.filter((a) => a.zone !== anchorZone), point]);
-      setAddingAnchor(false);
-    },
-    [addingAnchor, scale, venueWidth, venueHeight, anchorZone]
-  );
+
+  const recheckLayout = async () => {
+    setCheckingLayout(true);
+    setBanner(null);
+    try {
+      await Promise.all([
+        dispatch(fetchProject(projectId)).unwrap(),
+        dispatch(fetchPlacements(projectId)).unwrap(),
+        dispatch(fetchCapabilities(projectId)).unwrap(),
+      ]);
+    } catch (err) {
+      setBanner({ tone: 'error', message: typeof err === 'string' ? err : 'Could not check the layout. Please try again.' });
+    } finally {
+      setCheckingLayout(false);
+    }
+  };
 
   const handleRun = async () => {
-    if (!currentScenario || !totalValid || simStatus === 'loading') return;
+    if (!currentScenario || !configValid || simStatus === 'loading' || layoutBlocked || checkingLayout) return;
     setBanner(null);
     const config: SimulationConfig = {
       Sim_EventPhase: currentScenario.name,
-      // The scenario's own key set. Arrival has no split: post an empty object
-      // rather than the informational `checkin` key.
-      Sim_ZoneDistribution: sliders.length ? effectiveDist : {},
-      Sim_SpeedMultiplier: Number(speedMult),
-      // Sim_SpawnPoints carries the zone-anchor overrides; each entry must
-      // include its `zone` or the engine has nothing to match it against.
-      Sim_SpawnPoints: anchors,
+      Sim_ZoneDistribution: {},
+      Sim_SpeedMultiplier: 1,
+      Sim_SpawnPoints: [],
+      Sim_Occupancy: population,
+      Sim_ActivityCounts: scenarioName === 'Circulation & Activity' ? configuredActivityCounts : undefined,
+      Sim_DepartingCount: scenarioName === 'Disperse' ? Number(departingCount) : undefined,
+      Sim_ArrivalWindowS: scenarioName === 'Arrival & Settling' ? Number(arrivalMinutes) * 60 : undefined,
+      Sim_DepartureWindowS: scenarioName === 'Disperse' ? Number(departureMinutes) * 60 : undefined,
+      Sim_PreMovementDelayS: scenarioName === 'Evacuation' ? Number(preMovementSeconds) : undefined,
+      Sim_DesiredSpeedMps: Number(walkingSpeedMps),
     };
     try {
       const res = await dispatch(createRun({ projId: projectId, config })).unwrap();
@@ -335,15 +278,15 @@ export default function SimulationScreen({ route, navigation }: Props) {
       setStepIndex(0);
       setPlaying(true);
       const m = res.result.metrics;
-      const ejected = m.ejected_count ?? 0;
-      const unreliable = ejected > m.agent_count * 0.1;
+      const quality = res.result.quality;
+      const unreliable = (quality?.warnings?.length ?? 0) > 0;
       if (unreliable) {
         setBanner({
           tone: 'error',
-          message: `Result unreliable — ${ejected} of ${m.agent_count} agents were lost through the geometry at this density. Lower the attendee count.`,
+          message: `Run ${quality?.status}: ${quality?.warnings.join(' ')}`,
         });
       } else {
-        const rsetNote = m.rset != null ? ` · RSET ${m.rset}s` : '';
+        const rsetNote = m.evacuation_travel_time != null ? ` · Travel time ${m.evacuation_travel_time}s` : '';
         setBanner({
           tone: 'success',
           message: `Run complete — ${m.agent_count} agents · ${m.crowd_reach_percent ?? '—'}% reached zone${rsetNote}`,
@@ -352,6 +295,7 @@ export default function SimulationScreen({ route, navigation }: Props) {
       dispatch(fetchRuns(projectId));
     } catch (err) {
       setBanner({ tone: 'error', message: typeof err === 'string' ? err : 'Simulation failed.' });
+      dispatch(fetchCapabilities(projectId));
     }
   };
 
@@ -360,11 +304,6 @@ export default function SimulationScreen({ route, navigation }: Props) {
     setStepIndex(0);
     setPlaying(false);
     dispatch(fetchAnalytics({ runId, includeTimesteps: true }));
-  };
-
-  const selectAnchorZone = (key: string) => {
-    setAnchorZone(key);
-    setAddingAnchor(true);
   };
 
   if (!isPremium) {
@@ -391,23 +330,27 @@ export default function SimulationScreen({ route, navigation }: Props) {
             onLayout={(e) => setContainerWidth(e.nativeEvent.layout.width)}
           >
             {containerWidth > 0 && canvasPlacements.length > 0 ? (
-              <Pressable onPress={(e) => handleCanvasPress(e.nativeEvent.locationX, e.nativeEvent.locationY)}>
+              <View>
                 <Svg width={svgWidth} height={svgHeight} viewBox={`-10 -10 ${svgWidth} ${svgHeight}`}>
                   <FloorPlanCanvas
+                    boundary={blueprint.boundary}
                     width={venueWidth}
                     height={venueHeight}
                     doors={blueprintDoors}
                     windows={blueprintWindows}
                     scale={scale}
                     placements={canvasPlacements}
-                    zoneAnchors={engineAnchors}
+                    zoneAnchors={null}
                     crowdPath={crowd?.normal ?? null}
                     crowdPathNear={crowd?.near ?? null}
                     showLabels={false}
                   />
-                  {/* Resolved activity anchors — where a run would place each
-                      zone today. An overridden zone shows only the override
-                      marker below. */}
+                  {canvasPlacements.filter((p) => affectedAssets.has(String(p.AsstP_ID))).map((p) => (
+                    <G key={`issue-${p.AsstP_ID}`} transform={`translate(${p.x * scale} ${p.y * scale}) rotate(${p.rotation || 0} ${p.w * scale / 2} ${p.h * scale / 2})`}>
+                      <Rect width={p.w * scale} height={p.h * scale} fill="none" stroke={layoutBlocked ? colors.red : '#805000'} strokeWidth={2} strokeDasharray="5,3" />
+                    </G>
+                  ))}
+                  {/* Resolved activity anchors used by the engine. */}
                   {capabilityAnchors.map((anchor) => (
                     <G key={anchor.id} transform={`translate(${anchor.point[0] * scale} ${anchor.point[1] * scale})`}>
                       <Circle r={4} fill={keyColor(anchor.key)} stroke="#FFFFFF" strokeWidth={1} />
@@ -418,18 +361,8 @@ export default function SimulationScreen({ route, navigation }: Props) {
                       ) : null}
                     </G>
                   ))}
-                  {/* Zone anchor overrides — one point per activity */}
-                  {anchors.map((anchor) => (
-                    <G key={anchor.zone} transform={`translate(${anchor.x * scale} ${anchor.y * scale})`}>
-                      <Circle r={7} fill={palette.blue} />
-                      <Circle r={12} fill="none" stroke={palette.blue} strokeWidth={1.2} strokeDasharray="2,2" />
-                      <SvgText x={14} y={3.5} fontSize={8.5} fontWeight="bold" fill={palette.blue}>
-                        {zoneLabel(anchor.zone)}
-                      </SvgText>
-                    </G>
-                  ))}
                 </Svg>
-              </Pressable>
+              </View>
             ) : (
               <AppText tone="soft" className="text-[12px]">
                 No layout to simulate yet — place assets in the web editor first.
@@ -536,142 +469,95 @@ export default function SimulationScreen({ route, navigation }: Props) {
               <AppText tone="soft" className="mt-2 text-[11px] leading-relaxed">
                 {currentScenario.note}
               </AppText>
+              <SimulationReadinessNotice readiness={readiness} checking={checkingLayout}
+                onReview={() => navigation.navigate('FloorPlanViewer', { projectId })} onRecheck={recheckLayout} />
+              <SimulationAssetEffects effects={capabilities?.asset_effects} scenario={currentScenario.name}
+                overriddenZones={new Set()} />
 
-              {/* Arrival's check-in desk is informational: everyone queues, so
-                  there is no destination split to set. */}
-              {infoKeys.map((k) => {
-                const count = k.count ?? null;
-                return (
-                  <View key={k.key} className="mt-3">
-                    <View className="flex-row items-center justify-between">
-                      <AppText className="text-[12px]">{k.label}</AppText>
-                      <AppText variant="body-semibold" tone="soft" className="text-[12px]">
-                        {k.source === 'asset' ? `${count ?? '—'} placed` : k.source === 'override' ? 'Override set' : 'None placed'}
-                      </AppText>
-                    </View>
-                    <AppText tone="soft" className="mt-0.5 text-[11px] leading-relaxed">
-                      {k.source === 'asset'
-                        ? `Attendees queue at ${count === 1 ? 'the placed desk' : `the ${count ?? '—'} placed desks`}, then take a seat — no split to set.`
-                        : 'No desk is placed, so attendees head straight to their seats — no split to set.'}
-                    </AppText>
-                  </View>
-                );
-              })}
-
-              {sliders.length > 0 ? (
-                <View className="mt-4">
-                  <View className="mb-1 flex-row items-center justify-between">
-                    <AppText variant="body-semibold" className="text-[12.5px]">
-                      Crowd distribution
-                    </AppText>
-                    <AppText variant="mono" className="text-[11px]" style={{ color: totalValid ? colors.green : colors.red }}>
-                      total {zoneTotal}%
-                    </AppText>
-                  </View>
-                  {sliderKeys.map((k) => (
-                    <View key={k.key} className="mt-2">
-                      <View className="flex-row items-center justify-between">
-                        <AppText className="text-[12px]">{k.label}</AppText>
-                        <AppText variant="body-semibold" className="text-[12px]">
-                          {dist[k.key] ?? 0}%
-                        </AppText>
-                      </View>
-                      <Slider
-                        minimumValue={0}
-                        maximumValue={100}
-                        step={5}
-                        value={dist[k.key] ?? 0}
-                        onValueChange={(value) => setDist((prev) => ({ ...prev, [k.key]: value }))}
-                        minimumTrackTintColor={keyColor(k.key)}
-                        maximumTrackTintColor={colors.border}
-                        thumbTintColor={keyColor(k.key)}
-                      />
-                    </View>
-                  ))}
-                  {derivedKeys.map((k) => (
-                    <View key={k.key} className="mt-1 flex-row items-center justify-between">
-                      <AppText tone="soft" className="text-[12px]">
-                        {k.label} (remainder)
-                      </AppText>
-                      <AppText variant="body-semibold" tone="soft" className="text-[12px]">
-                        {effectiveDist[k.key] ?? 0}%
-                      </AppText>
-                    </View>
-                  ))}
+              <AppText variant="body-semibold" className="mt-4 mb-1 text-[12px]">People in this run</AppText>
+              <TextInput keyboardType="number-pad" value={peopleCount} onChangeText={setPeopleCount}
+                className="rounded-lg border border-venflo-border px-3 py-2" />
+              <AppText tone="soft" className="mt-1 text-[11px]">Project estimate: {capabilities?.occupancy ?? '—'} · Engine limit: {capabilities?.max_simulated_people || 600}</AppText>
+              {scenarioName === 'Arrival & Settling' ? (
+                <View className="mt-3">
+                  <AppText variant="body-semibold" className="mb-1 text-[12px]">Arrival period (minutes)</AppText>
+                  <TextInput keyboardType="number-pad" value={arrivalMinutes} onChangeText={setArrivalMinutes}
+                    className="rounded-lg border border-venflo-border px-3 py-2" />
+                  <AppText tone="soft" className="mt-1 text-[11px]">People arrive evenly, then head to check-in or seats.</AppText>
+                  {infoKeys.map((k) => <AppText key={k.key} tone="soft" className="mt-1 text-[11px]">Check-in: {k.count ?? 0} placed desk(s).</AppText>)}
                 </View>
               ) : null}
+              {scenarioName === 'Circulation & Activity' ? (
+                <View className="mt-3">
+                  <AppText variant="body-semibold" className="mb-1 text-[12px]">Visitors to placed assets</AppText>
+                  <AppText tone="soft" className="text-[11px]">Enter a visitor count for each group. Each person is assigned to one group.</AppText>
+                  {activityKeys.map((k) => (
+                    <View key={k.key} className="mt-2">
+                      <View className="flex-row items-center justify-between">
+                        <AppText variant="body-semibold" className="text-[12px]">{k.label}</AppText>
+                        <TextInput accessibilityLabel={`Visitors to ${k.label}`} keyboardType="number-pad" value={activityCounts[k.key]}
+                          onChangeText={(value) => setActivityCounts((prev) => ({ ...prev, [k.key]: value }))}
+                          className="w-20 rounded-lg border border-venflo-border px-2 py-1.5" />
+                      </View>
+                      <AppText tone="soft" className="mt-1 text-[11px]">{k.assets.map((asset) => asset.name).join(', ')}. {k.routing}</AppText>
+                    </View>
+                  ))}
+                  {activityKeys.length === 0 ? <AppText tone="soft" className="mt-2 text-[11px]">No placed assets are configured as destinations for this scenario.</AppText> : null}
+                  <AppText tone="soft" className="mt-2 text-[11px]">{Math.max(0, population - activityTotal)} remain at their seats or standing positions.</AppText>
+                </View>
+              ) : null}
+              {scenarioName === 'Disperse' ? (
+                <View className="mt-3">
+                  <AppText variant="body-semibold" className="mb-1 text-[12px]">People leaving</AppText>
+                  <TextInput keyboardType="number-pad" value={departingCount} onChangeText={setDepartingCount}
+                    className="rounded-lg border border-venflo-border px-3 py-2" />
+                  <AppText variant="body-semibold" className="mt-3 mb-1 text-[12px]">Departure period (minutes)</AppText>
+                  <TextInput keyboardType="number-pad" value={departureMinutes} onChangeText={setDepartureMinutes}
+                    className="rounded-lg border border-venflo-border px-3 py-2" />
+                  <AppText tone="soft" className="mt-1 text-[11px]">People begin leaving evenly; zero means together.</AppText>
+                </View>
+              ) : null}
+              {scenarioName === 'Evacuation' ? (
+                <View className="mt-3">
+                  <AppText className="text-[12px]">All {population || 0} people are instructed to leave.</AppText>
+                  <AppText variant="body-semibold" className="mt-2 mb-1 text-[12px]">Assumed pre-movement delay (seconds)</AppText>
+                  <TextInput keyboardType="number-pad" value={preMovementSeconds} onChangeText={setPreMovementSeconds}
+                    className="rounded-lg border border-venflo-border px-3 py-2" />
+                  <AppText tone="soft" className="mt-1 text-[11px]">Zero starts movement immediately. Detection, alarm, and smoke are not modelled.</AppText>
+                </View>
+              ) : null}
+              <View className="mt-4 rounded-lg bg-venflo-navy-tint p-3">
+                <AppText variant="body-semibold" className="text-[11px]">Preflight</AppText>
+                <AppText tone="soft" className="mt-1 text-[11px]">{validPopulation ? `${population} people` : `Enter 1–${capabilities?.max_simulated_people || 600} people`} · {layoutBlocked ? 'Layout needs attention' : 'Layout ready'}</AppText>
+                <AppText tone="soft" className="mt-1 text-[11px]">Walking speed: {walkingSpeedMps} m/s · Run limit: up to 30 minutes.</AppText>
+              </View>
             </>
           ) : null}
 
-          <View className="mt-4">
-            <AppText variant="body-semibold" className="mb-2 text-[12.5px]">
-              Simulation speed
-            </AppText>
-            <FilterChips options={SPEED_OPTIONS} value={speedMult} onChange={setSpeedMult} />
-          </View>
-
-          <View className="mt-4">
-            <AppText variant="body-semibold" className="text-[12.5px]">
-              Zone anchors
-            </AppText>
-            <AppText tone="soft" className="mt-0.5 text-[11px] leading-relaxed">
-              The engine finds each zone from the placed asset labels. Tap the plan to override where a zone actually is.
-            </AppText>
-            {!currentScenario ? (
-              <AppText tone="soft" className="mt-2 text-[11px] leading-relaxed">
-                Loading scenario options…
-              </AppText>
-            ) : anchorOptions.length > 0 ? (
-              <View className="mt-2">
-                <FilterChips
-                  options={anchorOptions.map((z) => ({ value: z.zone, label: z.label }))}
-                  value={anchorZone ?? ''}
-                  onChange={selectAnchorZone}
-                />
-              </View>
-            ) : (
-              <AppText tone="soft" className="mt-2 text-[11px] leading-relaxed">
-                This scenario follows the venue's doors and seats — there is no activity anchor to override.
-              </AppText>
-            )}
-            {addingAnchor ? (
-              <AppText variant="body-semibold" tone="blue" className="mt-2 text-[11.5px]">
-                Tap the plan above to place the {anchorZone ? zoneLabel(anchorZone) : ''} anchor.
-              </AppText>
-            ) : null}
-            {anchors.length > 0 ? (
-              <View className="mt-2">
-                {anchors.map((anchor) => (
-                  <View key={anchor.zone} className="flex-row items-center justify-between border-b border-venflo-border py-1.5">
-                    <AppText className="text-[11.5px]">
-                      {zoneLabel(anchor.zone)} — ({anchor.x}m, {anchor.y}m)
-                    </AppText>
-                    <AppText
-                      variant="body-semibold"
-                      tone="blue"
-                      className="text-[11px]"
-                      onPress={() => setAnchors((prev) => prev.filter((a) => a.zone !== anchor.zone))}
-                    >
-                      Clear
-                    </AppText>
-                  </View>
-                ))}
-              </View>
-            ) : null}
-          </View>
+          <AppText tone="blue" className="mt-4 text-[12px]" onPress={() => setShowCalibration((value) => !value)}>Advanced calibration</AppText>
+          {showCalibration ? (
+            <View className="mt-2">
+              <AppText className="mb-1 text-[11px]">Assumed desired walking speed (m/s)</AppText>
+              <TextInput keyboardType="decimal-pad" value={walkingSpeedMps} onChangeText={setWalkingSpeedMps}
+                className="rounded-lg border border-venflo-border px-3 py-2" />
+              <AppText tone="soft" className="mt-1 text-[11px]">Default 1.3 m/s; calibrate with observed movement data.</AppText>
+            </View>
+          ) : null}
 
           <View className="mt-5">
-            <AppText variant="body-semibold" tone={!currentScenario ? 'soft' : totalValid ? 'green' : 'red'} className="mb-2 text-[11.5px]">
+            <AppText variant="body-semibold" tone={!currentScenario ? 'soft' : configValid && !layoutBlocked ? 'green' : 'red'} className="mb-2 text-[11.5px]">
               {!currentScenario
                 ? 'Loading scenario options…'
-                : totalValid
-                  ? 'Distribution adds up — ready to run.'
-                  : 'Distribution must add up to 100% before running.'}
+                : layoutBlocked
+                  ? 'Resolve the blocking layout issue before running this scenario.'
+                : configValid
+                  ? 'Event setup ready to run.'
+                  : 'Complete the population and scenario timing/counts.'}
             </AppText>
             <PrimaryButton
               label={simStatus === 'loading' ? 'Running the crowd model…' : 'Run simulation'}
               busy={simStatus === 'loading'}
-              disabled={!currentScenario || !totalValid}
+              disabled={!currentScenario || !configValid || layoutBlocked || checkingLayout}
               onPress={handleRun}
             />
           </View>

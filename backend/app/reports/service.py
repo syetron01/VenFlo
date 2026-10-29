@@ -20,7 +20,6 @@ from app.ownership import get_owned_run
 from app.reports import storage
 from app.reports.statistics import (build_statistics_csv, build_statistics_pdf,
                                     statistics_meta)
-from app.simulation.flow_canvas import layout_from_inputs
 from app.simulation.flow_export import build_flow_csv, build_flow_pdf, flow_meta
 from app.versions import project_has_layout
 
@@ -85,9 +84,9 @@ async def generate_report(project, rprt_type, rprt_format, current_user, db,
     if rprt_format == "CSV":
         data = build_flow_csv(payload, sim_id)
     else:
-        # The exported canvas measures the same room and placements the
-        # engine ran against (see _load_canvas_layout).
-        layout = await _load_canvas_layout(project, db)
+        # The plan is frozen when the simulation runs. Old runs without a
+        # snapshot show the heat grid alone instead of today's edited layout.
+        layout = payload.get("layout")
         data = await anyio.to_thread.run_sync(
             partial(build_flow_pdf, payload, run, project, layout=layout))
     return await _freeze(db, project, rprt_type, rprt_format, data,
@@ -121,23 +120,6 @@ def _load_payload(run_id):
     from app.simulation.router import _load_payload as load
 
     return load(run_id)
-
-
-async def _load_canvas_layout(project, db):
-    """Geometry + drawable placements for the PDF's snapshot section.
-
-    Reuses the simulation input loader, so the exported canvas measures the
-    same room (project > template > default) and the same placements the
-    engine ran against. A layout that cannot be assembled degrades the PDF to
-    the heat-grid-only drawing rather than failing the generation.
-    """
-    from app.simulation.router import _load_simulation_inputs
-
-    try:
-        inputs = await _load_simulation_inputs(project.Proj_ID, db)
-    except Exception:  # noqa: BLE001 - missing layout must not kill the report
-        return None
-    return layout_from_inputs(inputs)
 
 
 async def _freeze(db, project, rprt_type, rprt_format, data, meta,

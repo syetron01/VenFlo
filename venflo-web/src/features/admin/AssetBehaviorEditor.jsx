@@ -5,14 +5,15 @@ const INPUT = 'w-full px-3 py-2 border border-venflo-border rounded-lg text-[13p
 export default function AssetBehaviorEditor({ value, onChange }) {
   const rules = readBehavior(value);
   const role = rules.type === 'booth' ? 'dwell' : rules.type || (rules.seats > 0 ? 'seating' : '');
-  const known = ['', 'seating', 'queue', 'dwell', 'attract'].includes(role);
+  const known = ['', 'barrier', 'seating', 'queue', 'dwell', 'attract'].includes(role);
   const update = changes => onChange(JSON.stringify({ ...rules, ...changes }));
   const changeRole = type => {
+    if (type === 'existing') return;
     if (!type) { onChange(null); return; }
     const next = { ...rules, type };
     for (const key of ['seats', 'seat_radius', 'zone', 'service_s', 'dwell_s']) delete next[key];
     if (type === 'seating') Object.assign(next, { seats: 1, seat_radius: 0.55 });
-    if (type === 'queue') Object.assign(next, { zone: 'registration', service_s: 10 });
+    if (type === 'queue') next.zone = 'registration';
     if (type === 'dwell') Object.assign(next, { zone: 'booth', dwell_s: 120 });
     if (type === 'attract') next.zone = 'stage';
     onChange(JSON.stringify(next));
@@ -28,11 +29,12 @@ export default function AssetBehaviorEditor({ value, onChange }) {
     <div className="border border-venflo-border rounded-lg p-4 space-y-3">
       <label htmlFor="asset-behavior" className="block text-[11px] font-bold text-venflo-text-soft uppercase tracking-wider">Simulation behavior</label>
       <select id="asset-behavior" className={INPUT} value={known ? role : 'existing'} onChange={event => changeRole(event.target.value)}>
-        <option value="">Automatic (from asset name)</option>
+        <option value="barrier">Obstacle only</option>
         <option value="seating">Seating</option>
         <option value="queue">Service queue</option>
         <option value="dwell">Exhibition / browsing</option>
         <option value="attract">Stage / gathering</option>
+        <option value="">Legacy automatic (from name)</option>
         {!known && <option value="existing">Keep existing behavior</option>}
       </select>
       {role === 'seating' && <div className="grid grid-cols-2 gap-4">
@@ -45,10 +47,20 @@ export default function AssetBehaviorEditor({ value, onChange }) {
             <option value="registration">Registration</option><option value="food">Food service</option>
           </select>
         </label>
-        {numberField('Service time (seconds)', 'service_s', 10, 1, 120)}
+        {numberField('Service time (seconds)', 'service_s', rules.zone === 'food' ? 12 : 10, 1, 120)}
       </div>}
       {role === 'dwell' && numberField('Visit time (seconds)', 'dwell_s', 120, 10, 1800)}
-      <p className="text-[11px] text-venflo-text-soft">Controls seating and activity around this asset in crowd simulations.</p>
+      <div className="border-t border-venflo-border pt-3 space-y-1 text-[11.5px] leading-relaxed text-venflo-text-soft">
+        <p className="font-semibold text-venflo-text">What people do</p>
+        {role === 'barrier' && <p>People walk around it. It adds no seats, queue, or destination.</p>}
+        {role === 'seating' && <p>It offers up to {rules.seats ?? 1} seat(s) around its footprint. People start at these seats, return to them after activities, or settle into them after arrival. Crowded layouts can fit fewer seats.</p>}
+        {role === 'queue' && <p>{rules.zone === 'food' ? 'During Circulation, people assigned to food choose the nearest service point, wait in line, then return to their seat.' : 'During Arrival, people choose the nearest check-in point, wait in line, then move to their seat.'} One person is served every {rules.service_s ?? (rules.zone === 'food' ? 12 : 10)} seconds. Overflow waits nearby, and people may leave the line without service after a long wait.</p>}
+        {role === 'dwell' && <p>During Circulation, people assigned to browsing visit the booths and wait {rules.dwell_s ?? 120} seconds at each stop.</p>}
+        {role === 'attract' && <p>During Circulation, people assigned to the stage gather near the closest stage. Their share is set when a simulation is run.</p>}
+        {!role && <p>Older assets infer their activity from their name. Choose a role to make behavior predictable when this asset is placed.</p>}
+        {!known && <p>This saved behavior is not recognized by the editor. Choose a supported role to replace it.</p>}
+        <p>Every placed footprint blocks walking and may obstruct a door. The floor plan sets its size and position; the simulation setup sets how many people take each activity.</p>
+      </div>
     </div>
   );
 }

@@ -15,7 +15,7 @@ from reportlab.lib import colors  # noqa: E402
 
 from app.artwork import ARTWORK_KEYS  # noqa: E402
 from app.simulation.flow_canvas import (_catalog, flow_snapshot_drawing,  # noqa: E402
-                                        layout_from_inputs)
+                                        layout_from_inputs, _add_placements, _artwork_node)
 
 
 def make_geometry(**overrides):
@@ -38,6 +38,17 @@ def make_geometry(**overrides):
     }
     geometry.update(overrides)
     return geometry
+
+
+def test_structural_floor_export_uses_white_default_and_custom_color():
+    from app.simulation.flow_canvas import _add_architecture
+    architecture={'spaces':[{'polygon':{'type':'Polygon','coordinates':[[[0,0],[5,0],[5,4],[0,4],[0,0]]]}}]}
+    drawing=shapes.Drawing(100,100)
+    _add_architecture(drawing,architecture,lambda x:x,lambda y:y,1,background=True)
+    assert drawing.contents[0].fillColor==colors.white
+    drawing=shapes.Drawing(100,100);architecture['floor_color']='#D8E4F0'
+    _add_architecture(drawing,architecture,lambda x:x,lambda y:y,1,background=True)
+    assert drawing.contents[0].fillColor==colors.HexColor('#D8E4F0')
 
 
 def make_placements():
@@ -161,3 +172,24 @@ def test_layout_from_inputs_filters_engine_columns():
     # Columns are drawn from the geometry, not double-drawn as placements.
     assert [p["name"] for p in layout["placements"]] == ["Round Table"]
     assert layout["placements"][0]["artwork_key"] == "round-table"
+
+
+def test_artwork_matches_resized_dimensions_on_both_axes():
+    artwork = _artwork_node({"artwork_image": tiny_png_uri()}, 90, 24)
+    image = next(node for node in walk(artwork) if isinstance(node, shapes.Image))
+    assert image.width == 90
+    assert image.height == 24
+    assert image.x == -45
+    assert image.y == -12
+
+
+def test_rotated_small_asset_has_a_horizontal_name_outside_the_rotated_group():
+    drawing = shapes.Drawing(200, 200)
+    _add_placements(drawing, [{"x": 2, "y": 3, "w": 0.3, "h": 0.2, "rotation": 45,
+                              "label": "Exit sign", "color": "#123456"}],
+                    lambda x: x * 10, lambda y: 200 - y * 10, 10, False)
+    artwork, name = drawing.contents
+    assert artwork.transform[:4] != (1, 0, 0, 1)
+    assert name.transform[:4] == (1, 0, 0, 1)
+    assert not any(isinstance(node, shapes.String) for node in walk(artwork))
+    assert any(isinstance(node, shapes.String) and node.text == "Exit sign" for node in walk(name))

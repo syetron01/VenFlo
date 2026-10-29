@@ -13,6 +13,7 @@ import VenuePlan from './VenuePlan';
 import CapturePhotos from './CapturePhotos';
 import CaptureScale from './CaptureScale';
 import CaptureResult from './CaptureResult';
+import BlueprintCapture from './BlueprintCapture';
 
 /**
  * AI Venue Capture — the guided flow: four photos → one confirmed scale →
@@ -41,6 +42,7 @@ export default function UploadVenue() {
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState(null);
+  const [switchTo, setSwitchTo] = useState(null);
 
   const refresh = useCallback(async () => {
     try { setCapture(await captureApi.get(id)); }
@@ -139,6 +141,19 @@ export default function UploadVenue() {
     }
   };
 
+  const chooseSource = async (kind, discard = false) => {
+    if (kind === (capture?.input_kind || 'photos')) return;
+    if (!discard && (capture?.captured_corners?.length || capture?.blueprint?.image_url)) {
+      setSwitchTo(kind); return;
+    }
+    setBusy('source'); setError(null);
+    try {
+      const next = await captureApi.chooseSource(id, kind, discard);
+      setCapture(next); setResult(null); setStep(null); setSwitchTo(null);
+    } catch (e) { setError({ kind:'source', message: e.message }); }
+    finally { setBusy(''); }
+  };
+
   // --- render --------------------------------------------------------------
 
   // After the hooks, never before them - an early return above would change the
@@ -146,7 +161,7 @@ export default function UploadVenue() {
   if (isFree) {
     return (
       <PremiumGate title="AI Venue Capture is a Premium feature">
-        Photograph the venue's four corners and VenFlo derives a scaled floor plan
+        Use venue photos or a blueprint image to create a reviewed, scaled floor plan
         from a calibration reference you measure on site. On the Free plan, set the
         room dimensions by hand instead.
       </PremiumGate>
@@ -164,10 +179,29 @@ export default function UploadVenue() {
           AI Venue Capture
         </h1>
         <p className="text-[13.5px] text-venflo-gray-500 mt-1 max-w-xl">
-          Photograph a room from its four corners and turn it into a floor plan
-          measured to scale. Built for simple, single-room rectangular venues.
+          Create a floor plan from venue photos or a blueprint image, then review
+          the generated draft before continuing to the Layout Editor.
         </p>
       </header>
+
+      {capture && <div className="mb-5" aria-label="Capture source">
+        <div className="flex flex-wrap gap-2">
+          {[['photos','Venue photos'],['blueprint','Blueprint photo / image']].map(([kind,label])=><button key={kind}
+            disabled={!!busy} aria-pressed={(capture.input_kind || 'photos')===kind} onClick={()=>chooseSource(kind)}
+            className={`rounded-lg border px-4 py-2.5 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue ${
+              (capture.input_kind || 'photos')===kind?'border-venflo-blue bg-venflo-navy-tint text-venflo-blue':'border-venflo-border bg-white text-venflo-text'}`}>{label}</button>)}
+        </div>
+        {switchTo && <div className="mt-3 rounded-lg border border-venflo-border bg-white p-4">
+          <p className="text-sm text-venflo-text">Switching source discards this capture draft. Your applied floor plan stays in the project until you accept a replacement.</p>
+          <div className="mt-3 flex gap-2"><button className="rounded-lg bg-venflo-blue px-3 py-2 text-sm text-white" disabled={!!busy} onClick={()=>chooseSource(switchTo,true)}>Discard draft and switch</button>
+            <button className="rounded-lg border border-venflo-border px-3 py-2 text-sm" onClick={()=>setSwitchTo(null)}>Keep current source</button></div>
+        </div>}
+      </div>}
+      {error && (capture?.input_kind==='blueprint' || !capture || error.kind==='source') && <p role="alert" className="mb-4 text-sm text-venflo-red">{error.message}</p>}
+
+      {capture?.input_kind==='blueprint' ? <BlueprintCapture projectId={id} initialDraft={capture.blueprint}
+        onDraft={next=>setCapture(prev=>({...prev,blueprint:next}))}
+        onReview={()=>navigate(`/planner/projects/${id}/review?source=blueprint`,{state:{mode:'blueprint'}})}/> : <>
 
       <div className="grid lg:grid-cols-[300px_1fr] gap-6 items-start">
 
@@ -242,7 +276,7 @@ export default function UploadVenue() {
             })}
           </nav>
 
-          {error && step === 'photos' && (
+          {error && error.kind!=='source' && step === 'photos' && (
             <div className="mb-4"><Notice tone="red" title={error.message} /></div>
           )}
 
@@ -277,6 +311,7 @@ export default function UploadVenue() {
           </section>
         </main>
       </div>
+      </>}
     </div>
   );
 }

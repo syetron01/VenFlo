@@ -53,14 +53,12 @@ def test_legacy_booth_rules_become_dwell():
     assert booth["dwell_s"] == 120.0
 
 
-def test_barrier_and_missing_rules_fall_back_to_name_keywords():
-    # Shipped catalog rows authored before migration 022 are plain barriers:
-    # their identity must still classify them.
+def test_explicit_barrier_wins_and_missing_rules_keep_legacy_name_fallback():
     desk = parse_behavior_rules('{"type": "barrier"}', "Registration Desk")
-    assert (desk["type"], desk["zone"]) == ("queue", "registration")
+    assert (desk["type"], desk["zone"]) == ("barrier", None)
     buffet = parse_behavior_rules(None, "Buffet Station")
     assert (buffet["type"], buffet["zone"]) == ("queue", "food")
-    stage = parse_behavior_rules('{"type": "barrier"}', "Stage Platform (Large)")
+    stage = parse_behavior_rules(None, "Stage Platform (Large)")
     assert (stage["type"], stage["zone"]) == ("attract", "stage")
     ext = parse_behavior_rules('{"type": "barrier"}', "Fire Extinguisher Station")
     assert ext["type"] == "barrier"
@@ -70,6 +68,7 @@ def test_explicit_role_wins_over_name():
     # An admin who marks a table as a barrier keeps it a barrier.
     table = parse_behavior_rules('{"type": "barrier"}', "Round Table (6-seater)")
     assert table["type"] == "barrier" and table["seats"] == 0
+    assert parse_behavior_rules('{"type":"barrier","seats":8}', "Stage (8-seater)")["seats"] == 0
 
 
 def test_seating_rules_still_win_and_clamp():

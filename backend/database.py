@@ -6,11 +6,20 @@ Usage:
     async with engine.begin() as conn: ...
 """
 
+import asyncio
+import logging
+import socket
+
+from fastapi import HTTPException
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.orm import DeclarativeBase
 from app.config import settings
 
 import re
+
+logger = logging.getLogger("venflo.database")
+DNS_CONNECT_ATTEMPTS = 3
 
 db_url = settings.DATABASE_URL.replace("postgresql://", "postgresql+asyncpg://")
 # asyncpg expects 'ssl' parameter instead of psycopg2's 'sslmode'
@@ -41,9 +50,30 @@ class Base(DeclarativeBase):
 
 
 async def get_db():
-    """Dependency that yields an async DB session per request."""
-    async with AsyncSessionLocal() as session:
-        try:
-            yield session
-        finally:
-            await session.close()
+    """Acquire a connection before endpoint work, retrying only DNS failures.
+
+    Each failed connection attempt closes its session. Once the endpoint gets
+    the session, its statements are never replayed, including writes/commits.
+    """
+    for attempt in range(DNS_CONNECT_ATTEMPTS):
+        async with AsyncSessionLocal() as session:
+            try:
+                await session.connection()
+            except (socket.gaierror, DBAPIError) as exc:
+                cause = exc.orig if isinstance(exc, DBAPIError) else exc
+                if not isinstance(cause, socket.gaierror):
+                    raise
+                # Log no connection strings or exception text: either can
+                # contain credentials. The UI needs only the recovery action.
+                logger.warning("Database DNS lookup failed (connection attempt %d/%d)",
+                               attempt + 1, DNS_CONNECT_ATTEMPTS)
+                if attempt + 1 == DNS_CONNECT_ATTEMPTS:
+                    raise HTTPException(
+                        status_code=503,
+                        detail="Database temporarily unavailable: its address could not be resolved. Please try again shortly.",
+                        headers={"Retry-After": "5"},
+                    ) from None
+            else:
+                yield session
+                return
+        await asyncio.sleep(0.25 * (2 ** attempt))

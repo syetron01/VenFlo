@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
-import { Image, Rect, SvgXml } from 'react-native-svg';
+import { Platform } from 'react-native';
+import { Image, parse, Rect, SvgAst } from 'react-native-svg';
 import catalog from '../../data/assetArtwork.json';
+import { stripSvgFilters } from '../../utils/stripSvgFilters';
 
 const byKey = new Map(catalog.map(item => [item.key, item]));
 const byName = new Map(catalog.map(item => [item.name.toLowerCase(), item]));
@@ -17,13 +19,21 @@ export default function AssetArtwork({ width, height, name, artworkKey, artworkI
     } catch { return null; }
   }, [artworkImage]);
   const item = artworkKey ? byKey.get(artworkKey) : byName.get((name || '').toLowerCase());
-  if (customSvg) {
-    return <SvgXml xml={customSvg} width={width} height={height} />;
-  }
-  if (artworkImage?.startsWith('data:image/png;base64,')) {
+  const isPng = artworkImage?.startsWith('data:image/png;base64,');
+  const svg = customSvg ?? (isPng ? null : item?.svg);
+  const ast = useMemo(() => {
+    if (!svg) return null;
+    try {
+      return parse(svg, Platform.OS === 'android' ? stripSvgFilters : undefined);
+    } catch {
+      // Malformed uploaded artwork gets the footprint fallback below.
+      return null;
+    }
+  }, [svg]);
+  if (ast) return <SvgAst ast={ast} override={{ width, height }} />;
+  if (isPng && artworkImage) {
     return <Image width={width} height={height} href={{ uri: artworkImage }} preserveAspectRatio="xMidYMid meet" />;
   }
-  if (item) return <SvgXml xml={item.svg} width={width} height={height} />;
   return <Rect width={width} height={height} fill={color} fillOpacity={0.12}
     stroke="#536274" strokeWidth={1} rx={2} />;
 }

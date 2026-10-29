@@ -18,7 +18,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Stage, Layer, Group, Line, Circle } from 'react-konva';
 import BlueprintVenue from './BlueprintVenue';
-import AssetSprite from './AssetSprite';
+import AssetFootprint from './AssetFootprint';
 
 /* Room for the dimension lines BlueprintVenue draws outside the walls. */
 const PAD = 46;
@@ -50,10 +50,11 @@ export default function LayoutPreview({
   const W = venue?.width || 20;
   const H = venue?.height || 15;
   const scale = box.w > 0
-    ? Math.max(4, Math.min((box.w - PAD * 2) / W, (maxHeight - PAD * 2) / H))
+    ? Math.max(.1, Math.min((box.w - PAD * 2) / (W + 1.2), (maxHeight - PAD * 2) / (H + 1.2)))
     : 0;
-  const originX = Math.max(PAD, (box.w - W * scale) / 2);
-  const stageH = H * scale + PAD * 2;
+  // BlueprintVenue's dimension lines sit 1.2 scaled metres beyond the walls.
+  const originX = Math.max(PAD + 1.2 * scale, (box.w - W * scale) / 2);
+  const stageH = (H + 1.2) * scale + PAD * 2;
 
   const highlighted = new Set(highlight.map(String));
 
@@ -85,6 +86,9 @@ export default function LayoutPreview({
                 height={H}
                 doors={venue?.doors || []}
                 windows={venue?.windows || []}
+                columns={venue?.columns || []}
+                partitions={venue?.partitions || []}
+                boundary={venue?.boundary}
                 scale={scale}
                 interactive={false}
               />
@@ -96,13 +100,9 @@ export default function LayoutPreview({
                 const isNew = highlighted.has(String(p.AsstP_ID));
                 return (
                   <Group key={p.AsstP_ID} listening={false}
-                    x={p.AsstP_X * scale + wPx / 2}
-                    y={p.AsstP_Y * scale + hPx / 2}
-                    offsetX={wPx / 2}
-                    offsetY={hPx / 2}
-                    rotation={p.AsstP_Rotation || 0}>
-                    <AssetSprite asset={asset} width={wPx} height={hPx} selected={isNew}
-                      label={p.AsstP_Label || asset?.Asset_Name || ''} />
+                    x={p.AsstP_X * scale} y={p.AsstP_Y * scale}>
+                    <AssetFootprint asset={asset} width={wPx} height={hPx} selected={isNew}
+                      rotation={p.AsstP_Rotation || 0} label={p.AsstP_Label || asset?.Asset_Name || ''} />
                   </Group>
                 );
               })}

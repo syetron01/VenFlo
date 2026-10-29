@@ -5,7 +5,9 @@ export function runCaveats(run) {
     .map(([zone]) => zone);
   return [
     integrity.unseatedCount
-      ? `${integrity.unseatedCount} occupant(s) had no seat and were simulated standing`
+      ? (run?.arrival
+        ? `${integrity.unseatedCount} people had no assigned seat; arrival counts show who entered and settled`
+        : `${integrity.unseatedCount} occupant(s) had no seat and were simulated standing`)
       : null,
     integrity.seatedStaticCount
       ? (run?.phase === 'Evacuation'

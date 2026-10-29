@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import {
   createAssetAsync, updateAssetAsync, deleteAssetAsync,
+  fetchAssets, fetchVenueTypes,
   createVenueTypeAsync, updateVenueTypeAsync, deleteVenueTypeAsync, duplicateVenueTypeAsync,
 } from '../../store/assetSlice';
 import AssetThumbnail from '../../components/AssetThumbnail';
@@ -27,14 +28,23 @@ function structureSummary(vt) {
   const doors = (structure.doors || []).length;
   const windows = (structure.windows || []).length;
   const columns = (structure.columns || []).length;
-  if (!doors && !windows && !columns) return 'Default openings';
-  return `${doors} door(s) · ${windows} window(s) · ${columns} column(s)`;
+  const partitions = (structure.partitions || []).length;
+  if (!doors && !windows && !columns && !partitions) return 'Default openings';
+  return `${doors} door(s) · ${windows} window(s) · ${columns} column(s)${partitions ? ` · ${partitions} partition(s)` : ''}`;
 }
 
 export default function DisplayManagement() {
   const dispatch = useDispatch();
   const { assets, venueTypes, venueTypeStatus, assetMutationStatus } = useSelector((state) => state.assets);
   const dtPrefs = useDateTimePrefs();
+
+  // AdminLayout hydrates admin-only stores, but assets and venue types belong
+  // to the shared canvas store. Load them here so this route also works when
+  // opened directly or refreshed without first visiting a planner screen.
+  useEffect(() => {
+    dispatch(fetchAssets());
+    dispatch(fetchVenueTypes());
+  }, [dispatch]);
 
   /* Asset modal state */
   const [assetModal, setAssetModal] = useState(null); // { mode: 'create'|'edit', asset? }
@@ -61,7 +71,7 @@ export default function DisplayManagement() {
     const structure = v.VenuT_StructuralData || {};
     return (structure.doors || []).length
       || (structure.windows || []).length
-      || (structure.columns || []).length;
+      || (structure.columns || []).length || (structure.partitions || []).length;
   }).length;
 
   /* ---------- Asset handlers ---------- */
@@ -69,7 +79,7 @@ export default function DisplayManagement() {
     setAssetError('');
     setArtworkFileName('');
     setBehaviorChanged(false);
-    setAssetForm({ Asset_Name: '', Asset_Category: 'Furniture & Seating', Asset_Dimensions: { width: 1, height: 1 }, Asset_Color: '#888888', Asset_IsPro: false, Asset_ArtworkKey: null, Asset_ArtworkImage: null });
+    setAssetForm({ Asset_Name: '', Asset_Category: 'Furniture & Seating', Asset_Dimensions: { width: 1, height: 1 }, Asset_Color: '#888888', Asset_IsPro: false, Asset_ArtworkKey: null, Asset_ArtworkImage: null, Asset_BehaviorRules: '{"type":"barrier"}' });
     setAssetModal({ mode: 'create' });
   };
 
@@ -446,6 +456,7 @@ export default function DisplayManagement() {
                 setBehaviorChanged(true);
                 setAssetForm(form => ({ ...form, Asset_BehaviorRules: value }));
               }} />
+              {assetModal.mode === 'edit' && <p className="text-[11px] text-venflo-text-soft">Changes to this asset affect future simulations in every project where it is placed. Saved simulation runs retain their original inputs.</p>}
             </fieldset>
             <div className="p-5 border-t border-venflo-border flex justify-end gap-3">
               <button disabled={assetSaving || uploadingArtwork} onClick={() => setAssetModal(null)} className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC]">Cancel</button>

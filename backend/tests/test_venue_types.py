@@ -65,7 +65,7 @@ class TestValidation:
         assert dims == {"width": 24.5, "height": 18.0}
         assert shape == "rectangular"
         assert capacity == 350
-        assert structure_out["format"] == 1
+        assert structure_out["format"] == 2
         assert structure_out["doors"][0]["type"] == "entrance"
         assert structure_out["columns"] == []
 
@@ -322,8 +322,8 @@ class TestResolveGeometry:
         )
         project = SimpleNamespace(Proj_CustomDimensions=None, Vntyp_ID=1)
         geometry = resolve_geometry(project, venue)
-        assert geometry["doors"][0]["segment"] == [0.0, 0.0, 20.0, 0.0]
-        assert any("bounding rectangle" in line for line in geometry["geometry_limitations"])
+        assert geometry["doors"][0]["segment"] == [9.4, 0.0, 10.6, 0.0]
+        assert not any("bounding rectangle" in line for line in geometry["geometry_limitations"])
 
 
 class TestPointInPolygon:

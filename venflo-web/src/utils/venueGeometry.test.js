@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_HEIGHT, DEFAULT_WIDTH, doorOrientation, resolveVenueGeometry } from './venueGeometry';
+import { DEFAULT_HEIGHT, DEFAULT_WIDTH, doorOrientation, resolveVenueGeometry, fitsVenue, openingSegment, partitionPolygons } from './venueGeometry';
 
 describe('doorOrientation', () => {
+  it('uses compiled wall solids and holes and preserves internal opening segments',()=>{
+    const mesh={type:'Polygon',coordinates:[[[0,0],[20,0],[20,20],[0,20],[0,0]],[[8,8],[12,8],[12,12],[8,12],[8,8]]]};
+    const geometry={width:20,height:20,boundary:{walkable:mesh,placement:mesh}};
+    expect(fitsVenue({x:2,y:2,w:2,h:2},geometry)).toBe(true);
+    expect(fitsVenue({x:7,y:7,w:6,h:6},geometry)).toBe(false);
+    expect(fitsVenue({x:6,y:9,w:8,h:1},geometry)).toBe(false);
+    expect(openingSegment({wall_id:'internal',segment:[3,7,5,9]},geometry)).toEqual([3,7,5,9]);
+  });
   it('gives legacy template doors a wall-appropriate hinge and inward swing', () => {
     expect(doorOrientation({ wall: 'top' })).toEqual({ hinge: 'left', swing: 'inward' });
     expect(doorOrientation({ wall: 'right' })).toEqual({ hinge: 'top', swing: 'inward' });
@@ -26,6 +34,34 @@ const TEMPLATE = {
     columns: [{ id: 'c1', x: 5, y: 5, width: 0.6, height: 0.6 }],
   },
 };
+
+describe('actual venue geometry',()=>{
+  const boundary={kind:'polygon',points:[[0,0],[12,0],[12,6],[6,6],[6,12],[0,12]],edge_ids:['a','b','c','d','e','f']};
+  const geometry={width:12,height:12,boundary};
+  it('checks the full rotated footprint against the concave outline',()=>{
+    expect(fitsVenue({x:4,y:4,w:4,h:4},geometry)).toBe(false);
+    expect(fitsVenue({x:1,y:1,w:3,h:3,rotation:45},geometry)).toBe(true);
+    expect(fitsVenue({x:5.3,y:5.3,w:1,h:1,rotation:45},geometry)).toBe(false);
+  });
+  it('cannot bridge the missing middle of a U-shaped hall',()=>{
+    const u={width:12,height:12,boundary:{kind:'polygon',points:[[0,0],[4,0],[4,8],[8,8],[8,0],[12,0],[12,12],[0,12]]}};
+    expect(fitsVenue({x:2,y:2,w:8,h:8},u)).toBe(false);
+  });
+  it('resolves stable edge attachments rather than stale numeric indices',()=>{
+    expect(openingSegment({edge:0,edge_id:'d',position:3,width:1.2},geometry)).toEqual([6,8.4,6,9.6]);
+  });
+  it('keeps an internal partition gap passable and its solids fixed',()=>{
+    const p={id:'p',x1:0,y1:4,x2:12,y2:4,thickness:.2,openings:[{position:3,width:2}]};
+    expect(partitionPolygons(p)).toHaveLength(2);
+    expect(fitsVenue({x:2.5,y:3.5,w:1,h:1},{...geometry,partitions:[p]})).toBe(true);
+    expect(fitsVenue({x:4.5,y:3.5,w:1,h:1},{...geometry,partitions:[p]})).toBe(false);
+  });
+  it('preserves a circular column rather than blocking its whole bounding box',()=>{
+    const floor={...geometry,columns:[{x:1,y:1,width:2,height:2,shape:'circle'}]};
+    expect(fitsVenue({x:1,y:1,w:.1,h:.1},floor)).toBe(true);
+    expect(fitsVenue({x:1.8,y:1.8,w:.2,h:.2},floor)).toBe(false);
+  });
+});
 
 describe('resolveVenueGeometry', () => {
   it("uses the template's own dimensions, openings and columns", () => {
@@ -101,6 +137,6 @@ describe('resolveVenueGeometry', () => {
     const resolved = resolveVenueGeometry({ Proj_CustomDimensions: null, Vntyp_ID: 4 }, irregular);
 
     expect(resolved.boundary.kind).toBe('polygon');
-    expect(resolved.limitations.some((line) => /bounding rectangle/.test(line))).toBe(true);
+    expect(resolved.limitations.some((line) => /bounding rectangle/.test(line))).toBe(false);
   });
 });

@@ -330,6 +330,7 @@ function ViewerBody({
           <PinchZoomView ref={zoomRef} onSingleTap={onPlanTap}>
             <Svg width={plan.svgW} height={plan.svgH} viewBox={`${-plan.pad} ${-plan.pad} ${plan.svgW} ${plan.svgH}`}>
               <FloorPlanCanvas
+                boundary={brief.layout.boundary}
                 width={venue.width_m}
                 height={venue.height_m}
                 doors={brief.layout.doors}

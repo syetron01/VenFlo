@@ -1,8 +1,8 @@
 """
 Deterministic Social-Force-Model crowd simulation engine (Module 5 — Flow Analytics).
 
-VenFlo v1 is a rule-based, deterministic engine: no RNG, no ML. The same inputs
-always produce the same outputs, so runs are reproducible and explainable.
+VenFlo v1 is a rule-based engine with optional seeded walking-speed variation.
+The same inputs, configuration and seed reproduce the same outputs; no ML is used.
 
 The engine is pure — it takes plain dicts and returns plain dicts, with no DB
 or async I/O — so it can be smoke-tested in a REPL and replayed at will.
@@ -46,24 +46,32 @@ participation split of the occupants — never an origin split:
     Evacuation              — the exit share evacuates past the nearest door;
                               `stay` sits it out and is reported as
                               seated_static_count (the "did not evacuate"
-                              safety finding). RSET = last exit time
+                              safety finding). Travel time = last exit time
     (unknown)               — treated as Evacuation (safe default)
 
-ASET is a documented v1 approximation: 60 s detection time + linear smoke-fill
-growth for a medium-growth fire in a 3 m-ceiling room → ASET = 60 + 0.6·(W·H).
+Full RSET and ASET are not modelled. The public wrapper qualifies completion
+and keeps evacuation travel time separate from fire-safety measurements.
 """
 
 import json
 import math
 import re
+import time
+
+from app.simulation.quality import SimulationGeometryError, qualify_result
+from app.simulation.geometry import build_walkable_geometry
+from app.simulation.event_config import DEFAULT_SEED, WalkingSpeeds, release_tick, run_horizon_s
+from app.simulation.progress import report
+from app.simulation.arrival import (STANDING_RADIUS, arrival_counts, arrival_space,
+                                    entry_positions, standing_destinations)
+from app.venue_geometry import opening_center, opening_inside, simulation_placements
 
 # ---------------------------------------------------------------------------
 # Constants (documented here for the capstone defense write-up)
 # ---------------------------------------------------------------------------
 DT = 0.1                  # s per simulation tick
-MAX_STEPS = 3000          # 5-minute simulation cap. For evacuations this is a safety
-                          # semantic, not just a backstop: agents still inside at the
-                          # cap are reported as "did not evacuate" (honest RSET finding).
+MAX_STEPS = 3000          # Legacy five-minute baseline; configured timing extends the horizon.
+                          # Agents still inside at the cap are reported as not evacuated.
 RECORD_STRIDE = 5         # record a playback frame every 0.5 s of sim time
 RECORD_BUDGET = 400_000   # max numbers across recorded frames before the stride doubles
 CELL = 1.0                # heatmap cell size (m)
@@ -108,7 +116,7 @@ BALK_SPREAD = 0.4         # ± fraction by which an individual’s patience vari
                           # agent still waiting: the whole overflow abandoned the
                           # buffet in one synchronized stampede, which no real
                           # event produces. Derived per agent from the index, so
-                          # runs stay reproducible — no RNG enters the engine.
+                          # patience stays reproducible independently of speed sampling.
 MAX_AGENTS = 600          # hard cap derived from Proj_Occupancy
 SQ2 = 1.4142135624        # deterministic jitter constants (√2, √3, √5 are
 SQ3 = 1.7320508076        # linearly independent, so (x, y) pairs do not collapse
@@ -145,9 +153,8 @@ def resolve_scenario(name, strict=False):
 
 
 # Placement label keywords → activity zone, matched case-insensitively against
-# the placement label + asset name. Used when Asset_BehaviorRules declares a
-# barrier (or nothing): shipped catalog rows authored before migration 022 are
-# plain barriers, so the asset's identity is the only classification left.
+# the asset name. Used only for legacy rows with no recognized explicit role.
+# An admin-authored barrier must remain a barrier regardless of its name.
 ROLE_KEYWORDS = {
     "registration": ("registration", "reception", "check-in"),
     "food": ("buffet", "food", "catering", "canteen"),
@@ -221,6 +228,8 @@ _SEATER_RE = re.compile(r"(\d+)\s*-?\s*seater", re.I)
 
 
 def _door_center(door, w, h):
+    if door.get("segment"):
+        return opening_center(door, w, h)
     return {
         "bottom": (door["position"], h),
         "top": (door["position"], 0.0),
@@ -231,6 +240,8 @@ def _door_center(door, w, h):
 
 def _door_inside_point(door, w, h):
     """Point just inside the room from a door (used as a spawn anchor)."""
+    if door.get("normal"):
+        return opening_inside(door, w, h)
     cx, cy = _door_center(door, w, h)
     shift = {
         "bottom": (0.0, -0.6),
@@ -392,12 +403,10 @@ def parse_behavior_rules(raw, asset_name=""):
         {"type": "attract", "zone": "stage"}                gathering point
         {"type": "barrier"}                                 obstacle only
 
-    An explicit role type wins: an admin who marks a table as a barrier keeps
-    it a barrier. A barrier, an unrecognized type, or an asset with no rules at
-    all falls back to the asset name keywords, because the shipped catalog was
-    authored before migration 022 as plain barriers - the asset's identity is
-    all that is left to classify it. Declared seats, and an explicit
-    "N-seater" name with no type, make the asset seating, exactly as this
+    An explicit role type wins, including barrier. An unrecognized type or an
+    asset with no rules falls back to asset-name keywords for legacy rows.
+    Declared seats or an "N-seater" name with no type make the asset seating,
+    exactly as this
     module behaved before it grew a role concept. A role rule with no zone is
     classified by its name too (the design requires a zone for queue/dwell/
     attract).
@@ -434,7 +443,9 @@ def parse_behavior_rules(raw, asset_name=""):
             seats = int(match.group(1))
 
     role = kind if kind in ("queue", "dwell", "attract") else None
-    if role is not None:
+    if kind == "barrier":
+        type_, zone, seats = "barrier", None, 0
+    elif role is not None:
         # An explicit role is the asset's identity, so declared seats are not
         # consumed: a queue desk is not seating, whatever else the row says.
         type_ = role
@@ -443,10 +454,7 @@ def parse_behavior_rules(raw, asset_name=""):
         type_ = "seating"
         seats = max(0, min(seats, MAX_SEATS_PER_ASSET))
     else:
-        # No role and no declared seats: the asset name is the only
-        # classification left - for a declared barrier, an unrecognized type,
-        # or no rules at all alike. (An unknown non-empty type must not skip
-        # this fallback and silently become a bare barrier.)
+        # Legacy rows with no recognized role can still use their asset name.
         type_, zone = "barrier", None
         label = (asset_name or "").lower()
         for candidate, keywords in ROLE_KEYWORDS.items():
@@ -626,7 +634,7 @@ def booth_sequence(start_index, count):
     return [(start_index + i * step) % count for i in range(count)]
 
 
-def resolve_zone_anchors(width, height, doors, placements, spawn_points):
+def resolve_zone_anchors(width, height, doors, placements, spawn_points, boundary=None):
     """Zone anchor resolution: placed assets → planner override → geometric fallback.
 
     Assets anchor by role, not by label: each placement's normalized behavior
@@ -664,6 +672,17 @@ def resolve_zone_anchors(width, height, doors, placements, spawn_points):
         "comfort": (0.2 * width, 0.85 * height),
         "booth": (BOOTH_ZONE_FALLBACK[0] * width, BOOTH_ZONE_FALLBACK[1] * height),
     }
+    if boundary and boundary.get('architecture'):
+        from shapely.geometry import shape, Point
+        from shapely.ops import nearest_points
+        domain=shape(boundary.get('placement') or boundary['walkable']).buffer(-.35)
+        if domain.is_empty:domain=shape(boundary['walkable']).buffer(-.15)
+        if not domain.is_empty:
+            for zone in ACTIVITY_ZONES:
+                if zone=='registration':continue
+                candidate=Point(fallbacks[zone])
+                if not domain.covers(candidate):candidate=nearest_points(domain,candidate)[0]
+                fallbacks[zone]=(candidate.x,candidate.y)
     zones, sources = {}, {}
     for zone in ACTIVITY_ZONES:
         override = next((sp for sp in spawn_points
@@ -892,11 +911,13 @@ class _Agent:
     __slots__ = ("x", "y", "vx", "vy", "waypoints", "wi", "sx", "sy",
                  "zone", "wp_since", "done", "exited", "arrived_at",
                  "q_skip_arrival", "seat", "seated", "passive", "post_wp",
-                 "patience", "wp_hold", "wp_holds", "wp_arrived")
+                 "patience", "wp_hold", "wp_holds", "wp_arrived", "waiting_inside", "desired_speed", "strict_arrival")
 
     def __init__(self, x, y, waypoints, wp_since=0, patience=1.0, holds=None):
         self.x, self.y = x, y
         self.vx = self.vy = 0.0
+        self.desired_speed = None
+        self.strict_arrival = False
         self.waypoints = waypoints  # (x, y, exit_door_index|None, zone_name)
         self.wi = 0
         self.sx, self.sy = x, y
@@ -911,6 +932,7 @@ class _Agent:
                                 # the seating plan ran out of chairs): no physics,
                                 # no density — drawn, and counted in occupant load
         self.passive = False    # never takes part in this phase transition
+        self.waiting_inside = False  # visible before the configured movement release
         self.post_wp = None     # where a served/balked queue agent goes next
         self.patience = patience     # multiplier on the balk thresholds
         # Per-waypoint dwell (booth tours): the hold time for the current
@@ -935,7 +957,7 @@ def _reached_own_seat(ag):
             and ag.waypoints[-1][3] == "seat")
 
 
-def _step_agent(ag, w, h, speed, v_max, wall_segs, rects, buckets, exit_doors, tick):
+def _step_agent(ag, w, h, speed, v_max, wall_segs, rects, buckets, exit_doors, tick, personal_space_scale=1):
     wp = ag.waypoints[ag.wi]
 
     # --- motive force toward the current waypoint
@@ -991,7 +1013,7 @@ def _step_agent(ag, w, h, speed, v_max, wall_segs, rects, buckets, exit_doors, t
                 d2 = dx * dx + dy * dy
                 if 1e-12 < d2 < R_P * R_P:  # squared reject before sqrt
                     d = math.sqrt(d2)
-                    f = A_P * math.exp(-d / B_P)
+                    f = A_P * personal_space_scale * math.exp(-d / B_P)
                     fx += f * dx / d
                     fy += f * dy / d
                 if other.done and other.zone == ag.zone and d2 < 1.44:
@@ -1084,10 +1106,10 @@ def _step_agent(ag, w, h, speed, v_max, wall_segs, rects, buckets, exit_doors, t
     if wp[2] is None and not ag.q_skip_arrival:
         d_target = math.hypot(wp[0] - ag.x, wp[1] - ag.y)
         is_seat = wp[3] == "seat"
-        radius = (SEAT_ARRIVAL_RADIUS if is_seat else
+        radius = (SEAT_ARRIVAL_RADIUS if is_seat else STANDING_RADIUS if ag.strict_arrival else
                   min(ZONE_RADIUS + ARRIVAL_GROWTH * (tick - ag.wp_since), ZONE_CROWD_RADIUS))
         inside = (d_target < radius
-                  or (near_done and not is_seat and d_target < ZONE_CROWD_RADIUS))
+                  or (near_done and not is_seat and not ag.strict_arrival and d_target < ZONE_CROWD_RADIUS))
         if not inside:
             ag.wp_arrived = None
         else:
@@ -1116,7 +1138,7 @@ def _centers_dist2(x, y, centers):
     return min((x - ax) ** 2 + (y - ay) ** 2 for ax, ay in centers)
 
 
-def _zone_snapshot(agents, anchors, assets, exit_centers, t):
+def _zone_snapshot(agents, anchors, assets, exit_centers, t, waiting=0):
     """Crowd per zone at sim time t (Charts tab time series).
 
     Zone counts and "active" are the moving crowd; seated occupants are reported
@@ -1139,7 +1161,7 @@ def _zone_snapshot(agents, anchors, assets, exit_centers, t):
                 break
         if _centers_dist2(ag.x, ag.y, exit_centers) <= ZONE_CROWD_RADIUS ** 2:
             zone_counts["exit"] += 1
-    return {"t": round(t, 2), "active": active, "seated": seated, "zones": zone_counts}
+    return {"t": round(t, 2), "active": active, "seated": seated + waiting, "zones": zone_counts}
 
 
 def _zone_payload(scenario, resolved):
@@ -1180,8 +1202,8 @@ def _empty_result(w, h, gx, gy, phase, anchors, exit_centers, resolved=None):
             "seated_static_count": 0, "participant_count": 0, "occupant_load": 0,
             "reached_count": 0, "exited_count": 0,
             "rset": None,
-            "aset": round(60 + 0.6 * w * h, 2),
-            "aset_model": "placeholder-linear-area",
+            "aset": None,
+            "aset_model": "not-modelled",
             "avg_time_to_zone": None, "crowd_reach_percent": None,
             "max_crowd_count": None, "nearest_exit_dist": None,
             "sim_seconds": 0.0,
@@ -1190,12 +1212,12 @@ def _empty_result(w, h, gx, gy, phase, anchors, exit_centers, resolved=None):
     }
 
 
-def run_simulation(inputs, config):
+def _simulate(inputs, config):
     """Run a deterministic SFM simulation. Returns plain dicts/JSON-safe values."""
     w = max(float(inputs.get("width") or 20.0), 5.0)
     h = max(float(inputs.get("height") or 15.0), 5.0)
     doors = list(inputs.get("doors") or [])
-    placements = list(inputs.get("placements") or [])
+    placements = simulation_placements(inputs)
     if not doors:
         # Default blueprint (mirrors app/compliance/router.py default fallback)
         doors = [
@@ -1208,13 +1230,12 @@ def run_simulation(inputs, config):
     phase = str(config.get("phase") or "Event Close")
     scenario = resolve_scenario(phase)
     dist = normalize_distribution(config.get("zone_distribution"))
-    mult = min(3.0, max(0.25, float(config.get("speed_multiplier") or 1.0)))
+    horizon_s = run_horizon_s(config)
     spawn_points = list(config.get("spawn_points") or [])
     requested_occupancy = max(int(inputs.get("occupancy") or 0), 0)
     n = min(requested_occupancy, MAX_AGENTS)
 
-    speed = V0 * mult
-    v_max = V_MAX_FACTOR * speed
+    walking_speeds = WalkingSpeeds(config, V0)
     gx, gy = max(1, int(math.ceil(w / CELL))), max(1, int(math.ceil(h / CELL)))
 
     resolved = resolve_zone_anchors(w, h, doors, placements, spawn_points)
@@ -1237,6 +1258,17 @@ def run_simulation(inputs, config):
     # run inside a table and gets shoved out on tick 1.
     seats = build_seats(placements, w, h, rects)
     seat_perm = seat_order(len(seats))
+    arrival_standing = []
+    arrival_entries = []
+    if scenario == "Arrival & Settling":
+        entrance_door = next((d for d in doors if d.get("type") == "entrance"), doors[0])
+        walkable, _ = build_walkable_geometry(w, h, placements, _obb_corners)
+        space = arrival_space(walkable, entrance_door, w, h)
+        arrival_standing = standing_destinations(
+            space, doors, w, h, seats, max(0, n - len(seats)), config.get("seed", DEFAULT_SEED))
+        arrival_entries = entry_positions(space, entrance_door, w, h)
+        if not arrival_entries:
+            raise SimulationGeometryError("The entrance has no body-clear route into the venue. Clear its approach.")
 
     def seat_for(i):
         return seats[seat_perm[i]] if i < len(seats) else None
@@ -1247,7 +1279,7 @@ def run_simulation(inputs, config):
             _grid_spawn(i, w, h), rects, w, h)
 
     # ------------------------------------------------------------------ agents
-    agents, pending = [], []  # pending: [(spawn_tick, agent)] for Arrival streaming
+    agents, pending = [], []  # pending: [(release_tick, agent)] for scheduled movement
     queues = []              # service queues: one dict per check-in desk / buffet
     qstate = {}              # id(ag) -> queue index, holding spot, join/serve/balk flags
     counts = phase_buckets(scenario, dist, n)
@@ -1256,28 +1288,36 @@ def run_simulation(inputs, config):
     if scenario == "Arrival & Settling":
         # Check-in queues: one per registration desk, each with its own line
         # geometry and survey-calibrated service clock (survey Q7/Q9/Q15).
-        # Attendees stream in through the entrance on the existing stagger:
-        # occupant i activates at tick int(i * 1.2) with DT = 0.1 s, i.e. one
-        # attendee every 0.12 s (NOT 1.2 s). They walk to the nearest desk's
+        # Attendees stream in through the entrance over the configured
+        # arrival period (legacy requests retain their original stagger).
+        # They walk to the nearest desk's
         # line; when the line is full
         # they wait at a dispersed holding spot around the first desk and
         # retry when a slot frees instead of pressing in. Served and balked
-        # attendees walk to their own seat, or aside to the post point.
+        # attendees walk to their own seat or separate standing destination.
         # No check-in point in the layout (source fallback): nobody queues -
-        # the design says walk straight to seats, so the unseated step aside
-        # to the post point and stand it out.
+        # guests walk directly to their seat or standing spot.
         bx, by = entrance
+        def arrival_destination(i):
+            seat = seat_for(i)
+            if seat is not None:
+                return (*seat, None, "seat")
+            index = i - len(seats)
+            return ((*arrival_standing[index], None, "standing")
+                    if index < len(arrival_standing) else None)
+
         if sources.get("registration") == "fallback":
-            _slots, post = _queue_slots(
-                _project_out_of_rect(anchors["registration"], rects, w, h), w, h, rects)
-            post_wp = (*post, None, "registration")
             for i in range(n):
                 tx, ty = _jitter_around((bx, by), i, w, h, spread=0.6)
                 seat = seat_for(i)
-                target = (*seat, None, "seat") if seat is not None else post_wp
+                target = arrival_destination(i)
+                if target is None:
+                    continue
                 ag = _Agent(tx, ty, [target])
+                ag.strict_arrival = True
                 ag.seat = seat
-                pending.append((int(i * 1.2), ag))
+                pending.append((release_tick(i, n, config.get("arrival_window_s"), DT,
+                                             legacy_arrival=True), ag))
         else:
             q_anchors = assets["registration"]
             q_services = []
@@ -1298,17 +1338,21 @@ def run_simulation(inputs, config):
                                "list": [], "head": None})
             holding = holding_positions(anchors["registration"], w, h, rects, n)
             for i in range(n):
+                destination = arrival_destination(i)
+                if destination is None:
+                    continue
                 tx, ty = _jitter_around((bx, by), i, w, h, spread=0.6)
                 qi = assign_nearest((tx, ty), [q["slots"][0] for q in queues])
                 ag = _Agent(tx, ty, [(*queues[qi]["slots"][0], None, "registration")],
                             patience=_patience_factor(i))
                 ag.q_skip_arrival = True
+                ag.strict_arrival = True
                 ag.seat = seat_for(i)
-                ag.post_wp = ((*ag.seat, None, "seat") if ag.seat is not None
-                              else queues[qi]["post"])
+                ag.post_wp = destination
                 qstate[id(ag)] = {"queue": qi, "hold": holding[i], "target": "tail",
                                   "joined": False, "served": False, "balked": False}
-                pending.append((int(i * 1.2), ag))
+                pending.append((release_tick(i, n, config.get("arrival_window_s"), DT,
+                                             legacy_arrival=True), ag))
         # NOTE: pending agents' wp_since is set to their spawn tick at activation
         # (see the main loop) so late-streaming agents do not inherit a huge
         # arrival-radius bonus from the run start.
@@ -1415,25 +1459,67 @@ def run_simulation(inputs, config):
                               else queues[qi]["post"])
                 qstate[id(ag)] = {"queue": qi, "hold": None, "target": "tail",
                                   "joined": False, "served": False, "balked": False}
-            agents.append(ag)
+            if not passive and scenario == "Disperse" and config.get("departure_window_s") is not None:
+                ag.waiting_inside = True
+                pending.append((release_tick(i, counts["exit"], config["departure_window_s"], DT), ag))
+            elif not passive and scenario == "Evacuation" and config.get("pre_movement_delay_s"):
+                ag.waiting_inside = True
+                pending.append((1 + int(math.ceil(config["pre_movement_delay_s"] / DT)), ag))
+            else:
+                agents.append(ag)
 
     # primary-zone proximity check (per tick, for Far_MaxCrowdCount)
     primary_centers = (exit_centers if primary == "exit"
                        else (assets.get(primary) or [anchors[primary]]))
 
     # ---------------------------------------------------------------- main loop
+    for ag in agents + [ag for _, ag in pending]:
+        ag.desired_speed = walking_speeds.sample()
+    prepared_frame = [coordinate for ag in agents + [ag for _, ag in pending]
+                      for coordinate in (round(ag.x, 2), round(ag.y, 2))]
     heatmap_acc = [0.0] * (gx * gy)
     frames, frame_numbers = [], 0
+    frame_times = []
     record_every = RECORD_STRIDE
     per_minute = []
     max_crowd = 0
     best_cell = None  # bottleneck: (count, cell_index, tick)
     sim_seconds = 0.0
 
-    for tick in range(1, MAX_STEPS + 1):
+    def arrival_state():
+        return arrival_counts(requested_occupancy, len(agents),
+                              sum(ag.seated and ag.seat is not None for ag in agents),
+                              sum(ag.done and ag.seat is None for ag in agents),
+                              no_target=max(0, n - len(seats) - len(arrival_standing)))
+
+    run_steps = (int(round(horizon_s / DT)) if any(config.get(k) is not None for k in
+                 ("arrival_window_s", "departure_window_s", "pre_movement_delay_s")) else MAX_STEPS)
+    next_progress = 0.0
+    for tick in range(1, run_steps + 1):
+        now = time.monotonic()
+        if now >= next_progress:
+            report("simulating", engine="builtin-sfm", simulated_seconds=round(tick * DT, 2),
+                   horizon_seconds=horizon_s, requested_people=n,
+                   active_agents=sum(not ag.exited and not ag.seated for ag in agents),
+                   pending_agents=len(pending), exited_agents=sum(ag.exited for ag in agents),
+                   static_agents=sum(ag.seated for ag in agents),
+                   **({"arrival": arrival_state()} if scenario == "Arrival & Settling" else {}))
+            next_progress = now + 1
         while pending and pending[0][0] <= tick:
-            ag = pending.pop(0)[1]
+            ag = pending[0][1]
+            if scenario == "Arrival & Settling":
+                start = len(agents) % len(arrival_entries)
+                available = next((arrival_entries[(start + offset) % len(arrival_entries)]
+                                  for offset in range(len(arrival_entries))
+                                  if all(other.seated or other.exited or
+                                         math.dist(arrival_entries[(start + offset) % len(arrival_entries)],
+                                                   (other.x, other.y)) >= 0.55 for other in agents)), None)
+                if available is None:
+                    break
+                ag.x, ag.y = ag.sx, ag.sy = available
+            pending.pop(0)
             ag.wp_since = tick  # arrival-radius clock starts at activation
+            ag.waiting_inside = False
             agents.append(ag)
         if not agents and not pending:
             break
@@ -1485,7 +1571,9 @@ def run_simulation(inputs, config):
         for ag in agents:
             if ag.done or ag.exited:
                 continue
-            _step_agent(ag, w, h, speed, v_max, wall_segs, rects, buckets, exit_doors, tick)
+            _step_agent(ag, w, h, ag.desired_speed, V_MAX_FACTOR * ag.desired_speed,
+                        wall_segs, rects, buckets, exit_doors, tick,
+                        config.get("personal_space_scale", 1))
             if ag.exited:
                 if ag.arrived_at is None:
                     ag.arrived_at = tick * DT
@@ -1502,7 +1590,7 @@ def run_simulation(inputs, config):
             # is an agent holding a booth dwell: it is doing exactly what it was
             # told, so the hold runs to completion (the 5-minute cap still ends
             # the run).
-            elif (scenario != "Evacuation") and ag.wp_arrived is None \
+            elif (scenario not in ("Evacuation", "Arrival & Settling")) and ag.wp_arrived is None \
                     and (tick - ag.wp_since) * DT >= FORCED_AFTER \
                     and not qstate.get(id(ag), {}).get("joined", False):
                 if ag.arrived_at is None:
@@ -1604,7 +1692,11 @@ def run_simulation(inputs, config):
                 idx = int(ag.y) * gx + int(ag.x)
                 if 0 <= idx < gx * gy:
                     heatmap_acc[idx] += 1.0
+            for _release_tick, waiting_agent in pending:
+                if getattr(waiting_agent, "waiting_inside", False):
+                    frame += [round(waiting_agent.x, 2), round(waiting_agent.y, 2)]
             frames.append(frame)
+            frame_times.append(round(tick * DT, 2))
             frame_numbers += len(frame)
             if frame_numbers > RECORD_BUDGET:
                 record_every = min(record_every * 2, 40)  # adaptive stride cap for stuck runs
@@ -1612,15 +1704,27 @@ def run_simulation(inputs, config):
         # crowd snapshot for the Charts tab (every 5 s of sim time)
         if tick % 50 == 0:
             per_minute.append(
-                _zone_snapshot(agents, anchors, assets, exit_centers, tick * DT))
+                _zone_snapshot(agents, anchors, assets, exit_centers, tick * DT,
+                               waiting=sum(bool(getattr(ag, "waiting_inside", False)) for _, ag in pending)))
+            if scenario == "Arrival & Settling":
+                per_minute[-1]["arrival"] = arrival_state()
 
         sim_seconds = tick * DT
         if all(ag.done or ag.exited for ag in agents) and not pending:
             break
 
+    # Even a stationary or sub-frame run needs a recording to inspect/play.
+    if not frames:
+        frames.append([coordinate for ag in agents if not ag.exited
+                       for coordinate in (round(ag.x, 2), round(ag.y, 2))])
+        frame_times.append(round(sim_seconds, 2))
+
     # final snapshot so short runs still get a data point at the end
     if not per_minute or per_minute[-1]["t"] < sim_seconds:
-        per_minute.append(_zone_snapshot(agents, anchors, assets, exit_centers, sim_seconds))
+        per_minute.append(_zone_snapshot(agents, anchors, assets, exit_centers, sim_seconds,
+                                         waiting=sum(bool(getattr(ag, "waiting_inside", False)) for _, ag in pending)))
+    if scenario == "Arrival & Settling" and per_minute:
+        per_minute[-1]["arrival"] = arrival_state()
 
     # ------------------------------------------------------------------ metrics
     # Success metrics are computed over PARTICIPANTS — the occupants the
@@ -1642,7 +1746,7 @@ def run_simulation(inputs, config):
     exited = [ag for ag in participants if ag.exited]
     reached = len(finished)
     arrival_times = [ag.arrived_at for ag in finished if ag.arrived_at is not None]
-    unseated = sum(1 for ag in agents if ag.seat is None)
+    unseated = max(0, n - len(seats)) if scenario == "Arrival & Settling" else sum(1 for ag in agents if ag.seat is None)
 
     avg_time = round(sum(arrival_times) / len(arrival_times), 2) if arrival_times else None
     # RSET = last exit time, and only when this run actually measured an
@@ -1652,7 +1756,7 @@ def run_simulation(inputs, config):
             if exited and scenario == "Evacuation" else None)
     nearest_exit = (
         round(sum(min(math.hypot(ag.sx - cx, ag.sy - cy) for cx, cy in exit_centers)
-                   for ag in agents) / n, 2)
+                   for ag in agents) / len(agents), 2) if agents else None
     )
 
     samples = max(1, len(frames))
@@ -1667,20 +1771,22 @@ def run_simulation(inputs, config):
                       "zone": near, "step": best_cell[3]}
 
     return {
+        "arrival": arrival_state() if scenario == "Arrival & Settling" else None,
         "heatmap": {"grid": grid, "gx": gx, "gy": gy, "cell": CELL, "max": round(grid_max, 2)},
-        "timesteps": {"frames": frames, "dt": DT, "stride": record_every},
+        "timesteps": {"frames": frames, "dt": DT, "stride": record_every,
+                      "frame_times": frame_times, "prepared_frame": prepared_frame,
+                      "preview_kind": "arrival-staging" if scenario == "Arrival & Settling" else "initial-positions"},
         "per_minute": per_minute,
         "zone_anchors": {**anchors, "exits": [list(c) for c in exit_centers]},
         "zone_sources": zone_sources,
         "zone_assets": zone_assets,
         "bottleneck": bottleneck,
         "metrics": {
-            "agent_count": n,
+            "agent_count": len(agents) if scenario == "Arrival & Settling" else n,
             "requested_occupancy": requested_occupancy,
-            # Builtin engine seats/spawns deterministically and has no soft-wall
-            # ejection path, so these are structurally zero — reported anyway so
-            # both engines return an identical contract.
-            "spawn_failed_count": 0,
+            # Arrivals may remain outside when entry/standing space is full.
+            # The builtin solver has no soft-wall ejection path.
+            "spawn_failed_count": max(0, n - len(agents)) if scenario == "Arrival & Settling" else 0,
             "ejected_count": 0,
             # Seating plan vs. head count. `unseated_count` is a non-fatal
             # finding, not an error: those occupants stand instead of sitting.
@@ -1688,19 +1794,20 @@ def run_simulation(inputs, config):
             "unseated_count": unseated,
             "seated_static_count": len(static_seated),
             "participant_count": len(participants),
+            "reach_denominator": requested_occupancy if scenario == "Arrival & Settling" else len(participants),
             # Occupant load for RA 9514 counts EVERY occupant in the room,
             # seated included — only the density figures above are walkers-only.
-            "occupant_load": n,
+            "occupant_load": len(agents) if scenario == "Arrival & Settling" else n,
             "reached_count": reached,
             "exited_count": len(exited),
-            # Travel time only. RSET in fire engineering is detection + alarm +
-            # pre-movement + travel; this engine measures the travel term, and
-            # SIMULATION-ENGINE.md says so rather than implying the rest.
+            # Raw elapsed exit clock. qualify_result separates the configured
+            # pre-movement delay from walking time and leaves full RSET null.
             "rset": rset,
-            "aset": round(60 + 0.6 * w * h, 2),
-            "aset_model": "placeholder-linear-area",  # NOT a fire model — see SIMULATION-ENGINE.md
+            "aset": None,
+            "aset_model": "not-modelled",
             "avg_time_to_zone": avg_time,
-            "crowd_reach_percent": (round(100.0 * reached / len(participants), 2)
+            "crowd_reach_percent": (round(100.0 * reached / requested_occupancy, 2)
+                                    if scenario == "Arrival & Settling" else round(100.0 * reached / len(participants), 2)
                                     if participants else None),
             "max_crowd_count": max_crowd,
             "nearest_exit_dist": nearest_exit,
@@ -1708,3 +1815,22 @@ def run_simulation(inputs, config):
         },
         "phase": scenario,
     }
+
+
+def run_simulation(inputs, config):
+    if ((inputs.get("boundary") or {}).get("kind") == "polygon"
+            or inputs.get("partitions") or any(c.get("shape") == "circle" for c in inputs.get("columns", []))
+            or any(p.get("footprint") for p in inputs.get("placements", []))):
+        raise SimulationGeometryError("This venue structure requires the JuPedSim solver. Install or enable JuPedSim before running this layout.")
+    report("geometry", engine="builtin-sfm")
+    build_walkable_geometry(max(float(inputs.get("width") or 20.0), 5.0),
+                            max(float(inputs.get("height") or 15.0), 5.0),
+                            simulation_placements(inputs), _obb_corners)
+    return qualify_result(_simulate(inputs, config), inputs, config,
+                          engine="builtin-sfm", parameters={
+                              "dt_s": DT, "seed": config.get("seed", DEFAULT_SEED),
+                              "speed_std_mps": config.get("speed_std_mps", 0),
+                              "personal_space_scale": config.get("personal_space_scale", 1),
+                              "base_speed_m_s": V0,
+                              "max_duration_s": run_horizon_s(config),
+                          })

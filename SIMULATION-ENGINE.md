@@ -1,8 +1,13 @@
 # VenFlo Simulation Engine (Module 5 — Flow Analytics & Simulation)
 
-Deterministic, rule-based v1 crowd simulation. **No RNG, no ML** — identical inputs
-always produce identical outputs, so every run is reproducible and explainable
+Deterministic, rule-based crowd simulation. The builtin model uses no RNG;
+JuPedSim uses a fixed seed for initial placement. Identical inputs in the same
+dependency environment produce repeatable outputs, so runs are explainable
 (consistent with the project's "Balanced Integration" and rule-based-engine philosophy).
+
+The production integrity contract is `venflo-sfm-4`. See
+[SIMULATION-RELIABILITY.md](SIMULATION-RELIABILITY.md) for the SimulateItNow
+review, implemented safeguards, and the empirical calibration still required.
 
 The engine is **asset-driven**: the four generic event scenarios consume the
 activity roles placed assets declare in `Asset_BehaviorRules` (KB Table 10), so a
@@ -33,7 +38,48 @@ the exception: everyone streams in through the entrance).
 | `Arrival & Settling` | not consumed (`queue` accepted; empty allowed) | Attendees stream in through the entrance one at a time (0.12 s per attendee — see Engines), walk to the nearest check-in desk's line, queue, and take **their own seat** once served. When a line is full the overflow waits in a **dispersed holding area** around the desks and retries as slots free instead of pressing in. With no check-in asset in the layout, nobody queues: the unseated step aside to the post point and stand it out. |
 | `Circulation & Activity` | `{food, booth, stage, comfort, exit, seated}` | Occupants start seated; each share does exactly one thing. `food` queues at the nearest buffet and returns to its own seat; `booth` tours the exhibition (nearest booth first, then a co-prime stride, holding `dwell_s` at every stop) and returns to its own seat; `stage` gathers at the nearest stage; `comfort` walks to the comfort room; `exit` leaves through the nearest door (a casual leaving, no RSET); `seated` sits the transition out. |
 | `Disperse` | `{exit, stay}` | Casual end-of-event leaving: the `exit` share walks out through the nearest door; `stay` sits it out. No RSET — nothing was evacuated under threat. |
-| `Evacuation` | `{exit, stay}` | The `exit` share evacuates past the nearest door and RSET is measured (last exit time); `stay` sits it out and is reported as `seated_static_count` — the "did not evacuate" safety finding. |
+| `Evacuation` | `{exit, stay}` | The `exit` share evacuates past the nearest door; `stay` sits it out and is reported as `seated_static_count`. Complete evacuation travel time is populated only if all requested occupants exit and the run passes integrity checks. Full RSET is not measured. |
+
+### Event Config (new runs)
+
+The web and mobile forms ask for a population of 1–600 people and the inputs that
+affect the selected scenario. Runs above 600 people are rejected rather than
+silently truncated. The project occupancy is shown as an estimate; a smaller
+trial must be identified as such and does not represent the full event.
+
+| Scenario | Basic inputs | Engine interpretation |
+| --- | --- | --- |
+| Arrival & Settling | People; arrival period | People enter evenly over the period, then visit check-in or seats. |
+| Circulation & Activity | People; a visitor count for each group of placed destination assets | Service and gathering visitors go to the nearest point in their group; browsing visitors tour the group's stops. The remainder stays at a seat or standing position. |
+| Disperse | People; count leaving; departure period | Departures begin evenly over the period. Zero means a simultaneous start. |
+| Evacuation | People; assumed pre-movement delay | All people are instructed to leave. No stay share is inserted by default. |
+
+Advanced calibration accepts desired walking speed in m/s (default 1.3, range
+0.3–2.2); playback speed does not affect physics. The run time limit is at least
+five minutes and extends to 300 seconds after the latest scheduled arrival,
+departure, or movement release, up to 30 minutes. A user-supplied evacuation
+delay is a uniform assumed delay, not observed detection or alarm time. The
+reported `last_exit_time` includes that delay; complete
+`evacuation_travel_time` excludes it. Full RSET and ASET remain unmeasured.
+Legacy API requests, distributions, multipliers, and anchor overrides remain
+readable, and the full effective config is included in run provenance.
+
+Web playback starts with an empty crowd. Run prepares the recording and a
+separate `prepared_frame` of starting positions, then waits for Play. Arrival's
+prepared view shows planned entrance positions; attendees enter over the
+configured period during playback. `frame_times` stores each recorded sample's
+actual simulated time, including adaptive sampling intervals. Short stationary
+runs still return a frame. The preparation bar is indeterminate; an unresponsive
+web request ends with a timeout message after three minutes.
+
+For browser diagnostics, open the simulation page and use the Console filter
+`[VenFlo Simulation]`. The page records setup, request errors and timing,
+solver and quality information, frame summaries, canvas measurements, and
+playback events. `window.VenFloSimulationDebug.report()` returns a JSON report
+with up to 500 recent events; `window.VenFloSimulationDebug.fullRecording()`
+returns the current run's full playback data when a detailed trajectory is
+needed. These are kept in the browser session and do not record authorization
+headers or tokens. The report can contain project layout and asset details.
 
 The run-request router accepts only a scenario's own keys plus the legacy `seated`
 synonym of `stay`; a non-empty distribution must total 100 ± 1. An unknown phase
@@ -80,10 +126,11 @@ Parsing rules:
   (`queue` → registration|food, `dwell` → booth, `attract` → stage) is discarded
   and the asset re-classifies by name, so a placement can never carry a role no
   anchor could serve. A role rule with no zone is classified by name too.
-- **Name-keyword fallback.** A barrier, an unrecognized type, or no rules at all
-  falls back to keywords matched case-insensitively against the placement label
-  and asset name (the shipped catalog predates migration 022, so the asset's
-  identity is all that is left to classify it):
+- **Name-keyword fallback.** Only an unrecognized type or no explicit type
+  falls back to keywords matched case-insensitively against the asset name.
+  An explicit `barrier` always remains an obstacle, even when its name matches
+  an activity. The shipped catalog has explicit activity roles after migration
+  022; older unconfigured rows keep the legacy inference:
   `registration|reception|check-in` → queue/registration;
   `buffet|food|catering|canteen` → queue/food;
   `stage|platform` → attract/stage; `booth|exhibit` → dwell/booth.
@@ -91,6 +138,11 @@ Parsing rules:
   (e.g. `Round Table (10-seater)`) makes the asset `seating` — exactly as the
   module behaved before it grew a role concept. A role consumes the asset's
   identity, so declared seats are not consumed by a queue/dwell/attract asset.
+- **Admin validation.** New assets default to explicit `barrier`. The admin
+  editor offers seating, service queue, browsing, stage gathering, and a legacy
+  name-based option. The API rejects unknown explicit types, invalid role/zone
+  pairs, seating without seats, and obstacles that also declare seats. Existing
+  unconfigured assets can still be read through the legacy inference.
 - **Clamps.** `service_s` 1–120 s (defaults: registration 10 s, food 12 s);
   `dwell_s` 10–1800 s (default 120 s); `seat_radius` 0.2–2.0 m.
 
@@ -146,7 +198,11 @@ The run payload carries the resolver's provenance so the UI can qualify a result
 
 The capabilities endpoint (`GET /simulation/projects/{id}/capabilities`) uses the
 same resolver, so the run-setup UI's markers can never disagree with where a run
-sends people. Asset-gated activities (`food`, `booth`, `stage`) are unavailable
+sends people. It also returns `asset_effects`: each placed asset's effective
+role, the scenarios that can use its activity, and a plain-language description
+of its physical and activity effects. Every placement footprint obstructs
+walking in every scenario, even when its activity is irrelevant to that phase.
+The scenario setup displays this per-placement list. Asset-gated activities (`food`, `booth`, `stage`) are unavailable
 when their source is `fallback`; a run that still gives such a zone a non-zero
 share gets a caveat in the completion notification and the export ("no booth
 asset placed — the booth zone used the default position"). Reopened analytics
@@ -209,9 +265,9 @@ SFM's soft walls do not eject them. The surplus is reported as
 `unseated_count`, a non-fatal finding in the same family as
 `spawn_failed_count` and `ejected_count`.
 
-## Arrival queue model (survey-calibrated)
+## Arrival queue model (survey-informed defaults)
 
-Service parameters are calibrated from the project's own **Event Attendees
+Service parameters are informed by the project's own **Event Attendees
 Survey** (n = 46, KB appendix 32), which the manuscript cites as the source of
 SFM behavioral parameters:
 
@@ -274,8 +330,9 @@ through the soft walls at ~10% reach.
 ### Shared contract and selection
 
 `router.py` prefers JuPedSim when the wheel imports, falls back to the builtin
-when it does not, and also falls back if a jupedsim run raises. Both engines are
-pure (plain dicts in/out, no DB or async I/O), single-threaded, and use no RNG:
+when it does not, and also falls back on an operational solver failure.
+Geometry errors reject the run instead of switching solvers. Both engines are
+pure (plain dicts in/out, no DB or async I/O) and single-threaded:
 spawn jitter uses √2/√3 fractional sequences, seat assignment and booth tours
 use co-prime permutations, percentage splits use largest-remainder rounding, and
 the jupedsim packer is seeded.
@@ -346,6 +403,12 @@ Wraps JuPedSim (Forschungszentrum Jülich) behind the same contract:
 - **Exit stages** are 0.3 m-deep boxes floating just inside each door opening
   (jupedsim requires exits fully inside the walkable area — flush or straddling
   stages fail).
+  Obstacles between a stage and the physical doorway restrict its usable
+  segments. Segments below the model's 0.5 m body diameter are excluded; blocked
+  doors are reported and other usable exits are selected. No usable exit, or
+  an obstructed entrance in an Arrival run, produces a layout error instead of
+  a solver fallback. JuPedSim's native stage removal confirms exits; the former
+  one-metre proximity shortcut is removed.
 - **Zone anchors** are projected to the nearest walkable point for waypoint
   routing, but the output `zone_anchors` stays unprojected for frontend-marker
   parity with the builtin engine.
@@ -405,8 +468,9 @@ physically simulable at those parameters and the result should not be trusted.
 
 | Metric | Column | Definition |
 |---|---|---|
-| RSET | `Far_Rset` | last exit time — **Evacuation only** (NULL for every other scenario and when nobody exits). Disperse/Circulation exit legs are casual leavings, so they report exit flow without an RSET claim. This is the travel term only: fire-engineering RSET is detection + alarm + pre-movement + travel, and this engine measures only the last of those. |
-| ASET | `Far_Aset` | **placeholder, not a fire model.** `60 + 0.6·(W·H)` s — a linear function of floor area with no heat-release rate, ceiling height, or fire-growth coefficient. Reported as `aset_model: "placeholder-linear-area"`. Because it depends only on the room, every run in the same room shares the value. **Do not present any RSET-vs-ASET verdict as fire engineering** until a t-squared growth model replaces it. |
+| Complete evacuation travel | payload `evacuation_travel_time` | last exit time only when all requested occupants exit and run integrity permits a complete result. Otherwise NULL; `last_exit_time` retains the partial observation. |
+| RSET | `Far_Rset` | NULL: detection, alarm and pre-movement are not modelled. Travel alone is not full RSET. |
+| ASET | `Far_Aset` | NULL, `aset_model: "not-modelled"`. The old floor-area placeholder has been removed. No fire/smoke/tenability model is connected. |
 | Avg time to zone | `Far_AvgTimeToZone` | mean completion time (`arrived_at`) of agents that finished their assigned journey; includes queue waiting |
 | Crowd reach % | `Far_CrowdReachPercent` | `100 · finished / participants`, where *finished* = completed the destination the distribution assigned (arrival, exit crossing, or first booth dwell). Occupants that sat the phase out are neither successes nor failures (`seated_static_count`); ejected agents count as not reached. |
 | Max crowd count | `Far_MaxCrowdCount` | peak **walking** agents within 6 m of the primary zone's anchors (any exit centre when the primary zone is `exit`), checked every tick |
@@ -475,19 +539,85 @@ the figures below can be checked against the repo. The multi-megabyte trajectory
   both engines complete with **0 ejected** and **99.0% (JuPedSim) / 98.0%
   (builtin)** crowd reach.
 
-**ASET remains a placeholder.** `aset_model: "placeholder-linear-area"`; the
-model caveat above still applies to every run and every export. ASET was not
-reworked and must not be presented as a fire model.
+**Full RSET and ASET are not measured.** New runs expose movement time
+separately. Historic placeholder values are suppressed on read and no
+RSET-versus-ASET verdict is issued by the web UI or new exports.
 
 ## Performance
 
-Engine runs are synchronous — the web UI shows a "Simulating…" state during the
-POST — and are offloaded to a worker thread server-side. The direct-jupedsim
-validation drivers carry their own wall-clock figures in the committed
-artifacts: Wuppertal (75 pedestrians, ~70 s sim time) 9.31 s; RiMEA Test 12
-(150 agents, 169.2 s sim time) 27.22 s; RiMEA Test 6 (20 agents, 24.6 s sim
-time) 0.4 s. Packed contact scenarios cost more at the fine integration steps
-(dense `dt = 0.01` runs take minutes of wall time); the builtin CPython engine
-runs the same scenarios without C++ and is the slower of the two on dense
-crowds, which is acceptable for a prototype. Playback payloads (recorded frames
-× agents) are stored as JSON under `backend/storage/simulation/`.
+The web client submits `POST /simulation/projects/{id}/jobs` and receives a
+job reference immediately (HTTP 202). A separate Python process calculates the
+recording; the web page polls status, displays the measured stage and movement
+counts, then downloads the recording and leaves playback paused at the prepared
+positions. There is no three-minute limit on a single recording request.
+
+Owner-only job endpoints:
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /projects/{id}/jobs/latest` | Reconnect to the latest job after navigation/refresh |
+| `GET /projects/{id}/jobs/{job}` | Status, progress, diagnostics and saved run ID |
+| `POST /projects/{id}/jobs/{job}/cancel` | Request termination; queued jobs cancel immediately |
+| `GET /projects/{id}/jobs/{job}/result` | Full response after the recording has been persisted |
+
+All paths have the `/simulation` prefix. Project ownership and the job's
+submitting owner are checked on every status/result/cancel request. One active
+job per project is admitted atomically through a local SQLite ledger. Duplicate
+submissions return that job, including its original scenario and population.
+Each API process runs at most one calculation at a time; further projects queue.
+The legacy `POST /projects/{id}/runs` waits for this same bounded job and retains
+its original HTTP 201 response format for existing clients.
+
+The calculation has a 600-second **wall-clock** limit, separate from the configured
+simulation horizon. Cancel/timeout kills and waits for the dedicated process;
+partial calculations are not published as analytics. Saving a finished recording
+is a brief non-cancellable stage to avoid ambiguous database commits. The run,
+analytics and completion notification commit together. Worker shutdown marks
+jobs interrupted; a 60-second API lease and worker watchdog bound orphaned work
+after an abrupt API crash. A refresh reconnects to active work; an interrupted
+job explains that a new run is required. Transient polling failures retry without
+submitting another calculation.
+
+Progress includes setup stages, engine/fallback information, simulation seconds,
+the configured horizon, active/pending/exited/ejected counts, stage timing and
+failures. The progress bar measures simulation time against its horizon, **not**
+an estimated completion time; the run can finish earlier. The console export
+`copy(window.VenFloSimulationDebug.report())` now includes this backend evidence.
+Completed payloads also retain an `execution` section. Worker files and logs live
+under `backend/storage/simulation/jobs/{job}/`; the SQLite ledger and job files
+must share a persistent **local disk on one host**. This is not a distributed
+queue: multiple hosts require a shared transactional queue/worker service.
+Runtime job artifacts currently have no automatic retention policy.
+
+Profiling the saved project-2/run-44 input (500 occupants, 58 seats, 30 placements)
+identified startup packing as the main delay. JuPedSim 1.4.2's Python sampler
+checks every obstacle ring for every candidate and retries at tighter spacing.
+The adapter now evaluates the same seeded candidate stream and boundary-distance
+constraints in vectorized GEOS operations with a local spatial hash. The seed,
+retry budget, spacing sequence and physics parameters remain the same. Tests
+compare candidate coordinates directly with the pinned JuPedSim sampler.
+
+Measured locally on 2026-10-28:
+
+- Standing placement alone: **158.913 s → 3.600 s** for the same 442 people.
+- Whole stationary run: **4.202 s**, versus **136.336 s** in the supplied browser
+  report (different runs/machine conditions; timings are observations, not an SLA).
+- All **1,000 prepared coordinates exactly match** the saved 500-person recording.
+- Evacuation replay: **27.596 s**, 588 frames, 152 exits, 339 geometry ejections,
+  9 still inside at the simulated 300 s horizon. Quality is **invalid**, complete
+  evacuation is false and complete evacuation travel time remains null. Faster
+  calculation has not resolved this layout/model's numerical integrity problem.
+
+Replay without database writes or notifications:
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe validation/profile_simulation.py storage/simulation/run_44.json --placement-only
+.\.venv\Scripts\python.exe validation/profile_simulation.py storage/simulation/run_44.json --verify-prepared
+.\.venv\Scripts\python.exe validation/profile_simulation.py storage/simulation/run_44.json --scenario Evacuation
+```
+
+Add `--cprofile` for Python call timings. The saved input must exist locally;
+runtime recordings are intentionally not committed. The direct-JuPedSim RiMEA
+and Wuppertal drivers remain separate from this production adapter and these
+runtime changes do not establish venue validation.

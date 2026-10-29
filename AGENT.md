@@ -94,3 +94,4 @@ For a given task, read the relevant KB file(s) before writing code or answering:
   hansong/qa, marc/data) — see README_FOR_TEAM.md. Do not bypass version control.
 - Write to `D:\Development\VenFlo\` for any code output.
 - KB files in `venflo_knowledge_base\` are source-of-truth documents; do not modify them unless explicitly instructed.
+- `List of Modules.md` is a user-supplied, read-only feature list. AI agents may read it but must not edit, reformat, or correct it; make any proposed revisions in a separate document unless the human owner explicitly authorizes editing it.

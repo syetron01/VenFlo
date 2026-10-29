@@ -2,7 +2,8 @@ import { runCaveats } from '../../utils/runCaveats';
 
 export default function RunLimitations({ analytics }) {
   if (!analytics) return null;
-  const lines = [...runCaveats(analytics)];
+  const lines = [...new Set([...runCaveats(analytics),
+    ...(analytics.quality?.warnings || []), ...(analytics.quality?.limitations || [])])];
   if (analytics.report?.Far_Aset != null) {
     lines.push('ASET uses a placeholder function of floor area, not a fire model.');
   }

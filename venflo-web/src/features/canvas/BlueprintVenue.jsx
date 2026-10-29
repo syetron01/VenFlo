@@ -17,8 +17,9 @@
  */
 
 import { useState } from 'react';
-import { Group, Line, Arc, Rect, Text } from 'react-konva';
-import { doorOrientation } from '../../utils/venueGeometry';
+import ArchitectureVenue from './ArchitectureVenue';
+import { Group, Line, Arc, Rect, Text, Circle } from 'react-konva';
+import { doorOrientation, openingSegment, partitionPolygons } from '../../utils/venueGeometry';
 
 const WALL_T = 0.25;      // exterior wall thickness (m)
 const C_LINE = '#1B1D29'; // linework color (dark navy, blueprint style)
@@ -65,7 +66,7 @@ function segmentsAlong(from, to, openings) {
 }
 
 export default function BlueprintVenue({
-  width, height, doors = [], windows = [], columns = [], boundary = null, scale = 25,
+  width, height, doors = [], windows = [], columns = [], partitions = [], boundary = null, scale = 25,
   selected = null, onSelect = () => {}, onMove = () => {},
   interactive = true, // false → read-only shell (Simulation / Flow Analytics)
 }) {
@@ -79,25 +80,14 @@ export default function BlueprintVenue({
 
   /* Opening segment along an irregular boundary edge (metres → px). */
   const edgeSegmentPx = (opening) => {
-    const points = boundaryPoints;
-    const a = points[opening.edge];
-    const b = points[(opening.edge + 1) % points.length];
-    if (!a || !b) return null;
-    const length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-    const ux = (b[0] - a[0]) / length;
-    const uy = (b[1] - a[1]) / length;
-    const half = Number(opening.width || 0) / 2;
-    const p = Number(opening.position || 0);
-    return [
-      (a[0] + ux * (p - half)) * scale, (a[1] + uy * (p - half)) * scale,
-      (a[0] + ux * (p + half)) * scale, (a[1] + uy * (p + half)) * scale,
-    ];
+    return openingSegment(opening,{ width,height,boundary })?.map(value=>value*scale);
   };
 
   /* Live drag preview: wall openings follow the mouse; the node itself stays
      Konva-owned until drag end (React prop updates mid-drag corrupt Konva's
      drag offsets — so we preview via the wall gaps and commit on drop). */
   const [dragPreview, setDragPreview] = useState(null); // { kind, id, position }
+  if(boundary?.architecture)return <ArchitectureVenue boundary={boundary} width={width} height={height} scale={scale}/>;
 
   /* Openings per wall — dragged element uses its preview position */
   const positionOf = (kind, id, fallback) =>
@@ -154,6 +144,7 @@ export default function BlueprintVenue({
 
   return (
     <Group>
+      {isPolygon?<Line points={boundaryPoints.flatMap(([x,y])=>[x*scale,y*scale])} closed fill="#FFFFFF" listening={false}/>:<Rect width={W} height={H} fill="#FFFFFF" listening={false}/>}
       {/* ============ WALLS / BOUNDARY ============ */}
       {isPolygon ? (
         <Line
@@ -168,7 +159,11 @@ export default function BlueprintVenue({
       )}
 
       {/* ============ STRUCTURAL COLUMNS ============ */}
-      {columns.map((column, index) => (
+      {columns.map((column, index) => column.shape === 'circle' ? (
+        <Circle key={column.id || `column-${index}`} x={(Number(column.x)+Number(column.width)/2)*scale}
+          y={(Number(column.y)+Number(column.height)/2)*scale} radius={Number(column.width)*scale/2}
+          fill="#4A5568" stroke={C_LINE} strokeWidth={1} listening={false} />
+      ) : (
         <Rect
           key={column.id || `column-${index}`}
           x={Number(column.x) * scale}
@@ -181,6 +176,10 @@ export default function BlueprintVenue({
           listening={false}
         />
       ))}
+      {partitions.flatMap(partition=>partitionPolygons(partition).map((points,index)=>(
+        <Line key={`${partition.id}-${index}`} points={points.flatMap(p=>p.map(value=>value*scale))}
+          closed fill="#4A5568" stroke={C_LINE} strokeWidth={1} listening={false}/>
+      )))}
 
       {/* ============ DOORS ON AN IRREGULAR BOUNDARY ============ */}
       {isPolygon && doors.map((door) => {

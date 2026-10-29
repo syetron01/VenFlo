@@ -59,6 +59,10 @@ from app.compliance.router import (
     _door_center,
 )
 from app.venue_types import point_in_polygon
+from app.venue_geometry import room_polygon, structural_placements, placement_polygon
+import json
+from collections import OrderedDict
+from functools import lru_cache
 
 # Lattice step for candidate positions. Matches the auto-resolve planner so the
 # two agree on what "a legal position" means.
@@ -105,19 +109,32 @@ def _snap(v):
     return round(v, PRECISION)
 
 
-def _column_placements(columns):
+def _column_placements(columns, partitions=None):
     """Structural columns shaped like placements, for overlap/access checks."""
-    return [{
-        "id": f"column-{column.get('id', index)}",
-        "x": float(column["x"]),
-        "y": float(column["y"]),
-        "w": float(column["width"]),
-        "h": float(column["height"]),
-        "rotation": 0,
-        "label": "Structural Column",
-        "category": "Structures",
-        "name": "Structural Column",
-    } for index, column in enumerate(columns or [])]
+    return structural_placements({"columns": columns, "partitions": partitions})
+
+
+@lru_cache(maxsize=64)
+def _room_floor(w, h, boundary_json):
+    boundary=json.loads(boundary_json)
+    if boundary.get('placement') is not None:
+        from shapely.geometry import shape
+        return shape(boundary['placement']).buffer(-WALL_MARGIN)
+    return room_polygon(w, h, boundary).buffer(-WALL_MARGIN)
+
+
+_COMPILED_FLOORS=OrderedDict()
+def _placement_floor(w,h,boundary):
+    # The compiler signs the immutable derived geometry with its revision.
+    # Avoid serializing a large architectural drawing for every lattice cell.
+    key=(w,h,boundary.get('revision')) if boundary.get('revision') else None
+    if key in _COMPILED_FLOORS:return _COMPILED_FLOORS[key]
+    relevant={k:boundary[k] for k in ('kind','points','placement','walkable') if k in boundary}
+    floor=_room_floor(w,h,json.dumps(relevant,sort_keys=True))
+    if key:
+        _COMPILED_FLOORS[key]=floor
+        if len(_COMPILED_FLOORS)>64:_COMPILED_FLOORS.popitem(last=False)
+    return floor
 
 
 def _fits(x, y, item, placed, doors, w, h, aisle_min, clearance_min,
@@ -138,16 +155,21 @@ def _fits(x, y, item, placed, doors, w, h, aisle_min, clearance_min,
     if not _clears_neighbours(x, y, item, blockers, aisle_min):
         return False
     rot = item.get("rotation") or 0
-    for fx, fy, fw, fh in fixed:
+    footprint = (placement_polygon({**item, "x": x, "y": y})
+                 if fixed or rot or (boundary or {}).get("kind") == "polygon" else None)
+    for shape in fixed:
+        if hasattr(shape, "geom_type"):
+            if footprint.intersection(shape).area > 1e-9 or footprint.distance(shape) < aisle_min - 1e-7:
+                return False
+            continue
+        fx, fy, fw, fh = shape
         if _shapes_overlap(x, y, item["w"], item["h"], rot, fx, fy, fw, fh, 0.0):
             return False
         gap = _aisle_gap(x, y, item["w"], item["h"], rot, fx, fy, fw, fh, 0.0)
         if gap is not None and gap < aisle_min:
             return False
-    if boundary and boundary.get("kind") == "polygon":
-        points = boundary.get("points") or []
-        if points and not point_in_polygon(x + item["w"] / 2.0,
-                                           y + item["h"] / 2.0, points):
+    if rot or (boundary or {}).get("kind") == "polygon":
+        if not _placement_floor(w,h,boundary or {}).covers(footprint):
             return False
     return True
 
@@ -334,7 +356,7 @@ def _place_extinguishers(placed, ext, doors, w, h, strict, permissive, add,
         add(ext, px, py, label)
         units.append((px + ext["w"] / 2, py + ext["h"] / 2))
         if pending is None:
-            worst, _wi, unreachable, _ui, _field = _coverage(units, scene(), w, h)
+            worst, _wi, unreachable, _ui, _field = _coverage(units, scene(), w, h, boundary=boundary)
             if worst <= strict and not unreachable:
                 break
 
@@ -350,6 +372,13 @@ def _place_extinguishers(placed, ext, doors, w, h, strict, permissive, add,
 def _exit_sign_spot(sign, door, w, h, shift=0.0):
     """Sign position on the wall of an egress door, `shift` metres along it."""
     cx, cy = _door_center(door, w, h)
+    if door.get("segment") and not door.get("wall"):
+        x0,y0,x1,y1=door["segment"]
+        length=math.hypot(x1-x0,y1-y0)
+        nx,ny=door["normal"]
+        inset=(abs(nx)*sign["w"]+abs(ny)*sign["h"])/2
+        return (cx+nx*inset+(x1-x0)/length*shift-sign["w"]/2,
+                cy+ny*inset+(y1-y0)/length*shift-sign["h"]/2)
     wall = door.get("wall", "bottom")
     if wall == "bottom":
         sx, sy = cx - sign["w"] / 2 + shift, h - sign["h"]
@@ -392,7 +421,7 @@ def _walls_for_fixtures(doors, w, h):
 
 
 def solve_layout(w, h, doors, occupancy, assets_by_name, rules,
-                 columns=None, boundary=None):
+                 columns=None, boundary=None, partitions=None):
     """Generate a compliant starting layout.
 
     `assets_by_name` maps library asset name -> (asset_id, width, length,
@@ -402,9 +431,8 @@ def solve_layout(w, h, doors, occupancy, assets_by_name, rules,
     row, and notes records what the solver could not seat and why.
     """
     aisle_min, clearance_min, ext_strict, ext_permissive = _thresholds(rules)
-    fixed = [(float(c["x"]), float(c["y"]), float(c["width"]), float(c["height"]))
-             for c in (columns or [])]
-    obstacles = _column_placements(columns)
+    obstacles = _column_placements(columns, partitions)
+    fixed = [placement_polygon(p) for p in obstacles]
 
     def lib(key):
         entry = assets_by_name.get(WANTED[key])
@@ -494,7 +522,7 @@ def solve_layout(w, h, doors, occupancy, assets_by_name, rules,
         before = len(placed)
         _unplaced, limitations = _place_extinguishers(
             placed, ext, doors, w, h, ext_strict, ext_permissive, add,
-            obstacles=_column_placements(columns), boundary=boundary)
+            obstacles=obstacles, boundary=boundary)
         if limitations:
             notes["limitations"] = limitations
         if len(placed) == before:
@@ -503,7 +531,7 @@ def solve_layout(w, h, doors, occupancy, assets_by_name, rules,
             units = [(p["x"] + p["w"] / 2, p["y"] + p["h"] / 2) for p in placed
                      if p.get("name") == WANTED["extinguisher"]]
             worst, _wi, unreachable, _ui, _field = _coverage(
-                units, placed + _column_placements(columns), w, h)
+                units, placed + obstacles, w, h, boundary=boundary)
             if worst > ext_permissive or unreachable:
                 notes.setdefault("limitations", []).append(
                     f"Extinguisher coverage could not reach the RIRR outer ceiling of "
@@ -540,7 +568,7 @@ def _fixture_kind(name):
     return None, None
 
 
-def arrange_placements(w, h, doors, placements, rules, columns=None, boundary=None):
+def arrange_placements(w, h, doors, placements, rules, columns=None, boundary=None, partitions=None):
     """Re-lay the assets already on the canvas — the Layout Editor's Auto-Arrange.
 
     Takes the placements exactly as `compliance.router._load_engine_inputs`
@@ -564,8 +592,7 @@ def arrange_placements(w, h, doors, placements, rules, columns=None, boundary=No
         4. Exit signs at the egress doors; other signage stays put.
     """
     aisle_min, clearance_min, ext_strict, ext_permissive = _thresholds(rules)
-    fixed = [(float(c["x"]), float(c["y"]), float(c["width"]), float(c["height"]))
-             for c in (columns or [])]
+    fixed = [placement_polygon(p) for p in _column_placements(columns, partitions)]
     egress = _egress(doors)
     stage_wall, buffet_wall, reg_wall, entrance = _walls_for_fixtures(doors, w, h)
     wall_for = {"stage": stage_wall, "registration": reg_wall, "buffet": buffet_wall}
@@ -661,7 +688,7 @@ def arrange_placements(w, h, doors, placements, rules, columns=None, boundary=No
         _unplaced, limitations = _place_extinguishers(
             placed, ext, doors, w, h, ext_strict, ext_permissive, add_unit,
             labels=[p["label"] for p in extinguishers],
-            obstacles=_column_placements(columns), boundary=boundary)
+            obstacles=_column_placements(columns, partitions), boundary=boundary)
         # A unit with no safe wall position stays where the planner left it and
         # is reported; the arranger never puts an extinguisher in a doorway.
         for p in queue:

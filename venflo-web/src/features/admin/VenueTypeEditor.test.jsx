@@ -64,7 +64,7 @@ describe('VenueTypeEditor — payload', () => {
     expect(payload.Vntyp_Dimensions).toEqual({ width: 24, height: 18 });
     expect(payload.Vntyp_MaxCapacity).toBe(300);
     expect(payload.Vntyp_Shape).toBe('rectangular');
-    expect(payload.Vntyp_StructuralData.format).toBe(1);
+    expect(payload.Vntyp_StructuralData.format).toBe(2);
     expect(payload.Vntyp_StructuralData.boundary).toEqual({ kind: 'rectangular' });
     expect(payload.Vntyp_StructuralData.doors).toHaveLength(1);
     expect(payload.Vntyp_StructuralData.doors[0].wall).toBe('bottom');
@@ -167,5 +167,41 @@ describe('VenueTypeEditor — API failure', () => {
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/width must be a positive number/i);
     expect(screen.getByRole('button', { name: /create venue type/i })).toBeEnabled();
+  });
+});
+
+describe('MICE venue structure editing',()=>{
+  it('saves an L-shaped outline, circular column and partition opening',async()=>{
+    const onSubmit=vi.fn().mockResolvedValue(undefined);
+    renderEditor({onSubmit});fillValidRoom();
+    fireEvent.click(screen.getByRole('button',{name:'L-shape'}));
+    fireEvent.click(screen.getByRole('button',{name:/add column/i}));
+    fireEvent.change(screen.getByText('Column shape').querySelector('select'),{target:{value:'circle'}});
+    fireEvent.click(screen.getByRole('button',{name:/add partition/i}));
+    fireEvent.click(screen.getByRole('button',{name:/add opening/i}));
+    fireEvent.click(screen.getByRole('button',{name:'Create venue type'}));
+    await waitFor(()=>expect(onSubmit).toHaveBeenCalledOnce());
+    const structure=onSubmit.mock.calls[0][0].Vntyp_StructuralData;
+    expect(structure.boundary.points).toHaveLength(6);
+    expect(new Set(structure.boundary.edge_ids).size).toBe(6);
+    expect(structure.columns[0]).toMatchObject({shape:'circle',width:.6,height:.6});
+    expect(structure.partitions[0].openings[0].width).toBe(.9);
+  });
+  it('supports precise keyboard corner edits and local undo',()=>{
+    renderEditor();fillValidRoom();fireEvent.click(screen.getByRole('button',{name:'L-shape'}));
+    expect(screen.getByLabelText('Point 4 x')).toHaveValue(12);
+    fireEvent.keyDown(screen.getByRole('button',{name:'Move corner 4'}),{key:'ArrowLeft'});
+    expect(screen.getByLabelText('Point 4 x')).toHaveValue(11.9);
+    fireEvent.click(screen.getByRole('button',{name:'Undo structure edit'}));
+    expect(screen.getByLabelText('Point 4 x')).toHaveValue(12);
+  });
+  it('edits a project copy through the same structural controls',async()=>{
+    const onSubmit=vi.fn().mockResolvedValue(undefined);
+    renderEditor({projectMode:true,onSubmit,venueType:{VenuT_Name:'Project',VenuT_Dimensions:{width:24,height:18},VenuT_StructuralData:{}}});
+    expect(screen.queryByPlaceholderText(/Convention Hall/i)).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'T-shape'}));
+    fireEvent.click(screen.getByRole('button',{name:'Save venue structure'}));
+    await waitFor(()=>expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0][0].Vntyp_StructuralData.boundary.points).toHaveLength(8);
   });
 });

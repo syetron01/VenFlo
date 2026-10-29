@@ -8,7 +8,7 @@ import NotificationsScreen from '../screens/notifications/NotificationsScreen';
 import SettingsStack from './SettingsStack';
 import { useAppSelector } from '../store/hooks';
 import { LANDSCAPE_ROUTES } from '../utils/orientation';
-import { useTheme } from '../theme/ThemeProvider';
+import TabBarIcon from '../components/TabBarIcon';
 import { IconBell, IconFlame, IconGear, IconHome, IconProjects } from '../components/icons/Icons';
 
 const Tab = createBottomTabNavigator<AppTabParamList>();
@@ -23,17 +23,16 @@ const TAB_ICONS = {
 
 export default function AppTabs() {
   const unreadCount = useAppSelector((state) => state.notifications.notifications.filter((n) => !n.Notif_ReadFlag).length);
-  const { palette } = useTheme();
 
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
         headerShown: false,
-        tabBarActiveTintColor: palette.blue,
+        tabBarActiveTintColor: '#6B7280',
         tabBarInactiveTintColor: '#6B7280',
-        tabBarIcon: ({ color, size }) => {
+        tabBarIcon: ({ color, focused }) => {
           const Icon = TAB_ICONS[route.name as keyof typeof TAB_ICONS];
-          return <Icon size={size} color={color} />;
+          return <TabBarIcon icon={Icon} color={color} focused={focused} />;
         },
       })}
     >

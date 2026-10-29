@@ -131,6 +131,7 @@ export default function FlowAnalyticsPanel({ project, generating, onGenerate }) 
         <>
           <div className="flex gap-4 items-stretch">
             <FlowSnapshotCanvas
+              layout={a?.layout}
               project={project}
               venueTypes={venueTypes}
               placements={placements[project.Proj_ID] || []}
@@ -156,7 +157,7 @@ export default function FlowAnalyticsPanel({ project, generating, onGenerate }) 
               <h2 className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-2">
                 Measured Metrics
               </h2>
-              <RunStatsCards report={report} agentCount={agentCount} />
+              <RunStatsCards report={report} agentCount={agentCount} simulation={a} />
             </div>
           </div>
 

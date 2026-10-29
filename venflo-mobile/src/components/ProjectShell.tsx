@@ -55,7 +55,6 @@ export default function ProjectShell({ projectId, active, children }: ProjectShe
         open={panelOpen}
         onToggle={() => setPanelOpen((prev) => !prev)}
         topInset={insets.top}
-        leftInset={insets.left}
       />
 
       {intro ? <RotateIntroOverlay onFinished={() => setIntro(false)} /> : null}

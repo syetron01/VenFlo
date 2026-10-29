@@ -1,7 +1,6 @@
 import { useEffect } from 'react';
 import { DefaultTheme, NavigationContainer, useNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import * as Linking from 'expo-linking';
 import { ActivityIndicator, View } from 'react-native';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import { fetchProfile, logout, setBootstrapped } from '../store/authSlice';
@@ -20,7 +19,9 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
  * the screen is registered beside the auth/app trees rather than inside them.
  */
 const linking = {
-  prefixes: [Linking.createURL('/'), 'venflo://'],
+  // React Navigation uses React Native's built-in Linking. Avoid loading
+  // ExpoLinking, which is absent from older APKs receiving this OTA.
+  prefixes: ['venflo://'],
   config: {
     screens: {
       ShareViewer: 'r/:token',

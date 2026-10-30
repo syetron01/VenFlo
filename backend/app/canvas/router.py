@@ -5,9 +5,10 @@ Prefix: /canvas
 
 import logging
 import math
+import uuid
 import anyio
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Body
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.models import User, Asset, VenueType, AssetPlacement, Project
@@ -368,60 +369,188 @@ async def auto_arrange(
     # Layout Editor's Auto-Arrange button in particular, arranges the assets
     # the planner has already placed.
     generate: bool = Query(False),
+    preview: bool = Query(False),
+    apply: bool = Query(False),
+    body: dict | None = Body(None),
 ):
     """Heuristic Constraint Solver — arrange the canvas, or generate one.
 
     Default (`generate=false`): re-lay the placements already on the canvas.
     The arranger in app/canvas/solver.py moves what is there into positions
     that satisfy the RA 9514 aisle, clearance and extinguisher-coverage
-    predicates; it adds nothing and removes nothing, so what comes back is the
-    planner's own asset choice, tidied. An empty canvas is refused rather than
-    filled — there is nothing to arrange, and silently generating a layout the
-    planner never asked for was the old behaviour this replaces.
+    predicates with the fewest necessary moves; it adds nothing and removes
+    nothing, so what comes back is the planner's own asset choice, tidied.
+    An empty canvas is refused rather than filled.
 
-    `generate=true`: the previous behaviour — synthesise a layout from the
-    project's occupancy and replace whatever placements exist.
+    `preview=true`: computes proposed layout, diff, stats and before/after
+    verdicts without mutating the database.
 
-    Either way the result is re-scored with the real rule engine so the
-    response reports a verdict rather than a claim.
+    `apply=true`: commits the previewed positions after verifying the layout
+    has not become stale.
+
+    `generate=true`: synthesise a starting layout from headcount.
     """
     from app.compliance.router import _load_engine_inputs, _evaluate
+    from app.assistant.conversation import compute_layout_fingerprint
+    from app.canvas.solver import arrange_placements
 
     project = await get_owned_project(proj_id, current_user.User_ID, db)
 
     # Geometry + live rules come from the compliance engine's own loader, so
     # the solver is constrained by exactly what the checker will measure.
     inputs = await _load_engine_inputs(proj_id, db)
-    width, height = inputs["width"], inputs["height"]
 
     if generate:
         placements, scored, notes = await _generate_layout(project, inputs, db)
-    else:
-        if not inputs["placements"]:
+        _, summary = _evaluate(proj_id, {**inputs, "placements": scored})
+        return {
+            "placements": [_placement_to_response(p) for p in placements],
+            "summary": {"score": summary["score"], "status": summary.get("status"),
+                        "max_occupant_load": summary.get("max_occupant_load"),
+                        "checks": summary["checks"]},
+            "notes": notes,
+        }
+
+    if not inputs["placements"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Nothing to arrange yet — place some assets on the canvas first.")
+
+    current_fp = compute_layout_fingerprint(inputs)
+
+    # 1. Preview mode — compute arrangement, diff, before/after checks without mutating DB
+    if preview:
+        _, before_summary = _evaluate(proj_id, inputs)
+        arranged, notes = arrange_placements(
+            inputs["width"], inputs["height"], inputs["doors"],
+            inputs["placements"], inputs["rules"],
+            columns=inputs.get("columns"), boundary=inputs.get("boundary"),
+            partitions=inputs.get("partitions")
+        )
+        scored = [
+            {"id": p["id"], "x": float(p["x"]), "y": float(p["y"]),
+             "w": p["w"], "h": p["h"],
+             "rotation": float(p.get("rotation") or 0),
+             "label": p["label"], "category": p.get("category"), "name": p.get("name")}
+            for p in arranged
+        ]
+        _, after_summary = _evaluate(proj_id, {**inputs, "placements": scored})
+
+        orig_by_id = {p["id"]: p for p in inputs["placements"]}
+        moves = []
+        for p in arranged:
+            if p.get("moved"):
+                orig = orig_by_id.get(p["id"]) or p
+                moves.append({
+                    "id": p["id"],
+                    "name": p.get("name") or p.get("label"),
+                    "label": p.get("label"),
+                    "from": [round(float(orig["x"]), 2), round(float(orig["y"]), 2)],
+                    "to": [round(float(p["x"]), 2), round(float(p["y"]), 2)],
+                    "w": round(float(p["w"]), 2),
+                    "h": round(float(p["h"]), 2),
+                })
+
+        diff = {"moves": moves, "additions": [], "removals": []}
+        stats = {
+            "moved": notes.get("moved", len(moves)),
+            "unchanged": notes.get("unchanged", len(inputs["placements"]) - len(moves)),
+            "unresolved": len(notes.get("unresolved", [])),
+        }
+        proposal_id = f"aa-{uuid.uuid4().hex[:8]}"
+
+        preview_placements = [
+            {
+                "AsstP_ID": p["id"],
+                "Proj_ID": proj_id,
+                "Asset_ID": p.get("asset_id"),
+                "AsstP_X": float(p["x"]),
+                "AsstP_Y": float(p["y"]),
+                "AsstP_Rotation": int(p.get("rotation") or 0),
+                "AsstP_Width": float(p["w"]) if p.get("w") is not None else None,
+                "AsstP_Height": float(p["h"]) if p.get("h") is not None else None,
+                "AsstP_Label": p.get("label", ""),
+                "AsstP_UpdatedAt": None,
+            }
+            for p in arranged
+        ]
+
+        return {
+            "preview": True,
+            "proposal_id": proposal_id,
+            "layout_fingerprint": current_fp,
+            "no_useful_changes": notes.get("no_useful_changes", False),
+            "explanation": notes.get("explanation", ""),
+            "placements": preview_placements,
+            "diff": diff,
+            "stats": stats,
+            "summary": {"score": after_summary["score"], "status": after_summary.get("status"),
+                        "max_occupant_load": after_summary.get("max_occupant_load"),
+                        "checks": after_summary["checks"]},
+            "before_summary": {"score": before_summary["score"], "status": before_summary.get("status"),
+                               "checks": before_summary["checks"]},
+            "after_summary": {"score": after_summary["score"], "status": after_summary.get("status"),
+                              "checks": after_summary["checks"]},
+            "venue_issues": notes.get("venue_issues", []),
+            "notes": notes,
+        }
+
+    # 2. Apply mode — validate fingerprint and save to DB
+    if apply:
+        expected_fp = (body or {}).get("layout_fingerprint")
+        if expected_fp and expected_fp != current_fp:
             raise HTTPException(
-                status_code=400,
-                detail="Nothing to arrange yet — place some assets on the canvas first.")
-        placements, scored, notes = await _arrange_canvas(proj_id, inputs, db)
+                status_code=409,
+                detail="Layout has changed since Auto-Arrange preview was generated. Please regenerate preview."
+            )
 
-    if notes.get("skipped"):
-        logger.warning("auto-arrange project %s: skipped %s", proj_id, notes["skipped"])
-    if notes.get("unplaced"):
-        logger.info("auto-arrange project %s: no legal position for %s",
-                    proj_id, notes["unplaced"])
+        if body and body.get("placements"):
+            # Apply exactly the previewed positions
+            rows = await db.execute(select(AssetPlacement).where(AssetPlacement.Proj_ID == proj_id))
+            by_id = {p.AsstP_ID: p for p in rows.scalars().all()}
+            placements = []
+            for item in body["placements"]:
+                pid = item.get("AsstP_ID") or item.get("id")
+                row = by_id.get(pid)
+                if row is None:
+                    continue
+                row.AsstP_X = item.get("AsstP_X", item.get("x"))
+                row.AsstP_Y = item.get("AsstP_Y", item.get("y"))
+                if "AsstP_Rotation" in item or "rotation" in item:
+                    row.AsstP_Rotation = item.get("AsstP_Rotation", item.get("rotation", 0))
+                placements.append(row)
+            await db.commit()
+            for p in placements:
+                await db.refresh(p)
+            notes = (body or {}).get("notes") or {"moved": len(placements)}
+            scored = [
+                {"id": p.AsstP_ID, "x": float(p.AsstP_X), "y": float(p.AsstP_Y),
+                 "w": float(p.AsstP_Width or 1.5), "h": float(p.AsstP_Height or 1.5),
+                 "rotation": float(p.AsstP_Rotation or 0),
+                 "label": p.AsstP_Label, "category": "Furniture & Seating", "name": p.AsstP_Label}
+                for p in placements
+            ]
+        else:
+            placements, scored, notes = await _arrange_canvas(proj_id, inputs, db)
 
-    # Score the layout with the real rule engine. The solver claims compliance
-    # by construction; this is the claim being checked rather than asserted,
-    # and it is what the Review screen shows the planner.
+        _, summary = _evaluate(proj_id, {**inputs, "placements": scored})
+        return {
+            "applied": True,
+            "placements": [_placement_to_response(p) for p in placements],
+            "summary": {"score": summary["score"], "status": summary.get("status"),
+                        "max_occupant_load": summary.get("max_occupant_load"),
+                        "checks": summary["checks"]},
+            "notes": notes,
+        }
+
+    # 3. Direct execution (backwards-compatible default)
+    placements, scored, notes = await _arrange_canvas(proj_id, inputs, db)
     _, summary = _evaluate(proj_id, {**inputs, "placements": scored})
-
     return {
         "placements": [_placement_to_response(p) for p in placements],
         "summary": {"score": summary["score"], "status": summary.get("status"),
                     "max_occupant_load": summary.get("max_occupant_load"),
                     "checks": summary["checks"]},
-        # What the solver could not do: seats the room could not take when
-        # generating, assets with no legal position when arranging. Saying so
-        # is more use to the planner than a quietly incomplete layout.
         "notes": notes,
     }
 
@@ -447,10 +576,8 @@ async def _arrange_canvas(proj_id, inputs, db):
         if row is None:
             continue
         row.AsstP_X, row.AsstP_Y = item["x"], item["y"]
-        if item.get("moved"):
-            # The lattice was packed on the unrotated footprint; a rotation
-            # left on a moved asset would swing it back into the aisle.
-            row.AsstP_Rotation = 0
+        if "rotation" in item:
+            row.AsstP_Rotation = item["rotation"]
         placements.append(row)
     await db.commit()
     for p in placements:

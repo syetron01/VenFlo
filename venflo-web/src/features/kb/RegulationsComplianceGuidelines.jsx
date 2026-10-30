@@ -394,8 +394,8 @@ function NextUpPanel({ nextUp, onToggle, total }) {
         </p>
         <h2 className="text-[15px] font-bold text-venflo-green mt-2">Ready to file</h2>
         <p className="text-[12px] text-venflo-text-soft mt-1.5 leading-relaxed">
-          Every step is ticked off. Export the BFP audit from Constraint Analysis and file it with your fire
-          station.
+          Every step is ticked off. Export the preliminary RA 9514 report from Constraint Analysis for reference
+          prior to scheduling official BFP inspection.
         </p>
       </div>
     );

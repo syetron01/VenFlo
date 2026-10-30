@@ -56,6 +56,18 @@ describe('assistantSlice — turn reconciliation', () => {
     expect(state.lastTurn).toBeNull();
   });
 
+  it('a preview turn does not bump turnSeq or consume focus', () => {
+    const withFocus = { ...initial, focus: [5, 5] };
+    const state = assistantReducer(
+      withFocus,
+      assistantChatAsync.fulfilled({ changed: true, preview: true, placements: [{ id: 10 }] }),
+    );
+
+    expect(state.turnSeq).toBe(0);
+    expect(state.focus).toEqual([5, 5]);
+    expect(state.lastTurn).toBeNull();
+  });
+
   it('an undo turn reconciles the same way', () => {
     const state = assistantReducer(
       initial,

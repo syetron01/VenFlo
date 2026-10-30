@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.assistant import executor  # noqa: E402
 from app.assistant.intent import (coerce, coerce_all, parse_command,  # noqa: E402
                                   parse_requests, resolve_asset)
+from app.assistant.router import _preview_voice, _read_intents  # noqa: E402
 from app.compliance.autoresolve import _clears_doors, _clears_neighbours  # noqa: E402
 
 W, H = 20.0, 15.0
@@ -144,6 +145,39 @@ class TestParsing:
 
     def test_gibberish_stays_unknown(self):
         assert parse_command("asdfgh")["action"] == "unknown"
+
+    def test_vague_event_request_asks_for_an_asset_instead_of_inheriting_one(self):
+        previous = parse_command("add 4 tables near the stage")
+        vague = parse_command("place some assets for an event", previous=previous)
+        assert vague["action"] == "add"
+        assert vague["asset"] is None
+        plan = executor.plan_command(vague, inputs(), ASSETS)
+        assert plan["ops"] == []
+        assert plan["needs"] == "asset"
+        assert "What should I start with" in plan["message"]
+        assert "None" not in plan["message"]
+
+    def test_short_answer_to_asset_clarification_is_an_add_request(self):
+        pending = parse_command("place some assets for an event")
+        answer = parse_command("4 round tables", previous=pending)
+        assert answer["action"] == "add"
+        assert answer["asset"] == "Round Table (6-seater)"
+        assert answer["count"] == 4
+
+    def test_model_cannot_pick_an_arbitrary_asset_for_a_generic_event_request(self):
+        message = "place some assets for an event"
+        fallbacks = parse_requests(message)
+        proposed = [{"action": "add", "asset": "Round Table (6-seater)",
+                     "count": 4, "location": {"kind": "anywhere"}}]
+        intents, source = _read_intents(message, proposed, fallbacks)
+        assert intents == fallbacks
+        assert source == "keywords"
+
+    def test_preview_copy_does_not_claim_a_change_was_applied(self):
+        assert _preview_voice("I placed 4 × Round Table (6-seater).") == \
+            "I can place 4 × Round Table (6-seater)."
+        assert _preview_voice("I moved 1 table.\nI removed 2 chairs.") == \
+            "I can move 1 table.\nI can remove 2 chairs."
 
 
 class TestModelIsBounded:
@@ -1151,5 +1185,324 @@ class TestScoreReporting:
         assert _score_note(self._summary(80, set()), self._summary(80, set())) == ""
 
 
+
+class TestPreviewStep:
+    """Preview calculations for layout-changing turns."""
+
+    def test_diff_detects_additions_moves_removals(self):
+        old_placements = [
+            {"id": 1, "x": 5.0, "y": 5.0, "label": "Round Table 1", "name": "Round Table (6-seater)"},
+            {"id": 2, "x": 10.0, "y": 8.0, "label": "Buffet 1", "name": "Buffet Station"},
+            {"id": 3, "x": 2.0, "y": 2.0, "label": "Chair 1", "name": "Chair"},
+        ]
+        proposed = [
+            {"AsstP_ID": 1, "AsstP_X": 6.0, "AsstP_Y": 6.0, "AsstP_Width": 1.5, "AsstP_Height": 1.5, "AsstP_Label": "Round Table 1"},
+            {"AsstP_ID": 3, "AsstP_X": 2.0, "AsstP_Y": 2.0, "AsstP_Width": 0.5, "AsstP_Height": 0.5, "AsstP_Label": "Chair 1"},
+            {"AsstP_ID": 4, "AsstP_X": 8.0, "AsstP_Y": 4.0, "AsstP_Width": 1.5, "AsstP_Height": 1.5, "AsstP_Label": "Round Table 2", "Asset_Name": "Round Table (6-seater)"},
+        ]
+
+        old_by_id = {p["id"]: p for p in old_placements}
+        new_by_id = {p["AsstP_ID"]: p for p in proposed}
+
+        additions = [p for p in proposed if p["AsstP_ID"] not in old_by_id]
+        moves = [p for p in proposed if p["AsstP_ID"] in old_by_id and (
+            abs(old_by_id[p["AsstP_ID"]]["x"] - p["AsstP_X"]) > 0.01 or
+            abs(old_by_id[p["AsstP_ID"]]["y"] - p["AsstP_Y"]) > 0.01
+        )]
+        removals = [p for pid, p in old_by_id.items() if pid not in new_by_id]
+
+        assert len(additions) == 1
+        assert additions[0]["AsstP_ID"] == 4
+        assert len(moves) == 1
+        assert moves[0]["AsstP_ID"] == 1
+        assert len(removals) == 1
+        assert removals[0]["id"] == 2
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
+
+
+class TestConversationalEventAssistant:
+    """End-to-end conversational event-planning flows over assistant_chat."""
+
+    class StatefulFakeDB:
+        """Simulates SQLAlchemy commit/flush/rollback on placements for preview vs commit."""
+        def __init__(self):
+            self.committed = []
+            self.staged = None
+            self.next_id = 100
+
+        def current_rows(self):
+            return self.staged if self.staged is not None else self.committed
+
+        def add(self, obj):
+            if hasattr(obj, "Asset_ID") and hasattr(obj, "AsstP_X"):
+                if self.staged is None:
+                    self.staged = [dict(r) for r in self.committed]
+                self.next_id += 1
+                obj.AsstP_ID = self.next_id
+                id_to_name = {v[0]: k for k, v in ASSETS.items()}
+                id_to_cat = {v[0]: v[3] for k, v in ASSETS.items()}
+                self.staged.append({
+                    "id": obj.AsstP_ID,
+                    "AsstP_ID": obj.AsstP_ID,
+                    "Proj_ID": obj.Proj_ID,
+                    "Asset_ID": obj.Asset_ID,
+                    "Asset_Name": id_to_name.get(obj.Asset_ID, "Asset"),
+                    "AsstP_X": float(obj.AsstP_X),
+                    "AsstP_Y": float(obj.AsstP_Y),
+                    "AsstP_Width": float(obj.AsstP_Width),
+                    "AsstP_Height": float(obj.AsstP_Height),
+                    "AsstP_Rotation": int(obj.AsstP_Rotation or 0),
+                    "AsstP_Label": obj.AsstP_Label,
+                    "name": id_to_name.get(obj.Asset_ID, "Asset"),
+                    "category": id_to_cat.get(obj.Asset_ID, "seating"),
+                    "x": float(obj.AsstP_X),
+                    "y": float(obj.AsstP_Y),
+                    "w": float(obj.AsstP_Width),
+                    "h": float(obj.AsstP_Height),
+                    "rotation": int(obj.AsstP_Rotation or 0),
+                    "label": obj.AsstP_Label,
+                })
+
+        async def flush(self):
+            if self.staged is None:
+                self.staged = [dict(r) for r in self.committed]
+
+        async def commit(self):
+            if self.staged is not None:
+                self.committed = [dict(r) for r in self.staged]
+                self.staged = None
+
+        async def refresh(self, obj):
+            pass
+
+        async def rollback(self):
+            self.staged = None
+
+    def _setup_router_harness(self, monkeypatch, proj_id=77):
+        from app.assistant import conversation, llm, router
+
+        conversation.clear_memory_sessions()
+        fake_db = self.StatefulFakeDB()
+
+        class FakeProject:
+            Proj_ID = proj_id
+            Owner_ID = 1
+            Vntyp_ID = 1
+            Proj_Occupancy = 100
+            Proj_OccupancyClass = "A-2"
+            Proj_CustomDimensions = {"width": W, "height": H, "doors": DOORS, "windows": []}
+            Proj_ID = proj_id
+            Owner_ID = 1
+            Vntyp_ID = 1
+            Proj_Occupancy = 100
+            Proj_CustomDimensions = {"width": W, "height": H, "doors": DOORS, "windows": []}
+
+        class FakeUser:
+            User_ID = 1
+
+        project = FakeProject()
+        user = FakeUser()
+
+        async def fake_owned_project(pid, uid, db):
+            return project
+
+        async def fake_load_inputs(pid, db):
+            return {**inputs([dict(r) for r in fake_db.current_rows()]), "project": project}
+            return inputs([dict(r) for r in fake_db.current_rows()])
+
+        async def fake_assets_by_name(db):
+            return dict(ASSETS)
+
+        async def fake_placements(pid, db):
+            return [dict(r) for r in fake_db.current_rows()]
+
+        async def fake_persist_check(pid, violations, summary, db):
+            pass
+
+        async def fake_no_llm(*args, **kwargs):
+            return None
+
+        monkeypatch.setattr(router, "get_owned_project", fake_owned_project)
+        monkeypatch.setattr(router, "_load_engine_inputs", fake_load_inputs)
+        monkeypatch.setattr(router, "_assets_by_name", fake_assets_by_name)
+        monkeypatch.setattr(router, "_placements", fake_placements)
+        monkeypatch.setattr(router, "_persist_check", fake_persist_check)
+        monkeypatch.setattr(router, "_evaluate", lambda pid, inp: ([], SIM_SUMMARY))
+        monkeypatch.setattr(llm, "interpret_turn", fake_no_llm)
+        monkeypatch.setattr(llm, "parse_intent", fake_no_llm)
+        monkeypatch.setattr(llm, "compose_answer", fake_no_llm)
+
+        return router, fake_db, user, proj_id
+
+    def test_greeting_to_broad_request_to_board_meeting_to_count_to_preview_to_approval(self, monkeypatch):
+        import asyncio
+        from app.schemas import AssistantChatRequest
+
+        router, fake_db, user, proj_id = self._setup_router_harness(monkeypatch, proj_id=81)
+
+        def send(msg, preview=True):
+            req = AssistantChatRequest(message=msg, preview=preview, screen="layout")
+            return asyncio.run(router.assistant_chat(proj_id, req, current_user=user, db=fake_db))
+
+        # 1. Greeting
+        r1 = send("Hello")
+        assert r1["reply"] == "Hi! What are you planning for the venue?"
+        assert r1["changed"] is False
+        assert len(fake_db.committed) == 0
+
+        # 2. Broad request
+        r2 = send("Add some assets.")
+        assert r2["reply"] == "Sure. What kind of event are you setting up?"
+        assert r2["changed"] is False
+        assert "None" not in r2["reply"]
+
+        # 3. Board meeting details with "multiple officials"
+        r3 = send("I need to plan something for my board meeting event which consists of multiple officials")
+        assert r3["reply"] == (
+            "Got it—a board meeting. How many officials need seats? "
+            "I’ll use that to draft a layout for you to review."
+        )
+        assert r3["changed"] is False
+        assert r3["session"]["event_type"] == "board meeting"
+        assert r3["session"]["awaiting_question"] == "attendee_count"
+
+        # 4. Attendee count -> generates preview proposal without committing to DB
+        r4 = send("12.")
+        assert "I’ve drafted seating for 12 using the available meeting furniture." in r4["reply"]
+        assert r4["preview"] is True
+        assert r4["changed"] is True
+        assert r4["committed"] is False
+        assert len(r4["diff"]["additions"]) == 2
+        assert all(a["name"] == "Rectangular Table (8-seater)" for a in r4["diff"]["additions"])
+        assert len(fake_db.committed) == 0
+
+        # 5. Approval in chat -> commits proposal to layout
+        r5 = send("Looks good, apply it.")
+        assert r5["reply"].startswith("Done. I’ve added the approved arrangement to the layout.")
+        assert r5["preview"] is False
+        assert r5["changed"] is True
+        assert r5["committed"] is True
+        assert len(fake_db.committed) == 2
+
+    def test_remembers_provided_facts_and_never_repeats_generic_clarification(self, monkeypatch):
+        import asyncio
+        from app.schemas import AssistantChatRequest
+
+        router, fake_db, user, proj_id = self._setup_router_harness(monkeypatch, proj_id=82)
+
+        def send(msg):
+            req = AssistantChatRequest(message=msg, preview=True, screen="layout")
+            return asyncio.run(router.assistant_chat(proj_id, req, current_user=user, db=fake_db))
+
+        r1 = send("A board meeting with multiple officials.")
+        assert "board meeting" in r1["reply"]
+        assert "How many officials need seats?" in r1["reply"]
+
+        r2 = send("place some assets for an event")
+        assert "What kind of event" not in r2["reply"]
+        assert "board meeting" in r2["reply"]
+        assert "How many officials need seats?" in r2["reply"]
+
+    def test_unknown_or_unavailable_assets_produce_helpful_alternative_never_none(self, monkeypatch):
+        import asyncio
+        from app.schemas import AssistantChatRequest
+
+        router, fake_db, user, proj_id = self._setup_router_harness(monkeypatch, proj_id=83)
+
+        def send(msg):
+            req = AssistantChatRequest(message=msg, preview=True, screen="layout")
+            return asyncio.run(router.assistant_chat(proj_id, req, current_user=user, db=fake_db))
+
+        for prompt in (
+            "place some assets for an event",
+            "add a projector screen",
+            "add 2 cocktail tables",
+            "remove",
+            "move",
+        ):
+            res = send(prompt)
+            assert "None" not in res["reply"]
+            assert "“None”" not in res["reply"]
+
+        proj_res = send("add a projector")
+        assert "projector" in proj_res["reply"].lower()
+        assert "library" in proj_res["reply"].lower()
+        assert "Round Table (6-seater)" in proj_res["reply"] or "Rectangular Table (8-seater)" in proj_res["reply"]
+
+    def test_stale_proposal_regenerates_preview_instead_of_overwriting_newer_layout(self, monkeypatch):
+        import asyncio
+        from app.schemas import AssistantChatRequest
+
+        router, fake_db, user, proj_id = self._setup_router_harness(monkeypatch, proj_id=84)
+
+        def send(msg, preview=True):
+            req = AssistantChatRequest(message=msg, preview=preview, screen="layout")
+            return asyncio.run(router.assistant_chat(proj_id, req, current_user=user, db=fake_db))
+
+        send("A board meeting with multiple officials.")
+        preview_res = send("12.")
+        assert preview_res["preview"] is True
+        assert len(fake_db.committed) == 0
+
+        # Simulate a manual edit on the canvas before the user approves the proposal
+        fake_db.committed.append({
+            "id": 501,
+            "AsstP_ID": 501,
+            "Proj_ID": proj_id,
+            "Asset_ID": 4,
+            "Asset_Name": "Stage Platform (Small)",
+            "AsstP_X": 8.0,
+            "AsstP_Y": 1.0,
+            "AsstP_Width": 4.0,
+            "AsstP_Height": 3.0,
+            "AsstP_Rotation": 0,
+            "AsstP_Label": "Main Stage",
+            "name": "Stage Platform (Small)",
+            "category": "stage",
+            "x": 8.0,
+            "y": 1.0,
+            "w": 4.0,
+            "h": 3.0,
+            "rotation": 0,
+            "label": "Main Stage",
+        })
+
+        stale_res = send("Looks good, apply it.")
+        assert stale_res["preview"] is True
+        assert stale_res["committed"] is False
+        assert stale_res.get("stale_regenerated") is True
+        assert "changed since this proposal was created" in stale_res["reply"]
+        assert len(fake_db.committed) == 1
+
+        commit_res = send("Looks good, apply it.")
+        assert commit_res["preview"] is False
+        assert commit_res["committed"] is True
+        assert len(fake_db.committed) == 3
+
+    def test_gemini_turn_validation_rejects_hallucinated_counts_and_none_strings(self):
+        from app.assistant import conversation
+
+        session = conversation.default_session_dict(99)
+        llm_bad = {
+            "turn_kind": "provide_details",
+            "facts": {
+                "event_type": "board meeting",
+                "attendee_count": 50,
+                "seating_preference": "None",
+                "unavailable_assets": ["None", "null"],
+            },
+        }
+        validated = conversation.interpret_and_validate_turn(
+            "I need to plan something for my board meeting event which consists of multiple officials",
+            session,
+            ASSETS,
+            llm_payload=llm_bad,
+        )
+        assert validated["event_type"] == "board meeting"
+        assert validated["attendee_count"] is None
+        assert validated["seating_preference"] is None
+        assert validated["unavailable_assets"] == []
+

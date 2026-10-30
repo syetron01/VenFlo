@@ -133,6 +133,7 @@ def rule():
         Frcode_Section="RIRR 2019 Rule 10",
         Frcode_Description="Minimum corridor width.",
         Frcode_Version=3,
+        Frcode_ComplianceLevel="mandatory",
         Frcode_OccupancyClass=None,
     )
 
@@ -146,6 +147,7 @@ def article(title="Minimum Aisle Width", metric="Aisle_Width_Min"):
         FrcA_HowChecked="VenFlo measures the gap between neighbouring tables.",
         FrcA_Verification="confirmed",
         FrcA_Metric=metric,
+        FrcA_SourceUrl="https://bfp.gov.ph",
         Frcode_ID=2,
     )
 
@@ -258,6 +260,21 @@ class TestEndpointDeterministic:
 
 
 class TestEndpointGemini:
+    @pytest.fixture(autouse=True)
+    def mock_engine_inputs(self, monkeypatch):
+        async def fake_inputs(proj_id, db):
+            r = rule()
+            return {
+                "project": SimpleNamespace(Proj_Name="Test", Proj_VenueName="Hall", Proj_OccupancyClass="A-1", Proj_Occupancy=100),
+                "width": 20.0, "height": 15.0, "doors": [{"width": 1.2, "wall": "bottom", "type": "exit"}], "windows": [],
+                "columns": [], "partitions": [], "boundary": None, "rules": {r.Frcode_Metric: r},
+                "placements": [], "occupancy": 100, "geometry_source": "default", "geometry_limitations": [],
+            }
+        async def fake_articles(query, history, db):
+            return [article()]
+        monkeypatch.setattr("app.compliance.router._load_engine_inputs", fake_inputs)
+        monkeypatch.setattr("app.compliance.router._relevant_compliance_articles", fake_articles)
+
     def test_phrased_answer_replaces_the_text_and_records_pointers(self, monkeypatch):
         captured = {}
         monkeypatch.setattr(llm, "available", lambda: True)

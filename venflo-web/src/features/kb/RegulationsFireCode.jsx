@@ -201,7 +201,7 @@ export default function RegulationsFireCode() {
   return (
     <div className="space-y-5">
       <PageHeader
-        eyebrow="RA 9514 · RIRR 2019 · NFPA 101"
+        eyebrow="Republic Act No. 9514 · 2019 Revised IRR"
         title="Fire Code References"
         lede="What the code asks for, why it asks, and the figure VenFlo enforces — in plain language. Pick a
           project and each rule shows how your own layout measures up."

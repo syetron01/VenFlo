@@ -60,7 +60,7 @@ export default function ViolationsTab({ projectId, isPremium }: ViolationsTabPro
 
   const handleExportAudit = async () => {
     if (!isPremium) {
-      setBanner({ tone: 'info', message: 'The BFP audit export is a Premium feature — upgrade in Settings to unlock it.' });
+      setBanner({ tone: 'info', message: 'The RA 9514 report export is a Premium feature — upgrade in Settings to unlock it.' });
       return;
     }
     setBusy(true);
@@ -72,7 +72,7 @@ export default function ViolationsTab({ projectId, isPremium }: ViolationsTabPro
       });
       setBanner({
         tone: 'success',
-        message: result === 'cached' ? 'Audit PDF saved to the app cache.' : 'Audit generated and shared.',
+        message: result === 'cached' ? 'Report PDF saved to the app cache.' : 'Preliminary RA 9514 report generated and shared.',
       });
     } catch (err) {
       setBanner({ tone: 'error', message: err instanceof Error ? err.message : 'Could not generate the audit PDF.' });
@@ -226,7 +226,7 @@ export default function ViolationsTab({ projectId, isPremium }: ViolationsTabPro
 
       <SectionHeader title="Export" />
       <PrimaryButton
-        label={busy ? 'Generating…' : 'Export BFP audit (PDF)'}
+        label={busy ? 'Generating…' : 'Export RA 9514 report (PDF)'}
         busy={busy}
         disabled={busy || !isPremium}
         onPress={handleExportAudit}
@@ -239,7 +239,7 @@ export default function ViolationsTab({ projectId, isPremium }: ViolationsTabPro
       />
       {!isPremium ? (
         <View className="mt-3">
-          <PremiumLock message="The BFP audit export is a Premium feature — upgrade in Settings to unlock it." />
+          <PremiumLock message="The RA 9514 report export is a Premium feature — upgrade in Settings to unlock it." />
         </View>
       ) : null}
     </View>

@@ -1,5 +1,5 @@
 """
-Compliance endpoints — Fire Code Rules, Violations, Rule Engine, NLP, BFP Audit.
+Compliance endpoints — Fire Code Rules, Violations, Rule Engine, NLP, Preliminary RA 9514 Report.
 Prefix: /compliance
 
 The rule engine is deterministic and explainable (see COMPLIANCE-ENGINE.md):
@@ -598,7 +598,7 @@ def _evaluate(proj_id, inputs):
     doors = inputs["doors"]
     rules = inputs["rules"]
     placements = inputs["placements"]
-    occupancy = inputs.get("occupancy", inputs["project"].Proj_Occupancy or 0)
+    occupancy = inputs["occupancy"] if "occupancy" in inputs else (getattr(inputs.get("project"), "Proj_Occupancy", None) or 0)
     architecture=(inputs.get('boundary') or {}).get('architecture') or {}
     active_spaces=[s for s in architecture.get('spaces',[]) if s.get('active') and s.get('use')!='outdoor']
     multi_space=len(active_spaces)>1
@@ -652,18 +652,41 @@ def _evaluate(proj_id, inputs):
                    "status": "fail" if outside else "pass", "detail": f"{len(outside)} placement(s) outside usable floor."})
 
     # ---- 1. fr1 Exit Width ----
+    # Statutory clear opening minimum is 0.71 m (710 mm), max single leaf 1.22 m (1220 mm)
+    # under RA 9514 RIRR 2019 §10.2.5.3.B.1. Standard design recommendation is 0.91 m (915 mm).
     rule = rules.get("Exit_Width_Min")
     if rule:
-        fails = 0
+        statutory_min = 0.71
+        recommended_min = float(rule.Frcode_Value)
+        critical_fails = 0
+        advisory_warnings = 0
         for door in clearance_doors:
-            if door["width"] < float(rule.Frcode_Value):
-                fails += 1
-                cx, cy = _door_center(door, W, H)
-                emit(rule, level_of(rule), cx, cy,
-                     f"Door at {door.get('wall') or 'edge ' + str(int(door.get('edge', 0)) + 1)} is {door['width']}m wide — below the {float(rule.Frcode_Value)}m minimum ({rule.Frcode_Section}).")
-        checks.append({"rule_id": "fr1", "metric": "Exit_Width_Min", "title": rule.Frcode_Title,
-                       "status": "fail" if fails else "pass",
-                       "detail": f"{fails} door(s) below minimum" if fails else "All doors meet the minimum width."})
+            dw = float(door["width"])
+            cx, cy = _door_center(door, W, H)
+            door_loc = door.get('wall') or 'edge ' + str(int(door.get('edge', 0)) + 1)
+            if dw < statutory_min:
+                critical_fails += 1
+                emit(rule, "critical", cx, cy,
+                     f"Door at {door_loc} clear opening is {dw:.2f}m — below the 0.71m statutory clear width minimum (RA 9514 RIRR 2019 §10.2.5.3.B.1).")
+            elif dw < recommended_min:
+                advisory_warnings += 1
+                emit(rule, "warning", cx, cy,
+                     f"Door at {door_loc} is {dw:.2f}m wide — meets statutory 0.71m minimum clear opening, but below the {recommended_min}m standard egress width recommendation ({rule.Frcode_Section}).")
+            elif dw > 1.22:
+                advisory_warnings += 1
+                emit(rule, "warning", cx, cy,
+                     f"Door at {door_loc} is {dw:.2f}m wide — single door leaf exceeds 1.22m statutory maximum; requires verification of multi-leaf configuration (RA 9514 RIRR 2019 §10.2.5.3.B.1).")
+        if critical_fails > 0:
+            status = "fail"
+            detail = f"{critical_fails} door(s) below statutory 0.71m clear width minimum."
+        elif advisory_warnings > 0:
+            status = "warn"
+            detail = f"{advisory_warnings} door(s) require verification against design/leaf limits; all meet statutory 0.71m minimum."
+        else:
+            status = "pass"
+            detail = "All doors meet statutory and recommended exit widths."
+        checks.append({"rule_id": "fr1", "metric": "Exit_Width_Min", "title": getattr(rule, "Frcode_Title", "Minimum Exit Width"),
+                       "status": status, "detail": detail})
     else:
         checks.append({"rule_id": "fr1", "metric": "Exit_Width_Min", "title": "Minimum Exit Width", "status": "pass", "detail": "Rule not configured."})
 
@@ -686,80 +709,119 @@ def _evaluate(proj_id, inputs):
                     my = (a["y"] + a["h"] / 2 + b["y"] + b["h"] / 2) / 2
                     emit(rule, level_of(rule), mx, my,
                          f"Aisle between '{a['label']}' and '{b['label']}' is {gap:.2f}m — below the {required}m minimum ({rule.Frcode_Section}).")
-        checks.append({"rule_id": "fr2", "metric": "Aisle_Width_Min", "title": rule.Frcode_Title,
-                       "status": "fail" if fails else "pass",
-                       "detail": f"{fails} aisle gap(s) below minimum" if fails else "All aisles meet the minimum width."})
+        if not aisle_objects:
+            status = "warn"
+            detail = "No interior furniture placed; physical aisle configuration requires on-site verification."
+        elif fails:
+            status = "fail"
+            detail = f"{fails} aisle gap(s) below {required}m minimum."
+        else:
+            status = "pass"
+            detail = "All evaluated aisles meet the minimum width."
+        checks.append({"rule_id": "fr2", "metric": "Aisle_Width_Min", "title": getattr(rule, "Frcode_Title", "Minimum Aisle Width"),
+                       "status": status,
+                       "detail": detail})
     else:
-        checks.append({"rule_id": "fr2", "metric": "Aisle_Width_Min", "title": "Minimum Aisle Width", "status": "pass", "detail": "Rule not configured."})
+        checks.append({"rule_id": "fr2", "metric": "Aisle_Width_Min", "title": "Minimum Aisle Width", "status": "warn", "detail": "Rule not configured; aisle widths require verification."})
 
     # ---- 3. fr3 Exit Clearance ----
+    # Statutory requirement under RA 9514 RIRR §10.2.5.2.B mandates exit access must remain
+    # unobstructed. The 1.5 m radius buffer is a VenFlo Design Recommendation. Physical
+    # blockage (d <= 0.05m) is a critical statutory violation; clearance zone intrusions
+    # (0.05m < d < 1.5m) are advisory recommendations.
     rule = rules.get("Exit_Clearance_Min")
-    # Exit signage sits above doors by design — only furniture/structures obstruct the zone
     clearance_objects = [p for p in placements if p["category"] in ("Furniture & Seating", "Structures")]
     if rule:
-        fails = 0
+        critical_blockages = 0
+        buffer_advisories = 0
         required = float(rule.Frcode_Value)
         for door in clearance_doors:
             ax, ay, bx, by = _door_segment(door, W, H)
+            door_loc = door.get('wall') or 'edge ' + str(int(door.get('edge', 0)) + 1)
             for p in clearance_objects:
                 d = _dist_point_obb((ax + bx) / 2, (ay + by) / 2,
                                     p["x"], p["y"], p["w"], p["h"],
                                     p.get("rotation") or 0)
-                if d < required:
-                    fails += 1
-                    emit(rule, level_of(rule), p["x"] + p["w"] / 2, p["y"] + p["h"] / 2,
-                         f"'{p['label']}' is {d:.2f}m from the door at {door.get('wall') or 'edge ' + str(int(door.get('edge', 0)) + 1)} — inside the {required}m exit clearance zone ({rule.Frcode_Section}).")
-        checks.append({"rule_id": "fr3", "metric": "Exit_Clearance_Min", "title": rule.Frcode_Title,
-                       "status": "fail" if fails else "pass",
-                       "detail": f"{fails} obstruction(s) in exit clearance zones" if fails else "Exit clearance zones are clear."})
+                if d <= 0.05:
+                    critical_blockages += 1
+                    emit(rule, "critical", p["x"] + p["w"] / 2, p["y"] + p["h"] / 2,
+                         f"'{p['label']}' directly blocks exit door at {door_loc} — exit access must remain continuously unobstructed (RA 9514 RIRR 2019 §10.2.5.2.B).")
+                elif d < required:
+                    buffer_advisories += 1
+                    emit(rule, "warning", p["x"] + p["w"] / 2, p["y"] + p["h"] / 2,
+                         f"'{p['label']}' is {d:.2f}m from door at {door_loc} — inside recommended {required}m exit clearance buffer (VenFlo Design Recommendation based on RA 9514 RIRR §10.2.5.2.B).")
+        if critical_blockages > 0:
+            status = "fail"
+            detail = f"{critical_blockages} door(s) physically obstructed."
+        elif buffer_advisories > 0:
+            status = "warn"
+            detail = f"{buffer_advisories} placement(s) in recommended {required}m clearance buffer (VenFlo Design Recommendation)."
+        else:
+            status = "pass"
+            detail = "Exit clearance zones are clear."
+        checks.append({"rule_id": "fr3", "metric": "Exit_Clearance_Min", "title": getattr(rule, "Frcode_Title", "Exit Clearance Buffer"),
+                       "status": status,
+                       "detail": detail})
     else:
-        checks.append({"rule_id": "fr3", "metric": "Exit_Clearance_Min", "title": "Exit Clearance Zone", "status": "pass", "detail": "Rule not configured."})
+        checks.append({"rule_id": "fr3", "metric": "Exit_Clearance_Min", "title": "Exit Clearance Zone", "status": "warn", "detail": "Rule not configured; clearance zones require verification."})
 
     # ---- 4. fr4 Occupant Load ----
     rule = rules.get("Occupant_Load_Factor")
     if multi_space:
         checks.append({'rule_id':'fr4','metric':'Occupant_Load_Factor','title':'Occupant Load Factor',
-                       'status':'not_evaluated','detail':'Assign and verify occupant load and occupancy classification per room; a single facility-wide factor cannot establish room capacity.'})
+                       'status':'warn','detail':'Assign and verify occupant load and occupancy classification per room; a single facility-wide factor cannot establish room capacity (RA 9514 RIRR §10.2.8.1.A).'})
     elif rule:
         factor = float(rule.Frcode_Value)
         max_occupancy = int(physical_area / factor)
-        if occupancy > max_occupancy:
+        if occupancy <= 0:
+            checks.append({"rule_id": "fr4", "metric": "Occupant_Load_Factor", "title": getattr(rule, "Frcode_Title", "Occupant Load Factor"),
+                           "status": "warn", "detail": f"Headcount not set (0); requires verification against max capacity {max_occupancy} at {factor} sqm/person ({rule.Frcode_Section})."})
+        elif occupancy > max_occupancy:
             emit(rule, level_of(rule), W / 2, H / 2,
                  f"Occupant load of {occupancy} exceeds the maximum of {max_occupancy} for this floor area at {factor} sqm/person ({rule.Frcode_Section}).")
-            checks.append({"rule_id": "fr4", "metric": "Occupant_Load_Factor", "title": rule.Frcode_Title,
+            checks.append({"rule_id": "fr4", "metric": "Occupant_Load_Factor", "title": getattr(rule, "Frcode_Title", "Occupant Load Factor"),
                            "status": "fail", "detail": f"{occupancy} occupants vs max {max_occupancy}."})
         else:
-            checks.append({"rule_id": "fr4", "metric": "Occupant_Load_Factor", "title": rule.Frcode_Title,
+            checks.append({"rule_id": "fr4", "metric": "Occupant_Load_Factor", "title": getattr(rule, "Frcode_Title", "Occupant Load Factor"),
                            "status": "pass", "detail": f"{occupancy} occupants within max {max_occupancy}."})
     else:
-        checks.append({"rule_id": "fr4", "metric": "Occupant_Load_Factor", "title": "Occupant Load Factor", "status": "pass", "detail": "Rule not configured."})
+        checks.append({"rule_id": "fr4", "metric": "Occupant_Load_Factor", "title": "Occupant Load Factor", "status": "warn", "detail": "Rule not configured; occupant load requires verification."})
 
     # ---- 5. fr5 Travel Distance ----
-    # Measured along the walkable path around placed assets, not as the crow
-    # flies. See _distance_field for why straight-line measurement is unsafe.
+    # Measured along the walkable path around placed assets.
+    # RA 9514 RIRR 2019 §10.2.8.2.C limits travel distance in assembly occupancies to 46 m
+    # without automatic sprinkler system, and 61 m with approved sprinkler system.
+    # VenFlo enforces 30 m as a conservative design benchmark and single-exit limit.
     rule = rules.get("Travel_Dist_Max")
     travel_trace = None
     if rule:
-        required = float(rule.Frcode_Value)
-        # Occupants leave through any egress door — entrances included, matching
-        # the Number of Exits check and the simulation engine.
+        statutory_unsprinklered_max = 46.0
+        conservative_limit = float(rule.Frcode_Value)
         egress_segs = [_door_segment(d, W, H) for d in (exit_doors or doors)]
         if egress_segs:
             dist, blk, gx, gy, cs = _distance_field(W, H, egress_segs, blocking_rects,
                                                     obbs=blocking_obbs, floor=floor)
             worst, worst_idx, unreachable, unreachable_idx = _worst_reachable(dist, blk)
-            if worst > required and worst_idx is not None:
-                wx, wy = _cell_center(worst_idx, gx, cs)
-                emit(rule, level_of(rule), wx, wy,
-                     f"Farthest point is {worst:.1f}m of walking distance from the nearest exit "
-                     f"— exceeds the {required}m maximum travel distance ({rule.Frcode_Section}).")
-            # A pocket of floor with no route out at all is a worse finding than
-            # a long one, and straight-line measurement could never detect it.
+            is_critical = False
+            is_warn = False
             if unreachable and unreachable_idx is not None:
+                is_critical = True
                 ux, uy = _cell_center(unreachable_idx, gx, cs)
                 emit(rule, "critical", ux, uy,
                      f"{unreachable * cs * cs:.1f} sqm of floor area has no walkable route to any exit "
                      f"— placed assets have sealed it off ({rule.Frcode_Section}).")
+            if worst > statutory_unsprinklered_max and worst_idx is not None:
+                is_critical = True
+                wx, wy = _cell_center(worst_idx, gx, cs)
+                emit(rule, "critical", wx, wy,
+                     f"Farthest point is {worst:.1f}m of walking distance from the nearest exit "
+                     f"— exceeds the statutory 46m unsprinklered limit ({rule.Frcode_Section}).")
+            elif worst > conservative_limit and worst_idx is not None:
+                is_warn = True
+                wx, wy = _cell_center(worst_idx, gx, cs)
+                emit(rule, "warning", wx, wy,
+                     f"Farthest walking distance is {worst:.1f}m — exceeds the {conservative_limit:g}m conservative design benchmark, "
+                     f"but within the 46m unsprinklered statutory limit ({rule.Frcode_Section}). Sprinkler coverage verification required for extended distances.")
             if worst_idx is not None:
                 path = _simplify_path(_downhill_path(dist, blk, gx, gy, cs, worst_idx))
                 travel_trace = {
@@ -767,19 +829,19 @@ def _evaluate(proj_id, inputs):
                     "to": [round(path[-1][0], 2), round(path[-1][1], 2)],
                     "path": [[round(px, 2), round(py, 2)] for px, py in path],
                     "distance": round(worst, 2),
-                    "max_allowed": required,
+                    "max_allowed": statutory_unsprinklered_max,
                 }
             detail = f"Max walking distance {worst:.1f}m"
             if unreachable:
                 detail += f"; {unreachable * cs * cs:.1f} sqm unreachable"
-            status = "fail" if (worst > required or unreachable) else "pass"
+            status = "fail" if is_critical else ("warn" if is_warn else "pass")
         else:
             worst, unreachable = 0.0, 0
-            detail, status = "No doors placed.", "pass"
-        checks.append({"rule_id": "fr5", "metric": "Travel_Dist_Max", "title": rule.Frcode_Title,
+            detail, status = "No doors placed.", "warn"
+        checks.append({"rule_id": "fr5", "metric": "Travel_Dist_Max", "title": getattr(rule, "Frcode_Title", "Maximum Travel Distance"),
                        "status": status, "detail": detail})
     else:
-        checks.append({"rule_id": "fr5", "metric": "Travel_Dist_Max", "title": "Maximum Travel Distance", "status": "pass", "detail": "Rule not configured."})
+        checks.append({"rule_id": "fr5", "metric": "Travel_Dist_Max", "title": "Maximum Travel Distance", "status": "warn", "detail": "Rule not configured; travel distance requires verification."})
 
     # ---- 6. fr6 Extinguisher Placement ----
     # RA 9514 RIRR 2019 §10.2.6.9.G.2 Tables 7-8 scale the required travel
@@ -873,45 +935,54 @@ def _evaluate(proj_id, inputs):
             if unreachable:
                 detail += f" {unreachable * cs * cs:.1f} sqm unreachable."
             checks.append({"rule_id": "fr6", "metric": "Extinguisher_Spacing_Max",
-                           "title": limit_rule.Frcode_Title,
+                           "title": getattr(limit_rule, "Frcode_Title", "Fire Extinguisher Placement"),
                            "status": "fail" if fails else "warn", "detail": detail})
         else:
             emit(limit_rule, level_of(limit_rule), W / 2, H / 2,
                  f"No fire extinguishers placed — the RIRR 2019 portable-extinguisher "
                  f"requirements cannot be met ({limit_rule.Frcode_Section}).")
             checks.append({"rule_id": "fr6", "metric": "Extinguisher_Spacing_Max",
-                           "title": limit_rule.Frcode_Title,
+                           "title": getattr(limit_rule, "Frcode_Title", "Fire Extinguisher Placement"),
                            "status": "fail", "detail": "No extinguishers placed."})
     else:
         checks.append({"rule_id": "fr6", "metric": "Extinguisher_Spacing_Max",
                        "title": "Fire Extinguisher Placement", "status": "warn",
                        "detail": "Extinguisher rules not configured — coverage cannot be evaluated."})
 
-    # ---- 7. fr7 Dead-End (dormant — single room) ----
-    has_corridors=any(s.get('use') in ('corridor','foyer') for s in active_spaces)
-    checks.append({"rule_id": "fr7", "metric": "DeadEnd_Corridor_Max", "title": "Dead-End Corridor Limit",
-                   "status": "not_evaluated" if has_corridors else "pass",
-                   "detail": "Corridor dead ends require a verified route-based assessment." if has_corridors else "No corridors in this layout — rule dormant."})
+    # ---- 7. fr7 Dead-End Corridor Limit ----
+    has_corridors = any(s.get('use') in ('corridor','foyer') for s in active_spaces)
+    if has_corridors:
+        checks.append({"rule_id": "fr7", "metric": "DeadEnd_Corridor_Max", "title": "Dead-End Corridor Limit",
+                       "status": "warn",
+                       "detail": "Corridor dead ends require a verified route-based assessment (max 6.0m under RA 9514 RIRR §10.2.5.2.E / §10.2.8.2.D)."})
+    else:
+        checks.append({"rule_id": "fr7", "metric": "DeadEnd_Corridor_Max", "title": "Dead-End Corridor Limit",
+                       "status": "warn",
+                       "detail": "No interior corridors defined; dead-end corridors are limited to max 6.0m (RA 9514 RIRR §10.2.5.2.E / §10.2.8.2.D) and require on-site verification if partitions are installed."})
 
     # ---- 8. d1 Number of Exits (derived) ----
-    required_exits = 2 if occupancy < 500 else 3 if occupancy < 1000 else 4
     exit_count = len(exit_doors)
-    if multi_space:
-        checks.append({'rule_id':'d1','metric':'Number_Of_Exits','title':'Number of Exits','status':'not_evaluated',
-                       'detail':f'{exit_count} exterior openings identified. Room-level exit requirements and shared-route independence need assessment; internal doors are excluded from this count.'})
-    elif exit_count < required_exits:
-        emit(None, "critical", W / 2, H / 2,
-             f"Only {exit_count} exit door(s) placed — occupant load of {occupancy} requires at least {required_exits} exits (RA 9514 RIRR 2019, Rule 10).", None)
-        checks.append({"rule_id": "d1", "metric": "Number_Of_Exits", "title": "Number of Exits",
-                       "status": "fail", "detail": f"{exit_count} of {required_exits} required exits."})
+    if occupancy <= 0:
+        checks.append({'rule_id': 'd1', 'metric': 'Number_Of_Exits', 'title': 'Number of Exits', 'status': 'warn',
+                       'detail': f'{exit_count} exit opening(s) placed; occupant load not specified (requires verification under RA 9514 RIRR §10.2.8.2.A).'})
+    elif multi_space:
+        checks.append({'rule_id': 'd1', 'metric': 'Number_Of_Exits', 'title': 'Number of Exits', 'status': 'warn',
+                       'detail': f'{exit_count} exterior openings identified. Room-level exit requirements and shared-route independence need assessment; internal doors are excluded from this count.'})
     else:
-        checks.append({"rule_id": "d1", "metric": "Number_Of_Exits", "title": "Number of Exits",
-                       "status": "pass", "detail": f"{exit_count} exits — requirement met."})
+        required_exits = 2 if occupancy < 500 else 3 if occupancy < 1000 else 4
+        if exit_count < required_exits:
+            emit(None, "critical", W / 2, H / 2,
+                 f"Only {exit_count} exit door(s) placed — occupant load of {occupancy} requires at least {required_exits} exits (RA 9514 RIRR 2019 §10.2.8.2.A).", None)
+            checks.append({"rule_id": "d1", "metric": "Number_Of_Exits", "title": "Number of Exits",
+                           "status": "fail", "detail": f"{exit_count} of {required_exits} required exits."})
+        else:
+            checks.append({"rule_id": "d1", "metric": "Number_Of_Exits", "title": "Number of Exits",
+                           "status": "pass", "detail": f"{exit_count} exits — requirement met."})
 
     # ---- 9. d2 Exit Separation (derived) ----
     if multi_space:
-        checks.append({'rule_id':'d2','metric':'Exit_Separation','title':'Exit Separation','status':'not_evaluated',
-                       'detail':'A facility bounding diagonal does not establish exit separation for each enclosed room.'})
+        checks.append({'rule_id': 'd2', 'metric': 'Exit_Separation', 'title': 'Exit Separation', 'status': 'warn',
+                       'detail': 'A facility bounding diagonal does not establish exit separation for each enclosed room under RA 9514 RIRR §10.2.5.2.C.'})
     elif len(exit_doors) >= 2:
         centers = [_door_center(d, W, H) for d in exit_doors]
         best_pair, best_dist = (centers[0], centers[1]), 0.0
@@ -920,20 +991,28 @@ def _evaluate(proj_id, inputs):
                 d = math.hypot(centers[i][0] - centers[j][0], centers[i][1] - centers[j][1])
                 if d > best_dist:
                     best_dist, best_pair = d, (centers[i], centers[j])
-        required_sep = diagonal / 2
-        if best_dist < required_sep:
+        required_sep_unsprinklered = diagonal / 2
+        required_sep_sprinklered = diagonal / 3
+        if best_dist < required_sep_sprinklered:
             mx = (best_pair[0][0] + best_pair[1][0]) / 2
             my = (best_pair[0][1] + best_pair[1][1]) / 2
             emit(None, "critical", mx, my,
-                 f"Best-separated exits are {best_dist:.1f}m apart — must be at least {required_sep:.1f}m ({diagonal:.1f}m diagonal × ½, RA 9514 RIRR 2019, Rule 10).", None)
+                 f"Best-separated exits are {best_dist:.1f}m apart — below minimum 1/3 diagonal ({required_sep_sprinklered:.1f}m) (RA 9514 RIRR 2019 §10.2.5.2.C).", None)
             checks.append({"rule_id": "d2", "metric": "Exit_Separation", "title": "Exit Separation",
-                           "status": "fail", "detail": f"Separation {best_dist:.1f}m vs required {required_sep:.1f}m."})
+                           "status": "fail", "detail": f"Separation {best_dist:.1f}m vs required {required_sep_unsprinklered:.1f}m (1/2 diag) or {required_sep_sprinklered:.1f}m (1/3 diag sprinklered)."})
+        elif best_dist < required_sep_unsprinklered:
+            mx = (best_pair[0][0] + best_pair[1][0]) / 2
+            my = (best_pair[0][1] + best_pair[1][1]) / 2
+            emit(None, "warning", mx, my,
+                 f"Best-separated exits are {best_dist:.1f}m apart — meets 1/3 diagonal ({required_sep_sprinklered:.1f}m) for sprinklered buildings, but below 1/2 diagonal ({required_sep_unsprinklered:.1f}m) for unsprinklered buildings. Verify automatic fire suppression system under RA 9514 RIRR §10.2.5.2.C.", None)
+            checks.append({"rule_id": "d2", "metric": "Exit_Separation", "title": "Exit Separation",
+                           "status": "warn", "detail": f"Separation {best_dist:.1f}m meets sprinklered 1/3 diag ({required_sep_sprinklered:.1f}m); requires verification of sprinkler protection to satisfy 1/2 diag ({required_sep_unsprinklered:.1f}m)."})
         else:
             checks.append({"rule_id": "d2", "metric": "Exit_Separation", "title": "Exit Separation",
-                           "status": "pass", "detail": f"Separation {best_dist:.1f}m — requirement met."})
+                           "status": "pass", "detail": f"Separation {best_dist:.1f}m meets 1/2 diagonal requirement ({required_sep_unsprinklered:.1f}m)."})
     else:
         checks.append({"rule_id": "d2", "metric": "Exit_Separation", "title": "Exit Separation",
-                       "status": "pass", "detail": "Fewer than two exits — covered by the Number of Exits check."})
+                       "status": "warn", "detail": "Fewer than two exits placed — exit separation requires at least two remote exits (RA 9514 RIRR §10.2.5.2.C)."})
 
     # ---- 10. d3 Seating Row Spacing (derived) ----
     # Rows are defined by facing direction, so only seating that is still
@@ -965,10 +1044,10 @@ def _evaluate(proj_id, inputs):
             if 0 < gap < 0.83:
                 row_fails += 1
                 emit(None, "warning", W / 2, (ry1[1] + ry2[1]) / 2,
-                     f"Back-to-back seating row spacing is {gap:.2f}m — below the 0.83m minimum (RA 9514 RIRR 2019).", None)
+                     f"Back-to-back seating row spacing is {gap:.2f}m — below the 0.83m recommendation (RA 9514 RIRR 2019 §10.2.8.2.B).", None)
     checks.append({"rule_id": "d3", "metric": "Seating_Row_Spacing", "title": "Seating Row Spacing",
                    "status": "warn" if row_fails else "pass",
-                   "detail": f"{row_fails} tight row gap(s)" if row_fails else "Row spacing meets the minimum."})
+                   "detail": f"{row_fails} tight row gap(s)" if row_fails else "Row spacing meets the minimum recommendation."})
 
     # ---- Score ----
     critical = sum(1 for v in violations if v["Vltn_Severity"] == "critical")
@@ -979,7 +1058,7 @@ def _evaluate(proj_id, inputs):
 
     # The occupant-load numbers are meaningless without the classification they
     # were computed under, so they always travel together.
-    occ_class = normalize_occupancy_class(inputs["project"].Proj_OccupancyClass)
+    occ_class = normalize_occupancy_class(getattr(inputs.get("project"), "Proj_OccupancyClass", None) or inputs.get("occupancy_class", "A-1"))
     load_rule = rules.get("Occupant_Load_Factor")
     summary = {
         "total_exits": exit_count,
@@ -1093,22 +1172,26 @@ async def resolve_violation(
 # Kept as a table so the chatbot's vocabulary is one readable list and the
 # mapping is testable without a database.
 _RULE_QUERY_TOPICS = (
-    (("aisle", "lapad", "corridor"), "Aisle_Width_Min", ""),
+    (("aisle", "lapad", "corridor"), "Aisle_Width_Min",
+     "RA 9514 RIRR 2019 §10.2.5.2 / §10.2.8.2 mandates minimum 1.12 m clear width for occupant load ≥ 50 (0.91 m for < 50)."),
     (("clearance", "obstruct"), "Exit_Clearance_Min",
-     "Keep the zone around every exit door free of furniture and displays."),
+     "Keep the zone around every exit door free of furniture and displays under RA 9514 RIRR 2019 §10.2.5.2.B; VenFlo recommends a 1.5 m exit clearance buffer."),
     (("food", "pagkain"), "Exit_Clearance_Min",
-     "Food stations near exits are a common critical violation — relocate them to a non-egress wall."),
-    (("capacity", "occupant", "tao", "ilang"), "Occupant_Load_Factor", ""),
+     "Food stations near exits obstruct egress access under RA 9514 RIRR 2019 §10.2.5.2.B — relocate them to a non-egress wall."),
+    (("capacity", "occupant", "tao", "ilang"), "Occupant_Load_Factor",
+     "Calculated per RA 9514 RIRR 2019 §10.2.8.1.A (0.65 m²/person for concentrated assembly; 1.40 m²/person with tables and chairs)."),
     (("exit", "labasan"), "Exit_Width_Min",
-     "See also: travel distance and exit count requirements."),
+     "RA 9514 RIRR 2019 §10.2.5.3.B.1 mandates statutory minimum clear opening of 0.71 m (710 mm); standard egress doors recommend 0.91 m clear width."),
     (("extinguisher", "fire ext"), "Extinguisher_Spacing_Max",
      "RA 9514 RIRR 2019 §10.2.6.9.G.2 Tables 7-8 scale the requirement "
      "by hazard class and extinguisher rating (Class A 15/12/10 m, Class B "
      "10 m, higher-rated units up to 15 m). The value above is the outer "
      "ceiling VenFlo can enforce; it does not record the hazard class or "
      "rating, so the layout is never reported as fully verified."),
-    (("travel", "distansya"), "Travel_Dist_Max", ""),
-    (("dead",), "DeadEnd_Corridor_Max", ""),
+    (("travel", "distansya"), "Travel_Dist_Max",
+     "RA 9514 RIRR 2019 §10.2.8.2.C limits travel distance in assembly occupancies to 46 m (unsprinklered) or 61 m (sprinklered). VenFlo applies a 30 m conservative benchmark."),
+    (("dead",), "DeadEnd_Corridor_Max",
+     "RA 9514 RIRR 2019 §10.2.5.2.E and §10.2.8.2.D limit dead-end corridors to a maximum depth of 6.0 m."),
 )
 
 
@@ -1270,11 +1353,11 @@ def compliance_project_answer_facts(inputs, violations, summary, articles, query
             "travel_trace": summary.get("travel_trace"),
             "active_violations": [
                 {
-                    "severity": violation["Vltn_Severity"],
-                    "description": violation["Vltn_Description"],
-                    "x_m": violation.get("Vltn_X"),
-                    "y_m": violation.get("Vltn_Y"),
-                    "rule_id": violation.get("Frcode_ID"),
+                    "severity": getattr(violation, "Vltn_Severity", None) if not isinstance(violation, dict) else violation.get("Vltn_Severity"),
+                    "description": getattr(violation, "Vltn_Description", None) if not isinstance(violation, dict) else violation.get("Vltn_Description"),
+                    "x_m": getattr(violation, "Vltn_X", None) if not isinstance(violation, dict) else violation.get("Vltn_X"),
+                    "y_m": getattr(violation, "Vltn_Y", None) if not isinstance(violation, dict) else violation.get("Vltn_Y"),
+                    "rule_id": getattr(violation, "Frcode_ID", None) if not isinstance(violation, dict) else violation.get("Frcode_ID"),
                 }
                 for violation in violations[:40]
             ],
@@ -1289,8 +1372,8 @@ def compliance_project_answer_facts(inputs, violations, summary, articles, query
                 "operator": rule.Frcode_Operator,
                 "section": rule.Frcode_Section,
                 "description": rule.Frcode_Description,
-                "compliance_level": rule.Frcode_ComplianceLevel,
-                "occupancy_class": rule.Frcode_OccupancyClass,
+                "compliance_level": getattr(rule, "Frcode_ComplianceLevel", "mandatory"),
+                "occupancy_class": getattr(rule, "Frcode_OccupancyClass", None),
             }
             for rule in rules[:40]
         ],
@@ -1302,9 +1385,31 @@ def compliance_project_answer_facts(inputs, violations, summary, articles, query
                 "why": (article.FrcA_Why or "")[:300],
                 "how_checked": (article.FrcA_HowChecked or "")[:300],
                 "verification": article.FrcA_Verification,
-                "source_url": article.FrcA_SourceUrl,
+                "source_url": getattr(article, "FrcA_SourceUrl", None),
             }
             for article in articles[:8]
+        ],
+        "knowledge_base": [
+            {
+                "title": article.FrcA_Title,
+                "section": article.FrcA_Section,
+                "plain_text": (article.FrcA_PlainText or "")[:1200],
+                "why": (article.FrcA_Why or "")[:300],
+                "how_checked": (article.FrcA_HowChecked or "")[:300],
+                "verification": article.FrcA_Verification,
+                "source_url": getattr(article, "FrcA_SourceUrl", None),
+            }
+            for article in articles[:8]
+        ],
+        "current_violations": [
+            {
+                "severity": getattr(v, "Vltn_Severity", None) if not isinstance(v, dict) else v.get("Vltn_Severity"),
+                "description": getattr(v, "Vltn_Description", None) if not isinstance(v, dict) else v.get("Vltn_Description"),
+                "x_m": getattr(v, "Vltn_X", None) if not isinstance(v, dict) else v.get("Vltn_X"),
+                "y_m": getattr(v, "Vltn_Y", None) if not isinstance(v, dict) else v.get("Vltn_Y"),
+                "rule_id": getattr(v, "Frcode_ID", None) if not isinstance(v, dict) else v.get("Frcode_ID"),
+            }
+            for v in violations[:40]
         ],
     }
 
@@ -1458,7 +1563,7 @@ async def nlp_query(
         live_violations, live_summary = _evaluate(proj_id, inputs)
         articles = await _relevant_compliance_articles(body.query, body.history, db)
         facts = compliance_project_answer_facts(
-            inputs, live_violations, live_summary, articles, body.query
+            inputs, (violations or []) + (live_violations or []), live_summary, articles, body.query
         )
         history = [{"role": turn.role, "content": turn.content} for turn in body.history]
         phrased = await llm.compose_compliance_answer(body.query, facts, history)
@@ -1675,7 +1780,7 @@ async def undo_auto_resolve(
 
 
 # ========================================================================
-# BFP AUDIT EXPORT
+# PRELIMINARY RA 9514 REPORT EXPORT
 # ========================================================================
 @router.get("/projects/{proj_id}/audit")
 async def export_bfp_audit(
@@ -1683,7 +1788,7 @@ async def export_bfp_audit(
     current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
-    """Printable RA 9514 audit, structured after BFP Form BFP-QSF-FSED-061.
+    """Printable preliminary RA 9514 layout report, referencing BFP Form BFP-QSF-FSED-061 checklist items.
 
     Runs the engine fresh rather than reading stored violations, so the
     document can never describe a layout the planner has since changed.
@@ -1694,7 +1799,7 @@ async def export_bfp_audit(
 
     pdf_bytes = await anyio.to_thread.run_sync(build_audit_pdf, pdf_data)
 
-    filename = f"BFP-Audit-{_slug(project.Proj_Name)}.pdf"
+    filename = f"Preliminary-RA9514-Report-{_slug(project.Proj_Name)}.pdf"
     return StreamingResponse(
         io.BytesIO(pdf_bytes),
         media_type="application/pdf",

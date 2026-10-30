@@ -252,6 +252,8 @@ export default function BlueprintVenue({
             draggable={interactive} listening={interactive}
             onClick={(e) => { e.cancelBubble = true; onSelect({ kind: 'door', id: door.id }); }}
             onTap={(e) => { e.cancelBubble = true; onSelect({ kind: 'door', id: door.id }); }}
+            onDblClick={(e) => { e.cancelBubble = true; onSelect({ kind: 'door', id: door.id, dblClick: true }); }}
+            onDblTap={(e) => { e.cancelBubble = true; onSelect({ kind: 'door', id: door.id, dblClick: true }); }}
             dragBoundFunc={(pos) => {
               const horiz = door.wall === 'bottom' || door.wall === 'top';
               return horiz ? { x: pos.x, y: gy } : { x: gx, y: pos.y };
@@ -335,6 +337,8 @@ export default function BlueprintVenue({
             draggable={interactive} listening={interactive}
             onClick={(e) => { e.cancelBubble = true; onSelect({ kind: 'window', id: win.id }); }}
             onTap={(e) => { e.cancelBubble = true; onSelect({ kind: 'window', id: win.id }); }}
+            onDblClick={(e) => { e.cancelBubble = true; onSelect({ kind: 'window', id: win.id, dblClick: true }); }}
+            onDblTap={(e) => { e.cancelBubble = true; onSelect({ kind: 'window', id: win.id, dblClick: true }); }}
             dragBoundFunc={(pos) => (horiz ? { x: pos.x, y: gy } : { x: gx, y: pos.y })}
             onDragMove={(e) => {
               // Hard-enforce wall attachment every frame

@@ -7,7 +7,7 @@ Reference document for the build sequence from prototype to defense-ready system
 *Last verified 2026-08-20, after merging `hackathon/resilient-systems` into
 `main`. That merge landed AI venue capture, the layout assistant, auto-resolve,
 occupancy classification, the extracted constraint solver, rewritten KB content,
-the BFP audit PDF and the Share Layout viewer, so several rows below moved
+the Preliminary RA 9514 compliance PDF and the Share Layout viewer, so several rows below moved
 from red or 501 to built. The hackathon's fire/earthquake hazard scenarios were
 NOT kept: the KB's simulation screen configures an event phase, a crowd
 distribution, a speed multiplier and spawn points, and nothing else. That work
@@ -21,7 +21,7 @@ is preserved on the `hackathon/resilient-systems` branch.*
 | Planner web UI | 🟡 Core workflow on real API, plus capture, layout assistant and auto-resolve; some settings screens still thin |
 | Admin web UI | 🟡 Connected to the API; rule version history and log filters still incomplete |
 | AI venue capture | ✅ Built — Gemini segmentation + OpenCV geometry, calibrated four-corner pipeline with hand-traced fallback |
-| BFP audit PDF | ✅ Built — 2-page export after BFP-QSF-FSED-061 |
+| Preliminary RA 9514 compliance PDF | ✅ Built — 2-page preliminary layout check referencing BFP checklist items |
 | Share Layout | ✅ Built — tokenised public QR view with pan/zoom, layer toggles and compliance badge (`/r/:token`) |
 | Mobile app | ❌ Not started — prototype HTML exists (21 pages) |
 | Tests / CI / deploy | 🟡 282 backend tests across 12 modules (`backend/tests/`); no CI, no Dockerfile |
@@ -84,7 +84,7 @@ Build endpoints organized by module. Each module returns real data, replacing wh
 - **Auth:** register, login, 2FA, profile, password, preferences
 - **Projects:** CRUD, duplicate, stats, tier enforcement (free = 2 max)
 - **Canvas:** asset library, venue types, placement CRUD, auto-arrange
-- **Compliance:** fire code rule engine, violation detection, NLP query (Gemini), BFP audit export
+- **Compliance:** fire code rule engine, violation detection, NLP query (Gemini), preliminary RA 9514 report export
 - **Simulation:** create runs, flow analytics (heatmaps, RSET/ASET), export
 - **KB:** search/filter fire code articles, pin/bookmark, guidelines checklist
 - **Notifications & Logs:** alerts, audit trail

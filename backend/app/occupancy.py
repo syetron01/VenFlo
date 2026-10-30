@@ -1,8 +1,8 @@
 """RA 9514 occupancy classifications VenFlo supports.
 
 The occupant load factor — how many square metres of floor a single person is
-allotted — is set by how the room is used, not by its size. RA 9514's RIRR
-(following NFPA 101 Table 7.3.1.2) splits assembly occupancy in two, and the
+allotted — is set by how the room is used, not by its size. RA 9514 RIRR 2019
+Section 10.2.8.1.A specifies occupant load factors for assembly occupancies, and the
 gap between them is large enough to decide whether a layout passes:
 
     A-1  concentrated       0.65 sqm/person   standing, no tables

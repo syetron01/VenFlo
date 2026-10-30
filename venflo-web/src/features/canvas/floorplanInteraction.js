@@ -138,11 +138,11 @@ export function prepareRoomTransform(graph,room,faces=roomFaces(graph)) {
 }
 
 export function transformRoom(prepared,{dx=0,dy=0,angle=0,pivot=[0,0]}) {
-  const next=clone(prepared.graph),ids=new Set(prepared.nodeIds),r=angle*Math.PI/180;
+  const ids=new Set(prepared.nodeIds),r=angle*Math.PI/180;
   const point=([x,y])=>[round(pivot[0]+(x-pivot[0])*Math.cos(r)-(y-pivot[1])*Math.sin(r)+dx),round(pivot[1]+(x-pivot[0])*Math.sin(r)+(y-pivot[1])*Math.cos(r)+dy)];
-  next.nodes=next.nodes.map(n=>{if(!ids.has(n.id))return n;const[x,y]=point([n.x,n.y]);return {...n,x,y};});
-  next.spaces=next.spaces.map(s=>s.id===prepared.roomId?{...s,seed:point(s.seed)}:s);
-  return next;
+  const nodes=prepared.graph.nodes.map(n=>{if(!ids.has(n.id))return n;const[x,y]=point([n.x,n.y]);return {...n,x,y};});
+  const spaces=prepared.graph.spaces.map(s=>s.id===prepared.roomId?{...s,seed:point(s.seed)}:s);
+  return {...prepared.graph,nodes,spaces};
 }
 
 export function snapRoomTranslation(graph,ids,delta,tolerance=.15,free=false) {
@@ -164,16 +164,32 @@ export function snapRoomTranslation(graph,ids,delta,tolerance=.15,free=false) {
 }
 
 export function editOpening(graph,id,point,endpoint=null) {
-  const next=clone(graph),opening=next.openings.find(o=>o.id===id),wall=next.walls.find(w=>w.id===opening.wall_id),hit=projectToWall(next,wall,point);
+  const opening=graph.openings.find(o=>o.id===id);
+  if(!opening)return graph;
+  const wall=graph.walls.find(w=>w.id===opening.wall_id);
+  if(!wall)return graph;
+  const hit=projectToWall(graph,wall,point);
   const lo=opening.position-opening.width/2,hi=opening.position+opening.width/2;
-  const neighbours=next.openings.filter(o=>o.id!==id&&o.wall_id===wall.id);
+  const neighbours=graph.openings.filter(o=>o.id!==id&&o.wall_id===wall.id);
   const min=Math.max(0,...neighbours.filter(o=>o.position<opening.position).map(o=>o.position+o.width/2));
   const max=Math.min(hit.length,...neighbours.filter(o=>o.position>opening.position).map(o=>o.position-o.width/2));
+  let width=opening.width,position=opening.position;
   if(endpoint!==null){
-    const fixed=endpoint===0?hi:lo,at=endpoint===0?Math.max(min,Math.min(fixed-.1,hit.position)):Math.min(max,Math.max(fixed+.1,hit.position));
-    opening.width=round(Math.abs(at-fixed));opening.position=round((at+fixed)/2);
-  }else opening.position=round(Math.max(min+opening.width/2,Math.min(max-opening.width/2,hit.position)));
-  return next;
+    const fixed=endpoint===0?hi:lo;
+    const at=endpoint===0?Math.max(min,Math.min(fixed-.1,hit.position)):Math.min(max,Math.max(fixed+.1,hit.position));
+    const spanLo=Math.min(fixed,at),spanHi=Math.max(fixed,at);
+    width=round(spanHi-spanLo);
+    position=round((spanLo+spanHi)/2);
+    if(round(position+width/2)>round(max)){position=round(max-width/2);}
+    if(round(position-width/2)<round(min)){position=round(min+width/2);}
+  }else{
+    const half=opening.width/2;
+    const clamped=Math.max(min+half,Math.min(max-half,hit.position));
+    position=round(clamped);
+    if(round(position+half)>round(max)){position=round(max-half);}
+    if(round(position-half)<round(min)){position=round(min+half);}
+  }
+  return {...graph,openings:graph.openings.map(o=>o.id===id?{...o,width,position}:o)};
 }
 
 export function removeRoom(graph,id) {
@@ -219,13 +235,29 @@ export function validateGesture(graph,previous,{rigid=false}={}) {
     }
     if(Math.abs(signedArea(usableRing(face)))<.01)throw Error('Leave usable floor between the walls.');
   }
-  for(const o of graph.openings){const w=graph.walls.find(w=>w.id===o.wall_id),[a,b]=wallEnds(graph,w),length=Math.hypot(b.x-a.x,b.y-a.y);
+  const openingsByWall = new Map();
+  for(const o of graph.openings){
+    const w=graph.walls.find(w=>w.id===o.wall_id);
+    if(!w)throw Error('An opening references a missing wall.');
+    const [a,b]=wallEnds(graph,w),length=Math.hypot(b.x-a.x,b.y-a.y);
     if(o.width<.1||o.position-o.width/2<-.0001||o.position+o.width/2>length+.0001)throw Error('This wall is too short for its opening. Resize or move the opening first.');
+    if(!openingsByWall.has(o.wall_id))openingsByWall.set(o.wall_id,[]);
+    openingsByWall.get(o.wall_id).push(o);
+  }
+  for(const [,ops] of openingsByWall){
+    const spans=ops.map(o=>[round(o.position-o.width/2),round(o.position+o.width/2)]).sort((a,b)=>a[0]-b[0]);
+    for(let i=0;i<spans.length-1;i++){
+      if(spans[i][1]>spans[i+1][0]+1e-4){
+        throw Error('Openings on the same wall cannot overlap. Keep clear space between doors and windows.');
+      }
+    }
   }
 }
 
 export function previewBoundary(graph,faces,compiled) {
   const savedOpenings=new Map((compiled?.boundary?.architecture?.openings||[]).map(o=>[o.id,o]));
+  const nodeJunctions=new Map();
+  const addCorner=(id,p)=>{if(!nodeJunctions.has(id))nodeJunctions.set(id,[]);nodeJunctions.get(id).push(p);};
   const walls=graph.walls.map(w=>{
     const[a,b]=wallEnds(graph,w),l=Math.hypot(b.x-a.x,b.y-a.y)||1,ux=(b.x-a.x)/l,uy=(b.y-a.y)/l;
     const openings=graph.openings.filter(o=>o.wall_id===w.id).sort((a,b)=>a.position-b.position),ranges=[];let cursor=0;
@@ -234,8 +266,19 @@ export function previewBoundary(graph,faces,compiled) {
     const face=faces.find(f=>f.walls.some(edge=>edge.id===w.id)),i=face?.walls.findIndex(edge=>edge.id===w.id),forward=face&&Math.hypot(face.ring[i][0]-a.x,face.ring[i][1]-a.y)<.005;
     const low=w.alignment==='outside'?(forward?-w.thickness:0):-w.thickness/2,high=w.alignment==='outside'?(forward?0:w.thickness):w.thickness/2;
     const pt=(at,offset)=>[a.x+ux*at-uy*offset,a.y+uy*at+ux*offset];
+    if(w.state!=='retracted'){
+      if(!openings.some(o=>o.position-o.width/2<=.01)){addCorner(w.start,pt(0,low));addCorner(w.start,pt(0,high));addCorner(w.start,[a.x,a.y]);}
+      if(!openings.some(o=>o.position+o.width/2>=l-.01)){addCorner(w.end,pt(l,low));addCorner(w.end,pt(l,high));addCorner(w.end,[b.x,b.y]);}
+    }
     return {id:w.id,a:[a.x,a.y],b:[b.x,b.y],retracted:w.state==='retracted',solids:ranges.map(([lo,hi])=>({type:'Polygon',coordinates:[[pt(lo,low),pt(hi,low),pt(hi,high),pt(lo,high),pt(lo,low)]]}))};
   });
+  for(const [nodeId,pts] of nodeJunctions){
+    if(pts.length<6)continue;
+    const cx=pts.reduce((s,p)=>s+p[0],0)/pts.length,cy=pts.reduce((s,p)=>s+p[1],0)/pts.length;
+    const sorted=[...pts].sort((u,v)=>Math.atan2(u[1]-cy,u[0]-cx)-Math.atan2(v[1]-cy,v[0]-cx));
+    const host=walls.find(w=>!w.retracted&&(graph.walls.find(gw=>gw.id===w.id)?.start===nodeId||graph.walls.find(gw=>gw.id===w.id)?.end===nodeId));
+    if(host&&sorted.length>=3)host.solids.push({type:'Polygon',coordinates:[[...sorted,sorted[0]]]});
+  }
   const openings=graph.openings.map(o=>{const w=graph.walls.find(w=>w.id===o.wall_id),[a,b]=wallEnds(graph,w),l=Math.hypot(b.x-a.x,b.y-a.y)||1,ux=(b.x-a.x)/l,uy=(b.y-a.y)/l;
     const saved=savedOpenings.get(o.id),normal=[-uy,ux];
     const savedWall=saved&&compiled?.floorplan?.walls.find(w=>w.id===saved.wall_id);

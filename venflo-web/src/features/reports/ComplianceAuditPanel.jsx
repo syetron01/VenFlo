@@ -27,9 +27,9 @@ export default function ComplianceAuditPanel({ project, isFree, generating, onGe
     <div className="flex flex-col gap-4">
       {/* Declaration */}
       <div className="rounded-xl border border-venflo-accent/40 bg-[#FFF8E7] p-3.5 text-[12px] leading-relaxed text-venflo-text">
-        <b>Planning assessment — not BFP certification.</b> This report is produced by the
-        RA 9514 rule engine from the current canvas layout. Fire safety certification is
-        issued solely by the Bureau of Fire Protection after inspection.
+        <b>Preliminary layout check — not an official BFP certification.</b> This report is produced by the
+        RA 9514 compliance engine from the current canvas layout. Official fire safety certification (FSIC/FSEC) is
+        issued solely by the Bureau of Fire Protection following mandatory on-site physical inspection.
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -107,7 +107,7 @@ export default function ComplianceAuditPanel({ project, isFree, generating, onGe
               title={lockTitle}
               className="rounded-lg bg-venflo-blue px-3.5 py-2 text-[12px] font-semibold text-white hover:bg-venflo-blue-light disabled:opacity-50"
             >
-              {generating ? 'Generating…' : `${isFree ? '🔒 ' : ''}Export BFP Audit PDF`}
+              {generating ? 'Generating…' : `${isFree ? '🔒 ' : ''}Export Preliminary RA 9514 Report (PDF)`}
             </button>
           </div>
         </div>

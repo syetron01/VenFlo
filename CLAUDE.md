@@ -21,7 +21,7 @@ VenFlo is a **web-based, AI-powered spatial optimization and regulatory-complian
 
 | Actor | Role |
 |---|---|
-| Event Planner (primary) | Creates/manages floor plans, runs compliance checks, exports BFP audits |
+| Event Planner (primary) | Creates/manages floor plans, runs compliance checks, exports preliminary RA 9514 reports |
 | System Administrator | Manages fire-code rules, user accounts, assets, venue templates, system health |
 
 ### Scope
@@ -41,7 +41,7 @@ VenFlo is a **web-based, AI-powered spatial optimization and regulatory-complian
 | Pro Asset Library | ✗ | ✓ |
 | Simulation / Heatmaps | ✗ | ✓ |
 | AI Auto-Fix | ✗ | ✓ |
-| Export BFP Audit (PDF) | ✗ | ✓ |
+| Export Preliminary RA 9514 Report (PDF) | ✗ | ✓ |
 | Offline Sync | ✗ | ✓ |
 
 ---
@@ -189,7 +189,7 @@ The **`venflo_knowledge_base/`** directory is the authoritative specification. I
 | 1 | Account & System Settings Management | Mendez | Register, Login, Profile, Password, Preferences | Login, 2FA, Profile, Manage Users, Admin Settings |
 | 2 | Project & Layout Lifecycle Management | Malalay | Dashboard, Create Project, Project List, Notifications, Stats | View System Logs |
 | 3 | Generative Layout Design Canvas | Flores | Venue/Asset selection, Drag-drop, Auto-Arrange, Asset Properties, Mobile viewer, Flag Issue | Manage Assets, Manage Venue Types |
-| 4 | Constraint Analytics & Safety Verification | Flores | Real-time Auditing, Violation Markers, NLP Query, Path Clearances, Egress Trace, Export BFP Audit | Edit Fire Code Rules, Commit/Propagate, Rollback |
+| 4 | Constraint Analytics & Safety Verification | Flores | Real-time Auditing, Violation Markers, NLP Query, Path Clearances, Egress Trace, Export Preliminary RA 9514 Report | Edit Fire Code Rules, Commit/Propagate, Rollback |
 | 5 | Flow Analytics & Evacuation Simulation | Flores | Live Simulation, Heatmap, Stats, Export Report | — |
 | 6 | Regulatory Reference Knowledge Base | Goco | Search/Filter Fire Codes, Pin/Bookmark, View Guidelines | — |
 
@@ -220,11 +220,11 @@ See `17-…gantt-chart-pert-chart.md` for task-level schedule with per-person as
 
 ### Project Rules
 - **KB is authoritative.** When the KB and `VENFLO-FINAL.md` or `VENFLO-FINAL-REVISIONS-DOCS-VER.md` disagree, the KB version is correct.
-- **RA 9514 is the governing fire code.** All compliance logic references Republic Act No. 9514 (Fire Code of the Philippines) + NFPA 101 as secondary reference.
+- **RA 9514 is the sole legal basis.** Republic Act No. 9514 (Fire Code of the Philippines of 2008) and its 2019 Revised Implementing Rules and Regulations (RIRR) form the sole statutory basis for VenFlo compliance verdicts. NFPA standards are not independent legal authorities; simulation methods (Social Force Model, RiMEA) and research references remain strictly separate from legal compliance rules.
 - **v1 is rule-based, not ML.** The compliance engine is a deterministic rule engine. Any reference to "AI" in the compliance path means the rule engine + Gemini for chat/NLP, not a trained model scoring layouts.
 - **Mobile is view-only for layouts.** Mobile can view floor plans, compliance reports, and heatmaps; flag issues; and sync offline. Layout editing, asset placement, and simulation are web-only.
 - **"Balanced Integration" design philosophy.** The validation board (62% agreement) showed planners prefer AI suggestions they can refine — not black-box automation. All AI-generated outputs must be reviewable and adjustable.
-- **Free tier constraints are real.** Free users: max 2 projects, manual setup only, standard asset library, no simulation, no AI auto-fix, no BFP audit export.
+- **Free tier constraints are real.** Free users: max 2 projects, manual setup only, standard asset library, no simulation, no AI auto-fix, no RA 9514 report export.
 
 ### Naming Preferences
 - Match the terminology defined in `08-…definition-of-terms.md` (e.g., "heuristic constraint engine" not "optimizer", "flow analytics" not "traffic analysis")

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach,beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
@@ -9,6 +9,7 @@ import assistantReducer from '../../store/assistantSlice';
 import { canvasApi } from '../../api/endpoints';
 import { addRoomPreset } from './floorplanTools';
 import { roomFaces,previewBoundary } from './floorplanInteraction';
+import { clearAllEditorCaches } from './editorCache';
 const {flushVenue}=vi.hoisted(()=>({flushVenue:vi.fn()}));
 vi.mock('./useVenueStructure',async original=>{
   const {default:useVenueStructure}=await original();
@@ -17,9 +18,9 @@ vi.mock('./useVenueStructure',async original=>{
 vi.mock('../planner/SaveVersionModal',()=>({default:()=> <div role="dialog" aria-label="Save version">Version checkpoint</div>}));
 
 vi.mock('../../api/endpoints', async (original) => ({ ...await original(), canvasApi: {
-  listPlacements: vi.fn(), addPlacement: vi.fn(), updatePlacement: vi.fn(), removePlacement: vi.fn(),previewStructure:vi.fn(),
+  listPlacements: vi.fn(), addPlacement: vi.fn(), updatePlacement: vi.fn(), removePlacement: vi.fn(),previewStructure:vi.fn(), autoArrange: vi.fn(),
 } }));
-vi.mock('./AssetPlacementChat', () => ({ default: () => null }));
+vi.mock('./AssetPlacementChat', () => ({ default: () => <div data-testid="place-with-ai-view">AI Assistant</div> }));
 vi.mock('./BlueprintVenue', () => ({ default: () => null }));
 vi.mock('./DragMeasureOverlay', () => ({ default: () => null }));
 vi.mock('./AssetSprite', () => ({ default: () => null }));
@@ -32,10 +33,10 @@ vi.mock('../../components/AssetThumbnail', () => ({ default: () => null }));
 vi.mock('react-konva', async () => {
   const { useImperativeHandle } = await import('react');
   const Stub = ({ children,name,data,fill,onClick }) => <div data-testid={name} data-path={data} data-fill={fill} onClick={evt=>onClick?.({evt})}>{children}</div>;
-  const Group = ({ children, draggable, onClick, onDblClick, onDragStart, onDragMove, onDragEnd, x, y, ref }) => {
+  const Group = ({ children,name, draggable, onClick, onDblClick, onDragStart, onDragMove, onDragEnd, x, y, ref }) => {
     const node = { x: () => x, y: () => y, position: vi.fn(), clearCache: vi.fn(), isCached: () => false };
     useImperativeHandle(ref, () => node);
-    return <div data-testid={draggable ? 'asset' : undefined} data-x={x} data-y={y}
+    return <div data-testid={name|| (draggable ? 'asset' : undefined)} data-x={x} data-y={y}
       onClick={(evt) => onClick?.({ evt })}
       onDoubleClick={(evt) => onDblClick?.({ evt })}
       onMouseDown={() => onDragStart?.()}
@@ -52,6 +53,7 @@ const rows = [
 ];
 beforeEach(() => {
   vi.clearAllMocks();
+  clearAllEditorCaches();
   flushVenue.mockResolvedValue(true);
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 600, height: 500, left: 0, top: 0 });
@@ -62,6 +64,7 @@ beforeEach(() => {
   let nextId = 100;
   canvasApi.addPlacement.mockImplementation(async (projectId, placement) => ({ ...placement, Proj_ID: projectId, AsstP_ID: nextId++ }));
 });
+afterEach(async()=>{await act(async()=>{});});
 function setup() {
   const store = configureStore({
     reducer: { projects: projectReducer, assistant: assistantReducer,
@@ -83,6 +86,25 @@ async function ready() {
 }
 
 describe('editor keyboard and history', () => {
+  it('shows a dropped asset immediately while creation is pending and keeps existing assets editable',async()=>{
+    let finish;canvasApi.addPlacement.mockImplementationOnce((projectId,row)=>new Promise(resolve=>{finish=()=>resolve({...row,Proj_ID:projectId,AsstP_ID:500});}));
+    const store=setup(),{items,canvas}=await ready();
+    fireEvent.drop(canvas,{clientX:300,clientY:200,dataTransfer:{getData:key=>key==='application/venflo-asset'?'1':''}});
+    expect(screen.getByTestId('pending-placement')).toBeInTheDocument();
+    await waitFor(()=>expect(canvasApi.addPlacement).toHaveBeenCalledOnce());
+    fireEvent.click(items[0]);act(()=>canvas.focus());fireEvent.keyDown(canvas,{key:'ArrowRight'});
+    expect(store.getState().projects.placements[14][0].AsstP_X).toBeCloseTo(1.1);
+    await act(async()=>finish());expect(screen.queryByTestId('pending-placement')).toBeNull();
+    expect(store.getState().projects.placements[14]).toHaveLength(3);
+  });
+  it('merges rapid asset moves and flushes their latest coordinates before a version checkpoint',async()=>{
+    const store=setup(),{items,canvas}=await ready();fireEvent.click(items[0]);
+    fireEvent.keyDown(canvas,{key:'ArrowRight'});fireEvent.keyDown(canvas,{key:'ArrowRight'});
+    expect(store.getState().projects.placements[14][0].AsstP_X).toBeCloseTo(1.2);expect(canvasApi.updatePlacement).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button',{name:'Test Hall — Layout Editor menu'}));fireEvent.click(screen.getByRole('menuitem',{name:'Save version'}));
+    expect(await screen.findByRole('dialog',{name:'Save version'})).toBeVisible();
+    expect(canvasApi.updatePlacement).toHaveBeenCalledExactlyOnceWith(14,11,{AsstP_X:1.2});
+  });
   it('keeps one venue drawing and asset scale across tabs and selects an opening from Asset mode',async()=>{
     const graph=addRoomPreset({nodes:[],walls:[],spaces:[],openings:[],features:[],groups:[],dimensions:[]},'square',[0,0],20,15);
     graph.openings.push({id:'test-window',kind:'window',wall_id:graph.walls[0].id,position:5,width:2,usable:true});
@@ -97,7 +119,7 @@ describe('editor keyboard and history', () => {
     fireEvent.click(screen.getByRole('button',{name:'Asset',exact:true}));expect(room.dataset.path).toBe(path);
     expect(screen.getAllByTestId('asset').map(n=>[n.dataset.x,n.dataset.y])).toEqual(assets);
     expect(document.querySelector('[data-path]')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('opening-hit-test-window'));
+    fireEvent.click(screen.getByTestId('opening-hit-test-window'),{detail:2});
     expect(screen.getByLabelText('Clear width (m)')).toHaveValue(2);
     expect(document.getElementById('editor-inspector-content')).not.toHaveAttribute('hidden');
     expect(screen.getByRole('button',{name:'Venue',exact:true})).toHaveAttribute('aria-expanded','true');
@@ -165,7 +187,7 @@ describe('editor keyboard and history', () => {
     fireEvent.keyDown(canvas, { key: 'd', ctrlKey: true });
     await waitFor(() => expect(store.getState().projects.placements[14]).toHaveLength(3));
     await waitFor(() => expect(screen.getByTitle('Undo (Ctrl/Cmd+Z)')).toBeEnabled());
-    expect(store.getState().projects.placements[14].at(-1)).toMatchObject({ AsstP_X: 1.5, AsstP_Y: 1.5 });
+    expect(store.getState().projects.placements[14].at(-1)).toMatchObject({ AsstP_X: 3.5, AsstP_Y: 1 });
     fireEvent.keyDown(canvas, { key: 'z', ctrlKey: true });
     await waitFor(() => expect(store.getState().projects.placements[14]).toHaveLength(2));
     await waitFor(() => expect(screen.getByTitle('Redo (Ctrl/Cmd+Shift+Z)')).toBeEnabled());
@@ -241,10 +263,13 @@ describe('editor keyboard and history', () => {
     fireEvent.click(items[0]);
     fireEvent.click(screen.getByTestId('resize-selection'));
     expect(store.getState().projects.placements[14][0]).toMatchObject({ AsstP_Width: 3, AsstP_Height: 2, AsstP_Rotation: 45 });
-    expect(canvasApi.updatePlacement).toHaveBeenCalledTimes(1);
+    expect(canvasApi.updatePlacement).not.toHaveBeenCalled();
     act(() => canvas.focus());
     fireEvent.keyDown(canvas, { key: 'z', ctrlKey: true });
     expect(store.getState().projects.placements[14][0]).toMatchObject({ AsstP_Width: 2, AsstP_Height: 1, AsstP_Rotation: 0 });
+    // Undo before the idle save removes the write altogether.
+    await act(async()=>new Promise(resolve=>setTimeout(resolve,1100)));
+    expect(canvasApi.updatePlacement).not.toHaveBeenCalled();
   });
 
   it('toggles placed-asset names from the toolbar', async () => {
@@ -256,5 +281,217 @@ describe('editor keyboard and history', () => {
     expect(screen.queryAllByTestId('asset-name')).toHaveLength(0);
     fireEvent.click(toggle);
     expect(screen.getAllByTestId('asset-name')).toHaveLength(2);
+  });
+
+  it('does not show a loading screen when navigating to another section and returning to Layout Editor', async () => {
+    const store = setup();
+    await ready();
+    expect(screen.queryByRole('progressbar', { name: 'Layout loading progress' })).toBeNull();
+
+    const next = render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/planner/projects/14/editor']}>
+          <Routes><Route path="/planner/projects/:id/editor" element={<LayoutEditor />} /></Routes>
+        </MemoryRouter>
+      </Provider>
+    );
+
+    expect(next.queryByRole('progressbar', { name: 'Layout loading progress' })).toBeNull();
+    expect(next.getAllByTestId('asset').length).toBeGreaterThan(0);
+  });
+
+  it('switches between Browse and Place with AI within Asset tab showing only the active mode', async () => {
+    setup();
+    await ready();
+
+    // Open the Asset tab
+    fireEvent.click(screen.getByRole('button', { name: 'Asset', exact: true }));
+
+    const browseTab = screen.getByRole('tab', { name: 'Browse' });
+    const aiTab = screen.getByRole('tab', { name: /Place with AI/i });
+    expect(browseTab).toBeInTheDocument();
+    expect(aiTab).toBeInTheDocument();
+
+    // Defaults to Browse mode at full height
+    expect(browseTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByPlaceholderText(/Search furniture, structures/i)).toBeInTheDocument();
+    expect(document.getElementById('asset-browse-view')).not.toHaveAttribute('hidden');
+    expect(document.getElementById('asset-ai-view')).toHaveAttribute('hidden');
+
+    // Switch to Place with AI mode
+    fireEvent.click(aiTab);
+    expect(aiTab).toHaveAttribute('aria-selected', 'true');
+    expect(browseTab).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByTestId('place-with-ai-view')).toBeInTheDocument();
+    expect(document.getElementById('asset-ai-view')).not.toHaveAttribute('hidden');
+    expect(document.getElementById('asset-browse-view')).toHaveAttribute('hidden');
+  });
+
+  it('Auto-Arrange computes a preview without writing changes to the database and displays result panel', async () => {
+    canvasApi.autoArrange.mockResolvedValueOnce({
+      preview: true,
+      proposal_id: 'aa-test-1',
+      layout_fingerprint: 'fp-123',
+      no_useful_changes: false,
+      explanation: 'Resolved exit clearance conflict (1 asset adjusted with minimal movement).',
+      placements: [
+        { AsstP_ID: 11, Proj_ID: 14, Asset_ID: 1, AsstP_X: 1, AsstP_Y: 1, AsstP_Width: 2, AsstP_Height: 1, AsstP_Label: 'Table 1', AsstP_Rotation: 0 },
+        { AsstP_ID: 12, Proj_ID: 14, Asset_ID: 1, AsstP_X: 6, AsstP_Y: 3, AsstP_Width: 2, AsstP_Height: 1, AsstP_Label: 'Table 2', AsstP_Rotation: 0 },
+      ],
+      diff: {
+        moves: [{ id: 12, name: 'Table', label: 'Table 2', from: [5, 3], to: [6, 3], w: 2, h: 1 }],
+        additions: [],
+        removals: [],
+      },
+      stats: { moved: 1, unchanged: 1, unresolved: 0 },
+      before_summary: { score: 75, status: 'warning', checks: [{ rule_id: 'fr3', rule_title: 'Exit Clearance', status: 'fail' }] },
+      after_summary: { score: 100, status: 'pass', checks: [{ rule_id: 'fr3', rule_title: 'Exit Clearance', status: 'pass' }] },
+      summary: { score: 100, status: 'pass', checks: [{ rule_id: 'fr3', rule_title: 'Exit Clearance', status: 'pass' }] },
+      notes: { count: 2, moved: 1, unchanged: 1, unplaced: [], kept: ['Table 1'], unresolved: [], no_useful_changes: false, venue_issues: [] },
+    });
+
+    setup();
+    await ready();
+
+    const autoArrangeBtn = screen.getByRole('button', { name: /Auto-Arrange/i });
+    expect(autoArrangeBtn).toHaveAttribute('title', 'Optimize asset spacing and resolve placement conflicts with minimal moves');
+
+    await act(async () => {
+      fireEvent.click(autoArrangeBtn);
+    });
+
+    // Check preview call
+    expect(canvasApi.autoArrange).toHaveBeenCalledWith(14, expect.objectContaining({ preview: true }));
+
+    // Preview panel is displayed
+    const dialog = screen.getByRole('dialog', { name: 'Auto-Arrange Preview' });
+    expect(dialog).toBeInTheDocument();
+    expect(dialog).toHaveTextContent(/Resolved exit clearance conflict/i);
+    expect(dialog).toHaveTextContent('Moved');
+    expect(dialog).toHaveTextContent('1');
+    expect(dialog).toHaveTextContent('Unchanged');
+    expect(dialog).toHaveTextContent('Exit Clearance');
+
+    // Canvas ghost overlay for proposed move is present
+    expect(screen.getByTestId('auto-arrange-preview-move')).toBeInTheDocument();
+
+    // Database writes were NOT performed
+    expect(canvasApi.updatePlacement).not.toHaveBeenCalled();
+
+    // Cancel dismisses preview
+    const cancelBtn = screen.getByRole('button', { name: 'Cancel' });
+    await act(async () => {
+      fireEvent.click(cancelBtn);
+    });
+    expect(screen.queryByRole('dialog', { name: 'Auto-Arrange Preview' })).not.toBeInTheDocument();
+  });
+
+  it('Auto-Arrange applies proposed layout with reliable undo', async () => {
+    canvasApi.autoArrange.mockResolvedValueOnce({
+      preview: true,
+      proposal_id: 'aa-test-2',
+      layout_fingerprint: 'fp-456',
+      no_useful_changes: false,
+      explanation: 'Resolved placement conflicts (1 move).',
+      placements: [
+        { AsstP_ID: 11, Proj_ID: 14, Asset_ID: 1, AsstP_X: 1, AsstP_Y: 1, AsstP_Width: 2, AsstP_Height: 1, AsstP_Label: 'Table 1', AsstP_Rotation: 0 },
+        { AsstP_ID: 12, Proj_ID: 14, Asset_ID: 1, AsstP_X: 6, AsstP_Y: 3, AsstP_Width: 2, AsstP_Height: 1, AsstP_Label: 'Table 2', AsstP_Rotation: 0 },
+      ],
+      diff: {
+        moves: [{ id: 12, name: 'Table', label: 'Table 2', from: [5, 3], to: [6, 3], w: 2, h: 1 }],
+      },
+      stats: { moved: 1, unchanged: 1, unresolved: 0 },
+      summary: { score: 100, status: 'pass', checks: [] },
+      notes: { count: 2, moved: 1, unchanged: 1, unresolved: [], no_useful_changes: false },
+    });
+
+    // Mock apply response
+    canvasApi.autoArrange.mockResolvedValueOnce({
+      applied: true,
+      placements: [
+        { AsstP_ID: 11, Proj_ID: 14, Asset_ID: 1, AsstP_X: 1, AsstP_Y: 1, AsstP_Width: 2, AsstP_Height: 1, AsstP_Label: 'Table 1', AsstP_Rotation: 0 },
+        { AsstP_ID: 12, Proj_ID: 14, Asset_ID: 1, AsstP_X: 6, AsstP_Y: 3, AsstP_Width: 2, AsstP_Height: 1, AsstP_Label: 'Table 2', AsstP_Rotation: 0 },
+      ],
+      summary: { score: 100, status: 'pass', checks: [] },
+      notes: { count: 2, moved: 1, unchanged: 1, unresolved: [], no_useful_changes: false },
+    });
+
+    const store = setup();
+    await ready();
+
+    const autoArrangeBtn = screen.getByRole('button', { name: /Auto-Arrange/i });
+    await act(async () => {
+      fireEvent.click(autoArrangeBtn);
+    });
+
+    // Click Apply Changes
+    const applyBtn = screen.getByRole('button', { name: /Apply Changes/i });
+    await act(async () => {
+      fireEvent.click(applyBtn);
+    });
+
+    expect(canvasApi.autoArrange).toHaveBeenCalledWith(14, expect.objectContaining({
+      apply: true,
+      body: expect.objectContaining({ layout_fingerprint: 'fp-456' }),
+    }));
+
+    // Toast with Undo Auto-Arrange appears
+    const undoBtn = screen.getByRole('button', { name: /Undo Auto-Arrange/i });
+    expect(undoBtn).toBeInTheDocument();
+
+    // Click Undo Auto-Arrange
+    await act(async () => {
+      fireEvent.click(undoBtn);
+    });
+
+    // Verify placement was reverted to [5, 3] in Redux store immediately
+    expect(store.getState().projects.placements[14].find((p) => p.AsstP_ID === 12)).toMatchObject({
+      AsstP_X: 5,
+      AsstP_Y: 3,
+    });
+
+    // Wait for debounced autosave flush
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 1100)));
+    expect(canvasApi.updatePlacement).toHaveBeenCalledWith(14, 12, expect.objectContaining({ AsstP_X: 5 }));
+  });
+
+  it('Auto-Arrange detects stale preview when layout changes before applying', async () => {
+    canvasApi.autoArrange.mockResolvedValueOnce({
+      preview: true,
+      proposal_id: 'aa-test-3',
+      layout_fingerprint: 'fp-stale',
+      no_useful_changes: false,
+      explanation: 'Proposed moves.',
+      placements: [
+        { AsstP_ID: 11, Proj_ID: 14, Asset_ID: 1, AsstP_X: 1, AsstP_Y: 1, AsstP_Width: 2, AsstP_Height: 1, AsstP_Label: 'Table 1' },
+        { AsstP_ID: 12, Proj_ID: 14, Asset_ID: 1, AsstP_X: 6, AsstP_Y: 3, AsstP_Width: 2, AsstP_Height: 1, AsstP_Label: 'Table 2' },
+      ],
+      diff: { moves: [{ id: 12, name: 'Table', from: [5, 3], to: [6, 3], w: 2, h: 1 }] },
+      stats: { moved: 1, unchanged: 1, unresolved: 0 },
+      summary: { score: 100, checks: [] },
+      notes: { moved: 1, unchanged: 1 },
+    });
+
+    setup();
+    const { items } = await ready();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Auto-Arrange/i }));
+    });
+
+    expect(screen.getByRole('dialog', { name: 'Auto-Arrange Preview' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Apply Changes/i })).toBeInTheDocument();
+
+    // User selects an asset and resizes/transforms it
+    fireEvent.click(items[0]);
+    const resizeBtn = screen.getByTestId('resize-selection');
+    await act(async () => {
+      fireEvent.click(resizeBtn);
+    });
+
+    // Preview should now warn of layout change and offer Regenerate
+    expect(screen.getByText(/Layout Changed/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Regenerate Preview/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Apply Changes/i })).not.toBeInTheDocument();
   });
 });

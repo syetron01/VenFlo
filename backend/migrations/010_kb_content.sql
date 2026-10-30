@@ -163,7 +163,7 @@ UPDATE FireCodeArticle SET
     FrcA_RuleTag     = '0.65 sqm/person',
     FrcA_PlainText   = 'Assembly occupancy in concentrated use — standing room, or seating without tables, as on a trade exhibition floor or at a standing reception — is allotted 0.65 sq m of net floor area per person. Standing and waiting space alone is allotted 0.28 sq m per person.',
     FrcA_Why         = 'Occupant load is the premise every other check rests on: how many exits are required, how wide they must be, and how long the room takes to clear. Understate it and the whole compliance run passes on a number that was never true.',
-    FrcA_HowChecked  = 'VenFlo divides the room''s net floor area by the factor matching the project''s occupancy classification and compares the result against your declared headcount. The exported BFP audit states which classification the figure came from so an evaluator can check the arithmetic.'
+    FrcA_HowChecked  = 'VenFlo divides the room''s net floor area by the factor matching the project''s occupancy classification and compares the result against your declared headcount. The exported preliminary RA 9514 report states which classification the figure came from so an evaluator can check the arithmetic.'
 WHERE FrcA_Title = 'Occupant Load Factor — Assembly';
 
 UPDATE FireCodeArticle SET
@@ -216,7 +216,7 @@ SELECT
     'Assembly occupancy in less-concentrated use — tables and chairs, as in conference sessions and banquet rounds — is allotted 1.40 sq m of net floor area per person, more than double the concentrated figure.',
     'mandatory', '1.40 sqm/person', false, 'Occupant_Load_Factor',
     'The same 300 sq m room holds 461 people standing and 214 seated at rounds. Checking a banquet layout against the standing-room factor passes occupancies a real inspection would reject, which is why the classification is a project setting and not an assumption.',
-    'Set the classification on the project before checking. The engine loads the rule row scoped to it, and the exported BFP audit states which classification produced the number.',
+    'Set the classification on the project before checking. The engine loads the rule row scoped to it, and the exported preliminary RA 9514 report states which classification produced the number.',
     'confirmed', 31
 WHERE NOT EXISTS (SELECT 1 FROM FireCodeArticle WHERE FrcA_Title = 'Occupant Load Factor — Assembly, Less Concentrated (A-2)');
 
@@ -260,9 +260,10 @@ WHERE NOT EXISTS (SELECT 1 FROM FireCodeArticle WHERE FrcA_Title = 'Fire Safety 
 UPDATE FireCodeArticle
     SET FrcA_SourceUrl = 'https://bfp.gov.ph/wp-content/uploads/2019/10/RA-9514-RIRR-2019.pdf'
     WHERE FrcA_SourceUrl IS NULL AND FrcA_Section NOT LIKE 'NFPA%';
+-- NFPA is not an independent Philippine legal basis; all articles cite official BFP RA 9514 RIRR
 UPDATE FireCodeArticle
-    SET FrcA_SourceUrl = 'https://www.nfpa.org/codes-and-standards/nfpa-101-standard-development/101'
-    WHERE FrcA_SourceUrl IS NULL AND FrcA_Section LIKE 'NFPA%';
+    SET FrcA_SourceUrl = 'https://bfp.gov.ph/wp-content/uploads/2019/10/RA-9514-RIRR-2019.pdf'
+    WHERE FrcA_SourceUrl IS NULL OR FrcA_SourceUrl LIKE '%nfpa%';
 
 -- Pin the two articles that decide whether a layout is legal at all, so a new
 -- account opens the library on something useful rather than an alphabetical list.

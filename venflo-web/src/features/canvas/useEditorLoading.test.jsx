@@ -8,6 +8,7 @@ import { canvasApi } from '../../api/endpoints';
 import { preloadArtwork } from '../../utils/assetArtwork';
 import useEditorLoading from './useEditorLoading';
 import EditorLoadingScreen from './EditorLoadingScreen';
+import { clearAllEditorCaches } from './editorCache';
 
 vi.mock('../../api/endpoints',()=>({canvasApi:{listAssets:vi.fn(),listVenueTypes:vi.fn(),listPlacements:vi.fn()}}));
 vi.mock('../../utils/assetArtwork',()=>({preloadArtwork:vi.fn()}));
@@ -26,7 +27,7 @@ function setup(projects=[{Proj_ID:1,Proj_Name:'Test Hall'}]){
   return {store,rerender:id=>view.rerender(<Provider store={store}><Harness id={id}/></Provider>)};
 }
 beforeEach(()=>{
-  vi.clearAllMocks();canvasApi.listAssets.mockResolvedValue(assets);canvasApi.listVenueTypes.mockResolvedValue([]);canvasApi.listPlacements.mockResolvedValue([row]);preloadArtwork.mockResolvedValue();
+  vi.clearAllMocks();clearAllEditorCaches();canvasApi.listAssets.mockResolvedValue(assets);canvasApi.listVenueTypes.mockResolvedValue([]);canvasApi.listPlacements.mockResolvedValue([row]);preloadArtwork.mockResolvedValue();
 });
 
 it('waits for the catalog, placements and placed-asset artwork before showing the layout',async()=>{
@@ -80,4 +81,19 @@ it('ignores artwork from a previous project when navigating between projects',as
 it('reports missing asset definitions instead of silently dropping placed assets',async()=>{
   canvasApi.listAssets.mockResolvedValue([]);setup();
   expect(await screen.findByRole('alert')).toHaveTextContent('Some placed assets could not be found');expect(preloadArtwork).not.toHaveBeenCalled();
+});
+it('does not show a loading screen when returning to an already opened project',async()=>{
+  const {store}=setup();
+  expect(await screen.findByText('Layout ready 1')).toBeVisible();
+  const next=render(<Provider store={store}><Harness id="1"/></Provider>);
+  expect(screen.getAllByText('Layout ready 1').length).toBeGreaterThan(0);
+  expect(next.queryByRole('progressbar',{name:'Layout loading progress'})).toBeNull();
+});
+it('silently refreshes placements in background when returning to cached project',async()=>{
+  const {store}=setup();
+  expect(await screen.findByText('Layout ready 1')).toBeVisible();
+  expect(canvasApi.listPlacements).toHaveBeenCalledTimes(1);
+  render(<Provider store={store}><Harness id="1"/></Provider>);
+  expect(screen.getAllByText('Layout ready 1').length).toBeGreaterThan(0);
+  await waitFor(()=>expect(canvasApi.listPlacements).toHaveBeenCalledTimes(2));
 });

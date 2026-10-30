@@ -165,10 +165,92 @@ export function pointInOutline(p, points) {
 function crosses(a,b,c,d) {
   return cross(a,b,c)*cross(a,b,d)<-1e-10 && cross(c,d,a)*cross(c,d,b)<-1e-10;
 }
-export function footprintPoints(placement) {
-  const { x, y, w, h, rotation = 0 } = placement;
-  const angle=rotation*Math.PI/180, c=Math.cos(angle), s=Math.sin(angle);
-  return [[0,0],[w,0],[w,h],[0,h]].map(([px,py]) => [x+w/2+(px-w/2)*c-(py-h/2)*s, y+h/2+(px-w/2)*s+(py-h/2)*c]);
+export function footprintPoints(placement, getSize) {
+  const size = getSize ? getSize(placement) : null;
+  const x = Number(placement.x ?? placement.AsstP_X ?? 0);
+  const y = Number(placement.y ?? placement.AsstP_Y ?? 0);
+  const w = Number(placement.w ?? placement.AsstP_Width ?? size?.w ?? placement.Asset_Dimensions?.width ?? 1);
+  const h = Number(placement.h ?? placement.AsstP_Height ?? size?.h ?? placement.Asset_Dimensions?.height ?? 1);
+  const rotation = Number(placement.rotation ?? placement.AsstP_Rotation ?? 0);
+  const angle = (rotation * Math.PI) / 180, c = Math.cos(angle), s = Math.sin(angle);
+  return [[0, 0], [w, 0], [w, h], [0, h]].map(([px, py]) => [
+    x + w / 2 + (px - w / 2) * c - (py - h / 2) * s,
+    y + h / 2 + (px - w / 2) * s + (py - h / 2) * c
+  ]);
+}
+
+export function polygonsOverlap(pa, pb, eps = 1e-4) {
+  if (!pa || !pb || pa.length < 3 || pb.length < 3) return false;
+  let minAx = Infinity, maxAx = -Infinity, minAy = Infinity, maxAy = -Infinity;
+  for (let i = 0; i < pa.length; i++) {
+    const [x, y] = pa[i];
+    if (x < minAx) minAx = x; if (x > maxAx) maxAx = x;
+    if (y < minAy) minAy = y; if (y > maxAy) maxAy = y;
+  }
+  let minBx = Infinity, maxBx = -Infinity, minBy = Infinity, maxBy = -Infinity;
+  for (let i = 0; i < pb.length; i++) {
+    const [x, y] = pb[i];
+    if (x < minBx) minBx = x; if (x > maxBx) maxBx = x;
+    if (y < minBy) minBy = y; if (y > maxBy) maxBy = y;
+  }
+  if (maxAx <= minBx + eps || maxBx <= minAx + eps || maxAy <= minBy + eps || maxBy <= minAy + eps) {
+    return false;
+  }
+
+  for (const poly of [pa, pb]) {
+    const n = poly.length;
+    for (let i = 0; i < n; i++) {
+      const [x1, y1] = poly[i];
+      const [x2, y2] = poly[(i + 1) % n];
+      const nx = y1 - y2;
+      const ny = x2 - x1;
+      const len = Math.hypot(nx, ny);
+      if (len < 1e-9) continue;
+      const unx = nx / len;
+      const uny = ny / len;
+
+      let a0 = Infinity, a1 = -Infinity;
+      for (let j = 0; j < pa.length; j++) {
+        const d = pa[j][0] * unx + pa[j][1] * uny;
+        if (d < a0) a0 = d;
+        if (d > a1) a1 = d;
+      }
+
+      let b0 = Infinity, b1 = -Infinity;
+      for (let j = 0; j < pb.length; j++) {
+        const d = pb[j][0] * unx + pb[j][1] * uny;
+        if (d < b0) b0 = d;
+        if (d > b1) b1 = d;
+      }
+
+      if (a1 <= b0 + eps || b1 <= a0 + eps) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+export function placementsOverlap(a, b, eps = 1e-4, getSize) {
+  if (!a || !b) return false;
+  return polygonsOverlap(footprintPoints(a, getSize), footprintPoints(b, getSize), eps);
+}
+
+export function hasAssetCollision(placement, otherPlacements, excludeIds = new Set(), eps = 1e-4, getSize) {
+  if (!placement || !otherPlacements || otherPlacements.length === 0) return false;
+  const excludeSet = excludeIds instanceof Set ? excludeIds : new Set(excludeIds || []);
+  const targetId = placement.id != null ? String(placement.id) : placement.AsstP_ID != null ? String(placement.AsstP_ID) : null;
+  const targetPoly = footprintPoints(placement, getSize);
+  for (const other of otherPlacements) {
+    if (!other) continue;
+    const otherId = other.id != null ? String(other.id) : other.AsstP_ID != null ? String(other.AsstP_ID) : null;
+    if (targetId && otherId === targetId) continue;
+    if (otherId && excludeSet.has(otherId)) continue;
+    if (polygonsOverlap(targetPoly, footprintPoints(other, getSize), eps)) {
+      return true;
+    }
+  }
+  return false;
 }
 export function partitionPolygons(partition) {
   const [x1,y1,x2,y2] = ['x1','y1','x2','y2'].map(k=>Number(partition[k]));
@@ -244,3 +326,101 @@ export function footprintInMesh(points,mesh){
   }
   return !meshPolygons(mesh).some(poly=>poly.slice(1).some(hole=>hole.some(p=>pointInOutline(p,points))));
 }
+
+function closestPointOnSegment([px, py], [ax, ay], [bx, by]) {
+  const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+  if (!len2) return [ax, ay];
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+  return [ax + t * dx, ay + t * dy];
+}
+
+export function venueBoundarySegments(geometry) {
+  const mesh = geometry?.floorplan?.target_space_id
+    ? geometry.boundary?.placement
+    : geometry?.boundary?.walkable || geometry?.boundary?.placement;
+  if (mesh) {
+    const segs = [];
+    for (const poly of meshPolygons(mesh)) {
+      for (const ring of poly) {
+        for (let i = 0; i < ring.length - 1; i++) segs.push([ring[i], ring[i + 1]]);
+      }
+    }
+    if (segs.length) return segs;
+  }
+  const archWalls = geometry?.boundary?.architecture?.walls;
+  if (archWalls?.length) {
+    return archWalls.filter(w => !w.retracted).map(w => [w.a, w.b]);
+  }
+  const outline = outlinePoints(geometry);
+  return outline.map((a, i) => [a, outline[(i + 1) % outline.length]]);
+}
+
+export function nearestValidPlacement(placement, geometry, otherPlacements = [], excludeIds = new Set(), getSize) {
+  const { x = 0, y = 0, w = 1, h = 1, rotation = 0 } = placement;
+  const rad = ((rotation || 0) * Math.PI) / 180;
+  const bw = Math.abs(Math.cos(rad)) * w + Math.abs(Math.sin(rad)) * h;
+  const bh = Math.abs(Math.sin(rad)) * w + Math.abs(Math.cos(rad)) * h;
+  const padX = (bw - w) / 2, padY = (bh - h) / 2;
+  const width = Number(geometry?.width) || DEFAULT_WIDTH;
+  const height = Number(geometry?.height) || DEFAULT_HEIGHT;
+  const rectX = Math.min(Math.max(x, padX), Math.max(padX, width - w - padX));
+  const rectY = Math.min(Math.max(y, padY), Math.max(padY, height - h - padY));
+  const round = (v) => Math.round(v * 1000) / 1000;
+
+  const valid = (pos) => fitsVenue(pos, geometry)
+    && (!otherPlacements?.length || !hasAssetCollision(pos, otherPlacements, excludeIds, 1e-4, getSize));
+
+  if (valid({ x: rectX, y: rectY, w, h, rotation })) {
+    return { x: round(rectX), y: round(rectY) };
+  }
+  const cx = x + w / 2, cy = y + h / 2;
+  const segs = venueBoundarySegments(geometry);
+  const candidates = [];
+  for (const [a, b] of segs) {
+    const [qx, qy] = closestPointOnSegment([cx, cy], a, b);
+    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+    if (!len) continue;
+    const nx = -dy / len, ny = dx / len;
+    const reach = Math.hypot(bw, bh) / 2;
+    for (const sign of [1, -1]) {
+      for (const extra of [0.05, 0.15, 0.35, 0.7, 1.2]) {
+        const dist = reach + extra;
+        candidates.push([qx + nx * sign * dist - w / 2, qy + ny * sign * dist - h / 2]);
+      }
+    }
+  }
+  const spaces = geometry?.boundary?.architecture?.spaces || [];
+  for (const space of spaces) {
+    if (space.active === false || space.use === 'outdoor') continue;
+    if (space.label_point) candidates.push([space.label_point[0] - w / 2, space.label_point[1] - h / 2]);
+  }
+  candidates.sort((pa, pb) => Math.hypot(pa[0] - x, pa[1] - y) - Math.hypot(pb[0] - x, pb[1] - y));
+  for (const [tx, ty] of candidates) {
+    if (valid({ x: tx, y: ty, w, h, rotation })) {
+      let lo = 0, hi = 1, bestX = tx, bestY = ty;
+      for (let step = 0; step < 8; step++) {
+        const mid = (lo + hi) / 2;
+        const mx = x + (tx - x) * mid, my = y + (ty - y) * mid;
+        if (valid({ x: mx, y: my, w, h, rotation })) {
+          bestX = mx; bestY = my; hi = mid;
+        } else lo = mid;
+      }
+      return { x: round(bestX), y: round(bestY) };
+    }
+  }
+  const maxR = Math.ceil(Math.max(width, height) * 2.5);
+  for (let r = 1; r <= maxR; r++) {
+    let best = null, bestDist = Infinity;
+    for (let i = 0; i < 24; i++) {
+      const ang = (i * Math.PI) / 12;
+      const tx = rectX + Math.cos(ang) * r * 0.4, ty = rectY + Math.sin(ang) * r * 0.4;
+      const d = Math.hypot(tx - x, ty - y);
+      if (d < bestDist && valid({ x: tx, y: ty, w, h, rotation })) {
+        bestDist = d; best = { x: round(tx), y: round(ty) };
+      }
+    }
+    if (best) return best;
+  }
+  return { x: round(rectX), y: round(rectY) };
+}
+

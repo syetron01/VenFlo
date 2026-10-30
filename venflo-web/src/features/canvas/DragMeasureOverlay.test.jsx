@@ -19,4 +19,13 @@ describe('nearest aisle guides', () => {
     expect(screen.queryByText('3.00m')).toBeNull();
     expect(screen.getByText('(4.00, 4.00)')).toBeInTheDocument();
   });
+  it('measures wall clearance to an actual diagonal wall rather than the bounding box', () => {
+    const mesh = { type: 'Polygon', coordinates: [[[0, 0], [20, 0], [0, 20], [0, 0]]] };
+    render(<DragMeasureOverlay width={20} height={20} room={{ width: 20, height: 20, boundary: { walkable: mesh } }}
+      asset={{ id: 1, x: 2, y: 4, w: 2, h: 2, rotation: 0 }} placements={[]} />);
+    // At y = 5 (centre of asset), the diagonal wall x + y = 20 is at x = 15.
+    // Right edge of asset is at x = 4, so right clearance is 15 - 4 = 11.00m (and bottom clearance at x = 3 is 17 - 6 = 11.00m).
+    expect(screen.getAllByText('11.00m')).toHaveLength(2);
+    expect(screen.queryByText('16.00m')).toBeNull();
+  });
 });

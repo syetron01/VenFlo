@@ -633,12 +633,32 @@ def _resolve_point(location, inputs, placements):
 # ------------------------------------------------------------------ actions
 
 
+def _clean_asset_name(name):
+    if not name:
+        return None
+    text = str(name).strip()
+    if text.lower() in ("none", "null", "n/a", "unknown", "undefined", ""):
+        return None
+    return text
+
+
 def _plan_add(intent, inputs, assets_by_name):
-    name = intent["asset"]
+    name = _clean_asset_name(intent.get("asset"))
+    # name already cleaned above
+    if not name:
+        return _plan(
+            needs="asset",
+            message=("I can help set up the event. What should I start with: seating, "
+                     "a stage, registration, or exhibition booths? Tell me the event type "
+                     "and any must-have items, and I can suggest a layout for you to review. "
+                     "I haven't changed the plan yet."))
     item = _item(name, assets_by_name)
     if item is None:
-        return _plan(message=f"“{name}” is not in the asset library, so I cannot place it. "
-                             f"An administrator manages the library under Manage Assets.")
+        available_names = [k for k in (assets_by_name or {}) if _clean_asset_name(k)]
+        alt_text = (f" Available options in the library include {', '.join(available_names[:5])}."
+                    if available_names else " An administrator manages the library under Manage Assets.")
+        return _plan(needs="asset", message=f"“{name}” is not in the asset library, so I cannot place it.{alt_text}") #
+        # handled above
 
     placements = _work_copy(inputs["placements"])
     named = intent["location"].get("kind", "anywhere") != "anywhere"
@@ -727,7 +747,7 @@ def _plan_add(intent, inputs, assets_by_name):
 
     detail = [f"{labels[i]} at ({ops[i]['to'][0]:.2f} m, {ops[i]['to'][1]:.2f} m)"
               for i in range(placed)]
-    message = f"Placed {placed} × {name} {phrase}{_arrangement(ops, placed)}."
+    message = f"I placed {placed} × {name} {phrase}{_arrangement(ops, placed)}."
 
     # "Where you clicked" has to mean it. When the lattice's nearest legal cell
     # is some way off, the reply says how far rather than implying the asset
@@ -763,7 +783,12 @@ def _plan_add(intent, inputs, assets_by_name):
 
 
 def _plan_remove(intent, inputs):
-    name = intent["asset"]
+    name = _clean_asset_name(intent.get("asset"))
+    if not name:
+        return _plan(needs="asset",
+                     message="Which asset would you like to remove? Name an item on the floor plan, "
+                             "or say “clear the room” to remove everything.")
+    # name already cleaned above
     placements = _work_copy(inputs["placements"])
     matches = [p for p in placements if p.get("name") == name]
     if not matches:
@@ -777,14 +802,18 @@ def _plan_remove(intent, inputs):
     ops = [{"kind": "remove_placement", "placement_id": p["id"]} for p in chosen]
     where = " nearest that spot" if (point is not None and count < len(matches)) else ""
     seats = len(chosen) * SEATS.get(name, 0)
-    message = f"Removed {count} × {name}{where}."
+    message = f"I removed {count} × {name}{where}."
     if seats:
         message += f" That is {seats} fewer seats."
     return _plan(ops=ops, message=message, detail=[p["label"] for p in chosen])
 
 
 def _plan_move(intent, inputs, assets_by_name):
-    name = intent["asset"]
+    name = _clean_asset_name(intent.get("asset"))
+    if not name:
+        return _plan(needs="asset",
+                     message="Which asset would you like to move, and where should it go?")
+    # name already cleaned above
     item = _item(name, assets_by_name)
     placements = _work_copy(inputs["placements"])
     matches = [p for p in placements if p.get("name") == name]
@@ -830,7 +859,7 @@ def _plan_move(intent, inputs, assets_by_name):
         return _plan(message=f"Nothing could move {phrase} — there is no position there that keeps "
                              f"a {aisle:.2f} m aisle and stays clear of the exits, so I left "
                              f"everything where it is.")
-    message = f"Moved {len(ops)} × {name} {phrase}."
+    message = f"I moved {len(ops)} × {name} {phrase}."
     if stuck:
         message += f" {', '.join(stuck)} had no legal position there and stayed put."
     return _plan(ops=ops, message=message, detail=detail)
@@ -842,8 +871,8 @@ def _plan_clear(inputs):
         return _plan(message="The floor plan is already empty.")
     ops = [{"kind": "remove_placement", "placement_id": p["id"]} for p in placements]
     return _plan(ops=ops,
-                 message=f"Cleared all {len(ops)} placed assets. Say “rearrange” and I will "
-                         f"generate a compliant layout again.")
+                 message=f"I cleared all {len(ops)} placed assets. Ask me to rearrange "
+                         f"the room if you want a new layout proposal.")
 
 
 def _plan_rearrange(intent, inputs):
@@ -1153,9 +1182,9 @@ def answer_question(question, data):
 
     if re.search(r"complian|score|violation|pass|fail|safe|legal|ra ?9514", q):
         failing = [c for c in checks if c["status"] == "fail"]
-        head = f"This layout scores {data['compliance_score']}% against RA 9514."
+        head = f"This layout scores {data['compliance_score']}% in preliminary checks against evaluated RA 9514 provisions."
         if not failing:
-            return head + " Every rule the engine checks currently passes."
+            return head + " No statutory breaches were detected among the evaluated rules (note that on-site BFP inspection is required for physical certification)."
         return head + " Failing: " + "; ".join(f"{c['title']} — {c['detail']}" for c in failing)
 
     if re.search(r"exit|labasan|door", q):

@@ -40,7 +40,7 @@ const TIER = {
   },
   venue: {
     title: 'Changes to the venue',
-    blurb: 'These edit the blueprint. Tick one only if it matches the real room — the BFP audit will describe it as fact.',
+    blurb: 'These edit the blueprint. Tick one only if it matches the real room — the preliminary RA 9514 report will describe it as fact.',
   },
   event: {
     title: 'Changes to the event',
@@ -209,7 +209,7 @@ export default function AutoResolveModal({ projectId, onClose, onApplied }) {
             <div className="py-10 text-center">
               <div className="text-[13px] font-bold text-venflo-green">Nothing to resolve.</div>
               <div className="text-[11.5px] text-venflo-text-soft mt-1">
-                This layout already passes every active fire code rule.
+                This layout passes all evaluated RA 9514 layout rules.
               </div>
             </div>
           )}

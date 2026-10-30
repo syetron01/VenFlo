@@ -686,6 +686,10 @@ class AssistantChatRequest(BaseModel):
     # narrows what the assistant may be asked to do, and an unrecognised value
     # is ignored rather than rejected, so an older client keeps working.
     screen: Optional[str] = None
+    preview: Optional[bool] = False
+    approve: Optional[bool] = None
+    proposal_id: Optional[str] = None
+    layout_fingerprint: Optional[str] = None
 
 
 class AssistantUndoRequest(BaseModel):

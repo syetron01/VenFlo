@@ -183,7 +183,7 @@ export default function SettingsHomeScreen() {
                 Free tier limits
               </AppText>
               <AppText tone="soft" className="mt-1 text-[12px] leading-relaxed">
-                2 active projects, standard assets, no simulation, no AI auto-fix, no BFP audit export. Upgrade to unlock the
+                2 active projects, standard assets, no simulation, no AI auto-fix, no RA 9514 report export. Upgrade to unlock the
                 full engine.
               </AppText>
               <PrimaryButton label={upgrading ? 'Upgrading…' : 'Upgrade to Premium'} busy={upgrading} onPress={handleUpgrade} className="mt-3" />

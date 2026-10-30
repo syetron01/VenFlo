@@ -8,11 +8,11 @@ import './Landing.css';
 const SCHEDULE = [
   { metric: 'Exit_Width_Min', rule: 'Minimum exit width', limit: '0.915', unit: 'm', op: 'min', cite: 'RIRR 2019 · Rule 10 Div. 5', level: 'mandatory' },
   { metric: 'Aisle_Width_Min', rule: 'Minimum aisle width', limit: '1.12', unit: 'm', op: 'min', cite: 'RIRR 2019 · Rule 10', level: 'mandatory' },
-  { metric: 'Exit_Clearance_Min', rule: 'Exit clearance zone', limit: '1.50', unit: 'm', op: 'min', cite: 'RIRR 2019 · 10.2.5.2', level: 'mandatory' },
-  { metric: 'Occupant_Load_Factor', rule: 'Occupant load — assembly, no fixed seats', limit: '0.65', unit: 'm²/person', op: 'min', cite: 'RIRR 2019 · Rule 10', level: 'mandatory' },
-  { metric: 'Travel_Dist_Max', rule: 'Travel distance to nearest exit', limit: '30.0', unit: 'm', op: 'max', cite: 'RIRR 2019 · 10.2.5', level: 'mandatory' },
+  { metric: 'Exit_Clearance_Min', rule: 'Exit clearance zone buffer', limit: '1.50', unit: 'm', op: 'min', cite: 'RIRR 2019 · 10.2.5.2.B', level: 'recommended' },
+  { metric: 'Occupant_Load_Factor', rule: 'Occupant load — assembly, no fixed seats', limit: '0.65', unit: 'm²/person', op: 'min', cite: 'RIRR 2019 · 10.2.8.1.A', level: 'mandatory' },
+  { metric: 'Travel_Dist_Max', rule: 'Travel distance to nearest exit', limit: '30.0', unit: 'm', op: 'max', cite: 'RIRR 2019 · 10.2.8.2.C', level: 'mandatory' },
   { metric: 'Extinguisher_Spacing_Max', rule: 'Travel distance to a fire extinguisher (outer ceiling)', limit: '15.0', unit: 'm', op: 'max', cite: 'RIRR 2019 · 10.2.6.9 Tables 7–8', level: 'mandatory' },
-  { metric: 'DeadEnd_Corridor_Max', rule: 'Dead-end corridor depth', limit: '6.0', unit: 'm', op: 'max', cite: 'NFPA 101 · 7.3.4', level: 'recommended' },
+  { metric: 'DeadEnd_Corridor_Max', rule: 'Dead-end corridor depth', limit: '6.0', unit: 'm', op: 'max', cite: 'RIRR 2019 · 10.2.5.2.E', level: 'recommended' },
 ];
 
 const STAGES = [
@@ -33,8 +33,8 @@ const STAGES = [
   },
   {
     name: 'Export',
-    title: 'File the audit',
-    body: 'Produce the BFP audit as a PDF. Each finding carries its code section, its threshold, and the value measured on your plan.',
+    title: 'Export the preliminary report',
+    body: 'Produce the preliminary RA 9514 compliance report as a PDF. Each finding carries its code section, its threshold, and the value measured on your plan.',
   },
 ];
 
@@ -298,14 +298,14 @@ export default function Landing() {
           <div className="lp-panels">
             <div className="lp-panel">
               <span className="lp-tag">Governing code</span>
-              <h3>Built on RA 9514, with NFPA 101 as secondary</h3>
+              <h3>Sole legal basis: Republic Act No. 9514</h3>
               <p>
-                Aisle and corridor widths, clear door openings, exit clearance zones, occupant
-                load factors, travel distances, and dead-end depths are enforced at the figures
-                published in the 2019 Revised IRR. When a rule is amended, the administrator
-                edits the threshold and every open project is re-checked against the new version.
+                Enforced against the Fire Code of the Philippines of 2008 (RA 9514) through its 2019
+                Revised Implementing Rules and Regulations (RIRR). Requirements for aisle and corridor widths,
+                clear door openings, exit access, occupant load factors, travel distances, and dead ends
+                trace directly to official BFP provisions.
               </p>
-              <div className="lp-panel-cite">Rule set version 3 · last amended against RIRR 2019</div>
+              <div className="lp-panel-cite">RA 9514 RIRR 2019 · Sole statutory legal basis</div>
             </div>
 
             <div className="lp-panel">
@@ -355,7 +355,7 @@ export default function Landing() {
             </div>
           </dl>
           <div className="lp-colophon">
-            Code basis: Republic Act No. 9514, Revised IRR 2019 · NFPA 101 Life Safety Code — Capstone project, 2026
+            Code basis: Republic Act No. 9514 (Fire Code of the Philippines of 2008), 2019 Revised IRR — Capstone project, 2026
           </div>
         </div>
       </footer>

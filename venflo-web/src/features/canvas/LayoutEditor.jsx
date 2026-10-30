@@ -1,14 +1,14 @@
 import { Fragment, memo, useCallback, useMemo, useState, useRef, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
-import { Stage, Layer, Group, Circle, Line } from 'react-konva';
-import { addPlacementAsync, updatePlacementAsync, removePlacementAsync, autoArrangeAsync, clearCanvasAsync, fetchPlacementsAsync, fetchProjects, updateProjectAsync, updatePlacement, setProjectVersion } from '../../store/projectSlice';
+import { Stage, Layer, Group, Circle, Line, Rect } from 'react-konva';
+import { addPlacementAsync, removePlacementAsync, autoArrangeAsync, clearCanvasAsync, fetchPlacementsAsync, fetchProjects, updateProjectAsync, updatePlacement, setProjectVersion } from '../../store/projectSlice';
 import { clearFocus, setFocus, setPickMode } from '../../store/assistantSlice';
 import BlueprintVenue from './BlueprintVenue';
 import CanvasInteractionOverlay from './CanvasInteractionOverlay';
 import AssetPlacementChat from './AssetPlacementChat';
 import SaveVersionModal from '../planner/SaveVersionModal';
-import { resolveVenueGeometry, fitsVenue } from '../../utils/venueGeometry';
+import { resolveVenueGeometry, fitsVenue, nearestValidPlacement, pointInOutline, hasAssetCollision } from '../../utils/venueGeometry';
 import useVenueStructure from './useVenueStructure';
 import AssetSprite from './AssetSprite';
 import AssetLabel from './AssetLabel';
@@ -20,6 +20,8 @@ import useCanvasViewport, { fitViewport, isTypingTarget } from './useCanvasViewp
 import { getCanvasScale, CANVAS_SCALE } from './canvasScale';
 import useEditorLoading from './useEditorLoading';
 import EditorLoadingScreen from './EditorLoadingScreen';
+import usePlacementAutosave from './usePlacementAutosave';
+import { getCachedVenueStructure, getCachedViewport, setCachedViewport, getCachedEditorTab, setCachedEditorTab, getCachedAiConversation, setCachedAiConversation } from './editorCache';
 
 const SCALE = CANVAS_SCALE;
 const EMPTY_PLACEMENTS = [];
@@ -67,6 +69,14 @@ function IconDrag() {
 function IconSearch() {
   return <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="1.6"/><path d="M21 21l-4.3-4.3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>;
 }
+function IconSpark({ size = 14, className = '' }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className}>
+      <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"
+        stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+    </svg>
+  );
+}
 
 export default function LayoutEditor() {
   const { id } = useParams();
@@ -93,13 +103,26 @@ export default function LayoutEditor() {
   const [showClearModal, setShowClearModal] = useState(false);
   const [showSaveVersion, setShowSaveVersion] = useState(false);
   const [versionToast, setVersionToast] = useState('');
-  const [rightTab, setRightTab] = useState('asset');
+  const cachedTab = getCachedEditorTab(id);
+  const [rightTab, setRightTab] = useState(() => cachedTab?.rightTab || 'asset');
   const [assetSearch, setAssetSearch] = useState('');
-  const [aiChatOpen, setAiChatOpen] = useState(false);
-  const [aiChatMax, setAiChatMax] = useState(false);
-  // The chat is "expanded" when open and maximised; the catalog collapses on
-  // the same predicate, so derive it once here rather than in two places.
-  const chatExpanded = aiChatOpen && aiChatMax;
+  const [assetMode, setAssetMode] = useState(() => cachedTab?.assetMode || 'browse');
+  const [layoutRevision, setLayoutRevision] = useState(0);
+  const [aiPreview, setAiPreview] = useState(null);
+  const [aiHighlightedIds, setAiHighlightedIds] = useState(() => new Set());
+  const [autoArrangePreview, setAutoArrangePreview] = useState(null);
+  const [autoArrangeLoading, setAutoArrangeLoading] = useState(false);
+  const [autoArrangeStale, setAutoArrangeStale] = useState(false);
+  const [autoArrangeHighlightIds, setAutoArrangeHighlightIds] = useState(() => new Set());
+  const [autoArrangeNotice, setAutoArrangeNotice] = useState(null);
+  const previewFingerprintRef = useRef(null);
+  const previewRevisionRef = useRef(0);
+
+  useEffect(() => {
+    if (autoArrangePreview && previewRevisionRef.current !== layoutRevision) {
+      setAutoArrangeStale(true);
+    }
+  }, [layoutRevision, autoArrangePreview]);
   const [hiddenLayers, setHiddenLayers] = useState({});
   const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
   const canvasSizeRef = useRef(canvasSize);
@@ -113,17 +136,24 @@ export default function LayoutEditor() {
   const projectMenuRef = useRef(null);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(() => Boolean(cachedTab?.inspectorOpen));
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [hoveredAssetId, setHoveredAssetId] = useState(null);
+  const [dragInvalidId, setDragInvalidId] = useState(null);
+  const [pendingDrops,setPendingDrops]=useState([]);
+  const pendingDropJobs=useRef(new Set());
   const interactionOverlayRef = useRef(null);
   const marqueeRef = useRef(null);
   const assetNodesRef = useRef(new Map());
   const assetLabelNodesRef = useRef(new Map());
   const transformActiveRef = useRef(false);
   const assetSceneRef = useRef(null);
+  const venueLayerRef = useRef(null);
   const dragLayerRef = useRef(null);
   const placementCountRef = useRef(projectPlacements.length);
   placementCountRef.current = projectPlacements.length;
+  const placementsRef = useRef(projectPlacements);
+  placementsRef.current = projectPlacements;
   const dragSessionRef = useRef(null);
 
   /* Leaving the Asset tab also disarms the picker — the chat goes out of
@@ -183,20 +213,33 @@ export default function LayoutEditor() {
      the canvas draws exactly the room the compliance engine measures. */
   const resolvedGeometry = resolveVenueGeometry(project, venueType);
   const irregularBoundary = resolvedGeometry.boundary?.kind === 'polygon';
+  const cachedVenue = getCachedVenueStructure(id);
 
-  const [blueprint, setBlueprint] = useState({
-    width: resolvedGeometry.width,
-    height: resolvedGeometry.height,
-    doors: resolvedGeometry.doors,
-    windows: resolvedGeometry.windows,
-    columns: resolvedGeometry.columns,
-    boundary: resolvedGeometry.boundary,
-    partitions: resolvedGeometry.partitions,
-    floorplan: resolvedGeometry.floorplan,
+  const [blueprint, setBlueprint] = useState(() => {
+    if (cachedVenue?.compiled && !resolvedGeometry.floorplan) {
+      return {
+        ...resolvedGeometry,
+        ...cachedVenue.compiled,
+        floorplan: cachedVenue.draft?.floorplan || cachedVenue.compiled.floorplan,
+      };
+    }
+    return {
+      width: resolvedGeometry.width,
+      height: resolvedGeometry.height,
+      doors: resolvedGeometry.doors,
+      windows: resolvedGeometry.windows,
+      columns: resolvedGeometry.columns,
+      boundary: resolvedGeometry.boundary,
+      partitions: resolvedGeometry.partitions,
+      floorplan: resolvedGeometry.floorplan,
+    };
   });
   const [geometryNotice,setGeometryNotice]=useState('');
   const [selectedElement, setSelectedElement] = useState(null); // { kind: 'door'|'window', id }
   const bpTimerRef = useRef(null);
+  useEffect(() => {
+    setCachedEditorTab(id, { rightTab, inspectorOpen, assetMode });
+  }, [id, rightTab, inspectorOpen, assetMode]);
   // A chat turn is answered by a callback captured when the planner hit send.
   // Reading these through refs means that callback sees the room and the
   // selection as they are when the reply lands, not as they were when the
@@ -206,6 +249,20 @@ export default function LayoutEditor() {
   const selIdRef = useRef(selectedId);
   useEffect(() => { selIdRef.current = selectedId; }, [selectedId]);
   const stageRef = useRef(null);
+  const activeProjectRef=useRef(Number(id));activeProjectRef.current=Number(id);
+  const venueControllerRef=useRef(null);
+  const placementSave=usePlacementAutosave(Number(id),async()=>{
+    if(venueControllerRef.current?.dirty){
+      try{await venueControllerRef.current.flush();}catch{/* ignore */}
+    }
+    await venueControllerRef.current?.waitForSaves?.().catch?.(()=>{});
+  });
+  const queuePlacementChange=(placementId,updates)=>{
+    const original=placementsRef.current.find(p=>String(p.AsstP_ID)===String(placementId));
+    if(!original||Object.keys(updates).every(key=>Object.is(original[key],updates[key])))return;
+    placementSave.queue.enqueue(placementId,updates,{...original,AsstP_Rotation:original.AsstP_Rotation??0});
+    dispatch(updatePlacement({projectId:Number(id),placementId,updates}));
+  };
   // Pan mode: while active, assets are not draggable so dragging anywhere
   // moves the canvas. The toolbar's Pan button had no handler at all.
   const [panMode, setPanMode] = useState(false);
@@ -214,7 +271,7 @@ export default function LayoutEditor() {
     if (scene) {
       if (settled) {
         if (scene.isCached()) scene.clearCache();
-      } else if (placementCountRef.current >= 100 && !scene.isCached()) {
+      } else if (placementCountRef.current >= 25 && !scene.isCached()) {
         // Reuse a bounded bitmap while navigating a dense layout. Release it
         // at rest so selections, artwork updates and exports stay crisp.
         const bounds = scene.getClientRect({ skipTransform: true });
@@ -233,12 +290,59 @@ export default function LayoutEditor() {
     const scale = getCanvasScale(next.zoom, canvasSizeRef.current.w, SCALE);
     if (scaleLineRef.current) scaleLineRef.current.style.width = `${scale.pixels}px`;
     if (scaleLabelRef.current) scaleLabelRef.current.textContent = `${scale.metres} m`;
-  }, []);
-  const { view, viewRef, setView, zoomAt, spacePressed, isPanning, onPointerDownCapture } = useCanvasViewport(canvasContainerRef, panMode, Boolean(project)&&!editorLoad.blocked, presentViewport);
+    if (next?.zoom) setCachedViewport(id, next);
+  }, [id]);
+  const cachedViewport = getCachedViewport(id);
+  const { view, viewRef, setView, zoomAt, spacePressed, isPanning, onPointerDownCapture } = useCanvasViewport(canvasContainerRef, panMode, Boolean(project)&&!editorLoad.blocked, presentViewport, cachedViewport);
+  useEffect(() => () => {
+    if (viewRef.current) setCachedViewport(id, viewRef.current);
+  }, [id, viewRef]);
   const zoom = view.zoom;
   const stagePos = { x: view.x, y: view.y };
   const handActive = panMode || spacePressed || isPanning;
   const venueEditing=rightTab==='venue'&&!showClearModal&&!showSaveVersion&&!projectMenuOpen&&!editorLoad.blocked;
+  const relocateStrandedPlacements = (nextGeometry, skipIds = new Set()) => {
+    const moved = [];
+    for (const p of placementsRef.current) {
+      if (skipIds.has(String(p.AsstP_ID))) continue;
+      const size = placementSize(p);
+      const rot = p.AsstP_Rotation || 0;
+      if (!fitsVenue({ x: p.AsstP_X, y: p.AsstP_Y, w: size.w, h: size.h, rotation: rot }, nextGeometry)) {
+        const nextPos = nearestValidPlacement({ x: p.AsstP_X, y: p.AsstP_Y, w: size.w, h: size.h, rotation: rot }, nextGeometry, placementsRef.current, new Set([String(p.AsstP_ID)]), placementSize);
+        if (nextPos.x !== p.AsstP_X || nextPos.y !== p.AsstP_Y) {
+          moved.push({ p, nextPos });
+          queuePlacementChange(p.AsstP_ID,{AsstP_X:nextPos.x,AsstP_Y:nextPos.y});
+        }
+      }
+    }
+    if (moved.length > 0) {
+      setGeometryNotice(`Moved ${moved.length} asset${moved.length > 1 ? 's' : ''} inside the updated room boundary.`);
+    }
+  };
+  const handleRoomTransform = (transform, nextGeometry) => {
+    if (!transform?.ring?.length) return;
+    const { ring, dx = 0, dy = 0, angle = 0, pivot = [0, 0] } = transform;
+    const rad = (angle * Math.PI) / 180;
+    const cos = Math.cos(rad), sin = Math.sin(rad);
+    const transformedIds = new Set();
+    for (const p of placementsRef.current) {
+      const size = placementSize(p);
+      const cx = p.AsstP_X + size.w / 2, cy = p.AsstP_Y + size.h / 2;
+      if (!pointInOutline([cx, cy], ring)) continue;
+      const ncx = pivot[0] + (cx - pivot[0]) * cos - (cy - pivot[1]) * sin + dx;
+      const ncy = pivot[1] + (cx - pivot[0]) * sin + (cy - pivot[1]) * cos + dy;
+      const nx = Math.round((ncx - size.w / 2) * 1000) / 1000;
+      const ny = Math.round((ncy - size.h / 2) * 1000) / 1000;
+      const nrot = Math.round((((p.AsstP_Rotation || 0) + angle) % 360 + 360) % 360 * 10) / 10;
+      const finalPos = fitsVenue({ x: nx, y: ny, w: size.w, h: size.h, rotation: nrot }, nextGeometry)
+        ? { x: nx, y: ny }
+        : nearestValidPlacement({ x: nx, y: ny, w: size.w, h: size.h, rotation: nrot }, nextGeometry, placementsRef.current, new Set([String(p.AsstP_ID)]), placementSize);
+      transformedIds.add(String(p.AsstP_ID));
+      const updates = { AsstP_X: finalPos.x, AsstP_Y: finalPos.y, AsstP_Rotation: nrot };
+      queuePlacementChange(p.AsstP_ID,updates);
+    }
+    relocateStrandedPlacements(nextGeometry, transformedIds);
+  };
   const venue=useVenueStructure({projectId:Number(id),geometry:blueprint,active:venueEditing,enabled:Boolean(project)&&!editorLoad.blocked,stageRef,viewRef,handActive:handActive||pickMode,
     onReady:next=>{
       setBlueprint(next);
@@ -246,15 +350,19 @@ export default function LayoutEditor() {
       if(project?.Proj_ID&&!project?.Proj_VenueTypeID&&!(custom&&('doors' in custom||'windows' in custom)))persistBlueprint(next);
     },
     onToolChange:()=>{setPanMode(false);if(canvasSizeRef.current.w<700)setInspectorOpen(false);},
-    onSelect:entity=>{setSelectedId(null);setSelectedElement(null);setRightTab('venue');if(entity?.kind==='opening'||canvasSizeRef.current.w>=700)setInspectorOpen(true);},
+    onSelect:entity=>{setSelectedId(null);setSelectedElement(null);setRightTab('venue');if(entity?.dblClick||entity?.kind==='opening'||canvasSizeRef.current.w>=700)setInspectorOpen(true);},
+    onRoomTransform:handleRoomTransform,
     onSave:async next=>{
       if(bpTimerRef.current)clearTimeout(bpTimerRef.current);
-      setBlueprint(next);
+      if(activeProjectRef.current===Number(id)){setBlueprint(next);relocateStrandedPlacements(next);}
       await dispatch(updateProjectAsync({projectId:Number(id),updates:{Proj_CustomDimensions:{...project.Proj_CustomDimensions,...next}}})).unwrap();
     }});
+  venueControllerRef.current=venue;
+  const flushEditor=async()=>{if(!await venue.flush())return false;try{const creations=await Promise.all([...pendingDropJobs.current]);if(creations.some(action=>action.type.endsWith('/rejected')))return false;await placementSave.queue.flush();return true;}catch{return false;}};
   useEffect(() => { assetSceneRef.current?.clearCache(); }, [projectPlacements, assets, hiddenLayers, selectedIds, showAssetNames]);
 
   useEffect(() => {
+    if(venue.dirty)return;
     const resolved = resolveVenueGeometry(project, venueType);
     const next = {
       width: resolved.width,
@@ -268,7 +376,7 @@ export default function LayoutEditor() {
     };
     setBlueprint(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project?.Proj_ID, project?.Proj_CustomDimensions, venueType?.VenuT_ID]);
+  }, [project?.Proj_ID, project?.Proj_CustomDimensions, venueType?.VenuT_ID,venue.dirty]);
 
   const wallLength = (wall) => (wall === 'bottom' || wall === 'top' ? blueprint.width : blueprint.height);
 
@@ -389,6 +497,8 @@ export default function LayoutEditor() {
   };
   const openAssetProperties = (placementId) => {
     if (handActive || pickMode) return;
+    venue.setSelection(null);
+    setSelectedElement(null);
     selectAsset(placementId);
     setInspectorOpen(true);
   };
@@ -413,7 +523,7 @@ export default function LayoutEditor() {
     setView(fitViewport({ x, y, width: Math.max(...boxes.map((b) => b.x + b.width)) - x,
       height: Math.max(...boxes.map((b) => b.y + b.height)) - y }, canvasSize));
   };
-  const fittedProjectRef = useRef(null);
+  const fittedProjectRef = useRef(cachedViewport ? id : null);
   useEffect(() => {
     if (editorLoad.blocked || !project || !canvasSize.w || !canvasSize.h || fittedProjectRef.current === id) return;
     fittedProjectRef.current = id;
@@ -435,10 +545,12 @@ export default function LayoutEditor() {
     // Overhang of the rotated box beyond the unrotated footprint.
     const padX = (bw - wM) / 2;
     const padY = (bh - hM) / 2;
-    return {
-      x: Math.min(Math.max(xM, padX), Math.max(padX, blueprint.width - wM - padX)),
-      y: Math.min(Math.max(yM, padY), Math.max(padY, blueprint.height - hM - padY)),
-    };
+    const rx = Math.min(Math.max(xM, padX), Math.max(padX, blueprint.width - wM - padX));
+    const ry = Math.min(Math.max(yM, padY), Math.max(padY, blueprint.height - hM - padY));
+    if (fitsVenue({ x: rx, y: ry, w: wM, h: hM, rotation: rotationDeg || 0 }, blueprint)) {
+      return { x: rx, y: ry };
+    }
+    return nearestValidPlacement({ x: rx, y: ry, w: wM, h: hM, rotation: rotationDeg || 0 }, blueprint);
   };
 
   /** Optimistic local update + debounced server write.
@@ -447,32 +559,30 @@ export default function LayoutEditor() {
    *  dragging the rotation slider fired ~100 PUTs with no ordering guarantee.
    *  The local reducer keeps the input responsive; the network write lands
    *  once the user pauses. */
-  const writeTimersRef = useRef({});
-  const commitPlacement = (placementId, updates, { immediate = false, delay = 350 } = {}) => {
+  const commitPlacement = (placementId, updates) => {
     if(Object.keys(updates).some(k=>['AsstP_X','AsstP_Y','AsstP_Width','AsstP_Height','AsstP_Rotation'].includes(k))) {
       const original=projectPlacements.find(p=>String(p.AsstP_ID)===String(placementId));
-      if(original){const next={...original,...updates};const size=placementSize(next);
-        if(!fitsVenue({x:next.AsstP_X,y:next.AsstP_Y,w:size.w,h:size.h,rotation:next.AsstP_Rotation||0},blueprint)) {
-          setGeometryNotice('That footprint leaves the venue or overlaps fixed structure. Choose a clear position or smaller dimensions.');return;
-        }}
+      if(original){
+        const next={...original,...updates};
+        const size=placementSize(next);
+        const candidate={x:next.AsstP_X,y:next.AsstP_Y,w:size.w,h:size.h,rotation:next.AsstP_Rotation||0,id:placementId};
+        if(!fitsVenue(candidate,blueprint)) {
+          setGeometryNotice('That footprint leaves the venue or overlaps fixed structure. Choose a clear position or smaller dimensions.');
+          return;
+        }
+        if(hasAssetCollision(candidate,projectPlacements,new Set([String(placementId)]),1e-4,placementSize)) {
+          setGeometryNotice('That footprint overlaps another asset. Choose a clear position or smaller dimensions.');
+          return;
+        }
+      }
     }
-    dispatch(updatePlacement({ projectId: Number(id), placementId, updates }));
-    const key = `${placementId}:${Object.keys(updates).sort().join(',')}`;
-    if (writeTimersRef.current[key]) clearTimeout(writeTimersRef.current[key]);
-    const send = () => {
-      dispatch(updatePlacementAsync({ projectId: Number(id), placementId, updates }));
-      delete writeTimersRef.current[key];
-    };
-    if (immediate) send();
-    else writeTimersRef.current[key] = setTimeout(send, delay);
+    queuePlacementChange(placementId,updates);
   };
 
   // Flush pending writes on unmount so a half-typed label is not lost, and so
   // no timer fires against an unmounted component.
   useEffect(() => {
-    const timers = writeTimersRef.current;
     return () => {
-      Object.values(timers).forEach(clearTimeout);
       if (bpTimerRef.current) clearTimeout(bpTimerRef.current);
     };
   }, []);
@@ -480,7 +590,6 @@ export default function LayoutEditor() {
   /** Add an asset at a specific point in metres (from a drop), or centred. */
   const handleDropFromPalette = async (asset, atX, atY) => {
     if (historyBusyRef.current) return;
-    setBusy(true);
     const wM = asset.Asset_Dimensions?.width || 1;
     const hM = asset.Asset_Dimensions?.height || 1;
     // Drop point is the cursor, so centre the asset under it. With no point
@@ -490,22 +599,31 @@ export default function LayoutEditor() {
     const rawY = atY != null ? atY - hM / 2 : (blueprint.height - hM) / 2;
     const snap = (v) => Math.round(v * 2) / 2;
     let { x, y } = clampToRoom(snap(rawX), snap(rawY), wM, hM, 0);
-    if(!fitsVenue({x,y,w:wM,h:hM},blueprint)) {
-      let found=null;
-      if(atX==null){let tested=0;
-        for(let radius=1;radius<=Math.max(blueprint.width,blueprint.height)*2&&!found&&tested<5000;radius++){
-          for(let dx=-radius;dx<=radius&&!found;dx++)for(const dy of [-radius,radius]){
-            tested++;const p={x:x+dx*.5,y:y+dy*.5,w:wM,h:hM};if(fitsVenue(p,blueprint)){found=p;break;}}
-          for(let dy=-radius+1;dy<radius&&!found;dy++)for(const dx of [-radius,radius]){
-            tested++;const p={x:x+dx*.5,y:y+dy*.5,w:wM,h:hM};if(fitsVenue(p,blueprint)){found=p;break;}}
+    const candidate = { x, y, w: wM, h: hM, rotation: 0 };
+    const currentPlacements = placementsRef.current || projectPlacements;
+    const isClear = fitsVenue(candidate, blueprint)
+      && !hasAssetCollision(candidate, currentPlacements, new Set(), 1e-4, placementSize);
+    if (!isClear) {
+      const nextPos = nearestValidPlacement(candidate, blueprint, currentPlacements, new Set(), placementSize);
+      const testNext = { ...candidate, x: nextPos.x, y: nextPos.y };
+      if (fitsVenue(testNext, blueprint) && !hasAssetCollision(testNext, currentPlacements, new Set(), 1e-4, placementSize)) {
+        if (atX != null && (nextPos.x !== x || nextPos.y !== y)) {
+          setGeometryNotice('Shifted to the nearest clear spot to avoid overlapping.');
         }
+        x = nextPos.x;
+        y = nextPos.y;
+      } else {
+        setGeometryNotice('No clear space available here. Choose a position that does not overlap other assets or venue structure.');
+        return;
       }
-      if(!found){setGeometryNotice('Choose a clear point inside the venue outline. This asset does not fit at that position.');setBusy(false);return;}
-      x=found.x;y=found.y;
     }
     setGeometryNotice('');
+    const pendingId=crypto.randomUUID();
+    setPendingDrops(previous=>[...previous,{id:pendingId,asset,x,y,w:wM,h:hM}]);
+    let request;
     try {
-      const action = await dispatch(addPlacementAsync({
+      if(!await venue.flush())return;
+      request = dispatch(addPlacementAsync({
         projectId: Number(id),
         placement: {
           AsstP_AssetID: asset.Asset_ID,
@@ -514,11 +632,13 @@ export default function LayoutEditor() {
           AsstP_Label: asset.Asset_Name,
         },
       }));
+      pendingDropJobs.current.add(request);
+      const action=await request;
       if (addPlacementAsync.fulfilled.match(action)) {
         pushHistory({ type: 'create', placements: [action.payload.placement] });
         setSelectedId(action.payload.placement.AsstP_ID);
       }
-    } finally { setBusy(false); }
+    } finally {if(request)pendingDropJobs.current.delete(request);setPendingDrops(previous=>previous.filter(item=>item.id!==pendingId));}
   };
 
   /* ------------------------------------------------------------ undo/redo */
@@ -545,23 +665,45 @@ export default function LayoutEditor() {
   const pushHistory = (entry) => {
     setHistory((h) => [...h.slice(-49), entry]);   // bounded: last 50 actions
     setFuture([]);
+    setLayoutRevision((r) => r + 1);
   };
 
   const setBusy = (value) => { historyBusyRef.current = value; setHistoryBusy(value); };
   const cancelPlacementWrites = (placementId) => {
-    Object.keys(writeTimersRef.current).forEach((key) => {
-      if (key.startsWith(`${placementId}:`)) {
-        clearTimeout(writeTimersRef.current[key]);
-        delete writeTimersRef.current[key];
-      }
-    });
+    placementSave.queue.cancel(placementId);
   };
   const replayHistory = async (direction) => {
     const entry = (direction === 'undo' ? history : future).at(-1);
     if (!entry || historyBusyRef.current) return;
     setBusy(true);
     try {
-      if (entry.type === 'create' || entry.type === 'delete') {
+      if (entry.type === 'ai') {
+        if (direction === 'undo') {
+          await dispatch(assistantUndoAsync({ projectId: Number(id), undo: entry.undo })).unwrap();
+          const cachedConv = getCachedAiConversation(id);
+          if (cachedConv && cachedConv.messages) {
+            setCachedAiConversation(id, {
+              ...cachedConv,
+              messages: cachedConv.messages.map((m) => (m.id === entry.messageId ? { ...m, undone: true } : m)),
+            });
+          }
+        } else {
+          if (entry.afterPlacements) {
+            dispatch({
+              type: 'projects/assistantChatAsync/fulfilled',
+              payload: { projectId: Number(id), placements: entry.afterPlacements, changed: true, preview: false },
+            });
+          }
+          const cachedConv = getCachedAiConversation(id);
+          if (cachedConv && cachedConv.messages) {
+            setCachedAiConversation(id, {
+              ...cachedConv,
+              messages: cachedConv.messages.map((m) => (m.id === entry.messageId ? { ...m, undone: false } : m)),
+            });
+          }
+        }
+        setLayoutRevision((r) => r + 1);
+      } else if (entry.type === 'create' || entry.type === 'delete') {
         const recreate = (entry.type === 'delete') === (direction === 'undo');
         const results = await Promise.all(entry.placements.map(async (p) => {
           const placementId = livePlacementId(p.AsstP_ID);
@@ -573,6 +715,7 @@ export default function LayoutEditor() {
               return action.payload.placement.AsstP_ID;
             }
           } else {
+            await placementSave.queue.wait().catch(()=>{});
             const action = await dispatch(removePlacementAsync({ projectId: Number(id), placementId }));
             if (removePlacementAsync.fulfilled.match(action)) return placementId;
           }
@@ -588,7 +731,7 @@ export default function LayoutEditor() {
       } else {
         const changes = entry.changes || [entry];
         changes.forEach((change) => commitPlacement(livePlacementId(change.placementId),
-          change[direction === 'undo' ? 'before' : 'after'], { immediate: true }));
+          change[direction === 'undo' ? 'before' : 'after']));
         setSelectedIds(changes.map((change) => livePlacementId(change.placementId)));
       }
       if (direction === 'undo') {
@@ -607,6 +750,7 @@ export default function LayoutEditor() {
     try {
       const deleted = await Promise.all(selection.map(async (p) => {
         cancelPlacementWrites(p.AsstP_ID);
+        await placementSave.queue.wait().catch(()=>{});
         const action = await dispatch(removePlacementAsync({ projectId: Number(id), placementId: p.AsstP_ID }));
         return removePlacementAsync.fulfilled.match(action) ? p : null;
       }));
@@ -619,14 +763,42 @@ export default function LayoutEditor() {
     if (!selection.length || historyBusyRef.current) return;
     setBusy(true);
     try {
+      const currentPlacements = [...(placementsRef.current || projectPlacements)];
       const duplicated = await Promise.all(selection.map(async (p) => {
         const { w, h } = placementSize(p);
-        const point = clampToRoom(p.AsstP_X + 0.5, p.AsstP_Y + 0.5, w, h, p.AsstP_Rotation);
-        if(!fitsVenue({x:point.x,y:point.y,w,h,rotation:p.AsstP_Rotation||0},blueprint)){
-          setGeometryNotice('The duplicate does not fit clear of fixed structure. Move the original to a clearer position first.');return null;
+        const rot = p.AsstP_Rotation || 0;
+        const rad = (rot * Math.PI) / 180;
+        const cos = Math.cos(rad), sin = Math.sin(rad);
+        const candidates = [
+          { x: p.AsstP_X + (w + 0.5) * cos, y: p.AsstP_Y + (w + 0.5) * sin },
+          { x: p.AsstP_X - (h + 0.5) * sin, y: p.AsstP_Y + (h + 0.5) * cos },
+          { x: p.AsstP_X - (w + 0.5) * cos, y: p.AsstP_Y - (w + 0.5) * sin },
+          { x: p.AsstP_X + (h + 0.5) * sin, y: p.AsstP_Y - (h + 0.5) * cos },
+        ];
+        let chosen = null;
+        for (const cand of candidates) {
+          const test = { x: cand.x, y: cand.y, w, h, rotation: rot };
+          if (fitsVenue(test, blueprint) && !hasAssetCollision(test, currentPlacements, new Set(), 1e-4, placementSize)) {
+            chosen = { x: Math.round(cand.x * 2) / 2, y: Math.round(cand.y * 2) / 2 };
+            break;
+          }
         }
+        if (!chosen) {
+          const start = { x: p.AsstP_X + 0.5, y: p.AsstP_Y + 0.5, w, h, rotation: rot };
+          const clearPos = nearestValidPlacement(start, blueprint, currentPlacements, new Set(), placementSize);
+          const test = { x: clearPos.x, y: clearPos.y, w, h, rotation: rot };
+          if (fitsVenue(test, blueprint) && !hasAssetCollision(test, currentPlacements, new Set(), 1e-4, placementSize)) {
+            chosen = clearPos;
+          }
+        }
+        if (!chosen) {
+          setGeometryNotice('The duplicate does not fit clear of fixed structure or other assets. Move the original to a clearer position first.');
+          return null;
+        }
+        const newPlacementData = { ...p, AsstP_X: chosen.x, AsstP_Y: chosen.y };
+        currentPlacements.push(newPlacementData);
         const action = await dispatch(addPlacementAsync({ projectId: Number(id),
-          placement: { ...p, AsstP_X: point.x, AsstP_Y: point.y } }));
+          placement: newPlacementData }));
         return addPlacementAsync.fulfilled.match(action) ? action.payload.placement : null;
       }));
       const placements = duplicated.filter(Boolean);
@@ -637,16 +809,39 @@ export default function LayoutEditor() {
     } finally { setBusy(false); }
   };
 
-  // Clamp the common delta, preserving spacing when a group reaches a wall.
-  const groupDelta = (placements, dx, dy) => {
+  // Clamp the common delta, preserving spacing when a group reaches a wall or obstacle.
+  const groupDelta = (placements, dx, dy, fallback = { x: 0, y: 0 }) => {
+    const movingIds = new Set(placements.map((p) => String(p.AsstP_ID)));
+    const allCurrent = placementsRef.current || projectPlacements;
+    const stationaryPlacements = allCurrent.filter((p) => !movingIds.has(String(p.AsstP_ID)));
+    const fitsAll = (tx, ty) => placements.every((p) => {
+      const size = placementSize(p);
+      const testPlacement = { x: p.AsstP_X + tx, y: p.AsstP_Y + ty, w: size.w, h: size.h, rotation: p.AsstP_Rotation || 0, id: p.AsstP_ID };
+      if (!fitsVenue(testPlacement, blueprint)) return false;
+      if (hasAssetCollision(testPlacement, stationaryPlacements, movingIds, 1e-4, placementSize)) return false;
+      return true;
+    });
     let x = dx, y = dy;
     placements.forEach((p) => {
       const { w, h } = placementSize(p);
-      const next = clampToRoom(p.AsstP_X + x, p.AsstP_Y + y, w, h, p.AsstP_Rotation);
-      x = next.x - p.AsstP_X; y = next.y - p.AsstP_Y;
+      const rad = ((p.AsstP_Rotation || 0) * Math.PI) / 180;
+      const bw = Math.abs(Math.cos(rad)) * w + Math.abs(Math.sin(rad)) * h;
+      const bh = Math.abs(Math.sin(rad)) * w + Math.abs(Math.cos(rad)) * h;
+      const padX = (bw - w) / 2, padY = (bh - h) / 2;
+      const rx = Math.min(Math.max(p.AsstP_X + x, padX), Math.max(padX, blueprint.width - w - padX));
+      const ry = Math.min(Math.max(p.AsstP_Y + y, padY), Math.max(padY, blueprint.height - h - padY));
+      x = rx - p.AsstP_X; y = ry - p.AsstP_Y;
     });
-    if(!placements.every(p=>{const size=placementSize(p);return fitsVenue({x:p.AsstP_X+x,y:p.AsstP_Y+y,w:size.w,h:size.h,rotation:p.AsstP_Rotation||0},blueprint);}))return{x:0,y:0};
-    return { x, y };
+    if (fitsAll(x, y)) return { x, y, valid: true };
+    if (fitsAll(x, fallback.y)) return { x, y: fallback.y, valid: true };
+    if (fitsAll(fallback.x, y)) return { x: fallback.x, y, valid: true };
+    let lo = 0, hi = 1, bestX = fallback.x, bestY = fallback.y;
+    for (let step = 0; step < 6; step++) {
+      const mid = (lo + hi) / 2;
+      const mx = fallback.x + (x - fallback.x) * mid, my = fallback.y + (y - fallback.y) * mid;
+      if (fitsAll(mx, my)) { bestX = mx; bestY = my; lo = mid; } else hi = mid;
+    }
+    return { x: bestX, y: bestY, valid: false };
   };
   const moveSelection = (dx, dy) => {
     if (!selection.length || historyBusyRef.current) return;
@@ -662,7 +857,7 @@ export default function LayoutEditor() {
 
   /* -------------------------------------------------------- export canvas */
   const exportSnapshot = async () => {
-    if(!await venue.flush())return;
+    if(!await flushEditor())return;
     const stage = stageRef.current;
     if (!stage) return;
     setView(viewRef.current);
@@ -721,8 +916,7 @@ export default function LayoutEditor() {
   const handleAssistantTurn = (res) => {
     // A placement write queued moments ago would land after the assistant's
     // and reinstate a position it just moved or deleted.
-    Object.values(writeTimersRef.current).forEach(clearTimeout);
-    writeTimersRef.current = {};
+    placementSave.queue.clear();
 
     // The selected asset may no longer exist. Only leave the Properties tab if
     // that is actually what happened.
@@ -738,15 +932,8 @@ export default function LayoutEditor() {
     }
     interactionOverlayRef.current?.clear(); // measured against a layout that is gone
 
-    // The toolbar's undo stack replays by writing a specific placement id back
-    // to a stored position. After an assistant turn those entries describe a
-    // layout that no longer exists: replaying one either writes to a deleted
-    // row, or silently reverts the assistant's work while the transcript above
-    // still says it happened. Neither is recoverable by the planner, so the
-    // stack is dropped. Each assistant message carries its own Undo, which is
-    // the precise way to take back an assistant change.
-    setHistory([]);
-    setFuture([]);
+    // AI changes now push to the editor's main history stack (type: 'ai')
+    // so they are safely reversible via toolbar undo/redo and Ctrl+Z.
 
     // A set_room turn rewrote Proj_CustomDimensions. Refreshing the project
     // re-seeds the blueprint effect, which redraws the walls and openings.
@@ -789,7 +976,8 @@ export default function LayoutEditor() {
     if (!pt) return;
     const xM = pt.x / SCALE;
     const yM = pt.y / SCALE;
-    if (xM < 0 || yM < 0 || xM > blueprint.width || yM > blueprint.height) {
+    if (xM < 0 || yM < 0 || xM > blueprint.width || yM > blueprint.height
+      || !fitsVenue({ x: xM - 0.01, y: yM - 0.01, w: 0.02, h: 0.02 }, blueprint)) {
       // Outside the walls. Clearing beats pinning a spot the solver could
       // never legally use — same rule as the review screen's plan.
       dispatch(clearFocus());
@@ -806,15 +994,90 @@ export default function LayoutEditor() {
      with nothing placed there is nothing for it to do and the button says so
      instead of firing a request the server would refuse. */
   const canAutoArrange = projectPlacements.length > 0;
-  const handleAutoArrange = () => {
-    if (!canAutoArrange) return;
-    dispatch(autoArrangeAsync(Number(id)));
-    setSelectedId(null);
-    setHistory([]); setFuture([]);
+  const handleAutoArrange = async () => {
+    if (!canAutoArrange || autoArrangeLoading) return;
+    if (!await flushEditor()) return;
+    setAutoArrangeLoading(true);
+    try {
+      const action = await dispatch(autoArrangeAsync({ projectId: Number(id), preview: true }));
+      if (autoArrangeAsync.fulfilled.match(action)) {
+        setAutoArrangePreview(action.payload);
+        previewFingerprintRef.current = action.payload.layout_fingerprint;
+        previewRevisionRef.current = layoutRevision;
+        setAutoArrangeStale(false);
+        setSelectedId(null);
+      } else {
+        setGeometryNotice(action.payload || 'Failed to compute Auto-Arrange preview.');
+      }
+    } finally {
+      setAutoArrangeLoading(false);
+    }
   };
-  const handleClearCanvas = () => {
-    Object.values(writeTimersRef.current).forEach(clearTimeout);
-    writeTimersRef.current = {};
+
+  const handleRegeneratePreview = async () => {
+    await handleAutoArrange();
+  };
+
+  const handleCancelAutoArrange = () => {
+    setAutoArrangePreview(null);
+    setAutoArrangeStale(false);
+  };
+
+  const handleApplyAutoArrange = async () => {
+    if (!autoArrangePreview || autoArrangeLoading) return;
+    if (autoArrangeStale) {
+      await handleAutoArrange();
+      return;
+    }
+    setAutoArrangeLoading(true);
+    try {
+      const action = await dispatch(autoArrangeAsync({
+        projectId: Number(id),
+        apply: true,
+        body: {
+          layout_fingerprint: autoArrangePreview.layout_fingerprint,
+          placements: autoArrangePreview.placements,
+          notes: autoArrangePreview.notes,
+        },
+      }));
+      if (autoArrangeAsync.fulfilled.match(action)) {
+        const moves = autoArrangePreview.diff?.moves || [];
+        if (moves.length > 0) {
+          const changes = moves.map((m) => ({
+            placementId: m.id,
+            before: { AsstP_X: m.from[0], AsstP_Y: m.from[1] },
+            after: { AsstP_X: m.to[0], AsstP_Y: m.to[1] },
+          }));
+          pushHistory({ type: 'update', changes });
+          const movedIdSet = new Set(moves.map((m) => m.id));
+          setAutoArrangeHighlightIds(movedIdSet);
+          setTimeout(() => setAutoArrangeHighlightIds(new Set()), 3500);
+        }
+        setAutoArrangeNotice({
+          text: `Applied Auto-Arrange: ${autoArrangePreview.notes?.moved ?? moves.length} asset(s) adjusted with minimal movement.`,
+          canUndo: moves.length > 0,
+        });
+        setAutoArrangePreview(null);
+        setAutoArrangeStale(false);
+      } else {
+        if (action.payload && String(action.payload).includes('409')) {
+          setAutoArrangeStale(true);
+        } else {
+          setGeometryNotice(action.payload || 'Failed to apply Auto-Arrange.');
+        }
+      }
+    } finally {
+      setAutoArrangeLoading(false);
+    }
+  };
+
+  const handleUndoAutoArrange = async () => {
+    await undo();
+    setAutoArrangeNotice(null);
+  };
+  const handleClearCanvas = async () => {
+    if(!await flushEditor())return;
+    placementSave.queue.clear();
     dispatch(clearCanvasAsync(Number(id))); setShowClearModal(false); setSelectedId(null);
     setHistory([]); setFuture([]);
   };
@@ -939,6 +1202,10 @@ export default function LayoutEditor() {
           </button>
         </div>
       )}
+      {placementSave.error&&<div role="alert" className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800">
+        <span>Asset changes are still on this canvas but could not be saved: {placementSave.error}</span>
+        <button className="shrink-0 rounded-md border border-red-300 px-2.5 py-1 font-semibold" onClick={()=>placementSave.queue.flush().catch(()=>{})}>Retry saving</button>
+      </div>}
       {versionToast && (
         <div className="mb-3 rounded-lg border border-venflo-green/25 bg-venflo-green-tint px-3.5 py-2.5 text-[12.5px] font-semibold text-venflo-green flex-shrink-0">
           {versionToast}
@@ -988,7 +1255,7 @@ export default function LayoutEditor() {
             </button>
             {projectMenuOpen && (
               <div id="editor-project-actions" role="menu" aria-label="Project actions" className="mt-2 rounded-xl border border-venflo-border bg-white p-1.5 shadow-lg">
-                <button role="menuitem" onClick={async() => { setProjectMenuOpen(false);if(await venue.flush())setShowSaveVersion(true); }} className="editor-project-action">Save version</button>
+                <button role="menuitem" onClick={async() => { setProjectMenuOpen(false);if(await flushEditor())setShowSaveVersion(true); }} className="editor-project-action">Save version</button>
                 <button role="menuitem" onClick={() => { setProjectMenuOpen(false); exportSnapshot(); }} className="editor-project-action">Snapshot / Export</button>
                 <button role="menuitem" aria-expanded={layersOpen} aria-controls="editor-layers"
                   onClick={() => { setProjectMenuOpen(false); setLayersOpen(!layersOpen); }} className="editor-project-action">Layers</button>
@@ -1049,7 +1316,197 @@ export default function LayoutEditor() {
           {geometryNotice&&<div role="status" data-canvas-ui="" className="absolute bottom-24 left-4 right-4 z-30 flex items-start justify-between gap-3 rounded-lg border border-venflo-border bg-white p-3 text-xs leading-relaxed text-venflo-text shadow-lg">
             <p>{geometryNotice}</p><button type="button" onClick={()=>setGeometryNotice('')} className="font-semibold text-venflo-blue">Dismiss</button>
           </div>}
-          {venue.error&&!inspectorOpen&&rightTab==='venue'&&<div role="alert" data-canvas-ui="" className="absolute bottom-24 left-4 right-4 z-30 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-white p-3 text-xs text-red-700"><span>Venue changes need attention: {venue.error}</span><button type="button" onClick={()=>setInspectorOpen(true)} className="shrink-0 font-semibold text-venflo-blue">Review Venue</button></div>}
+          {venue.error&&rightTab==='venue'&&<div role="alert" data-canvas-ui="" className="absolute bottom-24 left-4 right-4 z-30 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-white p-3 text-xs text-red-700 shadow-lg"><span>Venue changes need attention: {venue.error}</span><button type="button" onClick={()=>setInspectorOpen(true)} className="shrink-0 font-semibold text-venflo-blue">Review Venue</button></div>}
+
+          {/* Auto-Arrange Result Panel */}
+          {autoArrangePreview && (
+            <div
+              data-canvas-ui=""
+              role="dialog"
+              aria-label="Auto-Arrange Preview"
+              className="absolute top-4 right-4 z-40 w-96 max-w-[calc(100%-32px)] bg-white rounded-xl shadow-2xl border border-venflo-border p-4 flex flex-col gap-3"
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between pb-2 border-b border-venflo-border">
+                <div className="flex items-center gap-2">
+                  <span className="w-6 h-6 rounded-md bg-venflo-navy-tint text-venflo-blue flex items-center justify-center font-bold">
+                    <IconThunder />
+                  </span>
+                  <h3 className="text-sm font-bold text-venflo-text">Auto-Arrange Preview</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCancelAutoArrange}
+                  aria-label="Close preview"
+                  className="w-6 h-6 rounded flex items-center justify-center text-venflo-text-soft hover:bg-venflo-navy-tint hover:text-venflo-text font-bold text-sm cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+
+              {/* Badges: Moved, Unchanged, Unresolved */}
+              <div className="grid grid-cols-3 gap-2">
+                <div className="flex flex-col items-center justify-center p-2 rounded-lg bg-blue-50 border border-blue-100">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700">Moved</span>
+                  <span className="text-base font-extrabold text-blue-900">
+                    {autoArrangePreview.stats?.moved ?? autoArrangePreview.diff?.moves?.length ?? 0}
+                  </span>
+                </div>
+                <div className="flex flex-col items-center justify-center p-2 rounded-lg bg-slate-50 border border-slate-200">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-600">Unchanged</span>
+                  <span className="text-base font-extrabold text-slate-800">
+                    {autoArrangePreview.stats?.unchanged ?? 0}
+                  </span>
+                </div>
+                <div
+                  className={`flex flex-col items-center justify-center p-2 rounded-lg border ${
+                    (autoArrangePreview.stats?.unresolved || autoArrangePreview.notes?.unresolved?.length)
+                      ? 'bg-amber-50 border-amber-200 text-amber-900'
+                      : 'bg-slate-50 border-slate-200 text-slate-400'
+                  }`}
+                >
+                  <span className="text-[10px] font-bold uppercase tracking-wider">Unresolved</span>
+                  <span className="text-base font-extrabold">
+                    {(autoArrangePreview.stats?.unresolved ?? autoArrangePreview.notes?.unresolved?.length) || 0}
+                  </span>
+                </div>
+              </div>
+
+              {/* Explanation */}
+              <p className="text-xs text-venflo-text leading-relaxed">
+                {autoArrangePreview.explanation || autoArrangePreview.notes?.explanation || 'Preview of optimized asset positions.'}
+              </p>
+
+              {/* Venue issues alert (unfixable structural properties) */}
+              {autoArrangePreview.venue_issues?.length > 0 && (
+                <div className="rounded-lg bg-amber-50 border border-amber-200 p-2.5 text-xs text-amber-900">
+                  <p className="font-bold mb-1 flex items-center gap-1.5">
+                    <span>⚠️</span> Venue Property (Fixed Structure):
+                  </p>
+                  <ul className="list-disc pl-4 space-y-0.5 text-[11.5px] leading-snug">
+                    {autoArrangePreview.venue_issues.map((issue, idx) => (
+                      <li key={idx}>{issue}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Unresolved assets alert */}
+              {autoArrangePreview.notes?.unresolved?.length > 0 && (
+                <div className="rounded-lg bg-rose-50 border border-rose-200 p-2.5 text-xs text-rose-900">
+                  <p className="font-bold mb-0.5">Could not be safely moved:</p>
+                  <p className="text-[11.5px]">{autoArrangePreview.notes.unresolved.join(', ')}</p>
+                </div>
+              )}
+
+              {/* Before and After Checks */}
+              {(() => {
+                const beforeChecks = autoArrangePreview.before_summary?.checks || [];
+                const afterChecks = autoArrangePreview.after_summary?.checks || autoArrangePreview.summary?.checks || [];
+                const relevant = afterChecks.filter((after) => {
+                  const before = beforeChecks.find((b) => b.rule_id === after.rule_id);
+                  return (before && before.status !== after.status) || after.status !== 'pass' || (before && before.status !== 'pass');
+                });
+                if (relevant.length === 0) return null;
+                return (
+                  <div className="border-t border-venflo-border pt-2">
+                    <p className="text-[10.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Relevant Checks</p>
+                    <div className="space-y-1.5 max-h-32 overflow-y-auto pr-1">
+                      {relevant.map((check) => {
+                        const before = beforeChecks.find((b) => b.rule_id === check.rule_id);
+                        const statusBefore = before?.status || 'pass';
+                        const statusAfter = check.status || 'pass';
+                        return (
+                          <div key={check.rule_id} className="flex items-center justify-between text-xs py-1 px-2 rounded bg-[#F8FAFC] border border-slate-200/60">
+                            <span className="font-medium text-venflo-text truncate pr-2">{check.rule_title}</span>
+                            <span className="flex items-center gap-1.5 shrink-0 text-[11px]">
+                              <span className={`capitalize ${statusBefore === 'pass' ? 'text-emerald-600' : 'text-rose-600 font-semibold'}`}>{statusBefore}</span>
+                              <span className="text-slate-400">→</span>
+                              <span className={`capitalize font-bold ${statusAfter === 'pass' ? 'text-emerald-600' : 'text-rose-600'}`}>{statusAfter}</span>
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Stale Warning */}
+              {autoArrangeStale && (
+                <div className="rounded-lg bg-amber-50 border border-amber-300 p-2.5 text-xs text-amber-900">
+                  <p className="font-bold">Layout Changed</p>
+                  <p className="text-[11.5px] mt-0.5">The canvas was edited after this preview was generated. Regenerate preview before applying.</p>
+                </div>
+              )}
+
+              {/* Actions: Cancel / Regenerate / Dismiss / Apply */}
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-venflo-border">
+                <button
+                  type="button"
+                  onClick={handleCancelAutoArrange}
+                  className="px-3 py-1.5 text-xs font-semibold text-venflo-text bg-white border border-venflo-border rounded-lg hover:bg-[#F7F8FC] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                {autoArrangeStale ? (
+                  <button
+                    type="button"
+                    onClick={handleRegeneratePreview}
+                    disabled={autoArrangeLoading}
+                    className="px-3.5 py-1.5 text-xs font-semibold text-white bg-venflo-blue rounded-lg hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    {autoArrangeLoading ? 'Regenerating...' : 'Regenerate Preview'}
+                  </button>
+                ) : autoArrangePreview.no_useful_changes ? (
+                  <button
+                    type="button"
+                    onClick={handleCancelAutoArrange}
+                    className="px-3.5 py-1.5 text-xs font-semibold text-white bg-venflo-blue rounded-lg hover:bg-blue-700 cursor-pointer"
+                  >
+                    Close
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleApplyAutoArrange}
+                    disabled={autoArrangeLoading}
+                    className="px-3.5 py-1.5 text-xs font-semibold text-white bg-venflo-blue rounded-lg hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    {autoArrangeLoading ? 'Applying...' : 'Apply Changes'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Auto-Arrange Toast Notice with Undo */}
+          {autoArrangeNotice && (
+            <div role="status" data-canvas-ui="" className="absolute bottom-24 left-4 right-4 z-40 flex items-center justify-between gap-3 rounded-lg border border-venflo-blue/30 bg-white p-3 text-xs text-venflo-text shadow-xl">
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                <span>{autoArrangeNotice.text}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {autoArrangeNotice.canUndo && (
+                  <button
+                    type="button"
+                    onClick={handleUndoAutoArrange}
+                    className="font-bold text-venflo-blue hover:underline px-2 py-1 rounded hover:bg-venflo-navy-tint cursor-pointer"
+                  >
+                    Undo Auto-Arrange
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setAutoArrangeNotice(null)}
+                  className="text-venflo-text-soft hover:text-venflo-text px-1 cursor-pointer font-bold"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+          )}
           {showGrid && (
             <div ref={gridRef} className="absolute inset-0 pointer-events-none" style={{
               backgroundImage:
@@ -1087,16 +1544,17 @@ export default function LayoutEditor() {
                   if (handActive) return;
                   if(venueEditing){venue.click({...e,evt:{...e.evt,button:0}});return;}
                   if (pickMode) { handleStagePick(); return; }
-                  if (e.target === e.target.getStage()) { setSelectedId(null); setSelectedElement(null); }
+                  if (e.target === e.target.getStage() || e.target.name()?.startsWith('room-')) { setSelectedId(null); setSelectedElement(null); venue.setSelection(null); }
                 }}
                 onMouseMove={venueEditing?venue.pointerMove:undefined}
                 onMouseDown={(e) => {
                   if (pickMode || handActive || venueEditing || e.evt.button !== 0) return;
-                  if (e.target === e.target.getStage()) {
+                  if (e.target === e.target.getStage() || e.target.name()?.startsWith('room-')) {
                     const start = stageRef.current.getRelativePointerPosition();
                     marqueeRef.current = { start, previous: e.evt.shiftKey ? selectedIds : [] };
                     if (!e.evt.shiftKey) setSelectedId(null);
                     setSelectedElement(null);
+                    venue.setSelection(null);
                     e.evt.preventDefault();
                   }
                 }}
@@ -1153,31 +1611,35 @@ export default function LayoutEditor() {
                            asset — which means placed assets must not swallow
                            the click while the picker is armed. */
                         listening={!pickMode && !venue.drawing}
-                        onClick={(e) => { if (!handActive && e.evt.button === 0){venue.setSelection(null);if(venueEditing){setRightTab('properties');setInspectorOpen(true);}selectAsset(p.AsstP_ID, e.evt.shiftKey);} }}
+                        onClick={(e) => { if (!handActive && e.evt.button === 0){venue.setSelection(null);if(venueEditing){setRightTab('properties');}selectAsset(p.AsstP_ID, e.evt.shiftKey);} }}
                         onTap={() => { if (!handActive) selectAsset(p.AsstP_ID); }}
                         onDblClick={(e) => { if (e.evt.button === 0) openAssetProperties(p.AsstP_ID); }}
                         onDblTap={() => openAssetProperties(p.AsstP_ID)}
+                        onMouseEnter={() => { if (!handActive && !pickMode && !venue.drawing) setHoveredAssetId(p.AsstP_ID); }}
+                        onMouseLeave={() => setHoveredAssetId((cur) => (cur === p.AsstP_ID ? null : cur))}
                         onDragStart={() => {
                           const items = isSel ? selection : [p];
-                          if (!isSel) selectAsset(p.AsstP_ID);
                           assetSceneRef.current?.clearCache();
                           const nodes = items.flatMap((item) => [assetNodesRef.current.get(item.AsstP_ID), assetLabelNodesRef.current.get(item.AsstP_ID)]).map((node) => {
                             if (!node?.getParent || !dragLayerRef.current) return null;
                             return { node, parent: node.getParent(), index: node.zIndex() };
                           }).filter(Boolean);
                           nodes.forEach(({ node }) => node.moveTo(dragLayerRef.current));
-                          dragSessionRef.current = { placements: items.map((item) => ({ ...item })), origin: p, nodes };
+                          dragSessionRef.current = { placements: items.map((item) => ({ ...item })), origin: p, nodes, delta: { x: 0, y: 0 }, selectOnEnd: !isSel };
                         }}
                         onDragMove={(e) => {
                           const session = dragSessionRef.current;
                           if (!session) return;
+                          session.present=()=>{
                           const wM = p.AsstP_Width || asset.Asset_Dimensions?.width || 1;
                           const hM = p.AsstP_Height || asset.Asset_Dimensions?.height || 1;
                           let dx = (e.target.x() - wPx / 2) / SCALE - session.origin.AsstP_X;
                           let dy = (e.target.y() - hPx / 2) / SCALE - session.origin.AsstP_Y;
                           if (e.evt.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
-                          const delta = groupDelta(session.placements, dx, dy);
-                          session.delta = delta;
+                          const delta = groupDelta(session.placements, dx, dy, session.delta || { x: 0, y: 0 });
+                          session.delta = { x: delta.x, y: delta.y };
+                          const nextInvalid=delta.valid===false?p.AsstP_ID:null;
+                          if(session.invalid!==nextInvalid){session.invalid=nextInvalid;setDragInvalidId(nextInvalid);}
                           session.placements.forEach((item) => {
                             const size = placementSize(item);
                             assetNodesRef.current.get(item.AsstP_ID)?.position({
@@ -1190,12 +1652,18 @@ export default function LayoutEditor() {
                           });
                           interactionOverlayRef.current?.update({ measure: { id: p.AsstP_ID, x: session.origin.AsstP_X + delta.x, y: session.origin.AsstP_Y + delta.y,
                                            w: wM, h: hM, rotation: p.AsstP_Rotation || 0 } });
+                          };
+                          if(session.frame==null)session.frame=requestAnimationFrame(()=>{session.frame=null;if(dragSessionRef.current===session)session.present();});
                         }}
                         onDragEnd={(e) => {
-                          interactionOverlayRef.current?.clear();
                           const session = dragSessionRef.current;
+                          if(session?.frame!=null)cancelAnimationFrame(session.frame);
+                          session?.present?.();
+                          interactionOverlayRef.current?.clear();
+                          setDragInvalidId(null);
                           dragSessionRef.current = null;
                           if (!session) return;
+                          if (session.selectOnEnd) selectAsset(p.AsstP_ID);
                           // Return nodes to their original stacking order before
                           // React commits the persisted placement coordinates.
                           session.nodes?.sort((a, b) => a.index - b.index).forEach(({ node, parent, index }) => { node.moveTo(parent); node.zIndex(index); });
@@ -1203,10 +1671,11 @@ export default function LayoutEditor() {
                           const snap = (value) => showGrid && !e.evt.altKey ? Math.round(value * 2) / 2 : value;
                           const delta = groupDelta(session.placements,
                             snap(session.origin.AsstP_X + raw.x) - session.origin.AsstP_X,
-                            snap(session.origin.AsstP_Y + raw.y) - session.origin.AsstP_Y);
+                            snap(session.origin.AsstP_Y + raw.y) - session.origin.AsstP_Y,
+                            raw);
                           const changes = session.placements.map((item) => ({ placementId: item.AsstP_ID,
                             before: { AsstP_X: item.AsstP_X, AsstP_Y: item.AsstP_Y },
-                            after: { AsstP_X: item.AsstP_X + delta.x, AsstP_Y: item.AsstP_Y + delta.y } }));
+                            after: { AsstP_X: Math.round((item.AsstP_X + delta.x) * 1000) / 1000, AsstP_Y: Math.round((item.AsstP_Y + delta.y) * 1000) / 1000 } }));
                           changes.forEach((change) => {
                             const item = session.placements.find((pl) => pl.AsstP_ID === change.placementId);
                             const size = placementSize(item);
@@ -1217,17 +1686,125 @@ export default function LayoutEditor() {
                             assetLabelNodesRef.current.get(change.placementId)?.position(assetLabelPosition({
                               x: change.after.AsstP_X, y: change.after.AsstP_Y,
                               w: size.w, h: size.h, rotation: item.AsstP_Rotation || 0 }, SCALE));
-                            commitPlacement(change.placementId, change.after, { immediate: true });
+                            commitPlacement(change.placementId, change.after);
                           });
                           if (delta.x || delta.y) pushHistory({ type: 'update', changes });
                         }}
                       >
-                        <AssetSprite asset={asset} width={wPx} height={hPx} selected={isSel} showLabel={false} stretchArtwork />
+                        {(aiHighlightedIds.has(p.AsstP_ID) || autoArrangeHighlightIds.has(p.AsstP_ID)) && (
+                          <Rect
+                            x={-wPx / 2 - 4}
+                            y={-hPx / 2 - 4}
+                            width={wPx + 8}
+                            height={hPx + 8}
+                            stroke="#2563EB"
+                            strokeWidth={3}
+                            dash={[6, 3]}
+                            cornerRadius={6}
+                            listening={false}
+                          />
+                        )}
+                        {autoArrangePreview?.diff?.moves?.some((m) => String(m.id) === String(p.AsstP_ID)) && (
+                          <Rect
+                            x={-wPx / 2 - 3}
+                            y={-hPx / 2 - 3}
+                            width={wPx + 6}
+                            height={hPx + 6}
+                            stroke="#0284C7"
+                            strokeWidth={2}
+                            dash={[4, 2]}
+                            cornerRadius={4}
+                            listening={false}
+                          />
+                        )}
+                        <AssetSprite asset={asset} width={wPx} height={hPx} selected={isSel} hovered={hoveredAssetId === p.AsstP_ID} invalid={dragInvalidId === p.AsstP_ID} showLabel={false} stretchArtwork />
                       </Group>
                       <AssetLabel ref={(node) => { if (node) assetLabelNodesRef.current.set(p.AsstP_ID, node); else assetLabelNodesRef.current.delete(p.AsstP_ID); }}
                         placement={p} size={{ w: wPx / SCALE, h: hPx / SCALE }} scale={SCALE}
                         text={p.AsstP_Label || asset.Asset_Name || ''} visible={showAssetNames} />
                       </Fragment>
+                    );
+                  })}
+                  {pendingDrops.map(item=><Group key={item.id} name="pending-placement" x={item.x*SCALE} y={item.y*SCALE} opacity={.65} listening={false}>
+                    <AssetSprite asset={item.asset} width={item.w*SCALE} height={item.h*SCALE} showLabel={false} stretchArtwork/>
+                  </Group>)}
+                  {/* AI Preview Overlay: additions, moves, removals */}
+                  {aiPreview?.diff?.additions?.map((item, idx) => {
+                    const assetDef = standardAssets.find((a) => a.Asset_ID === item.Asset_ID || a.Asset_Name === item.name) || { Asset_Name: item.name };
+                    const wPx = (item.w || 1.5) * SCALE;
+                    const hPx = (item.h || 1.5) * SCALE;
+                    return (
+                      <Group key={`ai-add-${item.id || idx}`} name="ai-preview-add" x={item.x * SCALE} y={item.y * SCALE} opacity={0.8} listening={false}>
+                        <Rect width={wPx} height={hPx} stroke="#10B981" strokeWidth={2} dash={[5, 3]} cornerRadius={4} fill="rgba(16, 185, 129, 0.15)" />
+                        <AssetSprite asset={assetDef} width={wPx} height={hPx} showLabel={false} stretchArtwork />
+                      </Group>
+                    );
+                  })}
+                  {aiPreview?.diff?.moves?.map((item, idx) => {
+                    const assetDef = standardAssets.find((a) => a.Asset_ID === item.Asset_ID || a.Asset_Name === item.name) || { Asset_Name: item.name };
+                    const wPx = (item.w || 1.5) * SCALE;
+                    const hPx = (item.h || 1.5) * SCALE;
+                    return (
+                      <Group key={`ai-move-${item.id || idx}`} name="ai-preview-move" listening={false}>
+                        <Line
+                          points={[item.from[0] * SCALE + wPx / 2, item.from[1] * SCALE + hPx / 2, item.to[0] * SCALE + wPx / 2, item.to[1] * SCALE + hPx / 2]}
+                          stroke="#0284C7" strokeWidth={2} dash={[4, 4]}
+                        />
+                        <Group x={item.to[0] * SCALE} y={item.to[1] * SCALE} opacity={0.85}>
+                          <Rect width={wPx} height={hPx} stroke="#0284C7" strokeWidth={2} dash={[5, 3]} cornerRadius={4} fill="rgba(2, 132, 199, 0.15)" />
+                          <AssetSprite asset={assetDef} width={wPx} height={hPx} showLabel={false} stretchArtwork />
+                        </Group>
+                      </Group>
+                    );
+                  })}
+                  {aiPreview?.diff?.removals?.map((item, idx) => {
+                    const existing = projectPlacements.find((p) => p.AsstP_ID === item.id);
+                    const wPx = (existing ? (existing.AsstP_Width || 1.5) : 1.5) * SCALE;
+                    const hPx = (existing ? (existing.AsstP_Height || 1.5) : 1.5) * SCALE;
+                    const xPx = (existing ? existing.AsstP_X : item.x) * SCALE;
+                    const yPx = (existing ? existing.AsstP_Y : item.y) * SCALE;
+                    return (
+                      <Group key={`ai-rem-${item.id || idx}`} name="ai-preview-rem" x={xPx} y={yPx} opacity={0.85} listening={false}>
+                        <Rect width={wPx} height={hPx} stroke="#EF4444" strokeWidth={2} cornerRadius={4} fill="rgba(239, 68, 68, 0.25)" />
+                        <Line points={[0, 0, wPx, hPx]} stroke="#EF4444" strokeWidth={2} />
+                        <Line points={[0, hPx, wPx, 0]} stroke="#EF4444" strokeWidth={2} />
+                      </Group>
+                    );
+                  })}
+                  {/* Auto-Arrange Preview Overlay: moved asset vectors and ghosts */}
+                  {autoArrangePreview?.diff?.moves?.map((item, idx) => {
+                    const existing = projectPlacements.find((p) => String(p.AsstP_ID) === String(item.id));
+                    const assetDef = assets.find((a) => String(a.Asset_ID) === String(existing?.AsstP_AssetID)) ||
+                      standardAssets.find((a) => a.Asset_ID === item.Asset_ID || a.Asset_Name === item.name) ||
+                      { Asset_Name: item.name || item.label };
+                    const wPx = (item.w || existing?.AsstP_Width || 1.5) * SCALE;
+                    const hPx = (item.h || existing?.AsstP_Height || 1.5) * SCALE;
+                    return (
+                      <Group key={`aa-move-${item.id || idx}`} name="auto-arrange-preview-move" listening={false}>
+                        <Line
+                          points={[
+                            item.from[0] * SCALE + wPx / 2,
+                            item.from[1] * SCALE + hPx / 2,
+                            item.to[0] * SCALE + wPx / 2,
+                            item.to[1] * SCALE + hPx / 2,
+                          ]}
+                          stroke="#0284C7"
+                          strokeWidth={2}
+                          dash={[4, 4]}
+                        />
+                        <Group x={item.to[0] * SCALE} y={item.to[1] * SCALE} opacity={0.85}>
+                          <Rect
+                            width={wPx}
+                            height={hPx}
+                            stroke="#0284C7"
+                            strokeWidth={2}
+                            dash={[5, 3]}
+                            cornerRadius={4}
+                            fill="rgba(2, 132, 199, 0.15)"
+                          />
+                          <AssetSprite asset={assetDef} width={wPx} height={hPx} showLabel={false} stretchArtwork />
+                        </Group>
+                      </Group>
                     );
                   })}
                   </Group>
@@ -1236,18 +1813,18 @@ export default function LayoutEditor() {
                   <AssetTransformControls placement={selection.length === 1 ? selection[0] : null}
                     size={selection.length === 1 ? placementSize(selection[0]) : null}
                     enabled={!handActive && !pickMode && !historyBusy}
+                    placements={projectPlacements}
                     nodesRef={assetNodesRef} labelNodesRef={assetLabelNodesRef} sceneRef={assetSceneRef}
                     dragLayerRef={dragLayerRef} previewRef={interactionOverlayRef} viewRef={viewRef} room={blueprint} scale={SCALE}
                     onActiveChange={(active) => { transformActiveRef.current = active; }}
-                    onInvalid={()=>setGeometryNotice('The resized or rotated footprint must stay inside the venue and clear of fixed structure.')}
+                    onInvalid={()=>setGeometryNotice('The resized or rotated footprint must stay inside the venue and clear of other assets and structure.')}
                     onCommit={(placementId, before, after) => {
-                      cancelPlacementWrites(placementId);
                       pushHistory({ type: 'transform', placementId, before, after });
-                      commitPlacement(placementId, after, { immediate: true });
+                      commitPlacement(placementId, after);
                     }} />
                 </Layer>
                 <Layer listening={false}>
-                  <CanvasInteractionOverlay ref={interactionOverlayRef} width={blueprint.width} height={blueprint.height} placements={measurePlacements} scale={SCALE} />
+                  <CanvasInteractionOverlay ref={interactionOverlayRef} width={blueprint.width} height={blueprint.height} room={blueprint} placements={measurePlacements} scale={SCALE} />
                   {/* The spot the assistant treats as "here". Same crosshair
                       and colour the review screen's plan draws, so the pin
                       means the same thing on both. */}
@@ -1303,10 +1880,13 @@ export default function LayoutEditor() {
                 <button
                   onClick={handleAutoArrange}
                   aria-label="Auto-Arrange"
-                  disabled={!canAutoArrange || historyBusy}
-                  title={canAutoArrange ? 'Arrange the placed assets into a compliant layout' : 'Place some assets first — Auto-Arrange works on what is on the canvas'}
-                  className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white"
-                ><IconThunder /><span className="editor-tool-label">Auto-Arrange</span></button>
+                  disabled={!canAutoArrange || historyBusy || autoArrangeLoading}
+                  title={canAutoArrange ? 'Optimize asset spacing and resolve placement conflicts with minimal moves' : 'Place some assets first — Auto-Arrange works on what is on the canvas'}
+                  className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white cursor-pointer"
+                >
+                  <IconThunder />
+                  <span className="editor-tool-label">{autoArrangeLoading ? 'Analyzing...' : 'Auto-Arrange'}</span>
+                </button>
                 {/* The assistant lives in the Asset tab's AI chat (AssetPlacementChat).
                     The floating launcher stands down on this screen so the editor
                     has exactly one assistant. */}
@@ -1360,7 +1940,6 @@ export default function LayoutEditor() {
           <div id="editor-inspector-content" hidden={!inspectorOpen} inert={!inspectorOpen} className={inspectorOpen ? "flex flex-1 flex-col min-h-0" : "hidden"}>
           {/* VENUE TAB */}
           {rightTab==='venue'&&<>
-            <div className="px-4 pt-4"><label className="block text-[11px] font-bold text-venflo-text-soft">Venue template<select disabled={venue.pending||venue.dirty} value={project?.Proj_VenueTypeID??''} onChange={e=>handleVenueTypeChange(e.target.value)} className="mt-1 w-full rounded-lg border border-venflo-border bg-white px-2 py-2 text-xs text-venflo-text"><option value="">Custom venue</option>{venueTypes.map(vt=><option key={vt.VenuT_ID} value={vt.VenuT_ID}>{vt.VenuT_Name}</option>)}</select></label></div>
             {resolvedGeometry.limitations.length>0&&<div className="mx-4 mt-3 text-xs text-venflo-text-soft">{resolvedGeometry.limitations.map(line=><p key={line}>{line}</p>)}</div>}
             {venue.panel}
           </>}
@@ -1371,68 +1950,123 @@ export default function LayoutEditor() {
               would silently discard them; `hidden` (display:none) removes the
               tab from layout, focus and the accessibility tree. */}
           <div className={`${rightTab === 'asset' ? 'flex' : 'hidden'} p-4 flex-1 flex flex-col min-h-0 overflow-hidden`}>
-              {/* The editor's assistant. */}
+            {/* Mode switch: Browse | Place with AI */}
+            <div role="tablist" aria-label="Asset mode" className="flex shrink-0 mb-3 p-1 rounded-lg bg-venflo-gray-100 border border-venflo-border">
+              <button
+                type="button"
+                role="tab"
+                id="asset-mode-browse"
+                aria-selected={assetMode === 'browse'}
+                aria-controls="asset-browse-view"
+                onClick={() => setAssetMode('browse')}
+                className={`flex-1 py-1.5 px-3 rounded-md text-[12px] font-semibold transition-all focus-visible:ring-2 focus-visible:ring-venflo-blue outline-none ${
+                  assetMode === 'browse'
+                    ? 'bg-white text-venflo-blue shadow-sm font-bold'
+                    : 'text-venflo-text-soft hover:text-venflo-text'
+                }`}
+              >
+                Browse
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="asset-mode-ai"
+                aria-selected={assetMode === 'ai'}
+                aria-controls="asset-ai-view"
+                onClick={() => setAssetMode('ai')}
+                className={`flex-1 py-1.5 px-3 rounded-md text-[12px] font-semibold transition-all flex items-center justify-center gap-1.5 focus-visible:ring-2 focus-visible:ring-venflo-blue outline-none ${
+                  assetMode === 'ai'
+                    ? 'bg-white text-venflo-blue shadow-sm font-bold'
+                    : 'text-venflo-text-soft hover:text-venflo-text'
+                }`}
+              >
+                <IconSpark size={13} />
+                Place with AI
+              </button>
+            </div>
+
+            {/* Place with AI view: full inspector height */}
+            <div
+              id="asset-ai-view"
+              role="tabpanel"
+              aria-labelledby="asset-mode-ai"
+              hidden={assetMode !== 'ai'}
+              inert={assetMode !== 'ai'}
+              className={`${assetMode === 'ai' ? 'flex flex-1 flex-col min-h-0 h-full' : 'hidden'}`}
+            >
               <AssetPlacementChat
                 projectId={id}
                 locked={isFree}
-                open={aiChatOpen}
-                onToggle={() => {
-                  // Closing disarms the picker for the same reason the shared
-                  // slice disarms on close/minimise: an armed crosshair with no
-                  // visible chat to explain it is a trap.
-                  if (aiChatOpen) dispatch(setPickMode(false));
-                  setAiChatOpen(!aiChatOpen);
-                  setAiChatMax(false);
+                onBeforeChange={flushEditor}
+                currentLayoutRevision={layoutRevision}
+                onAiApplied={({ messageId, undo: aiUndo, placements: aiPlacements, diff, summary, appliedRevision }) => {
+                  pushHistory({
+                    type: 'ai',
+                    messageId,
+                    undo: aiUndo,
+                    afterPlacements: aiPlacements,
+                    revision: appliedRevision,
+                  });
+                  setLayoutRevision(appliedRevision);
+
+                  const changedIds = (diff?.additions || []).map((a) => a.id).concat((diff?.moves || []).map((m) => m.id));
+                  if (changedIds.length > 0) {
+                    setAiHighlightedIds(new Set(changedIds));
+                    setTimeout(() => setAiHighlightedIds(new Set()), 3500);
+                  }
                 }}
-                maximized={aiChatMax}
-                onToggleMaximize={() => setAiChatMax((m) => !m)}
+                onUndoTurn={() => {
+                  setLayoutRevision((r) => r + 1);
+                }}
+                onPreview={(previewData) => {
+                  setAiPreview(previewData);
+                }}
               />
+            </div>
 
-              {/* The catalog yields the panel while the chat is maximised:
-                  its row collapses so the chat's growth is animated, and
-                  `inert` takes the hidden buttons out of the tab order. */}
-              <div inert={chatExpanded} className={`grid min-h-0 transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none ${
-                chatExpanded ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100 flex-1'
-              }`}>
-                <div className="overflow-hidden min-h-0">
-                  <div className="h-full overflow-y-auto pt-4">
-                    <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Search Assets</p>
-                    <div className="relative mb-4">
-                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-venflo-text-soft"><IconSearch /></span>
-                      <input type="text" value={assetSearch} onChange={(e) => setAssetSearch(e.target.value)}
-                        className="w-full border border-venflo-border rounded-lg pl-8 pr-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue"
-                        placeholder="Search furniture, structures…" />
-                    </div>
-
-                    {categories.map((cat) => (
-                      <div key={cat} className="mb-4">
-                        <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mt-3.5 mb-1.5">{cat}</p>
-                        <div className="grid grid-cols-2 gap-2">
-                          {standardAssets.filter((a) => a.Asset_Category === cat).map((asset) => (
-                            <button key={asset.Asset_ID}
-                              draggable
-                              onDragStart={(e) => {
-                                e.dataTransfer.setData('application/venflo-asset', String(asset.Asset_ID));
-                                e.dataTransfer.effectAllowed = 'copy';
-                              }}
-                              /* Click still works as a keyboard-accessible fallback;
-                                 it drops the asset in the centre of the room rather
-                                 than at a random point. */
-                              onClick={() => handleDropFromPalette(asset)}
-                              title={`Drag ${asset.Asset_Name} onto the plan, or click to place it in the centre`}
-                              className="border border-venflo-border rounded-lg p-2.5 flex flex-col items-center gap-1.5 cursor-grab active:cursor-grabbing text-center hover:border-venflo-blue hover:bg-venflo-navy-tint transition-colors"
-                            >
-                              <AssetThumbnail asset={asset} className="w-[32px] h-[32px]" />
-                              <span className="text-[10.5px] font-semibold leading-tight text-venflo-text">{asset.Asset_Name}</span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+            {/* Browse catalog view: full inspector height */}
+            <div
+              id="asset-browse-view"
+              role="tabpanel"
+              aria-labelledby="asset-mode-browse"
+              hidden={assetMode !== 'browse'}
+              inert={assetMode !== 'browse'}
+              className={`${assetMode === 'browse' ? 'flex flex-1 flex-col min-h-0 h-full overflow-hidden' : 'hidden'}`}
+            >
+              <div className="h-full overflow-y-auto">
+                <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Search Assets</p>
+                <div className="relative mb-4">
+                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-venflo-text-soft"><IconSearch /></span>
+                  <input type="text" value={assetSearch} onChange={(e) => setAssetSearch(e.target.value)}
+                    className="w-full border border-venflo-border rounded-lg pl-8 pr-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue"
+                    placeholder="Search furniture, structures…" />
                 </div>
+
+                {categories.map((cat) => (
+                  <div key={cat} className="mb-4">
+                    <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mt-3.5 mb-1.5">{cat}</p>
+                    <div className="grid grid-cols-2 gap-2">
+                      {standardAssets.filter((a) => a.Asset_Category === cat).map((asset) => (
+                        <button key={asset.Asset_ID}
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData('application/venflo-asset', String(asset.Asset_ID));
+                            e.dataTransfer.effectAllowed = 'copy';
+                          }}
+                          onClick={() => handleDropFromPalette(asset)}
+                          title={`Drag ${asset.Asset_Name} onto the plan, or click to place it in the centre`}
+                          className="border border-venflo-border rounded-lg p-2.5 flex flex-col items-center gap-1.5 cursor-grab active:cursor-grabbing text-center hover:border-venflo-blue hover:bg-venflo-navy-tint transition-colors focus-visible:ring-2 focus-visible:ring-venflo-blue outline-none"
+                        >
+                          <AssetThumbnail asset={asset} className="w-[32px] h-[32px]" />
+                          <span className="text-[10.5px] font-semibold leading-tight text-venflo-text">{asset.Asset_Name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
+          </div>
 
           {/* PROPERTIES TAB */}
           {rightTab === 'properties' && (

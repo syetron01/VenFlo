@@ -467,8 +467,13 @@ def parse_command(text, focus=None, previous=None):
         asset = "Round Table (6-seater)"
 
     # A follow-up ("four more", "one on the left wall") inherits the subject of
-    # the previous command; without this every turn has to name the asset again.
-    if action in ("add", "remove", "move") and not asset and previous:
+    # the previous command. A new vague request such as "place some assets for
+    # an event" must not silently inherit the last table or chair instead.
+    refers_to_previous = bool(re.search(
+        r"\b(?:more|another|same|those|them|one|two|three|four|five|six|"
+        r"seven|eight|nine|ten|\d+)\b", raw)) and not re.search(
+            r"\b(?:assets?|items?|furniture|event|conference|banquet|exhibition)\b", raw)
+    if action in ("add", "remove", "move") and not asset and previous and refers_to_previous:
         asset = previous.get("asset")
         # ...and the place, so "add two more" means two more where the last
         # ones went. A clicked point is deliberately excluded: it belongs to
@@ -478,6 +483,13 @@ def parse_command(text, focus=None, previous=None):
             carried = previous.get("location") or {}
             if carried.get("kind") in ("near", "door", "wall", "region"):
                 location = carried
+
+    # The assistant may have just asked which asset the planner wants. A short
+    # answer like "round tables" or "4 chairs" completes that request.
+    if (action == "unknown" and asset and previous
+            and previous.get("action") in ("add", "remove", "move")
+            and not previous.get("asset")):
+        action = previous["action"]
 
     # Room geometry travels only on a `set_room` command. Every other action
     # carries the fields as None/empty so nothing downstream can read a stale

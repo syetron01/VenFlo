@@ -525,3 +525,25 @@ class UserProjectMute(Base):
     project = relationship("Project", back_populates="muted_by_users")
 
     __table_args__ = (UniqueConstraint("User_ID", "Proj_ID"),)
+
+
+# ============================================================================
+# 22. ASSISTANT PLANNING SESSION
+# ============================================================================
+class AssistantPlanningSession(Base):
+    __tablename__ = "assistantplanningsession"
+
+    AsstS_ID                = Column("AsstS_ID", Integer, primary_key=True, autoincrement=True, quote=False)
+    Proj_ID                 = Column("Proj_ID", Integer, ForeignKey('project.Proj_ID', ondelete="CASCADE"), nullable=False, unique=True, quote=False)
+    AsstS_EventType         = Column("AsstS_EventType", String(100), nullable=True, quote=False)
+    AsstS_AttendeeCount     = Column("AsstS_AttendeeCount", Integer, nullable=True, quote=False)
+    AsstS_SeatingPreference = Column("AsstS_SeatingPreference", String(100), nullable=True, quote=False)
+    AsstS_AwaitingQuestion  = Column("AsstS_AwaitingQuestion", String(80), nullable=True, quote=False)
+    AsstS_Preferences       = Column("AsstS_Preferences", JSONB, nullable=False, default=dict, quote=False)
+    AsstS_PendingProposal   = Column("AsstS_PendingProposal", JSONB, nullable=True, quote=False)
+    AsstS_Messages          = Column("AsstS_Messages", JSONB, nullable=False, default=list, quote=False)
+    AsstS_CreatedAt         = Column("AsstS_CreatedAt", DateTime(timezone=True), server_default=func.now(), quote=False)
+    AsstS_UpdatedAt         = Column("AsstS_UpdatedAt", DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), quote=False)
+
+    project = relationship("Project")
+

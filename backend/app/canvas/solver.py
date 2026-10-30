@@ -52,11 +52,15 @@ from app.compliance.autoresolve import (
     _coverage,
     _shapes_overlap,
     safe_wall_spot,
+    extinguisher_blocks_approach,
+    extinguisher_blocks_doorway,
 )
 from app.compliance.router import (
     BLOCKING_CATEGORIES,
     _aisle_gap,
     _door_center,
+    _door_segment,
+    _dist_point_obb,
 )
 from app.venue_types import point_in_polygon
 from app.venue_geometry import room_polygon, structural_placements, placement_polygon
@@ -568,150 +572,261 @@ def _fixture_kind(name):
     return None, None
 
 
-def arrange_placements(w, h, doors, placements, rules, columns=None, boundary=None, partitions=None):
-    """Re-lay the assets already on the canvas — the Layout Editor's Auto-Arrange.
+def eval_placement_violations(placements, w, h, doors, aisle_min, clearance_min, fixed=(), boundary=None):
+    """Evaluate placement-related conflicts: boundary, fixed obstacles, door clearance, overlaps, aisles, and extinguishers.
 
-    Takes the placements exactly as `compliance.router._load_engine_inputs`
-    hands them out (id, x, y, w, h, label, category, name) and returns
-    (arranged, notes): the same placements with new coordinates, plus what the
-    arranger could not fit. Nothing is added and nothing is dropped — this
-    arranges what the planner chose, it does not decide for them. An empty
-    canvas therefore returns an empty list; the caller refuses that up front.
-
-    Same order and same predicates as `solve_layout`, so a canvas holding the
-    generator's own asset mix lands in the generator's own layout:
-
-        1. Wall fixtures (stage, registration, buffet) against the walls the
-           generator would pick, nearest legal cell to the preferred spot.
-        2. Everything else that forms an aisle — booths and seating — grouped by
-           footprint, biggest first, each group on a lattice whose pitch is
-           footprint + legal aisle. Whatever a group cannot seat legally stays
-           where the planner left it and is reported in `notes["unplaced"]`,
-           so the rule engine flags it rather than the arranger hiding it.
-        3. Extinguishers wall-mounted by the coverage sweep, every unit kept.
-        4. Exit signs at the egress doors; other signage stays put.
+    Returns (violating_ids_set, list_of_violation_dicts).
     """
-    aisle_min, clearance_min, ext_strict, ext_permissive = _thresholds(rules)
-    fixed = [placement_polygon(p) for p in _column_placements(columns, partitions)]
-    egress = _egress(doors)
-    stage_wall, buffet_wall, reg_wall, entrance = _walls_for_fixtures(doors, w, h)
-    wall_for = {"stage": stage_wall, "registration": reg_wall, "buffet": buffet_wall}
+    violating_ids = set()
+    violations = []
 
-    placed = []
-    notes = {"count": len(placements), "moved": 0, "unplaced": [], "kept": []}
-    by_id = {}
-
-    def add(item, x, y, label=None):
-        x, y = _snap(x), _snap(y)
-        moved = (x, y) != (_snap(item["x"]), _snap(item["y"]))
-        entry = {**item, "x": x, "y": y, "label": label or item["label"], "moved": moved}
-        placed.append(entry)
-        by_id[item["id"]] = entry
-        if moved:
-            notes["moved"] += 1
-
-    def keep(item, why):
-        # Left where it was, clamped inside the walls; the engine will say
-        # whether that is legal.
-        x = min(max(item["x"], 0.0), max(w - item["w"], 0.0))
-        y = min(max(item["y"], 0.0), max(h - item["h"], 0.0))
-        add(item, x, y)
-        (notes["unplaced"] if why == "unplaced" else notes["kept"]).append(item["label"])
-
-    # Stable order so the same canvas always arranges the same way: the ids
-    # are the planner's placement order. Numeric ids sort numerically — as
-    # strings, placement 10 would come before placement 2.
-    def _id_key(p):
-        pid = p.get("id")
-        return (0, pid, "") if isinstance(pid, (int, float)) else (1, 0, str(pid))
-    ordered = sorted(placements, key=_id_key)
-
-    fixtures, floor, extinguishers, signs, others = [], [], [], [], []
-    for p in ordered:
+    # 1. Individual checks (boundary, fixed obstacles, door clearance, extinguisher rules)
+    for p in placements:
+        pid = p["id"]
+        x, y, pw, ph = _snap(p["x"]), _snap(p["y"]), p["w"], p["h"]
+        rot = p.get("rotation") or 0
         cat = p.get("category")
         name = (p.get("name") or "").lower()
-        if cat == "Signage & Safety":
-            if "extinguisher" in name:
-                extinguishers.append(p)
-            elif "exit" in name:
-                signs.append(p)
+
+        # Boundary
+        if x < WALL_MARGIN or y < WALL_MARGIN or x + pw > w - WALL_MARGIN or y + ph > h - WALL_MARGIN:
+            violating_ids.add(pid)
+            violations.append({"id": pid, "type": "boundary", "detail": f"'{p['label']}' outside boundary margins."})
+            continue
+
+        if rot or (boundary or {}).get("kind") == "polygon":
+            fp = placement_polygon({**p, "x": x, "y": y, "rotation": rot})
+            if not _placement_floor(w, h, boundary or {}).covers(fp):
+                violating_ids.add(pid)
+                violations.append({"id": pid, "type": "boundary", "detail": f"'{p['label']}' extends outside venue outline."})
+                continue
+        else:
+            fp = placement_polygon({**p, "x": x, "y": y, "rotation": rot}) if fixed else None
+
+        has_fixed_clash = False
+        for shape in fixed:
+            if hasattr(shape, "geom_type"):
+                if fp.intersection(shape).area > 1e-9 or fp.distance(shape) < aisle_min - 1e-7:
+                    has_fixed_clash = True
+                    break
+        if has_fixed_clash:
+            violating_ids.add(pid)
+            violations.append({"id": pid, "type": "fixed_obstacle", "detail": f"'{p['label']}' clashes with fixed structure."})
+            continue
+
+        if cat in BLOCKING_CATEGORIES:
+            if not _clears_doors(x, y, p, doors, w, h, clearance_min):
+                violating_ids.add(pid)
+                violations.append({"id": pid, "type": "door_clearance", "detail": f"'{p['label']}' inside exit clearance zone."})
+                continue
+
+        if cat == "Signage & Safety" and "extinguisher" in name:
+            if extinguisher_blocks_doorway(x, y, p, doors, w, h) or extinguisher_blocks_approach(x, y, p, doors, w, h):
+                violating_ids.add(pid)
+                violations.append({"id": pid, "type": "extinguisher_door", "detail": f"'{p['label']}' blocks door or approach."})
+
+    # 2. Pairwise checks between blocking items (overlap, aisle width)
+    blocking = [p for p in placements if p.get("category") in BLOCKING_CATEGORIES]
+    for i in range(len(blocking)):
+        for j in range(i + 1, len(blocking)):
+            p1, p2 = blocking[i], blocking[j]
+            x1, y1, w1, h1, r1 = _snap(p1["x"]), _snap(p1["y"]), p1["w"], p1["h"], p1.get("rotation") or 0
+            x2, y2, w2, h2, r2 = _snap(p2["x"]), _snap(p2["y"]), p2["w"], p2["h"], p2.get("rotation") or 0
+
+            if _shapes_overlap(x1, y1, w1, h1, r1, x2, y2, w2, h2, r2):
+                violating_ids.add(p1["id"])
+                violating_ids.add(p2["id"])
+                violations.append({"id": p1["id"], "peer_id": p2["id"], "type": "overlap", "detail": f"Overlap between '{p1['label']}' and '{p2['label']}'."})
             else:
-                others.append(p)
-        elif cat in BLOCKING_CATEGORIES:
-            kind, _ = _fixture_kind(p.get("name"))
-            (fixtures if kind else floor).append(p)
-        else:
-            others.append(p)
+                gap = _aisle_gap(x1, y1, w1, h1, r1, x2, y2, w2, h2, r2)
+                if gap is not None and gap < aisle_min:
+                    violating_ids.add(p1["id"])
+                    violating_ids.add(p2["id"])
+                    violations.append({"id": p1["id"], "peer_id": p2["id"], "type": "aisle", "detail": f"Aisle between '{p1['label']}' and '{p2['label']}' is {gap:.2f}m (< {aisle_min}m)."})
 
-    # ---------------------------------------------------------------- fixtures
-    # Biggest first: a stage claims its wall before a registration desk does.
-    fixtures.sort(key=lambda p: (-(p["w"] * p["h"]), _id_key(p)))
-    for p in fixtures:
-        kind, along = _fixture_kind(p["name"])
-        preferred = _against_wall(wall_for[kind], p, w, h, along)
-        spot = _place_near(preferred, p, placed, doors, w, h, aisle_min, clearance_min,
-                           fixed=fixed, boundary=boundary)
-        if spot is None:
-            keep(p, "unplaced")
-        else:
-            add(p, *spot)
+    return violating_ids, violations
 
-    # ------------------------------------------------------------------- floor
-    # Group by footprint so each kind gets one lattice; larger footprints go
-    # first because they are the harder ones to fit around.
-    groups = {}
-    for p in floor:
-        groups.setdefault((p["name"], p["w"], p["h"]), []).append(p)
-    for key in sorted(groups, key=lambda k: (-(k[1] * k[2]), k[0])):
-        members = groups[key]
-        item = {"w": key[1], "h": key[2], "category": members[0]["category"]}
-        pitch_x = item["w"] + aisle_min + AISLE_SLACK
-        pitch_y = item["h"] + aisle_min + AISLE_SLACK
-        cells = best_grid(item, pitch_x, pitch_y, placed, doors, w, h,
-                          aisle_min, clearance_min, len(members),
-                          fixed=fixed, boundary=boundary)
-        cells = sorted(cells, key=lambda c: (c[1], c[0]))[:len(members)]
-        for p, cell in zip(members, cells):
-            add(p, *cell)
-        for p in members[len(cells):]:
-            keep(p, "unplaced")
 
-    # ----------------------------------------------------------- extinguishers
-    if extinguishers:
-        ext = {"w": extinguishers[0]["w"], "h": extinguishers[0]["h"],
-               "category": extinguishers[0]["category"]}
-        queue = list(extinguishers)
+def eval_venue_issues(w, h, doors, rules):
+    """Detect unfixable venue structural properties that moving furniture cannot resolve."""
+    issues = []
+    rule_exit_w = rules.get("Exit_Width_Min")
+    if rule_exit_w:
+        min_w = float(rule_exit_w.Frcode_Value)
+        for d in doors:
+            if float(d.get("width") or 0.0) < min_w:
+                issues.append(f"Door at {d.get('wall') or 'edge'} is {d.get('width')}m wide — below {min_w}m minimum ({rule_exit_w.Frcode_Title}). Venue structure cannot be resolved by moving furniture.")
+    return issues
 
-        def add_unit(_item, x, y, _label):
-            add(queue.pop(0), x, y)
 
-        _unplaced, limitations = _place_extinguishers(
-            placed, ext, doors, w, h, ext_strict, ext_permissive, add_unit,
-            labels=[p["label"] for p in extinguishers],
-            obstacles=_column_placements(columns, partitions), boundary=boundary)
-        # A unit with no safe wall position stays where the planner left it and
-        # is reported; the arranger never puts an extinguisher in a doorway.
-        for p in queue:
-            keep(p, "unplaced")
-        if limitations:
-            notes["limitations"] = limitations
+def arrange_placements(w, h, doors, placements, rules, columns=None, boundary=None, partitions=None):
+    """Improve the existing layout with the fewest necessary moves — Layout Editor's Auto-Arrange.
 
-    # ------------------------------------------------------------- exit signage
-    if signs:
-        if egress:
-            sign = {"w": signs[0]["w"], "h": signs[0]["h"]}
-            queue = list(signs)
+    Required behavior:
+    1. Works only with assets already on the canvas (no adding, removing, or replacing).
+    2. Evaluates the current layout first: if no measurable improvement can be made,
+       returns a 'no useful changes' result and leaves every placement untouched.
+    3. Prioritizes fixing placement-related problems (collisions, door clearance,
+       insufficient aisles, boundary overshoot) rather than unfixable venue properties.
+    4. Prefers fewer moved assets and shorter total movement distance.
+    5. Preserves rotations and deliberately placed fixtures where safe.
+    6. Returns (arranged, notes) with full explanation and stats.
+    """
+    if not placements:
+        return [], {
+            "count": 0, "moved": 0, "unchanged": 0, "unplaced": [], "kept": [],
+            "unresolved": [], "no_useful_changes": True, "venue_issues": [],
+            "explanation": "No assets to arrange.",
+        }
 
-            def add_sign(_item, x, y, _label):
-                add(queue.pop(0), x, y)
+    aisle_min, clearance_min, ext_strict, ext_permissive = _thresholds(rules)
+    fixed = [placement_polygon(p) for p in _column_placements(columns, partitions)]
 
-            _place_exit_signs(sign, egress, w, h, add_sign, [p["label"] for p in signs])
-        else:
-            for p in signs:
-                keep(p, "kept")
+    # Stable ID sorting helper
+    def _id_key(p):
+        pid = p.get("id") if isinstance(p, dict) else p
+        return (0, pid, "") if isinstance(pid, (int, float)) else (1, 0, str(pid))
 
-    for p in others:
-        keep(p, "kept")
+    # Step 1: Evaluate baseline layout
+    violating_ids, initial_violations = eval_placement_violations(
+        placements, w, h, doors, aisle_min, clearance_min, fixed=fixed, boundary=boundary
+    )
+    venue_issues = eval_venue_issues(w, h, doors, rules)
 
-    # Input order, so the caller can zip the result against what it sent.
-    return [by_id[p["id"]] for p in placements], notes
+    # If already compliant with placement rules, DO NOT TOUCH ANY ASSET
+    if not violating_ids:
+        explanation = (
+            "Current layout already satisfies all placement rules. No furniture movements required."
+            if not venue_issues else
+            "Current layout has no placement conflicts. Issues detected are fixed venue properties that cannot be resolved by moving furniture."
+        )
+        return [{**p, "moved": False} for p in placements], {
+            "count": len(placements),
+            "moved": 0,
+            "unchanged": len(placements),
+            "unplaced": [],
+            "kept": [p["label"] for p in placements],
+            "unresolved": [],
+            "no_useful_changes": True,
+            "venue_issues": venue_issues,
+            "explanation": explanation,
+        }
+
+    # Step 2: Resolve placement violations with minimal moves
+    by_id = {p["id"]: dict(p) for p in placements}
+    current_placements = [dict(p) for p in placements]
+
+    max_steps = len(placements) * 2
+    step_count = 0
+    while step_count < max_steps:
+        step_count += 1
+        curr_violating_ids, curr_violations = eval_placement_violations(
+            current_placements, w, h, doors, aisle_min, clearance_min, fixed=fixed, boundary=boundary
+        )
+        if not curr_violating_ids:
+            break
+
+        best_candidate = None
+
+        for pid in sorted(curr_violating_ids, key=_id_key):
+            item = next(p for p in current_placements if p["id"] == pid)
+            cat = item.get("category")
+            name = (item.get("name") or "").lower()
+
+            # Extinguisher move
+            if cat == "Signage & Safety" and "extinguisher" in name:
+                other_exts = [(p["x"] + p["w"]/2, p["y"] + p["h"]/2) for p in current_placements if p["id"] != pid and "extinguisher" in (p.get("name") or "").lower()]
+                scene = [p for p in current_placements if p["id"] != pid and p.get("category") in BLOCKING_CATEGORIES] + list(_column_placements(columns, partitions))
+                spot, _ = safe_wall_spot(item, other_exts, doors, w, h, scene, boundary=boundary)
+                if spot is None:
+                    continue
+                nx, ny = spot[0], spot[1]
+            else:
+                # Blocking item move: search nearest legal cell
+                others = [p for p in current_placements if p["id"] != pid]
+                preferred = (_snap(item["x"]), _snap(item["y"]))
+                spot = _place_near(preferred, item, others, doors, w, h, aisle_min, clearance_min, fixed=fixed, boundary=boundary)
+                if spot is None:
+                    continue
+                nx, ny = spot[0], spot[1]
+
+            orig_pos = (_snap(by_id[pid]["x"]), _snap(by_id[pid]["y"]))
+            dist = math.hypot(nx - orig_pos[0], ny - orig_pos[1])
+            hypo_placements = [p if p["id"] != pid else {**p, "x": nx, "y": ny} for p in current_placements]
+            hypo_violating_ids, _ = eval_placement_violations(
+                hypo_placements, w, h, doors, aisle_min, clearance_min, fixed=fixed, boundary=boundary
+            )
+            reduction = len(curr_violating_ids) - len(hypo_violating_ids)
+            if reduction > 0:
+                cand_score = (reduction, -dist)
+                if best_candidate is None or cand_score > best_candidate[0]:
+                    best_candidate = (cand_score, pid, nx, ny)
+
+        if best_candidate is None:
+            # Cannot reduce further by moving single assets
+            break
+
+        _, chosen_pid, nx, ny = best_candidate
+        for p in current_placements:
+            if p["id"] == chosen_pid:
+                p["x"], p["y"] = nx, ny
+                break
+
+    # Final evaluation
+    final_violating_ids, final_violations = eval_placement_violations(
+        current_placements, w, h, doors, aisle_min, clearance_min, fixed=fixed, boundary=boundary
+    )
+
+    # Check if we improved over baseline
+    if len(final_violating_ids) >= len(violating_ids):
+        # Could not improve: return baseline untouched
+        return [{**p, "moved": False} for p in placements], {
+            "count": len(placements),
+            "moved": 0,
+            "unchanged": len(placements),
+            "unplaced": [p["label"] for p in placements if p["id"] in violating_ids],
+            "kept": [p["label"] for p in placements if p["id"] not in violating_ids],
+            "unresolved": [p["label"] for p in placements if p["id"] in violating_ids],
+            "no_useful_changes": True,
+            "venue_issues": venue_issues,
+            "explanation": "Auto-Arrange could not find positions that improve the current layout without creating additional conflicts.",
+        }
+
+    # Format result
+    result = []
+    moved_count = 0
+    unresolved = []
+    for orig, curr in zip(placements, current_placements):
+        is_moved = (_snap(curr["x"]), _snap(curr["y"])) != (_snap(orig["x"]), _snap(orig["y"]))
+        if is_moved:
+            moved_count += 1
+        is_unresolved = curr["id"] in final_violating_ids
+        if is_unresolved:
+            unresolved.append(curr["label"])
+        result.append({
+            **curr,
+            "x": _snap(curr["x"]),
+            "y": _snap(curr["y"]),
+            "rotation": curr.get("rotation") or 0,
+            "moved": is_moved,
+            "unresolved": is_unresolved,
+        })
+
+    unchanged_count = len(placements) - moved_count
+    if not final_violating_ids:
+        explanation = f"Resolved all placement conflicts ({moved_count} asset(s) adjusted with minimal movement)."
+    else:
+        explanation = f"Resolved {len(violating_ids) - len(final_violating_ids)} placement conflict(s) with {moved_count} move(s). {len(unresolved)} asset(s) could not be safely repositioned."
+
+    notes = {
+        "count": len(placements),
+        "moved": moved_count,
+        "unchanged": unchanged_count,
+        "unplaced": unresolved,
+        "kept": [p["label"] for p in result if not p["moved"]],
+        "unresolved": unresolved,
+        "no_useful_changes": False,
+        "venue_issues": venue_issues,
+        "explanation": explanation,
+    }
+    return result, notes

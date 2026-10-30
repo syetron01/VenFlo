@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef } from 'react';
 import { Transformer } from 'react-konva';
 import { assetLabelPosition, readAssetTransform, transformPlacement, validTransformBox } from './assetTransform';
-import { fitsVenue } from '../../utils/venueGeometry';
+import { fitsVenue, hasAssetCollision } from '../../utils/venueGeometry';
 
-export default function AssetTransformControls({ placement, size, enabled, nodesRef, labelNodesRef,
+export default function AssetTransformControls({ placement, size, enabled, placements = [], nodesRef, labelNodesRef,
   sceneRef, dragLayerRef, previewRef, viewRef, room, onCommit, onActiveChange, onInvalid, scale = 25 }) {
   const ref = useRef(null);
   const sessionRef = useRef(null);
@@ -49,7 +49,8 @@ export default function AssetTransformControls({ placement, size, enabled, nodes
       sessionRef.current = null;
       if (!session) return;
       const after = transformPlacement(readAssetTransform(session.node, session.size, scale));
-      const valid=fitsVenue({x:after.AsstP_X,y:after.AsstP_Y,w:after.AsstP_Width,h:after.AsstP_Height,rotation:after.AsstP_Rotation},room);
+      const candidate = { x: after.AsstP_X, y: after.AsstP_Y, w: after.AsstP_Width, h: after.AsstP_Height, rotation: after.AsstP_Rotation, id: session.id };
+      const valid = fitsVenue(candidate, room) && !hasAssetCollision(candidate, placements, new Set([String(session.id)]));
       session.node.scale({ x: 1, y: 1 });
       session.nodes.sort((a, b) => a.index - b.index).forEach(({ node, parent, index }) => { node.moveTo(parent); node.zIndex(index); });
       previewRef.current?.clear();

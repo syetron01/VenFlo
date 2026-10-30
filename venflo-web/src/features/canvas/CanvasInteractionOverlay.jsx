@@ -4,7 +4,7 @@ import DragMeasureOverlay from './DragMeasureOverlay';
 
 // The pointer-rate preview owns its React state. Updating a guide or marquee
 // must not reconcile the assets, blueprint, catalog and properties panel.
-export default function CanvasInteractionOverlay({ ref, width, height, placements, scale }) {
+export default function CanvasInteractionOverlay({ ref, width, height, room, placements, scale }) {
   const [preview, setPreview] = useState({ measure: null, marquee: null });
   const pending = useRef(preview);
   const frame = useRef(null);
@@ -29,6 +29,6 @@ export default function CanvasInteractionOverlay({ ref, width, height, placement
   }, []);
   return <>
     {preview.marquee && <Rect {...preview.marquee} fill="rgba(26,43,109,0.08)" stroke="#1A2B6D" strokeWidth={1} strokeScaleEnabled={false} listening={false} />}
-    {preview.measure && <DragMeasureOverlay asset={preview.measure} width={width} height={height} placements={placements} scale={scale} />}
+    {preview.measure && <DragMeasureOverlay asset={preview.measure} width={width} height={height} room={room} placements={placements} scale={scale} />}
   </>;
 }

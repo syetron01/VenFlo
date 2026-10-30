@@ -23,7 +23,8 @@ WHERE frcode_metric = 'Occupant_Load_Factor';
 
 -- fr3: VenFlo design rule citation
 UPDATE firecoderule
-SET frcode_description = 'Exit access shall remain unobstructed at all times (RA 9514 RIRR 2019, Rule 10 sec 10.2.5.2). VenFlo design rule: keep a 1.5-meter clearance zone free of obstructions around every exit door.'
+SET frcode_compliancelevel = 'recommended',
+    frcode_description = 'Exit access shall remain unobstructed at all times (RA 9514 RIRR 2019, Rule 10 sec 10.2.5.2). VenFlo design rule: keep a 1.5-meter clearance zone free of obstructions around every exit door.'
 WHERE frcode_metric = 'Exit_Clearance_Min';
 
 -- fr5: RIRR citation
@@ -31,12 +32,13 @@ UPDATE firecoderule
 SET frcode_description = 'Exits shall be arranged so that travel distance to the nearest exit does not exceed 30 meters. Source: RA 9514 RIRR 2019, sec 10.2.5.'
 WHERE frcode_metric = 'Travel_Dist_Max';
 
--- fr6: flag pending verification
+-- fr6: RIRR citation
 UPDATE firecoderule
-SET frcode_description = 'Maximum travel distance to a fire extinguisher shall not exceed 23 meters (NFPA 10 Class A convention, 75 ft). NOTE: pending verification against RA 9514 RIRR 2019 portable-extinguisher provisions (excerpts show 10m Class B / 15m Class D).'
+SET frcode_description = 'Portable fire extinguishers shall be located so travel distance does not exceed limits in RA 9514 RIRR 2019 §10.2.6.9.G.2 Tables 7-8 (15m Class A outer ceiling / 10m strict Class B). Hazard classification and extinguisher ratings require physical verification.'
 WHERE frcode_metric = 'Extinguisher_Spacing_Max';
 
 -- fr7: RIRR citation
 UPDATE firecoderule
-SET frcode_description = 'Dead-end corridors shall not exceed 6.0 meters in depth. Source: RA 9514 RIRR 2019, Rule 10.'
+SET frcode_section = 'RA 9514 RIRR 2019 § 10.2.5.2.E',
+    frcode_description = 'Dead-end corridors shall not exceed 6.0 meters in depth. Source: RA 9514 RIRR 2019, Rule 10, Division 5, Section 10.2.5.2.E & Division 8, Section 10.2.8.2.D.'
 WHERE frcode_metric = 'DeadEnd_Corridor_Max';

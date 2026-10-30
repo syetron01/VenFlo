@@ -23,4 +23,4 @@ ALTER TABLE VenueCapture
     ADD COLUMN IF NOT EXISTS Capture_RefEstimated BOOLEAN NOT NULL DEFAULT FALSE;
 
 COMMENT ON COLUMN VenueCapture.Capture_RefEstimated IS
-    'TRUE when the calibration reference length was estimated by the vision model rather than confirmed against a published standard. Caps derived confidence and is surfaced in the BFP audit.';
+    'TRUE when the calibration reference length was estimated by the vision model rather than confirmed against a published standard. Caps derived confidence and is surfaced in the preliminary RA 9514 compliance report.';

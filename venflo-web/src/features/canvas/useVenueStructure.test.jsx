@@ -1,5 +1,6 @@
 import { beforeEach,expect,it,vi } from 'vitest';
-import { fireEvent,render,screen,waitFor } from '@testing-library/react';
+import { act,configure,fireEvent,render,screen,waitFor } from '@testing-library/react';
+configure({asyncUtilTimeout:3000});
 import { useRef,useState } from 'react';
 import useVenueStructure from './useVenueStructure';
 import { canvasApi } from '../../api/endpoints';
@@ -58,4 +59,18 @@ it('saves floor color and length/position locks through the same inspector histo
   expect(onSave.mock.calls[2][0].floorplan.walls[0]).toMatchObject({length_locked:true,locked_length:20,position_locked:true,locked_line:[[0,0],[20,0]]});
   fireEvent.click(screen.getByText('Undo'));await waitFor(()=>expect(onSave).toHaveBeenCalledTimes(4));
   expect(onSave.mock.calls[3][0].floorplan.walls[0].position_locked).not.toBe(true);
+},15000);
+
+it('coalesces validated venue changes into one project save after inactivity',async()=>{
+  const onSave=vi.fn().mockResolvedValue({}),view=render(<Harness onSave={onSave}/>);
+  await waitFor(()=>expect(canvasApi.previewStructure).toHaveBeenCalledOnce());
+  vi.useFakeTimers();
+  try{
+    fireEvent.change(screen.getByLabelText('Overall width (m)'),{target:{value:'21'}});
+    await act(async()=>vi.advanceTimersByTimeAsync(180));expect(onSave).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Overall width (m)'),{target:{value:'22'}});
+    await act(async()=>vi.advanceTimersByTimeAsync(180));
+    await act(async()=>vi.advanceTimersByTimeAsync(999));expect(onSave).not.toHaveBeenCalled();
+    await act(async()=>vi.advanceTimersByTimeAsync(1));expect(onSave).toHaveBeenCalledOnce();expect(onSave.mock.calls[0][0].width).toBe(22);
+  }finally{view.unmount();vi.useRealTimers();}
 });

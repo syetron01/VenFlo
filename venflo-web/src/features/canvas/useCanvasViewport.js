@@ -22,8 +22,8 @@ export function fitViewport(bounds, size, padding = 56) {
 
 export const isTypingTarget = (target) => Boolean(target?.closest?.('input, textarea, select, [contenteditable="true"], [role="textbox"]'));
 
-export default function useCanvasViewport(containerRef, panMode, enabled = true, onViewportFrame) {
-  const [view, setViewState] = useState({ zoom: 100, x: 0, y: 0 });
+export default function useCanvasViewport(containerRef, panMode, enabled = true, onViewportFrame, initialView) {
+  const [view, setViewState] = useState(initialView || { zoom: 100, x: 0, y: 0 });
   const viewRef = useRef(view);
   const [spacePressed, setSpacePressed] = useState(false);
   const spaceRef = useRef(false);

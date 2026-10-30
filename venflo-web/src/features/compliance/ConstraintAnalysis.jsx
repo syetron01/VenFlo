@@ -52,7 +52,7 @@ export default function ConstraintAnalysis() {
   // to change. Edited here, where the violation surfaces.
   const [showAutoResolve, setShowAutoResolve] = useState(false);
   const [showSaveVersion, setShowSaveVersion] = useState(false);
-  // AI Auto-Fix and the BFP audit export are Premium in the KB feature matrix.
+  // AI Auto-Fix and the preliminary RA 9514 report export are Premium in the KB feature matrix.
   const isFree = currentUser?.User_Tier === 'free';
   // Inverse of the last applied plan, kept only for this visit. Auto-resolve
   // can move a dozen items at once; putting that back by hand is not something
@@ -314,8 +314,8 @@ export default function ConstraintAnalysis() {
         Rprt_Type: 'Compliance Audit',
         Rprt_Format: 'PDF',
       });
-      await reportsApi.download(report.Rprt_ID, `BFP-Audit-${id}.pdf`);
-      setToast('BFP audit downloaded.');
+      await reportsApi.download(report.Rprt_ID, `Preliminary-RA9514-Report-${id}.pdf`);
+      setToast('Preliminary RA 9514 report downloaded.');
     } catch (err) {
       setToast(err.message || 'Could not generate the audit.');
     } finally {
@@ -394,7 +394,7 @@ export default function ConstraintAnalysis() {
             title={isFree ? 'Premium feature — upgrade in Account Settings' : undefined}
             className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-venflo-blue-light disabled:opacity-60">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="white" strokeWidth="1.6"/><path d="M9 13h6M9 17h6" stroke="white" strokeWidth="1.6" strokeLinecap="round"/></svg>
-            {exporting ? 'Generating…' : `${isFree ? '🔒 ' : ''}Export BFP-Compliant Audit (PDF)`}
+            {exporting ? 'Generating…' : `${isFree ? '🔒 ' : ''}Export Preliminary RA 9514 Report (PDF)`}
           </button>
         </div>
       </div>

@@ -25,7 +25,7 @@ const TIER_META: Record<AutoResolveTier, { title: string; blurb: string }> = {
   },
   venue: {
     title: 'Changes to the venue',
-    blurb: 'These edit the blueprint. Tick one only if it matches the real room — the BFP audit will describe it as fact.',
+    blurb: 'These edit the blueprint. Tick one only if it matches the real room — the preliminary RA 9514 report will describe it as fact.',
   },
   event: {
     title: 'Changes to the event',

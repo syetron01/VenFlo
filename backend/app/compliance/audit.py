@@ -96,6 +96,23 @@ def assemble_audit_data(project, inputs, violations, summary, evacuation):
             "citation": (getattr(rule, "Frcode_Section", None) or "RA 9514 RIRR 2019"),
         })
 
+    assumptions = [
+        "Evaluation is a preliminary digital layout check against evaluated provisions of Republic Act No. 9514 and its 2019 Revised IRR. It is NOT an official Bureau of Fire Protection (BFP) inspection, clearance, or certification.",
+        f"Occupancy classification evaluated as {summary.get('occupancy_class_label') or 'Assembly (A-1)'} with load factor {load_factor:.2f} m²/person (RA 9514 RIRR §10.2.8.1.A).",
+        "Layout evaluated under non-sprinklered baseline requirements (46 m travel distance maximum, 1/2 diagonal exit separation). Extended limits require verified automatic fire suppression.",
+        "Door opening dimensions represent nominal clear opening as modeled by user; net clear width at 90° swing must be field-verified.",
+        "Portable fire extinguishers evaluated for 15 m outer ceiling walk distance; physical UL ratings, hazard classification, and mounting heights require on-site verification.",
+    ]
+    unchecked_requirements = [
+        "Fire alarm and detection systems (smoke/heat detectors, manual pull stations, alarm notification appliances) under RA 9514 RIRR §10.2.6.6.",
+        "Automatic fire suppression / sprinkler hydraulic calculations, pipe sizing, and head coverage under RA 9514 RIRR §10.2.6.7.",
+        "Emergency lighting levels (minimum 10.7 lux / 1 foot-candle along path of egress) and emergency power backup under RA 9514 RIRR §10.2.5.11.",
+        "Exit sign illumination, tactile signage, directional signs, and continuous battery/generator power under RA 9514 RIRR §10.2.5.12.",
+        "Door hardware, panic hardware latching, self-closing devices, and door swing direction under RA 9514 RIRR §10.2.5.3.B.",
+        "Interior finish flame-spread ratings, curtain fire-retardancy certifications, and stage drapery flammability under RA 9514 RIRR §10.2.8.3.",
+        "Fire extinguisher physical inspection tags, hydrostatic test dates, nozzle condition, and wall mounting bracket heights under RA 9514 RIRR §10.2.6.9.",
+    ]
+
     pdf_data = {
         "project": {
             "name": project.Proj_Name,
@@ -106,7 +123,7 @@ def assemble_audit_data(project, inputs, violations, summary, evacuation):
         },
         "summary": {
             "score": summary.get("score"),
-            "assessment_complete":summary.get('assessment_complete',True),
+            "assessment_complete": summary.get('assessment_complete', True),
             "occupant_load": summary.get("occupant_load"),
             "max_occupant_load": summary.get("max_occupant_load", int(summary.get("floor_area", width * height) / load_factor) if load_factor else None),
             # Without the classification, the maximum occupant load is a number
@@ -120,6 +137,8 @@ def assemble_audit_data(project, inputs, violations, summary, evacuation):
         "load_factor": load_factor,
         "rule_count": len(rules),
         "evacuation": evacuation,
+        "assumptions": assumptions,
+        "unchecked_requirements": unchecked_requirements,
     }
     return pdf_data, summarize_audit_meta(project, summary, findings)
 

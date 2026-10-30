@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_HEIGHT, DEFAULT_WIDTH, doorOrientation, resolveVenueGeometry, fitsVenue, openingSegment, partitionPolygons } from './venueGeometry';
+import {
+  DEFAULT_HEIGHT, DEFAULT_WIDTH, doorOrientation, resolveVenueGeometry, fitsVenue,
+  nearestValidPlacement, openingSegment, partitionPolygons, placementsOverlap, hasAssetCollision
+} from './venueGeometry';
 
 describe('doorOrientation', () => {
   it('uses compiled wall solids and holes and preserves internal opening segments',()=>{
@@ -60,6 +63,13 @@ describe('actual venue geometry',()=>{
     const floor={...geometry,columns:[{x:1,y:1,width:2,height:2,shape:'circle'}]};
     expect(fitsVenue({x:1,y:1,w:.1,h:.1},floor)).toBe(true);
     expect(fitsVenue({x:1.8,y:1.8,w:.2,h:.2},floor)).toBe(false);
+  });
+  it('relocates an asset stranded outside a diagonal wall back inside the floor mesh',()=>{
+    const mesh={type:'Polygon',coordinates:[[[0,0],[25,0],[0,20],[0,0]]]};
+    const triangle={width:25,height:20,boundary:{walkable:mesh,placement:mesh}};
+    expect(fitsVenue({x:18,y:12,w:2,h:2,rotation:0},triangle)).toBe(false);
+    const moved=nearestValidPlacement({x:18,y:12,w:2,h:2,rotation:0},triangle);
+    expect(fitsVenue({x:moved.x,y:moved.y,w:2,h:2,rotation:0},triangle)).toBe(true);
   });
 });
 
@@ -138,5 +148,56 @@ describe('resolveVenueGeometry', () => {
 
     expect(resolved.boundary.kind).toBe('polygon');
     expect(resolved.limitations.some((line) => /bounding rectangle/.test(line))).toBe(false);
+  });
+});
+
+describe('placement collision and anti-stacking', () => {
+  it('detects axis-aligned overlapping placements', () => {
+    const a = { x: 2, y: 2, w: 2, h: 2, rotation: 0 };
+    const b = { x: 3, y: 3, w: 2, h: 2, rotation: 0 };
+    expect(placementsOverlap(a, b)).toBe(true);
+    expect(placementsOverlap(b, a)).toBe(true);
+  });
+
+  it('permits touching edges without counting them as overlapping', () => {
+    const a = { x: 2, y: 2, w: 2, h: 2, rotation: 0 };
+    const rightAdjacent = { x: 4, y: 2, w: 2, h: 2, rotation: 0 };
+    const bottomAdjacent = { x: 2, y: 4, w: 2, h: 2, rotation: 0 };
+    expect(placementsOverlap(a, rightAdjacent)).toBe(false);
+    expect(placementsOverlap(a, bottomAdjacent)).toBe(false);
+  });
+
+  it('detects rotated footprint overlap correctly using SAT', () => {
+    // 2x2 box centered at (3, 3) rotated 45 degrees
+    const rotated = { x: 2, y: 2, w: 2, h: 2, rotation: 45 };
+    // Another box overlapping one of the diamond corners
+    const overlapping = { x: 3.5, y: 3, w: 1, h: 1, rotation: 0 };
+    // Another box clear of the diamond
+    const clear = { x: 5, y: 5, w: 1, h: 1, rotation: 0 };
+    expect(placementsOverlap(rotated, overlapping)).toBe(true);
+    expect(placementsOverlap(rotated, clear)).toBe(false);
+  });
+
+  it('detects collisions across placements list and respects excludeIds', () => {
+    const existing = [
+      { AsstP_ID: 101, AsstP_X: 2, AsstP_Y: 2, AsstP_Width: 2, AsstP_Height: 2, AsstP_Rotation: 0 },
+      { AsstP_ID: 102, AsstP_X: 8, AsstP_Y: 8, AsstP_Width: 2, AsstP_Height: 2, AsstP_Rotation: 0 },
+    ];
+    const candidate = { x: 2.5, y: 2.5, w: 1, h: 1, rotation: 0 };
+    expect(hasAssetCollision(candidate, existing)).toBe(true);
+    expect(hasAssetCollision(candidate, existing, new Set(['101']))).toBe(false);
+    expect(hasAssetCollision({ x: 5, y: 5, w: 1, h: 1, rotation: 0 }, existing)).toBe(false);
+  });
+
+  it('finds a clear placement that does not overlap existing assets', () => {
+    const room = { width: 10, height: 10 };
+    const existing = [
+      { AsstP_ID: 1, AsstP_X: 4, AsstP_Y: 4, AsstP_Width: 2, AsstP_Height: 2, AsstP_Rotation: 0 },
+    ];
+    // Dropping or placing directly on top of the existing asset
+    const placedOnTop = { x: 4.5, y: 4.5, w: 2, h: 2, rotation: 0 };
+    const clearSpot = nearestValidPlacement(placedOnTop, room, existing);
+    expect(fitsVenue(clearSpot, room)).toBe(true);
+    expect(hasAssetCollision({ ...placedOnTop, x: clearSpot.x, y: clearSpot.y }, existing)).toBe(false);
   });
 });

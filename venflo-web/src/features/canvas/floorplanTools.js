@@ -64,16 +64,18 @@ export function addRoomPreset(graph,shape,point,w,h,compiled) {
 }
 
 export function moveNodes(graph,changes,spaces=[]) {
-  const next=clone(graph),old=new Map(graph.nodes.map(n=>[n.id,n]));
-  next.nodes=next.nodes.map(n=>changes[n.id]?{...n,...changes[n.id]}:n);
-  for(const opening of next.openings){const w=next.walls.find(w=>w.id===opening.wall_id);if(!changes[w.start]&&!changes[w.end])continue;
-    const[a,b]=wallEnds(next,w),oa=old.get(w.start),ob=old.get(w.end),before=Math.hypot(ob.x-oa.x,ob.y-oa.y),after=Math.hypot(b.x-a.x,b.y-a.y);
-    opening.position=Math.round(opening.position*after/before*10000)/10000;
-  }
-  for(const s of next.spaces){
-    const ring=spaces.find(room=>room.id===s.id)?.polygon?.coordinates?.[0];if(!ring)continue;
+  const old=new Map(graph.nodes.map(n=>[n.id,n]));
+  const nodes=graph.nodes.map(n=>changes[n.id]?{...n,...changes[n.id]}:n);
+  const byId=new Map(nodes.map(n=>[n.id,n]));
+  const openings=graph.openings.map(opening=>{
+    const w=graph.walls.find(w=>w.id===opening.wall_id);if(!changes[w.start]&&!changes[w.end])return opening;
+    const a=byId.get(w.start),b=byId.get(w.end),oa=old.get(w.start),ob=old.get(w.end),before=Math.hypot(ob.x-oa.x,ob.y-oa.y),after=Math.hypot(b.x-a.x,b.y-a.y);
+    return {...opening,position:Math.round(opening.position*after/before*10000)/10000};
+  });
+  const nextSpaces=graph.spaces.map(s=>{
+    const ring=spaces.find(room=>room.id===s.id)?.polygon?.coordinates?.[0];if(!ring)return s;
     const mapped=ring.map(p=>{const n=graph.nodes.find(n=>Math.hypot(n.x-p[0],n.y-p[1])<.01);return n&&changes[n.id]?[changes[n.id].x,changes[n.id].y]:p;});
-    if(mapped.every((p,i)=>p===ring[i]))continue;
+    if(mapped.every((p,i)=>p===ring[i]))return s;
     const dx=mapped.reduce((sum,p,i)=>sum+p[0]-ring[i][0],0)/mapped.length,dy=mapped.reduce((sum,p,i)=>sum+p[1]-ring[i][1],0)/mapped.length;
     let candidate=[s.seed[0]+dx,s.seed[1]+dy];
     if(!pointInOutline(candidate,mapped)){
@@ -81,9 +83,9 @@ export function moveNodes(graph,changes,spaces=[]) {
       for(let iy=1;iy<10&&!found;iy++)for(let ix=1;ix<10&&!found;ix++){const p=[Math.min(...xs)+(Math.max(...xs)-Math.min(...xs))*ix/10,Math.min(...ys)+(Math.max(...ys)-Math.min(...ys))*iy/10];if(pointInOutline(p,mapped))found=p;}
       if(found)candidate=found;
     }
-    s.seed=candidate;
-  }
-  return next;
+    return {...s,seed:candidate};
+  });
+  return {...graph,nodes,openings,spaces:nextSpaces};
 }
 export function removeEntity(graph,selection) {
   const next=clone(graph);if(!selection)return next;

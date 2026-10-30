@@ -56,7 +56,7 @@ For a given task, read the relevant KB file(s) before writing code or answering:
 - **AI:** Gemini API (vision + chat), OpenCV (geometry), heuristic constraint solver (placement), Social Force Model agent-based simulation (crowds), Space Syntax Engine (accessibility)
 - **Users:** Event Planner (primary) and System Administrator. Fire Safety Officials and Event Attendees were surveyed but are not platform users
 - **Scope:** MICE events only. Indoor enclosed venues. Single-room rectangular/near-rectangular for camera capture
-- **Tiers:** Free (2 projects, manual setup, no simulation, no export) vs. Premium (unlimited, AI capture, simulation, auto-fix, BFP audit export)
+- **Tiers:** Free (2 projects, manual setup, no simulation, no export) vs. Premium (unlimited, AI capture, simulation, auto-fix, preliminary RA 9514 report export)
 - **Timeline:** 10 sprints, June–November 2026. Currently in development phase (Aug–Nov 2026)
 
 ## Task Conventions
@@ -78,7 +78,7 @@ For a given task, read the relevant KB file(s) before writing code or answering:
 - Web: React.js + Tailwind CSS + Konva.js (2D canvas) + Redux (state)
 - Mobile: React Native + Expo + Redux
 - Mobile is view-only for layouts (no drag-drop editing, no simulation)
-- Free tier gates: max 2 projects, no AI capture, standard assets only, no simulation, no BFP export
+- Free tier gates: max 2 projects, no AI capture, standard assets only, no simulation, no RA 9514 report export
 
 ### When writing AI/algorithm code:
 - Compliance engine is deterministic (rule-based), not ML

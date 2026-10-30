@@ -1,7 +1,7 @@
 -- 008_occupancy_classification.sql
 --
 -- Occupant load factor depends on how a room is used, not just how big it is.
--- RA 9514's RIRR (following NFPA 101 Table 7.3.1.2) gives assembly occupancy
+-- RA 9514 RIRR 2019 Rule 10, Division 8, Section 10.2.8.1 gives assembly occupancy
 -- two very different factors:
 --
 --   Assembly, concentrated       (standing / no tables)  0.65 sqm per person
@@ -17,7 +17,7 @@
 --   1. FireCodeRule rows can be scoped to an occupancy classification, so the
 --      admin rule manager can hold one factor per classification.
 --   2. A project records which classification it was checked under, so the
---      exported BFP audit can state it and an inspector can verify the number.
+--      exported preliminary RA 9514 report can state it and an inspector can verify the number.
 --
 -- Mercantile and Business classifications are deliberately NOT seeded: VenFlo's
 -- scope is MICE events (conferences, trade exhibitions), which are assembly

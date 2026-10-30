@@ -5,7 +5,7 @@ import { loadArtwork, resolveArtwork } from '../../utils/assetArtwork';
 /** Draw inside the parent's existing rotation/drag group. Units are pixels.
  * The hit area and selected outline always use the physical footprint.
  */
-function AssetSprite({ asset, width, height, selected = false, label = '', showLabel = true, muted = false, stretchArtwork = false }) {
+function AssetSprite({ asset, width, height, selected = false, invalid = false, hovered = false, label = '', showLabel = true, muted = false, stretchArtwork = false }) {
   const artwork = resolveArtwork(asset);
   const src = artwork?.src;
   const [loaded, setLoaded] = useState(null);
@@ -22,14 +22,17 @@ function AssetSprite({ asset, width, height, selected = false, label = '', showL
   const hasLabel = showLabel && label && width >= 38 && height >= 18;
   return (
     <Group>
-      <Rect width={width} height={height} fill="transparent" />
+      <Rect width={width} height={height} fill="transparent" perfectDrawEnabled={false} />
       {img ? <KonvaImage image={img} x={(width - iw) / 2} y={(height - ih) / 2}
-        width={iw} height={ih} opacity={muted ? 0.7 : 1} listening={false} />
-        : <Rect width={width} height={height} fill={color + '1F'} stroke="#536274" strokeWidth={1} cornerRadius={2} listening={false} />}
-      {selected && <Rect width={width} height={height} stroke="#1A2B6D" strokeWidth={2}
-        dash={[4, 2]} listening={false} />}
+        width={iw} height={ih} opacity={muted ? 0.7 : 1} perfectDrawEnabled={false} listening={false} />
+        : <Rect width={width} height={height} fill={color + '1F'} stroke="#536274" strokeWidth={1} cornerRadius={2} perfectDrawEnabled={false} listening={false} />}
+      {hovered && !selected && !invalid && <Rect width={width} height={height} stroke="#3366D7" strokeWidth={1.5} opacity={0.75} perfectDrawEnabled={false} listening={false} />}
+      {selected && !invalid && <Rect width={width} height={height} stroke="#1A2B6D" strokeWidth={2}
+        dash={[4, 2]} perfectDrawEnabled={false} listening={false} />}
+      {invalid && <Rect width={width} height={height} fill="rgba(211,59,59,0.12)" stroke="#D33B3B" strokeWidth={2}
+        dash={[4, 2]} perfectDrawEnabled={false} listening={false} />}
       {hasLabel && <Group y={height + 2} listening={false}>
-        <Rect width={width} height={12} fill="white" opacity={0.9} cornerRadius={2} />
+        <Rect width={width} height={12} fill="white" opacity={0.9} cornerRadius={2} perfectDrawEnabled={false} />
         <Text text={label} fontSize={9} fill="#253246" width={width} height={12}
           align="center" verticalAlign="middle" wrap="none" ellipsis />
       </Group>}

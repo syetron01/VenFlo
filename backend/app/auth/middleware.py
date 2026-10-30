@@ -128,7 +128,7 @@ def require_premium(current_user: User = Depends(get_current_user)) -> User:
     (22-chapter3-storyboard.md): a free account gets manual layout, the
     standard asset library and the real-time compliance auditor, but not
     AI venue capture, the heuristic solver, AI auto-fix, crowd simulation,
-    flow analytics or the BFP audit export.
+    flow analytics or the preliminary RA 9514 report export.
 
     402 rather than 403: the account is authenticated and permitted, it
     simply has not paid for this feature. The client keys its upgrade

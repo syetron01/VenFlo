@@ -58,7 +58,7 @@ const assistantSlice = createSlice({
         || action.type === assistantUndoAsync.fulfilled.type,
       (state, action) => {
         const res = action.payload || {};
-        if (res.changed === false) return;   // a question changed nothing
+        if (res.changed === false || res.preview === true) return;
         state.turnSeq += 1;
         state.lastTurn = {
           venue: res.venue ?? null,

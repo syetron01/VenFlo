@@ -98,6 +98,7 @@ Allowed assets (use the exact string, or null):
 Allowed location kinds:
   {{"kind": "point"}}                     the planner said "here"/"there"
   {{"kind": "near", "target": <asset>}}   beside an existing asset
+  {{"kind": "door", "door": "entrance"|"exit"}}
   {{"kind": "wall", "wall": "top"|"bottom"|"left"|"right"}}
   {{"kind": "region", "region": "front"|"back"|"centre"|"left"|"right"}}
   {{"kind": "anywhere"}}
@@ -165,6 +166,9 @@ Rules:
 "20 by 15 m, entrance south, exit north" is a single set_room, not three.
 - "count" is a quantity of furniture. A headcount ("150 guests") goes in \
 "guests" and leaves "count" null.
+- A generic request such as "place some assets for an event" does not name a \
+library item or specify enough to choose one. Return "unknown" with asset null; \
+never invent an asset name or treat the word "None" as an asset.
 - Use null for "count" when no quantity is stated — the solver will work out \
 how many are needed.
 - Use "set_room" when the planner is telling you about the venue itself — its \
@@ -214,22 +218,79 @@ Recent conversation:
 Question: {question}
 
 Rules you must follow:
+- Republic Act No. 9514 (Fire Code of the Philippines of 2008) is the sole statutory \
+legal basis, implemented through its 2019 Revised IRR (RIRR). NFPA standards carry no \
+independent legal authority in the Philippines and must never be cited as an independent legal basis.
+- Never claim that VenFlo certifies, approves, or guarantees BFP compliance. Frame \
+findings as preliminary layout checks against evaluated RA 9514 provisions.
+- Distinguish statutory requirements from VenFlo design recommendations (such as the \
+1.5 m exit clearance buffer). Present design rules as recommendations, never as statutory breaches.
+- Where required inputs are missing or applicability cannot be established (such as \
+fire extinguisher physical ratings/mounting or partition dead ends), explicitly state that \
+the provision requires on-site verification instead of passing or failing it.
 - Use only numbers that appear in the facts. Never estimate, round differently \
 or infer a figure that is not there.
 - Answer questions about any fact in the current layout or any fire-code rule \
-  in the supplied rule and knowledge-base context; do not require the question \
-  to match a fixed keyword list.
-- Cite the relevant rule or knowledge-base section when available.
+in the supplied rule and knowledge-base context; do not require the question \
+to match a fixed keyword list.
+- Cite the relevant RA 9514 RIRR section when quoting thresholds.
 - Clearly distinguish a rule the engine checks from a code topic it does not \
-  evaluate. Do not imply an unimplemented check passed.
+evaluate. Do not imply an unimplemented check passed.
 - If a placement or required detail is missing from the supplied facts, say it \
-  is not recorded instead of guessing.
+is not recorded instead of guessing.
 - If the facts do not answer the question, say so plainly and name what you can \
 answer instead. Do not speculate about the venue or the fire code.
 - You cannot change the layout. Never tell the planner to move, add or remove \
 assets — say where in VenFlo that is done instead.
 - Two to four sentences. Plain professional English, no markdown, no bullet \
 lists, no greeting."""
+
+
+CONVERSATION_TURN_PROMPT = """You are the structured turn interpreter for VenFlo's \
+conversational event-planning assistant. Interpret the planner's latest message \
+in the context of the ongoing planning session.
+
+You do NOT decide what actions are allowed, what information is missing, or where \
+assets are placed on the floor plan. Backend logic makes all decisions and runs \
+the constraint solver.
+
+Allowed turn_kind values:
+  greeting          a greeting such as "hello", "hi", "good morning"
+  broad_request     a vague request to add or set up assets without naming a specific asset or event
+  provide_details   providing event details (event type, attendee count, seating preference, must-have assets)
+  approve_proposal  explicitly approving or applying the current pending layout proposal
+  reject_proposal   cancelling or discarding the current pending layout proposal
+  direct_command    an explicit layout command (add/remove/move/clear/rearrange/set_room)
+  ask_question      a question about the layout, capacity, compliance, or simulation
+  unknown           cannot tell
+
+Allowed library assets (use exact string or null; NEVER use "None" as a string):
+{assets}
+
+Known session state:
+{session}
+
+Room context:
+{context}
+
+Recent conversation:
+{history}
+
+Planner's message:
+{message}
+
+Return ONLY a JSON object, no prose and no code fence:
+{{
+  "turn_kind": "<one of the allowed turn_kind values>",
+  "facts": {{
+    "event_type": "<e.g. board meeting, conference, banquet, seminar, workshop, cocktail reception, exhibition, or null>",
+    "attendee_count": <integer 1-5000 if explicitly stated by the planner in this turn, else null>,
+    "attendee_noun": "<e.g. officials, guests, delegates, attendees, or null>",
+    "seating_preference": "<exact library asset name if stated, else null>",
+    "requested_assets": ["<exact library asset names explicitly requested>"],
+    "unavailable_assets": ["<asset names the planner asked for that are NOT in the library>"]
+  }}
+}}"""
 
 
 async def _call(prompt, temperature=0.0):
@@ -295,6 +356,32 @@ async def parse_intent(message, history, context):
         # A parser outage is not an outage of the feature: the caller keeps the
         # deterministic reading. Logged so it is visible, not silent.
         logger.warning("assistant intent parse fell back to patterns: %s", exc)
+        return None
+
+
+async def interpret_turn(message, history, context, session_state=None, available_assets=None):
+    """Interpret a conversational turn into structured JSON for backend validation, or None."""
+    if not available():
+        return None
+    asset_list = list(available_assets) if available_assets else list(ASSET_NAMES)
+    prompt = CONVERSATION_TURN_PROMPT.format(
+        assets="\n".join(f"  {name}" for name in asset_list),
+        session=json.dumps(session_state or {}, indent=2)[:1500],
+        context=json.dumps(context or {}, indent=2)[:2000],
+        history=_history_block(history),
+        message=json.dumps(message)[:1000],
+    )
+    try:
+        raw = await _call(prompt, temperature=0.0)
+        cleaned = re.sub(r"^```(?:json)?|```$", "", raw.strip(), flags=re.M).strip()
+        match = re.search(r"\{.*\}", cleaned, re.S)
+        if not match:
+            return None
+        parsed = json.loads(match.group(0))
+        return parsed if isinstance(parsed, dict) else None
+    except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError,
+            json.JSONDecodeError) as exc:
+        logger.warning("assistant turn interpretation fell back to deterministic rules: %s", exc)
         return None
 
 

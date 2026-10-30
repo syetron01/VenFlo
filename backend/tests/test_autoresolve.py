@@ -5,7 +5,7 @@ engine raises has a mechanical fix. The safety-critical property is that fixes
 which assert something about the real venue or the real event are tiered
 `venue`/`event`, carry an `asserts` string, and are never selected by default.
 Silently widening a doorway to make a score read 100% would hand the planner a
-BFP audit describing a building that does not exist.
+compliance report describing a building that does not exist.
 
 Run with:  .venv/Scripts/python.exe -m pytest tests/ -v
 """

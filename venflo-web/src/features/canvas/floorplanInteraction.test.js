@@ -96,4 +96,9 @@ describe('recorded structural gestures',()=>{
     expect(result.spaces).toHaveLength(1);expect(result.walls).toHaveLength(4);expect(result.openings).toEqual([]);
     expect(roomFaces(result)).toHaveLength(1);expect(()=>removeRoom(result,result.spaces[0].id)).toThrow(/at least one/);
   });
+  it('closes wall corners with join patches in previewBoundary',()=>{
+    const graph=square(),faces=roomFaces(graph),boundary=previewBoundary(graph,faces);
+    const totalSolids=boundary.architecture.walls.reduce((sum,w)=>sum+w.solids.length,0);
+    expect(totalSolids).toBeGreaterThan(4);
+  });
 });

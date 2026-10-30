@@ -94,7 +94,7 @@ export async function apiFetch<T = unknown>(path: string, options: FetchOptions 
 }
 
 /**
- * Authenticated binary download (BFP audit PDF, simulation CSV) into the app
+ * Authenticated binary download (RA 9514 report PDF, simulation CSV) into the app
  * cache, returning a `file://` URI ready for expo-sharing. `expo/fetch` is
  * used because RN's fetch cannot hand back bytes efficiently.
  */

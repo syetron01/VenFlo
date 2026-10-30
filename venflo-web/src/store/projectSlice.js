@@ -195,18 +195,35 @@ export const removePlacementAsync = createAsyncThunk(
 export const autoArrangeAsync = createAsyncThunk(
   'projects/autoArrangeAsync',
   // Takes a bare project id (arrange what is on the canvas) or
-  // `{ projectId, generate: true }` (synthesise a layout from the headcount).
+  // `{ projectId, generate: true }` (synthesise a layout from the headcount) or
+  // `{ projectId, preview: true }` or `{ projectId, apply: true, body }`.
   async (arg, { rejectWithValue }) => {
-    const { projectId, generate = false } = typeof arg === 'object' && arg !== null ? arg : { projectId: arg };
+    const {
+      projectId,
+      generate = false,
+      preview = false,
+      apply = false,
+      body = null,
+    } = typeof arg === 'object' && arg !== null ? arg : { projectId: arg };
     try {
       // The solver returns its own compliance verdict and whatever it could
       // not fit, alongside the placements — see canvas/router.auto_arrange.
-      const res = await canvasApi.autoArrange(projectId, { generate });
+      const res = await canvasApi.autoArrange(projectId, { generate, preview, apply, body });
       return {
         projectId,
+        preview: Boolean(res.preview),
+        applied: Boolean(res.applied),
         placements: (res.placements || []).map(normalizePlacement),
         summary: res.summary || null,
+        before_summary: res.before_summary || null,
+        after_summary: res.after_summary || null,
         notes: res.notes || null,
+        diff: res.diff || null,
+        stats: res.stats || null,
+        no_useful_changes: Boolean(res.no_useful_changes),
+        explanation: res.explanation || '',
+        layout_fingerprint: res.layout_fingerprint || null,
+        venue_issues: res.venue_issues || [],
       };
     } catch (err) {
       return rejectWithValue(err.message);
@@ -216,12 +233,17 @@ export const autoArrangeAsync = createAsyncThunk(
 
 export const assistantChatAsync = createAsyncThunk(
   'projects/assistantChatAsync',
-  async ({ projectId, message, history, focus, previous, screen }, { rejectWithValue }) => {
+  async ({ projectId, message, history, focus, previous, screen, preview = false, approve, proposal_id, layout_fingerprint }, { rejectWithValue }) => {
     try {
-      const res = await assistantApi.chat(projectId, { message, history, focus, previous, screen });
+      const payload = { message, history, focus, previous, screen, preview };
+      if (approve !== undefined) payload.approve = approve;
+      if (proposal_id !== undefined) payload.proposal_id = proposal_id;
+      if (layout_fingerprint !== undefined) payload.layout_fingerprint = layout_fingerprint;
+      const res = await assistantApi.chat(projectId, payload);
       return {
         projectId,
         ...res,
+        preview: Boolean(res?.preview),
         placements: (res.placements || []).map(normalizePlacement),
       };
     } catch (err) {
@@ -238,6 +260,7 @@ export const assistantUndoAsync = createAsyncThunk(
       return {
         projectId,
         ...res,
+        preview: Boolean(res?.preview),
         placements: (res.placements || []).map(normalizePlacement),
       };
     } catch (err) {
@@ -448,13 +471,24 @@ const projectSlice = createSlice({
       })
       // autoArrangeAsync
       .addCase(autoArrangeAsync.fulfilled, (state, action) => {
-        state.placements[action.payload.projectId] = action.payload.placements;
+        if (!action.payload.preview) {
+          state.placements[action.payload.projectId] = action.payload.placements;
+        }
         // Kept so Review & Confirm can report what the solver actually
         // achieved instead of asserting success.
         state.solverResult = {
           projectId: action.payload.projectId,
           summary: action.payload.summary,
+          before_summary: action.payload.before_summary,
+          after_summary: action.payload.after_summary,
           notes: action.payload.notes,
+          preview: action.payload.preview,
+          diff: action.payload.diff,
+          stats: action.payload.stats,
+          no_useful_changes: action.payload.no_useful_changes,
+          explanation: action.payload.explanation,
+          layout_fingerprint: action.payload.layout_fingerprint,
+          venue_issues: action.payload.venue_issues,
         };
       })
       // clearCanvasAsync
@@ -469,7 +503,8 @@ const projectSlice = createSlice({
         (action) => action.type === assistantChatAsync.fulfilled.type
           || action.type === assistantUndoAsync.fulfilled.type,
         (state, action) => {
-          const { projectId, placements, summary, changed } = action.payload;
+          const { projectId, placements, summary, changed, preview } = action.payload || {};
+          if (preview) return;
           if (placements) state.placements[projectId] = placements;
           // A question changes nothing, so it must not overwrite the verdict
           // the Review screen is showing for the generated layout.

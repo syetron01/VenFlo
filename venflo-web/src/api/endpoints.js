@@ -112,8 +112,19 @@ export const canvasApi = {
 
   // Default arranges what is on the canvas; `generate` asks the solver to
   // synthesise a layout from the headcount instead (Dashboard create flow).
-  autoArrange: (projId, { generate = false } = {}) =>
-    apiFetch(`/canvas/projects/${projId}/auto-arrange${generate ? '?generate=true' : ''}`, { method: 'POST' }),
+  // `preview=true` returns proposed moves without saving to DB.
+  // `apply=true` commits the previewed positions after verifying fingerprint.
+  autoArrange: (projId, { generate = false, preview = false, apply = false, body = null } = {}) => {
+    const params = new URLSearchParams();
+    if (generate) params.append('generate', 'true');
+    if (preview) params.append('preview', 'true');
+    if (apply) params.append('apply', 'true');
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return apiFetch(`/canvas/projects/${projId}/auto-arrange${qs}`, {
+      method: 'POST',
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  },
 };
 
 // ================================================================
@@ -158,7 +169,7 @@ export const complianceApi = {
     }),
 
   // Streams a PDF attachment — must not go through apiFetch (JSON).
-  exportAudit: (projId) => apiDownload(`/compliance/projects/${projId}/audit`, 'BFP-Audit.pdf'),
+  exportAudit: (projId) => apiDownload(`/compliance/projects/${projId}/audit`, 'Preliminary-RA9514-Report.pdf'),
 };
 
 // ================================================================
@@ -237,9 +248,9 @@ export const assistantApi = {
   // coordinate the assistant ever receives, and it comes from the planner.
   // `previous` is the last turn's parsed command, so "add two more" knows what
   // "more" means; the server keeps no session of its own.
-  chat: (projId, { message, history = [], focus = null, previous = null, screen = null }) =>
+  chat: (projId, { message, history = [], focus = null, previous = null, screen = null, preview = false }) =>
     apiFetch(`/assistant/projects/${projId}/chat`, {
-      method: 'POST', body: { message, history, focus, previous, screen },
+      method: 'POST', body: { message, history, focus, previous, screen, preview },
     }),
 
   // Reverses one turn using the inverse the server handed back with it.

@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
  * Full-screen stand-in for a Premium-only screen.
  *
  * The KB feature matrix puts AI venue capture, the heuristic solver, AI
- * auto-fix, crowd simulation, flow analytics and the BFP audit export behind
+ * auto-fix, crowd simulation, flow analytics and the preliminary RA 9514 report export behind
  * the Premium tier. The backend enforces all of them with a 402, so this is
  * not the access control — it exists so a free planner is told what the
  * feature is and where to enable it, instead of walking into a failed request.

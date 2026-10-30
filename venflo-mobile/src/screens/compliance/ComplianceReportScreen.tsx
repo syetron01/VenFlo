@@ -187,12 +187,12 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
       });
       setBanner({
         tone: 'success',
-        message: result === 'cached' ? 'Audit PDF saved to the app cache.' : 'BFP audit generated and shared.',
+        message: result === 'cached' ? 'Report PDF saved to the app cache.' : 'Preliminary RA 9514 report generated and shared.',
       });
     } catch (err) {
       setBanner({
         tone: 'error',
-        message: err instanceof Error ? err.message : 'Could not generate the BFP audit PDF.',
+        message: err instanceof Error ? err.message : 'Could not generate the RA 9514 report PDF.',
       });
     } finally {
       setAuditBusy(false);
@@ -545,14 +545,14 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
           />
           <ActionTile
             icon={auditBusy ? <ActivityIndicator size="small" color="#FFFFFF" /> : <IconDownload size={18} color={isPremium ? '#FFFFFF' : '#6B7280'} />}
-            title="BFP audit PDF"
+            title="RA 9514 Report (PDF)"
             subtitle={isPremium ? 'Generate and share' : 'Premium feature'}
             active={isPremium}
             disabled={!isPremium || auditBusy}
             accent={palette.blue}
             onPress={() => {
               if (!isPremium) {
-                setBanner({ tone: 'info', message: 'The BFP audit export is a Premium feature — upgrade in Settings to unlock it.' });
+                setBanner({ tone: 'info', message: 'The RA 9514 report export is a Premium feature — upgrade in Settings to unlock it.' });
                 return;
               }
               handleAuditPdf();

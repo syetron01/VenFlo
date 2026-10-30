@@ -211,7 +211,7 @@ export default function AccountSettings() {
             <div className="text-venflo-gray-300">🔒 AI Venue Capture</div>
             <div className="text-venflo-gray-300">🔒 Pro Asset Library</div>
             <div className="text-venflo-gray-300">🔒 Crowd Simulation</div>
-            <div className="text-venflo-gray-300">🔒 BFP Audit Export</div>
+            <div className="text-venflo-gray-300">🔒 RA 9514 Report Export</div>
           </div>
         )}
       </div>

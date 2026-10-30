@@ -32,7 +32,7 @@ Venue and event actions are offered unchecked. Not because they are wrong —
 often they are exactly right, and the planner knows the venue has a second
 door the blueprint is missing — but because ticking one is how the planner
 says so. Silently widening a doorway to make a score read 100% would produce a
-BFP audit describing a building that does not exist; the planner ticking
+compliance report describing a building that does not exist; the planner ticking
 "Widen the top-wall door to 0.91 m" is a different act entirely.
 
 The projected score is never estimated here: the caller re-runs the real rule

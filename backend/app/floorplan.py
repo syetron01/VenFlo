@@ -344,6 +344,25 @@ def compile_floorplan(source, width, height):
                 found=space_at(probe);sides.append(found['id'] if found else None)
             openings.append({'id':f"{wall['id']}-retracted",'wall_id':wall['id'],'kind':'passage','type':'standard','width':length,'position':length/2,
                              'segment':[*a,*b],'normal':list(normal),'space_ids':sides,'external':False,'usable':True,'style':'sliding','hinge':'left','swing':'inward'})
+    by_node={n['id']:[] for n in graph['nodes']}
+    for rw in render_walls:
+        if not rw['retracted'] and rw['solids']:
+            by_node[rw['start']].append((rw,0))
+            by_node[rw['end']].append((rw,1))
+    for nid,inc in by_node.items():
+        if len(inc)<2:continue
+        pt=Point(nodes[nid])
+        radius=max(rw['thickness'] for rw,_ in inc)*1.1
+        disk=pt.buffer(radius)
+        pieces=[]
+        for rw,_ in inc:
+            for solid in rw['solids']:
+                part=shape(solid).intersection(disk)
+                if not part.is_empty:pieces.append(part)
+        if len(pieces)>=2:
+            cap=unary_union(pieces).convex_hull
+            if cap.geom_type=='Polygon' and cap.area>1e-6:
+                inc[0][0]['solids'].append(mesh(cap))
     solids=list(wall_solids)
     for feature in graph['features']:
         poly=Polygon(feature['points'])

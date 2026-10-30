@@ -9,21 +9,32 @@ import { clone, uid, wallEnds, projectToWall, snapPoint, addWall, removeEntity, 
 import { roomFaces, prepareRoomTransform, transformRoom, removeRoom } from './floorplanInteraction';
 import { CANVAS_SCALE } from './canvasScale';
 import { assertWallLocks } from './structuralSnapping';
+import { getCachedVenueStructure, setCachedVenueStructure } from './editorCache';
 
 const SCALE=CANVAS_SCALE;
 const tools=[['select','Select'],['wall','Wall'],['door','Door'],['double-door','Double door'],['window','Window'],['passage','Passage'],['space','Room'],['column','Column'],['obstacle','Obstacle'],['stage','Stage'],['ramp','Ramp'],['dimension','Measure']];
 // One editing controller for the existing Layout Editor canvas and Venue tab.
 // Native Konva dragging and imperative previews do not compile per pointer frame.
-export default function useVenueStructure({projectId,geometry,onSave,onReady,active,enabled=active,stageRef,viewRef,handActive,onSelect,onToolChange}) {
-  const sequence=useRef(0),sourceRef=useRef(geometry),projectRef=useRef(projectId),dirtyRef=useRef(false),onSaveRef=useRef(onSave),onSelectRef=useRef(onSelect),saveQueue=useRef(Promise.resolve()),normalized=useRef('');
-  onSaveRef.current=onSave;onSelectRef.current=onSelect;sourceRef.current=geometry;
+export default function useVenueStructure({projectId,geometry,onSave,onReady,onRoomTransform,active,enabled=active,stageRef,viewRef,handActive,onSelect,onToolChange}) {
+  const sequence=useRef(0),sourceRef=useRef(geometry),projectRef=useRef(projectId),dirtyRef=useRef(false),onSaveRef=useRef(onSave),onSelectRef=useRef(onSelect),onRoomTransformRef=useRef(onRoomTransform),saveQueue=useRef(Promise.resolve()),normalized=useRef('');
+  onSaveRef.current=onSave;onSelectRef.current=onSelect;onRoomTransformRef.current=onRoomTransform;sourceRef.current=geometry;
   const onReadyRef=useRef(onReady);onReadyRef.current=onReady;
-  const [draft,setDraft]=useState(geometry.floorplan?{width:geometry.width,height:geometry.height,floorplan:clone(geometry.floorplan)}:null);
-  const [compiled,setCompiled]=useState(geometry.boundary?.architecture?geometry:null),[error,setError]=useState(''),[pending,setPending]=useState(false);
+  const cachedVenue = getCachedVenueStructure(projectId);
+  const [draft,setDraft]=useState(()=>{
+    if(geometry.floorplan)return {width:geometry.width,height:geometry.height,floorplan:clone(geometry.floorplan)};
+    if(cachedVenue?.draft)return clone(cachedVenue.draft);
+    return null;
+  });
+  const [compiled,setCompiled]=useState(()=>{
+    if(geometry.boundary?.architecture)return geometry;
+    if(cachedVenue?.compiled)return cachedVenue.compiled;
+    return null;
+  }),[error,setError]=useState(''),[pending,setPending]=useState(false);
   const [history,setHistory]=useState([]),[future,setFuture]=useState([]),[selection,setSelection]=useState(null),[tool,setTool]=useState('select'),[points,setPoints]=useState([]),[ortho,setOrtho]=useState(true);
   const cursor=useRef(null),cursorLine=useRef(null),compiledRef=useRef(compiled);compiledRef.current=compiled;
   const [labels,setLabels]=useState(true),[dimensions,setDimensions]=useState(true),[underlay,setUnderlay]=useState(false),[opacity,setOpacity]=useState(.35),[image,setImage]=useState(null);
   const [saving,setSaving]=useState(false),[dirty,setDirty]=useState(false),[planMove,setPlanMove]=useState({dx:0,dy:0,angle:0});
+  const saveTimer=useRef(null),pendingSave=useRef(null);
   const leaving=useRef(null),released=useRef(null);leaving.current={draft,projectId,onSave};
   const [preset,setPreset]=useState({width:6,height:4});
   const areaRef=useRef(null);
@@ -33,23 +44,42 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,act
   useEffect(()=>{if(!sourceUrl){setImage(null);return;}let current=true;const img=new window.Image();img.onload=()=>{if(current)setImage(img);};img.src=sourceUrl;return()=>{current=false;};},[sourceUrl]);
   useEffect(()=>{
     const changedProject=projectRef.current!==projectId;projectRef.current=projectId;
-    if(changedProject)sequence.current++;
+    if(changedProject){
+      sequence.current++;
+      const previous=pendingSave.current;
+      if(previous){
+        if(saveTimer.current!==null)clearTimeout(saveTimer.current);pendingSave.current=null;
+        saveQueue.current=saveQueue.current.catch(()=>{}).then(()=>previous.onSave?.(previous.result));
+        saveQueue.current.catch(()=>{});
+      }
+    }
     if(!changedProject&&(dirtyRef.current||geometry.boundary?.revision&&geometry.boundary.revision===compiledRef.current?.boundary?.revision))return;
     setDraft(geometry.floorplan?{width:geometry.width,height:geometry.height,floorplan:clone(geometry.floorplan)}:null);setCompiled(geometry.boundary?.architecture?geometry:null);
     setHistory([]);setFuture([]);setSelection(null);setPoints([]);setError('');dirtyRef.current=false;setDirty(false);normalized.current='';
   },[projectId,geometry]);
   useEffect(()=>{
     if(draft||!enabled)return;let current=true;setPending(true);
-    canvasApi.previewStructure(projectId,sourceRef.current).then(result=>{if(current){const next={width:result.width,height:result.height,floorplan:result.floorplan};normalized.current=JSON.stringify(next);setCompiled(result);setDraft(next);onReadyRef.current?.(result);setError('');setPending(false);}}).catch(e=>{if(current){setError(e?.message||String(e));setPending(false);}});
+    canvasApi.previewStructure(projectId,sourceRef.current).then(result=>{if(current){const next={width:result.width,height:result.height,floorplan:result.floorplan};normalized.current=JSON.stringify(next);setCachedVenueStructure(projectId,{draft:next,compiled:result});setCompiled(result);setDraft(next);onReadyRef.current?.(result);setError('');setPending(false);}}).catch(e=>{if(current){setError(e?.message||String(e));setPending(false);}});
     return()=>{current=false;};
   },[projectId,draft,enabled]);
-  const saveResult=useCallback(async(result,revision=sequence.current)=>{
+  const persistResult=useCallback(async(result,revision=sequence.current)=>{
     setSaving(true);
     const targetProjectId=projectId;
-    const operation=saveQueue.current.catch(()=>{}).then(async()=>{if(revision!==sequence.current||projectRef.current!==targetProjectId)return;await onSaveRef.current?.(result);if(revision===sequence.current){dirtyRef.current=false;setDirty(false);}});
+    const operation=saveQueue.current.catch(()=>{}).then(async()=>{if(projectRef.current!==targetProjectId)return;await onSaveRef.current?.(result);dirtyRef.current=false;setDirty(false);});
     saveQueue.current=operation;
     try{await operation;}finally{setSaving(false);}
   },[projectId]);
+  const flushSave=useCallback(async()=>{
+    if(saveTimer.current!==null)clearTimeout(saveTimer.current);saveTimer.current=null;
+    const next=pendingSave.current;pendingSave.current=null;
+    if(next)await persistResult(next.result,next.revision);
+    await saveQueue.current;
+  },[persistResult]);
+  const saveResult=useCallback((result,revision=sequence.current)=>{
+    pendingSave.current={result,revision,onSave:onSaveRef.current};
+    if(saveTimer.current!==null)clearTimeout(saveTimer.current);
+    saveTimer.current=setTimeout(()=>flushSave().catch(e=>setError(e?.message||String(e))),1000);
+  },[flushSave]);
   useEffect(()=>{
     if(!draft||!enabled&&!dirtyRef.current)return;
     const fingerprint=JSON.stringify(draft);if(fingerprint===normalized.current)return;
@@ -58,25 +88,30 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,act
       if(revision!==sequence.current)return;
       const next={width:result.width,height:result.height,floorplan:result.floorplan};normalized.current=JSON.stringify(next);
       setCompiled(result);setDraft(next);setError('');setPending(false);
-      if(dirtyRef.current)await saveResult(result,revision);else onReadyRef.current?.(result);
+      onReadyRef.current?.(result);
+      if(dirtyRef.current)saveResult(result,revision);
     }).catch(e=>{if(revision===sequence.current){setError(e?.message||String(e));setPending(false);}}),180);
     return()=>clearTimeout(timer);
   },[draft,projectId,enabled,saveResult]);
   useEffect(()=>()=>{
     sequence.current++;
+    if(saveTimer.current!==null)clearTimeout(saveTimer.current);
+    const validated=pendingSave.current;pendingSave.current=null;
     const last=leaving.current;
     // Leaving the editor during the debounce must not drop the last valid edit.
     // Queue it after an in-flight write so an older response cannot win.
     if(released.current){
       const gesture=released.current;
-      saveQueue.current.catch(()=>{}).then(()=>canvasApi.previewStructure(gesture.projectId,gesture.draft))
-        .then(result=>gesture.onSave?.(result)).catch(()=>{});
+      saveQueue.current=saveQueue.current.catch(()=>{}).then(()=>canvasApi.previewStructure(gesture.projectId,gesture.draft))
+        .then(result=>gesture.onSave?.(result)).then(()=>{dirtyRef.current=false;}).catch(()=>{});
+    }else if(validated&&last){
+      saveQueue.current=saveQueue.current.catch(()=>{}).then(()=>validated.onSave?.(validated.result)).then(()=>{dirtyRef.current=false;}).catch(()=>{});
     }else if(dirtyRef.current&&last?.draft){
-      saveQueue.current.catch(()=>{}).then(()=>canvasApi.previewStructure(last.projectId,last.draft))
-        .then(result=>last.onSave?.(result)).catch(()=>{});
+      saveQueue.current=saveQueue.current.catch(()=>{}).then(()=>canvasApi.previewStructure(last.projectId,last.draft))
+        .then(result=>last.onSave?.(result)).then(()=>{dirtyRef.current=false;}).catch(()=>{});
     }
   },[]);
-  useEffect(()=>{if(!active){setPoints([]);setTool('select');setSelection(null);}},[active]);
+  useEffect(()=>{if(!active){setPoints([]);setTool('select');}},[active]);
   const commit=next=>{try{assertWallLocks(next.floorplan);}catch(e){setError(e.message);return;}sequence.current++;released.current=null;setHistory(h=>[...h.slice(-59),clone(draft)]);setFuture([]);setDraft(next);dirtyRef.current=true;setDirty(true);setError('');};
   const edit=operation=>{try{const next=clone(draft);operation(next.floorplan,next);commit(next);}catch(e){setError(e?.message||String(e));}};
   const undo=()=>{if(!history.length)return;sequence.current++;released.current=null;setFuture(f=>[clone(draft),...f]);setDraft(history.at(-1));setHistory(h=>h.slice(0,-1));dirtyRef.current=true;setDirty(true);setPoints([]);};
@@ -84,7 +119,7 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,act
   const commitGraph=next=>commit({...draft,width:Math.max(draft.width,...next.nodes.map(n=>n.x)),height:Math.max(draft.height,...next.nodes.map(n=>n.y)),floorplan:next});
   // Canvas gestures are validated once on release. Invalid gestures never enter
   // history or persistence; numeric/drawing drafts can still be corrected.
-  const applyGesture=async next=>{
+  const applyGesture=async(next,roomTransform=null)=>{
     const revision=++sequence.current;setPending(true);setError('');
     const proposed={...draft,width:Math.max(draft.width,...next.nodes.map(n=>n.x)),height:Math.max(draft.height,...next.nodes.map(n=>n.y)),floorplan:next};
     released.current={revision,projectId,draft:proposed,onSave:onSaveRef.current};
@@ -92,11 +127,13 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,act
       const result=await canvasApi.previewStructure(projectId,proposed);
       if(revision!==sequence.current)return false;
       const normalizedDraft={width:result.width,height:result.height,floorplan:result.floorplan};
-      normalized.current=JSON.stringify(normalizedDraft);setCompiled(result);commit(normalizedDraft);setPending(false);
+      normalized.current=JSON.stringify(normalizedDraft);setCachedVenueStructure(projectId,{draft:normalizedDraft,compiled:result});setCompiled(result);commit(normalizedDraft);setPending(false);
+      onReadyRef.current?.(result);
+      if(roomTransform)onRoomTransformRef.current?.(roomTransform,result);
       await saveResult(result,sequence.current);return true;
     }catch(e){if(released.current?.revision===revision)released.current=null;if(revision===sequence.current||dirtyRef.current){setError(e?.message||String(e));setPending(false);}return false;}
   };
-  const commitGesture=next=>{const job=applyGesture(next);gestureJob.current=job;job.finally(()=>{if(gestureJob.current===job)gestureJob.current=null;});return job;};
+  const commitGesture=(next,roomTransform=null)=>{const job=applyGesture(next,roomTransform);gestureJob.current=job;job.finally(()=>{if(gestureJob.current===job)gestureJob.current=null;});return job;};
   const patch=(list,id,changes)=>{if(list==='nodes'){commitGraph(moveNodes(graph,{[id]:changes},compiled?.boundary.architecture.spaces));return;}edit(g=>{const item=g[list].find(x=>x.id===id);if(item)Object.assign(item,changes);});};
   const selectEntity=next=>{
     if(!graph)return;
@@ -155,9 +192,10 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,act
     }
   };
   const save=async()=>{
-    setSaving(true);setError('');try{const result=await canvasApi.previewStructure(projectId,draft);await saveResult(result);return true;}catch(e){setError(e?.message||String(e));return false;}finally{setSaving(false);}
+    if(!draft||!draft.floorplan)return true;
+    setSaving(true);setError('');try{const result=await canvasApi.previewStructure(projectId,draft);pendingSave.current=null;if(saveTimer.current!==null)clearTimeout(saveTimer.current);await persistResult(result);return true;}catch(e){setError(e?.message||String(e));return false;}finally{setSaving(false);}
   };
-  const flush=async()=>{if(gestureJob.current&&await gestureJob.current===false)return false;if(dirtyRef.current)return save();await saveQueue.current.catch(()=>{});return !dirtyRef.current;};
+  const flush=async()=>{try{if(gestureJob.current&&await gestureJob.current===false)return false;await flushSave();if(dirtyRef.current&&draft?.floorplan)return await save();return true;}catch(e){setError(e?.message||String(e));return false;}};
   const selectedList={wall:'walls',opening:'openings',node:'nodes',space:'spaces',feature:'features',group:'groups'}[selection?.kind];
   const selected=selection?.kind==='dimension'?graph?.dimensions[selection.id]:graph?.[selectedList]?.find(x=>x.id===selection?.id);
   const wall=selection?.kind==='wall'?selected:null,ends=wall?wallEnds(graph,wall):null;
@@ -206,13 +244,13 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,act
         if(selection.kind==='node'){const n=graph.nodes.find(n=>n.id===selection.id);patch('nodes',n.id,{x:n.x+dx,y:n.y+dy});}
         else if(selection.kind==='opening'){updateSelected({position:selected.position+(dx||-dy)});}
         else if(selection.kind==='feature'){updateSelected({points:selected.points.map(([x,y])=>[x+dx,y+dy])});}
-        else if(selection.kind==='space'){const faces=roomFaces(graph),room=faces.find(f=>f.id===selection.id);if(room)commitGesture(transformRoom(prepareRoomTransform(graph,room,faces),{dx,dy}));}
+        else if(selection.kind==='space'){const faces=roomFaces(graph),room=faces.find(f=>f.id===selection.id);if(room)commitGesture(transformRoom(prepareRoomTransform(graph,room,faces),{dx,dy}),{kind:'room',roomId:room.id,ring:room.ring,dx,dy,angle:0,pivot:[0,0]});}
       }
     };window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);
   });
   const scene=<VenueStructureScene graph={graph} compiled={compiled} draft={draft} selection={selection} onSelect={selectEntity}
     onCommit={commitGesture} onError={setError} onMeasure={metric=>{if(areaRef.current&&metric)areaRef.current.textContent=`${metric.approx?'≈ ':''}${metric.area.toFixed(2)} m² usable floor. Shared corners move with connected walls.`;}}
-    tool={tool} editable={active} handActive={handActive} labels={labels} dimensions={dimensions} underlay={underlay} image={image} opacity={opacity} cursorLine={cursorLine} points={points} cursor={cursor} zoom={viewRef.current.zoom} preset={preset} placement={placement}/>;
+    tool={tool} editable={active||Boolean(selection)} handActive={handActive} labels={labels} dimensions={dimensions} underlay={underlay} image={image} opacity={opacity} cursorLine={cursorLine} points={points} cursor={cursor} zoom={viewRef.current.zoom} preset={preset} placement={placement}/>;
   const panel=<div className="p-4 overflow-y-auto flex-1 space-y-4">
     <details open={!selection}><summary className="cursor-pointer text-xs font-bold text-venflo-text">Draw and add rooms</summary><div className="mt-3 space-y-4">
     <div><p className="mb-2 text-[11px] font-bold text-venflo-text-soft uppercase">Add room</p><div className="grid grid-cols-4 gap-1.5">{['square','l','u','t'].map(shape=><button type="button" key={shape} draggable onDragStart={e=>{e.dataTransfer.setData('application/venflo-room',shape);e.dataTransfer.effectAllowed='copy';}} aria-pressed={tool===`room-${shape}`} onClick={()=>{chooseTool(`room-${shape}`);setSelection(null);}} className={`flex flex-col items-center gap-1 rounded-lg border p-2 text-[10px] font-semibold ${tool===`room-${shape}`?'border-venflo-blue bg-venflo-navy-tint text-venflo-blue':'border-venflo-border text-venflo-text'}`}><RoomIcon shape={shape}/>{shape==='square'?'Rectangle':`${shape.toUpperCase()}-shape`}</button>)}</div><div className="mt-2 grid grid-cols-2 gap-2"><Field label="New room width (m)" value={preset.width} min={1} onChange={width=>setPreset(p=>({...p,width}))}/><Field label="New room depth (m)" value={preset.height} min={1} onChange={height=>setPreset(p=>({...p,height}))}/></div><p className="mt-2 text-[11px] text-venflo-text-soft">Drag a room onto the canvas, or choose a shape and click to place it.</p></div>
@@ -242,7 +280,7 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,act
       </div>
 
   </div>;
-  return {scene,panel,active,tool,chooseTool,selection,setSelection,selectEntity,click,pointerMove,placeRoom,flush,finish,undo,redo,canUndo:history.length>0,canRedo:future.length>0,compiled,dirty,pending,error,drawing:active&&tool!=='select'};
+  return {scene,panel,active,tool,chooseTool,selection,setSelection,selectEntity,click,pointerMove,placeRoom,flush,waitForSaves:()=>saveQueue.current,finish,undo,redo,canUndo:history.length>0,canRedo:future.length>0,compiled,dirty,pending,error,drawing:active&&tool!=='select'};
 }
 
 

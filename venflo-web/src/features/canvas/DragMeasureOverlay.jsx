@@ -17,10 +17,29 @@
  */
 
 import { Group, Line, Rect, Text } from 'react-konva';
+import { venueBoundarySegments } from '../../utils/venueGeometry';
 
 const C_GUIDE = '#E0A82E';   // wall guides (amber)
 const C_ASSET = '#1A2B6D';   // asset-to-asset guides (navy)
 const C_LABEL = '#6B7280';
+
+function raySegmentHit(ox, oy, dx, dy, [ax, ay], [bx, by]) {
+  const vx = bx - ax, vy = by - ay;
+  const det = dx * vy - dy * vx;
+  if (Math.abs(det) < 1e-9) return null;
+  const t = ((ax - ox) * vy - (ay - oy) * vx) / det;
+  const u = ((ax - ox) * dy - (ay - oy) * dx) / det;
+  return t >= -1e-6 && u >= -1e-6 && u <= 1 + 1e-6 ? Math.max(0, t) : null;
+}
+
+function rayClearance(ox, oy, dx, dy, segments, fallback) {
+  let best = Infinity;
+  for (const seg of segments) {
+    const t = raySegmentHit(ox, oy, dx, dy, seg[0], seg[1]);
+    if (t !== null && t < best) best = t;
+  }
+  return Number.isFinite(best) ? best : fallback;
+}
 
 function rad(deg) {
   return ((deg || 0) * Math.PI) / 180;
@@ -120,9 +139,7 @@ function MLabel({ x, y, text, fill = C_LABEL, width = 56, bg = true }) {
   );
 }
 
-export default function DragMeasureOverlay({ asset, width, height, placements = [], scale = 25 }) {
-  const W = width * scale;
-  const H = height * scale;
+export default function DragMeasureOverlay({ asset, width, height, room, placements = [], scale = 25 }) {
   const bb = rotatedBounds(asset);
   const bx = bb.x * scale;
   const by = bb.y * scale;
@@ -130,13 +147,20 @@ export default function DragMeasureOverlay({ asset, width, height, placements = 
   const bh = bb.h * scale;
   const cx = bx + bw / 2;
   const cy = by + bh / 2;
+  const cxM = bb.x + bb.w / 2;
+  const cyM = bb.y + bb.h / 2;
+  const segments = room ? venueBoundarySegments(room) : [];
+  const dLeft = segments.length ? rayClearance(bb.x, cyM, -1, 0, segments, bb.x) : bb.x;
+  const dRight = segments.length ? rayClearance(bb.x + bb.w, cyM, 1, 0, segments, width - bb.x - bb.w) : width - bb.x - bb.w;
+  const dTop = segments.length ? rayClearance(cxM, bb.y, 0, -1, segments, bb.y) : bb.y;
+  const dBottom = segments.length ? rayClearance(cxM, bb.y + bb.h, 0, 1, segments, height - bb.y - bb.h) : height - bb.y - bb.h;
 
-  /* Wall clearances — from the rotated bounding box edge to each wall. */
+  /* Wall clearances — from the rotated bounding box edge to the nearest wall along each axis. */
   const walls = [
-    { points: [0, cy, bx, cy], value: bb.x, mx: bx / 2, my: cy },                          // left
-    { points: [bx + bw, cy, W, cy], value: width - bb.x - bb.w, mx: (bx + bw + W) / 2, my: cy }, // right
-    { points: [cx, 0, cx, by], value: bb.y, mx: cx, my: by / 2 },                          // top
-    { points: [cx, by + bh, cx, H], value: height - bb.y - bb.h, mx: cx, my: (by + bh + H) / 2 }, // bottom
+    { points: [bx - dLeft * scale, cy, bx, cy], value: dLeft, mx: bx - (dLeft * scale) / 2, my: cy },
+    { points: [bx + bw, cy, bx + bw + dRight * scale, cy], value: dRight, mx: bx + bw + (dRight * scale) / 2, my: cy },
+    { points: [cx, by - dTop * scale, cx, by], value: dTop, mx: cx, my: by - (dTop * scale) / 2 },
+    { points: [cx, by + bh, cx, by + bh + dBottom * scale], value: dBottom, mx: cx, my: by + bh + (dBottom * scale) / 2 },
   ];
 
   /* Nearest other assets (footprint-to-footprint aisle gap) */

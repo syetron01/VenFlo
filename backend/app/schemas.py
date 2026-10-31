@@ -85,6 +85,19 @@ class VenueTypeCreate(BaseModel):
     Vntyp_MaxCapacity: Optional[int] = None
 
 
+class VenueStructurePreviewRequest(BaseModel):
+    model_config = {"extra": "allow"}
+
+    floorplan: Optional[dict] = None
+    width: Optional[Any] = None
+    height: Optional[Any] = None
+    dimensions: Optional[dict] = None
+    structural_data: Optional[dict] = None
+    Vntyp_Dimensions: Optional[dict] = None
+    Vntyp_StructuralData: Optional[dict] = None
+
+
+
 # ============================================================================
 # PROJECT
 # ============================================================================
@@ -96,6 +109,8 @@ class ProjectCreate(BaseModel):
     Proj_Occupancy: Optional[int] = None
     # RA 9514 occupancy classification — picks the occupant load factor.
     Proj_OccupancyClass: Optional[str] = None
+    Proj_OccupancyClassConfirmed: Optional[bool] = False
+    Proj_Status: Optional[str] = None
     # How the planner set the project up (Custom / AI-Assisted / Snap-a-Photos).
     # Audited in the system log, not stored on the project.
     CreationMode: Optional[Literal["manual", "assist", "capture"]] = None
@@ -117,6 +132,7 @@ class ProjectUpdate(BaseModel):
     Proj_Status: Optional[str] = None
     Proj_Occupancy: Optional[int] = None
     Proj_OccupancyClass: Optional[str] = None
+    Proj_OccupancyClassConfirmed: Optional[bool] = None
     Proj_CustomDimensions: Optional[dict] = None
 
     @field_validator("Proj_CustomDimensions")
@@ -153,6 +169,7 @@ class ProjectOut(BaseModel):
     Proj_Status: str
     Proj_Occupancy: Optional[int] = None
     Proj_OccupancyClass: Optional[str] = None
+    Proj_OccupancyClassConfirmed: bool = False
     Proj_Version: int = 1
     Proj_Thumbnail: Optional[str] = None
     Proj_CustomDimensions: Optional[dict] = None
@@ -659,6 +676,7 @@ class NlpQueryResponse(BaseModel):
     # model phrased the same facts. The UI shows which one the planner got.
     answer_source: str = "rules"
     citations: list[NlpQueryCitation] = []
+    checked_measurements: list[str] = []
 
 
 # ============================================================================

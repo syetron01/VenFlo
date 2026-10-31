@@ -4,6 +4,7 @@ Prefix: /projects
 """
 
 import json
+from types import MappingProxyType
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -96,6 +97,12 @@ async def create_project(
                 detail=f"Venue type {data.Vntyp_ID} does not exist. "
                        f"Pick one from the venue type list, or leave it unset.")
 
+    norm_occ = normalize_occupancy_class(data.Proj_OccupancyClass)
+    confirmed = bool(data.Proj_OccupancyClassConfirmed) if data.Proj_OccupancyClassConfirmed is not None else False
+    if not norm_occ:
+        confirmed = False
+    status_val = data.Proj_Status or ("draft" if not confirmed else "active")
+
     project = Project(
         Owner_ID=current_user.User_ID,
         Proj_Name=data.Proj_Name,
@@ -103,7 +110,9 @@ async def create_project(
         Proj_VenueName=data.Proj_VenueName,
         Proj_EventDate=data.Proj_EventDate,
         Proj_Occupancy=data.Proj_Occupancy,
-        Proj_OccupancyClass=normalize_occupancy_class(data.Proj_OccupancyClass),
+        Proj_OccupancyClass=norm_occ,
+        Proj_OccupancyClassConfirmed=confirmed,
+        Proj_Status=status_val,
     )
     db.add(project)
     # Flush so the audit entry can name the project that was created.
@@ -352,16 +361,17 @@ async def _get_owned_project(proj_id: int, user_id: int, db: AsyncSession) -> Pr
 
 # Human labels for the audit trail. One entry per ProjectUpdate field; the
 # test suite fails if a future field is added without one.
-FIELD_LABELS = {
+FIELD_LABELS = MappingProxyType({
     "Proj_Name": "project name",
     "Vntyp_ID": "venue type",
     "Proj_VenueName": "venue name",
     "Proj_EventDate": "event date",
     "Proj_Status": "status",
     "Proj_Occupancy": "expected guests",
-    "Proj_OccupancyClass": "occupancy classification",
+    "Proj_OccupancyClass": "Occupancy Classification",
+    "Proj_OccupancyClassConfirmed": "occupancy classification confirmed",
     "Proj_CustomDimensions": "room geometry",
-}
+})
 
 
 def apply_project_update(project: Project, data: ProjectUpdate) -> list[str]:
@@ -372,15 +382,22 @@ def apply_project_update(project: Project, data: ProjectUpdate) -> list[str]:
     decide what is worth an audit entry.
     """
     changed: list[str] = []
-    for key, val in data.model_dump(exclude_unset=True).items():
-        # An unknown classification would leave the engine with no load-factor
-        # rule to read, so it is coerced rather than stored as-is.
-        if key == "Proj_OccupancyClass":
-            val = normalize_occupancy_class(val)
-        if getattr(project, key) != val:
+    dump = data.model_dump(exclude_unset=True)
+
+    if "Proj_OccupancyClass" in dump:
+        dump["Proj_OccupancyClass"] = normalize_occupancy_class(dump["Proj_OccupancyClass"])
+        if dump["Proj_OccupancyClass"] is None:
+            # Clearing or setting occupancy class to None must reset confirmation flag to False
+            dump["Proj_OccupancyClassConfirmed"] = False
+    elif getattr(project, "Proj_OccupancyClass", None) is None:
+        if dump.get("Proj_OccupancyClassConfirmed"):
+            dump["Proj_OccupancyClassConfirmed"] = False
+
+    for key, val in dump.items():
+        if getattr(project, key, None) != val:
             changed.append(key)
         setattr(project, key, val)
-    if any(key in changed for key in ('Proj_CustomDimensions','Vntyp_ID','Proj_Occupancy','Proj_OccupancyClass')):
+    if any(key in changed for key in ('Proj_CustomDimensions','Vntyp_ID','Proj_Occupancy','Proj_OccupancyClass','Proj_OccupancyClassConfirmed')):
         # A previous assessment does not describe the newly edited floor.
         project.Proj_SafetyScore=None
         project.Proj_LastCheckedAt=None
@@ -410,6 +427,7 @@ def _project_to_response(p: Project) -> dict:
         "Proj_Status": p.Proj_Status,
         "Proj_Occupancy": p.Proj_Occupancy,
         "Proj_OccupancyClass": normalize_occupancy_class(p.Proj_OccupancyClass),
+        "Proj_OccupancyClassConfirmed": bool(getattr(p, "Proj_OccupancyClassConfirmed", False)),
         "Proj_Version": p.Proj_Version,
         "Proj_Thumbnail": p.Proj_Thumbnail,
         "Proj_CustomDimensions": _parse_json(p.Proj_CustomDimensions, None),

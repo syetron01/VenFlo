@@ -14,6 +14,7 @@ export default function FlowSnapshotCanvas({
   bottleneck = null,
   heatmapOn = true,
   layout = null,
+  preview = false,
 }) {
   const venueType = project?.Proj_VenueTypeID
     ? venueTypes.find((vt) => String(vt.VenuT_ID) === String(project.Proj_VenueTypeID))
@@ -57,7 +58,7 @@ export default function FlowSnapshotCanvas({
       }} />
       <div className="absolute top-4 left-1/2 -translate-x-1/2 text-[11px] font-bold text-venflo-text-soft tracking-[0.04em] flex items-center gap-1.5 whitespace-nowrap">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 2v20M4.5 6l15 12M19.5 6l-15 12" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
-        {(project?.Proj_VenueName || 'VENUE').toUpperCase()} · {layout ? 'SAVED RUN LAYOUT' : 'CURRENT LAYOUT — RUN PLAN NOT SAVED'}
+        {(project?.Proj_VenueName || 'VENUE').toUpperCase()} · {preview ? 'CURRENT VENUE SNAPSHOT' : layout ? 'SAVED RUN LAYOUT' : 'CURRENT LAYOUT — RUN PLAN NOT SAVED'}
       </div>
 
       {canvasSize.w > 0 && (

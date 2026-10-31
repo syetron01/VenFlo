@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { updateAdminSettings, toggleMaintenanceMode, flushLogs, fetchPlatformHealth } from '../../store/adminSlice';
+import { updateAdminSettings, toggleMaintenanceMode, fetchPlatformHealth } from '../../store/adminSlice';
 import { adminApi } from '../../api/endpoints';
 import PlatformHealthPanel from './PlatformHealthPanel';
 
@@ -20,8 +20,6 @@ export default function AdminSettings() {
   const { fireCodeRules } = useSelector((state) => state.compliance);
   const [toast, setToast] = useState('');
   const [showRotateKeys, setShowRotateKeys] = useState(false);
-  const [showFlushModal, setShowFlushModal] = useState(false);
-  const [flushText, setFlushText] = useState('');
 
   const showToast = (msg) => {
     setToast(msg);
@@ -33,16 +31,6 @@ export default function AdminSettings() {
     adminApi.updateSettings({ [key]: value }).catch(() => {});
     showToast('Settings saved successfully.');
   };
-
-  const handleFlushConfirm = () => {
-    if (flushText.trim().toUpperCase() !== 'FLUSH') return;
-    dispatch(flushLogs());
-    adminApi.flushLogs().catch(() => {});
-    setShowFlushModal(false);
-    setFlushText('');
-    showToast('System logs flushed.');
-  };
-
 
   return (
     <div className="space-y-5">
@@ -182,42 +170,6 @@ export default function AdminSettings() {
         </div>
       </div>
 
-      {/* System & Maintenance */}
-      <div className="bg-white rounded-xl border border-venflo-border p-6">
-        <h2 className="text-[15px] font-bold text-venflo-gray-900 mb-1">System &amp; Maintenance</h2>
-        <p className="text-[11.5px] text-venflo-text-soft mb-4">Backups, storage, and system log housekeeping.</p>
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-[13px] font-semibold text-venflo-gray-900">System Backup</p>
-              <p className="text-[11.5px] text-venflo-text-soft">Last full backup completed Jul 3, 2026 at 11:40 PM. Recommended before any risky configuration change.</p>
-            </div>
-            <button onClick={() => showToast('Backup started. You will be notified when complete.')}
-              className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC] transition-colors">
-              Backup Now
-            </button>
-          </div>
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-[13px] font-semibold text-venflo-gray-900">Flush System Logs</p>
-              <p className="text-[11.5px] text-venflo-text-soft">Permanently deletes stored system logs. This cannot be undone.</p>
-            </div>
-            <button onClick={() => setShowFlushModal(true)}
-              className="px-4 py-2 border border-[#F3C9C9] rounded-lg text-[12px] font-semibold text-venflo-red hover:bg-venflo-red-tint transition-colors">
-              Flush System Logs
-            </button>
-          </div>
-          <div className="pt-2">
-            <p className="text-[13px] font-semibold text-venflo-gray-900 mb-2">Storage Usage</p>
-            <div className="w-full bg-venflo-border rounded-full h-2.5">
-              <div className="bg-venflo-blue h-2.5 rounded-full" style={{ width: '62.4%' }} />
-            </div>
-            <p className="text-[11.5px] text-venflo-text-soft mt-1.5">62.4 GB used of 100 GB allocated project &amp; log storage.</p>
-          </div>
-          <p className="text-[10.5px] text-venflo-text-soft pt-2 border-t border-venflo-border">System version 3.8.2</p>
-        </div>
-      </div>
-
       {/* Rotate Recovery Keys modal */}
       {showRotateKeys && (
         <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(14,23,64,0.55)' }} onClick={() => setShowRotateKeys(false)}>
@@ -235,37 +187,6 @@ export default function AdminSettings() {
               <button onClick={() => setShowRotateKeys(false)} className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC]">Cancel</button>
               <button onClick={() => { setShowRotateKeys(false); showToast('Recovery keys rotated successfully.'); }}
                 className="px-5 py-2 bg-venflo-red text-white rounded-lg text-[12px] font-bold hover:bg-red-700">Rotate Keys</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Flush modal with typed confirmation */}
-      {showFlushModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(14,23,64,0.55)' }} onClick={() => { setShowFlushModal(false); setFlushText(''); }}>
-          <div className="bg-white rounded-xl w-[440px]" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between p-5 border-b border-venflo-border">
-              <h3 className="text-[15px] font-bold text-venflo-red">Flush System Logs</h3>
-              <button onClick={() => { setShowFlushModal(false); setFlushText(''); }} className="text-venflo-text-soft">✕</button>
-            </div>
-            <div className="p-5 space-y-4">
-              <div className="bg-venflo-red-tint border border-[#F3C9C9] rounded-lg p-3.5 text-[12.5px] text-venflo-red leading-relaxed">
-                This permanently deletes all stored system logs. This cannot be undone.
-              </div>
-              <input type="text" value={flushText} onChange={(e) => setFlushText(e.target.value)}
-                className="w-full px-3 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none"
-                placeholder="Type FLUSH to confirm" />
-            </div>
-            <div className="p-5 border-t border-venflo-border flex justify-end gap-3">
-              <button onClick={() => { setShowFlushModal(false); setFlushText(''); }}
-                className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC]">Cancel</button>
-              <button onClick={handleFlushConfirm}
-                disabled={flushText.trim().toUpperCase() !== 'FLUSH'}
-                className={`px-5 py-2 rounded-lg text-[12px] font-bold ${
-                  flushText.trim().toUpperCase() === 'FLUSH' ? 'bg-venflo-red text-white hover:bg-red-700' : 'bg-venflo-gray-300 text-venflo-gray-500 cursor-not-allowed'
-                }`}>
-                Flush System Logs
-              </button>
             </div>
           </div>
         </div>

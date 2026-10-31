@@ -66,6 +66,17 @@ export const fetchProject = createAsyncThunk('projects/fetchProject', async (id:
   }
 });
 
+export const updateProject = createAsyncThunk(
+  'projects/updateProject',
+  async ({ projectId, updates }: { projectId: number; updates: Parameters<typeof projectApi.update>[1] }, { rejectWithValue }) => {
+    try {
+      return normalizeProject(await projectApi.update(projectId, updates));
+    } catch (err) {
+      return rejectWithValue((err as Error).message);
+    }
+  }
+);
+
 export const fetchPlacements = createAsyncThunk(
   'projects/fetchPlacements',
   async (projId: number, { rejectWithValue }) => {
@@ -128,6 +139,11 @@ const projectSlice = createSlice({
         state.currentProject = action.payload;
         const i = state.projects.findIndex((p) => p.Proj_ID === action.payload.Proj_ID);
         if (i !== -1) state.projects[i] = action.payload;
+      })
+      .addCase(updateProject.fulfilled, (state, action) => {
+        if (state.currentProject?.Proj_ID === action.payload.Proj_ID) state.currentProject = action.payload;
+        const index = state.projects.findIndex((project) => project.Proj_ID === action.payload.Proj_ID);
+        if (index !== -1) state.projects[index] = action.payload;
       })
       .addCase(fetchPlacements.fulfilled, (state, action) => {
         state.placements[action.payload.projId] = action.payload.placements;

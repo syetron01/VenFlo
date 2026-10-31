@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { updateProfileAsync, upgradeTierAsync } from '../../store/authSlice';
-import { IconUpload, IconTrash, IconLock, IconMonitor } from '../../components/icons/Icons';
+import { IconUpload, IconTrash } from '../../components/icons/Icons';
 
 export default function AccountSettings() {
   const dispatch = useDispatch();
@@ -13,7 +13,6 @@ export default function AccountSettings() {
   const [lastName, setLastName] = useState(currentUser?.User_LastName || '');
   const [email, setEmail] = useState(currentUser?.User_Email || '');
   const [company, setCompany] = useState(currentUser?.User_Company || '');
-  const [twoFA, setTwoFA] = useState(currentUser?.User_2FAEnabled || false);
   const [saved, setSaved] = useState(false);
 
   /* Original values for Discard */
@@ -63,7 +62,7 @@ export default function AccountSettings() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-[22px] font-bold text-venflo-gray-900" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Account Settings</h1>
-          <p className="text-[13px] text-venflo-text-soft mt-0.5">Manage your profile, password, and active sessions.</p>
+          <p className="text-[13px] text-venflo-text-soft mt-0.5">Manage your profile and plan.</p>
         </div>
         <button onClick={handleSaveAll}
           className="px-6 py-2.5 bg-venflo-blue text-white rounded-lg text-[13px] font-bold hover:bg-venflo-blue-light transition-colors">
@@ -116,69 +115,6 @@ export default function AccountSettings() {
               className="w-full px-3 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none focus:ring-2 focus:ring-venflo-blue text-venflo-gray-900" />
           </div>
         </div>
-      </div>
-
-      {/* Security Card */}
-      <div className="bg-white rounded-xl border border-venflo-border p-6 space-y-5">
-        <h2 className="text-[15px] font-bold text-venflo-gray-900">Security</h2>
-
-        {/* Password Row */}
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-[13px] font-semibold text-venflo-gray-900">Password</p>
-            <p className="text-[11.5px] text-venflo-text-soft">Last changed 3 months ago. Changing your password requires your current password.</p>
-          </div>
-          <button className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC] transition-colors flex-shrink-0">
-            Update Password
-          </button>
-        </div>
-
-        {/* Two-Factor Authentication */}
-        <div className="flex items-center justify-between pt-1">
-          <div className="flex items-center gap-2.5">
-            <IconLock size={16} className="text-venflo-text-soft" />
-            <div>
-              <div className="flex items-center gap-2">
-                <p className="text-[13px] font-semibold text-venflo-gray-900">Two-Factor Authentication</p>
-                <span className={`status-chip ${twoFA ? 'enabled' : 'disabled-chip'}`}>{twoFA ? 'ENABLED' : 'DISABLED'}</span>
-              </div>
-              <p className="text-[11.5px] text-venflo-text-soft mt-0.5">Add an extra layer of security to your account by requiring an OTP during login.</p>
-            </div>
-          </div>
-          <label className={`toggle-switch ${twoFA ? '' : ''}`}>
-            <input type="checkbox" checked={twoFA} onChange={() => setTwoFA(!twoFA)} />
-            <span className="toggle-bg" />
-            <span className="toggle-knob" />
-          </label>
-        </div>
-      </div>
-
-      {/* Current Sessions — pending real session tracking.
-          This previously listed a hardcoded device and location that were not
-          derived from any real session. */}
-      <div className="bg-white rounded-xl border border-venflo-border p-6">
-        <h2 className="text-[15px] font-bold text-venflo-gray-900 mb-2">Active Sessions</h2>
-        <div className="flex items-start gap-3 py-2">
-          <IconMonitor size={17} className="text-venflo-text-soft flex-shrink-0 mt-0.5" />
-          <p className="text-[12.5px] text-venflo-text-soft">
-            Session tracking is not available yet. Device and location history
-            will appear here once sign-in sessions are recorded.
-          </p>
-        </div>
-      </div>
-
-      {/* Danger Zone — disabled until session revocation is implemented
-          server-side; the button previously reported success without
-          revoking anything. */}
-      <div className="bg-venflo-gray-50 border border-venflo-border rounded-xl p-5 flex items-center justify-between">
-        <div>
-          <h3 className="text-[14px] font-bold text-venflo-gray-700">Revoke All Sessions</h3>
-          <p className="text-[12px] text-venflo-text-soft mt-0.5">Signs you out of every device, including this one. Available once session tracking ships.</p>
-        </div>
-        <button disabled title="Not implemented yet"
-          className="px-5 py-2.5 bg-venflo-gray-200 text-venflo-gray-500 rounded-lg text-[12px] font-bold flex-shrink-0 cursor-not-allowed">
-          Revoke All Sessions
-        </button>
       </div>
 
       {/* Plan / Tier */}

@@ -65,7 +65,7 @@ export default function ComplianceAuditPanel({ project, isFree, generating, onGe
           <h2 className="text-[13px] font-bold text-venflo-text mb-3">Occupant Load</h2>
           {summary ? (
             <dl className="grid grid-cols-[150px_1fr] gap-y-2 text-[12.5px]">
-              <dt className="text-venflo-text-soft font-semibold">Occupancy classification</dt>
+              <dt className="text-venflo-text-soft font-semibold">Occupancy Classification</dt>
               <dd className="text-venflo-text">{summary.occupancy_class_label || summary.occupancy_class || 'Not set'}</dd>
               <dt className="text-venflo-text-soft font-semibold">Occupant load</dt>
               <dd className="text-venflo-text">
@@ -83,7 +83,7 @@ export default function ComplianceAuditPanel({ project, isFree, generating, onGe
           ) : (
             <p className="text-[12px] text-venflo-text-soft leading-relaxed">
               No compliance check is on record for this layout in this session.
-              <Link to={`/planner/projects/${project.Proj_ID}/compliance`} className="text-venflo-blue font-semibold"> Run a check in Constraint Analysis</Link>
+              <Link to={`/planner/projects/${project.Proj_ID}/compliance`} className="text-venflo-blue font-semibold"> Run a check in Violation Check</Link>
               {' '}to measure occupant load and per-rule results.
             </p>
           )}
@@ -99,7 +99,7 @@ export default function ComplianceAuditPanel({ project, isFree, generating, onGe
               to={`/planner/projects/${project.Proj_ID}/compliance`}
               className="rounded-lg border border-venflo-border px-3.5 py-2 text-[12px] font-semibold text-venflo-text hover:bg-venflo-gray-50"
             >
-              Open Constraint Analysis
+              Open Violation Check
             </Link>
             <button
               onClick={() => onGenerate({ Rprt_Type: 'Compliance Audit', Rprt_Format: 'PDF' })}

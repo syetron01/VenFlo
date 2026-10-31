@@ -8,14 +8,19 @@ import { captureApi } from '../../api/endpoints';
 
 vi.mock('../../api/endpoints',()=>({captureApi:{get:vi.fn(),listReferences:vi.fn(),chooseSource:vi.fn()},blueprintApi:{}}));
 vi.mock('./BlueprintCapture',()=>({default:()=> <div>Blueprint workspace</div>}));
-function mount(captured=[]){
+function mount(captured=[],initialEntry='/planner/projects/7/upload'){
   captureApi.get.mockResolvedValue({input_kind:'photos',stage:'photos',captured_corners:captured,photos:{},missing_corners:[],traced_walls:{}});
   const store=configureStore({reducer:{auth:()=>({currentUser:{User_Type:'planner',User_Tier:'premium'}}),projects:()=>({projects:[],placements:{}})}});
-  return render(<Provider store={store}><MemoryRouter initialEntries={['/planner/projects/7/upload']}><Routes><Route path="/planner/projects/:id/upload" element={<UploadVenue/>}/></Routes></MemoryRouter></Provider>);
+  return render(<Provider store={store}><MemoryRouter initialEntries={[initialEntry]}><Routes><Route path="/planner/projects/:id/upload" element={<UploadVenue/>}/></Routes></MemoryRouter></Provider>);
 }
 beforeEach(()=>{vi.clearAllMocks();captureApi.listReferences.mockResolvedValue([]);captureApi.chooseSource.mockResolvedValue({input_kind:'blueprint',blueprint:{revision:1},captured_corners:[]});});
 it('branches into blueprint capture within the existing project capture route',async()=>{
   mount();fireEvent.click(await screen.findByRole('button',{name:'Blueprint photo / image'}));
+  expect(await screen.findByText('Blueprint workspace')).toBeVisible();
+  expect(captureApi.chooseSource).toHaveBeenCalledWith('7','blueprint',false);
+});
+it('automatically selects blueprint source when navigated with ?source=blueprint on a fresh draft',async()=>{
+  mount([],'/planner/projects/7/upload?source=blueprint');
   expect(await screen.findByText('Blueprint workspace')).toBeVisible();
   expect(captureApi.chooseSource).toHaveBeenCalledWith('7','blueprint',false);
 });

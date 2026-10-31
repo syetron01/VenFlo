@@ -16,11 +16,12 @@ import { useTheme } from '../../theme/ThemeProvider';
 
 type Props = NativeStackScreenProps<ProjectStackParamList, 'ProjectList'>;
 
-type StatusFilter = '' | 'active' | 'completed' | 'archived';
+type StatusFilter = '' | 'draft' | 'active' | 'completed' | 'archived';
 type SortKey = 'recent' | 'name' | 'score';
 
 const STATUS_OPTIONS: ChipOption<StatusFilter>[] = [
   { value: '', label: 'All' },
+  { value: 'draft', label: 'Draft' },
   { value: 'active', label: 'Active' },
   { value: 'completed', label: 'Completed' },
   { value: 'archived', label: 'Archived' },

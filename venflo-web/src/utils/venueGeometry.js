@@ -70,12 +70,12 @@ export function resolveVenueGeometry(project, venueType) {
   const height = positive(custom.height) ?? positive(dims.height) ?? DEFAULT_HEIGHT;
   const shape = venueType?.VenuT_Shape || 'rectangular';
 
-  const customHasGeometry = ['width', 'height', 'doors', 'windows', 'columns', 'boundary', 'partitions']
+  const customHasGeometry = ['width', 'height', 'doors', 'windows', 'columns', 'boundary', 'partitions', 'floorplan']
     .some((key) => hasValue(custom[key]));
   const templateHasGeometry = Boolean(venueType) && (
     positive(dims.width) != null
     || positive(dims.height) != null
-    || ['doors', 'windows', 'columns', 'boundary', 'partitions'].some((key) => hasKey(structure, key))
+    || ['doors', 'windows', 'columns', 'boundary', 'partitions', 'floorplan'].some((key) => hasKey(structure, key))
   );
   const source = customHasGeometry ? 'project'
     : templateHasGeometry ? 'template' : 'default';

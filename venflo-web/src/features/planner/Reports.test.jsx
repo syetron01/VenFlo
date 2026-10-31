@@ -207,7 +207,7 @@ describe('Reports page', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: /Compliance Audit/ }));
 
-    expect(await screen.findByText(/Planning assessment — not BFP certification/)).toBeInTheDocument();
+    expect(await screen.findByText(/Preliminary layout check — not an official BFP certification/)).toBeInTheDocument();
     expect(screen.getByText(/Exit width below minimum/)).toBeInTheDocument();
     expect(screen.getByText('RA 9514 RIRR Sec. 7.2.2')).toBeInTheDocument();
     expect(screen.getByText('Extinguisher Placement: not evaluated')).toBeInTheDocument();
@@ -215,16 +215,16 @@ describe('Reports page', () => {
 
   it('gates the flow analytics tab for free users', async () => {
     renderReports(makeState({ tier: 'free' }));
-    fireEvent.click(screen.getByRole('tab', { name: /Flow Analytics/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /Heat Map/ }));
 
-    expect(await screen.findByText('Flow Analytics reports are a Premium feature')).toBeInTheDocument();
+    expect(await screen.findByText('Heat Map reports are a Premium feature')).toBeInTheDocument();
   });
 
   it('shows an actionable empty state when no run completed', async () => {
     renderReports(makeState({
       runs: [{ Sim_ID: 9, Proj_ID: 2, Sim_EventPhase: 'Lunch Break', has_analytics: false }],
     }));
-    fireEvent.click(screen.getByRole('tab', { name: /Flow Analytics/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /Heat Map/ }));
 
     expect(await screen.findByText('No completed simulation run')).toBeInTheDocument();
     expect(screen.getByText('Go to Simulation →')).toBeInTheDocument();
@@ -248,7 +248,7 @@ describe('Reports page', () => {
       heatmap: { grid: [0, 1], gx: 2, gy: 1, cell: 1, max: 1 },
     });
     renderReports(makeState({ runs: [] }));
-    fireEvent.click(screen.getByRole('tab', { name: /Flow Analytics/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /Heat Map/ }));
 
     expect(await screen.findByText(/Full RSET and ASET are not measured/)).toBeInTheDocument();
     expect(screen.queryByText('PASS')).toBeNull();

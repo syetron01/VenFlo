@@ -69,6 +69,7 @@ export interface ProjectOut {
   Proj_Status: string;
   Proj_Occupancy?: number | null;
   Proj_OccupancyClass?: string | null;
+  Proj_OccupancyClassConfirmed?: boolean;
   Proj_Version: number;
   Proj_Thumbnail?: string | null;
   Proj_CustomDimensions?: ProjectCustomDimensions | null;
@@ -143,6 +144,9 @@ export interface FireCodeRuleOut {
   Frcode_Section?: string | null;
   Frcode_Title: string;
   Frcode_Metric: string;
+  Frcode_OccupancyClass?: string | null;
+  Frcode_Version?: number;
+  Frcode_IsActive?: boolean;
   Frcode_Value: number;
   Frcode_Unit?: string | null;
   Frcode_Description?: string | null;
@@ -164,7 +168,7 @@ export interface ComplianceCheckItem {
   rule_id: string | null;
   metric: string;
   title: string;
-  status: 'pass' | 'warn' | 'fail';
+  status: 'pass' | 'warn' | 'fail' | 'not_evaluated';
   detail: string;
 }
 
@@ -175,6 +179,22 @@ export interface TravelTrace {
   path: [number, number][];
   distance: number;
   max_allowed: number;
+  design_benchmark?: number | null;
+  destination_exit?: { id?: string | null; wall?: string | null; type?: string | null } | null;
+  egress_door_count?: number;
+  standard_doors_excluded?: number;
+  unreachable_area_sqm?: number | null;
+  unreachable_at?: [number, number] | null;
+  route_width?: {
+    min_width_m: number; required_width_m: number; width_status: string;
+  } | null;
+}
+
+export interface OccupancyClass {
+  code: string;
+  label: string;
+  load_factor: number;
+  unit: string;
 }
 
 export interface ComplianceCheckSummary {
@@ -184,11 +204,16 @@ export interface ComplianceCheckSummary {
   occupancy_class_label: string | null;
   load_factor?: number | null;
   max_occupant_load?: number | null;
+  floor_area?: number | null;
   obstructions?: number | null;
   score: number;
   checks: ComplianceCheckItem[];
   travel_trace?: TravelTrace | null;
   status?: 'safe' | 'warning' | 'violation';
+  assessment_complete?: boolean;
+  occupancy_class_confirmed?: boolean;
+  travel_unreachable_area_sqm?: number | null;
+  travel_unreachable_at?: [number, number] | null;
 }
 
 export interface ComplianceCheckResponse {
@@ -258,6 +283,7 @@ export interface NlpQueryResult {
   /** "rules" for the deterministic rule text, "gemini" when AI-phrased. */
   answer_source?: 'rules' | 'gemini' | string;
   citations?: NlpQueryCitation[];
+  checked_measurements?: string[];
 }
 
 export interface SimulationRunOut {

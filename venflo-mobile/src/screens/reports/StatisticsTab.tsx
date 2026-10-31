@@ -43,6 +43,7 @@ export default function StatisticsTab({ projectId, isPremium }: StatisticsTabPro
     (state) => state.projects.projects.find((p) => p.Proj_ID === projectId) || state.projects.currentProject
   );
   const stats = useAppSelector((state) => state.projects.projectStats[projectId]);
+  const summary = useAppSelector((state) => state.compliance.lastCheckByProject[projectId]);
 
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -136,6 +137,8 @@ export default function StatisticsTab({ projectId, isPremium }: StatisticsTabPro
         />
         <DetailRow label="Dimensions" value={dimsText} />
         <DetailRow label="Occupancy" value={occupancyText} />
+        <DetailRow label="Occupancy classification" value={summary?.occupancy_class_label || project?.Proj_OccupancyClass || 'Not assessed'} />
+        {project?.Proj_OccupancyClassConfirmed === false && <AppText className="mt-2 text-[12px]" style={{ color: '#9A6B00' }}>Classification requires confirmation in Violation Check.</AppText>}
         <DetailRow label="Latest version" value={`v${project?.Proj_Version ?? 1}`} />
         <DetailRow
           label="Last checked"

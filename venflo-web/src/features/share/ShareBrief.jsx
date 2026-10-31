@@ -268,7 +268,7 @@ export default function ShareBrief() {
           <p className="mt-1 text-[12.5px] leading-relaxed text-venflo-gray-700">
             The shared layout reports only what the engine has computed. Until you{' '}
             <Link to={`/planner/projects/${id}/compliance`} className="font-semibold text-venflo-blue hover:underline">
-              run a constraint analysis
+              run a violation check
             </Link>
             , viewers will see no compliance result and no verification date.
           </p>

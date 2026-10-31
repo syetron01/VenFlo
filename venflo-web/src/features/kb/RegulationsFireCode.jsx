@@ -708,7 +708,7 @@ function VerdictPanel({ projects, project, summary, running, onRun }) {
             to={`/planner/projects/${project.Proj_ID}/compliance`}
             className="flex items-center justify-center gap-1.5 text-[12px] font-semibold text-venflo-blue hover:underline"
           >
-            Open Constraint Analysis <IconArrowRight size={12} />
+            Open Violation Check <IconArrowRight size={12} />
           </Link>
         )}
       </div>

@@ -204,7 +204,7 @@ function LayoutReviewConfirm() {
           {!noRoom && guests > 0 && seats < guests && (
             <div className="bg-amber-50 border border-amber-200 rounded-lg p-3.5 text-[13px] text-amber-900">
               <span className="font-semibold">This layout seats {seats} of your {guests} guests.</span>{' '}
-              The occupant-load limit counts standing capacity; seated capacity is lower. Ask the
+              The occupant-load limit is an area-based calculation under RA 9514; seated capacity is determined by tables and chairs. Ask the
               assistant to “seat the remaining {guests - seats} guests”, switch to rectangular
               tables, or use a larger venue.
             </div>
@@ -309,7 +309,7 @@ function LayoutReviewConfirm() {
                      findings. */
                   ...(noRoom ? [] : [
                     ['Shape', venueType?.VenuT_Shape === 'irregular' ? 'Irregular' : 'Rectangular'],
-                    ['Occupancy class', summary?.occupancy_class_label || '—'],
+                    ['Occupancy Classification', summary?.occupancy_class_label || '—'],
                     ['Legal occupant load', summary?.max_occupant_load ? `${summary.max_occupant_load} people` : '—'],
                     ['Egress doors', `${((venue?.doors || resolvedGeometry.doors) || []).filter((d) => ['entrance', 'exit'].includes(d.type)).length}`],
                   ]),

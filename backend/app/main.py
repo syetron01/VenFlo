@@ -5,9 +5,12 @@ VenFlo API — FastAPI application entry point.
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from app.config import settings
+from app.venue_types import StructureValidationError
+
 
 # Import routers
 from app.auth.router import router as auth_router
@@ -88,6 +91,15 @@ app.include_router(capture_router)
 app.include_router(blueprint_router)
 app.include_router(assistant_router)
 app.include_router(reports_router)
+
+
+@app.exception_handler(StructureValidationError)
+async def structure_validation_exception_handler(request: Request, exc: StructureValidationError):
+    return JSONResponse(
+        status_code=422,
+        content={"detail": exc.detail, "error_node_id": exc.error_node_id},
+    )
+
 
 
 @app.get("/")

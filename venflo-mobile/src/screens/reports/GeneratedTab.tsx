@@ -52,7 +52,7 @@ export default function GeneratedTab({ projectId }: GeneratedTabProps) {
       if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(uri, {
           mimeType: report.Rprt_Format === 'PDF' ? 'application/pdf' : 'text/csv',
-          dialogTitle: `${report.Rprt_Type} report`,
+          dialogTitle: `${report.Rprt_Type === 'Flow Analytics' ? 'Heat Map' : report.Rprt_Type} report`,
         });
       } else {
         setBanner({ tone: 'success', message: 'Report saved to the app cache.' });
@@ -106,7 +106,7 @@ export default function GeneratedTab({ projectId }: GeneratedTabProps) {
       {reports.length === 0 ? (
         <EmptyState
           title="No reports generated yet"
-          body="Generate a Statistics, Compliance Audit, or Flow Analytics report above and it will appear here with its source version or simulation run."
+          body="Generate a Statistics, Compliance Audit, or Heat Map report above and it will appear here with its source version or simulation run."
         />
       ) : (
         <Card>
@@ -119,7 +119,7 @@ export default function GeneratedTab({ projectId }: GeneratedTabProps) {
             >
               <View className="flex-1">
                 <AppText variant="body-semibold" className="text-[12.5px]">
-                  {report.Rprt_Type} · {report.Rprt_Format}
+                  {report.Rprt_Type === 'Flow Analytics' ? 'Heat Map' : report.Rprt_Type} · {report.Rprt_Format}
                 </AppText>
                 <AppText variant="mono" tone="soft" className="mt-0.5 text-[10.5px]">
                   {report.Rprt_GeneratedAt ? formatDateTime(report.Rprt_GeneratedAt, prefs) : 'Not recorded'}
@@ -129,7 +129,7 @@ export default function GeneratedTab({ projectId }: GeneratedTabProps) {
                 </AppText>
               </View>
               <TouchableOpacity
-                accessibilityLabel={`Download ${report.Rprt_Type} report`}
+                accessibilityLabel={`Download ${report.Rprt_Type === 'Flow Analytics' ? 'Heat Map' : report.Rprt_Type} report`}
                 disabled={busyId != null}
                 onPress={() => handleDownload(report)}
                 className={`flex-row items-center gap-1.5 rounded-lg border border-venflo-border px-3 py-2 ${

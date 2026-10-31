@@ -17,6 +17,8 @@ export default function PrimaryButton({ label, busy, variant = 'primary', disabl
 
   return (
     <TouchableOpacity
+      accessibilityRole="button"
+      accessibilityState={{ disabled: Boolean(disabled || busy), busy: Boolean(busy) }}
       disabled={disabled || busy}
       activeOpacity={0.85}
       style={bgStyle}

@@ -54,7 +54,7 @@ export default function ReportHistory({ items = [], status = 'idle', error, onRe
           <div className="p-10 text-center">
             <p className="text-[14px] font-bold text-venflo-text">No reports generated yet</p>
             <p className="mx-auto mt-1.5 max-w-md text-[12.5px] leading-relaxed text-venflo-text-soft">
-              Generate a Project Statistics, Compliance Audit, or Flow Analytics report above
+              Generate a Project Statistics, Compliance Audit, or Heat Map report above
               and it will appear here with its source version or simulation run.
             </p>
           </div>
@@ -72,7 +72,7 @@ export default function ReportHistory({ items = [], status = 'idle', error, onRe
             <tbody>
               {items.map((r) => (
                 <tr key={r.Rprt_ID} className="border-b border-venflo-gray-100 last:border-b-0">
-                  <td className="px-4 py-3 font-medium">{r.Rprt_Type}</td>
+                  <td className="px-4 py-3 font-medium">{r.Rprt_Type === 'Flow Analytics' ? 'Heat Map' : r.Rprt_Type}</td>
                   <td className="px-4 py-3">{r.Rprt_Format}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-venflo-gray-500">
                     {r.Rprt_GeneratedAt ? formatDateTime(r.Rprt_GeneratedAt, prefs) : '—'}

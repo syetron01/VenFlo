@@ -77,7 +77,9 @@ export const projectApi = {
 // ================================================================
 export const canvasApi = {
   previewStructure: (id, body) => apiFetch(`/canvas/projects/${id}/structure/preview`, { method: 'POST', body }),
+  previewVenueStructure: (body) => apiFetch('/canvas/venue-types/structure/preview', { method: 'POST', body }),
   prepareArtwork: (payload) => apiFetch('/canvas/artwork', { method: 'POST', body: payload }),
+
   listAssets: (category) =>
     apiFetch(`/canvas/assets${category ? `?category=${encodeURIComponent(category)}` : ''}`),
 
@@ -231,7 +233,7 @@ export const blueprintApi = {
   analyze: (id, revision) => apiFetch(`/capture/projects/${id}/blueprint/analyze`, { method: 'POST', body: { revision } }),
   save: (id, body) => apiFetch(`/capture/projects/${id}/blueprint/draft`, { method: 'PUT', body }),
   generate: (id, revision) => apiFetch(`/capture/projects/${id}/blueprint/generate`, { method: 'POST', body: { revision } }),
-  apply: (id, revision, approve = false) => apiFetch(`/capture/projects/${id}/blueprint/apply`, { method: 'POST', body: { revision, approve } }),
+  apply: (id, revision, approve = false, reviewConfirmed = false) => apiFetch(`/capture/projects/${id}/blueprint/apply`, { method: 'POST', body: { revision, approve, review_confirmed: reviewConfirmed } }),
 };
 
 // ================================================================

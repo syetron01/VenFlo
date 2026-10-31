@@ -21,7 +21,7 @@ type TabKey = 'statistics' | 'violations' | 'flow' | 'generated';
 const TABS: ChipOption<TabKey>[] = [
   { label: 'Statistics', value: 'statistics' },
   { label: 'Violations', value: 'violations' },
-  { label: 'Flow', value: 'flow' },
+  { label: 'Heat Map', value: 'flow' },
   { label: 'Generated', value: 'generated' },
 ];
 

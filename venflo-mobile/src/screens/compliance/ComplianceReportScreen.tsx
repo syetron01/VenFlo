@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useIsFocused } from '@react-navigation/native';
 import { ActivityIndicator, ScrollView, Switch, TouchableOpacity, View } from 'react-native';
@@ -22,6 +22,9 @@ import SectionHeader from '../../components/SectionHeader';
 import { IconChart, IconDownload, IconLock, IconShield, IconThunder, IconWarning, IconX } from '../../components/icons/Icons';
 import ComplianceChat from './ComplianceChat';
 import AutoResolveSheet from './AutoResolveSheet';
+import ComplianceReviews, { type LayoutReview } from './ComplianceReviews';
+import OccupancyReview from './OccupancyReview';
+import { CHECK_LABELS, CLEARANCE_METRICS, checkColor, describeEgress, summarizeClearances } from './complianceReview';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import { generateAndShareReport } from '../../utils/reportExport';
@@ -29,8 +32,6 @@ import { useTheme } from '../../theme/ThemeProvider';
 import type { AutoResolveApplyResult, ComplianceCheckItem, ComplianceCheckResponse, ViolationOut } from '../../api/types';
 
 type Props = NativeStackScreenProps<ProjectStackParamList, 'ComplianceReport'>;
-
-const CLEARANCE_METRICS = new Set(['Exit_Width_Min', 'Aisle_Width_Min', 'Exit_Clearance_Min']);
 
 /** Fixed canvas height used by the plan preview (see the render below). */
 const PLAN_HEIGHT = 250;
@@ -53,12 +54,14 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
   const prefs = useDateTimePrefs();
   const { palette } = useTheme();
 
-  const project = useAppSelector((state) => state.projects.projects.find((p) => p.Proj_ID === projectId) || state.projects.currentProject);
+  const project = useAppSelector((state) => state.projects.projects.find((p) => p.Proj_ID === projectId)
+    || (state.projects.currentProject?.Proj_ID === projectId ? state.projects.currentProject : null));
   const violations = useAppSelector((state) => state.compliance.violationsByProject[projectId] || []);
   const summary = useAppSelector((state) => state.compliance.lastCheckByProject[projectId]);
   const rules = useAppSelector((state) => state.compliance.rules);
   const placements = useAppSelector((state) => state.projects.placements[projectId] || []);
   const assets = useAppSelector((state) => state.projects.assets);
+  const venueTypes = useAppSelector((state) => state.projects.venueTypes);
   const currentUser = useAppSelector((state) => state.auth.currentUser);
   const isPremium = currentUser?.User_Tier === 'premium';
   const auditorEnabled = currentUser?.User_Preferences?.realTimeAuditor !== false;
@@ -75,30 +78,58 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
   const [containerWidth, setContainerWidth] = useState(0);
   const [resolvingId, setResolvingId] = useState<number | null>(null);
   const [popoverHeight, setPopoverHeight] = useState(150);
+  const [review, setReview] = useState<LayoutReview | null>(null);
+  const [analysisStale, setAnalysisStale] = useState(false);
+  const checkPending = useRef(false);
+  const checkRequest = useRef(0);
+  const activeProject = useRef(projectId);
+  activeProject.current = projectId;
+  const layoutKey = JSON.stringify({ projectId, geometry: project?.Proj_CustomDimensions,
+    template: venueTypes.find((venue) => venue.Vntyp_ID === project?.Vntyp_ID), occupancy: project?.Proj_Occupancy, classification: project?.Proj_OccupancyClass,
+    confirmed: project?.Proj_OccupancyClassConfirmed, placements,
+    rules: rules.map((rule) => [rule.Frcode_ID, rule.Frcode_Value, rule.Frcode_Metric, rule.Frcode_Version, rule.Frcode_IsActive, rule.Frcode_OccupancyClass]),
+  });
+  const layoutKeyRef = useRef(layoutKey);
+  layoutKeyRef.current = layoutKey;
+  const currentReview = review?.layoutKey === layoutKey ? review : null;
+  useEffect(() => {
+    if (review && review.layoutKey !== layoutKey) {
+      setReview(null); setFocusMode(null); setTraceOn(false); setAnalysisStale(true);
+    }
+  }, [layoutKey, review]);
+  useEffect(() => {
+    checkRequest.current += 1; checkPending.current = false; setChecking(false);
+    setReview(null); setFocusMode(null); setTraceOn(false); setAnalysisStale(false); setSelectedViolationId(null);
+    return () => { checkRequest.current += 1; checkPending.current = false; };
+  }, [projectId]);
 
   useEffect(() => {
-    dispatch(fetchProject(projectId));
     dispatch(fetchRules());
-    dispatch(fetchPlacements(projectId));
     dispatch(fetchAssets());
     dispatch(fetchVenueTypes());
   }, [dispatch, projectId]);
 
   const runAudit = useCallback(
     async (announce = true): Promise<ComplianceCheckResponse | null> => {
+      if (checkPending.current) return null;
+      checkPending.current = true;
+      const request = ++checkRequest.current;
       setChecking(true);
       try {
         const result = await dispatch(runCheck(projectId)).unwrap();
-        dispatch(fetchProject(projectId));
+        if (activeProject.current !== projectId || request !== checkRequest.current) return null;
+        await Promise.all([dispatch(fetchProject(projectId)).unwrap(), dispatch(fetchPlacements(projectId)).unwrap()]);
+        if (activeProject.current !== projectId || request !== checkRequest.current) return null;
         if (announce) {
-          setBanner({ tone: 'success', message: `Check complete — safety score ${result.summary.score}.` });
+          setBanner({ tone: result.summary.assessment_complete === false ? 'info' : 'success', message: result.summary.assessment_complete === false
+            ? 'Assessment incomplete — review the checks requiring verification.' : `Check complete — overall layout score ${result.summary.score}%.` });
         }
         return result;
       } catch (err) {
-        setBanner({ tone: 'error', message: typeof err === 'string' ? err : 'Could not run the compliance check.' });
+        if (activeProject.current === projectId && request === checkRequest.current) setBanner({ tone: 'error', message: typeof err === 'string' ? err : 'Could not run the check or refresh its layout. Try Re-check.' });
         return null;
       } finally {
-        setChecking(false);
+        if (request === checkRequest.current) { checkPending.current = false; setChecking(false); }
       }
     },
     [dispatch, projectId]
@@ -123,8 +154,14 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
   // navigation stack. Check again on focus so a cached summary cannot hide it.
   useEffect(() => {
     if (!isFocused) return;
-    if (auditorEnabled) void runAudit(false);
-    else dispatch(fetchViolations(projectId));
+    let active = true;
+    Promise.all([dispatch(fetchProject(projectId)).unwrap(), dispatch(fetchPlacements(projectId)).unwrap()])
+      .then(() => {
+        if (!active) return;
+        if (auditorEnabled) void runAudit(false);
+        else dispatch(fetchViolations(projectId));
+      }).catch(() => { if (active) setBanner({ tone: 'error', message: 'Could not refresh this layout. Try Re-check.' }); });
+    return () => { active = false; };
   }, [auditorEnabled, dispatch, isFocused, projectId, runAudit]);
 
   const refreshAfterChange = useCallback(async () => {
@@ -136,43 +173,37 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
   const handleClearance = async () => {
     if (focusMode) {
       setFocusMode(null);
+      setReview(null);
       return;
     }
+    const key = layoutKeyRef.current;
     const result = await runAudit(false);
     if (!result) return;
+    if (layoutKeyRef.current !== key) { setAnalysisStale(true); return; }
     setTraceOn(false);
     setFocusMode('clearance');
-    const fails = result.summary.checks.filter((c) => c.status !== 'pass' && CLEARANCE_METRICS.has(c.metric)).length;
-    setBanner({
-      tone: fails > 0 ? 'error' : 'success',
-      message:
-        fails > 0
-          ? `Path clearances validated — ${fails} clearance violation(s) found (highlighted).`
-          : 'Path clearances validated — all egress clearances pass.',
-    });
+    setReview({ kind: 'clearance', summary: result.summary, violations: result.violations, checkedAt: new Date().toISOString(), layoutKey: key });
+    setAnalysisStale(false);
+    const findings = summarizeClearances(result.violations, result.summary, rules);
+    setBanner({ tone: findings.clear ? 'success' : 'info', message: findings.clear ? 'All three evaluated clearance checks passed.' : 'Clearance review ready — review flagged findings and checks needing verification.' });
   };
 
   const handleTrace = async () => {
     if (traceOn) {
       setTraceOn(false);
+      setReview(null);
       return;
     }
-    const current = summary ?? (await runAudit(false))?.summary ?? null;
-    const trace = current?.travel_trace ?? null;
-    if (!trace) {
-      setBanner({
-        tone: 'info',
-        message: 'No egress trace available — the travel-distance rule is not configured for this occupancy, or the layout has no walkable path.',
-      });
-      return;
-    }
+    const key = layoutKeyRef.current;
+    const result = await runAudit(false);
+    if (!result) return;
+    if (layoutKeyRef.current !== key) { setAnalysisStale(true); return; }
     setFocusMode(null);
     setSelectedViolationId(null);
     setTraceOn(true);
-    setBanner({
-      tone: 'info',
-      message: `Egress trace: farthest walk is ${trace.distance} m (limit ${trace.max_allowed} m).`,
-    });
+    setReview({ kind: 'egress', summary: result.summary, violations: result.violations, checkedAt: new Date().toISOString(), layoutKey: key });
+    setAnalysisStale(false);
+    setBanner(null);
   };
 
   const handleAuditPdf = async () => {
@@ -205,6 +236,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
     setFixOpen(false);
     setFocusMode(null);
     setTraceOn(false);
+    setReview(null);
     await refreshAfterChange();
     setBanner({
       tone: 'success',
@@ -220,6 +252,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
       const { summary: restored } = await complianceApi.undoAutoResolve(projectId, appliedFix.undo);
       dispatch(setCheckSummary({ projId: projectId, summary: restored }));
       setAppliedFix(null);
+      setReview(null); setTraceOn(false); setFocusMode(null);
       await refreshAfterChange();
       setBanner({ tone: 'info', message: 'Auto-fix undone — the previous layout is restored.' });
     } catch (err) {
@@ -307,6 +340,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
     setResolvingId(violationId);
     try {
       await dispatch(resolveViolationAsync(violationId)).unwrap();
+      setReview(null); setTraceOn(false); setFocusMode(null); setAnalysisStale(true);
       setSelectedViolationId(null);
       setBanner({ tone: 'success', message: 'Violation marked as resolved.' });
     } catch (err) {
@@ -325,14 +359,14 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
 
   return (
     <ProjectShell projectId={projectId} active="compliance">
-      <ScrollView className="flex-1" contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
+      <ScrollView className="flex-1" automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
         {banner ? <Banner tone={banner.tone} message={banner.message} onDismiss={() => setBanner(null)} /> : null}
 
         {/* Score card */}
         <Card className="p-4">
           <View className="flex-row items-center justify-between">
             <View>
-              <ScoreBadge score={project?.Proj_ComplianceScore} />
+              {summary?.assessment_complete === false ? <AppText variant="body-bold" className="text-[14px]" style={{ color: '#9A6B00' }}>Assessment incomplete</AppText> : <ScoreBadge score={project?.Proj_ComplianceScore} />}
               <AppText tone="soft" className="mt-1 text-[11px]">
                 {project?.Proj_LastCheckedAt
                   ? `Last checked ${formatDateTime(project.Proj_LastCheckedAt, prefs)}`
@@ -357,7 +391,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
 
           <View className="mt-4 flex-row gap-2">
             <Breakdown label="Critical" value={critical} color="#D33B3B" />
-            <Breakdown label="Moderate" value={moderate} color="#E0A82E" />
+            <Breakdown label="Warnings" value={moderate} color="#9A6B00" />
             <Breakdown label="Passed" value={passed} sub={totalChecks != null ? `of ${totalChecks}` : undefined} color="#1E8E5A" />
           </View>
           <View className="mt-3 flex-row items-center justify-between border-t border-venflo-border pt-3">
@@ -377,18 +411,22 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
               accessibilityLabel="Run Real-Time Compliance Auditing"
             />
           </View>
-          {summary ? (
+          {summary && summary.assessment_complete !== false ? (
             <View className="mt-3">
               <ProgressBar value={summary.score} tone={summary.score >= 80 ? 'green' : summary.score >= 60 ? 'amber' : 'red'} />
             </View>
           ) : null}
         </Card>
 
+        {project && <OccupancyReview project={project} summary={summary} checking={checking} onUpdated={() => runAudit(true)} />}
+        {analysisStale && <View accessibilityLiveRegion="polite" className="mt-4 rounded-lg bg-venflo-accent-light p-3"><AppText className="text-[12px]" style={{ color: '#9A6B00' }}>The layout or check inputs changed. Run a clearance review or egress trace to see current results.</AppText></View>}
+        {currentReview && <ComplianceReviews review={currentReview} rules={rules} onClose={() => { setReview(null); setFocusMode(null); setTraceOn(false); }} />}
+
         {/* Plan with overlays */}
         <SectionHeader
           title="Plan"
-          actionLabel={focusMode ? 'Clear highlight' : traceOn ? 'Hide trace' : undefined}
-          onAction={focusMode ? () => setFocusMode(null) : traceOn ? () => setTraceOn(false) : undefined}
+          actionLabel={currentReview ? 'Close review' : undefined}
+          onAction={currentReview ? () => { setReview(null); setFocusMode(null); setTraceOn(false); } : undefined}
         />
         <Card className="overflow-hidden p-2">
           <View
@@ -396,7 +434,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
             className="items-center justify-center"
             onLayout={(e) => setContainerWidth(e.nativeEvent.layout.width)}
           >
-            {containerWidth > 0 && canvasPlacements.length > 0 ? (
+            {containerWidth > 0 && project ? (
               <Svg width={venueWidth * scale + 20} height={venueHeight * scale + 20} viewBox={`-10 -10 ${venueWidth * scale + 20} ${venueHeight * scale + 20}`}>
                 <FloorPlanCanvas
                   boundary={blueprint.boundary}
@@ -407,7 +445,9 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
                   scale={scale}
                   placements={canvasPlacements}
                   violations={canvasViolations}
-                  travelTrace={traceOn ? summary?.travel_trace ?? null : null}
+                  travelTrace={traceOn && currentReview?.kind === 'egress' ? currentReview.summary.travel_trace ?? null : null}
+                  travelTraceColor={checkColor(currentReview ? describeEgress(currentReview.summary).check?.status : undefined)}
+                  unreachableAt={currentReview?.kind === 'egress' ? describeEgress(currentReview.summary).unreachableAt : null}
                   selectedViolationId={selectedViolationId}
                   showLabels={false}
                   onSelectViolation={(id) => setSelectedViolationId(id === selectedViolationId ? null : id)}
@@ -419,7 +459,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
             )}
 
             {/* Legend */}
-            {containerWidth > 0 && canvasPlacements.length > 0 ? (
+            {containerWidth > 0 && project ? (
               <View
                 style={{ position: 'absolute', bottom: 10, left: 10 }}
                 className="z-10 flex-row items-center gap-3 rounded-lg border border-venflo-border bg-white px-2.5 py-1.5"
@@ -516,6 +556,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
             active={focusMode != null}
             accent={palette.blue}
             onPress={handleClearance}
+            disabled={checking}
           />
           <ActionTile
             icon={<IconChart size={18} color={traceOn ? '#FFFFFF' : palette.blue} />}
@@ -524,6 +565,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
             active={traceOn}
             accent={palette.blue}
             onPress={handleTrace}
+            disabled={checking}
           />
         </View>
         <View className="mt-3 flex-row gap-3">
@@ -636,7 +678,7 @@ function Breakdown({ label, value, sub, color }: { label: string; value: number 
 }
 
 function CheckRow({ check, last }: { check: ComplianceCheckItem; last: boolean }) {
-  const color = check.status === 'pass' ? '#1E8E5A' : check.status === 'warn' ? '#E0A82E' : '#D33B3B';
+  const color = checkColor(check.status);
   return (
     <View className={`flex-row items-start gap-2.5 p-3.5 ${last ? '' : 'border-b border-venflo-border'}`}>
       <View style={{ backgroundColor: color }} className="mt-1 h-2 w-2 rounded-full" />
@@ -649,7 +691,7 @@ function CheckRow({ check, last }: { check: ComplianceCheckItem; last: boolean }
         </AppText>
       </View>
       <AppText variant="mono" className="text-[9.5px] uppercase tracking-[0.08em]" style={{ color }}>
-        {check.status}
+        {CHECK_LABELS[check.status]}
       </AppText>
     </View>
   );
@@ -670,6 +712,8 @@ function ViolationRow({
   const accent = isCritical ? '#D33B3B' : '#9A6B00';
   return (
     <TouchableOpacity
+      accessibilityRole="button"
+      accessibilityState={{ selected: focused }}
       onPress={onPress}
       activeOpacity={0.85}
       style={focused ? { borderColor: '#1A2B6D' } : undefined}
@@ -714,6 +758,8 @@ function ActionTile({
 }) {
   return (
     <TouchableOpacity
+      accessibilityRole="button"
+      accessibilityState={{ disabled: Boolean(disabled), selected: active }}
       onPress={onPress}
       disabled={disabled}
       activeOpacity={0.85}

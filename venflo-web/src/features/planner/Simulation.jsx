@@ -394,7 +394,7 @@ export default function Simulation() {
       if (!Array.isArray(res.data.timesteps?.frames) || !res.data.timesteps.frames.length) {
         simulationDebug('recording.missing', { runId: res.data.run?.Sim_ID ?? null,
           engine: res.data.engine ?? null, quality: res.data.quality ?? null }, 'error');
-        throw new Error('The server returned no playback recording. Review the run in Flow Analytics and try again.');
+        throw new Error('The server returned no playback recording. Review the run in Heat Map and try again.');
       }
       const recording = summarizeRecording(res.data.timesteps);
       setSimulationRecording(res.data.timesteps);
@@ -563,7 +563,7 @@ export default function Simulation() {
         </div>
         <div className="flex items-center gap-2.5">
           <Link to={`/planner/projects/${id}/flow-analytics`} className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-venflo-blue-light">
-            Continue to Flow Analytics
+            Continue to Heat Map
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2 6h8M6 2l4 4-4 4" stroke="white" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
           </Link>
         </div>

@@ -68,6 +68,7 @@ function segmentsAlong(from, to, openings) {
 export default function BlueprintVenue({
   width, height, doors = [], windows = [], columns = [], partitions = [], boundary = null, scale = 25,
   selected = null, onSelect = () => {}, onMove = () => {},
+  dimensions = true,
   interactive = true, // false → read-only shell (Simulation / Flow Analytics)
 }) {
   const W = width * scale;
@@ -87,7 +88,7 @@ export default function BlueprintVenue({
      Konva-owned until drag end (React prop updates mid-drag corrupt Konva's
      drag offsets — so we preview via the wall gaps and commit on drop). */
   const [dragPreview, setDragPreview] = useState(null); // { kind, id, position }
-  if(boundary?.architecture)return <ArchitectureVenue boundary={boundary} width={width} height={height} scale={scale}/>;
+  if(boundary?.architecture)return <ArchitectureVenue boundary={boundary} width={width} height={height} scale={scale} dimensions={dimensions}/>;
 
   /* Openings per wall — dragged element uses its preview position */
   const positionOf = (kind, id, fallback) =>
@@ -370,6 +371,7 @@ export default function BlueprintVenue({
       })}
 
       {/* ============ DIMENSIONS ============ */}
+      {dimensions && <>
       <Group listening={false}>
         <Line points={[0, H + dim1, W, H + dim1]} stroke={C_DIM} strokeWidth={1} />
         <Line points={[0, H, 0, H + dim1]} stroke={C_DIM} strokeWidth={1} />
@@ -388,6 +390,7 @@ export default function BlueprintVenue({
         <Text x={-dim1 - 24} y={H / 2 - 18} width={36} align="center" rotation={-90} text={height.toFixed(2)}
           fontSize={10} fill={C_LINE} fontFamily="'Space Grotesk', sans-serif" />
       </Group>
+      </>}
     </Group>
   );
 }

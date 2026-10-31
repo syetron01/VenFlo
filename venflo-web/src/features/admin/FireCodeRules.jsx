@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { rollbackRule, fetchRules } from '../../store/complianceSlice';
 import { commitRulesAsync, rollbackRuleAsync } from '../../store/adminSlice';
+import { fetchNotifications } from '../../store/notificationSlice';
 import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 
@@ -65,6 +66,7 @@ export default function FireCodeRules() {
         changedRules.map(({ rule, newValue }) => ({ rule_id: rule.Frcode_ID, new_value: newValue }))
       )).unwrap();
       await dispatch(fetchRules());
+      dispatch(fetchNotifications());
       setStagedChanges({});
       setDrafts({});
       setShowCommitModal(false);

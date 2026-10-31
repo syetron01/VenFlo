@@ -43,7 +43,7 @@ export default function HomeScreen() {
     let unchecked = 0;
     let compliant = 0;
     for (const p of projects) {
-      if (p.Proj_Status === 'active') active += 1;
+      if (p.Proj_Status === 'active' || p.Proj_Status === 'draft') active += 1;
       if (p.Proj_ComplianceScore == null) unchecked += 1;
       else if (p.Proj_ComplianceScore < WATCH) belowThreshold += 1;
       else if (p.Proj_ComplianceScore >= CLEAR) compliant += 1;

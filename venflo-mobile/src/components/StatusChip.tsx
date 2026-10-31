@@ -7,6 +7,7 @@ interface StatusChipProps {
 }
 
 const STATUS_STYLE: Record<string, { bg: string; fg: string }> = {
+  draft: { bg: '#FBF2E1', fg: '#9A6B00' },
   completed: { bg: '#E7F5EE', fg: '#1E8E5A' },
   archived: { bg: '#EEF0F4', fg: '#6B7280' },
 };

@@ -86,9 +86,10 @@ class Project(Base):
     Proj_Status         = Column("Proj_Status", String(50), nullable=False, default="active", quote=False)
     Proj_Occupancy      = Column("Proj_Occupancy", Integer, nullable=True, quote=False)
     # Which RA 9514 occupancy classification the layout is checked against.
-    # Selects the Occupant_Load_Factor rule — A-1 (concentrated, 0.65 sqm/person)
-    # vs A-2 (tables and chairs, 1.40) is a 2.15x swing in permitted occupancy.
-    Proj_OccupancyClass = Column("Proj_OccupancyClass", String(50), nullable=False, default="A-1", quote=False)
+    # Selects the Occupant_Load_Factor rule — concentrated (0.65 sqm/person)
+    # vs less concentrated (1.40 sqm/person). NULL indicates unassessed draft.
+    Proj_OccupancyClass          = Column("Proj_OccupancyClass", String(50), nullable=True, default=None, quote=False)
+    Proj_OccupancyClassConfirmed = Column("Proj_OccupancyClassConfirmed", Boolean, nullable=False, default=False, quote=False)
     Proj_Version        = Column("Proj_Version", Integer, nullable=False, default=1, quote=False)
     Proj_Thumbnail      = Column("Proj_Thumbnail", Text, nullable=True, quote=False)
     Proj_CreatedAt      = Column("Proj_CreatedAt", DateTime(timezone=True), server_default=func.now(), quote=False)

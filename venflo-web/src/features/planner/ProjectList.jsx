@@ -49,12 +49,14 @@ const BAND_WORD = {
 
 const STATUSES = [
   { value: 'active', label: 'Active' },
+  { value: 'draft', label: 'Draft' },
   { value: 'completed', label: 'Completed' },
   { value: 'archived', label: 'Archived' },
 ];
 
 const STATUS_CHIP = {
   active: 'bg-venflo-navy-tint text-venflo-blue',
+  draft: 'bg-venflo-amber-tint text-venflo-amber',
   completed: 'bg-venflo-green-tint text-venflo-green',
   archived: 'bg-venflo-gray-100 text-venflo-text-soft',
 };
@@ -191,7 +193,7 @@ export default function ProjectList() {
   );
 
   const counts = useMemo(() => {
-    const c = { '': userProjects.length, active: 0, completed: 0, archived: 0 };
+    const c = { '': userProjects.length, draft: 0, active: 0, completed: 0, archived: 0 };
     for (const p of userProjects) if (c[p.Proj_Status] != null) c[p.Proj_Status] += 1;
     return c;
   }, [userProjects]);

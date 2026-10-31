@@ -73,6 +73,28 @@ describe('ComplianceChat — structure', () => {
 });
 
 describe('ComplianceChat — question and answer', () => {
+  it('shows a pending status and blocks duplicate submissions', async () => {
+    let finish;
+    complianceApi.nlpQuery.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    renderChat();
+    fireEvent.change(input(), { target: { value: 'Why is my aisle flagged?' } });
+    fireEvent.click(screen.getByRole('button', { name: /^send$/i }));
+    expect(screen.getByRole('status')).toHaveTextContent('Checking the layout and rules');
+    expect(screen.getByRole('button', { name: /^send$/i })).toBeDisabled();
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(complianceApi.nlpQuery).toHaveBeenCalledTimes(1);
+    finish({ response: 'The aisle is flagged.', citations: [] });
+    expect(await screen.findByText('The aisle is flagged.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'How can I fix the aisle?' })).toBeInTheDocument();
+  });
+
+  it('dismisses suggestions without affecting the composer', () => {
+    renderChat();
+    fireEvent.click(screen.getByRole('button', { name: /dismiss suggestions/i }));
+    expect(screen.queryByText('Try asking')).not.toBeInTheDocument();
+    expect(input()).toBeInTheDocument();
+  });
+
   it('sends a question and appends the rule answer to the transcript', async () => {
     complianceApi.nlpQuery.mockResolvedValue({
       query: 'aisle?',
@@ -109,7 +131,7 @@ describe('ComplianceChat — question and answer', () => {
     expect(complianceApi.nlpQuery).toHaveBeenCalledWith(1, 'Pwede ba ang food station malapit sa exit?', []);
   });
 
-  it('labels AI-phrased answers and lists their citations', async () => {
+  it('puts supporting rules and checked measurements in expandable sources', async () => {
     complianceApi.nlpQuery.mockResolvedValue({
       query: 'q',
       response: 'Aisles must stay at least 1.12 m wide.',
@@ -121,17 +143,20 @@ describe('ComplianceChat — question and answer', () => {
         value: 1.12,
         unit: 'meters',
       }],
+      checked_measurements: ['Aisle between tables is 0.90 m.'],
     });
     renderChat();
 
     fireEvent.change(input(), { target: { value: 'aisle?' } });
     fireEvent.click(screen.getByRole('button', { name: /^send$/i }));
 
-    expect(await screen.findByText(/AI-phrased from the rule engine \+ knowledge base/i)).toBeInTheDocument();
-    expect(screen.getByText(/Minimum Aisle Width · RIRR 2019 Rule 10/)).toBeInTheDocument();
+    expect(await screen.findByText(/Aisles must stay at least/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Sources / How this was checked'));
+    expect(screen.getByText('Minimum Aisle Width')).toBeInTheDocument();
+    expect(screen.getByText(/Checked: Aisle between tables is 0.90 m/)).toBeInTheDocument();
   });
 
-  it('labels deterministic answers as coming from the live rule engine', async () => {
+  it('does not expose technical answer-source labels', async () => {
     complianceApi.nlpQuery.mockResolvedValue({
       query: 'q',
       response: 'Aisles shall be 1.12 meters wide.',
@@ -143,7 +168,8 @@ describe('ComplianceChat — question and answer', () => {
     fireEvent.change(input(), { target: { value: 'aisle?' } });
     fireEvent.click(screen.getByRole('button', { name: /^send$/i }));
 
-    expect(await screen.findByText(/answered from the live rule engine/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Aisles shall be 1.12 meters wide/i)).toBeInTheDocument();
+    expect(screen.queryByText(/rule engine|AI-phrased/i)).not.toBeInTheDocument();
   });
 
   it('sends the recent turns as history for follow-ups', async () => {
@@ -179,6 +205,19 @@ describe('ComplianceChat — question and answer', () => {
     expect(screen.getByText('minimum aisle width')).toBeInTheDocument();
   });
 
+  it('retries the failed question once with the original history', async () => {
+    complianceApi.nlpQuery.mockRejectedValueOnce(new Error('Offline'))
+      .mockResolvedValueOnce({ response: 'Here is the aisle finding.' });
+    renderChat();
+    fireEvent.change(input(), { target: { value: 'Why is my aisle flagged?' } });
+    fireEvent.click(screen.getByRole('button', { name: /^send$/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Offline');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Here is the aisle finding.')).toBeInTheDocument();
+    expect(screen.getAllByText('Why is my aisle flagged?')).toHaveLength(1);
+    expect(complianceApi.nlpQuery).toHaveBeenNthCalledWith(2, 1, 'Why is my aisle flagged?', []);
+  });
+
   it('starts a new conversation when the project changes', async () => {
     complianceApi.nlpQuery.mockResolvedValue({ query: 'q', response: 'Old project answer.' });
     const { rerender, store } = renderChat({ projectId: 1 });
@@ -195,5 +234,22 @@ describe('ComplianceChat — question and answer', () => {
 
     await waitFor(() => expect(screen.queryByText('Old project answer.')).not.toBeInTheDocument());
     expect(screen.queryByText('aisle?')).not.toBeInTheDocument();
+  });
+
+  it('does not show a late reply from a previous project', async () => {
+    let finishOld;
+    complianceApi.nlpQuery.mockReturnValueOnce(new Promise((resolve) => { finishOld = resolve; }))
+      .mockResolvedValueOnce({ response: 'New project answer.' });
+    const { rerender, store } = renderChat({ projectId: 1 });
+    fireEvent.change(input(), { target: { value: 'old exit?' } });
+    fireEvent.click(screen.getByRole('button', { name: /^send$/i }));
+    rerender(<Provider store={store}>
+      <ComplianceChat projectId={2} open onToggle={vi.fn()} maximized={false} onToggleMaximize={vi.fn()} />
+    </Provider>);
+    fireEvent.change(input(), { target: { value: 'new aisle?' } });
+    fireEvent.click(screen.getByRole('button', { name: /^send$/i }));
+    finishOld({ response: 'Old project answer.' });
+    expect(await screen.findByText('New project answer.')).toBeInTheDocument();
+    expect(screen.queryByText('Old project answer.')).not.toBeInTheDocument();
   });
 });

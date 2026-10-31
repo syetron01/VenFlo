@@ -3,6 +3,7 @@ Canvas endpoints — Assets, Venue Types, Placements.
 Prefix: /canvas
 """
 
+import copy
 import logging
 import math
 import uuid
@@ -14,14 +15,19 @@ from sqlalchemy import select
 from app.models import User, Asset, VenueType, AssetPlacement, Project
 from app.schemas import (
     AssetOut, AssetCreate, AssetUpdate, AssetArtworkFields,
-    VenueTypeOut, VenueTypeCreate,
+    VenueTypeOut, VenueTypeCreate, VenueStructurePreviewRequest,
     PlacementOut, PlacementCreate, PlacementUpdate,
 )
 from app.auth.middleware import get_current_user, require_admin, require_premium
 from app.ownership import get_owned_project
-from app.venue_types import (VenueTypeValidationError, duplicate_payload,
-                             validate_venue_type)
+from app.venue_types import (
+    VenueTypeValidationError, duplicate_payload, validate_venue_type,
+    StructureValidationError, _extract_error_node_id,
+    is_empty_custom_dimensions, snapshot_template_geometry,
+    MAX_DIMENSION,
+)
 from database import get_db
+
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +152,60 @@ async def list_venue_types(
     return [_venue_type_to_response(vt) for vt in result.scalars().all()]
 
 
+@router.post("/venue-types/structure/preview")
+async def preview_venue_structure(
+    body: dict = Body(...),
+    current_user: User = Depends(require_admin),
+):
+    """Admin venue template structure preview.
+
+    Compiles floorplan geometry without requiring a project or touching
+    project tables. Validates pure structural template scope and returns
+    Format 3 compiled geometry.
+    """
+    # 1. Pure structural template scope enforcement: reject asset placements / furniture
+    forbidden_keys = ("placements", "asset_placements", "AssetPlacement", "furniture", "stage_placements", "booths")
+    for key in forbidden_keys:
+        for container in (body, body.get("Vntyp_StructuralData"), body.get("structural_data"), body.get("floorplan")):
+            if isinstance(container, dict) and key in container and container[key] is not None:
+                raise StructureValidationError(
+                    f"Pure structural template scope violation: '{key}' cannot be included in a venue template."
+                )
+
+    # 2. Extract dimensions and floorplan
+    dims = body.get("Vntyp_Dimensions") or body.get("dimensions") or {}
+    width = body.get("width") if body.get("width") is not None else dims.get("width")
+    height = body.get("height") if body.get("height") is not None else dims.get("height")
+
+    if width is None or height is None:
+        raise StructureValidationError("Dimensions width and height are required.")
+    try:
+        w_val = float(width)
+        h_val = float(height)
+    except (TypeError, ValueError):
+        raise StructureValidationError("Dimensions must be positive numbers in meters.")
+    if not (math.isfinite(w_val) and math.isfinite(h_val) and w_val > 0 and h_val > 0):
+        raise StructureValidationError("Dimensions must be positive numbers in meters.")
+    if w_val > MAX_DIMENSION or h_val > MAX_DIMENSION:
+        raise StructureValidationError(f"Dimensions cannot exceed {MAX_DIMENSION} meters.")
+
+    struct = body.get("Vntyp_StructuralData") or body.get("structural_data") or body
+    floorplan = body.get("floorplan") or (struct.get("floorplan") if isinstance(struct, dict) else None)
+
+    from app.floorplan import compile_floorplan, adapt_legacy
+
+    try:
+        source_plan = floorplan if floorplan is not None else adapt_legacy(struct if isinstance(struct, dict) else body)
+        compiled = await anyio.to_thread.run_sync(
+            lambda: compile_floorplan(source_plan, w_val, h_val)
+        )
+        return compiled
+    except (ValueError, TypeError, KeyError) as exc:
+        msg = str(exc)
+        node_id = _extract_error_node_id(msg)
+        raise StructureValidationError(msg, error_node_id=node_id) from None
+
+
 @router.post("/venue-types", response_model=VenueTypeOut, status_code=201)
 async def create_venue_type(
     data: VenueTypeCreate,
@@ -209,6 +269,19 @@ async def update_venue_type(
             data.Vntyp_Shape, data.Vntyp_MaxCapacity)
     except VenueTypeValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+    # Existing Project Isolation Guard (Feature #24):
+    # Snapshot pre-edit template geometry for all projects referencing this
+    # template whose Proj_CustomDimensions is null or empty.
+    pre_edit_snapshot = snapshot_template_geometry(vt)
+    proj_result = await db.execute(
+        select(Project).where(Project.Vntyp_ID == vt_id)
+    )
+    matching_projects = proj_result.scalars().all() if hasattr(proj_result, "scalars") else []
+    for project in matching_projects:
+        if is_empty_custom_dimensions(project.Proj_CustomDimensions):
+            project.Proj_CustomDimensions = copy.deepcopy(pre_edit_snapshot)
+
     vt.Vntyp_Name = name
     vt.Vntyp_Dimensions = dimensions
     vt.Vntyp_StructuralData = structure
@@ -217,6 +290,7 @@ async def update_venue_type(
     await db.commit()
     await db.refresh(vt)
     return _venue_type_to_response(vt)
+
 
 
 @router.delete("/venue-types/{vt_id}", status_code=204)

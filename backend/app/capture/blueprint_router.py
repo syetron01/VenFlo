@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.middleware import require_premium
 from app.capture import blueprint as bp, storage
+from app.capture.blueprint_quality import assess_blueprint
 from app.capture.gemini import MODEL, CaptureFailed, CaptureUnavailable, extract_blueprint, generate_blueprint_layout,repair_blueprint_layout
 from app.capture.router import _capture_response, _get_capture, _photos_for
 from app.capture.session_state import reset_capture
@@ -63,6 +64,14 @@ def save(capture, draft):
 
 def invalid(exc):
     raise HTTPException(422, str(exc)) from None
+
+
+def reviewed_source_evidence(draft):
+    evidence = copy.deepcopy(draft.get("source_evidence") or (draft.get("quality") or {}).get("evidence") or {})
+    excluded = {entry["index"] for entry in draft.get("evidence_exclusions", [])}
+    if isinstance(evidence.get("rooms"), list):
+        evidence["rooms"] = [room for index, room in enumerate(evidence["rooms"]) if index not in excluded]
+    return evidence
 
 
 def write_image(proj_id, image):
@@ -179,6 +188,8 @@ async def analyze(proj_id: int, body: dict, user: User = Depends(planner), db: A
 async def generate(proj_id: int, body: dict, user: User = Depends(planner), db: AsyncSession = Depends(get_db)):
     _, capture = await locked(proj_id,user,db)
     draft = draft_for(capture,body.get("revision"))
+    if draft.get("source_kind") == "photo" and not draft.get("rectified"):
+        raise HTTPException(422, "Straighten the photographed sheet using its four corners and known sheet ratio before analysis.")
     data = storage.read(draft.get("image_url","")) if draft.get("image_url") else None
     if not data: raise HTTPException(422,"Upload a blueprint image first.")
     revision = draft["revision"]
@@ -187,12 +198,21 @@ async def generate(proj_id: int, body: dict, user: User = Depends(planner), db: 
         result = await generate_blueprint_layout(data)
         if not isinstance(result,dict) or not isinstance(result.get("geometry"),dict):
             raise ValueError("Gemini could not identify a floor plan. Upload a clearer blueprint and try again.")
+        initial_result = copy.deepcopy(result)
+        source_evidence = initial_result.get("source_evidence")
         try:geometry = bp.validate_geometry(result["geometry"])
         except ValueError as validation_error:
             original_basis=result.get('scale_basis','estimated');original_notes=result.get('notes',[])
-            result=await repair_blueprint_layout(data,result,str(validation_error))
+            result=await repair_blueprint_layout(data,{key: value for key, value in result.items()
+                                                       if key != "source_evidence"},str(validation_error))
             if not isinstance(result,dict) or not isinstance(result.get('geometry'),dict):raise ValueError('The blueprint topology could not be corrected. Try a clearer plan.')
-            geometry=bp.validate_geometry(result['geometry'])
+            try:
+                geometry=bp.validate_geometry(result['geometry'])
+            except ValueError:
+                try:
+                    geometry=bp.validate_geometry(bp.sanitize_ai_geometry(result['geometry']))
+                except ValueError:
+                    geometry=bp.validate_geometry(bp.sanitize_ai_geometry(initial_result['geometry']))
             if original_basis!='drawing_dimensions':result['scale_basis']='estimated'
             if isinstance(original_notes,list) and isinstance(result.get('notes',[]),list):result['notes']=list(dict.fromkeys(str(note) for note in original_notes+result.get('notes',[])))
         basis = result.get("scale_basis")
@@ -210,8 +230,12 @@ async def generate(proj_id: int, body: dict, user: User = Depends(planner), db: 
     _,capture = await locked(proj_id,user,db)
     draft = draft_for(capture,revision)
     for key in ("drawing","calibration","origin","dimensions"): draft.pop(key,None)
-    draft.update(geometry=geometry,scale_basis=basis,issues=notes,
-                 analysis={"model":MODEL,"prompt_version":3,"digest":draft["digest"]})
+    usable_area = structural_floor(geometry["width"], geometry["height"],
+                                   geometry["boundary"], geometry["columns"], geometry["partitions"]).area
+    quality = assess_blueprint(geometry, source_evidence, usable_area, data)
+    draft.update(geometry=geometry,scale_basis=basis,issues=notes,quality=quality,
+                 source_evidence=quality["evidence"],evidence_exclusions=[],
+                 analysis={"model":MODEL,"prompt_version":4,"quality_version":1,"digest":draft["digest"]})
     save(capture,draft)
     await db.commit()
     return draft
@@ -238,10 +262,33 @@ async def edit_draft(proj_id: int, body: dict, user: User = Depends(planner), db
             geometry, origin = bp.to_geometry(draft["drawing"],calibration)
             draft.update(calibration=calibration, geometry=geometry, origin=origin)
         if "geometry" in body:
-            if not draft.get("calibration"): raise ValueError("Confirm scale before editing metre dimensions.")
+            if not draft.get("calibration") and not draft.get("quality"):
+                raise ValueError("Confirm scale before editing metre dimensions.")
             draft["geometry"] = bp.validate_geometry(body["geometry"])
-            draft["drawing"] = bp.from_geometry(draft["geometry"],draft["origin"],draft["calibration"])
+            if draft.get("calibration"):
+                draft["drawing"] = bp.from_geometry(draft["geometry"],draft["origin"],draft["calibration"])
             draft["manually_adjusted"] = True
+        if "evidence_exclusions" in body:
+            rooms = (draft.get("source_evidence") or {}).get("rooms") or []
+            supplied = body["evidence_exclusions"]
+            if not draft.get("quality") or not isinstance(supplied, list):
+                raise ValueError("Source labels can only be corrected on a generated draft.")
+            cleaned = []
+            for entry in supplied:
+                if not isinstance(entry, dict) or isinstance(entry.get("index"), bool) or not isinstance(entry.get("index"), int) or not 0 <= entry["index"] < len(rooms):
+                    raise ValueError("Choose an existing source label to correct.")
+                reason = str(entry.get("reason") or "").strip()
+                if len(reason) < 10 or len(reason) > 500:
+                    raise ValueError("Explain why this detected label is not a room (10–500 characters).")
+                if entry["index"] in {item["index"] for item in cleaned}:
+                    raise ValueError("Each source label can be corrected once.")
+                cleaned.append({"index": entry["index"], "reason": reason})
+            draft["evidence_exclusions"] = cleaned
+        if draft.get("quality") and ("geometry" in body or "evidence_exclusions" in body):
+            g = draft["geometry"]
+            usable = structural_floor(g["width"],g["height"],g["boundary"],g["columns"],g["partitions"]).area
+            image_data = storage.read(draft.get("image_url", "")) if draft.get("image_url") else None
+            draft["quality"] = assess_blueprint(g, reviewed_source_evidence(draft), usable, image_data)
         if body.get("clear_calibration"):
             for key in ("geometry","calibration","origin"): draft.pop(key,None)
         if body.get("reviewed"):
@@ -269,13 +316,19 @@ async def apply(proj_id: int, body: dict, user: User = Depends(planner), db: Asy
         draft["reviewed_revision"] = draft["revision"]
     if not draft.get("reviewed") or draft.get("reviewed_revision") != draft["revision"]:
         raise HTTPException(422, "Review the current geometry, measurements and opening roles before applying.")
+    if (draft.get("quality") or {}).get("status") == "blocked":
+        raise HTTPException(422, "This draft has source-to-plan mismatches. Correct the draft or upload a clearer blueprint before applying.")
+    if draft.get("analysis") and body.get("review_confirmed") is not True:
+        raise HTTPException(422, "Confirm that you compared the generated plan with the source image before applying.")
     try: geometry = bp.validate_geometry(draft.get("geometry"))
     except ValueError as exc: invalid(exc)
     if geometry.get('floorplan'):
         # The model never chooses a private media URL. Keep the server-owned
         # source only in the editable graph; public drawing metadata excludes it.
-        geometry['floorplan']['reference']={"url":draft['image_url'],"x":0,"y":0,
-                                           "width":geometry['width'],"height":geometry['height'],"rotation":0}
+        reference = geometry['floorplan'].get('reference') or {}
+        geometry['floorplan']['reference']={**{key: reference.get(key, default) for key, default in (
+            ('x', 0), ('y', 0), ('width', geometry['width']),
+            ('height', geometry['height']), ('rotation', 0))}, 'url': draft['image_url']}
     old = project.Proj_CustomDimensions
     if isinstance(old,str):
         try: old=json.loads(old)
@@ -289,7 +342,8 @@ async def apply(proj_id: int, body: dict, user: User = Depends(planner), db: Asy
     project.Proj_CustomDimensions = {**(old if isinstance(old,dict) else {}), **geometry,
                                      "capture_provenance": {"kind":"blueprint", "capture_id":capture.Capture_ID,
                                                             "revision":draft["revision"], "digest":draft["digest"],
-                                                            "scale_basis":draft.get("scale_basis","confirmed_reference")}}
+                                                            "scale_basis":draft.get("scale_basis","confirmed_reference"),
+                                                            "evidence_exclusions":draft.get("evidence_exclusions",[])}}
     draft["accepted_revision"] = draft["revision"]
     project.Proj_SafetyScore=None
     project.Proj_LastCheckedAt=None

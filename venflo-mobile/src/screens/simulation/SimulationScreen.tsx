@@ -414,7 +414,7 @@ export default function SimulationScreen({ route, navigation }: Props) {
         {/* Run history */}
         <SectionHeader
           title="Run history"
-          actionLabel="Flow Analytics"
+          actionLabel="Heat Map"
           onAction={() => navigation.navigate('FlowAnalytics', { projectId })}
         />
         {runs.length === 0 ? (

@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from shapely.geometry import box
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -30,6 +31,7 @@ from app.compliance.router import (  # noqa: E402
     _evaluate,
     _obb_corners,
     _rect_gap,
+    _route_min_width,
     _simplify_path,
     _worst_reachable,
 )
@@ -215,11 +217,42 @@ class TestDistanceField:
         steps = [_dist_point_segment(px, py, *seg) for px, py in path]
         assert steps[0] > steps[-1]
 
+    def test_drawn_trace_uses_only_edges_allowed_by_distance_grid(self):
+        seg = self._door()
+        barrier = [(0.0, 7.4, 18.0, 0.2)]
+        dist, blocked, gx, gy, cell = _distance_field(self.W, self.H, [seg], barrier)
+        start = int(7.0 / cell) * gx + int(1.0 / cell)
+        path = _downhill_path(dist, blocked, gx, gy, cell, start)
+        assert len(path) > 2
+        for (ax, ay), (bx, by) in zip(path, path[1:]):
+            ai, aj = int(ax / cell), int(ay / cell)
+            bi, bj = int(bx / cell), int(by / cell)
+            assert abs(ai - bi) <= 1 and abs(aj - bj) <= 1
+            if ai != bi and aj != bj:
+                assert not blocked[aj * gx + bi]
+                assert not blocked[bj * gx + ai]
+
     def test_no_doors_yields_no_field(self):
         dist, blk, _, _, _ = _distance_field(self.W, self.H, [], [])
         _, worst_idx, unreachable, _ = _worst_reachable(dist, blk)
         assert worst_idx is None
         assert unreachable > 0
+
+
+class TestRouteWidth:
+    def test_narrow_passage_on_traced_route_is_flagged_for_review(self):
+        path = [(x / 4, 5.0) for x in range(41)]
+        blockers = [(4.0, 0.0, 2.0, 4.6), (4.0, 5.4, 2.0, 4.6)]
+        sample = _route_min_width(path, box(0, 0, 10, 10), blockers, [], 1.12)
+        assert sample["width_status"] == "review"
+        assert sample["min_width_m"] == pytest.approx(0.8)
+        assert 4.0 <= sample["narrowest_at"][0] <= 6.0
+
+    def test_open_route_is_clear_and_corner_start_is_ignored(self):
+        path = [(x / 4, x / 4) for x in range(41)]
+        sample = _route_min_width(path, box(0, 0, 10, 10), [], [], 1.12)
+        assert sample["width_status"] == "clear"
+        assert sample["min_width_m"] >= 1.12
 
 
 class TestSimplifyPath:
@@ -358,6 +391,46 @@ def _placement(pid, x, y, w, h, rotation=0, label="Asset",
                category="Furniture & Seating", name="Asset"):
     return {"id": pid, "x": x, "y": y, "w": w, "h": h, "rotation": rotation,
             "label": label, "category": category, "name": name}
+
+
+def test_travel_summary_exposes_route_width_and_unreachable_area():
+    inputs = engine_inputs([], {
+        "Travel_Dist_Max": _Rule(30.0, rid=5),
+        "Aisle_Width_Min": _Rule(1.12, rid=2),
+    })
+    _violations, summary = _evaluate(9, inputs)
+    trace = summary["travel_trace"]
+    assert trace is not None
+    assert trace["route_width"]["required_width_m"] == 1.12
+    assert trace["route_width"]["width_status"] == "clear"
+    assert trace["design_benchmark"] == 30.0
+    assert summary["travel_unreachable_area_sqm"] == 0
+    assert trace["destination_exit"]["id"] == "d1"
+    assert trace["egress_door_count"] == 1
+    assert trace["standard_doors_excluded"] == 0
+    assert trace["to"][1] == 15.0
+    assert trace["path"][-1] == trace["to"]
+
+
+def test_standard_door_is_not_used_as_an_egress_destination():
+    inputs = engine_inputs([], {"Travel_Dist_Max": _Rule(30.0, rid=5)})
+    inputs["doors"][0]["type"] = "standard"
+    _violations, summary = _evaluate(9, inputs)
+    assert summary["travel_trace"] is None
+    travel_check = next(check for check in summary["checks"] if check["metric"] == "Travel_Dist_Max")
+    assert travel_check["status"] == "warn"
+    assert "No designated entrance or exit" in travel_check["detail"]
+
+
+def test_trace_reports_standard_doors_excluded_from_routing():
+    inputs = engine_inputs([], {"Travel_Dist_Max": _Rule(30.0, rid=5)})
+    inputs["doors"].append({"id": "service", "type": "standard", "wall": "left",
+                            "position": 7.0, "width": 1.2})
+    _violations, summary = _evaluate(9, inputs)
+    trace = summary["travel_trace"]
+    assert trace["egress_door_count"] == 1
+    assert trace["standard_doors_excluded"] == 1
+    assert trace["destination_exit"]["id"] == "d1"
 
 
 class TestEngineRotation:

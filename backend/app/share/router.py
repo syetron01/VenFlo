@@ -47,7 +47,7 @@ from app.models import (
     SimulationRun,
     User,
 )
-from app.occupancy import normalize_occupancy_class
+from app.occupancy import normalize_occupancy_class, occupancy_label
 from app.ownership import get_owned_project
 from app.share.security import generate_token, hash_passcode, verify_passcode
 from app.share.throttle import throttle
@@ -267,6 +267,23 @@ async def get_response_brief(
     return await _build_brief(link, db)
 
 
+def compute_share_occupancy_status(
+    occ_class: str | None,
+    max_occupancy: int | None,
+    occupancy: int,
+    confirmed: bool,
+    multi_space: bool = False,
+) -> str:
+    """Determine the user-facing occupancy compliance status for shared layouts."""
+    if not occ_class:
+        return "Not assessed"
+    if not confirmed or occupancy <= 0 or multi_space or not max_occupancy:
+        return "Requires verification"
+    if occupancy <= max_occupancy:
+        return "Within capacity"
+    return "Over capacity"
+
+
 # ========================================================================
 # LAYOUT BUILDER
 # ========================================================================
@@ -312,26 +329,27 @@ async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
 
     # ---- occupant load against the code maximum
     occupancy = int(project.Proj_Occupancy or 0)
-    floor_area = structural_floor(width,height,inputs.get("boundary"),inputs.get("columns"),inputs.get("partitions")).area
-    load_factor = 0.65
-    # There is one load-factor rule per occupancy classification (A-1 at 0.65,
-    # A-2 at 1.40), so this must select by the project's classification —
-    # scalar_one_or_none() over the whole metric would raise on the second row.
+    floor_area = structural_floor(width, height, inputs.get("boundary"), inputs.get("columns"), inputs.get("partitions")).area
+    load_factor = None
     occ_class = normalize_occupancy_class(project.Proj_OccupancyClass)
-    lf_rule = await db.execute(
-        select(FireCodeRule).where(
-            FireCodeRule.Frcode_Metric == "Occupant_Load_Factor",
-            FireCodeRule.Frcode_IsActive == True,  # noqa: E712
+    confirmed = bool(getattr(project, "Proj_OccupancyClassConfirmed", False)) if occ_class else False
+    if occ_class:
+        lf_rule = await db.execute(
+            select(FireCodeRule).where(
+                FireCodeRule.Frcode_Metric == "Occupant_Load_Factor",
+                FireCodeRule.Frcode_IsActive == True,  # noqa: E712
+            )
         )
-    )
-    rows = lf_rule.scalars().all()
-    lf = (next((r for r in rows if r.Frcode_OccupancyClass == occ_class), None)
-          or next((r for r in rows if r.Frcode_OccupancyClass is None), None))
-    if lf:
-        load_factor = float(lf.Frcode_Value) or 0.65
-    max_occupancy = int(floor_area / load_factor) if load_factor else None
-    active_spaces=[s for s in (inputs.get('boundary') or {}).get('architecture',{}).get('spaces',[]) if s.get('active') and s.get('use')!='outdoor']
-    if len(active_spaces)>1:max_occupancy=None
+        rows = lf_rule.scalars().all()
+        lf = next((r for r in rows if r.Frcode_OccupancyClass == occ_class), None)
+        if lf:
+            load_factor = float(lf.Frcode_Value)
+    max_occupancy = int(floor_area / load_factor) if (load_factor and confirmed) else None
+    active_spaces = [s for s in (inputs.get('boundary') or {}).get('architecture', {}).get('spaces', []) if s.get('active') and s.get('use') != 'outdoor']
+    multi_space = len(active_spaces) > 1
+    if multi_space:
+        max_occupancy = None
+        load_factor = None
 
     # ---- evacuation figures from the latest simulation
     evacuation = await _evacuation_summary(link, db)
@@ -382,6 +400,16 @@ async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
             "code_maximum": max_occupancy,
             "load_factor_sqm_per_person": load_factor,
             "over_capacity": bool(max_occupancy and occupancy > max_occupancy),
+            "occupancy_class": occ_class,
+            "occupancy_class_label": occupancy_label(occ_class) if occ_class else "Not assessed",
+            "occupancy_class_confirmed": confirmed,
+            "status": compute_share_occupancy_status(
+                occ_class=occ_class,
+                max_occupancy=max_occupancy,
+                occupancy=occupancy,
+                confirmed=confirmed,
+                multi_space=multi_space,
+            ),
         },
         "exits": exits,
         "exit_count": len(exits),

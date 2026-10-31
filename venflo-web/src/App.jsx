@@ -34,6 +34,7 @@ import DisplayManagement from './features/admin/DisplayManagement';
 import FireCodeRules from './features/admin/FireCodeRules';
 import AdminSettings from './features/admin/AdminSettings';
 import AdminProfile from './features/admin/AdminProfile';
+import AdminNotifications from './features/admin/AdminNotifications';
 
 function ProtectedRoute({ children, requiredRole }) {
   const { isAuthenticated, currentUser, status } = useSelector((state) => state.auth);
@@ -122,6 +123,7 @@ export default function App() {
         <Route path="display-management" element={<DisplayManagement />} />
         <Route path="fire-code-rules" element={<FireCodeRules />} />
         <Route path="settings" element={<AdminSettings />} />
+        <Route path="notifications" element={<AdminNotifications />} />
         <Route path="profile" element={<AdminProfile />} />
       </Route>
 

@@ -119,7 +119,7 @@ export default function VersionHistoryModal({ project, onClose }) {
               <p className="text-[14px] font-bold text-venflo-text">No versions recorded yet</p>
               <p className="mx-auto mt-1.5 max-w-md text-[12.5px] leading-relaxed text-venflo-text-soft">
                 Every project starts at v1 when it is created. Use <b>Save version</b>
-                in the Layout Editor or Constraint Analysis to record later checkpoints.
+                in the Layout Editor or Violation Check to record later checkpoints.
               </p>
             </div>
           ) : (

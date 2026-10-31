@@ -15,24 +15,34 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app.auth.middleware import get_current_user, require_admin  # noqa: E402
 from app.canvas.router import (  # noqa: E402
     create_venue_type,
     delete_venue_type,
     duplicate_venue_type,
+    preview_venue_structure,
+    router,
     update_venue_type,
 )
 from app.compliance.router import _evaluate  # noqa: E402
+from app.models import Project  # noqa: E402
 from app.venue_types import (  # noqa: E402
+    StructureValidationError,
     VenueTypeValidationError,
+    _extract_error_node_id,
     duplicate_payload,
+    is_empty_custom_dimensions,
     point_in_polygon,
     resolve_geometry,
+    snapshot_template_geometry,
     validate_venue_type,
 )
+
 
 
 def run(coro):
@@ -371,21 +381,40 @@ class TestColumnsBlockWalkability:
 
 
 class FakeResult:
-    def __init__(self, row):
-        self._row = row
+    def __init__(self, data):
+        self._data = data
 
     def scalar_one_or_none(self):
-        return self._row
+        if isinstance(self._data, list):
+            return self._data[0] if self._data else None
+        return self._data
+
+    def scalars(self):
+        return self
+
+    def all(self):
+        if self._data is None:
+            return []
+        if isinstance(self._data, list):
+            return list(self._data)
+        return [self._data]
 
 
 class FakeDB:
-    def __init__(self, row=None):
+    def __init__(self, row=None, projects=None):
         self.row = row
+        self.projects = projects if projects is not None else []
         self.added = []
         self.deleted = []
         self.committed = False
 
-    async def execute(self, _query):
+    async def execute(self, query):
+        entity = None
+        if hasattr(query, "column_descriptions") and query.column_descriptions:
+            desc = query.column_descriptions[0]
+            entity = desc.get("entity") or desc.get("type")
+        if entity is Project:
+            return FakeResult(self.projects)
         return FakeResult(self.row)
 
     def add(self, obj):
@@ -401,6 +430,7 @@ class FakeDB:
         if getattr(obj, "Vntyp_ID", None) is None:
             obj.Vntyp_ID = 7
         obj.Vntyp_LastModified = None
+
 
 
 def payload(**overrides):
@@ -497,3 +527,247 @@ class TestEndpoints:
         run(delete_venue_type(3, current_user=SimpleNamespace(User_ID=1), db=db))
         assert db.deleted == [row]
         assert db.committed
+
+
+class TestAdminStructurePreviewAndIsolation:
+    """Milestone M3: Admin Venue Template Structure Preview & Project Isolation Guard."""
+
+    @staticmethod
+    def _admin_user():
+        return SimpleNamespace(User_ID=1, User_Type="admin", User_Role="admin")
+
+    @staticmethod
+    def _planner_user():
+        return SimpleNamespace(User_ID=2, User_Type="planner", User_Role="planner")
+
+    def test_preview_valid_geometry_returns_format_3_with_spaces(self):
+        body = {
+            "width": 20.0,
+            "height": 15.0,
+            "boundary": {"kind": "rectangular"},
+            "doors": [
+                {"id": "d1", "wall": "bottom", "position": 10.0, "width": 1.2, "type": "entrance", "hinge": "left", "swing": "inward"}
+            ],
+            "windows": [{"id": "w1", "wall": "left", "position": 5.0, "width": 1.5}],
+            "columns": [{"id": "c1", "x": 5.0, "y": 5.0, "width": 0.6, "height": 0.6}],
+        }
+        out = run(preview_venue_structure(body, current_user=self._admin_user()))
+        assert out["format"] == 3
+        assert out["width"] == 20.0
+        assert out["height"] == 15.0
+        assert "boundary" in out
+        assert "doors" in out and len(out["doors"]) > 0
+        assert "windows" in out
+        assert "columns" in out
+        assert "partitions" in out
+        assert "spaces" in out and isinstance(out["spaces"], list)
+
+    def test_preview_with_floorplan_graph_returns_spaces(self):
+        graph = {
+            "version": 3,
+            "nodes": [
+                {"id": "n1", "x": 0.0, "y": 0.0},
+                {"id": "n2", "x": 20.0, "y": 0.0},
+                {"id": "n3", "x": 20.0, "y": 15.0},
+                {"id": "n4", "x": 0.0, "y": 15.0},
+            ],
+            "walls": [
+                {"id": "w1", "start": "n1", "end": "n2", "thickness": 0.2},
+                {"id": "w2", "start": "n2", "end": "n3", "thickness": 0.2},
+                {"id": "w3", "start": "n3", "end": "n4", "thickness": 0.2},
+                {"id": "w4", "start": "n4", "end": "n1", "thickness": 0.2},
+            ],
+            "spaces": [
+                {"id": "s1", "name": "Grand Ballroom", "seed": [10.0, 7.5], "use": "event", "active": True}
+            ],
+
+            "features": [],
+            "groups": [],
+            "dimensions": [],
+            "floor_color": "#ffffff",
+        }
+
+        body = {"width": 20.0, "height": 15.0, "floorplan": graph}
+        out = run(preview_venue_structure(body, current_user=self._admin_user()))
+        assert out["format"] == 3
+        assert len(out["spaces"]) == 1
+        assert out["spaces"][0]["name"] == "Grand Ballroom"
+        assert out["spaces"][0]["area"] > 0
+
+    def test_preview_rejects_negative_or_zero_dimensions(self):
+        for bad_w, bad_h in [(-5.0, 15.0), (20.0, 0.0), (0.0, 0.0), (-1.0, -1.0)]:
+            body = {"width": bad_w, "height": bad_h}
+            with pytest.raises(StructureValidationError) as exc:
+                run(preview_venue_structure(body, current_user=self._admin_user()))
+            assert exc.value.status_code == 422
+
+    def test_preview_rejects_missing_or_non_numeric_dimensions(self):
+        for bad_body in [{"width": None, "height": 15.0}, {"width": "bad", "height": 15.0}, {}]:
+            with pytest.raises(StructureValidationError) as exc:
+                run(preview_venue_structure(bad_body, current_user=self._admin_user()))
+            assert exc.value.status_code == 422
+
+    def test_preview_rejects_dimensions_exceeding_max(self):
+        body = {"width": 600.0, "height": 15.0}
+        with pytest.raises(StructureValidationError) as exc:
+            run(preview_venue_structure(body, current_user=self._admin_user()))
+        assert exc.value.status_code == 422
+
+    def test_preview_rejects_asset_placements_and_furniture(self):
+        for forbidden_key in ("placements", "asset_placements", "AssetPlacement", "furniture", "stage_placements", "booths"):
+            body = {
+                "width": 20.0,
+                "height": 15.0,
+                forbidden_key: [{"id": 1, "name": "Chair"}],
+            }
+            with pytest.raises(StructureValidationError) as exc:
+                run(preview_venue_structure(body, current_user=self._admin_user()))
+            assert exc.value.status_code == 422
+            assert "Pure structural template scope violation" in exc.value.detail
+            assert forbidden_key in exc.value.detail
+
+    def test_preview_invalid_wall_graph_extracts_error_node_id(self):
+        graph = {
+            "version": 3,
+            "nodes": [{"id": "n1", "x": 0.0, "y": 0.0}],
+            "walls": [
+                {"id": "w99", "start": "n1", "end": "n_missing", "thickness": 0.2}
+            ],
+            "spaces": [],
+            "features": [],
+            "groups": [],
+            "dimensions": [],
+            "floor_color": "#ffffff",
+        }
+
+        body = {"width": 20.0, "height": 15.0, "floorplan": graph}
+        with pytest.raises(StructureValidationError) as exc:
+            run(preview_venue_structure(body, current_user=self._admin_user()))
+        assert exc.value.status_code == 422
+        assert exc.value.error_node_id == "w99"
+
+    def test_require_admin_guard_authorization(self):
+        planner = self._planner_user()
+        with pytest.raises(HTTPException) as exc:
+            run(require_admin(planner))
+        assert exc.value.status_code == 403
+        assert "Admin access required" in exc.value.detail
+
+        admin = self._admin_user()
+        res = run(require_admin(admin))
+        assert res == admin
+
+        role_admin = SimpleNamespace(User_ID=3, User_Type="planner", User_Role="admin")
+        res_role = run(require_admin(role_admin))
+        assert res_role == role_admin
+
+    def test_update_snapshots_projects_with_null_and_empty_custom_dimensions(self):
+        vt = venue_row(
+            Vntyp_ID=3,
+            Vntyp_Dimensions={"width": 20, "height": 15},
+            Vntyp_StructuralData=structure(),
+        )
+        p1 = SimpleNamespace(Proj_ID=101, Vntyp_ID=3, Proj_CustomDimensions=None)
+        p2 = SimpleNamespace(Proj_ID=102, Vntyp_ID=3, Proj_CustomDimensions={})
+        p3_existing_custom = {"width": 99.0, "height": 88.0, "doors": [{"id": "custom_d"}]}
+        p3 = SimpleNamespace(Proj_ID=103, Vntyp_ID=3, Proj_CustomDimensions=p3_existing_custom)
+        p4_other_venue = SimpleNamespace(Proj_ID=104, Vntyp_ID=99, Proj_CustomDimensions=None)
+
+        db = FakeDB(row=vt, projects=[p1, p2, p3])
+        admin = self._admin_user()
+
+        new_payload = payload(
+            Vntyp_Name="Renovated Pavilion",
+            Vntyp_Dimensions={"width": 40, "height": 30},
+            Vntyp_StructuralData=structure(doors=[]),
+            Vntyp_MaxCapacity=800,
+        )
+        out = run(update_venue_type(3, new_payload, current_user=admin, db=db))
+
+        assert db.committed is True
+        assert len(db.added) == 0  # In-place update: no duplicate records created
+        assert out["Vntyp_ID"] == 3
+        assert vt.Vntyp_Name == "Renovated Pavilion"
+        assert vt.Vntyp_Dimensions == {"width": 40.0, "height": 30.0}
+
+        # p1 (previously None) received pre-edit snapshot (20x15m, d1 door)
+        assert p1.Proj_CustomDimensions is not None
+        assert p1.Proj_CustomDimensions["width"] == 20.0
+        assert p1.Proj_CustomDimensions["height"] == 15.0
+        assert p1.Proj_CustomDimensions["doors"][0]["id"] == "d1"
+
+        # p2 (previously {}) received pre-edit snapshot
+        assert p2.Proj_CustomDimensions is not None
+        assert p2.Proj_CustomDimensions["width"] == 20.0
+        assert p2.Proj_CustomDimensions["height"] == 15.0
+
+        # p3 (previously had custom dimensions) was NOT mutated
+        assert p3.Proj_CustomDimensions == p3_existing_custom
+        assert p3.Proj_CustomDimensions["width"] == 99.0
+
+        # p4 (different venue) remains None
+        assert p4_other_venue.Proj_CustomDimensions is None
+
+    def test_http_client_preview_endpoint(self):
+        from app.main import app as main_app
+
+        client = TestClient(main_app)
+
+        # 1. Non-admin gets 403 Forbidden
+        main_app.dependency_overrides[get_current_user] = lambda: self._planner_user()
+        resp = client.post("/canvas/venue-types/structure/preview", json={"width": 20.0, "height": 15.0})
+        assert resp.status_code == 403
+
+        # 2. Admin gets 200 OK with Format 3 structure and spaces list
+        main_app.dependency_overrides[get_current_user] = lambda: self._admin_user()
+        valid_body = {
+            "width": 20.0,
+            "height": 15.0,
+            "boundary": {"kind": "rectangular"},
+            "doors": [
+                {"id": "d1", "wall": "bottom", "position": 10.0, "width": 1.2, "type": "entrance", "hinge": "left", "swing": "inward"}
+            ],
+            "windows": [{"id": "w1", "wall": "left", "position": 5.0, "width": 1.5}],
+            "columns": [],
+        }
+        resp = client.post("/canvas/venue-types/structure/preview", json=valid_body)
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["format"] == 3
+        assert data["width"] == 20.0
+        assert data["height"] == 15.0
+        assert "spaces" in data
+        assert isinstance(data["spaces"], list)
+
+        # 3. Payload with asset placements returns 422
+        resp = client.post("/canvas/venue-types/structure/preview", json={
+            "width": 20.0,
+            "height": 15.0,
+            "placements": [{"asset_id": 1, "x": 5.0, "y": 5.0}],
+        })
+        assert resp.status_code == 422
+        assert "Pure structural template scope violation" in resp.json()["detail"]
+
+        # 4. Payload with invalid wall returns 422 with error_node_id
+        bad_graph = {
+            "version": 3,
+            "nodes": [{"id": "n1", "x": 0.0, "y": 0.0}],
+            "walls": [{"id": "w_faulty", "start": "n1", "end": "n_missing", "thickness": 0.2}],
+            "spaces": [],
+            "features": [],
+            "groups": [],
+            "dimensions": [],
+            "floor_color": "#ffffff",
+        }
+
+        resp = client.post("/canvas/venue-types/structure/preview", json={
+            "width": 20.0,
+            "height": 15.0,
+            "floorplan": bad_graph,
+        })
+        assert resp.status_code == 422
+        body_json = resp.json()
+        assert "error_node_id" in body_json
+        assert body_json["error_node_id"] == "w_faulty"
+
+        main_app.dependency_overrides.clear()

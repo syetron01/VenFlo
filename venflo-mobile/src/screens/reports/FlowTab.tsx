@@ -36,8 +36,8 @@ export default function FlowTab({ projectId, isPremium }: FlowTabProps) {
   const prefs = useDateTimePrefs();
   const { palette } = useTheme();
   const runs = useAppSelector((state) => state.simulation.runsByProject[projectId]);
-  const simStatus = useAppSelector((state) => state.simulation.status);
-  const simError = useAppSelector((state) => state.simulation.error);
+  const simStatus = useAppSelector((state) => state.simulation.runStatusByProject[projectId]);
+  const simError = useAppSelector((state) => state.simulation.runErrorsByProject[projectId]);
   const analyticsByRun = useAppSelector((state) => state.simulation.analyticsByRun);
 
   const [runValue, setRunValue] = useState('');
@@ -90,7 +90,7 @@ export default function FlowTab({ projectId, isPremium }: FlowTabProps) {
   if (!isPremium) {
     return (
       <View>
-        <PremiumLock message="Flow analytics is a Premium feature — heatmaps, crowd status, and simulation reports unlock with the full engine." />
+        <PremiumLock message="Heat map is a Premium feature — heatmaps, crowd status, and simulation reports unlock with the full engine." />
         <AppText tone="soft" className="mt-3 text-[11.5px] leading-snug">
           Free accounts can still view project statistics and the compliance report.
         </AppText>
@@ -112,7 +112,7 @@ export default function FlowTab({ projectId, isPremium }: FlowTabProps) {
             label="Try again"
             variant="secondary"
             className="mt-3"
-            onPress={() => dispatch(fetchRuns(projectId))}
+            onPress={() => dispatch(fetchRuns({ projId: projectId, force: true }))}
           />
         </Card>
       );
@@ -128,7 +128,7 @@ export default function FlowTab({ projectId, isPremium }: FlowTabProps) {
       <View>
         <EmptyState
           title="No completed simulation run"
-          body="A flow analytics report can only be generated from a completed simulation run. Run a phase in Simulation first."
+          body="A heat map report can only be generated from a completed simulation run. Run a phase in Simulation first."
         />
         <PrimaryButton
           label="Go to Simulation"
@@ -263,7 +263,7 @@ export default function FlowTab({ projectId, isPremium }: FlowTabProps) {
 
       <SectionHeader title="Export" />
       <PrimaryButton
-        label={busy === 'csv' ? 'Generating…' : 'Export flow analytics (CSV)'}
+        label={busy === 'csv' ? 'Generating…' : 'Export heat map (CSV)'}
         variant="secondary"
         busy={busy === 'csv'}
         disabled={busy != null || runId == null}
@@ -271,7 +271,7 @@ export default function FlowTab({ projectId, isPremium }: FlowTabProps) {
         className="mb-3"
       />
       <PrimaryButton
-        label={busy === 'pdf' ? 'Generating…' : 'Export flow analytics (PDF)'}
+        label={busy === 'pdf' ? 'Generating…' : 'Export heat map (PDF)'}
         busy={busy === 'pdf'}
         disabled={busy != null || runId == null}
         onPress={() => handleExport('PDF')}

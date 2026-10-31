@@ -9,7 +9,7 @@ import AssetThumbnail from '../../components/AssetThumbnail';
 import { ARTWORK_CATALOG, normalizeArtworkUpload } from '../../utils/assetArtwork';
 import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
-import VenueTypeEditor from './VenueTypeEditor';
+import AdminVenueTemplateCanvasEditor from './AdminVenueTemplateCanvasEditor';
 import AssetBehaviorEditor from './AssetBehaviorEditor';
 import { readBehavior } from '../../utils/assetBehavior';
 import { canvasApi } from '../../api/endpoints';
@@ -492,7 +492,7 @@ export default function DisplayManagement() {
 
       {/* ============ Venue Type editor ============ */}
       {vtModal && (
-        <VenueTypeEditor
+        <AdminVenueTemplateCanvasEditor
           venueType={vtModal.mode === 'edit' ? vtModal.vt : null}
           onCancel={() => setVtModal(null)}
           onSubmit={saveVenueType}

@@ -10,6 +10,7 @@ Run with:  .venv/Scripts/python.exe -m pytest tests/test_nlp_query.py -v
 """
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,9 +22,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.assistant import llm  # noqa: E402
 from app.compliance.router import (  # noqa: E402
+    _fallback_compliance_reply,
     active_violation_note,
     compliance_answer_facts,
     compliance_citations,
+    compliance_context_citations,
     nlp_query,
     rule_query_topic,
 )
@@ -38,6 +41,21 @@ def no_gemini(monkeypatch):
     enough to keep every endpoint test deterministic.
     """
     monkeypatch.setattr(llm, "available", lambda: False)
+    async def fake_inputs(_proj_id, _db):
+        r = rule()
+        return {
+            "project": SimpleNamespace(Proj_Name="Test", Proj_VenueName="Hall", Proj_OccupancyClass="A-1"),
+            "width": 20.0, "height": 15.0, "doors": [], "windows": [],
+            "columns": [], "partitions": [], "boundary": None, "rules": {r.Frcode_Metric: r},
+            "placements": [], "occupancy": 100, "geometry_source": "default", "geometry_limitations": [],
+        }
+    monkeypatch.setattr("app.compliance.router._load_engine_inputs", fake_inputs)
+    monkeypatch.setattr("app.compliance.router._evaluate", lambda _id, _inputs: (
+        [{"Frcode_ID": 2, "Vltn_Description": "Aisle between Stage and Table 1 is 0.90m.",
+          "Vltn_X": 3.5, "Vltn_Y": 4.0, "Vltn_Severity": "critical"}],
+        {"score": 90, "checks": [{"metric": "Aisle_Width_Min", "status": "fail",
+                                     "detail": "Aisle between Stage and Table 1 measures 0.90 m.",
+                                     "title": "Minimum Aisle Width"}]}))
 
 
 class TestRuleQueryTopic:
@@ -184,6 +202,12 @@ class TestComplianceFacts:
 
 
 class TestCitations:
+    def test_broad_unrelated_answer_has_no_rule_citation(self):
+        citations = compliance_context_citations(
+            "The aisle furniture has a blue finish.", {"rules": {"Aisle_Width_Min": rule()}},
+            [], preferred_metric="Aisle_Width_Min")
+        assert citations == []
+
     def test_rule_comes_first_and_articles_follow(self):
         citations = compliance_citations(rule(), [article(title="Aisle Width — Plain Language")])
         assert citations[0]["title"] == "Minimum Aisle Width"
@@ -231,19 +255,128 @@ def run_query(query, *, violations=None, articles=None, history=None):
 
 
 class TestEndpointDeterministic:
+    def test_current_critical_violations_exclude_warnings_and_skip_gemini(self, monkeypatch):
+        monkeypatch.setattr(llm, "available", lambda: True)
+        async def should_not_compose(*_args, **_kwargs):
+            raise AssertionError("A live severity list must not be replaced by Gemini")
+        monkeypatch.setattr(llm, "compose_compliance_answer", should_not_compose)
+        monkeypatch.setattr("app.compliance.router._evaluate", lambda _id, _inputs: (
+            [{"Frcode_ID": 2, "Vltn_Severity": "critical", "Vltn_Description": "Stage aisle is 0.90 m."},
+             {"Frcode_ID": 2, "Vltn_Severity": "warning", "Vltn_Description": "Door needs verification."},
+             {"Frcode_ID": 2, "Vltn_Severity": "critical", "Vltn_Description": "Table aisle is 0.82 m."}],
+            {"score": 70, "checks": []}))
+        response = run_query("what are my current violations that are critical")
+        assert "2 critical violations" in response.response
+        assert "Stage aisle is 0.90 m." in response.response
+        assert "Table aisle is 0.82 m." in response.response
+        assert "Door needs verification" not in response.response
+        assert response.answer_source == "rules"
+        assert response.citations[0].metric == "Aisle_Width_Min"
+
+    def test_current_warnings_do_not_include_critical_findings(self):
+        response = run_query("what warnings do I have?")
+        assert "no warnings" in response.response
+        assert "Aisle between Stage" not in response.response
+
+    def test_warning_list_keeps_its_own_severity(self, monkeypatch):
+        monkeypatch.setattr("app.compliance.router._evaluate", lambda _id, _inputs: (
+            [{"Frcode_ID": 2, "Vltn_Severity": "critical", "Vltn_Description": "Blocked aisle."},
+             {"Frcode_ID": 2, "Vltn_Severity": "warning", "Vltn_Description": "Exit needs verification."}],
+            {"score": 80, "checks": []}))
+        response = run_query("what warnings do I have?")
+        assert "1 warnings" not in response.response
+        assert "Exit needs verification." in response.response
+        assert "Blocked aisle." not in response.response
+
+    def test_critical_aisle_request_stays_on_aisle_rule(self, monkeypatch):
+        monkeypatch.setattr("app.compliance.router._evaluate", lambda _id, _inputs: (
+            [{"Frcode_ID": 2, "Vltn_Severity": "critical", "Vltn_Description": "Aisle at Stage is 0.90 m."},
+             {"Frcode_ID": 99, "Vltn_Severity": "critical", "Vltn_Description": "Another rule failed."}],
+            {"score": 70, "checks": []}))
+        response = run_query("what are my current critical aisle violations?")
+        assert "Aisle at Stage" in response.response
+        assert "Another rule failed" not in response.response
+
+    def test_why_question_still_explains_a_specific_finding(self):
+        response = run_query("why is my aisle flagged?")
+        assert "1.12 meters" in response.response
+        assert "0.90" in response.response
+
+    def test_greeting_is_conversational_and_uncited(self):
+        response = run_query("Kumusta")
+        assert "Kumusta" in response.response
+        assert response.citations == []
+
+    def test_follow_up_uses_recent_user_topic(self):
+        response = run_query("Why was it flagged?", history=[
+            NlpChatTurn(role="user", content="What about my aisle?"),
+            NlpChatTurn(role="assistant", content="The aisle was checked."),
+        ])
+        assert "aisle" in response.response.lower()
+        assert response.citations[0].metric == "Aisle_Width_Min"
+
+    def test_filipino_question_uses_filipino_fallback(self):
+        response = run_query("Bakit flagged ang aisle?", violations=[violation()])
+        assert "Paunang pagsusuri" in response.response
+        assert "0.90" in response.response
+
+    def test_missing_measurement_is_named(self):
+        answer, citations = _fallback_compliance_reply(
+            "What is the aisle width?", "Aisle_Width_Min",
+            {"Aisle_Width_Min": rule()}, [], {"checks": []})
+        assert "don't have a measured result" in answer
+        assert citations[0]["metric"] == "Aisle_Width_Min"
+
+    def test_exit_design_benchmark_is_separate_from_statutory_text(self):
+        exit_rule = rule()
+        exit_rule.Frcode_Metric = "Exit_Width_Min"
+        exit_rule.Frcode_Title = "Minimum Exit Width"
+        exit_rule.Frcode_Value = 0.915
+        exit_rule.Frcode_Description = (
+            "Minimum statutory clear door opening shall be not less than 0.71 meters. "
+            "The standard egress door width is 0.915 meters, enforced as a design recommendation.")
+        answer, _ = _fallback_compliance_reply(
+            "How wide is the exit?", "Exit_Width_Min", {"Exit_Width_Min": exit_rule},
+            [], {"checks": []})
+        assert "VenFlo design benchmark: Minimum Exit Width uses 0.915" in answer
+        assert "RA 9514 requirement: Minimum statutory clear door opening" in answer
+
+    def test_ambiguous_other_exit_asks_for_one_detail(self):
+        response = run_query("What about the other exit?", violations=[])
+        assert "Which exit" in response.response
+        assert response.citations == []
+
+    def test_other_exit_uses_two_recorded_doors_and_prior_location(self):
+        answer, citations = _fallback_compliance_reply(
+            "What about the other exit?", "Exit_Width_Min",
+            {"Exit_Width_Min": rule()}, [], {"checks": []},
+            {"doors": [{"id": "west-exit", "wall": "left", "width": 0.9},
+                       {"id": "east-exit", "wall": "right", "width": 1.1}]},
+            [NlpChatTurn(role="user", content="How wide is the left exit?")])
+        assert "right wall" in answer
+        assert "1.1 m" in answer
+        assert citations == []
+
+    def test_broad_layout_question_summarizes_live_checks(self):
+        response = run_query("How is my layout?")
+        assert "preliminary" in response.response
+        assert "Minimum Aisle Width" in response.response
+        assert response.citations == []
+
     def test_matched_rule_appends_violations_and_citations(self):
         response = run_query("why is my aisle failing?", violations=[violation()])
         body = response.response
-        assert "Enforced threshold: 1.12" in body
-        assert "1 active violation" in body
+        assert "1.12 meters" in body
+        assert "0.90m" in body
         assert response.answer_source == "rules"
         assert response.citations[0].metric == "Aisle_Width_Min"
+        assert any("0.90" in item for item in response.checked_measurements)
 
     def test_articles_are_cited_even_when_gemini_is_off(self):
         response = run_query("minimum aisle width",
                              articles=[article(title="Aisle Width — Plain Language")])
         assert response.answer_source == "rules"
-        assert any(c.section == "RA 9514 § 10.2.3" for c in response.citations)
+        assert response.citations[0].section == "RIRR 2019 Rule 10"
 
     def test_an_unknown_question_never_queries_further(self):
         # Only two results are queued; a third query would raise IndexError.
@@ -254,7 +387,7 @@ class TestEndpointDeterministic:
             current_user=SimpleNamespace(User_ID=1),
             db=db,
         ))
-        assert "I do not have a specific rule matching your query" in response.response
+        assert "Which part" in response.response
         assert response.answer_source == "rules"
         assert response.citations == []
 
@@ -310,10 +443,44 @@ class TestEndpointGemini:
         response = run_query("minimum aisle width")
 
         assert response.answer_source == "rules"
-        assert "Enforced threshold: 1.12" in response.response
+        assert "1.12 meters" in response.response
+
+    def test_unsupported_model_number_falls_back(self, monkeypatch):
+        monkeypatch.setattr(llm, "available", lambda: True)
+        async def invent(*_args, **_kwargs):
+            return "This aisle measures 999 m."
+        monkeypatch.setattr(llm, "compose_compliance_answer", invent)
+        response = run_query("aisle width")
+        assert response.answer_source == "rules"
+        assert "999" not in response.response
+
+    def test_model_approval_claim_falls_back(self, monkeypatch):
+        monkeypatch.setattr(llm, "available", lambda: True)
+        async def invent(*_args, **_kwargs):
+            return "This layout is BFP-approved."
+        monkeypatch.setattr(llm, "compose_compliance_answer", invent)
+        response = run_query("aisle width")
+        assert response.answer_source == "rules"
+        assert "BFP-approved" not in response.response
 
 
 class TestComposeComplianceAnswer:
+    def test_prompt_keeps_live_violations_ahead_of_crowded_layout(self):
+        facts = {
+            "project": {"name": "Crowded Hall"},
+            "layout": {"width_m": 30, "height_m": 28, "floor_area_sqm": 840,
+                       "placements": [{"label": f"Table {i}", "notes": "x" * 400}
+                                      for i in range(60)]},
+            "current_compliance": {"score": 70, "checks": [],
+                                   "active_violations": [{"severity": "critical",
+                                                          "description": "Aisle at Stage measures 0.82 m."}]},
+        }
+        packed = llm._compliance_prompt_facts(facts)
+        parsed = json.loads(packed)
+        assert len(packed) <= 18000
+        assert parsed["current_compliance"]["active_violations"][0]["description"] == "Aisle at Stage measures 0.82 m."
+        assert parsed["layout_dimensions"]["floor_area_sqm"] == 840
+
     def test_no_usable_key_returns_none(self, monkeypatch):
         monkeypatch.setattr(llm.settings, "GEMINI_API_KEY", "")
         assert asyncio.run(llm.compose_compliance_answer("q", {})) is None

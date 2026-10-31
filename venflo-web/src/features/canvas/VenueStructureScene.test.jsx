@@ -3,6 +3,7 @@ configure({asyncUtilTimeout:3000});
 import { useRef } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import useVenueStructure from './useVenueStructure';
+import VenueStructureScene from './VenueStructureScene';
 import { canvasApi } from '../../api/endpoints';
 import { addRoomPreset } from './floorplanTools';
 import { roomFaces, previewBoundary } from './floorplanInteraction';
@@ -28,6 +29,11 @@ const plan=addRoomPreset({nodes:[],walls:[],spaces:[],openings:[],features:[],gr
 plan.openings=[{id:'door',wall_id:plan.walls[0].id,position:3,width:1.5,kind:'door',style:'double',hinge:'left',swing:'inward',usable:true}];
 const compile=draft=>({...draft,boundary:{...previewBoundary(draft.floorplan,roomFaces(draft.floorplan)),revision:JSON.stringify(draft.floorplan)}});
 const geometry=compile({width:20,height:16,floorplan:plan});
+it('renders the read-only review scene without editor drawing points',()=>{
+  render(<VenueStructureScene graph={plan} compiled={geometry} draft={geometry}
+    tool="select" editable={false} handActive labels dimensions zoom={100}/>);
+  expect(screen.getAllByText('8.00 m').length).toBeGreaterThan(0);
+});
 function Harness({onSave,source=geometry}){
   const stage=useRef(null),view=useRef({zoom:100,x:0,y:0});
   const venue=useVenueStructure({projectId:1,geometry:source,active:true,stageRef:stage,viewRef:view,handActive:false,onSave});

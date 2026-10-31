@@ -228,7 +228,7 @@ export default function Dashboard() {
     .slice(0, 3);
 
   const userProjects = projects.filter((p) => p.Proj_UserID === currentUser?.User_ID);
-  const active = userProjects.filter((p) => p.Proj_Status === 'active');
+  const active = userProjects.filter((p) => p.Proj_Status === 'active' || p.Proj_Status === 'draft');
 
   // Average across CHECKED projects only. Including never-checked projects as
   // 0 dragged the figure down and misrepresented the portfolio.
@@ -298,7 +298,7 @@ export default function Dashboard() {
           label="Never checked"
           icon={<IconUnmeasured />}
           value={unchecked.length}
-          sub={unchecked.length ? 'run a constraint analysis' : 'every venue is measured'}
+          sub={unchecked.length ? 'run a violation check' : 'every venue is measured'}
           tone={unchecked.length ? 'watch' : 'clear'}
         />
       </div>
@@ -622,6 +622,7 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
   const [venueName, setVenueName] = useState('');
   const [eventDate, setEventDate] = useState('');
   const [guests, setGuests] = useState(100);
+  const [captureSource, setCaptureSource] = useState('photos');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -650,6 +651,9 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
         occupancy: Number(guests),
         // Which setup path created the project — the audit trail records it.
         creationMode: step,
+        status: 'draft',
+        occupancyClass: null,
+        occupancyClassConfirmed: false,
       })).unwrap();
     } catch (err) {
       setError(typeof err === 'string' ? err : 'Could not create the project. Try again.');

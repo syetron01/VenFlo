@@ -75,8 +75,10 @@ def _kv_table(rows, widths):
     return t
 
 
-def build_audit_pdf(data: dict) -> bytes:
+def build_audit_pdf(data) -> bytes:
     """Render the preliminary RA 9514 report. `data` comes from app/compliance/audit.py."""
+    if isinstance(data, (tuple, list)) and len(data) == 2 and isinstance(data[0], dict):
+        data = data[0]
     st = _styles()
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
@@ -140,13 +142,15 @@ def build_audit_pdf(data: dict) -> bytes:
 
     # ------------------------------------------------------------ assessment
     score = summary.get("score")
+    has_check_warnings = any(c.get("status") == "warn" for c in checks)
     incomplete = summary.get('assessment_complete') is False or any(c.get('status') == 'not_evaluated' for c in checks)
     critical = sum(1 for v in violations if v.get("severity") == "critical")
     warning = sum(1 for v in violations if v.get("severity") == "warning")
-    verdict_color = RED if critical else (AMBER if warning or incomplete else GREEN)
+    has_advisories = warning > 0 or has_check_warnings
+    verdict_color = RED if critical else (AMBER if (has_advisories or incomplete) else GREEN)
     verdict_text = ("STATUTORY BREACHES DETECTED — critical non-compliance" if critical
-                    else "CONDITIONAL — advisory design recommendations or items requiring verification" if warning
                     else "ASSESSMENT INCOMPLETE — room and route checks outstanding" if incomplete
+                    else "CONDITIONAL — advisory design recommendations or items requiring verification" if has_advisories
                     else "NO STATUTORY BREACHES DETECTED IN EVALUATED SCOPE")
 
     story.append(Paragraph("2. Preliminary evaluation result", st["h2"]))
@@ -167,21 +171,48 @@ def build_audit_pdf(data: dict) -> bytes:
     ]))
     story.append(result)
     story.append(Spacer(1, 2))
+    warn_checks_count = sum(1 for c in checks if c.get("status") == "warn")
+    adv_detail = f"{critical} statutory critical breach(es), {warning} advisory item(s) / design recommendation(s)"
+    if warn_checks_count > 0:
+        adv_detail += f", {warn_checks_count} parameter(s) requiring verification"
     story.append(Paragraph(
-        f"{critical} statutory critical breach(es), {warning} advisory item(s) / design recommendation(s). "
+        f"{adv_detail}. "
         "Preliminary score = 100 − (critical × 15 + advisory × 5), floored at 0.", st["small"]))
 
     # --------------------------------------------------------- occupant load
-    story.append(Paragraph("3. Occupant load (RA 9514 RIRR §10.2.8.1.A)", st["h2"]))
+    story.append(Paragraph("3. RA 9514 occupant-load check", st["h2"]))
     occ = summary.get("occupant_load")
     max_occ = summary.get("max_occupant_load")
+    load_factor = data.get("load_factor")
+    occ_label = summary.get("occupancy_class_label")
+    multi_space = data.get("multi_space", False) or any(
+        c.get("rule_id") == "fr4" and "room" in c.get("detail", "").lower() for c in checks
+    )
+
+    if not summary.get("occupancy_class"):
+        load_factor_str = "Not assessed"
+        status_str = "NOT ASSESSED — SELECT AN OCCUPANCY CLASSIFICATION"
+    elif multi_space:
+        load_factor_str = "Per-room assessment required (RA 9514 RIRR §10.2.8.1.A)"
+        status_str = "REQUIRES ROOM-BY-ROOM OCCUPANT LOAD VERIFICATION"
+    elif summary.get("occupancy_class_confirmed") is False:
+        load_factor_str = f"{load_factor:.2f} m² per person (RA 9514 RIRR §10.2.8.1.A)" if load_factor is not None else "Requires verification"
+        status_str = "REQUIRES VERIFICATION / UNCONFIRMED DEFAULT"
+    else:
+        load_factor_str = f"{load_factor:.2f} m² per person (RA 9514 RIRR §10.2.8.1.A)" if load_factor is not None else "Not assessed"
+        if max_occ and occ and occ > 0 and occ <= max_occ:
+            status_str = "WITHIN PERMITTED CAPACITY"
+        elif max_occ and occ and occ > 0 and occ > max_occ:
+            status_str = "EXCEEDS MAXIMUM CAPACITY"
+        else:
+            status_str = "REQUIRES VERIFICATION OF HEADCOUNT"
+
     story.append(_kv_table([
-        ["Occupancy classification", summary.get("occupancy_class_label") or "—"],
-        ["Prescribed load factor", f"{data.get('load_factor', 0.65)} m² per person (RA 9514 RIRR §10.2.8.1.A)"],
-        ["Expected attendance", f"{occ} persons" if occ is not None else "Not specified (0)"],
+        ["Occupancy Classification", occ_label or "Not assessed—select an occupancy classification"],
+        ["Prescribed load factor", load_factor_str],
+        ["Expected attendance", f"{occ} persons" if occ is not None and occ > 0 else "Not specified (0)"],
         ["Permitted maximum", f"{max_occ} persons" if max_occ is not None else "—"],
-        ["Status", "WITHIN PERMITTED CAPACITY" if (max_occ and occ and occ <= max_occ) else
-                   "EXCEEDS MAXIMUM CAPACITY" if (max_occ and occ) else "REQUIRES VERIFICATION OF HEADCOUNT"],
+        ["Status", status_str],
     ], [38 * mm, 140 * mm]))
 
     # ------------------------------------------------------- means of egress

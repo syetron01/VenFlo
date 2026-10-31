@@ -12,7 +12,6 @@ import AppText from '../../components/AppText';
 import Banner from '../../components/Banner';
 import Card from '../../components/Card';
 import CrowdChart from '../../components/CrowdChart';
-import EmptyState from '../../components/EmptyState';
 import MetricCard from '../../components/MetricCard';
 import PremiumLock from '../../components/PremiumLock';
 import PrimaryButton from '../../components/PrimaryButton';
@@ -25,6 +24,7 @@ import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import { generateAndShareReport } from '../../utils/reportExport';
 import { colors } from '../../theme/colors';
 import { useTheme } from '../../theme/ThemeProvider';
+import SimulationGatePreview from './SimulationGatePreview';
 
 type Props = NativeStackScreenProps<ProjectStackParamList, 'FlowAnalytics'>;
 
@@ -60,15 +60,21 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
   const prefs = useDateTimePrefs();
   const { palette } = useTheme();
 
-  const project = useAppSelector((state) => state.projects.projects.find((p) => p.Proj_ID === projectId) || state.projects.currentProject);
-  const placements = useAppSelector((state) => state.projects.placements[projectId] || []);
+  const project = useAppSelector((state) => state.projects.projects.find((p) => p.Proj_ID === projectId)
+    || (state.projects.currentProject?.Proj_ID === projectId ? state.projects.currentProject : null));
+  const cachedPlacements = useAppSelector((state) => state.projects.placements[projectId]);
+  const placements = cachedPlacements || [];
   const assets = useAppSelector((state) => state.projects.assets);
-  const runs = useAppSelector((state) => state.simulation.runsByProject[projectId] || []);
+  const cachedRuns = useAppSelector((state) => state.simulation.runsByProject[projectId]);
+  const runs = cachedRuns || [];
+  const runStatus = useAppSelector((state) => state.simulation.runStatusByProject[projectId]);
+  const runError = useAppSelector((state) => state.simulation.runErrorsByProject[projectId]);
+  const analyticsErrors = useAppSelector((state) => state.simulation.analyticsErrorsByRun);
   const analyticsByRun = useAppSelector((state) => state.simulation.analyticsByRun);
   const currentUser = useAppSelector((state) => state.auth.currentUser);
   const isPremium = currentUser?.User_Tier === 'premium';
 
-  const [selectedRunId, setSelectedRunId] = useState<number | null>(null);
+  const [selectedRunId, setSelectedRunId] = useState<number | null>(() => cachedRuns?.[0]?.Sim_ID ?? null);
   const [tab, setTab] = useState<Tab>('heatmap');
   const [showHeatmap, setShowHeatmap] = useState(true);
   const [exportBusy, setExportBusy] = useState(false);
@@ -77,15 +83,15 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
 
   useEffect(() => {
     dispatch(fetchProject(projectId));
-    dispatch(fetchPlacements(projectId));
+    if (cachedPlacements === undefined) dispatch(fetchPlacements(projectId));
     dispatch(fetchAssets());
     dispatch(fetchVenueTypes());
     if (isPremium) dispatch(fetchRuns(projectId));
-  }, [dispatch, projectId, isPremium]);
+  }, [dispatch, projectId, isPremium, cachedPlacements !== undefined]);
 
   useEffect(() => {
-    if (selectedRunId != null || runs.length === 0) return;
-    setSelectedRunId(runs[0].Sim_ID);
+    if (selectedRunId != null && runs.some((run) => run.Sim_ID === selectedRunId)) return;
+    setSelectedRunId(runs[0]?.Sim_ID ?? null);
   }, [runs, selectedRunId]);
 
   const analytics = selectedRunId != null ? analyticsByRun[selectedRunId] : undefined;
@@ -187,7 +193,7 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
     return (
       <ProjectShell projectId={projectId} active="flow">
         <View className="p-4">
-          <PremiumLock message="Flow analytics is a Premium feature — heatmaps, crowd status, and simulation reports unlock with the full engine." />
+          <PremiumLock message="Heat map is a Premium feature — heatmaps, crowd status, and simulation reports unlock with the full engine." />
         </View>
       </ProjectShell>
     );
@@ -198,16 +204,15 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
       <ScrollView className="flex-1" contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
         {banner ? <Banner tone={banner.tone} message={banner.message} onDismiss={() => setBanner(null)} /> : null}
 
+        <View className="mb-3 flex-row items-center justify-between">
+          <AppText variant="body-bold" className="text-[16px]">Heat Map</AppText>
+          <PrimaryButton label={runStatus === 'loading' && cachedRuns !== undefined ? 'Refreshing…' : 'Refresh runs'} variant="secondary" disabled={runStatus === 'loading'} onPress={() => dispatch(fetchRuns({ projId: projectId, force: true }))} />
+        </View>
+        {cachedRuns !== undefined && !!runError && <Banner tone="error" message="Could not refresh runs. Showing the saved results; use Refresh runs to try again." />}
         {runs.length === 0 ? (
-          <View>
-            <EmptyState
-              title="No simulation runs yet"
-              body="Run a crowd simulation first — its frozen analytics appear here."
-            />
-            <View className="mt-4">
-              <PrimaryButton label="Configure a simulation" onPress={() => navigation.navigate('Simulation', { projectId })} />
-            </View>
-          </View>
+          <SimulationGatePreview blueprint={blueprint} placements={canvasPlacements} width={containerWidth} onLayout={setContainerWidth}
+            loading={cachedRuns === undefined && runStatus !== 'failed'} error={cachedRuns === undefined ? runError : null}
+            onRetry={() => dispatch(fetchRuns({ projId: projectId, force: true }))} onSimulation={() => navigation.navigate('Simulation', { projectId })} />
         ) : (
           <>
             {selectedRun ? (
@@ -246,8 +251,9 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
               <View className="mt-4">
                 <Card className="p-4">
                   <AppText tone="soft" className="text-[12px]">
-                    Loading analytics…
+                    {selectedRunId != null && analyticsErrors[selectedRunId] ? 'Could not load analytics for this run.' : 'Loading analytics…'}
                   </AppText>
+                  {selectedRunId != null && !!analyticsErrors[selectedRunId] && <PrimaryButton label="Retry analytics" className="mt-3" variant="secondary" onPress={() => dispatch(fetchAnalytics({ runId: selectedRunId }))} />}
                 </Card>
               </View>
             ) : null}

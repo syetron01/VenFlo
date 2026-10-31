@@ -12,7 +12,7 @@ import { reportsApi } from '../../api/endpoints';
 const TABS = [
   { key: 'statistics', label: 'Project Statistics' },
   { key: 'compliance', label: 'Compliance Audit' },
-  { key: 'flow', label: 'Flow Analytics' },
+  { key: 'flow', label: 'Heat Map' },
 ];
 
 function fallbackName(report) {
@@ -132,7 +132,7 @@ export default function Reports() {
 
       {tab === 'flow' && (
         isFree ? (
-          <PremiumGate title="Flow Analytics reports are a Premium feature">
+          <PremiumGate title="Heat Map reports are a Premium feature">
             Density heatmaps, RSET, bottleneck analysis and the per-minute crowd chart come
             from a simulation run, which is Premium. Real-time RA 9514 compliance checking
             stays available on the Free plan.

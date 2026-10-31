@@ -17,6 +17,8 @@ function formatRunTime(iso, prefs) {
   return iso ? formatDateTime(iso, prefs) : '';
 }
 
+const EMPTY_RUNS = [];
+
 export default function FlowAnalytics() {
   const { id } = useParams();
   const dispatch = useDispatch();
@@ -28,38 +30,49 @@ export default function FlowAnalytics() {
   const { runs, analytics, status } = useSelector((state) => state.simulation);
 
   const project = projects.find((p) => String(p.Proj_ID) === String(id));
-  const projectRuns = runs[id] || [];
+  const projectRuns = runs[id] || EMPTY_RUNS;
+  const hasCachedRuns = runs[id] !== undefined;
+  const hasCachedPlacements = placements[id] !== undefined;
 
-  const [runId, setRunId] = useState(null);
+  const [runId, setRunId] = useState(() => projectRuns[0]?.Sim_ID ?? null);
   const [heatmapOn, setHeatmapOn] = useState(true);
   const [tab, setTab] = useState('stats');
   const [showExport, setShowExport] = useState(false);
   const [toast, setToast] = useState('');
+  const [runLookup, setRunLookup] = useState({ projectId: null, status: 'loading' });
+  const [lookupAttempt, setLookupAttempt] = useState(0);
 
-  /* ---- Load runs + placements on mount ---- */
+  /* ---- Load once per project; switching sections keeps the Redux snapshot. ---- */
   useEffect(() => {
-    if (id) {
-      dispatch(fetchPlacementsAsync(Number(id)));
-      dispatch(fetchRunsAsync(Number(id)));
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
+    if (id && !hasCachedPlacements) dispatch(fetchPlacementsAsync(Number(id)));
+  }, [id, dispatch, hasCachedPlacements]);
+
+  useEffect(() => {
+    if (!id || hasCachedRuns) return undefined;
+    let active = true;
+    setRunLookup({ projectId: id, status: 'loading' });
+    dispatch(fetchRunsAsync(Number(id))).unwrap().then(
+      () => { if (active) setRunLookup({ projectId: id, status: 'ready' }); },
+      () => { if (active) setRunLookup({ projectId: id, status: 'error' }); },
+    );
+    return () => { active = false; };
+  }, [id, dispatch, lookupAttempt, hasCachedRuns]);
 
   /* ---- Auto-select the latest run ---- */
   useEffect(() => {
     if (projectRuns.length > 0 && !projectRuns.some((r) => String(r.Sim_ID) === String(runId))) {
       setRunId(projectRuns[0].Sim_ID);
+    } else if (projectRuns.length === 0 && runId != null) {
+      setRunId(null);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectRuns, runId]);
 
   /* ---- Fetch analytics for the selected run ---- */
   useEffect(() => {
-    if (runId != null) {
+    if (runId != null && analytics[runId] == null) {
       dispatch(fetchAnalyticsAsync({ runId }));
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runId]);
+  }, [runId, analytics, dispatch]);
 
   const handleExportPdf = async () => {
     if (runId == null) return;
@@ -111,11 +124,62 @@ export default function FlowAnalytics() {
   // hook order between tiers.
   if (isFree) {
     return (
-      <PremiumGate title="Flow Analytics is a Premium feature">
+      <PremiumGate title="Heat Map is a Premium feature">
         Density heatmaps, evacuation travel time, bottleneck analysis and the per-minute crowd chart
         come from a simulation run, which is Premium. Real-time RA 9514 compliance
         checking stays available on the Free plan.
       </PremiumGate>
+    );
+  }
+
+  const runStatus = hasCachedRuns ? 'ready' : runLookup.projectId === id ? runLookup.status : 'loading';
+  if (runStatus !== 'ready' || projectRuns.length === 0) {
+    return (
+      <div>
+        <div className="mb-3.5">
+          <div className="text-[11px] font-semibold text-venflo-text-soft">
+            Project List / <b className="text-venflo-blue">{project.Proj_Name}</b>
+          </div>
+          <h1 className="mt-1 text-[19px] font-bold text-venflo-text">Heat Map</h1>
+        </div>
+        <div className="relative overflow-hidden rounded-xl border border-venflo-border bg-white">
+          <div className="pointer-events-none select-none blur-[3px] opacity-70" aria-hidden="true">
+            <FlowSnapshotCanvas
+              project={project}
+              venueTypes={venueTypes}
+              placements={placements[id] || []}
+              assets={assets}
+              heatmapOn={false}
+              preview
+            />
+          </div>
+          <div className="absolute inset-0 flex items-center justify-center bg-white/20 p-4">
+            <div className="w-full max-w-sm rounded-xl border border-venflo-border bg-white/95 px-6 py-7 text-center shadow-[0_12px_32px_rgba(10,15,40,0.14)]">
+              {runStatus === 'loading' ? (
+                <p role="status" className="text-sm font-semibold text-venflo-text">Checking simulation runs…</p>
+              ) : runStatus === 'error' ? (
+                <>
+                  <h2 className="text-base font-bold text-venflo-text">Could not load simulation runs</h2>
+                  <p className="mt-2 text-sm leading-relaxed text-venflo-text-soft">Try again to check whether this project has a completed run.</p>
+                  <button type="button" onClick={() => setLookupAttempt((value) => value + 1)}
+                    className="mt-4 inline-flex min-h-10 items-center justify-center rounded-lg bg-venflo-blue px-4 py-2 text-sm font-semibold text-white hover:bg-venflo-blue-light focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue">
+                    Retry
+                  </button>
+                </>
+              ) : (
+                <>
+                  <h2 className="text-base font-bold text-venflo-text">Run a simulation to see the Heat Map</h2>
+                  <p className="mt-2 text-sm leading-relaxed text-venflo-text-soft">This is a snapshot of your current venue layout. Run a simulation first to see crowd density and flow results.</p>
+                  <Link to={`/planner/projects/${id}/simulation`}
+                    className="mt-4 inline-flex min-h-10 items-center justify-center rounded-lg bg-venflo-blue px-4 py-2 text-sm font-semibold text-white hover:bg-venflo-blue-light focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue">
+                    Go to Simulation →
+                  </Link>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
     );
   }
 
@@ -127,7 +191,7 @@ export default function FlowAnalytics() {
           <div className="text-[11px] text-venflo-text-soft font-semibold">
             Project List / <b className="text-venflo-blue">{project.Proj_Name}</b>
           </div>
-          <div className="text-[19px] font-bold text-venflo-text">Flow Analytics</div>
+          <div className="text-[19px] font-bold text-venflo-text">Heat Map</div>
         </div>
         <div className="flex items-center gap-2.5">
           {/* Export dropdown */}
@@ -201,33 +265,16 @@ export default function FlowAnalytics() {
 
       {/* ===== BODY: canvas + side panel ===== */}
       <div className="flex gap-3.5 items-stretch">
-        {projectRuns.length === 0 ? (
-          <div className="flex-1 bg-white border border-venflo-border rounded-xl relative overflow-hidden" style={{ minHeight: '640px' }}>
-            <div className="absolute inset-0 flex items-center justify-center">
-              <div className="text-center max-w-[300px]">
-                <div className="text-3xl mb-2">📊</div>
-                <div className="text-[13.5px] font-bold text-venflo-text mb-1.5">No simulation runs yet</div>
-                <p className="text-[11.5px] text-venflo-text-soft leading-relaxed mb-3">
-                  Run a crowd simulation from the Simulation screen, then come back here to inspect the heatmap and flow metrics.
-                </p>
-                <Link to={`/planner/projects/${id}/simulation`} className="inline-block bg-venflo-blue text-white text-[11.5px] font-bold px-4 py-2 rounded-lg hover:bg-venflo-blue-light">
-                  Go to Simulation →
-                </Link>
-              </div>
-            </div>
-          </div>
-        ) : (
-          <FlowSnapshotCanvas
-            layout={a?.layout}
-            project={project}
-            venueTypes={venueTypes}
-            placements={placements[id] || []}
-            assets={assets}
-            heatmap={heatmap}
-            bottleneck={bottleneck}
-            heatmapOn={heatmapOn}
-          />
-        )}
+        <FlowSnapshotCanvas
+          layout={a?.layout}
+          project={project}
+          venueTypes={venueTypes}
+          placements={placements[id] || []}
+          assets={assets}
+          heatmap={heatmap}
+          bottleneck={bottleneck}
+          heatmapOn={heatmapOn}
+        />
 
         {/* SIDE PANEL (312px, tabbed) */}
         <div className="w-[312px] min-w-[312px] bg-white border border-venflo-border rounded-xl flex flex-col overflow-hidden">

@@ -1,6 +1,7 @@
 import { createAsyncThunk, createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import { complianceApi } from '../api/endpoints';
 import type { ComplianceCheckSummary, FireCodeRuleOut, ViolationOut } from '../api/types';
+import { updateProject } from './projectSlice';
 
 interface ComplianceState {
   violationsByProject: Record<number, ViolationOut[]>;
@@ -74,6 +75,9 @@ const complianceSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder
+      .addCase(updateProject.fulfilled, (state, action) => {
+        delete state.lastCheckByProject[action.payload.Proj_ID];
+      })
       .addCase(fetchViolations.pending, (state) => {
         state.status = 'loading';
         state.error = null;

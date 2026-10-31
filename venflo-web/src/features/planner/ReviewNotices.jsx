@@ -26,7 +26,7 @@ export default function ReviewNotices({ notes, failing = [], warnings = [] }) {
         <div className="bg-venflo-red-tint border border-red-200 rounded-lg p-3.5 text-[12.5px] text-venflo-red">
           <span className="font-semibold">Failing RA 9514 checks:</span>{' '}
           {failing.map((c) => `${c.title} (${c.detail})`).join('; ')}. Ask the assistant why,
-          or resolve them on the Constraint Analysis screen.
+          or resolve them on the Violation Check screen.
         </div>
       )}
 

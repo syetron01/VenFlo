@@ -25,6 +25,8 @@ from __future__ import annotations
 import copy
 import json
 import math
+import re
+from fastapi import HTTPException
 from shapely.geometry import LineString
 from app.venue_geometry import (enrich_opening, partition_parts, room_polygon,
                                 structural_placements, placement_polygon)
@@ -53,6 +55,22 @@ class VenueTypeValidationError(ValueError):
     def __init__(self, field: str, message: str):
         self.field = field
         super().__init__(message)
+
+
+class StructureValidationError(HTTPException):
+    def __init__(self, detail: str, error_node_id: str | None = None):
+        super().__init__(status_code=422, detail=detail)
+        self.error_node_id = error_node_id
+
+
+def _extract_error_node_id(error_msg: str) -> str | None:
+    match = re.search(r"(?:Wall|Opening|node|space)\s+([A-Za-z0-9_-]+)", error_msg, re.IGNORECASE)
+    if match:
+        node_id = match.group(1)
+        if node_id.lower() not in ("must", "thickness", "junction", "is", "needs", "cannot", "points", "split"):
+            return node_id
+    return None
+
 
 
 def _as_dict(value) -> dict:
@@ -505,3 +523,63 @@ def resolve_geometry(project, venue_type) -> dict:
         "geometry_limitations": limitations,
         "floorplan": custom.get('floorplan') or structure.get('floorplan'),
     }
+
+
+def is_empty_custom_dimensions(custom) -> bool:
+    """Return True if custom dimensions are missing or lack geometry."""
+    if custom is None:
+        return True
+    if isinstance(custom, str):
+        try:
+            custom = json.loads(custom)
+        except (TypeError, ValueError):
+            return True
+    if not isinstance(custom, dict):
+        return True
+    return len(custom) == 0
+
+
+def snapshot_template_geometry(venue_type) -> dict:
+    """Extract a complete, self-contained geometry snapshot from a VenueType.
+
+    Used by the Existing Project Isolation Guard (Feature #24) when editing a
+    shared venue template: projects that previously inherited the template's
+    geometry without custom dimensions receive this snapshot in
+    `Proj_CustomDimensions`, ensuring their layouts are never silently mutated
+    by future template modifications.
+    """
+    dims = _as_dict(getattr(venue_type, "Vntyp_Dimensions", None))
+    structure = _as_dict(getattr(venue_type, "Vntyp_StructuralData", None))
+
+    if structure.get("floorplan") is not None:
+        from app.floorplan import compile_floorplan
+        compiled = compile_floorplan(
+            structure["floorplan"],
+            dims.get("width", DEFAULT_WIDTH),
+            dims.get("height", DEFAULT_HEIGHT),
+        )
+        structure = {**structure, **compiled}
+
+    width = (_positive_number(dims.get("width"))
+             or _positive_number(structure.get("width"))
+             or DEFAULT_WIDTH)
+    height = (_positive_number(dims.get("height"))
+              or _positive_number(structure.get("height"))
+              or DEFAULT_HEIGHT)
+
+    snapshot = copy.deepcopy(structure)
+    snapshot["width"] = round(width, 2)
+    snapshot["height"] = round(height, 2)
+
+    if "boundary" not in snapshot:
+        snapshot["boundary"] = {"kind": "rectangular"}
+    if "doors" not in snapshot:
+        snapshot["doors"] = default_doors(width, height)
+    if "windows" not in snapshot:
+        snapshot["windows"] = default_windows(width, height)
+    if "columns" not in snapshot:
+        snapshot["columns"] = []
+    if "partitions" not in snapshot:
+        snapshot["partitions"] = []
+
+    return snapshot

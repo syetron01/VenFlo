@@ -112,6 +112,8 @@ interface FloorPlanCanvasProps {
   exitMarkers?: CanvasExitMarker[];
   heatmap?: HeatmapData | null;
   travelTrace?: TravelTrace | null;
+  travelTraceColor?: string;
+  unreachableAt?: [number, number] | null;
   crowdPath?: string | null;
   crowdPathNear?: string | null;
   zoneAnchors?: ZoneAnchors | null;
@@ -139,6 +141,8 @@ export default function FloorPlanCanvas({
   exitMarkers = [],
   heatmap,
   travelTrace,
+  travelTraceColor = '#1A2B6D',
+  unreachableAt,
   crowdPath,
   crowdPathNear,
   zoneAnchors,
@@ -439,7 +443,7 @@ export default function FloorPlanCanvas({
           <Polyline
             points={travelTrace.path.map(([x, y]) => `${x * scale},${y * scale}`).join(' ')}
             fill="none"
-            stroke="#1A2B6D"
+            stroke={travelTraceColor}
             strokeWidth={2.5}
             strokeDasharray="8,5"
             strokeLinecap="round"
@@ -452,13 +456,18 @@ export default function FloorPlanCanvas({
             y={travelTrace.to[1] * scale - 10}
             fontSize={9.5}
             fontWeight="bold"
-            fill="#1A2B6D"
+            fill={travelTraceColor}
             textAnchor="middle"
           >
             {`${travelTrace.distance}m / max ${travelTrace.max_allowed}m`}
           </SvgText>
         </G>
       ) : null}
+
+      {unreachableAt && <G>
+        <Circle cx={unreachableAt[0] * scale} cy={unreachableAt[1] * scale} r={7} fill={colors.red} stroke="#fff" strokeWidth={2} />
+        <SvgText x={unreachableAt[0] * scale} y={unreachableAt[1] * scale + 4} fill="#fff" fontSize={11} fontWeight="bold" textAnchor="middle">!</SvgText>
+      </G>}
 
       {/* Crowd agents — two prebuilt paths keep playback to two node updates */}
       {crowdPath ? <Path d={crowdPath} fill="#1E8E5A" opacity={0.9} /> : null}

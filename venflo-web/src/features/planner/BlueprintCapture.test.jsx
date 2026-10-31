@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import BlueprintCapture from './BlueprintCapture';
 import { blueprintApi } from '../../api/endpoints';
 
-vi.mock('../../api/endpoints',()=>({blueprintApi:{upload:vi.fn(),generate:vi.fn()}}));
+vi.mock('../../api/endpoints',()=>({blueprintApi:{upload:vi.fn(),prepare:vi.fn(),generate:vi.fn()}}));
 vi.mock('./captureUi',()=>({CaptureImg:()=> <img alt="Uploaded blueprint"/>}));
 function mount(draft={revision:1}){const onDraft=vi.fn(),onReview=vi.fn();render(<BlueprintCapture projectId="7" initialDraft={draft} onDraft={onDraft} onReview={onReview}/>);return{onDraft,onReview};}
 function upload(){fireEvent.change(screen.getByLabelText('Upload blueprint image'),{target:{files:[new File(['image'],'plan.png',{type:'image/png'})]}});}
@@ -21,6 +21,27 @@ it('uploads, automatically analyzes, then continues directly to review',async()=
   expect(blueprintApi.generate).toHaveBeenCalledWith('7',2);
   expect(screen.queryByText('Confirm scale')).not.toBeInTheDocument();
 });
+it('requires photographed sheets to be straightened before analysis',async()=>{
+  blueprintApi.upload.mockResolvedValue({revision:2,image_url:'/private.png',source_kind:'photo',width:1000,height:800});
+  blueprintApi.prepare.mockResolvedValue({revision:3,image_url:'/prepared.png',source_kind:'photo',rectified:true,width:900,height:700});
+  blueprintApi.generate.mockResolvedValue({revision:4,geometry:{width:16}});
+  const {onReview}=mount();
+  fireEvent.click(screen.getByRole('radio',{name:'Photo of a sheet'}));upload();
+  expect(await screen.findByText('Straighten the photographed sheet')).toBeVisible();
+  expect(blueprintApi.upload).toHaveBeenCalledWith('7',expect.any(File),1,'photo');
+  expect(blueprintApi.generate).not.toHaveBeenCalled();
+  for(const [name,x,y] of [['top-left',20,20],['top-right',980,20],['bottom-right',980,780],['bottom-left',20,780]]){
+    fireEvent.change(screen.getByRole('spinbutton',{name:`${name} X`}),{target:{value:String(x)}});
+    fireEvent.change(screen.getByRole('spinbutton',{name:`${name} Y`}),{target:{value:String(y)}});
+  }
+  fireEvent.change(screen.getByRole('spinbutton',{name:'Sheet width'}),{target:{value:'210'}});
+  fireEvent.change(screen.getByRole('spinbutton',{name:'Sheet height'}),{target:{value:'297'}});
+  fireEvent.click(screen.getByRole('button',{name:'Straighten and analyze'}));
+  await waitFor(()=>expect(onReview).toHaveBeenCalledOnce());
+  expect(blueprintApi.prepare).toHaveBeenCalledWith('7',{revision:2,
+    corners:[[20,20],[980,20],[980,780],[20,780]],aspect:210/297});
+  expect(blueprintApi.generate).toHaveBeenCalledWith('7',3);
+},15000);
 it('shows progress and does not navigate before Gemini finishes',async()=>{
   blueprintApi.upload.mockResolvedValue({revision:2,image_url:'/private.png'});
   let finish;blueprintApi.generate.mockReturnValue(new Promise(resolve=>{finish=resolve;}));

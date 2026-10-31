@@ -6,10 +6,13 @@ export function meshPath(mesh) {
   const polygons=mesh?.type==='Polygon'?[mesh.coordinates]:mesh?.type==='MultiPolygon'?mesh.coordinates:[];
   return polygons.flatMap(poly=>poly.map(ring=>`M ${ring.map(p=>p.join(' ')).join(' L ')} Z`)).join(' ');
 }
-function ArchitectureVenue({boundary,width,height,scale=25,labels=true,dimensions=true,onSelect,hiddenWallIds=[],spaceHandlers,inertLabels=false,preview=false}) {
+function ArchitectureVenue({boundary,width,height,scale=25,labels=true,dimensions=true,onSelect,singleClickSelect=false,hiddenWallIds=[],spaceHandlers,inertLabels=false,preview=false}) {
   const architecture=boundary?.architecture;if(!architecture)return null;
   const dblSelect=(kind,id)=>(event)=>handleSharedDblClick(kind,id,onSelect,event);
-  const handleStructureClick=(kind,id)=>(event)=>handleSharedStructureClick(kind,id,onSelect,event);
+  const handleStructureClick=(kind,id)=>(event)=>{
+    if(singleClickSelect&&onSelect){if(event)event.cancelBubble=true;onSelect({kind,id,dblClick:event?.evt?.detail===2});return;}
+    handleSharedStructureClick(kind,id,onSelect,event);
+  };
   return <Group name="venue-architecture" scaleX={scale} scaleY={scale}>
     {architecture.spaces.map(space=><Path key={`space-${space.id}`} name={`room-${space.id}`} data={meshPath(space.polygon)} fill={architecture.floor_color||'#FFFFFF'} fillRule="evenodd"
       stroke="#D8DEE8" strokeWidth={.012} perfectDrawEnabled={false} listening={!!onSelect} {...spaceHandlers?.(space)}/>)}

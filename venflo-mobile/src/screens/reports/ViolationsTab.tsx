@@ -83,7 +83,7 @@ export default function ViolationsTab({ projectId, isPremium }: ViolationsTabPro
 
   const ruleFor = (frcodeId?: number | null) => rules.find((r) => r.Frcode_ID === frcodeId);
   const unresolved = (violations ?? []).filter((v) => !v.Vltn_ResolvedFlag);
-  const unverified = (summary?.checks ?? []).filter((c) => c.status === 'warn');
+  const unverified = (summary?.checks ?? []).filter((c) => c.status === 'warn' || c.status === 'not_evaluated');
   const fmtNum = (value?: number | null, suffix = '') =>
     value == null ? 'Not measured' : `${Math.round(value * 10) / 10}${suffix}`;
 
@@ -107,7 +107,7 @@ export default function ViolationsTab({ projectId, isPremium }: ViolationsTabPro
           <AppText tone="soft" variant="body-semibold" className="text-[11.5px]">
             Stored compliance score
           </AppText>
-          <ScoreBadge score={project?.Proj_ComplianceScore} size="sm" />
+          {summary?.assessment_complete === false ? <AppText className="text-[12px]" style={{ color: '#9A6B00' }}>Assessment incomplete</AppText> : <ScoreBadge score={project?.Proj_ComplianceScore} size="sm" />}
         </View>
         <View className="mt-2 flex-row items-start justify-between gap-4">
           <AppText tone="soft" variant="body-semibold" className="text-[11.5px]">

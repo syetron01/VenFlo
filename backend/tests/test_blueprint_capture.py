@@ -16,6 +16,7 @@ from PIL import Image
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
 from app.capture import blueprint as bp
 from app.capture import blueprint_router as routes
+from app.capture.blueprint_quality import assess_blueprint, clean_evidence, wall_image_support
 from app.auth.middleware import get_current_user
 from database import get_db
 from app.venue_geometry import structural_floor
@@ -180,6 +181,25 @@ def test_preparation_clears_dependent_numbers(harness):
     assert result.json()['width']==800 and 'drawing' not in result.json()
 
 
+def test_photographed_sheet_must_be_rectified_before_generation(harness,monkeypatch):
+    h=harness
+    h.capture.Capture_BlueprintDraft={**seeded_draft(),'source_kind':'photo','rectified':False}
+    geo,_=bp.to_geometry(seeded_draft()['drawing'],bp.calibrate(seeded_draft(),[reference()]))
+    generate=AsyncMock(return_value={'geometry':geo,'notes':[]})
+    monkeypatch.setattr(routes,'generate_blueprint_layout',generate)
+    blocked=h.client.post('/capture/projects/7/blueprint/generate',json={'revision':1})
+    assert blocked.status_code==422
+    assert 'Straighten' in blocked.json()['detail']
+    generate.assert_not_awaited()
+    prepared=h.client.put('/capture/projects/7/blueprint/prepare',json={
+        'revision':1,'corners':[[20,20],[980,20],[980,980],[20,980]],'aspect':1})
+    assert prepared.status_code==200,prepared.text
+    assert prepared.json()['rectified'] is True
+    generated=h.client.post('/capture/projects/7/blueprint/generate',json={'revision':prepared.json()['revision']})
+    assert generated.status_code==200,generated.text
+    generate.assert_awaited_once()
+
+
 def test_analysis_completing_after_edit_cannot_replace_new_draft(harness,monkeypatch):
     h=harness
     async def delayed(data):
@@ -237,7 +257,8 @@ def test_gemini_generation_is_reviewable_without_manual_calibration(harness,monk
     assert generated['geometry']==geo and generated['reviewed'] is False
     assert 'calibration' not in generated
     assert h.project.Proj_CustomDimensions['width']==5
-    approved=h.client.post('/capture/projects/7/blueprint/apply',json={'revision':generated['revision'],'approve':True})
+    assert h.client.post('/capture/projects/7/blueprint/apply',json={'revision':generated['revision'],'approve':True}).status_code==422
+    approved=h.client.post('/capture/projects/7/blueprint/apply',json={'revision':generated['revision'],'approve':True,'review_confirmed':True})
     assert approved.status_code==200,approved.text
     assert h.project.Proj_CustomDimensions['width']==16
     assert 'floorplan' not in h.project.Proj_CustomDimensions
@@ -251,7 +272,7 @@ def test_estimated_dimensions_stay_labelled_after_approval(harness,monkeypatch):
     h=harness
     response=h.client.post('/capture/projects/7/blueprint/generate',json={'revision':1}).json()
     assert response['scale_basis']=='estimated'
-    assert h.client.post('/capture/projects/7/blueprint/apply',json={'revision':response['revision'],'approve':True}).status_code==200
+    assert h.client.post('/capture/projects/7/blueprint/apply',json={'revision':response['revision'],'approve':True,'review_confirmed':True}).status_code==200
     resolved=resolve_geometry(h.project,None)
     assert any('AI estimates' in text for text in resolved['geometry_limitations'])
 
@@ -284,6 +305,145 @@ def test_invalid_graph_gets_one_bounded_correction_without_extra_review_steps(ha
     assert response.json()['geometry']['format']==3 and response.json()['scale_basis']=='estimated'
     assert repair.await_count==1
     assert harness.project.Proj_CustomDimensions['width']==5
+
+
+def test_repaired_graph_keeps_independent_source_evidence_for_quality_gate(harness,monkeypatch):
+    from test_floorplan import hall_graph
+    valid={'width':28,'height':20,'floorplan':hall_graph()}
+    invalid=copy.deepcopy(valid)
+    invalid['floorplan']['openings'][0]['width']=30
+    evidence={'plan_bounds':[0,0,1000,1000], 'rooms':[
+        {'name':name,'area_text':'','box':[100+i*100,100,180+i*100,140]}
+        for i,name in enumerate(('Hall A','Hall B','Foyer','Kitchen','Storage','Lobby','Office','Stage'))]}
+    monkeypatch.setattr(routes,'generate_blueprint_layout',AsyncMock(return_value={
+        'geometry':invalid,'notes':[],'source_evidence':evidence}))
+    monkeypatch.setattr(routes,'repair_blueprint_layout',AsyncMock(return_value={
+        'geometry':valid,'notes':['Corrected graph']}))
+    result=harness.client.post('/capture/projects/7/blueprint/generate',json={'revision':1})
+    assert result.status_code==200,result.text
+    assert result.json()['quality']['source_room_count']==8
+    assert result.json()['quality']['status']=='blocked'
+
+
+def test_source_evidence_blocks_a_draft_that_omits_rooms_and_shrinks_the_ballroom(harness,monkeypatch):
+    draft=seeded_draft();geo,_=bp.to_geometry(draft['drawing'],bp.calibrate(draft,[reference()]))
+    evidence={'plan_bounds':[50,40,950,920], 'rooms':[
+        {'name':'Ballroom','area_text':'4,263 SQFT','box':[300,300,500,360]},
+        {'name':'Kitchen','area_text':'772.5 SQFT','box':[100,100,250,150]},
+        {'name':'Lobby','area_text':'665 SQFT','box':[100,400,220,450]},
+        {'name':'Stage','area_text':'1,584 SQFT','box':[750,350,850,400]},
+    ]}
+    monkeypatch.setattr(routes,'generate_blueprint_layout',AsyncMock(return_value={
+        'geometry':geo,'scale_basis':'drawing_dimensions','notes':[],'source_evidence':evidence}))
+    h=harness
+    result=h.client.post('/capture/projects/7/blueprint/generate',json={'revision':1})
+    assert result.status_code==200,result.text
+    quality=result.json()['quality']
+    assert quality['status']=='blocked'
+    assert {item['code'] for item in quality['blockers']} >= {'rooms_omitted'}
+    assert quality['source_room_count']==4
+    blocked=h.client.post('/capture/projects/7/blueprint/apply',json={
+        'revision':result.json()['revision'],'approve':True,'review_confirmed':True})
+    assert blocked.status_code==422
+    assert h.project.Proj_CustomDimensions['width']==5
+
+
+def test_printed_area_is_compared_only_with_a_matching_active_room():
+    geometry={'floorplan':{'spaces':[{'name':'Ballroom','active':True}]}}
+    evidence={'plan_bounds':[0,0,1000,1000], 'rooms':[
+        {'name':'Ballroom','area_text':'4,263 SQFT','box':[300,300,500,350]}]}
+    quality=assess_blueprint(geometry,evidence,267.54)
+    assert any(item['code']=='printed_area_exceeds_draft' for item in quality['blockers'])
+    assert quality['evidence']['rooms'][0]['area_m2']==pytest.approx(396.05,abs=.01)
+    geometry['floorplan']['spaces'][0]['active']=False
+    assert not assess_blueprint(geometry,evidence,267.54)['blockers']
+    assert clean_evidence({'rooms':[{'name':'Hall','area_text':'not a measurement','box':[-1,0,10,10]}]})['rooms']==[]
+
+
+def test_opencv_wall_support_flags_a_draft_far_from_visible_lines():
+    import cv2
+    image=np.full((400,400),255,dtype=np.uint8)
+    cv2.rectangle(image,(40,40),(360,360),0,3)
+    encoded=cv2.imencode('.png',image)[1].tobytes()
+    graph={'nodes':[{'id':'a','x':0,'y':0},{'id':'b','x':10,'y':0},
+                    {'id':'c','x':10,'y':10},{'id':'d','x':0,'y':10}],
+           'walls':[{'start':'a','end':'b'},{'start':'b','end':'c'},
+                    {'start':'c','end':'d'},{'start':'d','end':'a'}]}
+    aligned={'width':10,'height':10,'floorplan':graph}
+    bounds=[100,100,900,900]
+    good=wall_image_support(aligned,bounds,encoded)
+    assert good['fraction'] > .9
+    shifted=copy.deepcopy(aligned)
+    for node in shifted['floorplan']['nodes']:
+        node['x']+=2
+        node['y']+=2
+    poor=wall_image_support(shifted,bounds,encoded)
+    assert poor['fraction'] < .35
+    quality=assess_blueprint(shifted,{'rooms':[],'plan_bounds':bounds},100,encoded)
+    assert any(item['code']=='wall_alignment_low' for item in quality['warnings'])
+
+
+def test_independent_opening_inventory_prompts_review_when_draft_omits_symbols():
+    geometry={'width':20,'height':10,'floorplan':{'spaces':[], 'openings':[{'kind':'door'}]}}
+    evidence={'plan_bounds':[0,0,1000,1000], 'rooms':[],
+              'openings':[{'kind':'door','box':[i*100,100,i*100+40,140]} for i in range(5)]}
+    quality=assess_blueprint(geometry,evidence,100)
+    assert quality['source_opening_count']==5
+    assert quality['generated_opening_count']==1
+    assert any(item['code']=='openings_to_verify' for item in quality['warnings'])
+
+
+def test_correcting_generated_geometry_rechecks_quality_before_approval(harness,monkeypatch):
+    from test_floorplan import hall_graph
+    from app.floorplan import compile_floorplan
+    h=harness
+    geometry=compile_floorplan(hall_graph(),28,20)
+    evidence={'plan_bounds':[20,20,980,980], 'rooms':[
+        {'name':'Hall A','area_text':'9,000 SQFT','box':[100,100,250,150]}]}
+    monkeypatch.setattr(routes,'generate_blueprint_layout',AsyncMock(return_value={
+        'geometry':geometry,'scale_basis':'drawing_dimensions','notes':[],'source_evidence':evidence}))
+    generated=h.client.post('/capture/projects/7/blueprint/generate',json={'revision':1}).json()
+    assert generated['quality']['status']=='blocked'
+    corrected=copy.deepcopy(generated['geometry'])
+    corrected['width']=56
+    for node in corrected['floorplan']['nodes']:node['x']*=2
+    for space in corrected['floorplan']['spaces']:space['seed'][0]*=2
+    corrected['floorplan']['reference']={'url':'/capture/media/project-7/capture/synthetic.png',
+                                         'x':-2,'y':-1,'width':60,'height':24,'rotation':0}
+    saved=h.client.put('/capture/projects/7/blueprint/draft',json={
+        'revision':generated['revision'],'geometry':corrected})
+    assert saved.status_code==200,saved.text
+    assert saved.json()['quality']['status']!='blocked'
+    applied=h.client.post('/capture/projects/7/blueprint/apply',json={
+        'revision':saved.json()['revision'],'approve':True,'review_confirmed':True})
+    assert applied.status_code==200,applied.text
+    assert h.project.Proj_CustomDimensions['width']==56
+    assert h.project.Proj_CustomDimensions['floorplan']['reference']['x']==-2
+
+
+def test_false_source_labels_need_a_recorded_reason_before_they_can_be_excluded(harness,monkeypatch):
+    draft=seeded_draft();geo,_=bp.to_geometry(draft['drawing'],bp.calibrate(draft,[reference()]))
+    evidence={'plan_bounds':[20,20,980,980], 'rooms':[
+        {'name':name,'area_text':'','box':[100+i*100,100,180+i*100,130]}
+        for i,name in enumerate(('Hall','Title Block','Legend','Sheet Notes'))]}
+    monkeypatch.setattr(routes,'generate_blueprint_layout',AsyncMock(return_value={
+        'geometry':geo,'notes':[],'source_evidence':evidence}))
+    h=harness
+    generated=h.client.post('/capture/projects/7/blueprint/generate',json={'revision':1}).json()
+    assert generated['quality']['status']=='blocked'
+    invalid=h.client.put('/capture/projects/7/blueprint/draft',json={
+        'revision':generated['revision'],'evidence_exclusions':[{'index':1,'reason':'wrong'}]})
+    assert invalid.status_code==422
+    corrections=[{'index':i,'reason':'This is printed drawing metadata, not an enclosed room.'} for i in (1,2,3)]
+    saved=h.client.put('/capture/projects/7/blueprint/draft',json={
+        'revision':generated['revision'],'evidence_exclusions':corrections})
+    assert saved.status_code==200,saved.text
+    assert saved.json()['quality']['status']!='blocked'
+    assert len(saved.json()['source_evidence']['rooms'])==4
+    approved=h.client.post('/capture/projects/7/blueprint/apply',json={
+        'revision':saved.json()['revision'],'approve':True,'review_confirmed':True})
+    assert approved.status_code==200,approved.text
+    assert h.project.Proj_CustomDimensions['capture_provenance']['evidence_exclusions']==corrections
 
 
 def test_ai_outage_keeps_manual_path_available(harness,monkeypatch):
@@ -344,3 +504,72 @@ def test_reviewed_blueprint_flows_through_compliance_jupedsim_and_export_snapsho
     assert snapshot['geometry']['partitions']==applied['partitions']
     assert 'image_url' not in str(snapshot) and 'original_url' not in str(snapshot)
     assert flow_snapshot_drawing(snapshot['geometry'],[],heatmap=result['heatmap']) is not None
+
+
+
+def test_ai_blueprint_sanitizer_preserves_walls_doors_windows_and_features_and_heals_topology():
+    raw_ai = {
+        "scale_basis": "drawing_dimensions",
+        "notes": ["Detected hall, foyer, doors, windows, columns, stage, ramp and stairs."],
+        "geometry": {
+            "format": 3,
+            "width": 20,
+            "height": 15,
+            "floorplan": {
+                "nodes": [
+                    {"id": "n1", "x": 0, "y": 0},
+                    {"id": "n2", "x": 24, "y": 0},
+                    {"id": "n3", "x": 24, "y": 16},
+                    {"id": "n4", "x": 0, "y": 16},
+                    # Near-miss T-junctions for an interior divider at x=16 (8cm gap from top/bottom walls)
+                    {"id": "n5", "x": 16, "y": 0.08},
+                    {"id": "n6", "x": 16, "y": 15.92},
+                ],
+                "walls": [
+                    {"id": "w_top", "start": "n1", "end": "n2", "thickness": 0.25, "kind": "fixed"},
+                    {"id": "w_right", "start": "n2", "end": "n3", "thickness": 0.25, "kind": "fixed"},
+                    {"id": "w_bottom", "start": "n3", "end": "n4", "thickness": 0.25, "kind": "fixed"},
+                    {"id": "w_left", "start": "n4", "end": "n1", "thickness": 0.25, "kind": "fixed"},
+                    {"id": "w_div", "start": "n5", "end": "n6", "thickness": 0.2, "kind": "partition"},
+                ],
+                "openings": [
+                    # Main entrance double door on bottom wall slightly crossing the x=16 T-junction
+                    {"id": "main_entry", "wall_id": "w_bottom", "position": 8.0, "width": 2.0, "kind": "double_door", "type": "main_entrance", "style": "double"},
+                    # Emergency exit on left wall near corner (position 0.3 with width 1.0 -> negative start without clamping)
+                    {"id": "fire_exit", "wall_id": "w_left", "position": 0.3, "width": 1.0, "kind": "exit_door", "type": "fire_exit"},
+                    # Two windows on top wall that slightly overlap
+                    {"id": "win1", "wall_id": "w_top", "position": 5.0, "width": 2.0, "kind": "window"},
+                    {"id": "win2", "wall_id": "w_top", "position": 6.8, "width": 2.0, "kind": "glazing"},
+                    # Internal passage on the divider wall
+                    {"id": "pass1", "wall_id": "w_div", "position": 8.0, "width": 1.8, "kind": "archway"},
+                ],
+                "spaces": [
+                    {"id": "ballroom", "name": "Grand Ballroom", "seed": [8, 8], "use": "ballroom", "active": True},
+                    # Duplicate seed in Ballroom instead of Foyer — should automatically move to unassigned Foyer face
+                    {"id": "foyer", "name": "Pre-Function Foyer", "seed": [9, 8], "use": "prefunction", "active": True},
+                ],
+                "features": [
+                    {"id": "col1", "name": "Pillar 1", "kind": "pillar", "center": [6, 5], "radius": 0.35},
+                    {"id": "stage1", "name": "Main Stage", "kind": "podium", "x": 1, "y": 4, "width": 3, "height_m": 6, "walkable": False},
+                    {"id": "ramp1", "name": "Stage Ramp", "kind": "access_ramp", "start": [4, 6], "end": [5.2, 7.2], "walkable": True},
+                    {"id": "stair1", "name": "Service Stairs", "kind": "staircase", "points": [[21, 1], [23, 1], [23, 3], [21, 3]]},
+                ],
+                "groups": [{"id": "all", "name": "Full Venue", "members": ["ballroom", "foyer", "missing_room"]}],
+                "dimensions": [{"text": "24.0 m", "start": [0, 0], "end": [24, 0], "basis": "drawing"}],
+            },
+        },
+    }
+    sanitized = bp.sanitize_ai_blueprint_result(raw_ai)
+    compiled = bp.validate_geometry(sanitized["geometry"])
+    assert compiled["format"] == 3
+    assert compiled["width"] == 24 and compiled["height"] == 16
+    fp = compiled["floorplan"]
+    assert len(fp["spaces"]) == 2
+    assert {s["name"] for s in fp["spaces"]} == {"Grand Ballroom", "Pre-Function Foyer"}
+    kinds = [o["kind"] for o in fp["openings"]]
+    assert kinds.count("door") == 2
+    assert kinds.count("window") == 2
+    assert kinds.count("passage") == 1
+    feature_kinds = {f["id"]: f["kind"] for f in fp["features"]}
+    assert feature_kinds == {"col1": "column", "stage1": "stage", "ramp1": "ramp", "stair1": "obstacle"}
+    assert fp["groups"][0]["members"] == ["ballroom", "foyer"]

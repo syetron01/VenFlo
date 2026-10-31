@@ -280,3 +280,651 @@ def from_geometry(geometry, origin, calibration):
         drawing["partitions"].append({**item,"x1":a[0],"y1":a[1],"x2":b[0],"y2":b[1],"thickness":item["thickness"]/s,
                                        "openings":[{**o,"position":o["position"]/s,"width":o["width"]/s} for o in item["openings"]]})
     return drawing
+
+
+import re as _re
+
+_KIND_MAP = {
+    "door": "door", "single_door": "door", "double_door": "door", "sliding_door": "door",
+    "entrance": "door", "exit": "door", "fire_exit": "door", "emergency_exit": "door",
+    "window": "window", "glazing": "window", "glass": "window", "casement": "window",
+    "passage": "passage", "archway": "passage", "opening": "passage", "cased_opening": "passage",
+    "open_passage": "passage", "corridor_opening": "passage", "gap": "passage",
+}
+_ROLE_MAP = {
+    "entrance": "entrance", "main_entrance": "entrance", "entry": "entrance", "foyer_entry": "entrance",
+    "exit": "exit", "fire_exit": "exit", "emergency_exit": "exit", "egress": "exit",
+    "standard": "standard", "internal": "standard", "interior": "standard",
+}
+_STYLE_MAP = {
+    "single": "single", "single_door": "single", "hinged": "single",
+    "double": "double", "double_door": "double", "french": "double", "pair": "double",
+    "sliding": "sliding", "sliding_door": "sliding", "pocket": "sliding", "folding": "sliding", "bifold": "sliding",
+}
+_FEATURE_MAP = {
+    "column": "column", "pillar": "column", "post": "column", "structural_column": "column",
+    "pier": "pier", "pilaster": "pier", "wall_pier": "pier",
+    "stage": "stage", "podium": "stage", "platform": "stage", "dais": "stage", "riser": "stage",
+    "ramp": "ramp", "slope": "ramp", "incline": "ramp", "access_ramp": "ramp",
+    "obstacle": "obstacle", "obstruction": "obstacle", "stairs": "obstacle", "staircase": "obstacle",
+    "stair": "obstacle", "elevator": "obstacle", "lift": "obstacle", "escalator": "obstacle",
+    "booth": "obstacle", "counter": "obstacle", "bar": "obstacle", "shaft": "obstacle",
+    "cabinet": "obstacle", "partition_wall": "obstacle",
+}
+_USE_MAP = {
+    "event": "event", "hall": "event", "ballroom": "event", "function": "event", "function_room": "event",
+    "conference": "event", "meeting": "event", "banquet": "event", "auditorium": "event", "exhibition": "event",
+    "main_hall": "event", "plenary": "event",
+    "foyer": "foyer", "lobby": "foyer", "prefunction": "foyer", "pre-function": "foyer", "pre_function": "foyer",
+    "reception": "foyer", "vestibule": "foyer", "atrium": "foyer",
+    "corridor": "corridor", "hallway": "corridor", "passage": "corridor", "walkway": "corridor", "concourse": "corridor",
+    "support": "support", "storage": "support", "kitchen": "support", "restroom": "support", "toilet": "support",
+    "wc": "support", "office": "support", "utility": "support", "mechanical": "support", "backstage": "support",
+    "pantry": "support", "dressing": "support", "control_room": "support", "service": "support",
+    "outdoor": "outdoor", "terrace": "outdoor", "balcony": "outdoor", "patio": "outdoor", "courtyard": "outdoor",
+    "exterior": "outdoor", "deck": "outdoor",
+}
+
+
+def _safe_float(val, default=None):
+    if isinstance(val, bool) or val is None:
+        return default
+    try:
+        res = float(val)
+        return res if math.isfinite(res) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_xy(val):
+    if isinstance(val, dict):
+        x, y = _safe_float(val.get("x")), _safe_float(val.get("y"))
+        return [round(x, 4), round(y, 4)] if x is not None and y is not None else None
+    if isinstance(val, (list, tuple)) and len(val) >= 2:
+        x, y = _safe_float(val[0]), _safe_float(val[1])
+        return [round(x, 4), round(y, 4)] if x is not None and y is not None else None
+    return None
+
+
+def sanitize_ai_geometry(geometry, notes=None):
+    """Deterministically heal common LLM topological quirks in format-3 floorplan graphs
+    (near-miss T-junctions, openings slightly overlapping or crossing junctions,
+    unclosed interior partition spurs, out-of-bounds/duplicate room seeds, and
+    flexible feature representations) while preserving all detected walls, doors,
+    windows, spaces, and structural features."""
+    if not isinstance(geometry, dict):
+        return geometry
+    geo = copy.deepcopy(geometry)
+    if geo.get("floorplan") is None and isinstance(geo.get("nodes"), list) and isinstance(geo.get("walls"), list):
+        geo["floorplan"] = {
+            k: geo.pop(k) for k in ("nodes", "walls", "openings", "spaces", "features", "groups", "dimensions")
+            if k in geo
+        }
+        geo["format"] = 3
+    if not isinstance(geo.get("floorplan"), dict):
+        return geo
+
+    from shapely.geometry import LineString, MultiPoint, Point
+    from shapely.ops import polygonize, unary_union
+
+    fp = geo["floorplan"]
+    note_list = notes if isinstance(notes, list) else []
+
+    # 1. Collect and normalize nodes
+    raw_nodes = fp.get("nodes") if isinstance(fp.get("nodes"), list) else []
+    nodes = []
+    node_lookup = {}
+    used_node_ids = set()
+
+    def add_or_find_node(pt, preferred_id=None, snap_tol=0.12):
+        for existing in nodes:
+            if math.dist((existing["x"], existing["y"]), pt) <= snap_tol:
+                return existing["id"]
+        nid = str(preferred_id or "").strip()[:100]
+        if not nid or nid in used_node_ids:
+            nid = f"n{len(nodes) + 1}"
+            while nid in used_node_ids:
+                nid = f"n{len(nodes) + 1}-{len(used_node_ids)}"
+        used_node_ids.add(nid)
+        entry = {"id": nid, "x": round(pt[0], 4), "y": round(pt[1], 4)}
+        nodes.append(entry)
+        node_lookup[nid] = [entry["x"], entry["y"]]
+        return nid
+
+    id_remap = {}
+    for item in raw_nodes[:10000]:
+        if not isinstance(item, dict):
+            continue
+        pt = _safe_xy([item.get("x"), item.get("y")])
+        if not pt:
+            continue
+        raw_id = str(item.get("id") or "").strip()
+        mapped = add_or_find_node(pt, preferred_id=raw_id or None, snap_tol=0.05)
+        if raw_id:
+            id_remap[raw_id] = mapped
+
+    # Support inline wall start/end coordinates if the LLM supplied [x, y] directly
+    raw_walls = fp.get("walls") if isinstance(fp.get("walls"), list) else []
+    for w in raw_walls[:4000]:
+        if not isinstance(w, dict):
+            continue
+        for end_key in ("start", "end"):
+            val = w.get(end_key)
+            pt = _safe_xy(val)
+            if pt is not None:
+                w[end_key] = add_or_find_node(pt, snap_tol=0.08)
+            elif isinstance(val, str) and val.strip() in id_remap:
+                w[end_key] = id_remap[val.strip()]
+
+    if not nodes:
+        return geo
+
+    # Shift negative coordinates into positive space and ensure width/height cover all nodes
+    min_x = min(n["x"] for n in nodes)
+    min_y = min(n["y"] for n in nodes)
+    shift_x = -min_x if min_x < 0 else 0.0
+    shift_y = -min_y if min_y < 0 else 0.0
+    if shift_x or shift_y:
+        for n in nodes:
+            n["x"] = round(n["x"] + shift_x, 4)
+            n["y"] = round(n["y"] + shift_y, 4)
+            node_lookup[n["id"]] = [n["x"], n["y"]]
+
+    max_x = max(n["x"] for n in nodes)
+    max_y = max(n["y"] for n in nodes)
+    raw_w = _safe_float(geo.get("width"), max_x) or max_x
+    raw_h = _safe_float(geo.get("height"), max_y) or max_y
+    width = round(min(500.0, max(raw_w, max_x, 1.0)), 4)
+    height = round(min(500.0, max(raw_h, max_y, 1.0)), 4)
+    if max_x > 500.0 or max_y > 500.0:
+        scale_down = 500.0 / max(max_x, max_y)
+        for n in nodes:
+            n["x"] = round(n["x"] * scale_down, 4)
+            n["y"] = round(n["y"] * scale_down, 4)
+            node_lookup[n["id"]] = [n["x"], n["y"]]
+        width = round(min(500.0, max(n["x"] for n in nodes)), 4)
+        height = round(min(500.0, max(n["y"] for n in nodes)), 4)
+    geo["width"] = width
+    geo["height"] = height
+
+    # 2. Clean walls
+    walls = []
+    used_wall_ids = set()
+    wall_id_remap = {}
+    seen_pairs = {}
+    for idx, entry in enumerate(raw_walls[:4000]):
+        if not isinstance(entry, dict):
+            continue
+        a = id_remap.get(str(entry.get("start") or "").strip(), str(entry.get("start") or "").strip())
+        b = id_remap.get(str(entry.get("end") or "").strip(), str(entry.get("end") or "").strip())
+        if a not in node_lookup or b not in node_lookup or a == b:
+            continue
+        if math.dist(node_lookup[a], node_lookup[b]) < 0.05:
+            continue
+        raw_wid = str(entry.get("id") or f"wall-{idx + 1}").strip()[:100]
+        pair = tuple(sorted((a, b)))
+        if pair in seen_pairs:
+            prev = seen_pairs[pair]
+            wall_id_remap[raw_wid] = (prev["id"], prev["start"] != a)
+            continue
+        wid = raw_wid if raw_wid and raw_wid not in used_wall_ids else f"wall-{idx + 1}"
+        while wid in used_wall_ids:
+            wid = f"{wid}-{len(used_wall_ids)}"
+        used_wall_ids.add(wid)
+        thickness = _safe_float(entry.get("thickness"), 0.2)
+        thickness = round(min(2.0, max(0.05, thickness)), 4)
+        raw_kind = str(entry.get("kind") or "fixed").strip().lower()
+        kind = "movable" if raw_kind in ("movable", "partition", "divider", "operable", "folding") else "fixed"
+        raw_state = str(entry.get("state") or "deployed").strip().lower()
+        state = "retracted" if raw_state in ("retracted", "open", "folded") else "deployed"
+        raw_align = str(entry.get("alignment") or "center").strip().lower()
+        alignment = "outside" if raw_align == "outside" else "center"
+        wall = {
+            "id": wid, "start": a, "end": b, "thickness": thickness,
+            "kind": kind, "state": state, "alignment": alignment,
+        }
+        walls.append(wall)
+        seen_pairs[pair] = wall
+        wall_id_remap[raw_wid] = (wid, False)
+        wall_id_remap[wid] = (wid, False)
+
+    # 3. Snap near-miss degree-1 endpoints to nearby nodes or wall lines so T-junctions & corners close
+    if walls:
+        degree = {n["id"]: 0 for n in nodes}
+        for w in walls:
+            degree[w["start"]] = degree.get(w["start"], 0) + 1
+            degree[w["end"]] = degree.get(w["end"], 0) + 1
+        for n in nodes:
+            if degree.get(n["id"], 0) != 1:
+                continue
+            pt = Point(n["x"], n["y"])
+            incident_wall = next((w for w in walls if w["start"] == n["id"] or w["end"] == n["id"]), None)
+            other_end = incident_wall["end"] if incident_wall and incident_wall["start"] == n["id"] else (incident_wall["start"] if incident_wall else None)
+            best_node = None
+            best_dist = 0.35
+            for cand in nodes:
+                if cand["id"] in (n["id"], other_end):
+                    continue
+                d = math.dist((n["x"], n["y"]), (cand["x"], cand["y"]))
+                if d < best_dist:
+                    best_dist = d
+                    best_node = cand
+            if best_node is not None:
+                n["x"], n["y"] = best_node["x"], best_node["y"]
+                node_lookup[n["id"]] = [n["x"], n["y"]]
+                continue
+            best_proj = None
+            best_wall_dist = 0.35
+            for w in walls:
+                if w["start"] == n["id"] or w["end"] == n["id"]:
+                    continue
+                line = LineString([node_lookup[w["start"]], node_lookup[w["end"]]])
+                d = line.distance(pt)
+                if d < best_wall_dist:
+                    proj_dist = line.project(pt)
+                    if 0.05 < proj_dist < line.length - 0.05:
+                        interp = line.interpolate(proj_dist)
+                        best_wall_dist = d
+                        best_proj = [round(max(0.0, min(width, interp.x)), 4), round(max(0.0, min(height, interp.y)), 4)]
+            if best_proj is not None:
+                n["x"], n["y"] = best_proj
+                node_lookup[n["id"]] = best_proj
+
+    # 4. Check polygonization and handle freestanding/dangling walls
+    raw_features = list(fp.get("features") if isinstance(fp.get("features"), list) else [])
+    for extra_key, extra_kind in (("columns", "column"), ("stages", "stage"), ("ramps", "ramp"), ("obstacles", "obstacle")):
+        if isinstance(fp.get(extra_key), list):
+            for item in fp[extra_key]:
+                if isinstance(item, dict):
+                    raw_features.append({**item, "kind": item.get("kind", extra_kind)})
+
+    if walls:
+        wall_lines = [LineString([node_lookup[w["start"]], node_lookup[w["end"]]]) for w in walls]
+        faces = list(polygonize(unary_union(wall_lines)))
+        if not faces:
+            xs = [n["x"] for n in nodes]
+            ys = [n["y"] for n in nodes]
+            x0, y0 = round(max(0.0, min(xs)), 4), round(max(0.0, min(ys)), 4)
+            x1, y1 = round(min(width, max(xs)), 4), round(min(height, max(ys)), 4)
+            if x1 - x0 >= 1.0 and y1 - y0 >= 1.0:
+                corners = [add_or_find_node([x0, y0], snap_tol=0.05),
+                           add_or_find_node([x1, y0], snap_tol=0.05),
+                           add_or_find_node([x1, y1], snap_tol=0.05),
+                           add_or_find_node([x0, y1], snap_tol=0.05)]
+                for ci in range(4):
+                    ca, cb = corners[ci], corners[(ci + 1) % 4]
+                    pair = tuple(sorted((ca, cb)))
+                    if ca != cb and pair not in seen_pairs:
+                        wid = f"perimeter-{ci + 1}"
+                        while wid in used_wall_ids:
+                            wid = f"{wid}-p"
+                        used_wall_ids.add(wid)
+                        w_obj = {"id": wid, "start": ca, "end": cb, "thickness": 0.2, "kind": "fixed", "state": "deployed", "alignment": "center"}
+                        walls.append(w_obj)
+                        seen_pairs[pair] = w_obj
+                        wall_id_remap[wid] = (wid, False)
+                note_list.append("Closed the outer perimeter wall loop automatically from the detected wall bounds; verify exterior walls in the Layout Editor.")
+                wall_lines = [LineString([node_lookup[w["start"]], node_lookup[w["end"]]]) for w in walls]
+                faces = list(polygonize(unary_union(wall_lines)))
+
+        if faces:
+            footprint = unary_union(faces)
+            kept_walls = []
+            for w in walls:
+                line = LineString([node_lookup[w["start"]], node_lookup[w["end"]]])
+                if footprint.buffer(0.008).covers(line):
+                    kept_walls.append(w)
+                else:
+                    poly = line.buffer(max(0.08, w["thickness"] / 2), cap_style=2)
+                    if footprint.intersects(poly) and poly.area >= 0.01:
+                        raw_features.append({
+                            "id": f"partition-{w['id']}",
+                            "name": "Partial partition",
+                            "kind": "obstacle",
+                            "points": [list(p) for p in poly.exterior.coords[:-1]],
+                            "walkable": False,
+                            "height": 0,
+                        })
+            if kept_walls:
+                walls = kept_walls
+
+    used_nids = {nid for w in walls for nid in (w["start"], w["end"])}
+    nodes = [n for n in nodes if n["id"] in used_nids]
+    node_lookup = {n["id"]: [n["x"], n["y"]] for n in nodes}
+    by_wall = {w["id"]: w for w in walls}
+
+    wall_lines_map = {w["id"]: LineString([node_lookup[w["start"]], node_lookup[w["end"]]]) for w in walls}
+    all_lines = list(wall_lines_map.values())
+    all_pts = [Point(p) for p in node_lookup.values()]
+    wall_cuts = {}
+    for w in walls:
+        line = wall_lines_map[w["id"]]
+        cuts = {0.0, line.length}
+        for pt in all_pts:
+            if line.distance(pt) <= 0.006:
+                cuts.add(line.project(pt))
+        for other in all_lines:
+            if other is line:
+                continue
+            inter = line.intersection(other)
+            for p in ([inter] if inter.geom_type == "Point" else getattr(inter, "geoms", [])):
+                if p.geom_type == "Point":
+                    cuts.add(line.project(p))
+        sorted_cuts = sorted(cuts)
+        spans = [(lo, hi) for lo, hi in zip(sorted_cuts, sorted_cuts[1:]) if hi - lo >= 0.05]
+        wall_cuts[w["id"]] = spans or [(0.0, line.length)]
+
+    # 5. Clean and fit openings (doors, windows, passages)
+    raw_openings = list(fp.get("openings") if isinstance(fp.get("openings"), list) else [])
+    for extra_key, extra_kind in (("doors", "door"), ("windows", "window"), ("passages", "passage")):
+        if isinstance(fp.get(extra_key), list):
+            for item in fp[extra_key]:
+                if isinstance(item, dict):
+                    raw_openings.append({**item, "kind": item.get("kind", extra_kind)})
+
+    openings_by_wall = {w["id"]: [] for w in walls}
+    used_opening_ids = set()
+    for idx, entry in enumerate(raw_openings[:2000]):
+        if not isinstance(entry, dict) or not walls:
+            continue
+        raw_kind = str(entry.get("kind") or "door").strip().lower()
+        kind = _KIND_MAP.get(raw_kind, "door")
+        raw_role = str(entry.get("type") or ("exit" if "exit" in raw_kind else "entrance" if "entrance" in raw_kind else "standard")).strip().lower()
+        role = _ROLE_MAP.get(raw_role, "standard")
+        raw_style = str(entry.get("style") or ("double" if "double" in raw_kind else "sliding" if "sliding" in raw_kind else "single")).strip().lower()
+        style = _STYLE_MAP.get(raw_style, "single")
+        hinge = "right" if str(entry.get("hinge") or "left").strip().lower() == "right" else "left"
+        swing = "outward" if str(entry.get("swing") or "inward").strip().lower() == "outward" else "inward"
+
+        raw_wid = str(entry.get("wall_id") or "").strip()
+        remapped = wall_id_remap.get(raw_wid)
+        wid = remapped[0] if remapped and remapped[0] in by_wall else (raw_wid if raw_wid in by_wall else None)
+        reversed_wall = remapped[1] if remapped else False
+
+        pos = _safe_float(entry.get("position"))
+        clear = _safe_float(entry.get("width"))
+
+        if wid is None or pos is None:
+            pt_start = _safe_xy(entry.get("start"))
+            pt_end = _safe_xy(entry.get("end"))
+            pt_center = _safe_xy(entry.get("center") or entry.get("point") or [entry.get("x"), entry.get("y")])
+            if pt_start and pt_end:
+                pt_center = [(pt_start[0] + pt_end[0]) / 2 + shift_x, (pt_start[1] + pt_end[1]) / 2 + shift_y]
+                if clear is None:
+                    clear = math.dist(pt_start, pt_end)
+            elif pt_center:
+                pt_center = [pt_center[0] + shift_x, pt_center[1] + shift_y]
+            if pt_center is not None:
+                probe = Point(pt_center)
+                best_w = min(walls, key=lambda w: wall_lines_map[w["id"]].distance(probe))
+                wid = best_w["id"]
+                pos = wall_lines_map[wid].project(probe)
+                reversed_wall = False
+
+        if wid is None or wid not in by_wall:
+            continue
+        wall_len = wall_lines_map[wid].length
+        if wall_len < 0.14:
+            continue
+        if clear is None or clear <= 0:
+            clear = 1.5 if style == "double" or kind == "window" else 0.9
+        clear = max(0.1, clear)
+        if pos is None:
+            pos = wall_len / 2.0
+        elif reversed_wall:
+            pos = wall_len - pos
+
+        spans = [s for s in wall_cuts.get(wid, [(0.0, wall_len)]) if s[1] - s[0] >= 0.12]
+        if not spans:
+            continue
+        chosen_lo, chosen_hi = min(spans, key=lambda s: 0.0 if s[0] <= pos <= s[1] else min(abs(pos - s[0]), abs(pos - s[1])))
+        seg_len = chosen_hi - chosen_lo
+        margin = 0.01
+        max_clear = max(0.1, round(seg_len - 2 * margin, 4))
+        fit_clear = round(min(clear, max_clear), 4)
+        if fit_clear < 0.1:
+            continue
+        fit_pos = min(max(pos, chosen_lo + fit_clear / 2 + margin), chosen_hi - fit_clear / 2 - margin)
+
+        oid = str(entry.get("id") or f"{kind}-{idx + 1}").strip()[:100]
+        if not oid or oid in used_opening_ids:
+            oid = f"{kind}-{idx + 1}-{len(used_opening_ids)}"
+        used_opening_ids.add(oid)
+        opening_height = _safe_float(entry.get("height"), 1.2 if kind == "window" else 2.0)
+        opening_height = round(min(20.0, max(0.1, opening_height)), 4)
+        openings_by_wall[wid].append({
+            "id": oid,
+            "wall_id": wid,
+            "position": round(fit_pos, 4),
+            "width": fit_clear,
+            "height": opening_height,
+            "kind": kind,
+            "type": role,
+            "style": style,
+            "hinge": ("right" if hinge == "left" else "left") if reversed_wall else hinge,
+            "swing": swing,
+            "usable": entry.get("usable", True) is not False,
+            "_span": (chosen_lo, chosen_hi),
+        })
+
+    clean_openings = []
+    for wid, ops in openings_by_wall.items():
+        if not ops:
+            continue
+        by_span = {}
+        for op in ops:
+            by_span.setdefault(op.pop("_span"), []).append(op)
+        for (lo, hi), group in by_span.items():
+            group.sort(key=lambda o: o["position"])
+            placed = []
+            cursor = lo + 0.01
+            for op in group:
+                avail = (hi - 0.01) - cursor
+                if avail < 0.1:
+                    continue
+                w_val = round(min(op["width"], avail), 4)
+                p_val = max(cursor + w_val / 2, min(hi - 0.01 - w_val / 2, op["position"]))
+                if p_val - w_val / 2 < cursor - 1e-5:
+                    p_val = cursor + w_val / 2
+                if p_val + w_val / 2 > hi - 0.005:
+                    continue
+                op["width"] = w_val
+                op["position"] = round(p_val, 4)
+                cursor = op["position"] + op["width"] / 2 + 0.02
+                placed.append(op)
+            clean_openings.extend(placed)
+
+    # 6. Clean features (columns, piers, stages, ramps, obstacles)
+    clean_features = []
+    used_feature_ids = set()
+    for idx, entry in enumerate(raw_features[:1000]):
+        if not isinstance(entry, dict):
+            continue
+        raw_kind = str(entry.get("kind") or "column").strip().lower()
+        kind = _FEATURE_MAP.get(raw_kind, "obstacle")
+        pts = []
+        if isinstance(entry.get("points"), list) and len(entry["points"]) >= 3:
+            for p in entry["points"][:128]:
+                xy_pt = _safe_xy(p)
+                if xy_pt:
+                    pts.append([round(min(width + 1.9, max(-1.9, xy_pt[0] + shift_x)), 4),
+                                round(min(height + 1.9, max(-1.9, xy_pt[1] + shift_y)), 4)])
+        elif entry.get("center") is not None and (entry.get("radius") is not None or entry.get("diameter") is not None):
+            c = _safe_xy(entry.get("center"))
+            r = _safe_float(entry.get("radius")) or (_safe_float(entry.get("diameter"), 0.6) / 2.0)
+            if c and r and r >= 0.05:
+                cx, cy = c[0] + shift_x, c[1] + shift_y
+                pts = [[round(cx + r * math.cos(i * math.pi / 12), 4),
+                        round(cy + r * math.sin(i * math.pi / 12), 4)] for i in range(24)]
+        else:
+            start = _safe_xy(entry.get("start"))
+            end = _safe_xy(entry.get("end"))
+            if start and end:
+                x0, x1 = sorted((start[0] + shift_x, end[0] + shift_x))
+                y0, y1 = sorted((start[1] + shift_y, end[1] + shift_y))
+                if x1 - x0 >= 0.06 and y1 - y0 >= 0.06:
+                    pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+            else:
+                fx = _safe_float(entry.get("x"))
+                fy = _safe_float(entry.get("y"))
+                fw = _safe_float(entry.get("width") or entry.get("w"), 0.5)
+                fh = _safe_float(entry.get("height_m") or entry.get("depth") or entry.get("h"), fw)
+                if fx is not None and fy is not None and fw and fh and fw >= 0.06 and fh >= 0.06:
+                    x0, y0 = fx + shift_x, fy + shift_y
+                    pts = [[x0, y0], [x0 + fw, y0], [x0 + fw, y0 + fh], [x0, y0 + fh]]
+        if len(pts) < 3:
+            continue
+        poly = Polygon(pts)
+        if not poly.is_valid:
+            repaired = poly.buffer(0)
+            if repaired.is_empty or repaired.geom_type != "Polygon":
+                repaired = MultiPoint(pts).convex_hull
+            poly = repaired if repaired.geom_type == "Polygon" else Polygon()
+        if poly.is_empty or not poly.is_valid or poly.area < 0.0025:
+            continue
+        clean_pts = [[round(min(width + 1.9, max(-1.9, x)), 4), round(min(height + 1.9, max(-1.9, y)), 4)]
+                     for x, y in list(poly.exterior.coords[:-1])[:128]]
+        if len(clean_pts) < 3 or not Polygon(clean_pts).is_valid or Polygon(clean_pts).area < 0.0025:
+            continue
+        fid = str(entry.get("id") or f"{kind}-{idx + 1}").strip()[:100]
+        if not fid or fid in used_feature_ids:
+            fid = f"{kind}-{idx + 1}-{len(used_feature_ids)}"
+        used_feature_ids.add(fid)
+        default_name = {"column": "Column", "pier": "Wall pier", "stage": "Stage", "ramp": "Ramp", "obstacle": "Obstacle"}[kind]
+        clean_features.append({
+            "id": fid,
+            "name": str(entry.get("name") or default_name)[:150],
+            "kind": kind,
+            "points": clean_pts,
+            "walkable": bool(entry.get("walkable", kind == "ramp")),
+            "height": max(0.0, _safe_float(entry.get("height"), 0.0) or 0.0),
+        })
+
+    # 7. Clean spaces (rooms) and match seeds to enclosed polygon faces
+    final_lines = [LineString([node_lookup[w["start"]], node_lookup[w["end"]]]) for w in walls]
+    faces = sorted(polygonize(unary_union(final_lines)), key=lambda p: (round(p.bounds[1], 4), round(p.bounds[0], 4), -p.area)) if final_lines else []
+    raw_spaces = fp.get("spaces") if isinstance(fp.get("spaces"), list) else []
+    parsed_spaces = []
+    used_space_ids = set()
+    for idx, entry in enumerate(raw_spaces[:1000]):
+        if not isinstance(entry, dict):
+            continue
+        raw_use = str(entry.get("use") or "event").strip().lower()
+        use = _USE_MAP.get(raw_use, "event")
+        seed = _safe_xy(entry.get("seed") or entry.get("center") or entry.get("point"))
+        if seed:
+            seed = [round(seed[0] + shift_x, 4), round(seed[1] + shift_y, 4)]
+        sid = str(entry.get("id") or f"space-{idx + 1}").strip()[:100]
+        if not sid or sid in used_space_ids:
+            sid = f"space-{idx + 1}-{len(used_space_ids)}"
+        used_space_ids.add(sid)
+        parsed_spaces.append({
+            "id": sid,
+            "name": str(entry.get("name") or f"Room {idx + 1}")[:150],
+            "seed": seed,
+            "use": use,
+            "active": entry.get("active", use not in ("support", "outdoor")) is True,
+            "occupancy_class": entry.get("occupancy_class"),
+        })
+
+    clean_spaces = []
+    if faces:
+        assigned_face = {}
+        unplaced = []
+        for sp in parsed_spaces:
+            if sp["seed"]:
+                pt = Point(sp["seed"])
+                containing = [fi for fi, face in enumerate(faces) if face.contains(pt)]
+                if len(containing) == 1 and containing[0] not in assigned_face:
+                    rp = faces[containing[0]].representative_point()
+                    if not faces[containing[0]].buffer(-0.01).contains(pt):
+                        sp["seed"] = [round(rp.x, 4), round(rp.y, 4)]
+                    assigned_face[containing[0]] = sp
+                    continue
+            unplaced.append(sp)
+        for sp in unplaced:
+            remaining = [fi for fi in range(len(faces)) if fi not in assigned_face]
+            if not remaining:
+                if sp["seed"]:
+                    pt = Point(sp["seed"])
+                    hit = next((fi for fi, face in enumerate(faces) if face.covers(pt)), None)
+                    if hit is not None and sp["name"] not in assigned_face[hit]["name"]:
+                        assigned_face[hit]["name"] = f"{assigned_face[hit]['name']} / {sp['name']}"[:150]
+                continue
+            if sp["seed"]:
+                pt = Point(sp["seed"])
+                chosen = min(remaining, key=lambda fi: faces[fi].distance(pt))
+            else:
+                chosen = remaining[0]
+            rp = faces[chosen].representative_point()
+            sp["seed"] = [round(rp.x, 4), round(rp.y, 4)]
+            assigned_face[chosen] = sp
+        clean_spaces = [assigned_face[fi] for fi in sorted(assigned_face)]
+        if clean_spaces and not any(s["active"] and s["use"] != "outdoor" for s in clean_spaces):
+            clean_spaces[0]["active"] = True
+            if clean_spaces[0]["use"] == "outdoor":
+                clean_spaces[0]["use"] = "event"
+        elif not clean_spaces and faces:
+            rp = faces[0].representative_point()
+            clean_spaces.append({
+                "id": "main-hall",
+                "name": "Main Hall",
+                "seed": [round(rp.x, 4), round(rp.y, 4)],
+                "use": "event",
+                "active": True,
+                "occupancy_class": None,
+            })
+
+    valid_space_ids = {s["id"] for s in clean_spaces}
+    raw_groups = fp.get("groups") if isinstance(fp.get("groups"), list) else []
+    clean_groups = []
+    used_group_ids = set()
+    for idx, g in enumerate(raw_groups[:100]):
+        if not isinstance(g, dict) or not isinstance(g.get("members"), list):
+            continue
+        members = [str(m).strip() for m in g["members"] if str(m).strip() in valid_space_ids]
+        members = list(dict.fromkeys(members))
+        if not members:
+            continue
+        gid = str(g.get("id") or f"group-{idx + 1}").strip()[:100]
+        if not gid or gid in used_group_ids or gid in valid_space_ids:
+            gid = f"group-{idx + 1}-{len(used_group_ids)}"
+        used_group_ids.add(gid)
+        clean_groups.append({"id": gid, "name": str(g.get("name") or "Space group")[:150], "members": members})
+
+    raw_dims = fp.get("dimensions") if isinstance(fp.get("dimensions"), list) else []
+    clean_dims = []
+    for d in raw_dims[:500]:
+        if not isinstance(d, dict):
+            continue
+        s_pt, e_pt = _safe_xy(d.get("start")), _safe_xy(d.get("end"))
+        if not s_pt or not e_pt:
+            continue
+        clean_dims.append({
+            "text": str(d.get("text") or "")[:150],
+            "start": [round(s_pt[0] + shift_x, 4), round(s_pt[1] + shift_y, 4)],
+            "end": [round(e_pt[0] + shift_x, 4), round(e_pt[1] + shift_y, 4)],
+            "basis": d.get("basis") if d.get("basis") in ("drawing", "estimated", "edited") else "drawing",
+        })
+
+    fp["nodes"] = nodes
+    fp["walls"] = walls
+    fp["openings"] = clean_openings
+    fp["spaces"] = clean_spaces
+    fp["features"] = clean_features
+    fp["groups"] = clean_groups
+    fp["dimensions"] = clean_dims
+    if not isinstance(fp.get("floor_color"), str) or not _re.fullmatch(r"#[0-9a-fA-F]{6}", fp["floor_color"]):
+        fp["floor_color"] = "#FFFFFF"
+    return geo
+
+
+def sanitize_ai_blueprint_result(result):
+    """Sanitize a raw Gemini blueprint layout response before compilation."""
+    if not isinstance(result, dict) or not isinstance(result.get("geometry"), dict):
+        return result
+    out = copy.deepcopy(result)
+    notes = out.get("notes") if isinstance(out.get("notes"), list) else []
+    out["geometry"] = sanitize_ai_geometry(out["geometry"], notes=notes)
+    out["notes"] = notes
+    return out

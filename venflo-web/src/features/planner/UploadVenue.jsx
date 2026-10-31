@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { captureApi } from '../../api/endpoints';
 import { fetchProjects } from '../../store/projectSlice';
@@ -30,6 +30,7 @@ import BlueprintCapture from './BlueprintCapture';
  */
 export default function UploadVenue() {
   const { id } = useParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const dispatch = useDispatch();
   const { currentUser } = useSelector((state) => state.auth);
@@ -58,6 +59,18 @@ export default function UploadVenue() {
   useEffect(() => {
     if (capture && step === null) setStep(stageToStep(capture.stage));
   }, [capture, step]);
+
+  // If the planner chose Blueprint from Create Project (?source=blueprint), switch automatically.
+  useEffect(() => {
+    if (!capture || busy) return;
+    const requested = new URLSearchParams(location?.search || '').get('source');
+    if (requested === 'blueprint' && (capture.input_kind || 'photos') === 'photos'
+        && !capture.captured_corners?.length && !capture.blueprint?.image_url) {
+      captureApi.chooseSource(id, 'blueprint', false)
+        .then((next) => { setCapture(next); setResult(null); setStep(null); })
+        .catch((e) => setError({ kind: 'source', message: e.message }));
+    }
+  }, [capture, busy, id, location?.search]);
 
   const captured = capture?.captured_corners || [];
   const calibrated = !!capture?.calibration;

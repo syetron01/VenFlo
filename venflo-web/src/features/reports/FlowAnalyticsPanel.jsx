@@ -46,7 +46,7 @@ export default function FlowAnalyticsPanel({ project, generating, onGenerate }) 
         <div className="text-3xl mb-2">📊</div>
         <p className="text-[14px] font-bold text-venflo-text">No completed simulation run</p>
         <p className="mx-auto mt-1.5 max-w-md text-[12.5px] leading-relaxed text-venflo-text-soft">
-          A flow analytics report can only be generated from a completed simulation run.
+          A heat map report can only be generated from a completed simulation run.
           Run a phase in Simulation first, then come back here to inspect and export it.
         </p>
         <Link

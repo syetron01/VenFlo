@@ -49,7 +49,7 @@ def _rule(rid, metric, value, section, level="mandatory", title=None):
     )
 
 
-def _base_inputs(doors=None, placements=None, occupancy=100, width=20.0, height=15.0, rules=None):
+def _base_inputs(doors=None, placements=None, occupancy=100, width=20.0, height=15.0, rules=None, occ_class="A-1", occ_confirmed=True):
     if doors is None:
         # Two doors on opposite walls (top and bottom) well separated
         doors = [
@@ -63,11 +63,12 @@ def _base_inputs(doors=None, placements=None, occupancy=100, width=20.0, height=
              "label": "Extinguisher", "category": "Signage & Safety", "name": "Fire Extinguisher"}
         ]
     if rules is None:
+        factor_val = 1.40 if occ_class == "A-2" else 0.65
         rules = {
             "Exit_Width_Min": _rule(1, "Exit_Width_Min", 0.91, "RA 9514 RIRR 2019 §10.2.5.3.B.1"),
             "Aisle_Width_Min": _rule(2, "Aisle_Width_Min", 1.12, "RA 9514 RIRR 2019 §10.2.8.2.B"),
             "Exit_Clearance_Min": _rule(3, "Exit_Clearance_Min", 1.5, "RA 9514 RIRR 2019 §10.2.5.2.B", "recommended"),
-            "Occupant_Load_Factor": _rule(4, "Occupant_Load_Factor", 0.65, "RA 9514 RIRR 2019 §10.2.8.1.A"),
+            "Occupant_Load_Factor": _rule(4, "Occupant_Load_Factor", factor_val, "RA 9514 RIRR 2019 §10.2.8.1.A"),
             "Travel_Dist_Max": _rule(5, "Travel_Dist_Max", 30.0, "RA 9514 RIRR 2019 §10.2.8.2.C"),
             "Extinguisher_Spacing_Max": _rule(6, "Extinguisher_Spacing_Max", 15.0, "RA 9514 RIRR 2019 §10.2.6.9.G.2"),
             "DeadEnd_Corridor_Max": _rule(7, "DeadEnd_Corridor_Max", 6.0, "RA 9514 RIRR 2019 §10.2.5.2.E", "recommended"),
@@ -78,7 +79,18 @@ def _base_inputs(doors=None, placements=None, occupancy=100, width=20.0, height=
         "doors": doors,
         "placements": placements,
         "occupancy": occupancy,
-        "project": SimpleNamespace(Proj_Occupancy=occupancy, Proj_OccupancyClass="A-1"),
+        "occupancy_class": occ_class,
+        "occupancy_class_confirmed": occ_confirmed,
+        "project": SimpleNamespace(
+            Proj_ID=1,
+            Proj_Name="Test Project",
+            Proj_VenueName="Test Venue",
+            Proj_EventDate=None,
+            Proj_Occupancy=occupancy,
+            Proj_OccupancyClass=occ_class,
+            Proj_OccupancyClassConfirmed=occ_confirmed,
+            Proj_Status="active" if occ_confirmed and occ_class else "draft",
+        ),
         "rules": rules,
     }
 
@@ -260,6 +272,81 @@ class TestRA9514VerdictsAndEngine:
         check = next(c for c in summary["checks"] if c["rule_id"] == "fr4")
         assert check["status"] == "fail"
 
+    def test_fr4_missing_occupancy_class_returns_not_assessed(self):
+        """Missing occupancy class produces 'not_evaluated' and 'Not assessed—select an occupancy classification'."""
+        inputs = _base_inputs(occupancy=100, occ_class=None, occ_confirmed=False)
+        inputs["rules"]["Occupant_Load_Factor"] = None
+        violations, summary = _evaluate(1, inputs)
+        check = next(c for c in summary["checks"] if c["rule_id"] == "fr4")
+        assert check["status"] == "not_evaluated"
+        assert check["detail"] == "Not assessed—select an occupancy classification"
+        assert check["title"] == "RA 9514 occupant-load check"
+        assert summary["score"] is None
+        assert summary["assessment_complete"] is False
+        assert summary["occupancy_class"] is None
+        assert summary["occupancy_class_label"] is None
+        assert summary["load_factor"] is None
+        assert summary["max_occupant_load"] is None
+        # Other fire safety rules run normally
+        assert any(c["rule_id"] == "fr1" for c in summary["checks"])
+        assert any(c["rule_id"] == "fr2" for c in summary["checks"])
+        assert any(c["rule_id"] == "fr5" for c in summary["checks"])
+
+    def test_fr4_unconfirmed_inherited_default_returns_warn(self):
+        """Inherited unconfirmed default produces 'warn' requesting verification."""
+        inputs = _base_inputs(occupancy=100, occ_class="A-1", occ_confirmed=False)
+        violations, summary = _evaluate(1, inputs)
+        check = next(c for c in summary["checks"] if c["rule_id"] == "fr4")
+        assert check["status"] == "warn"
+        assert check["detail"] == "Requires verification — occupancy classification inherited default requires confirmation."
+        assert check["title"] == "RA 9514 occupant-load check"
+        assert summary["occupancy_class"] == "A-1"
+        assert summary["occupancy_class_confirmed"] is False
+        assert summary["load_factor"] == 0.65
+        assert summary["max_occupant_load"] == 461
+
+    def test_fr4_confirmed_a1_and_a2_calculations(self):
+        """Confirmed A-1 (0.65 m²) vs A-2 (1.40 m²) capacity calculations."""
+        # A-1: 300 / 0.65 = 461 max
+        inputs_a1_pass = _base_inputs(occupancy=300, occ_class="A-1", occ_confirmed=True)
+        _, summary_a1_pass = _evaluate(1, inputs_a1_pass)
+        check_a1_pass = next(c for c in summary_a1_pass["checks"] if c["rule_id"] == "fr4")
+        assert check_a1_pass["status"] == "pass"
+
+        inputs_a1_fail = _base_inputs(occupancy=500, occ_class="A-1", occ_confirmed=True)
+        _, summary_a1_fail = _evaluate(1, inputs_a1_fail)
+        check_a1_fail = next(c for c in summary_a1_fail["checks"] if c["rule_id"] == "fr4")
+        assert check_a1_fail["status"] == "fail"
+
+        # A-2: 300 / 1.40 = 214 max
+        inputs_a2_pass = _base_inputs(occupancy=200, occ_class="A-2", occ_confirmed=True)
+        _, summary_a2_pass = _evaluate(1, inputs_a2_pass)
+        check_a2_pass = next(c for c in summary_a2_pass["checks"] if c["rule_id"] == "fr4")
+        assert check_a2_pass["status"] == "pass"
+
+        inputs_a2_fail = _base_inputs(occupancy=300, occ_class="A-2", occ_confirmed=True)
+        _, summary_a2_fail = _evaluate(1, inputs_a2_fail)
+        check_a2_fail = next(c for c in summary_a2_fail["checks"] if c["rule_id"] == "fr4")
+        assert check_a2_fail["status"] == "fail"
+
+    def test_fr4_multi_space_venue_refuses_facility_wide_capacity(self):
+        """Multi-room layouts withhold a facility-wide capacity assessment."""
+        inputs = _base_inputs(occupancy=100, occ_class="A-1", occ_confirmed=True)
+        inputs["boundary"] = {
+            "kind": "rectangular",
+            "architecture": {
+                "spaces": [
+                    {"id": "room1", "active": True, "use": "indoor"},
+                    {"id": "room2", "active": True, "use": "indoor"},
+                ]
+            }
+        }
+        violations, summary = _evaluate(1, inputs)
+        check = next(c for c in summary["checks"] if c["rule_id"] == "fr4")
+        assert check["status"] == "not_evaluated"
+        assert "single facility-wide factor cannot establish room capacity" in check["detail"]
+        assert summary["max_occupant_load"] is None
+
     def test_fr5_travel_distance_statutory_thresholds(self):
         """Travel distance > 46 m fails critical; 30-46 m issues advisory warning for sprinkler verification."""
         # In a 60m x 15m room with doors only at x=5, corner at x=60 has travel > 55m (> 46m)
@@ -412,3 +499,31 @@ class TestPreliminaryRA9514ReportPdf:
         assert "Baseline assumptions" in all_text
         assert "Statutory requirements requiring field verification" in all_text
         assert "Emergency lighting" in all_text
+
+        # Must use exact statutory section title and exact field name
+        assert "3. RA 9514 occupant-load check" in all_text
+        assert "Occupancy Classification" in all_text
+
+    def test_pdf_unassessed_occupancy_classification(self):
+        """Unassessed project PDF states 'Not assessed—select an occupancy classification'."""
+        inputs = _base_inputs(occ_class=None, occ_confirmed=False)
+        inputs["rules"]["Occupant_Load_Factor"] = None
+        violations, summary = _evaluate(1, inputs)
+        project = inputs["project"]
+
+        pdf_data, meta = assemble_audit_data(project, inputs, violations, summary, None)
+        pdf_bytes = build_audit_pdf(pdf_data)
+
+        raw_streams = re.findall(b"stream\n(.*?)endstream", pdf_bytes, re.DOTALL)
+        assert len(raw_streams) >= 1
+        streams = [
+            zlib.decompress(base64.a85decode(s.strip(), adobe=True)).decode("latin-1")
+            for s in raw_streams
+        ]
+        all_text = "\n".join(streams)
+
+        assert "3. RA 9514 occupant-load check" in all_text
+        assert "NOT ASSESSED" in all_text
+        assert "SELECT AN OCCUPANCY CLASSIFICATION" in all_text
+        assert "Occupancy Classification" in all_text
+        assert "Not assessed" in all_text

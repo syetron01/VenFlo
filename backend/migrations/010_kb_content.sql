@@ -243,7 +243,7 @@ SELECT NULL, 'Permits & Filing', 'RA 9514 — BFP fire safety enforcement', 'Fir
     'The FSEC is the Bureau of Fire Protection''s written clearance of your plans, applied for before build-out with the city or municipal fire station holding jurisdiction over the venue. The application carries the floor plan, the egress scheme, the occupant load computation and the fire safety systems layout.',
     'mandatory', 'Before Build-Out', false, NULL,
     'Clearance is granted against the plan you submitted, not the room you end up with. A layout changed on the day — one extra sponsor booth narrowing an aisle — voids the basis of the clearance, and it is the first thing an inspector compares.',
-    'Export the BFP compliance audit from Constraint Analysis. It states the occupancy classification, the occupant load computation and every rule the engine evaluated, in the order an evaluator reads them.',
+    'Export the BFP compliance audit from Violation Check. It states the occupancy classification, the occupant load computation and every rule the engine evaluated, in the order an evaluator reads them.',
     'reference', 50
 WHERE NOT EXISTS (SELECT 1 FROM FireCodeArticle WHERE FrcA_Title = 'Fire Safety Evaluation Clearance (FSEC)');
 

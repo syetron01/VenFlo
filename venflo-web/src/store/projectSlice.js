@@ -92,6 +92,9 @@ export const createProjectAsync = createAsyncThunk(
         Proj_Occupancy: payload.occupancy ? Number(payload.occupancy) : null,
         // Audited as the creation method (Custom / AI-Assisted / Snap-a-Photos).
         CreationMode: payload.creationMode || null,
+        Proj_Status: payload.status || 'draft',
+        Proj_OccupancyClass: payload.occupancyClass !== undefined ? payload.occupancyClass : null,
+        Proj_OccupancyClassConfirmed: Boolean(payload.occupancyClassConfirmed),
       });
       return normalizeProject(created);
     } catch (err) {
@@ -296,7 +299,9 @@ const projectSlice = createSlice({
         Proj_VenueTypeID: action.payload.venueTypeId || 'vt1',
         Proj_VenueName: action.payload.venueName || 'Untitled Venue',
         Proj_EventDate: action.payload.eventDate || new Date().toISOString().split('T')[0],
-        Proj_Status: 'active',
+        Proj_Status: 'draft',
+        Proj_OccupancyClass: null,
+        Proj_OccupancyClassConfirmed: false,
         Proj_ComplianceScore: 0,
         Proj_OptimizationScore: 0,
         Proj_Occupancy: 0,
@@ -430,6 +435,9 @@ const projectSlice = createSlice({
       .addCase(updateProjectAsync.fulfilled, (state, action) => {
         const idx = state.projects.findIndex((p) => String(p.Proj_ID) === String(action.payload.Proj_ID));
         if (idx >= 0) state.projects[idx] = { ...state.projects[idx], ...action.payload };
+        if (state.currentProject && String(state.currentProject.Proj_ID) === String(action.payload.Proj_ID)) {
+          state.currentProject = { ...state.currentProject, ...action.payload };
+        }
       })
       // deleteProjectAsync
       .addCase(deleteProjectAsync.fulfilled, (state, action) => {

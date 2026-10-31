@@ -405,7 +405,8 @@ def compile_floorplan(source, width, height):
     doors=[o for o in openings if o['external'] and o['kind']!='window' and o['usable']
            and any(s['active'] and s['use']!='outdoor' and s['id'] in o['space_ids'] for s in spaces)]
     return {'format':3,'width':width,'height':height,'floorplan':graph,'boundary':boundary,'doors':doors,'windows':[],
-            'columns':[],'partitions':[]}
+            'columns':[],'partitions':[],'spaces':spaces}
+
 
 
 def adapt_legacy(geometry):

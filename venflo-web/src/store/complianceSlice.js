@@ -151,6 +151,7 @@ export const nlpQueryAsync = createAsyncThunk(
         response: data.response,
         answerSource: data.answer_source || 'rules',
         citations: data.citations || [],
+        checkedMeasurements: data.checked_measurements || [],
       };
     } catch (err) {
       return rejectWithValue(err.message);

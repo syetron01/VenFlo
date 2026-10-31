@@ -6,6 +6,11 @@ import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 
 const pct = (value) => (value == null ? 'Not measured' : `${Math.round(value)}%`);
 
+const OCCUPANCY_LABELS = {
+  'A-1': 'Concentrated assembly without fixed seats — 0.65 m²/person',
+  'A-2': 'Less concentrated assembly, such as a conference or exhibit room — 1.40 m²/person',
+};
+
 function dimensions(project) {
   const dims = project.Proj_CustomDimensions || {};
   const w = Number(dims.width);
@@ -99,7 +104,10 @@ export default function StatisticsPanel({ project, isFree, generating, onGenerat
             <dt className="text-venflo-text-soft font-semibold">Occupancy</dt>
             <dd className="text-venflo-text">
               {project.Proj_Occupancy != null ? `${project.Proj_Occupancy} persons` : 'Not set'}
-              {project.Proj_OccupancyClass ? ` · Class ${project.Proj_OccupancyClass}` : ''}
+            </dd>
+            <dt className="text-venflo-text-soft font-semibold">Occupancy Classification</dt>
+            <dd className="text-venflo-text">
+              {OCCUPANCY_LABELS[project.Proj_OccupancyClass] || (project.Proj_OccupancyClass ? project.Proj_OccupancyClass : 'Not assessed')}
             </dd>
             <dt className="text-venflo-text-soft font-semibold">Latest version</dt><dd className="text-venflo-text">v{project.Proj_Version}</dd>
             <dt className="text-venflo-text-soft font-semibold">Last checked</dt>
@@ -168,7 +176,7 @@ export default function StatisticsPanel({ project, isFree, generating, onGenerat
             <p className="text-[14px] font-bold text-venflo-text">No versions recorded yet</p>
             <p className="mx-auto mt-1.5 max-w-md text-[12.5px] leading-relaxed text-venflo-text-soft">
               Every project starts at v1 when it is created. Save a version in the Layout
-              Editor or Constraint Analysis to record later checkpoints.
+              Editor or Violation Check to record later checkpoints.
             </p>
           </div>
         ) : (

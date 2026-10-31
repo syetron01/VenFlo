@@ -240,10 +240,23 @@ evaluate. Do not imply an unimplemented check passed.
 is not recorded instead of guessing.
 - If the facts do not answer the question, say so plainly and name what you can \
 answer instead. Do not speculate about the venue or the fire code.
-- You cannot change the layout. Never tell the planner to move, add or remove \
-assets — say where in VenFlo that is done instead.
-- Two to four sentences. Plain professional English, no markdown, no bullet \
-lists, no greeting."""
+- The current_compliance block is a fresh evaluation. Its active_violations are
+available project findings, with a severity and description for each. Never say
+the evaluation is missing when this block is present. If the prompt omits some
+findings, say how many were omitted; do not invent their descriptions.
+- Answer the actual question first. Greet a greeting naturally. Use recent turns to
+resolve references such as "the other exit"; ask one focused question only if the
+referent cannot be identified from the project data.
+- Reply in English or Filipino to match the planner. Keep ordinary answers short;
+explain the reasoning or steps when asked why or how.
+- Ground each factual sentence in the supplied facts. A citation must support the
+specific claim it accompanies; do not cite a merely related article. If evidence
+is missing, name the missing measurement or venue detail.
+- Label a statutory requirement, a VenFlo design recommendation, or an item
+requiring verification when the distinction matters. The assessment is preliminary.
+- You may suggest a practical layout change supported by a finding. Never imply
+that you changed the layout. The planner must edit it and run the check again.
+- Write a natural conversational reply, not a repeated template. No markdown."""
 
 
 CONVERSATION_TURN_PROMPT = """You are the structured turn interpreter for VenFlo's \
@@ -399,6 +412,45 @@ async def compose_answer(question, facts):
     return text or None
 
 
+def _compliance_prompt_facts(facts):
+    """Keep live findings first and fit a complete JSON document in the prompt."""
+    compliance = facts.get("current_compliance") or {}
+    violations = list(compliance.get("active_violations") or [])
+    checks = list(compliance.get("checks") or [])
+    layout = facts.get("layout") or {}
+    payload = {
+        "project": facts.get("project"),
+        "layout_dimensions": {key: layout.get(key) for key in
+                              ("width_m", "height_m", "floor_area_sqm", "geometry_source", "geometry_limitations")},
+        "current_compliance": {
+            "score": compliance.get("score"),
+            "active_violation_count": len(violations) + int(compliance.get("violations_omitted") or 0),
+            "active_violations": violations,
+            "checks": checks,
+        },
+    }
+    encode = lambda value: json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    # Keep the complete JSON valid even for a crowded floor plan. The endpoint
+    # handles exact severity lists directly from the unabridged evaluation.
+    while len(encode(payload)) > 12000 and (checks or violations):
+        if checks:
+            checks.pop()
+        else:
+            violations.pop()
+    payload["current_compliance"]["violations_omitted_from_prompt"] = (
+        len(compliance.get("active_violations") or []) - len(violations))
+    for key, value in (
+        ("applicable_fire_code_rules", (facts.get("applicable_fire_code_rules") or [])[:20]),
+        ("fire_code_knowledge_base", (facts.get("fire_code_knowledge_base") or [])[:4]),
+        ("layout", {**layout, "placements": (layout.get("placements") or [])[:15],
+                    "boundary": None, "columns": (layout.get("columns") or [])[:10]}),
+    ):
+        candidate = {**payload, key: value}
+        if len(encode(candidate)) <= 18000:
+            payload = candidate
+    return encode(payload)
+
+
 async def compose_compliance_answer(question, facts, history=None):
     """Model phrasing of a compliance answer built only from `facts`, or None.
 
@@ -410,7 +462,7 @@ async def compose_compliance_answer(question, facts, history=None):
     if not available():
         return None
     prompt = COMPLIANCE_ANSWER_PROMPT.format(
-        facts=json.dumps(facts, indent=2)[:18000],
+        facts=_compliance_prompt_facts(facts),
         history=_history_block(history),
         question=question[:500],
     )

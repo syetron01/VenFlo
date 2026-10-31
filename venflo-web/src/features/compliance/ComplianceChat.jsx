@@ -5,23 +5,30 @@ import { nlpQueryAsync } from '../../store/complianceSlice';
 /**
  * AI Chatbot for Fire Code Compliance — the Violation Check screen's Q&A
  * panel. Same collapsible structure as the editor's AI Asset Placement chat,
- * but it only answers: questions map to a live FireCodeRule and, when the
- * layout currently breaks that rule, to this project's unresolved violations.
+ * Answers questions from this project's current checks and applicable rules.
  *
  * The transcript is local and keyed to the project: switching projects starts
- * a new conversation. Every answer carries the enforced threshold and its
- * RA 9514 citation, so nothing here is generated from an unstated rule.
+ * a new conversation. Supporting rules and check details stay in Sources.
  */
 
 const COMPACT_HEIGHT = 'min(300px, 45vh)';
 const EXPANDED_HEIGHT = 'min(560px, 70vh)';
 
 const SUGGESTIONS = [
-  'What is the minimum aisle width?',
+  'Why was my layout flagged?',
+  'How are my exits checked?',
   'Pwede ba ang food station malapit sa exit?',
-  'How far can a fire extinguisher be?',
-  'What is the maximum travel distance to an exit?',
 ];
+
+function followUps(question) {
+  if (/aisle|lapad|corridor/i.test(question)) return ['How can I fix the aisle?', 'What about the exits?'];
+  if (/exit|labasan|door/i.test(question)) return [
+    /\b(left|right|top|bottom|north|south|east|west|first)\b/i.test(question)
+      ? 'What about the other exit?' : 'Which exits are flagged?',
+    'How is exit clearance checked?',
+  ];
+  return ['What should I check next?', 'How are the aisles checked?'];
+}
 
 function IconSpark({ size = 15 }) {
   return (
@@ -65,15 +72,28 @@ export default function ComplianceChat({ projectId, open, onToggle, maximized, o
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [failedQuestion, setFailedQuestion] = useState('');
+  const [suggestionsVisible, setSuggestionsVisible] = useState(true);
+  const [suggestionsDismissed, setSuggestionsDismissed] = useState(false);
   const nextId = useRef(1);
   const transcriptRef = useRef(null);
+  const pendingRef = useRef(false);
+  const requestIdRef = useRef(0);
+  const projectRef = useRef(projectId);
 
   /* A new project is a new conversation — the previous answers cited rules as
      they applied to a different layout. */
   useEffect(() => {
+    projectRef.current = projectId;
+    requestIdRef.current += 1;
+    pendingRef.current = false;
+    setLoading(false);
     setMessages([]);
     setInput('');
     setError('');
+    setFailedQuestion('');
+    setSuggestionsVisible(true);
+    setSuggestionsDismissed(false);
   }, [projectId]);
 
   /* Keep the newest exchange in view as the transcript grows. */
@@ -82,48 +102,62 @@ export default function ComplianceChat({ projectId, open, onToggle, maximized, o
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages, loading, open, maximized]);
 
-  const send = async (text) => {
+  const send = async (text, retry = false) => {
     const question = (text ?? input).trim();
-    if (!question || loading) return;
+    if (!question || pendingRef.current) return;
+    pendingRef.current = true;
+    const requestId = ++requestIdRef.current;
+    const sentProject = projectId;
     setInput('');
     setError('');
+    setFailedQuestion('');
+    setSuggestionsVisible(false);
     // Recent turns give follow-ups their referent ("and travel distance?").
     // Capped like the backend's own HISTORY_TURNS so a long chat costs no
     // more per question than a short one.
-    const history = messages.slice(-4).map((message) => ({
+    const priorMessages = retry ? messages.slice(0, -1) : messages;
+    const history = priorMessages.slice(-4).map((message) => ({
       role: message.role,
       content: message.text,
     }));
-    setMessages((list) => [...list, { id: nextId.current++, role: 'user', text: question }]);
+    if (!retry) setMessages((list) => [...list, { id: nextId.current++, role: 'user', text: question }]);
     setLoading(true);
     try {
       const res = await dispatch(nlpQueryAsync({
         projId: Number(projectId), query: question, history,
       })).unwrap();
+      if (projectRef.current !== sentProject || requestIdRef.current !== requestId) return;
       setMessages((list) => [...list, {
         id: nextId.current++,
         role: 'assistant',
         text: res.response,
         source: res.answerSource,
         citations: res.citations,
+        checkedMeasurements: res.checkedMeasurements,
       }]);
+      setSuggestionsVisible(!suggestionsDismissed);
     } catch (err) {
+      if (projectRef.current !== sentProject || requestIdRef.current !== requestId) return;
+      setFailedQuestion(question);
       setError(typeof err === 'string' && err
         ? err
-        : 'Could not reach the rule engine. Check the backend and try again.');
+        : 'The check could not answer this question. Try again.');
     } finally {
-      setLoading(false);
+      if (requestIdRef.current === requestId) {
+        pendingRef.current = false;
+        setLoading(false);
+      }
     }
   };
 
   return (
-    <div className="bg-white border border-venflo-border rounded-xl p-4">
+    <div className="min-w-0 bg-white border border-venflo-border rounded-xl p-3 sm:p-4 shadow-sm">
       <div className="flex items-center gap-1">
         <button
           onClick={onToggle}
           aria-expanded={open}
           aria-controls="compliance-chat-region"
-          className={`flex-1 min-w-0 flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors ${
+          className={`flex-1 min-w-0 flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-venflo-blue ${
             open ? 'bg-venflo-navy-tint' : 'hover:bg-[#F7F8FC]'
           }`}
         >
@@ -131,7 +165,7 @@ export default function ComplianceChat({ projectId, open, onToggle, maximized, o
           <span className="flex-1 min-w-0">
             <span className="block text-[12.5px] font-bold text-venflo-text">AI Chatbot for Fire Code Compliance</span>
             <span className="block text-[10.5px] text-venflo-text-soft leading-snug">
-              Ask about RA 9514 — answers cite the live rules
+              Talk through this layout's preliminary checks
             </span>
           </span>
           <span className={`text-venflo-text-soft flex-shrink-0 transition-transform duration-200 motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}>
@@ -143,7 +177,7 @@ export default function ComplianceChat({ projectId, open, onToggle, maximized, o
             onClick={onToggleMaximize}
             title={maximized ? 'Restore to compact' : 'Expand the transcript'}
             aria-label={maximized ? 'Restore to compact' : 'Expand the transcript'}
-            className="h-6 w-6 flex-shrink-0 rounded flex items-center justify-center text-venflo-text-soft hover:bg-venflo-navy-tint hover:text-venflo-blue">
+            className="h-8 w-8 flex-shrink-0 rounded flex items-center justify-center text-venflo-text-soft hover:bg-venflo-navy-tint hover:text-venflo-blue focus-visible:outline-2 focus-visible:outline-venflo-blue">
             {maximized ? <IconCollapse /> : <IconExpand />}
           </button>
         )}
@@ -157,78 +191,84 @@ export default function ComplianceChat({ projectId, open, onToggle, maximized, o
           open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
         }`}>
         <div className="overflow-hidden min-h-0">
-          <div className="flex flex-col pt-2 min-h-0">
-            {error && (
-              <div role="alert" className="mb-2 rounded-lg border border-red-200 bg-venflo-red-tint px-2.5 py-1.5 text-[11px] text-venflo-red">
-                {error}
-              </div>
-            )}
-
+          <div className="flex flex-col pt-3 min-h-0">
             <div ref={transcriptRef}
-              className="overflow-y-auto pr-1 space-y-2"
+              className="min-w-0 overflow-y-auto pr-1 space-y-3"
               style={{ maxHeight: maximized ? EXPANDED_HEIGHT : COMPACT_HEIGHT }}
-              aria-live="polite">
+              role="log" aria-label="Compliance conversation" aria-live="polite" aria-relevant="additions text">
               {messages.length === 0 && !loading && (
-                <div className="text-[11.5px] text-venflo-text-soft bg-venflo-bg rounded-lg p-3 leading-relaxed">
-                  Ask about a rule or about this layout — for example, why a violation was flagged.
-                  Every answer quotes the threshold and citation the rule engine enforces.
+                <div className="text-[13px] text-venflo-text-soft bg-venflo-bg rounded-lg p-3 leading-relaxed">
+                  Ask me about a flagged finding, an exit, or a fire code rule. I’ll use this project’s current check.
                 </div>
               )}
               {messages.map((message) => (
                 message.role === 'user' ? (
                   <div key={message.id}
-                    className="ml-auto bg-venflo-blue text-white rounded-lg rounded-br-sm px-3 py-2 text-[12.5px] leading-relaxed max-w-[92%]">
+                    className="ml-auto w-fit bg-venflo-blue text-white rounded-xl rounded-br-sm px-3 py-2.5 text-[13px] leading-relaxed max-w-[94%] whitespace-pre-wrap break-words">
                     {message.text}
                   </div>
                 ) : (
-                  <div key={message.id} className="mr-auto max-w-[92%]">
-                    <div className="bg-venflo-bg text-venflo-text rounded-lg rounded-bl-sm px-3 py-2 text-[12.5px] leading-relaxed">
+                  <div key={message.id} className="mr-auto min-w-0 max-w-[96%]">
+                    <div className="bg-venflo-bg text-venflo-text rounded-xl rounded-bl-sm px-3 py-2.5 text-[13px] leading-[1.55] whitespace-pre-wrap break-words">
                       {message.text}
                     </div>
-                    <div className="mt-1 text-[10px] font-semibold text-venflo-text-soft">
-                      {message.source === 'gemini'
-                        ? '✦ AI-phrased from the rule engine + knowledge base'
-                        : 'Answered from the live rule engine'}
-                    </div>
-                    {message.citations?.length > 0 && (
-                      <div className="mt-0.5 text-[10px] text-venflo-text-soft">
-                        {message.citations
-                          .map((citation) => `${citation.title}${citation.section ? ` · ${citation.section}` : ''}`)
-                          .join('  |  ')}
+                    <details className="mt-1.5 text-[11px] text-venflo-text-soft group">
+                      <summary className="cursor-pointer rounded px-1 py-1 font-semibold text-venflo-blue focus-visible:outline-2 focus-visible:outline-venflo-blue">Sources / How this was checked</summary>
+                      <div className="mt-1 rounded-lg border border-venflo-border bg-white p-2.5 space-y-2 leading-relaxed">
+                        {message.citations?.length ? message.citations.map((citation, index) => (
+                          <div key={`${citation.title}-${index}`}>
+                            <span className="font-semibold text-venflo-text">{citation.title}</span>
+                            {citation.section && <span> · {citation.section}</span>}
+                            {citation.value != null && <div>Configured threshold: {citation.value} {citation.unit || ''}</div>}
+                          </div>
+                        )) : <div>No specific rule citation applies to this reply.</div>}
+                        {message.checkedMeasurements?.map((measurement, index) => <div key={index}>Checked: {measurement}</div>)}
+                        <div>Preliminary layout assessment; site details may need verification.</div>
                       </div>
-                    )}
+                    </details>
                   </div>
                 )
               ))}
               {loading && (
-                <div className="mr-auto bg-venflo-bg text-venflo-text-soft rounded-lg rounded-bl-sm px-3 py-2 text-[12px]">
-                  Checking the rules and knowledge base…
+                <div role="status" className="mr-auto bg-venflo-bg text-venflo-text-soft rounded-xl rounded-bl-sm px-3 py-2.5 text-[12px]">
+                  <span className="inline-block motion-safe:animate-pulse" aria-hidden="true">✦ </span>Checking the layout and rules…
                 </div>
               )}
-              {messages.length === 0 && !loading && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {SUGGESTIONS.map((suggestion) => (
+              {error && <div role="alert" className="rounded-lg border border-red-200 bg-venflo-red-tint p-2.5 text-[12px] text-venflo-red">
+                <div>{error}</div>
+                <button type="button" onClick={() => send(failedQuestion, true)} className="mt-1 font-semibold underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-venflo-blue">Retry</button>
+              </div>}
+              {suggestionsVisible && !loading && !error && (
+                <div className="pt-1">
+                  <div className="flex items-center justify-between gap-2 mb-2 text-[11px] text-venflo-text-soft">
+                    <span>{messages.length ? 'You could ask' : 'Try asking'}</span>
+                    <button type="button" onClick={() => { setSuggestionsVisible(false); setSuggestionsDismissed(true); }} className="rounded px-1 underline focus-visible:outline-2 focus-visible:outline-venflo-blue">Dismiss suggestions</button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                  {(messages.length ? followUps(messages.at(-2)?.text || '') : SUGGESTIONS).map((suggestion) => (
                     <button key={suggestion} onClick={() => send(suggestion)}
-                      className="text-[10.5px] font-semibold text-venflo-blue bg-venflo-navy-tint rounded-full px-2.5 py-1 hover:bg-venflo-blue-tint transition-colors">
+                      className="text-[11px] font-semibold text-venflo-blue bg-venflo-navy-tint rounded-full px-2.5 py-1.5 hover:bg-venflo-blue-tint focus-visible:outline-2 focus-visible:outline-venflo-blue">
                       {suggestion}
                     </button>
                   ))}
+                  </div>
                 </div>
               )}
             </div>
 
-            <div className="flex gap-2 mt-2">
+            <div className="flex gap-2 mt-3 border-t border-venflo-border pt-3">
               <input
                 type="text"
+                aria-label="Ask about fire code or this layout"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') send(); }}
                 placeholder='e.g. "Why is my aisle width failing?"'
-                className="flex-1 border border-venflo-border rounded-lg px-2.5 py-[9px] text-[12.5px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue"
+                className="min-w-0 flex-1 border border-venflo-border rounded-lg px-2.5 py-[10px] text-[13px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue"
               />
               <button onClick={() => send()} disabled={loading || !input.trim()}
-                className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold hover:bg-venflo-blue-light disabled:opacity-60">
-                {loading ? '…' : 'Send'}
+                className="min-h-10 bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold hover:bg-venflo-blue-light disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue">
+                Send
               </button>
             </div>
           </div>

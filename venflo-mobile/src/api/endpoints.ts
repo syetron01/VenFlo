@@ -19,6 +19,7 @@ import type {
   NotificationApplyResult,
   NotificationOut,
   OccupancyFactorOut,
+  OccupancyClass,
   PlacementOut,
   ProjectListOut,
   ProjectOut,
@@ -78,6 +79,9 @@ export const projectApi = {
 
   get: (id: number) => apiFetch<ProjectOut>(`/projects/${id}`),
 
+  update: (id: number, body: Partial<Pick<ProjectOut, 'Proj_Occupancy' | 'Proj_OccupancyClass' | 'Proj_OccupancyClassConfirmed' | 'Proj_Status'>>) =>
+    apiFetch<ProjectOut>(`/projects/${id}`, { method: 'PUT', body }),
+
   stats: (id: number) => apiFetch<ProjectVersionOut[]>(`/projects/${id}/stats`),
 };
 
@@ -90,6 +94,7 @@ export const canvasApi = {
 };
 
 export const complianceApi = {
+  listOccupancyClasses: () => apiFetch<OccupancyClass[]>('/compliance/occupancy-classes'),
   listRules: () => apiFetch<FireCodeRuleOut[]>('/compliance/rules'),
 
   listViolations: (projId: number) => apiFetch<ViolationOut[]>(`/compliance/projects/${projId}/violations`),

@@ -85,10 +85,10 @@ export default function Reports() {
           <div className="text-[19px] font-bold text-venflo-text">Project Statistics & Reports</div>
         </div>
         <Link
-          to={`/planner/projects/${id}/editor`}
+          to="/planner/projects"
           className="rounded-lg border border-venflo-border bg-white px-3.5 py-2 text-xs font-semibold text-venflo-text hover:bg-[#F7F8FC]"
         >
-          Back to Editor
+          Back to Project List
         </Link>
       </div>
 

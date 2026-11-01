@@ -15,7 +15,6 @@ import {
   IconArrowLeft,
   IconChevronDown,
   IconCompliance,
-  IconDocument,
   IconLayout,
   IconShare,
   IconSim,
@@ -37,7 +36,6 @@ const ITEMS: RailItem[] = [
   { key: 'simulation', label: 'Simulation', icon: IconSim, route: 'Simulation' },
   { key: 'flow', label: 'Heat Map', icon: IconAnalytics, route: 'FlowAnalytics' },
   { key: 'share', label: 'Share', icon: IconShare, route: 'ShareProject' },
-  { key: 'reports', label: 'Reports', icon: IconDocument, route: 'Reports' },
 ];
 
 /** Panel body height — the tab stays visible when the body is translated away. */

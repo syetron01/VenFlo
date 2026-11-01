@@ -4,7 +4,9 @@ import type {
   SimulationAnalytics,
   SimulationCapabilities,
   SimulationConfig,
+  SimulationJob,
   SimulationRunOut,
+  SimulationRunResult,
 } from '../api/types';
 
 interface SimulationState {
@@ -18,6 +20,9 @@ interface SimulationState {
   analyticsStatusByRun: Record<number, 'loading' | 'succeeded' | 'failed'>;
   analyticsErrorsByRun: Record<number, string | null>;
   analyticsPendingByRequest: Record<string, boolean>;
+  createStatusByProject: Record<number, 'loading' | 'succeeded' | 'failed'>;
+  createErrorsByProject: Record<number, string | null>;
+  jobsByProject: Record<number, SimulationJob | null>;
 }
 
 const initialState: SimulationState = {
@@ -31,7 +36,18 @@ const initialState: SimulationState = {
   analyticsStatusByRun: {},
   analyticsErrorsByRun: {},
   analyticsPendingByRequest: {},
+  createStatusByProject: {},
+  createErrorsByProject: {},
+  jobsByProject: {},
 };
+
+const ACTIVE_JOB_STATUSES = new Set(['queued', 'running', 'saving', 'cancelling']);
+const waitForPoll = (signal: AbortSignal) => new Promise<void>((resolve, reject) => {
+  const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, 1000);
+  const abort = () => { clearTimeout(timer); reject(new Error('Stopped watching the simulation.')); };
+  if (signal.aborted) abort();
+  else signal.addEventListener('abort', abort, { once: true });
+});
 
 /** Free-tier accounts get a 402 here — callers should check User_Tier first
  *  and skip this fetch entirely rather than surfacing a network error. */
@@ -69,7 +85,7 @@ export const fetchCapabilities = createAsyncThunk(
 
 export const fetchAnalytics = createAsyncThunk(
   'simulation/fetchAnalytics',
-  async (params: number | { runId: number; includeTimesteps?: boolean }, { rejectWithValue }) => {
+  async (params: number | { runId: number; includeTimesteps?: boolean; force?: boolean }, { rejectWithValue }) => {
     const { runId, includeTimesteps } =
       typeof params === 'number' ? { runId: params, includeTimesteps: false } : params;
     try {
@@ -85,6 +101,7 @@ export const fetchAnalytics = createAsyncThunk(
       const state = (getState() as { simulation: SimulationState }).simulation;
       if (state.analyticsPendingByRequest[`${runId}:${includeTimesteps}`]) return false;
       const cached = state.analyticsByRun[runId];
+      if (typeof params !== 'number' && params.force) return true;
       return !cached || (includeTimesteps && !cached.timesteps);
     },
   }
@@ -95,23 +112,66 @@ function analyticsRequest(params: number | { runId: number; includeTimesteps?: b
     : { runId: params.runId, includeTimesteps: Boolean(params.includeTimesteps) };
 }
 
-/** Premium, synchronous (~1–8 s): runs the crowd model and returns the full payload. */
+/** Start or reconnect to a server job, then fetch its completed recording. */
 export const createRun = createAsyncThunk(
   'simulation/createRun',
-  async (params: { projId: number; config: SimulationConfig }, { rejectWithValue }) => {
+  async (params: { projId: number; config?: SimulationConfig; jobId?: string }, { rejectWithValue, dispatch, signal }) => {
     try {
-      const result = await simulationApi.create(params.projId, params.config);
+      if (!params.jobId && !params.config) throw new Error('Simulation setup is missing.');
+      let job = params.jobId ? await simulationApi.job(params.projId, params.jobId)
+        : await simulationApi.create(params.projId, params.config!);
+      let connectionFailures = 0;
+      while (ACTIVE_JOB_STATUSES.has(job.status)) {
+        dispatch(jobUpdated({ projId: params.projId, job }));
+        await waitForPoll(signal);
+        try {
+          job = await simulationApi.job(params.projId, job.id);
+          connectionFailures = 0;
+        } catch (error) {
+          if (++connectionFailures >= 5) throw new Error('Could not reconnect to the simulation. Reopen this screen to check its progress.');
+          dispatch(jobUpdated({ projId: params.projId, job: { ...job, connection_error: 'Reconnecting to the simulation…' } }));
+        }
+      }
+      dispatch(jobUpdated({ projId: params.projId, job }));
+      if (job.status !== 'completed') throw new Error(job.error || `Simulation ${job.status}.`);
+      let result: SimulationRunResult | undefined;
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        try {
+          result = await simulationApi.jobResult(params.projId, job.id);
+          break;
+        } catch (error) {
+          if (attempt === 4) throw error;
+          await waitForPoll(signal);
+        }
+      }
+      if (!result) throw new Error('The simulation recording is unavailable.');
       return { projId: params.projId, result };
     } catch (err) {
       return rejectWithValue((err as Error).message);
     }
-  }
+  },
+  { condition: (params, { getState }) =>
+    (getState() as { simulation: SimulationState }).simulation.createStatusByProject[params.projId] !== 'loading' }
 );
+
+export const resumeLatestRun = createAsyncThunk('simulation/resumeLatestRun', async (projId: number, { dispatch }) => {
+  const job = await simulationApi.latestJob(projId);
+  if (job && ACTIVE_JOB_STATUSES.has(job.status)) dispatch(createRun({ projId, jobId: job.id }));
+});
 
 const simulationSlice = createSlice({
   name: 'simulation',
   initialState,
-  reducers: {},
+  reducers: {
+    layoutChanged(state, { payload }: { payload: number }) {
+      for (const run of state.runsByProject[payload] || []) {
+        if (state.analyticsByRun[run.Sim_ID]) state.analyticsByRun[run.Sim_ID].stale = true;
+      }
+    },
+    jobUpdated(state, action: { payload: { projId: number; job: SimulationJob } }) {
+      state.jobsByProject[action.payload.projId] = action.payload.job;
+    },
+  },
   extraReducers: (builder) => {
     builder
       .addCase(fetchRuns.pending, (state, action) => {
@@ -123,7 +183,11 @@ const simulationSlice = createSlice({
       })
       .addCase(fetchRuns.fulfilled, (state, action) => {
         state.status = 'succeeded';
-        state.runsByProject[action.payload.projId] = action.payload.runs;
+        const existing = state.runsByProject[action.payload.projId] || [];
+        state.runsByProject[action.payload.projId] = [
+          ...existing.filter((run) => !action.payload.runs.some((fresh) => fresh.Sim_ID === run.Sim_ID)),
+          ...action.payload.runs,
+        ];
         state.runStatusByProject[action.payload.projId] = 'succeeded';
       })
       .addCase(fetchRuns.rejected, (state, action) => {
@@ -162,13 +226,18 @@ const simulationSlice = createSlice({
         state.analyticsStatusByRun[runId] = 'failed';
         state.analyticsErrorsByRun[runId] = (action.payload as string) || 'Could not load analytics.';
       })
-      .addCase(createRun.pending, (state) => {
+      .addCase(createRun.pending, (state, action) => {
         state.status = 'loading';
         state.error = null;
+        state.createStatusByProject[action.meta.arg.projId] = 'loading';
+        state.createErrorsByProject[action.meta.arg.projId] = null;
       })
       .addCase(createRun.fulfilled, (state, action) => {
         const { projId, result } = action.payload;
         state.status = 'succeeded';
+        state.createStatusByProject[projId] = 'succeeded';
+        state.createErrorsByProject[projId] = null;
+        state.jobsByProject[projId] = null;
         state.runsByProject[projId] = [
           result.run,
           ...(state.runsByProject[projId] || []).filter((r) => r.Sim_ID !== result.run.Sim_ID),
@@ -176,6 +245,7 @@ const simulationSlice = createSlice({
         state.analyticsByRun[result.run.Sim_ID] = {
           ...result.analytics,
           ...result.metrics,
+          stale: result.stale,
           quality: result.quality,
           layout: result.layout,
           engine: result.engine,
@@ -192,8 +262,11 @@ const simulationSlice = createSlice({
       .addCase(createRun.rejected, (state, action) => {
         state.status = 'failed';
         state.error = (action.payload as string) || 'Simulation failed';
+        state.createStatusByProject[action.meta.arg.projId] = 'failed';
+        state.createErrorsByProject[action.meta.arg.projId] = state.error;
       });
   },
 });
 
+export const { jobUpdated } = simulationSlice.actions;
 export default simulationSlice.reducer;

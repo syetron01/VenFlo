@@ -650,11 +650,17 @@ async def _persist_simulation(proj_id, inputs, config, result, project, db):
 
     # Persist the full payload (heatmap, timesteps, chart series) for later retrieval
     STORAGE_DIR.mkdir(parents=True, exist_ok=True)
-    payload = {**result, "config": config, "layout": layout_from_inputs(inputs)}
+    from app.realtime import layout_signature
+    payload = {**result, "config": config, "layout": layout_from_inputs(inputs),
+               "layout_signature": layout_signature(inputs)}
     await anyio.to_thread.run_sync(lambda: write_json(STORAGE_DIR / f"run_{run.Sim_ID}.json", payload))
     await db.commit()
 
+    current_inputs = await _load_simulation_inputs(proj_id, db)
+    stale = payload['layout_signature'] != layout_signature(current_inputs)
+
     return {
+        "stale": stale,
         "run": _sim_to_response(run),
         "analytics": _far_to_response(far),
         "layout": payload["layout"],
@@ -809,6 +815,11 @@ async def get_flow_analytics(
     payload = _load_payload(run_id)
     metrics = payload.get("metrics", {})
     response = _far_to_response(far)
+    from app.realtime import layout_signature
+    owned_run = await get_owned_run(run_id, current_user.User_ID, db)
+    current_inputs = await _load_simulation_inputs(owned_run.Proj_ID, db)
+    stored_signature = payload.get('layout_signature')
+    response['stale'] = stored_signature != layout_signature(current_inputs)
     response.update({
         # Historical DB rows may contain the old travel-time alias and area
         # placeholder. Neither is a measured RSET/ASET, even on legacy runs.

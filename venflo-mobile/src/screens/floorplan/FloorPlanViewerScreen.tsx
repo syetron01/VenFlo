@@ -128,7 +128,7 @@ export default function FloorPlanViewerScreen({ route }: Props) {
   const activeViolations = useMemo(() => violations.filter((v) => !v.Vltn_ResolvedFlag), [violations]);
 
   const analytics = latestRun ? analyticsByRun[latestRun.Sim_ID] : undefined;
-  const heatmap = heatmapOn && isPremium ? analytics?.heatmap : null;
+  const heatmap = heatmapOn && isPremium && !analytics?.stale ? analytics?.heatmap : null;
 
   const selectedPlacement = selectedPlacementId != null ? canvasPlacements.find((p) => p.AsstP_ID === selectedPlacementId) : null;
   const selectedPlacementAsset = useMemo(() => {
@@ -196,7 +196,7 @@ export default function FloorPlanViewerScreen({ route }: Props) {
         ) : null}
       </View>
 
-      {heatmapOn && isPremium && analytics?.heatmap ? (
+      {heatmapOn && isPremium && !analytics?.stale && analytics?.heatmap ? (
         <View className="mx-4 mb-2 flex-row items-center gap-3 rounded-lg border border-venflo-border bg-white px-3 py-2">
           <AppText variant="mono" tone="soft" className="text-[9.5px] uppercase tracking-[0.1em]">
             Density

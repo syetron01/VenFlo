@@ -13,7 +13,7 @@ Usage:
 
 import os
 import json
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, status, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -65,6 +65,7 @@ security = HTTPBearer(auto_error=False)
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(security),
     db: AsyncSession = Depends(get_db),
+    request: Request = None,
 ) -> User:
     """
     Verify Firebase ID token from Authorization header and return the User ORM object.
@@ -111,6 +112,8 @@ async def get_current_user(
     if user.User_Status == "blocked":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is blocked")
 
+    if request is not None:
+        request.state.current_user = user
     return user
 
 

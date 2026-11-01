@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useFocusEffect } from '@react-navigation/native';
 import { Pressable, ScrollView, TextInput, View } from 'react-native';
@@ -6,7 +6,8 @@ import Svg, { Circle, G, Rect, Text as SvgText } from 'react-native-svg';
 import type { ProjectStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchAssets, fetchPlacements, fetchProject, fetchVenueTypes } from '../../store/projectSlice';
-import { createRun, fetchAnalytics, fetchCapabilities, fetchRuns } from '../../store/simulationSlice';
+import { createRun, fetchAnalytics, fetchCapabilities, fetchRuns, resumeLatestRun } from '../../store/simulationSlice';
+import { playbackFrameCount, playbackFrameTimes } from './playbackTimeline';
 import FloorPlanCanvas, { type CanvasPlacement } from '../floorplan/FloorPlanCanvas';
 import { useBlueprint } from '../floorplan/useBlueprint';
 import { anchorCentresOf, buildCrowdPaths } from '../floorplan/crowd';
@@ -67,7 +68,9 @@ export default function SimulationScreen({ route, navigation }: Props) {
   const runs = useAppSelector((state) => state.simulation.runsByProject[projectId] || []);
   const analyticsByRun = useAppSelector((state) => state.simulation.analyticsByRun);
   const capabilities = useAppSelector((state) => state.simulation.capabilitiesByProject[projectId]);
-  const simStatus = useAppSelector((state) => state.simulation.status);
+  const simStatus = useAppSelector((state) => state.simulation.createStatusByProject[projectId]);
+  const simError = useAppSelector((state) => state.simulation.createErrorsByProject[projectId]);
+  const job = useAppSelector((state) => state.simulation.jobsByProject[projectId]);
   const currentUser = useAppSelector((state) => state.auth.currentUser);
   const isPremium = currentUser?.User_Tier === 'premium';
 
@@ -87,6 +90,7 @@ export default function SimulationScreen({ route, navigation }: Props) {
   const [playbackRate, setPlaybackRate] = useState('1');
   const [banner, setBanner] = useState<{ tone: 'error' | 'success' | 'info'; message: string } | null>(null);
   const [containerWidth, setContainerWidth] = useState(0);
+  const previousSimStatus = useRef(simStatus);
 
   const scenarios = useMemo(() => capabilities?.scenarios ?? [], [capabilities]);
   const currentScenario = scenarios.find((s) => s.name === scenarioName) ?? null;
@@ -144,7 +148,10 @@ export default function SimulationScreen({ route, navigation }: Props) {
   useFocusEffect(useCallback(() => {
     dispatch(fetchProject(projectId));
     dispatch(fetchPlacements(projectId));
-    if (isPremium) dispatch(fetchCapabilities(projectId));
+    if (isPremium) {
+      dispatch(fetchCapabilities(projectId));
+      dispatch(resumeLatestRun(projectId));
+    }
   }, [dispatch, projectId, isPremium]));
 
   /* Default the scenario (and its per-key slider defaults) once the capability
@@ -164,26 +171,32 @@ export default function SimulationScreen({ route, navigation }: Props) {
     dispatch(fetchAnalytics({ runId: latest.Sim_ID, includeTimesteps: true }));
   }, [runs, selectedRunId, dispatch]);
 
+  useEffect(() => {
+    if (previousSimStatus.current === 'loading' && simStatus === 'succeeded' && runs[0]) {
+      setSelectedRunId(runs[0].Sim_ID);
+      dispatch(fetchAnalytics({ runId: runs[0].Sim_ID, includeTimesteps: true }));
+    }
+    previousSimStatus.current = simStatus;
+  }, [simStatus, runs, dispatch]);
+
   const selectedAnalytics = selectedRunId != null ? analyticsByRun[selectedRunId] : undefined;
-  const timesteps = selectedAnalytics?.timesteps ?? null;
-  const frameCount = timesteps?.frames.length ?? 0;
+  const timesteps = selectedAnalytics?.stale ? null : selectedAnalytics?.timesteps ?? null;
+  const frameCount = useMemo(() => playbackFrameCount(timesteps?.frames ?? []), [timesteps]);
+  const frameTimes = useMemo(() => playbackFrameTimes(timesteps, frameCount), [timesteps, frameCount]);
   const currentFrame = timesteps && frameCount > 0 ? timesteps.frames[Math.min(frameCount - 1, Math.floor(stepIndex))] : null;
 
-  // Playback ticker — 100 ms keeps the single-path redraw comfortable on mobile.
+  // Schedule each frame by its recorded simulation time, respecting playback rate.
   useEffect(() => {
     if (!playing || frameCount === 0) return undefined;
-    const interval = setInterval(() => {
-      setStepIndex((prev) => {
-        const next = prev + (PLAYBACK_FACTORS[playbackRate] ?? 1);
-        if (next >= frameCount - 1) {
-          setPlaying(false);
-          return frameCount - 1;
-        }
-        return next;
-      });
-    }, 100);
-    return () => clearInterval(interval);
-  }, [playing, playbackRate, frameCount]);
+    if (stepIndex >= frameCount - 1) {
+      setPlaying(false);
+      return undefined;
+    }
+    const delay = Math.max(16, (frameTimes[stepIndex + 1] - frameTimes[stepIndex]) * 1000
+      / (PLAYBACK_FACTORS[playbackRate] ?? 1));
+    const timer = setTimeout(() => setStepIndex((previous) => previous + 1), delay);
+    return () => clearTimeout(timer);
+  }, [playing, playbackRate, frameCount, frameTimes, stepIndex]);
 
   const blueprint = useBlueprint(project);
   const { width: venueWidth, height: venueHeight, doors: blueprintDoors, windows: blueprintWindows } = blueprint;
@@ -229,7 +242,7 @@ export default function SimulationScreen({ route, navigation }: Props) {
     [currentFrame, scale, anchorCentres]
   );
 
-  const simClock = timesteps && stepIndex > 0 ? stepIndex * timesteps.stride * timesteps.dt : 0;
+  const simClock = frameTimes[Math.min(stepIndex, frameCount - 1)] ?? 0;
 
   const applyScenario = (name: string) => {
     const next = scenarios.find((s) => s.name === name);
@@ -292,7 +305,7 @@ export default function SimulationScreen({ route, navigation }: Props) {
           message: `Run complete — ${m.agent_count} agents · ${m.crowd_reach_percent ?? '—'}% reached zone${rsetNote}`,
         });
       }
-      dispatch(fetchRuns(projectId));
+      dispatch(fetchRuns({ projId: projectId, force: true }));
     } catch (err) {
       setBanner({ tone: 'error', message: typeof err === 'string' ? err : 'Simulation failed.' });
       dispatch(fetchCapabilities(projectId));
@@ -320,8 +333,10 @@ export default function SimulationScreen({ route, navigation }: Props) {
     <ProjectShell projectId={projectId} active="simulation">
       <ScrollView className="flex-1" contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
         {banner ? <Banner tone={banner.tone} message={banner.message} onDismiss={() => setBanner(null)} /> : null}
+        {simStatus === 'failed' && simError && !banner ? <Banner tone="error" message={simError} /> : null}
 
         {/* Playback */}
+        {selectedAnalytics?.stale ? <Banner tone="info" message="Layout changed. Run a new simulation to update playback and the Heat Map." /> : null}
         <SectionHeader title="Crowd playback" />
         <Card className="overflow-hidden p-2">
           <View
@@ -394,11 +409,11 @@ export default function SimulationScreen({ route, navigation }: Props) {
               <FilterChips options={SPEED_OPTIONS} value={playbackRate} onChange={setPlaybackRate} />
             </View>
             <AppText variant="mono" tone="soft" className="text-[11px]">
-              {formatSimClock(simClock)}
+              {formatSimClock(simClock)} / {formatSimClock(frameTimes.at(-1) ?? 0)}
             </AppText>
           </View>
           <View className="px-2 pb-1">
-            <ProgressBar value={frameCount > 1 ? (Math.min(stepIndex, frameCount - 1) / (frameCount - 1)) * 100 : 0} />
+            <ProgressBar value={frameTimes.at(-1) ? simClock / frameTimes[frameCount - 1] * 100 : 0} />
           </View>
         </Card>
 
@@ -560,6 +575,23 @@ export default function SimulationScreen({ route, navigation }: Props) {
               disabled={!currentScenario || !configValid || layoutBlocked || checkingLayout}
               onPress={handleRun}
             />
+            {simStatus === 'loading' && job ? (
+              <View className="mt-3">
+                <AppText tone="soft" className="text-center text-[12px]">
+                  {job.connection_error || (job.status === 'saving' ? 'Saving the recording…'
+                    : job.status === 'queued' ? 'Waiting for the simulation worker…'
+                      : `Running: ${job.stage.replace(/_/g, ' ')}`)}
+                </AppText>
+                {job.progress?.simulated_seconds != null && job.progress.horizon_seconds ? (
+                  <View className="mt-2">
+                    <ProgressBar value={job.progress.simulated_seconds / job.progress.horizon_seconds * 100} />
+                    <AppText tone="soft" className="mt-1 text-center text-[11px]">
+                      {formatSimClock(job.progress.simulated_seconds)} of up to {formatSimClock(job.progress.horizon_seconds)} simulated
+                    </AppText>
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
           </View>
         </Card>
       </ScrollView>

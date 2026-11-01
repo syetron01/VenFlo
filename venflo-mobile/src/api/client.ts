@@ -44,6 +44,7 @@ function handleUnauthorized(status: number, path: string) {
 
 interface FetchOptions extends Omit<RequestInit, 'body'> {
   body?: unknown;
+  timeoutMs?: number;
 }
 
 function buildError(status: number, data: unknown): ApiError {
@@ -56,7 +57,7 @@ function buildError(status: number, data: unknown): ApiError {
 }
 
 export async function apiFetch<T = unknown>(path: string, options: FetchOptions = {}): Promise<T> {
-  const { body, headers, ...rest } = options;
+  const { body, headers, timeoutMs, signal, ...rest } = options;
 
   const finalHeaders: Record<string, string> = { ...(headers as Record<string, string>) };
   if (body !== undefined) {
@@ -67,11 +68,25 @@ export async function apiFetch<T = unknown>(path: string, options: FetchOptions 
     finalHeaders.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...rest,
-    headers: finalHeaders,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  const controller = timeoutMs ? new AbortController() : null;
+  const abort = () => controller?.abort();
+  if (controller && signal) signal.addEventListener('abort', abort, { once: true });
+  const timer = controller ? setTimeout(abort, timeoutMs) : null;
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...rest,
+      signal: controller?.signal ?? signal,
+      headers: finalHeaders,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch (error) {
+    if (controller?.signal.aborted && !signal?.aborted) throw new Error('The server did not respond in time. Please try again.');
+    throw error;
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (controller && signal) signal.removeEventListener('abort', abort);
+  }
 
   handleUnauthorized(response.status, path);
 

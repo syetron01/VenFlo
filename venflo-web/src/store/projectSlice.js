@@ -288,6 +288,13 @@ const projectSlice = createSlice({
   name: 'projects',
   initialState,
   reducers: {
+    liveSnapshot(state, { payload }) {
+      const project = normalizeProject(payload.project);
+      const index = state.projects.findIndex((p) => p.Proj_ID === project.Proj_ID);
+      if (index >= 0) state.projects[index] = project;
+      if (state.currentProject?.Proj_ID === project.Proj_ID) state.currentProject = project;
+      state.placements[project.Proj_ID] = payload.placements.map(normalizePlacement);
+    },
     setCurrentProject(state, action) {
       state.currentProject = state.projects.find((p) => p.Proj_ID === action.payload) || null;
     },

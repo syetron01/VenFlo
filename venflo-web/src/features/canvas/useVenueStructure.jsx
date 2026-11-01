@@ -1,6 +1,7 @@
 import { useCallback,useEffect, useRef, useState } from 'react';
 import { canvasApi } from '../../api/endpoints';
 import VenueStructureScene from './VenueStructureScene';
+import { sendProjectPreview } from '../../utils/projectLive';
 import {Field,Toggle,Button,RoomIcon} from './VenueInspectorControls';
 import { isTypingTarget } from './useCanvasViewport';
 import { useMediaUrl } from '../planner/captureUi';
@@ -263,6 +264,7 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,onR
     };window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);
   });
   const scene=<VenueStructureScene graph={graph} compiled={compiled} draft={draft} selection={selection} onSelect={selectEntity}
+    onLive={autoSave ? geometry=>sendProjectPreview(projectId,geometry) : undefined}
     onCommit={commitGesture} onError={setError} onMeasure={metric=>{if(areaRef.current&&metric)areaRef.current.textContent=`${metric.approx?'≈ ':''}${metric.area.toFixed(2)} m² usable floor. Shared corners move with connected walls.`;}}
     tool={tool} editable={active||Boolean(selection)} handActive={handActive} labels={labels} dimensions={dimensions} underlay={underlay} image={image} opacity={opacity} cursorLine={cursorLine} points={points} cursor={cursor} zoom={viewRef.current.zoom} preset={preset} placement={placement}/>;
   const panel=<div className="p-4 overflow-y-auto flex-1 space-y-4">

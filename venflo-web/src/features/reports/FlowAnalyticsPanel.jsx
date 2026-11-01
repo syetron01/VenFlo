@@ -62,7 +62,7 @@ export default function FlowAnalyticsPanel({ project, generating, onGenerate }) 
   const selectedRun = completedRuns.find((r) => String(r.Sim_ID) === String(runId)) || null;
   const a = runId != null ? analytics[runId] || null : null;
   const report = a?.report || null;
-  const heatmap = a?.heatmap || null;
+  const heatmap = a?.stale ? null : a?.heatmap || null;
   const perMinute = a?.perMinute || [];
   const bottleneck = a?.bottleneck || report?.Far_Bottleneck || null;
   const agentCount = a?.agentCount ?? 0;

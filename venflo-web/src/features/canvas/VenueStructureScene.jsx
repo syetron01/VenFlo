@@ -26,7 +26,7 @@ function DirectionHandle({x,y,radius,normal,rotation=false,...events}) {
   </Group>;
 }
 
-export default function VenueStructureScene({graph,compiled,draft,selection,onSelect,onCommit,onError,onMeasure,tool,editable=true,handActive,labels,dimensions,underlay,image,opacity,cursorLine,points=[],cursor,zoom=100,preset,placement}) {
+export default function VenueStructureScene({graph,compiled,draft,selection,onSelect,onCommit,onError,onMeasure,onLive,tool,editable=true,handActive,labels,dimensions,underlay,image,opacity,cursorLine,points=[],cursor,zoom=100,preset,placement}) {
   const [live,setLive]=useState(null);
   const [hoveredWallId,setHoveredWallId]=useState(null),[hoveredOpeningId,setHoveredOpeningId]=useState(null),[hoveredFeatureId,setHoveredFeatureId]=useState(null);
   const gesture=useRef(null),press=useRef(null),frame=useRef(null),queued=useRef(null),mounted=useRef(true),rootRef=useRef(null),controlsRef=useRef(null),validating=useRef(false);
@@ -138,6 +138,11 @@ export default function VenueStructureScene({graph,compiled,draft,selection,onSe
       frame.current=null;if(!mounted.current||!gesture.current)return;
       try{
         const g=gesture.current;
+        if(onLive && Date.now()-(g.lastLive||0)>=75){
+          g.lastLive=Date.now();
+          const next=calculate(queued.current);
+          if(next?.graph)onLive({...compiled,boundary:{...compiled?.boundary,...previewBoundary(next.graph,roomFaces(next.graph),compiled)}});
+        }
         if(g.native){const next=calculate(queued.current,true);g.native.update({...next.roomTransform,guides:next.guides});}
         else setLive(calculate(queued.current));
       }catch(error){setLive(null);onError?.(error.message||String(error));}

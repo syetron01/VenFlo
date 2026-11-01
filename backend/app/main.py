@@ -26,6 +26,7 @@ from app.capture.router import router as capture_router
 from app.capture.blueprint_router import router as blueprint_router
 from app.assistant.router import router as assistant_router
 from app.reports.router import router as reports_router
+from app.realtime import router as realtime_router, publish_mutation
 
 logger = logging.getLogger("venflo")
 
@@ -91,6 +92,17 @@ app.include_router(capture_router)
 app.include_router(blueprint_router)
 app.include_router(assistant_router)
 app.include_router(reports_router)
+app.include_router(realtime_router)
+
+
+@app.middleware('http')
+async def project_change_events(request: Request, call_next):
+    response = await call_next(request)
+    try:
+        await publish_mutation(request, response)
+    except Exception:
+        logger.exception('Could not broadcast saved project change')
+    return response
 
 
 @app.exception_handler(StructureValidationError)

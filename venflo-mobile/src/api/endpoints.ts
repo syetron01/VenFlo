@@ -32,6 +32,7 @@ import type {
   SimulationAnalytics,
   SimulationCapabilities,
   SimulationConfig,
+  SimulationJob,
   SimulationRunOut,
   SimulationRunResult,
   UserOut,
@@ -138,7 +139,16 @@ export const simulationApi = {
     apiFetch<SimulationCapabilities>(`/simulation/projects/${projId}/capabilities`),
 
   create: (projId: number, config: SimulationConfig) =>
-    apiFetch<SimulationRunResult>(`/simulation/projects/${projId}/runs`, { method: 'POST', body: config }),
+    apiFetch<SimulationJob>(`/simulation/projects/${projId}/jobs`, { method: 'POST', body: config, timeoutMs: 30_000 }),
+
+  latestJob: (projId: number) =>
+    apiFetch<SimulationJob | null>(`/simulation/projects/${projId}/jobs/latest`, { timeoutMs: 15_000 }),
+
+  job: (projId: number, jobId: string) =>
+    apiFetch<SimulationJob>(`/simulation/projects/${projId}/jobs/${jobId}`, { timeoutMs: 15_000 }),
+
+  jobResult: (projId: number, jobId: string) =>
+    apiFetch<SimulationRunResult>(`/simulation/projects/${projId}/jobs/${jobId}/result`, { timeoutMs: 60_000 }),
 
   getAnalytics: (runId: number, includeTimesteps = false) =>
     apiFetch<SimulationAnalytics>(

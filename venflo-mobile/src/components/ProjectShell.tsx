@@ -6,6 +6,7 @@ import { setStatusBarHidden } from 'expo-status-bar';
 import ProjectOptionsPanel, { PANEL_TAB_HEIGHT, type WorkflowKey } from './ProjectOptionsPanel';
 import RotateIntroOverlay from './RotateIntroOverlay';
 import { isLandscape, lockLandscape } from '../utils/orientation';
+import ProjectLive from './ProjectLive';
 
 interface ProjectShellProps {
   projectId: number;
@@ -47,7 +48,10 @@ export default function ProjectShell({ projectId, active, children }: ProjectShe
   return (
     <View className="flex-1 bg-venflo-bg">
       {/* Top strip reserved for the notch tab so content never sits under it. */}
-      <View style={{ flex: 1, paddingTop: insets.top + PANEL_TAB_HEIGHT }}>{children}</View>
+      <View style={{ flex: 1, paddingTop: insets.top + PANEL_TAB_HEIGHT }}>
+        <ProjectLive projectId={projectId} focused={isFocused} />
+        {children}
+      </View>
 
       <ProjectOptionsPanel
         projectId={projectId}

@@ -161,6 +161,7 @@ export const exportRunAsync = createAsyncThunk(
 function payloadToAnalytics(data) {
   return {
     phase: data.phase || null,
+    stale: Boolean(data.stale),
     layout: data.layout || null,
     engine: data.engine || null,
     quality: data.quality || null,
@@ -215,6 +216,11 @@ const simulationSlice = createSlice({
   name: 'simulation',
   initialState,
   reducers: {
+    layoutChanged(state, { payload }) {
+      for (const run of state.runs[payload] || []) {
+        if (state.analytics[run.Sim_ID]) state.analytics[run.Sim_ID].stale = true;
+      }
+    },
     jobStatusUpdated(state, action) {
       const { projId, job } = action.payload;
       state.jobs ||= {};

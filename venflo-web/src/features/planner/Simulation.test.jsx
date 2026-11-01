@@ -102,6 +102,20 @@ describe('Background simulation jobs', () => {
     timesteps: { frames: [[1, 1], [2, 2]], prepared_frame: [1, 1], frame_times: [0, 1], dt: 0.1, stride: 10 },
     execution: { job_id: 'job-123', calculation_seconds: 20, diagnostics: [{ stage: 'packing', elapsed_s: 4 }] } };
 
+  it('uses simulated time for playback length and seek position', async () => {
+    simulationApi.create.mockResolvedValue({ ...recording,
+      timesteps: { frames: [[1, 1], [2, 2], [2, 2]], prepared_frame: [1, 1],
+        frame_times: [0.1, 2, 9], dt: 0.1, stride: 1 } });
+    renderSimulation();
+    await enterArrivalSetup();
+    fireEvent.click(screen.getByRole('button', { name: 'Run Simulation' }));
+    const slider = await screen.findByLabelText('Playback position');
+    await waitFor(() => expect(slider).toBeEnabled());
+    expect(slider).toHaveAttribute('max', '2');
+    fireEvent.change(slider, { target: { value: '1.5' } });
+    expect(slider).toHaveValue('2');
+  });
+
   it('shows real progress and delivers the completed recording to paused playback', async () => {
     simulationApi.create.mockResolvedValue(runningJob);
     simulationApi.job.mockResolvedValue({ ...runningJob, status: 'completed', stage: 'completed', run_id: 200 });

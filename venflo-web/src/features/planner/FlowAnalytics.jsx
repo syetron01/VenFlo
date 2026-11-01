@@ -113,7 +113,7 @@ export default function FlowAnalytics() {
   const selectedRun = projectRuns.find((r) => String(r.Sim_ID) === String(runId)) || null;
   const a = runId != null ? analytics[runId] || null : null;
   const report = a?.report || null;
-  const heatmap = a?.heatmap || null;
+  const heatmap = a?.stale ? null : a?.heatmap || null;
   const perMinute = a?.perMinute || [];
   const bottleneck = a?.bottleneck || report?.Far_Bottleneck || null;
   const agentCount = a?.agentCount ?? 0;
@@ -186,6 +186,7 @@ export default function FlowAnalytics() {
   return (
     <div>
       {/* ===== PAGE HEADER ===== */}
+      {a?.stale && <p role="status" className="mb-3 rounded-lg bg-amber-50 p-3 text-sm">Layout changed. These results describe an older layout. Run a new simulation to update the Heat Map.</p>}
       <div className="flex items-center justify-between mb-3.5">
         <div className="flex flex-col gap-[3px]">
           <div className="text-[11px] text-venflo-text-soft font-semibold">

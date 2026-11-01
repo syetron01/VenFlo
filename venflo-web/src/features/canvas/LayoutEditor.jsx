@@ -3,6 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { Stage, Layer, Group, Circle, Line, Rect } from 'react-konva';
 import { addPlacementAsync, removePlacementAsync, autoArrangeAsync, clearCanvasAsync, fetchPlacementsAsync, fetchProjects, updateProjectAsync, updatePlacement, setProjectVersion } from '../../store/projectSlice';
+import { sendPlacementPreview } from '../../utils/projectLive';
 import { clearFocus, setFocus, setPickMode } from '../../store/assistantSlice';
 import BlueprintVenue from './BlueprintVenue';
 import CanvasInteractionOverlay from './CanvasInteractionOverlay';
@@ -1638,6 +1639,8 @@ export default function LayoutEditor() {
                           if (e.evt.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
                           const delta = groupDelta(session.placements, dx, dy, session.delta || { x: 0, y: 0 });
                           session.delta = { x: delta.x, y: delta.y };
+                          sendPlacementPreview(id, session.placements.map((item) => ({ AsstP_ID: item.AsstP_ID,
+                            AsstP_X: item.AsstP_X + delta.x, AsstP_Y: item.AsstP_Y + delta.y })));
                           const nextInvalid=delta.valid===false?p.AsstP_ID:null;
                           if(session.invalid!==nextInvalid){session.invalid=nextInvalid;setDragInvalidId(nextInvalid);}
                           session.placements.forEach((item) => {

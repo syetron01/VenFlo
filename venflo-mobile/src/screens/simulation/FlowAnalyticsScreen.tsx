@@ -152,7 +152,7 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
     [placements, assets, snapshot]
   );
 
-  const heatmap = showHeatmap ? analytics?.heatmap ?? null : null;
+  const heatmap = showHeatmap && !analytics?.stale ? analytics?.heatmap ?? null : null;
 
   const worstCell = useMemo(() => {
     const grid = analytics?.heatmap?.grid;
@@ -203,6 +203,7 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
     <ProjectShell projectId={projectId} active="flow">
       <ScrollView className="flex-1" contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
         {banner ? <Banner tone={banner.tone} message={banner.message} onDismiss={() => setBanner(null)} /> : null}
+        {analytics?.stale ? <Banner tone="info" message="Layout changed. These results describe an older layout. Run a new simulation to update the Heat Map." /> : null}
 
         <View className="mb-3 flex-row items-center justify-between">
           <AppText variant="body-bold" className="text-[16px]">Heat Map</AppText>

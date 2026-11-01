@@ -217,8 +217,8 @@ test('egress preserves missing-data reasons, unreachable floor and actual trace 
   assert.equal(reviewHelpers.CHECK_LABELS.not_evaluated, 'Not assessed');
 });
 
-function simulationStore(api) {
-  const module = load('src/store/simulationSlice.ts', { '../api/endpoints': { simulationApi: api } });
+function simulationStore(api, globals = {}) {
+  const module = load('src/store/simulationSlice.ts', { '../api/endpoints': { simulationApi: api } }, globals);
   return { ...module, store: configureStore({ reducer: { simulation: module.default } }) };
 }
 
@@ -270,6 +270,53 @@ test('a newly created simulation is immediately available to the cached Heat Map
   assert.equal(lookups, 1);
   assert.equal(data.store.getState().simulation.runsByProject[7][0].Sim_ID, 30);
   assert.equal(data.store.getState().simulation.analyticsByRun[30].heatmap.grid[0], 2);
+});
+
+test('mobile simulation follows a background job through completion', async () => {
+  const calls = [];
+  const job = { id: 'run-1', status: 'running', stage: 'simulating', progress: { simulated_seconds: 5, horizon_seconds: 30 } };
+  const result = { run: { Sim_ID: 31 }, analytics: {}, metrics: {}, timesteps: { frames: [[1, 1]] } };
+  const data = simulationStore({
+    create: async () => job,
+    job: async () => { calls.push('poll'); return { ...job, status: 'completed' }; },
+    jobResult: async () => { calls.push('result'); return result; },
+  }, { setTimeout: (callback) => setImmediate(callback), clearTimeout: clearImmediate });
+  await data.store.dispatch(data.createRun({ projId: 7, config: {} }));
+  assert.deepEqual(calls, ['poll', 'result']);
+  assert.equal(data.store.getState().simulation.createStatusByProject[7], 'succeeded');
+  assert.equal(data.store.getState().simulation.runsByProject[7][0].Sim_ID, 31);
+});
+
+test('mobile simulation releases loading when the worker fails', async () => {
+  const job = { id: 'run-2', status: 'running', stage: 'simulating' };
+  const data = simulationStore({
+    create: async () => job,
+    job: async () => ({ ...job, status: 'timed_out', error: 'Calculation exceeded the time limit.' }),
+  }, { setTimeout: (callback) => setImmediate(callback), clearTimeout: clearImmediate });
+  await data.store.dispatch(data.createRun({ projId: 8, config: {} }));
+  const state = data.store.getState().simulation;
+  assert.equal(state.createStatusByProject[8], 'failed');
+  assert.match(state.createErrorsByProject[8], /time limit/);
+});
+
+test('mobile playback uses recorded times and stops after the last visible movement', () => {
+  const playback = load('src/screens/simulation/playbackTimeline.ts');
+  const timesteps = { frames: [[1, 1], [2, 2], [2, 2], [2, 2]], frame_times: [0.1, 1.7, 5.2, 8.9], dt: 0.1, stride: 5 };
+  const count = playback.playbackFrameCount(timesteps.frames);
+  assert.equal(count, 2);
+  assert.deepEqual(Array.from(playback.playbackFrameTimes(timesteps, count)), [0.1, 1.7]);
+  assert.equal(playback.playbackFrameCount([[1, 1], [], []]), 2);
+});
+
+test('mobile live previews update immediately and saved snapshots restore authoritative coordinates', () => {
+  const reducer = load('src/store/projectSlice.ts', { '../api/endpoints': { canvasApi: {}, projectApi: {} } }).default;
+  let state = reducer(undefined, { type: 'init' });
+  const snapshot = { project: { Proj_ID: 14, Owner_ID: 7 }, placements: [{ AsstP_ID: 21, AsstP_X: 1, AsstP_Y: 1 }] };
+  state = reducer(state, { type: 'projects/liveSnapshot', payload: snapshot });
+  state = reducer(state, { type: 'projects/livePreview', payload: { project_id: 14, placements: [{ AsstP_ID: 21, AsstP_X: 4.5 }] } });
+  assert.equal(state.placements[14][0].AsstP_X, 4.5);
+  state = reducer(state, { type: 'projects/liveSnapshot', payload: snapshot });
+  assert.equal(state.placements[14][0].AsstP_X, 1);
 });
 
 test('changing occupancy invalidates the previous check for only that project', () => {

@@ -303,6 +303,18 @@ export interface Timesteps {
   frames: number[][];
   dt: number;
   stride: number;
+  frame_times?: number[];
+  prepared_frame?: number[];
+}
+
+export interface SimulationJob {
+  id: string;
+  status: 'queued' | 'running' | 'saving' | 'cancelling' | 'completed' | 'failed' | 'cancelled' | 'timed_out' | 'interrupted';
+  stage: string;
+  error?: string | null;
+  run_id?: number | null;
+  progress?: { simulated_seconds?: number; horizon_seconds?: number; active_agents?: number; pending_agents?: number; exited_agents?: number };
+  connection_error?: string;
 }
 
 export interface ZoneAnchors {
@@ -387,6 +399,7 @@ export interface SimulationLayout {
 }
 
 export interface SimulationRunResult {
+  stale?: boolean;
   layout?: SimulationLayout | null;
   quality?: SimulationQuality | null;
   engine?: string | null;
@@ -511,6 +524,7 @@ export interface FlowAnalyticsOut {
  * Far_* report row plus the stored engine payload and integrity metrics.
  */
 export interface SimulationAnalytics extends FlowAnalyticsOut {
+  stale?: boolean;
   layout?: SimulationLayout | null;
   quality?: SimulationQuality | null;
   engine?: string | null;

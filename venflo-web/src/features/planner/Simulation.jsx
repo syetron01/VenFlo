@@ -20,6 +20,7 @@ import { fetchNotifications } from '../../store/notificationSlice';
 import { resolveVenueGeometry } from '../../utils/venueGeometry';
 import { runCaveats } from '../../utils/runCaveats';
 import { setSimulationRecording, simulationDebug, startSimulationDebug, summarizeRecording } from './simulationDebug';
+import { playbackFrameCount } from './playbackTimeline';
 
 /* Canonical scenario vocabulary (asset-driven rework) plus the legacy phase
  * names the engine still resolves, so runs recorded before the rework render
@@ -279,19 +280,20 @@ export default function Simulation() {
   }, [id, isFree]);
 
   /* ---- Playback: advance frame index on an interval ---- */
-  const timesteps = run?.timesteps;
+  const timesteps = run?.stale ? null : run?.timesteps;
+  const visibleFrameCount = useMemo(() => playbackFrameCount(timesteps?.frames || []), [timesteps]);
   const frameTimes = useMemo(() => {
     const interval = Number(timesteps?.stride) * Number(timesteps?.dt);
     const fallback = Number.isFinite(interval) && interval > 0 ? interval : 0.5;
     let previous = 0;
-    return timesteps?.frames?.map((_, index) => {
+    return timesteps?.frames?.slice(0, visibleFrameCount).map((_, index) => {
       const provided = timesteps.frame_times?.[index];
       const time = typeof provided === 'number' && Number.isFinite(provided) && provided >= previous
         ? provided : previous + fallback;
       previous = time;
       return time;
     }) || [];
-  }, [timesteps]);
+  }, [timesteps, visibleFrameCount]);
   useEffect(() => {
     if (!playing) return undefined;
     if (!frameTimes.length) {
@@ -520,7 +522,7 @@ export default function Simulation() {
   const isAtZone = (x, y) => zoneCenters.some(([cx, cy]) => (x - cx) ** 2 + (y - cy) ** 2 <= 36);
   const activeDots = frame.length / 2;
   const simSeconds = stepIndex ? frameTimes[stepIndex - 1] || 0 : 0;
-  const totalFrames = timesteps?.frames?.length || 0;
+  const totalFrames = visibleFrameCount;
   const runSeconds = frameTimes.at(-1) || 0;
   /* Seated occupants are drawn but are not walkers, so the on-canvas counter
      reads the nearest chart snapshot rather than implying every dot is moving. */
@@ -694,6 +696,7 @@ export default function Simulation() {
               <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Playback</div>
               <div className="text-[13px] font-bold text-venflo-blue">{formatSimTime(simSeconds)} <span className="text-venflo-text-soft font-semibold">/ {formatSimTime(runSeconds)}</span></div>
             </div>
+            {run?.stale && <p role="status" className="mb-2 text-sm text-amber-700">Layout changed. Run a new simulation to update playback.</p>}
             <p className="text-[10.5px] text-venflo-text-soft mb-2">
               {run
                 ? <>Recorded run of the <b className="text-venflo-text">{run.phase}</b> phase — {formatSimTime(runSeconds)} of simulated time. Each phase is simulated on its own; this bar is not an event-day agenda.</>
@@ -709,12 +712,18 @@ export default function Simulation() {
             )}
             <div className="relative h-[18px]">
               <div className="absolute top-[8px] left-0 right-0 h-1 bg-venflo-border rounded" />
-              <div className="absolute top-[8px] left-0 h-1 bg-venflo-blue rounded" style={{ width: `${totalFrames ? (stepIndex / totalFrames) * 100 : 0}%` }} />
+              <div className="absolute top-[8px] left-0 h-1 bg-venflo-blue rounded" style={{ width: `${runSeconds ? (simSeconds / runSeconds) * 100 : 0}%` }} />
               <input
                 aria-label="Playback position" disabled={!run || isRunning}
-                type="range" min="0" max={totalFrames} step="1"
-                value={Math.min(Math.round(stepIndex), totalFrames)}
-                onChange={(e) => { const target = Number(e.target.value); simulationDebug('playback.seek', { runId: preparedRunId, from: stepIndex, to: target }); setPlaying(false); setStepIndex(target); }}
+                type="range" min="0" max={runSeconds || 1} step="any"
+                value={Math.min(simSeconds, runSeconds || 1)}
+                onChange={(e) => {
+                  const seconds = Number(e.target.value);
+                  const target = seconds <= 0 ? 0 : Math.min(totalFrames, frameTimes.findIndex((time) => time >= seconds) + 1 || totalFrames);
+                  simulationDebug('playback.seek', { runId: preparedRunId, from: stepIndex, to: target, seconds });
+                  setPlaying(false);
+                  setStepIndex(target);
+                }}
                 className="absolute top-0 left-0 w-full h-full opacity-0 cursor-pointer"
               />
             </div>

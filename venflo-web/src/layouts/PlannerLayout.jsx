@@ -6,6 +6,7 @@ import { fetchProjects } from '../store/projectSlice';
 import { fetchAssets, fetchVenueTypes } from '../store/assetSlice';
 import { fetchRules, fetchArticles, fetchGuidelines, fetchOccupancyFactors } from '../store/complianceSlice';
 import { fetchNotifications } from '../store/notificationSlice';
+import ProjectLive from '../components/ProjectLive';
 
 /* ---------- Top navbar: the three top-level destinations ---------- */
 const topnavLinks = [
@@ -405,6 +406,7 @@ export default function PlannerLayout() {
 
         {/* Page content */}
         <main className={`flex-1 min-h-0 ${isEditorPage ? 'planner-editor-main overflow-hidden' : 'overflow-auto'}`} style={isEditorPage ? undefined : { padding: isWorkflowPage ? '20px 24px' : '28px 32px' }}>
+          <ProjectLive projectId={id} editing={isEditorPage} />
           <Outlet />
         </main>
       </div>

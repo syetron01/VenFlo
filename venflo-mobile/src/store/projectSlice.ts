@@ -120,7 +120,26 @@ export const fetchProjectStats = createAsyncThunk(
 const projectSlice = createSlice({
   name: 'projects',
   initialState,
-  reducers: {},
+  reducers: {
+    liveGeometry(state, { payload }) {
+      const project = state.projects.find((p) => p.Proj_ID === payload.project_id);
+      if (project) project.Proj_CustomDimensions = payload.geometry;
+      if (state.currentProject && state.currentProject.Proj_ID === payload.project_id) state.currentProject.Proj_CustomDimensions = payload.geometry;
+    },
+    liveSnapshot(state, { payload }) {
+      const project = normalizeProject(payload.project);
+      state.currentProject = project;
+      const index = state.projects.findIndex((p) => p.Proj_ID === project.Proj_ID);
+      if (index >= 0) state.projects[index] = project;
+      state.placements[project.Proj_ID] = payload.placements;
+    },
+    livePreview(state, { payload }) {
+      for (const update of payload.placements) {
+        const placement = state.placements[payload.project_id]?.find((p) => p.AsstP_ID === update.AsstP_ID);
+        if (placement) Object.assign(placement, update);
+      }
+    },
+  },
   extraReducers: (builder) => {
     builder
       .addCase(fetchProjects.pending, (state) => {

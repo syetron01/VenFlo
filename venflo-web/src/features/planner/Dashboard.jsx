@@ -3,7 +3,6 @@ import { useSelector, useDispatch } from 'react-redux';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { createProjectAsync, autoArrangeAsync } from '../../store/projectSlice';
 import { resolveVenueGeometry } from '../../utils/venueGeometry';
-import './Dashboard.css';
 
 /**
  * Planner dashboard.
@@ -25,6 +24,19 @@ const WATCH = 60;
 
 const band = (score) =>
   score == null ? 'unchecked' : score >= CLEAR ? 'clear' : score >= WATCH ? 'watch' : 'fail';
+
+const BAND_TEXT = {
+  clear: 'text-venflo-green',
+  watch: 'text-venflo-accent',
+  fail: 'text-venflo-red',
+  unchecked: 'text-venflo-text-soft',
+};
+
+const BAND_BAR = {
+  clear: 'bg-venflo-green',
+  watch: 'bg-venflo-accent',
+  fail: 'bg-venflo-red',
+};
 
 const BAND_INK = {
   clear: '#1E8E5A',
@@ -193,7 +205,6 @@ export default function Dashboard() {
   const { venueTypes } = useSelector((state) => state.assets);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [venueFilter, setVenueFilter] = useState('all');
 
   // "+ New Project" on the Projects page links here with ?new=1. It used to
   // point at /planner/projects/new, which has no route and silently bounced
@@ -239,35 +250,170 @@ export default function Dashboard() {
 
   const loading = projectStatus === 'loading' && projects.length === 0;
 
-  const visibleVenues = triaged.filter((p) => venueFilter === 'all' || (venueFilter === 'review' && p.Proj_ComplianceScore != null && p.Proj_ComplianceScore < CLEAR) || (venueFilter === 'unchecked' && p.Proj_ComplianceScore == null));
   return (
-    <div className="vd-dashboard">
-      <nav className="vd-mobile-nav" aria-label="Workspace"><Link to="/planner/dashboard" aria-current="page">Overview</Link><Link to="/planner/projects">Projects</Link><Link to="/planner/settings/account">Settings</Link></nav>
-      <header className="vd-header"><div><h1>{greeting()}{currentUser?.User_FirstName ? ', ' + currentUser.User_FirstName : ''}.</h1><p>Let's get your next event ready.</p></div><button className="vd-button vd-button--primary" onClick={() => setShowCreateModal(true)}><IconDraw size={18} />Create new project</button></header>
-      <div className="vd-summary" aria-label="Venue overview">
-        <Stat label="Active venues" icon={<IconVenues />} value={active.length} sub={userProjects.length + ' projects in total'} />
-        <Stat label="Average compliance" icon={<IconShield />} value={avgCompliance == null ? '—' : avgCompliance + '%'} sub={checked.length ? checked.length + ' checked venues' : 'No checks run yet'} tone={avgCompliance == null ? 'muted' : band(avgCompliance)} />
-        <Stat label="Need review" icon={<IconAlert size={15} />} value={attention.length} sub="Below the 80% threshold" tone={attention.length ? 'fail' : 'muted'} />
-        <Stat label="Never checked" icon={<IconUnmeasured />} value={unchecked.length} sub="Awaiting their first check" tone={unchecked.length ? 'watch' : 'muted'} />
+    <div className="pb-10">
+      {/* ===== Header: who you are, what needs you, and the way in ===== */}
+      <header className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-venflo-border pb-5">
+        <div className="min-w-0">
+          <h1 className="text-[24px] font-bold leading-tight text-venflo-text">
+            {greeting()}
+            {currentUser?.User_FirstName ? `, ${currentUser.User_FirstName}` : ''}.
+          </h1>
+          <p className="mt-1.5 text-[13.5px] leading-relaxed text-venflo-text-soft">
+            <Triage total={active.length} attention={attention.length} unchecked={unchecked.length} loading={loading} />
+          </p>
+          {nextEvent && (
+            <p className="mt-2 font-mono text-[11px] uppercase tracking-[0.1em] text-venflo-text-soft">
+              Next event · {nextEvent.project.Proj_Name} · {whenLabel(nextEvent.days)}
+            </p>
+          )}
+        </div>
+
+        <button
+          onClick={() => setShowCreateModal(true)}
+          className="flex shrink-0 items-center gap-2 rounded-lg bg-venflo-blue px-[18px] py-[11px] text-[13px] font-bold text-white transition-colors hover:bg-venflo-blue-light"
+        >
+          Create new project
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path d="M2 6h8M6 2l4 4-4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+      </header>
+
+      {/* ===== Overview ===== */}
+      <p className="mb-3 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-text-soft">
+        Overview
+      </p>
+      <div className="mb-7 grid gap-4 sm:grid-cols-3">
+        <Stat label="Active venues" icon={<IconVenues />} value={active.length}
+              sub={`${userProjects.length} in total`} />
+        <Stat
+          label="Avg. compliance"
+          icon={<IconShield />}
+          value={avgCompliance == null ? '—' : `${avgCompliance}%`}
+          sub={checked.length ? `across ${checked.length} of ${active.length} checked` : 'no checks run yet'}
+          tone={avgCompliance == null ? 'muted' : band(avgCompliance)}
+        />
+        <Stat
+          label="Never checked"
+          icon={<IconUnmeasured />}
+          value={unchecked.length}
+          sub={unchecked.length ? 'run a violation check' : 'every venue is measured'}
+          tone={unchecked.length ? 'watch' : 'clear'}
+        />
       </div>
-      <div className="vd-workspace">
-        <section className="vd-venues" aria-labelledby="venues-heading">
-          <div className="vd-section-heading"><div><h2 id="venues-heading">Your venues</h2><p>Review the layouts that need you first.</p></div><Link className="vd-text-link" to="/planner/projects">All projects <span aria-hidden="true">↗</span></Link></div>
-          <div className="vd-filters" role="group" aria-label="Filter venues">{[['all', 'All active', active.length], ['review', 'Needs review', attention.length], ['unchecked', 'Unchecked', unchecked.length]].map(([value, label, count]) => <button key={value} type="button" aria-pressed={venueFilter === value} onClick={() => setVenueFilter(value)}>{label}{' '}<span>{count}</span></button>)}</div>
-          <div className="vd-venue-list" aria-live="polite">
-            {loading && <div className="vd-loading" role="status">Loading your venues…</div>}
-            {!loading && visibleVenues.slice(0, 4).map((p) => <VenueCard key={p.Proj_ID} project={p} venueTypes={venueTypes} />)}
-            {!loading && visibleVenues.length === 0 && <div className="vd-empty"><IconDraw size={32} /><h3>{active.length ? 'No venues in this view' : 'Make room for your next event'}</h3><p>{active.length ? 'Try another filter to see your active venues.' : 'Create a project, arrange the floor, and review its measurements in one place.'}</p><button className="vd-button" onClick={() => active.length ? setVenueFilter('all') : setShowCreateModal(true)}>{active.length ? 'Show all active venues' : 'Create your first project'}</button></div>}
-          </div><div className="vd-triage"><IconInfo size={16} /><p><Triage total={active.length} attention={attention.length} unchecked={unchecked.length} loading={loading} /></p></div>
+
+      {/* ===== Venues, worst first ===== */}
+      <div className="mb-3 flex items-center justify-between">
+        <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-text-soft">
+          Venues · needing attention first
+        </p>
+        <Link to="/planner/projects"
+              className="rounded-lg border border-venflo-border bg-white px-3.5 py-2 text-xs font-semibold text-venflo-text hover:bg-[#F7F8FC]">
+          View all
+        </Link>
+      </div>
+
+      <div className="mb-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {loading && [0, 1, 2].map((i) => (
+          <div key={i} className="h-[290px] animate-pulse rounded-xl border border-venflo-border bg-white" />
+        ))}
+
+        {!loading && triaged.slice(0, 3).map((p) => (
+          <VenueCard key={p.Proj_ID} project={p} venueTypes={venueTypes} />
+        ))}
+
+        {!loading && triaged.length === 0 && (
+          <div className="rounded-xl border border-dashed border-venflo-gray-300 bg-white p-8 text-center sm:col-span-2 lg:col-span-3">
+            <p className="text-[14px] font-bold text-venflo-text">No active venues</p>
+            <p className="mx-auto mt-1.5 max-w-sm text-[12.5px] leading-relaxed text-venflo-text-soft">
+              Create a project to draw a room, place its assets, and have every move measured against
+              RA 9514 as you go.
+            </p>
+            <button
+              onClick={() => setShowCreateModal(true)}
+              className="mt-4 rounded-lg bg-venflo-blue px-5 py-2.5 text-[13px] font-bold text-white hover:bg-venflo-blue-light"
+            >
+              Create your first project
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* ===== Activity and alerts ===== */}
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+        {/* Driven by the user's real notifications. This was previously five
+            hardcoded entries naming a teammate and projects that do not exist
+            in the database. */}
+        <section className="rounded-xl border border-venflo-border bg-white p-5">
+          <p className="mb-1 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-text-soft">
+            Recent activity
+          </p>
+          {recentActivity.map((n) => (
+            <div key={n.Notif_ID} className="flex items-start gap-3 border-b border-venflo-border py-3 last:border-b-0 last:pb-0">
+              <span className={`mt-[6px] h-2 w-2 shrink-0 rounded-full ${
+                n.Notif_Type === 'critical' ? 'bg-venflo-red'
+                  : n.Notif_Type === 'warning' ? 'bg-venflo-accent' : 'bg-venflo-blue'
+              }`} />
+              <p className="flex-1 text-[12.5px] leading-relaxed text-venflo-text">
+                <b>{n.Notif_Title}</b> — {n.Notif_Message}
+              </p>
+              <span className="ml-auto shrink-0 font-mono text-[10.5px] text-venflo-text-soft">
+                {ago(n.Notif_CreatedAt) || ''}
+              </span>
+            </div>
+          ))}
+          {recentActivity.length === 0 && (
+            <p className="py-6 text-center text-[12.5px] text-venflo-text-soft">
+              Nothing yet. Activity appears here as you check and simulate your venues.
+            </p>
+          )}
         </section>
-        <aside className="vd-agenda" aria-label="Upcoming event and activity">
-          <section className="vd-next-event"><div className="vd-section-heading"><h2>Up next</h2><IconVenues size={19} /></div>
-            {nextEvent ? <><div className="vd-event-date">{new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' }).format(new Date(nextEvent.project.Proj_EventDate + 'T12:00:00'))}<span>{whenLabel(nextEvent.days)}</span></div><h3>{nextEvent.project.Proj_Name}</h3><p>{nextEvent.project.Proj_VenueName || 'Venue not named'}</p><Link className="vd-event-link" to={'/planner/projects/' + nextEvent.project.Proj_ID + '/editor'}>Open event plan <span aria-hidden="true">↗</span></Link></> : <><h3>Your next event starts here.</h3><p>Add an event date to a project and its upcoming deadline will appear here.</p><Link className="vd-event-link" to="/planner/projects">Go to projects <span aria-hidden="true">↗</span></Link></>}
-          </section>
-          <section className="vd-activity"><div className="vd-section-heading"><h2>Recent activity</h2><Link className="vd-text-link" to="/planner/notifications">View all</Link></div>{recentActivity.length ? <ol>{recentActivity.map((n) => <li key={n.Notif_ID}><span className={'vd-activity-dot vd-activity-dot--' + n.Notif_Type} /><div><h3>{n.Notif_Title}</h3><p>{n.Notif_Message}</p><time>{ago(n.Notif_CreatedAt) || ''}</time></div></li>)}</ol> : <p className="vd-quiet-empty">Your checks and simulations will appear here as you work.</p>}</section>
-        </aside>
+
+        {/* Previously an "AI Insight Feed" of three hardcoded cards: an invented
+            "14% flow improvement" proposal, a fabricated Hall C fire code
+            violation, and a tip pointing at a PDF export that does not exist.
+            Nothing generated any of it. */}
+        <section className="rounded-xl border border-venflo-border bg-white p-5">
+          <div className="mb-3 flex items-center justify-between">
+            <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-text-soft">
+              Alerts
+            </p>
+            <Link to="/planner/notifications" className="text-[11px] font-bold text-venflo-blue hover:underline">
+              View all
+            </Link>
+          </div>
+
+          {openAlerts.map((n) => {
+            const critical = n.Notif_Type === 'critical';
+            return (
+              <div key={n.Notif_ID}
+                   className={`mb-3 rounded-lg p-3.5 last:mb-0 ${critical ? 'bg-venflo-red-tint' : 'bg-venflo-blue-tint'}`}>
+                <p className={`mb-1.5 flex items-center gap-2 text-[12.5px] font-bold ${critical ? 'text-venflo-red' : 'text-venflo-blue'}`}>
+                  {critical ? <IconAlert /> : <IconInfo />}
+                  {n.Notif_Title}
+                </p>
+                <p className="mb-2.5 text-xs leading-relaxed text-venflo-text-soft">{n.Notif_Message}</p>
+                {n.Notif_ActionLink && (
+                  <Link to={n.Notif_ActionLink}
+                        className={`text-xs font-bold ${critical ? 'text-venflo-red' : 'text-venflo-blue'}`}>
+                    {n.Notif_Action || 'View'} →
+                  </Link>
+                )}
+              </div>
+            );
+          })}
+
+          {openAlerts.length === 0 && (
+            <div className="rounded-lg bg-venflo-navy-tint p-3.5">
+              <p className="text-[11.5px] leading-relaxed text-venflo-blue">
+                No open alerts. Run a compliance check on a venue and its findings land here.
+              </p>
+            </div>
+          )}
+        </section>
       </div>
-      <section className="vd-alerts" aria-labelledby="alerts-heading"><div className="vd-section-heading"><h2 id="alerts-heading">Open alerts <span>{openAlerts.length}</span></h2><Link className="vd-text-link" to="/planner/notifications">View notifications <span aria-hidden="true">↗</span></Link></div>{openAlerts.length ? openAlerts.map((n) => <div key={n.Notif_ID} className={'vd-alert vd-alert--' + n.Notif_Type}><IconAlert size={19} /><div><h3>{n.Notif_Title}</h3><p>{n.Notif_Message}</p></div>{n.Notif_ActionLink && <Link to={n.Notif_ActionLink}>{n.Notif_Action || 'View'} <span aria-hidden="true">↗</span></Link>}</div>) : <div className="vd-alert vd-alert--empty"><IconShield size={23} /><div><h3>No open alerts</h3><p>New findings from your venue checks will appear here.</p></div></div>}</section>
+
       {showCreateModal && (
         <CreateProjectModal
           venueTypes={venueTypes}
@@ -309,7 +455,24 @@ function Triage({ total, attention, unchecked, loading }) {
 }
 
 function Stat({ label, icon, value, sub, tone = 'muted' }) {
-  return <div className={'vd-stat vd-stat--' + tone}><div className="vd-stat-label">{icon}<span>{label}</span></div><div className="vd-stat-value">{value}</div><p>{sub}</p></div>;
+  const valueColor = tone === 'fail' ? 'text-venflo-red'
+    : tone === 'watch' ? 'text-venflo-accent'
+      : tone === 'clear' ? 'text-venflo-green'
+        : 'text-venflo-text';
+  return (
+    <div className="rounded-xl border border-venflo-border bg-white px-5 py-[18px]">
+      <div className="mb-3.5 flex items-center justify-between">
+        <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
+          {label}
+        </span>
+        <span className="flex h-7 w-7 items-center justify-center rounded-[7px] bg-venflo-navy-tint text-venflo-blue">
+          {icon}
+        </span>
+      </div>
+      <p className={`text-[28px] font-bold leading-none tracking-[-0.02em] ${valueColor}`}>{value}</p>
+      {sub && <p className="mt-2 font-mono text-[10.5px] text-venflo-text-soft">{sub}</p>}
+    </div>
+  );
 }
 
 /**
@@ -365,11 +528,62 @@ function VenueCard({ project, venueTypes }) {
   const tone = band(score);
   const checkedAt = ago(project.Proj_LastCheckedAt);
 
-  return <Link to={'/planner/projects/' + project.Proj_ID + '/editor'} className="vd-venue">
-    <div className="vd-venue-plan">{room ? <><MiniPlan {...room} tone={tone} /><span>{room.width.toFixed(1)} × {room.height.toFixed(1)} m</span></> : <div className="vd-no-plan"><IconDraw size={25} /><span>Set up geometry</span></div>}</div>
-    <div className="vd-venue-detail"><div className="vd-venue-title"><h3>{project.Proj_Name}</h3><span className={'vd-status vd-status--' + tone}>{tone === 'unchecked' ? 'Unchecked' : tone === 'clear' ? 'Above threshold' : 'Needs review'}</span></div><p>{project.Proj_VenueName || 'No venue named'}</p><div className="vd-venue-meta"><span>{project.Proj_Occupancy ? project.Proj_Occupancy + ' guests' : 'Occupancy not set'}</span><span>{checkedAt ? 'Checked ' + checkedAt : 'No check recorded'}</span></div></div>
-    <div className={'vd-venue-score vd-venue-score--' + tone}><strong>{score == null ? '—' : Math.round(score) + '%'}</strong><span>Compliance</span></div><svg className="vd-venue-arrow" width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5" {...stroke} /></svg>
-  </Link>;
+  return (
+    <Link
+      to={`/planner/projects/${project.Proj_ID}/editor`}
+      className="group block overflow-hidden rounded-xl border border-venflo-border bg-white transition-colors hover:border-venflo-blue"
+    >
+      <div className="relative h-[158px] border-b border-venflo-border bg-[#FBFBFD] p-4">
+        {room ? (
+          <>
+            <MiniPlan {...room} tone={tone} />
+            <span className="absolute bottom-2 left-4 font-mono text-[10px] text-venflo-text-soft">
+              {room.width.toFixed(1)} × {room.height.toFixed(1)} m
+            </span>
+          </>
+        ) : (
+          <p className="grid h-full place-items-center font-mono text-[10.5px] uppercase tracking-[0.12em] text-venflo-text-soft">
+            Geometry not set
+          </p>
+        )}
+      </div>
+
+      <div className="p-4">
+        <p className="truncate text-sm font-bold leading-tight text-venflo-text">{project.Proj_Name}</p>
+        <p className="mt-1 truncate text-[11.5px] text-venflo-text-soft">
+          {project.Proj_VenueName || 'No venue named'}
+        </p>
+
+        <div className="mt-3.5 flex items-baseline justify-between gap-2">
+          <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
+            Compliance
+          </span>
+          <span className={`font-mono text-[12.5px] font-bold ${BAND_TEXT[tone]}`}>
+            {score == null ? 'Not measured' : `${Math.round(score)}%`}
+          </span>
+        </div>
+
+        {/* An unmeasured venue gets hatching, not a bar. A filled track would
+            claim a reading the engine has never taken. */}
+        <div className="mt-1.5 h-1.5 overflow-hidden rounded bg-venflo-gray-100">
+          {score == null ? (
+            <div className="h-full w-full" style={{
+              backgroundImage: 'repeating-linear-gradient(45deg, #CDD1DC 0 3px, transparent 3px 7px)',
+            }} />
+          ) : (
+            <div className={`h-full rounded ${BAND_BAR[tone]}`}
+                 style={{ width: `${Math.max(2, Math.min(100, score))}%` }} />
+          )}
+        </div>
+
+        <p className="mt-2.5 font-mono text-[10px] text-venflo-text-soft">
+          {project.Proj_Occupancy ? `${project.Proj_Occupancy} guests` : 'occupancy not set'}
+          {' · '}
+          {checkedAt ? `checked ${checkedAt}` : 'never checked'}
+        </p>
+      </div>
+    </Link>
+  );
 }
 
 /* ----------------------------------------------------------------- modal */

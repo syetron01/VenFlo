@@ -238,7 +238,7 @@ export default function PlannerLayout() {
   };
 
   return (
-    <div className={'relative flex h-dvh bg-venflo-bg' + ((location.pathname === '/planner' || location.pathname === '/planner/dashboard') ? ' planner-shell--dashboard' : '')} style={{ fontFamily: "'Inter', -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" }}>
+    <div className="relative flex h-dvh bg-venflo-bg" style={{ fontFamily: "'Inter', -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" }}>
       {/* ========== SIDEBAR ========== */}
       {!isWorkflowPage ? (
         /* Standard sidebar — 220px, white, Dashboard/Projects/Notifications pages */

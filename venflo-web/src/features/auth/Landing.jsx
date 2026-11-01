@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import LandingDepth from './LandingDepth';
 import './Landing.css';
 
 /* The seven rules the engine actually enforces, mirroring the FireCodeRule
@@ -20,21 +21,25 @@ const STAGES = [
     name: 'Capture',
     title: 'Photograph four corners',
     body: 'Stand in each corner of the room and shoot. VenFlo returns a scaled 2D plan with the walls and openings placed.',
+    tier: 'Premium',
   },
   {
     name: 'Place',
     title: 'Arrange the floor',
     body: 'Drag tables, booths, and stages onto the plan, or hand the room to the constraint solver and adjust what it proposes.',
+    tier: 'Free + Premium tools',
   },
   {
     name: 'Check',
     title: 'Read the violations',
     body: 'Every move re-runs the rule engine. Flags land on the plan at the spot that caused them, with the measurement that failed.',
+    tier: 'Free',
   },
   {
     name: 'Export',
     title: 'Export the preliminary report',
     body: 'Produce the preliminary RA 9514 compliance report as a PDF. Each finding carries its code section, its threshold, and the value measured on your plan.',
+    tier: 'Premium',
   },
 ];
 
@@ -167,11 +172,17 @@ function PlanFigure() {
 export default function Landing() {
   return (
     <div className="lp">
+      <a className="lp-skip" href="#main-content">Skip to content</a>
       <header className="lp-shell">
         <nav className="lp-nav">
           <div className="lp-brand">
             <span className="lp-wordmark">VenFlo</span>
             <span className="lp-tag">Sheet A-001 · Scale 1:100</span>
+          </div>
+          <div className="lp-nav-links" aria-label="Page sections">
+            <a href="#workflow">How it works</a>
+            <a href="#rules">The rules</a>
+            <a href="#pricing">Pricing</a>
           </div>
           <div className="lp-nav-actions">
             <Link to="/login" className="lp-btn lp-btn--ghost">Log in</Link>
@@ -180,7 +191,7 @@ export default function Landing() {
         </nav>
       </header>
 
-      <main>
+      <main id="main-content">
         {/* Hero */}
         <section className="lp-shell lp-hero">
           <div className="lp-hero-copy">
@@ -193,8 +204,9 @@ export default function Landing() {
             </p>
             <div className="lp-hero-actions">
               <Link to="/register" className="lp-btn lp-btn--primary lp-btn--lg">Start a floor plan</Link>
-              <Link to="/login" className="lp-btn lp-btn--ghost lp-btn--lg">Log in</Link>
+              <a href="#workflow" className="lp-btn lp-btn--ghost lp-btn--lg">See how it works <span aria-hidden="true">↘</span></a>
             </div>
+            <p className="lp-hero-footnote">Built for event planners working with the Fire Code of the Philippines.</p>
           </div>
 
           <figure className="lp-figure">
@@ -226,8 +238,32 @@ export default function Landing() {
           </figure>
         </section>
 
+        {/* A venue in the real world, paired with the plan it becomes. */}
+        <section className="lp-showcase" aria-labelledby="showcase-title">
+          <div className="lp-shell lp-showcase-shell">
+            <div className="lp-showcase-topline">
+              <span className="lp-tag">From venue to verified layout</span>
+              <span className="lp-tag">Spatial planning / 01</span>
+            </div>
+            <div className="lp-showcase-frame">
+              <img src="/images/event-hall-editorial.png" alt="An event hall with tables, clear floor space, and visible exits" loading="lazy" />
+              <div className="lp-showcase-grid" aria-hidden="true" />
+              <LandingDepth />
+              <div className="lp-showcase-corner lp-showcase-corner--tl" aria-hidden="true" />
+              <div className="lp-showcase-corner lp-showcase-corner--br" aria-hidden="true" />
+              <div className="lp-showcase-copy">
+                <span className="lp-tag">The room is the starting point</span>
+                <h2 id="showcase-title">See the space.<br /><em>Plan the flow.</em></h2>
+                <p>Turn a venue into a working floor plan, then see how each table, aisle, and exit changes the measurements.</p>
+              </div>
+              <div className="lp-showcase-measure" aria-hidden="true"><span>EXIT PATH</span><strong>30.0 m max</strong></div>
+            </div>
+            <p className="lp-showcase-caption">Concept image illustrating an event venue. Measurements shown are VenFlo design examples, not measurements of this photograph.</p>
+          </div>
+        </section>
+
         {/* The schedule */}
-        <section className="lp-shell lp-section">
+        <section className="lp-shell lp-section" id="rules">
           <div className="lp-divider"><span className="lp-tag">Compliance schedule</span></div>
 
           <div className="lp-section-head">
@@ -267,15 +303,15 @@ export default function Landing() {
         </section>
 
         {/* Inverted sheet — the sequence */}
-        <section className="lp-paper">
+        <section className="lp-paper" id="workflow">
           <div className="lp-shell lp-section">
             <div className="lp-divider"><span className="lp-tag">Sequence</span></div>
 
             <div className="lp-section-head">
-              <h2 className="lp-h2">From an empty room to a filed report</h2>
+              <h2 className="lp-h2">From an empty room to a preliminary report</h2>
               <p className="lp-section-note">
-                Four stages, in order. Nothing is locked — the solver proposes, you decide, and
-                the engine re-checks whatever you change.
+                Four stages, in order. Free gives you a floor plan and live checks;
+                Premium adds capture, solver tools, simulation, and export.
               </p>
             </div>
 
@@ -285,9 +321,57 @@ export default function Landing() {
                   <div className="lp-stage-name">{s.name}</div>
                   <h3 className="lp-stage-title">{s.title}</h3>
                   <p className="lp-stage-body">{s.body}</p>
+                  <span className="lp-stage-tier">{s.tier}</span>
                 </li>
               ))}
             </ol>
+          </div>
+        </section>
+
+        {/* The tier split is real; the price is an illustrative launch figure. */}
+        <section className="lp-shell lp-section lp-pricing" id="pricing">
+          <div className="lp-divider"><span className="lp-tag">Pricing</span></div>
+          <div className="lp-section-head">
+            <h2 className="lp-h2">Start with the plan. Add the deeper analysis when you need it.</h2>
+            <p className="lp-section-note">Two ways to work with the same measured floor plan. The Premium amount below is a sample price while billing is being prepared.</p>
+          </div>
+          <div className="lp-pricing-grid">
+            <article className="lp-price-card">
+              <div className="lp-price-top"><span className="lp-tag">For getting started</span><h3>Free</h3><p>Draw and check a venue before committing to a layout.</p></div>
+              <div className="lp-price-amount"><strong>₱0</strong><span>/ month</span></div>
+              <Link to="/register" className="lp-btn lp-btn--ghost lp-price-action">Start for free <span aria-hidden="true">↗</span></Link>
+              <ul className="lp-price-list">
+                <li>Up to 2 active projects</li>
+                <li>Standard floor plan and asset tools</li>
+                <li>Live fire-code checks and violation details</li>
+                <li>Fire Code knowledge base</li>
+              </ul>
+            </article>
+            <article className="lp-price-card lp-price-card--premium">
+              <div className="lp-price-top"><span className="lp-tag">For full event planning</span><h3>Premium</h3><p>Capture, simulate, and prepare a report from the same plan.</p></div>
+              <div className="lp-price-amount"><strong>₱499</strong><span>/ month <small>sample price</small></span></div>
+              <Link to="/register" className="lp-btn lp-btn--primary lp-price-action">Create an account <span aria-hidden="true">↗</span></Link>
+              <ul className="lp-price-list">
+                <li>Unlimited active projects and Pro assets</li>
+                <li>AI venue capture and layout assistance</li>
+                <li>Crowd simulation and flow analytics</li>
+                <li>Preliminary RA 9514 report export</li>
+              </ul>
+            </article>
+          </div>
+          <p className="lp-pricing-note">Sample price for design preview only. Online billing and self-service Premium upgrades are not available yet; creating an account starts on Free.</p>
+        </section>
+
+        <section className="lp-shell lp-section lp-questions" aria-labelledby="questions-title">
+          <div className="lp-divider"><span className="lp-tag">Good to know</span></div>
+          <div className="lp-section-head">
+            <h2 className="lp-h2" id="questions-title">Before you bring a plan on site</h2>
+            <p className="lp-section-note">The measurements support planning and review. They do not replace the authority of a site inspection.</p>
+          </div>
+          <div className="lp-question-list">
+            <div><h3>Does a passing check mean BFP approval?</h3><p>No. VenFlo produces preliminary checks from the geometry and inputs you provide. Final approval belongs to the relevant authority.</p></div>
+            <div><h3>Can I change an automatic suggestion?</h3><p>Yes. You can adjust the proposed placement, run the checks again, and undo an auto-resolve action.</p></div>
+            <div><h3>Can I buy Premium today?</h3><p>Billing is still being prepared. The displayed amount is a sample, and new accounts begin on Free.</p></div>
           </div>
         </section>
 

@@ -122,6 +122,34 @@ def test_real_worker_returns_recording_and_persists_once(tmp_path, trial_count):
     asyncio.run(exercise())
 
 
+def test_arrival_capacity_failure_returns_actionable_error_without_saving(tmp_path):
+    async def exercise():
+        manager = JobManager(JobStore(tmp_path), poll_seconds=0.05)
+        saved = []
+
+        async def persist(request, result):
+            saved.append(result)
+            raise AssertionError("An impossible arrival plan must not be saved")
+
+        try:
+            inputs = {"width": 5, "height": 5, "occupancy": 100, "placements": [],
+                      "doors": [{"wall": "bottom", "position": 2.5, "width": 1.2,
+                                 "type": "entrance"}]}
+            job = await manager.submit(14, 7, inputs,
+                                       {"phase": "Arrival & Settling", "arrival_window_s": 240},
+                                       {}, persist)
+            failed = await wait_job(manager, job["id"])
+            assert failed["status"] == "failed", failed
+            assert failed["failure"]["type"] == "SimulationGeometryError"
+            assert "people have no destination" in failed["error"]
+            assert "Reduce the population" in failed["error"]
+            assert not saved
+            assert not any(event["stage"] == "simulating" for event in failed["diagnostics"])
+        finally:
+            await manager.shutdown()
+    asyncio.run(exercise())
+
+
 @pytest.mark.parametrize("stop", ["cancel", "timeout", "shutdown"])
 def test_real_worker_is_stopped_without_persisting_partial_result(tmp_path, monkeypatch, stop):
     from app.simulation import jobs

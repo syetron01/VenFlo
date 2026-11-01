@@ -5,10 +5,28 @@ import random
 
 from shapely.geometry import Point
 from app.venue_geometry import opening_inside
+from app.simulation.quality import SimulationGeometryError
 
 STANDING_RADIUS = 0.55
 STANDING_SPACING = 1.0
 DOOR_KEEP_CLEAR = 3.0
+
+
+def validate_arrival_capacity(requested, seats, standing):
+    """Reject an impossible destination plan before spending time on physics.
+
+    Standing spots are reserved for the run; they do not become available as
+    people settle. Changing the release window cannot resolve this shortfall.
+    This is model capacity under its spacing assumptions, not legal capacity.
+    """
+    capacity = seats + standing
+    if requested > capacity:
+        raise SimulationGeometryError(
+            f"Arrival & Settling has destinations for only {capacity} of {requested} people "
+            f"under the current simulation spacing ({seats} seats and {standing} standing spots). "
+            f"{requested - capacity} people have no destination. Reduce the population to "
+            f"{capacity} or adjust the layout to add accessible seating or clear standing space. "
+            "Changing the Arrival Period will not add space.")
 
 
 def door_point(door, w, h, inset=0.6):
@@ -29,7 +47,7 @@ def arrival_space(walkable, entrance, w, h):
 
 
 def standing_destinations(space, doors, w, h, seats, count, seed):
-    """Unique, reproducible spots; a shortfall stays visible outside the room.
+    """Unique, reproducible spots; callers validate any capacity shortfall.
 
     Do not project inaccessible points across furniture or recycle an occupied
     spot. A seeded grid reserves a clear band around every opening and around

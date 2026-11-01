@@ -63,7 +63,7 @@ from app.simulation.geometry import build_walkable_geometry
 from app.simulation.event_config import DEFAULT_SEED, WalkingSpeeds, release_tick, run_horizon_s
 from app.simulation.progress import report
 from app.simulation.arrival import (STANDING_RADIUS, arrival_counts, arrival_space,
-                                    entry_positions, standing_destinations)
+                                    entry_positions, standing_destinations, validate_arrival_capacity)
 from app.venue_geometry import opening_center, opening_inside, simulation_placements
 
 # ---------------------------------------------------------------------------
@@ -1269,6 +1269,8 @@ def _simulate(inputs, config):
         arrival_entries = entry_positions(space, entrance_door, w, h)
         if not arrival_entries:
             raise SimulationGeometryError("The entrance has no body-clear route into the venue. Clear its approach.")
+
+        validate_arrival_capacity(n, len(seats), len(arrival_standing))
 
     def seat_for(i):
         return seats[seat_perm[i]] if i < len(seats) else None

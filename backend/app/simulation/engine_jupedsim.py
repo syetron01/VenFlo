@@ -78,7 +78,7 @@ from app.simulation.engine import (
 
 from app.simulation.progress import report
 from app.simulation.arrival import (STANDING_RADIUS, arrival_counts, arrival_space,
-                                    standing_destinations)
+                                    standing_destinations, validate_arrival_capacity)
 from app.venue_geometry import enrich_opening, opening_inside, simulation_placements
 
 logger = logging.getLogger("simulation")
@@ -557,8 +557,11 @@ def _simulate(inputs, config):
     entry_space = None
     if scenario == "Arrival & Settling":
         entry_space = arrival_space(walkable, entrance, w, h)
+        if entry_space is None:
+            raise SimulationGeometryError("The entrance has no body-clear route into the venue. Clear its approach.")
         overflow_pos = standing_destinations(
             entry_space, doors, w, h, seats, overflow_n, seed)
+        validate_arrival_capacity(n, len(seats), len(overflow_pos))
     elif overflow_n:
         taken = [seats[seat_perm[i]] for i in range(min(n, len(seats)))]
         overflow_pos = (_standing_positions(walkable, taken, overflow_n, seed)

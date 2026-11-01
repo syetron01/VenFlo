@@ -11,6 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.simulation import engine
 from app.simulation.arrival import arrival_space, standing_destinations, door_point
+from app.simulation.quality import SimulationGeometryError
+from app.simulation.progress import reporting
 
 DOORS = [{"id": "d1", "wall": "bottom", "position": 12.5, "width": 1.2, "type": "entrance"},
          {"id": "d2", "wall": "top", "position": 18.75, "width": .91, "type": "exit"}]
@@ -92,20 +94,44 @@ def test_reported_201_person_run_no_longer_stops_after_43_arrivals():
 
 
 @pytest.mark.parametrize("solver", ["builtin", "jupedsim"])
-def test_no_standing_space_is_reported_without_inventing_completion(solver):
+def test_no_standing_space_is_rejected_before_movement(solver):
     run = engine.run_simulation
     if solver == "jupedsim":
         pytest.importorskip("jupedsim")
         from app.simulation.engine_jupedsim import run_simulation
         run = run_simulation
-    result = run({"width": 5, "height": 5, "occupancy": 100, "placements": [],
-                  "doors": [{"wall": "bottom", "position": 2.5, "width": 1.2, "type": "entrance"}]}, CONFIG)
-    counts = result["arrival"]
-    assert counts["waiting_to_enter"] > 0
-    assert counts["without_standing_target"] > 0
-    assert counts["admitted"] + counts["waiting_to_enter"] == 100
-    assert result["metrics"]["crowd_reach_percent"] < 100
-    assert result["quality"]["status"] == "invalid"
+    stages = []
+    with reporting(lambda stage, details: stages.append(stage)):
+        with pytest.raises(SimulationGeometryError, match="people have no destination"):
+            run({"width": 5, "height": 5, "occupancy": 100, "placements": [],
+                 "doors": [{"wall": "bottom", "position": 2.5, "width": 1.2, "type": "entrance"}]}, CONFIG)
+    assert "simulating" not in stages
+
+
+@pytest.mark.parametrize("solver", ["builtin", "jupedsim"])
+def test_four_minute_500_person_shortfall_fails_before_physics(monkeypatch, solver):
+    module = engine
+    if solver == "jupedsim":
+        pytest.importorskip("jupedsim")
+        from app.simulation import engine_jupedsim
+        module = engine_jupedsim
+    # Reproduce the report's total capacity (358) and shortfall (142) without
+    # its private geometry. This seat/standing split is a test fixture; the
+    # report's seated count alone does not establish total seat capacity.
+    seat_builder = "build_seats" if solver == "builtin" else "_build_seats"
+    monkeypatch.setattr(module, seat_builder, lambda *args: [(5, 5)] * 61)
+    monkeypatch.setattr(module, "standing_destinations", lambda *args: [(8, 8)] * 297)
+    stages = []
+    with reporting(lambda stage, details: stages.append(stage)):
+        with pytest.raises(SimulationGeometryError) as error:
+            module.run_simulation(
+                {"width": 32.4, "height": 20.6, "occupancy": 500,
+                 "doors": DOORS, "placements": []},
+                {**CONFIG, "arrival_window_s": 240})
+    assert "only 358 of 500" in str(error.value)
+    assert "142 people have no destination" in str(error.value)
+    assert "61 seats and 297 standing spots" in str(error.value)
+    assert "simulating" not in stages
 
 
 @pytest.mark.parametrize("solver", ["builtin", "jupedsim"])
@@ -156,7 +182,13 @@ def test_saved_analytics_keeps_arrival_accounting(monkeypatch):
               "settling": 0, "waiting_to_enter": 158, "lost": 0, "without_standing_target": 0}
     async def far(*_):
         return object()
+    async def owned_run(*_):
+        return SimpleNamespace(Proj_ID=2)
+    async def inputs(*_):
+        return {"width": 25, "height": 18, "doors": DOORS, "placements": []}
     monkeypatch.setattr(router, "_get_far", far)
+    monkeypatch.setattr(router, "get_owned_run", owned_run)
+    monkeypatch.setattr(router, "_load_simulation_inputs", inputs)
     monkeypatch.setattr(router, "_far_to_response", lambda _: {})
     monkeypatch.setattr(router, "_load_payload", lambda _: {
         "arrival": counts, "metrics": {"reached_count": 43, "reach_denominator": 201}})

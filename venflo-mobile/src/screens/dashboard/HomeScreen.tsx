@@ -7,7 +7,6 @@ import { fetchProjects, type Project } from '../../store/projectSlice';
 import { fetchNotifications } from '../../store/notificationSlice';
 import AppText from '../../components/AppText';
 import Banner from '../../components/Banner';
-import Card from '../../components/Card';
 import MetricCard from '../../components/MetricCard';
 import SectionHeader from '../../components/SectionHeader';
 import ScoreBadge from '../../components/ScoreBadge';
@@ -71,30 +70,30 @@ export default function HomeScreen() {
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-venflo-bg" edges={['top', 'bottom']}>
+    <SafeAreaView className="flex-1 bg-white" edges={['top', 'bottom']}>
       <ScrollView
         className="flex-1"
-        contentContainerStyle={{ padding: 20, paddingBottom: 40 }}
+        contentContainerStyle={{ padding: 20, paddingBottom: 40, backgroundColor: '#FFFFFF' }}
         refreshControl={
           <RefreshControl refreshing={loading} onRefresh={load} tintColor={palette.blue} colors={[palette.blue]} />
         }
       >
-        <AppText variant="display" className="text-[20px]">
+        <AppText variant="display" className="text-[24px] leading-[29px] text-venflo-blue-dark">
           Hi, {currentUser?.User_FirstName || 'there'}
         </AppText>
-        <AppText tone="soft" className="mt-0.5 text-[12.5px]">
+        <AppText tone="soft" className="mt-1 text-[13px] leading-relaxed">
           {unread > 0
             ? `${unread} unread notification${unread === 1 ? '' : 's'} · ${projects.length} project${projects.length === 1 ? '' : 's'}`
             : `${projects.length} project${projects.length === 1 ? '' : 's'} in your workspace`}
         </AppText>
 
         <View className="mt-4 flex-row gap-3">
-          <MetricCard label="Active" value={String(counts.active)} />
-          <MetricCard label="Below threshold" value={String(counts.belowThreshold)} tone="red" />
+          <MetricCard label="Active" value={String(counts.active)} variant="dashboard" />
+          <MetricCard label="Below threshold" value={String(counts.belowThreshold)} tone="red" variant="dashboard" />
         </View>
         <View className="mt-3 flex-row gap-3">
-          <MetricCard label="Not measured" value={String(counts.unchecked)} />
-          <MetricCard label="Compliant" value={String(counts.compliant)} tone="green" />
+          <MetricCard label="Not measured" value={String(counts.unchecked)} tone="amber" variant="dashboard" />
+          <MetricCard label="Compliant" value={String(counts.compliant)} tone="green" variant="dashboard" />
         </View>
 
         {atProjectLimit ? (
@@ -106,7 +105,7 @@ export default function HomeScreen() {
           </View>
         ) : null}
 
-        <SectionHeader title="Recent projects" actionLabel="View all" onAction={() => navigation.navigate('ProjectsTab', { screen: 'ProjectList' })} />
+        <SectionHeader title="Recent projects" actionLabel="View all" onAction={() => navigation.navigate('ProjectsTab', { screen: 'ProjectList' })} actionPill />
 
         {recent.length === 0 ? (
           <EmptyState
@@ -119,20 +118,27 @@ export default function HomeScreen() {
               key={project.Proj_ID}
               activeOpacity={0.85}
               onPress={() => openProject(project)}
-              className="mb-2.5 rounded-xl border border-venflo-border bg-white p-4"
+              className="mb-3 rounded-[20px] border border-venflo-border bg-white p-4"
+              style={{
+                shadowColor: '#0F285F',
+                shadowOpacity: 0.05,
+                shadowRadius: 16,
+                shadowOffset: { width: 0, height: 8 },
+                elevation: 2,
+              }}
             >
               <View className="flex-row items-start justify-between gap-2">
                 <View className="flex-1">
-                  <AppText variant="body-bold" className="text-[14px]" numberOfLines={1}>
+                  <AppText variant="body-bold" className="text-[15px] text-venflo-blue-dark" numberOfLines={1}>
                     {project.Proj_Name}
                   </AppText>
-                  <AppText tone="soft" className="mt-0.5 text-[12px]" numberOfLines={1}>
+                  <AppText tone="soft" className="mt-0.5 text-[12.5px]" numberOfLines={1}>
                     {project.Proj_VenueName || 'No venue named'}
                   </AppText>
                 </View>
                 <StatusChip status={project.Proj_Status} />
               </View>
-              <View className="mt-2.5 flex-row items-center justify-between">
+              <View className="mt-3 flex-row items-center justify-between">
                 <ScoreBadge score={project.Proj_ComplianceScore} size="sm" />
                 <VersionBadge version={project.Proj_Version} onPress={() => openVersions(project)} />
               </View>
@@ -140,12 +146,21 @@ export default function HomeScreen() {
           ))
         )}
 
-        <SectionHeader title="Alerts" actionLabel="Open" onAction={() => navigation.navigate('NotificationsTab')} />
-        <Card className="p-4">
-          <AppText className="text-[13px]">
+        <SectionHeader title="Alerts" actionLabel="Open" onAction={() => navigation.navigate('NotificationsTab')} actionPill />
+        <View
+          className="rounded-[20px] border border-venflo-border bg-white p-4"
+          style={{
+            shadowColor: '#0F285F',
+            shadowOpacity: 0.05,
+            shadowRadius: 16,
+            shadowOffset: { width: 0, height: 8 },
+            elevation: 2,
+          }}
+        >
+          <AppText className="text-[13px] leading-relaxed text-venflo-text">
             {unread > 0 ? `${unread} notification${unread === 1 ? '' : 's'} need your attention.` : 'You are all caught up.'}
           </AppText>
-        </Card>
+        </View>
       </ScrollView>
     </SafeAreaView>
   );

@@ -419,7 +419,32 @@ export function IconEye({ size = 16, color = DEFAULT_COLOR, style }: IconProps) 
 export function IconProjects({ size = 16, color = DEFAULT_COLOR, style }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={style}>
-      <Path d="M4 6h16M4 12h16M4 18h16" stroke={color} strokeWidth={1.6} strokeLinecap="round" />
+      <Path
+        d="M3 7.5A2.5 2.5 0 015.5 5h3.2c.7 0 1.35.28 1.83.77L12 7.2h6.5A2.5 2.5 0 0121 9.7v7.8a2.5 2.5 0 01-2.5 2.5h-13A2.5 2.5 0 013 17.5v-10z"
+        stroke={color}
+        strokeWidth={1.7}
+        strokeLinejoin="round"
+      />
+      <Path d="M3 10h18" stroke={color} strokeWidth={1.7} />
+    </Svg>
+  );
+}
+
+export function IconBook({ size = 16, color = DEFAULT_COLOR, style }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={style}>
+      <Path
+        d="M4 5.5A1.5 1.5 0 015.5 4H10a2 2 0 012 2v14a2 2 0 00-2-2H4V5.5z"
+        stroke={color}
+        strokeWidth={1.7}
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M20 5.5A1.5 1.5 0 0018.5 4H14a2 2 0 00-2 2v14a2 2 0 012-2h6V5.5z"
+        stroke={color}
+        strokeWidth={1.7}
+        strokeLinejoin="round"
+      />
     </Svg>
   );
 }

@@ -9,27 +9,38 @@ import SettingsStack from './SettingsStack';
 import { useAppSelector } from '../store/hooks';
 import { LANDSCAPE_ROUTES } from '../utils/orientation';
 import TabBarIcon from '../components/TabBarIcon';
-import { IconBell, IconFlame, IconGear, IconHome, IconProjects } from '../components/icons/Icons';
+import { IconBell, IconBook, IconGear, IconHome, IconProjects } from '../components/icons/Icons';
+import { useTheme } from '../theme/ThemeProvider';
 
 const Tab = createBottomTabNavigator<AppTabParamList>();
 
 const TAB_ICONS = {
   HomeTab: IconHome,
   ProjectsTab: IconProjects,
-  RegulationsTab: IconFlame,
+  RegulationsTab: IconBook,
   NotificationsTab: IconBell,
   SettingsTab: IconGear,
 } as const;
 
 export default function AppTabs() {
   const unreadCount = useAppSelector((state) => state.notifications.notifications.filter((n) => !n.Notif_ReadFlag).length);
+  const { palette } = useTheme();
+
+  const solidBarStyle = {
+    backgroundColor: palette.blue,
+    borderTopWidth: 0,
+    elevation: 0,
+    shadowOpacity: 0,
+  };
 
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
         headerShown: false,
-        tabBarActiveTintColor: '#6B7280',
-        tabBarInactiveTintColor: '#6B7280',
+        tabBarActiveTintColor: '#FFFFFF',
+        tabBarInactiveTintColor: 'rgba(255,255,255,0.62)',
+        tabBarLabelStyle: { fontSize: 10.5, fontWeight: '600' },
+        tabBarStyle: solidBarStyle,
         tabBarIcon: ({ color, focused }) => {
           const Icon = TAB_ICONS[route.name as keyof typeof TAB_ICONS];
           return <TabBarIcon icon={Icon} color={color} focused={focused} />;
@@ -47,7 +58,7 @@ export default function AppTabs() {
             title: 'Projects',
             // The landscape workspace hides the tab bar so the plan canvas owns
             // the full screen; everything is reachable from the top panel.
-            tabBarStyle: inWorkspace ? { display: 'none' } : undefined,
+            tabBarStyle: inWorkspace ? { display: 'none' } : solidBarStyle,
           };
         }}
       />

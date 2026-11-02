@@ -20,7 +20,8 @@ import { fetchNotifications } from '../../store/notificationSlice';
 import { resolveVenueGeometry } from '../../utils/venueGeometry';
 import { runCaveats } from '../../utils/runCaveats';
 import { setSimulationRecording, simulationDebug, startSimulationDebug, summarizeRecording } from './simulationDebug';
-import { playbackFrameCount } from './playbackTimeline';
+import { playbackFrameCount, playbackStepAtTime } from './playbackTimeline';
+import { resizePopulation } from './populationCounts';
 
 /* Canonical scenario vocabulary (asset-driven rework) plus the legacy phase
  * names the engine still resolves, so runs recorded before the rework render
@@ -93,6 +94,8 @@ export default function Simulation() {
   const [playing, setPlaying] = useState(false);
   const [playbackRate, setPlaybackRate] = useState('1x');
   const [peopleCount, setPeopleCount] = useState('');
+  const populationEdited = useRef(false);
+  const populationDraft = useRef(null);
   const [activityCounts, setActivityCounts] = useState({ food: 0, booth: 0, stage: 0 });
   const [departingCount, setDepartingCount] = useState('');
   const [arrivalMinutes, setArrivalMinutes] = useState('');
@@ -101,6 +104,7 @@ export default function Simulation() {
   const [walkingSpeedMps, setWalkingSpeedMps] = useState('1.3');
   const [calibration, setCalibration] = useState(DEFAULT_CALIBRATION);
   const [stepIndex, setStepIndex] = useState(0);
+  const [playheadSeconds, setPlayheadSeconds] = useState(null);
   const [toast, setToast] = useState('');
   const [runError, setRunError] = useState('');
   const [checkingLayout, setCheckingLayout] = useState(false);
@@ -183,11 +187,21 @@ export default function Simulation() {
     departingCount, preMovementSeconds, walkingSpeedMps, configValid, readiness, cap, activityKeys]);
 
   useEffect(() => {
-    if (cap?.occupancy != null && peopleCount === '') {
+    if (cap?.occupancy != null && peopleCount === '' && !populationEdited.current) {
       setPeopleCount(String(cap.occupancy));
       setDepartingCount(String(cap.occupancy));
     }
   }, [cap?.occupancy, peopleCount]);
+
+  const changePopulation = (value) => {
+    populationEdited.current = true;
+    const base = populationDraft.current ?? { peopleCount, activityCounts, departingCount };
+    populationDraft.current = base;
+    const resized = resizePopulation(base.peopleCount, value, base.activityCounts, base.departingCount);
+    setActivityCounts(resized.counts);
+    setDepartingCount(resized.departing);
+    setPeopleCount(value);
+  };
 
   const applyScenario = (value) => {
     const s = scenarios.find((sc) => sc.name === value);
@@ -199,6 +213,7 @@ export default function Simulation() {
     setPreparedRunId(null);
     setPlaying(false);
     setStepIndex(0);
+    setPlayheadSeconds(null);
   };
 
   /* Default the scenario (and its per-key slider defaults) once the capability
@@ -271,6 +286,7 @@ export default function Simulation() {
       setPreparedRunId(null);
       setPlaying(false);
       setStepIndex(0);
+      setPlayheadSeconds(null);
       dispatch(fetchPlacementsAsync(Number(id)));
       // The capability model is premium-gated server-side and every control it
       // feeds is locked for free users, so don't ask for it on the free tier.
@@ -279,7 +295,7 @@ export default function Simulation() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, isFree]);
 
-  /* ---- Playback: advance frame index on an interval ---- */
+  /* ---- Playback: elapsed simulation time drives the slider and frame ---- */
   const timesteps = run?.stale ? null : run?.timesteps;
   const visibleFrameCount = useMemo(() => playbackFrameCount(timesteps?.frames || []), [timesteps]);
   const frameTimes = useMemo(() => {
@@ -301,30 +317,40 @@ export default function Simulation() {
       setPlaying(false);
       return undefined;
     }
-    if (stepIndex >= frameTimes.length) {
-      simulationDebug('playback.finished', { runId: preparedRunId, stepIndex,
-        frameCount: frameTimes.length, elapsedSimulationSeconds: frameTimes.at(-1) });
+    const duration = frameTimes.at(-1);
+    const startSeconds = playheadSeconds ?? (stepIndex ? frameTimes[stepIndex - 1] : 0);
+    if (startSeconds >= duration) {
+      simulationDebug('playback.finished', { runId: preparedRunId, stepIndex: frameTimes.length,
+        frameCount: frameTimes.length, elapsedSimulationSeconds: duration });
       setPlaying(false);
       return undefined;
     }
-    const previousTime = stepIndex ? frameTimes[stepIndex - 1] : 0;
-    const delay = Math.max(16, (frameTimes[stepIndex] - previousTime) * 1000 / (SPEED_FACTORS[playbackRate] || 1));
-    if (stepIndex < 3 || stepIndex % 25 === 0) simulationDebug('playback.frame-scheduled', {
-      runId: preparedRunId, stepIndex, totalFrames: frameTimes.length, playbackRate,
-      previousSimulationSeconds: previousTime, nextSimulationSeconds: frameTimes[stepIndex], delayMs: Math.round(delay),
-    });
-    const scheduledAt = performance.now();
-    const timer = setTimeout(() => {
-      const actualDelay = Math.round(performance.now() - scheduledAt);
-      if (stepIndex < 3 || stepIndex % 25 === 0 || actualDelay - delay > 1000) {
-        simulationDebug('playback.frame-advanced', { runId: preparedRunId, from: stepIndex,
-          to: stepIndex + 1, expectedDelayMs: Math.round(delay), actualDelayMs: actualDelay,
-          visibility: document.visibilityState }, actualDelay - delay > 1000 ? 'warn' : 'info');
+    const startedAt = performance.now();
+    const speed = SPEED_FACTORS[playbackRate] || 1;
+    let lastFrame = stepIndex;
+    const timer = setInterval(() => {
+      const seconds = Math.min(duration, startSeconds + (performance.now() - startedAt) * speed / 1000);
+      const nextFrame = playbackStepAtTime(frameTimes, seconds);
+      if (nextFrame !== lastFrame) {
+        if (nextFrame < 3 || nextFrame % 25 === 0 || seconds >= duration) {
+          simulationDebug('playback.frame-advanced', { runId: preparedRunId, from: lastFrame,
+            to: nextFrame, elapsedSimulationSeconds: seconds, visibility: document.visibilityState });
+        }
+        lastFrame = nextFrame;
+        setStepIndex(nextFrame);
       }
-      setStepIndex((prev) => prev + 1);
-    }, delay);
-    return () => clearTimeout(timer);
-  }, [playing, playbackRate, frameTimes, stepIndex, preparedRunId]);
+      setPlayheadSeconds(seconds);
+      if (seconds >= duration) {
+        clearInterval(timer);
+        simulationDebug('playback.finished', { runId: preparedRunId, stepIndex: frameTimes.length,
+          frameCount: frameTimes.length, elapsedSimulationSeconds: duration });
+        setPlaying(false);
+      }
+    }, 50);
+    return () => clearInterval(timer);
+    // The clock restarts only when playback starts or its rate/recording changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing, playbackRate, frameTimes, preparedRunId]);
 
   useEffect(() => {
     if (!isRunning) return undefined;
@@ -367,6 +393,7 @@ export default function Simulation() {
     setPlaying(false);
     setPreparedRunId(null);
     setStepIndex(0);
+    setPlayheadSeconds(null);
     setRunError('');
     setToast('');
     setCancelling(false);
@@ -425,6 +452,7 @@ export default function Simulation() {
       }
       setPreparedRunId(res.data.run.Sim_ID);
       setStepIndex(0);
+      setPlayheadSeconds(null);
       setPlaying(false);
       const m = res.data.metrics;
       const rsetNote = m.evacuation_travel_time != null ? ` · Travel time ${m.evacuation_travel_time}s` : '';
@@ -502,6 +530,7 @@ export default function Simulation() {
   const clearCrowd = () => {
     simulationDebug('playback.cleared', { runId: preparedRunId, stepIndex });
     setStepIndex(0);
+    setPlayheadSeconds(null);
     setPlaying(false);
     setPreparedRunId(null);
   };
@@ -521,7 +550,7 @@ export default function Simulation() {
       : [run?.zoneAnchors?.[primaryZone] || [0, 0]];
   const isAtZone = (x, y) => zoneCenters.some(([cx, cy]) => (x - cx) ** 2 + (y - cy) ** 2 <= 36);
   const activeDots = frame.length / 2;
-  const simSeconds = stepIndex ? frameTimes[stepIndex - 1] || 0 : 0;
+  const simSeconds = playheadSeconds ?? (stepIndex ? frameTimes[stepIndex - 1] || 0 : 0);
   const totalFrames = visibleFrameCount;
   const runSeconds = frameTimes.at(-1) || 0;
   /* Seated occupants are drawn but are not walkers, so the on-canvas counter
@@ -534,6 +563,9 @@ export default function Simulation() {
   const stationaryRun = run?.phase === 'Circulation & Activity' &&
     run.integrity?.participantCount === 0 && (run.integrity?.seatedStaticCount || 0) > 0 &&
     !run.integrity?.spawnFailedCount;
+  const recordedArrivalWindow = run?.reproducibility?.config?.arrival_window_s;
+  const arrivalPeriodChanged = run?.phase === 'Arrival & Settling' &&
+    recordedArrivalWindow != null && Number(arrivalMinutes) * 60 !== Number(recordedArrivalWindow);
 
   const drawCrowd = (ctx) => {
     const drawKey = `${preparedRunId}:${stepIndex}:${canvasSize.w}:${canvasSize.h}`;
@@ -697,9 +729,10 @@ export default function Simulation() {
               <div className="text-[13px] font-bold text-venflo-blue">{formatSimTime(simSeconds)} <span className="text-venflo-text-soft font-semibold">/ {formatSimTime(runSeconds)}</span></div>
             </div>
             {run?.stale && <p role="status" className="mb-2 text-sm text-amber-700">Layout changed. Run a new simulation to update playback.</p>}
+            {arrivalPeriodChanged && <p role="status" className="mb-2 text-xs font-semibold text-amber-700">Arrival period changed. Run Simulation again to update this playback.</p>}
             <p className="text-[10.5px] text-venflo-text-soft mb-2">
               {run
-                ? <>Recorded run of the <b className="text-venflo-text">{run.phase}</b> phase — {formatSimTime(runSeconds)} of simulated time. Each phase is simulated on its own; this bar is not an event-day agenda.</>
+                ? <>Recorded run of the <b className="text-venflo-text">{run.phase}</b> phase — {formatSimTime(runSeconds)} of simulated time.{run.phase === 'Arrival & Settling' && recordedArrivalWindow != null && <> Arrivals were scheduled across {formatSimTime(Number(recordedArrivalWindow))}.</>} Each phase is simulated on its own; this bar is not an event-day agenda.</>
                 : 'Run a phase to record a playback.'}
             </p>
             {stationaryRun && (
@@ -719,10 +752,11 @@ export default function Simulation() {
                 value={Math.min(simSeconds, runSeconds || 1)}
                 onChange={(e) => {
                   const seconds = Number(e.target.value);
-                  const target = seconds <= 0 ? 0 : Math.min(totalFrames, frameTimes.findIndex((time) => time >= seconds) + 1 || totalFrames);
+                  const target = playbackStepAtTime(frameTimes, seconds);
                   simulationDebug('playback.seek', { runId: preparedRunId, from: stepIndex, to: target, seconds });
                   setPlaying(false);
                   setStepIndex(target);
+                  setPlayheadSeconds(seconds);
                 }}
                 className="absolute top-0 left-0 w-full h-full opacity-0 cursor-pointer"
               />
@@ -737,13 +771,13 @@ export default function Simulation() {
           {/* Playback bar */}
           <div className="mt-4 flex flex-col items-center justify-center gap-4 border-t border-venflo-border pt-4">
             <div className="flex items-center justify-center gap-3">
-              <button disabled={!run || isRunning} onClick={() => { simulationDebug('playback.reset', { runId: preparedRunId, from: stepIndex }); setPlaying(false); setStepIndex(0); }} className="w-11 h-11 rounded-xl border border-venflo-border bg-white flex items-center justify-center cursor-pointer text-venflo-text hover:bg-[#F7F8FC] disabled:opacity-40 disabled:cursor-not-allowed" title="Reset">
+              <button disabled={!run || isRunning} onClick={() => { simulationDebug('playback.reset', { runId: preparedRunId, from: stepIndex }); setPlaying(false); setStepIndex(0); setPlayheadSeconds(null); }} className="w-11 h-11 rounded-xl border border-venflo-border bg-white flex items-center justify-center cursor-pointer text-venflo-text hover:bg-[#F7F8FC] disabled:opacity-40 disabled:cursor-not-allowed" title="Reset">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M4 12a8 8 0 118 8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><path d="M4 6v6h6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
               </button>
               <button
                 onClick={() => { simulationDebug(playing ? 'playback.pause' : 'playback.play', { runId: preparedRunId,
                   stepIndex, totalFrames, playbackRate, simulationSeconds: simSeconds, stationaryRun });
-                  if (stepIndex >= totalFrames) setStepIndex(0); setPlaying(!playing); }}
+                  if (stepIndex >= totalFrames) { setStepIndex(0); setPlayheadSeconds(null); } setPlaying(!playing); }}
                 disabled={!timesteps?.frames?.length || isRunning}
                 className="w-14 h-14 rounded-full bg-venflo-blue border-none text-white flex items-center justify-center cursor-pointer hover:bg-venflo-blue-light disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue"
                 title={playing ? 'Pause' : 'Play'}
@@ -754,7 +788,7 @@ export default function Simulation() {
                   <svg width="21" height="21" viewBox="0 0 24 24" fill="white"><path d="M5 4l14 8-14 8V4z" /></svg>
                 )}
               </button>
-              <button disabled={!run || isRunning} onClick={() => { simulationDebug('playback.skip-to-end', { runId: preparedRunId, from: stepIndex, to: totalFrames }); setPlaying(false); setStepIndex(totalFrames); }} className="w-11 h-11 rounded-xl border border-venflo-border bg-white flex items-center justify-center cursor-pointer text-venflo-text hover:bg-[#F7F8FC] disabled:opacity-40 disabled:cursor-not-allowed" title="Skip to end">
+              <button disabled={!run || isRunning} onClick={() => { simulationDebug('playback.skip-to-end', { runId: preparedRunId, from: stepIndex, to: totalFrames }); setPlaying(false); setStepIndex(totalFrames); setPlayheadSeconds(null); }} className="w-11 h-11 rounded-xl border border-venflo-border bg-white flex items-center justify-center cursor-pointer text-venflo-text hover:bg-[#F7F8FC] disabled:opacity-40 disabled:cursor-not-allowed" title="Skip to end">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M5 5l10 7-10 7V5z" fill="currentColor"/><rect x="17" y="5" width="2.4" height="14" fill="currentColor"/></svg>
               </button>
             </div>
@@ -794,16 +828,18 @@ export default function Simulation() {
                 <p className="text-[11px] text-venflo-text-soft leading-relaxed mb-3">{currentScenario.note}</p>
                 <label htmlFor="sim-population" className="block text-[11px] font-bold text-venflo-text mb-1">People in this run</label>
                 <input id="sim-population" type="number" min="1" max={cap?.max_simulated_people || 600} step="1"
-                  value={peopleCount} onChange={(e) => setPeopleCount(e.target.value)} disabled={isFree}
+                  value={peopleCount} onChange={(e) => changePopulation(e.target.value)}
+                  onFocus={() => { populationDraft.current = { peopleCount, activityCounts, departingCount }; }}
+                  onBlur={() => { populationDraft.current = null; }} disabled={isFree}
                   className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-xs mb-2" />
-                <p className="text-[10.5px] text-venflo-text-soft mb-3">Project estimate: {cap?.occupancy ?? '—'} · Engine limit: {cap?.max_simulated_people || 600}</p>
+                <p className="text-[10.5px] text-venflo-text-soft mb-3">Project estimate: {cap?.occupancy ?? '—'} · Try any count from 1 to {cap?.max_simulated_people || 600}. Reducing this count also reduces activity totals that exceed it and the number leaving.</p>
                 {scenarioName === 'Arrival & Settling' && (
                   <>
                     <label htmlFor="sim-arrival" className="block text-[11px] font-bold text-venflo-text mb-1">Arrival period (minutes)</label>
                     <input id="sim-arrival" type="number" min="1" max="25" step="1" value={arrivalMinutes}
                       onChange={(e) => setArrivalMinutes(e.target.value)} disabled={isFree}
                       className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-xs mb-2" />
-                    <p className="text-[10.5px] text-venflo-text-soft mb-3">People arrive evenly over this period, then move toward check-in or seats.</p>
+                    <p className="text-[10.5px] text-venflo-text-soft mb-3">People enter throughout this period, then move toward check-in or seats. {validMinutes(arrivalMinutes) && population > 1 && `The last arrival is scheduled near ${formatSimTime(Number(arrivalMinutes) * 60)}. `}Run the simulation again after changing it; playback continues until the last recorded movement.</p>
                     {infoKeys.map((k) => <p key={k.key} className="text-[10.5px] text-venflo-text-soft mb-2">Check-in: {k.count} placed desk(s).</p>)}
                   </>
                 )}

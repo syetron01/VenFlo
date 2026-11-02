@@ -26,6 +26,19 @@ const { parse } = loadTs(path.join(__dirname, '../node_modules/react-native-svg/
 });
 const { stripSvgFilters } = loadTs(path.join(__dirname, '../src/utils/stripSvgFilters.ts'));
 
+test('all planner portraits render with the native SVG parser and match the web catalog', () => {
+  const avatars = require('../src/data/plannerAvatars.json');
+  const web = JSON.parse(fs.readFileSync(path.join(__dirname, '../../venflo-web/src/data/plannerAvatars.json'), 'utf8'));
+  assert.deepEqual(avatars, web);
+  assert.equal(avatars.length, 12);
+  for (const avatar of avatars) {
+    const ast = parse(avatar.svg);
+    assert.equal(ast.props.viewBox, '0 0 100 100');
+    assert.ok(ast.children.length > 0, avatar.name);
+    assert.doesNotMatch(avatar.svg, /<filter|<script|<image|https?:\/\/(?!www.w3.org)/);
+  }
+});
+
 function elements(ast) {
   const nodes = [];
   function visit(element) {

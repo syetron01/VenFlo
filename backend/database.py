@@ -9,6 +9,7 @@ Usage:
 import asyncio
 import logging
 import socket
+from contextlib import asynccontextmanager
 
 from fastapi import HTTPException
 from sqlalchemy.exc import DBAPIError
@@ -49,7 +50,8 @@ class Base(DeclarativeBase):
     pass
 
 
-async def get_db():
+@asynccontextmanager
+async def connected_session():
     """Acquire a connection before endpoint work, retrying only DNS failures.
 
     Each failed connection attempt closes its session. Once the endpoint gets
@@ -77,3 +79,8 @@ async def get_db():
                 yield session
                 return
         await asyncio.sleep(0.25 * (2 ** attempt))
+
+
+async def get_db():
+    async with connected_session() as session:
+        yield session

@@ -249,6 +249,7 @@ const simulationSlice = createSlice({
           quality: result.quality,
           layout: result.layout,
           engine: result.engine,
+          reproducibility: result.reproducibility,
           heatmap: result.heatmap,
           per_minute: result.per_minute,
           zone_anchors: result.zone_anchors,

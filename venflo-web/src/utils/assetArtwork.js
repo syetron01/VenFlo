@@ -1,4 +1,5 @@
 import catalog from '../data/assetArtwork.json';
+import aliases from '../data/assetArtworkAliases.json';
 
 export const ARTWORK_CATALOG = catalog;
 const byKey = new Map(catalog.map(item => [item.key, item]));
@@ -9,7 +10,8 @@ export function resolveArtwork(asset = {}) {
   const custom = asset.Asset_ArtworkImage ?? asset.artwork_image;
   if (custom?.startsWith('data:image/png;base64,') || custom?.startsWith('data:image/svg+xml;base64,')) return { src: custom, key: 'custom' };
   const key = asset.Asset_ArtworkKey ?? asset.artwork_key;
-  const item = key ? byKey.get(key) : byName.get((asset.Asset_Name ?? asset.name ?? '').toLowerCase());
+  const name = (asset.Asset_Name ?? asset.name ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const item = key ? byKey.get(key) : byName.get(name) ?? byKey.get(aliases[name]);
   return item ? { ...item, src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(item.svg)}` } : null;
 }
 

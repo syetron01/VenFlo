@@ -31,6 +31,11 @@ def generate_token() -> str:
     return secrets.token_urlsafe(32)
 
 
+def generate_passcode() -> str:
+    """Eight phone-friendly characters, sampled with the OS random source."""
+    return "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
+
+
 def hash_passcode(passcode: str) -> str:
     """Hash a passcode as `pbkdf2_sha256$<iterations>$<salt>$<hash>`."""
     salt = secrets.token_hex(16)

@@ -1,11 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import { addRoomPreset, moveNodes } from './floorplanTools';
-import { roomFaces, signedArea, usableRing, wallMove, prepareRoomTransform, transformRoom, snapRoomTranslation, editOpening, validateGesture, previewBoundary, removeRoom, cornerAngle } from './floorplanInteraction';
+import { roomFaces, signedArea, usableRing, wallMove, prepareRoomTransform, transformRoom, snapRoomTranslation, editOpening, validateGesture, previewBoundary, removeRoom, cornerAngle, nudgeOpening } from './floorplanInteraction';
 
 const empty=()=>({nodes:[],walls:[],spaces:[],openings:[],features:[],groups:[],dimensions:[]});
 function square(x=2,y=2,w=4,h=4){return addRoomPreset(empty(),'square',[x,y],w,h);}
 
 describe('recorded structural gestures',()=>{
+  it('previews a new left-wall door swinging indoors even when the wall direction is reversed',()=>{
+    const graph=square(),wall=graph.walls.find(w=>{
+      const nodes=graph.nodes.filter(n=>n.id===w.start||n.id===w.end);
+      return nodes.every(n=>n.x===2);
+    });
+    [wall.start,wall.end]=[wall.end,wall.start];
+    graph.openings.push({id:'new-door',wall_id:wall.id,position:2,width:.9,kind:'door',hinge:'left',swing:'inward'});
+    expect(previewBoundary(graph,roomFaces(graph)).architecture.openings[0].normal[0]).toBe(1);
+  });
+  it('nudges doors in screen direction on every wall and clamps them to the wall',()=>{
+    for(const wallIndex of [0,1,2,3]){
+      const graph=square(),wall=graph.walls[wallIndex],a=graph.nodes.find(n=>n.id===wall.start),b=graph.nodes.find(n=>n.id===wall.end);
+      graph.openings.push({id:'door',wall_id:wall.id,position:2,width:1});
+      const dx=b.x-a.x,dy=b.y-a.y,length=Math.hypot(dx,dy);
+      expect(nudgeOpening(graph,'door',dx/length*.1,dy/length*.1).openings[0].position).toBe(2.1);
+      expect(nudgeOpening(graph,'door',dx*100,dy*100).openings[0].position).toBe(3.5);
+    }
+  });
   it('discovers rectangular and concave rooms with stable metadata, usable areas and angles',()=>{
     for(const shape of ['square','l','u','t']){
       const graph=addRoomPreset(empty(),shape,[2,2],6,4),faces=roomFaces(graph);

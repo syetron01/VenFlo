@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
-import { useSelector, useDispatch } from 'react-redux';
+import { useDispatch } from 'react-redux';
 import { fetchProfile, logout } from './store/authSlice';
 import { getToken, setUnauthorizedHandler } from './api/client';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -35,27 +35,7 @@ import FireCodeRules from './features/admin/FireCodeRules';
 import AdminSettings from './features/admin/AdminSettings';
 import AdminProfile from './features/admin/AdminProfile';
 import AdminNotifications from './features/admin/AdminNotifications';
-
-function ProtectedRoute({ children, requiredRole }) {
-  const { isAuthenticated, currentUser, status } = useSelector((state) => state.auth);
-  // Render null only while RESTORING a session (token exists, profile not yet loaded).
-  // During an active login attempt (no token yet), let the login page render its spinner.
-  if (status === 'loading' && !isAuthenticated && getToken()) return null;
-  if (!isAuthenticated) return <Navigate to="/login" replace />;
-  if (requiredRole && currentUser?.User_Role !== requiredRole) {
-    return <Navigate to={currentUser?.User_Role === 'admin' ? '/admin' : '/planner'} replace />;
-  }
-  return children;
-}
-
-function PublicRoute({ children }) {
-  const { isAuthenticated, currentUser, status } = useSelector((state) => state.auth);
-  if (status === 'loading' && !isAuthenticated && getToken()) return null;
-  if (isAuthenticated) {
-    return <Navigate to={currentUser?.User_Role === 'admin' ? '/admin' : '/planner'} replace />;
-  }
-  return children;
-}
+import { ProtectedRoute, PublicRoute } from './features/auth/RouteGuards';
 
 export default function App() {
   const dispatch = useDispatch();

@@ -10,6 +10,7 @@ import Card from '../../components/Card';
 import PrimaryButton from '../../components/PrimaryButton';
 import SectionHeader from '../../components/SectionHeader';
 import { IconChevronRight, IconRefresh, IconSliders, IconUserProfile } from '../../components/icons/Icons';
+import PlannerAvatar from '../../components/PlannerAvatar';
 import { useAppUpdate } from '../../utils/useAppUpdate';
 import { useTheme } from '../../theme/ThemeProvider';
 import type { SettingsStackParamList } from '../../navigation/types';
@@ -24,8 +25,6 @@ export default function SettingsHomeScreen() {
   const update = useAppUpdate();
 
   const isPremium = currentUser?.User_Tier === 'premium';
-  const initials = `${currentUser?.User_FirstName?.[0] ?? ''}${currentUser?.User_LastName?.[0] ?? ''}`.toUpperCase()
-    || currentUser?.User_Email?.[0]?.toUpperCase() || '?';
 
   const handleUpgrade = async () => {
     setUpgrading(true);
@@ -94,9 +93,7 @@ export default function SettingsHomeScreen() {
 
         <Card className="flex-row items-center p-4">
           <View style={{ backgroundColor: palette.blue }} className="h-12 w-12 items-center justify-center rounded-full">
-            <AppText variant="display" className="text-[16px] text-white">
-              {initials}
-            </AppText>
+            <PlannerAvatar avatarId={currentUser?.User_Avatar} size={48} />
           </View>
           <View className="ml-3.5 flex-1">
             <AppText variant="body-bold" className="text-[14.5px]" numberOfLines={1}>

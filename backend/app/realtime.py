@@ -15,7 +15,7 @@ from contextlib import suppress
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import select
-from database import AsyncSessionLocal
+from database import connected_session
 from app.auth.middleware import get_current_user
 from app.models import AssetPlacement
 from app.ownership import get_owned_project
@@ -61,7 +61,7 @@ class ProjectStreams:
         async with self.locks.setdefault(project_id, asyncio.Lock()):
             from app.projects.router import _project_to_response
             from app.canvas.router import _placement_to_response
-            async with AsyncSessionLocal() as db:
+            async with connected_session() as db:
                 project = await get_owned_project(project_id, user_id, db)
                 rows = (await db.execute(select(AssetPlacement).where(
                     AssetPlacement.Proj_ID == project_id).order_by(AssetPlacement.AsstP_ID))).scalars().all()
@@ -88,7 +88,7 @@ async def project_events(socket: WebSocket, project_id: int):
         auth = await asyncio.wait_for(socket.receive_json(), 10)
         if auth.get('type') != 'auth' or not isinstance(auth.get('token'), str):
             raise HTTPException(401)
-        async with AsyncSessionLocal() as db:
+        async with connected_session() as db:
             user = await get_current_user(HTTPAuthorizationCredentials(scheme='Bearer', credentials=auth['token']), db)
             await get_owned_project(project_id, user.User_ID, db)
             user_id = user.User_ID
@@ -138,7 +138,10 @@ async def project_events(socket: WebSocket, project_id: int):
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
             task.result()
-    except (WebSocketDisconnect, HTTPException, asyncio.TimeoutError, ValueError):
+    except HTTPException as exc:
+        with suppress(RuntimeError):
+            await socket.close(code=1013 if exc.status_code == 503 else 1008)
+    except (WebSocketDisconnect, asyncio.TimeoutError, ValueError):
         with suppress(RuntimeError):
             await socket.close(code=1008)
     finally:

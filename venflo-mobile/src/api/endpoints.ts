@@ -58,7 +58,7 @@ export const authApi = {
 
   getMe: () => apiFetch<UserOut>('/auth/me'),
 
-  updateProfile: (data: Partial<Pick<UserOut, 'User_FirstName' | 'User_LastName' | 'User_Email' | 'User_Company'>>) =>
+  updateProfile: (data: Partial<Pick<UserOut, 'User_FirstName' | 'User_LastName' | 'User_Email' | 'User_Company' | 'User_Avatar'>>) =>
     apiFetch<UserOut>('/auth/me', { method: 'PUT', body: data }),
 
   updatePreferences: (data: Partial<UserPreferences>) =>
@@ -202,6 +202,7 @@ export const kbApi = {
 };
 
 export const shareApi = {
+  generatePasscode: () => apiFetch<{ passcode: string }>('/share/passcode', { method: 'POST' }),
   create: (projId: number, passcode?: string) =>
     apiFetch<ShareLinkOut>(`/share/projects/${projId}`, { method: 'POST', body: passcode ? { passcode } : {} }),
 

@@ -1,6 +1,7 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import { authApi, adminApi } from '../api/endpoints';
 import { setToken, clearToken, getToken } from '../api/client';
+import { ADMIN_DEMO_CODE, isAdminAccount } from '../utils/adminDemo2FA';
 
 const initialState = {
   currentUser: null,
@@ -11,6 +12,15 @@ const initialState = {
   status: 'idle',      // 'idle' | 'loading' | 'succeeded' | 'failed'
   error: null,
 };
+
+function acceptSignIn(state, user, preserveVerified = false) {
+  const verified = preserveVerified && state.is2FAVerified && state.isAuthenticated
+    && isAdminAccount(state.currentUser) && state.currentUser?.User_ID === user.User_ID;
+  state.currentUser = { ...user, User_Role: user.User_Type || user.User_Role };
+  state.is2FARequired = isAdminAccount(user) && !verified;
+  state.is2FAVerified = !state.is2FARequired;
+  state.isAuthenticated = !state.is2FARequired;
+}
 
 /* ---------- Async thunks (real API) ---------- */
 
@@ -120,20 +130,13 @@ const authSlice = createSlice({
         (u) => u.User_Email === email && u.User_Password === password
       );
       if (user) {
-        if (user.User_Role === 'admin' && user.User_2FAEnabled) {
-          state.is2FARequired = true;
-          state.currentUser = user;
-        } else {
-          state.currentUser = { ...user };
-          state.isAuthenticated = true;
-          state.is2FAVerified = true;
-        }
+        acceptSignIn(state, user);
       }
     },
     verify2FA(state, action) {
       const { code } = action.payload;
-      // Mock: any 6-digit code works
-      if (code.length === 6) {
+      // Demo gate only, never evidence of real MFA. No arbitrary-code bypass.
+      if ((state.is2FARequired || !state.is2FAVerified) && isAdminAccount(state.currentUser) && code === ADMIN_DEMO_CODE) {
         state.is2FAVerified = true;
         state.isAuthenticated = true;
         state.is2FARequired = false;
@@ -220,15 +223,16 @@ const authSlice = createSlice({
     builder
       // loginUser
       .addCase(loginUser.pending, (state) => {
+        state.currentUser = null;
+        state.isAuthenticated = false;
+        state.is2FAVerified = false;
+        state.is2FARequired = false;
         state.status = 'loading';
         state.error = null;
       })
       .addCase(loginUser.fulfilled, (state, action) => {
         state.status = 'succeeded';
-        state.currentUser = { ...action.payload, User_Role: action.payload.User_Type };
-        state.isAuthenticated = true;
-        state.is2FAVerified = true;
-        state.is2FARequired = false;
+        acceptSignIn(state, action.payload);
       })
       .addCase(loginUser.rejected, (state, action) => {
         state.status = 'failed';
@@ -241,9 +245,7 @@ const authSlice = createSlice({
       })
       .addCase(registerUser.fulfilled, (state, action) => {
         state.status = 'succeeded';
-        state.currentUser = { ...action.payload, User_Role: action.payload.User_Type };
-        state.isAuthenticated = true;
-        state.is2FAVerified = true;
+        acceptSignIn(state, action.payload);
       })
       .addCase(registerUser.rejected, (state, action) => {
         state.status = 'failed';
@@ -256,11 +258,13 @@ const authSlice = createSlice({
       })
       .addCase(fetchProfile.fulfilled, (state, action) => {
         state.status = 'succeeded';
-        state.currentUser = { ...action.payload, User_Role: action.payload.User_Type };
-        state.isAuthenticated = true;
-        state.is2FAVerified = true;
+        acceptSignIn(state, action.payload, true);
       })
       .addCase(fetchProfile.rejected, (state, action) => {
+        state.currentUser = null;
+        state.isAuthenticated = false;
+        state.is2FAVerified = false;
+        state.is2FARequired = false;
         state.status = 'failed';
         state.error = action.payload || 'Session expired';
         clearToken();

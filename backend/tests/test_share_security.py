@@ -12,9 +12,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.share.security import (  # noqa: E402
     generate_token,
+    generate_passcode,
     hash_passcode,
     verify_passcode,
 )
+
+
+def test_generated_passcodes_are_distinct_phone_friendly_and_hashable():
+    codes = {generate_passcode() for _ in range(100)}
+    assert len(codes) == 100
+    assert all(len(code) == 8 and set(code) <= set('ABCDEFGHJKLMNPQRSTUVWXYZ23456789') for code in codes)
+    code = codes.pop()
+    assert verify_passcode(code, hash_passcode(code))
 
 
 class TestTokens:

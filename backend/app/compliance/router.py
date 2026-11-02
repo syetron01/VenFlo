@@ -1675,6 +1675,10 @@ def _fallback_compliance_reply(query, metric, rules, violations, summary=None,
                                inputs=None, history=None):
     """Short answer from the current rule and check, without model guesses."""
     q = query.lower().strip()
+    from app.compliance.layout_answers import layout_fact_reply
+    layout_reply = layout_fact_reply(query, inputs)
+    if layout_reply:
+        return layout_reply[0], []
     filipino = bool(re.search(r"\b(kumusta|kamusta|pwede|paano|bakit|ano|gaano|naman|yung|ang)\b", q))
     if re.fullmatch(r"(hi|hello|hey|kumusta|kamusta|magandang (?:araw|umaga|hapon))\W*", q):
         return ("Kumusta! Maaari kitang tulungang unawain ang fire code checks ng layout na ito. Ano ang gusto mong tingnan?"
@@ -1703,7 +1707,7 @@ def _fallback_compliance_reply(query, metric, rules, violations, summary=None,
                         "Ask about one finding and I can explain the measured result and rule."), []
             return ("The current preliminary layout check has no flagged failures in the available checks. "
                     "Some fire code details still need on-site verification; ask about a specific exit, aisle, or check."), []
-        return ("I can help with this project's exits, aisles, occupancy, travel distance, or other checks. "
+        return ("I can help with this project's dimensions, placed assets, asset locations, exits, aisles, occupancy, travel distance, or other checks. "
                 "Which part of the layout or fire code would you like to discuss?"), []
     rule = rules.get(metric)
     if rule is None:
@@ -1921,6 +1925,11 @@ async def nlp_query(
                 citations = compliance_context_citations(phrased, inputs, articles, metric)
 
     checked = []
+    if answer_source == "rules":
+        from app.compliance.layout_answers import layout_fact_reply
+        layout_reply = layout_fact_reply(body.query, inputs)
+        if layout_reply:
+            checked.extend(layout_reply[1])
     for item in current_violations[:3]:
         description = item.get("Vltn_Description") if isinstance(item, dict) else getattr(item, "Vltn_Description", None)
         if description:

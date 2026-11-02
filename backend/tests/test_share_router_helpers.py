@@ -11,6 +11,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.share.router import passcode_change_detail  # noqa: E402
 
 
+def test_authenticated_owner_can_generate_a_draft_without_a_database_write():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from types import SimpleNamespace
+    from app.auth.middleware import get_current_user
+    from app.share.router import router
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(User_ID=1)
+    with TestClient(app) as client:
+        first = client.post('/share/passcode')
+        second = client.post('/share/passcode')
+    assert first.status_code == 200
+    assert len(first.json()['passcode']) == 8
+    assert first.json()['passcode'] != second.json()['passcode']
+
+
 def test_count_tables_matches_names_case_insensitively():
     from app.share.router import count_tables
 

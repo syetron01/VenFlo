@@ -192,6 +192,15 @@ export function editOpening(graph,id,point,endpoint=null) {
   return {...graph,openings:graph.openings.map(o=>o.id===id?{...o,width,position}:o)};
 }
 
+export function nudgeOpening(graph, id, dx, dy) {
+  const opening = graph.openings.find(item => item.id === id);
+  const wall = opening && graph.walls.find(item => item.id === opening.wall_id);
+  if (!wall) return graph;
+  const [a, b] = wallEnds(graph, wall), length = Math.hypot(b.x - a.x, b.y - a.y);
+  const ux = (b.x - a.x) / length, uy = (b.y - a.y) / length;
+  return editOpening(graph, id, [a.x + ux * opening.position + dx, a.y + uy * opening.position + dy]);
+}
+
 export function removeRoom(graph,id) {
   const faces=roomFaces(graph),room=faces.find(f=>f.id===id);
   if(!room)throw Error('Select an enclosed room to delete.');
@@ -286,6 +295,18 @@ export function previewBoundary(graph,faces,compiled) {
       const[oldA,oldB]=wallEnds(compiled.floorplan,savedWall);
       const side=-(oldB.y-oldA.y)*saved.normal[0]+(oldB.x-oldA.x)*saved.normal[1];
       if(side<0){normal[0]*=-1;normal[1]*=-1;}
+    } else {
+      // A new opening has no compiled normal yet. Pick the indoor side so
+      // its swing does not flip when server validation finishes.
+      const center=[a.x+ux*o.position,a.y+uy*o.position],distance=Math.max(.02,(w.thickness||.2)*.6);
+      const sides=[1,-1].map(sign=>{
+        const probe=[center[0]+normal[0]*sign*distance,center[1]+normal[1]*sign*distance];
+        return faces.find(face=>face.use!=='outdoor'&&pointInOutline(probe,face.ring)
+          &&!(face.holes||[]).some(hole=>pointInOutline(probe,hole.ring)));
+      });
+      const reference=sides.map((face,index)=>({face,index})).filter(item=>item.face)
+        .sort((x,y)=>String(x.face.id).localeCompare(String(y.face.id)))[0];
+      if(reference?.index===1){normal[0]*=-1;normal[1]*=-1;}
     }
     return {...o,segment:[a.x+ux*(o.position-o.width/2),a.y+uy*(o.position-o.width/2),a.x+ux*(o.position+o.width/2),a.y+uy*(o.position+o.width/2)],normal,external:saved?.external};
   });

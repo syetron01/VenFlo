@@ -59,6 +59,48 @@ async function enterArrivalSetup() {
 }
 
 describe('Simulation calibration', () => {
+  it('runs a smaller departure trial after clearing and retyping the project population', async () => {
+    simulationApi.capabilities.mockResolvedValue({ occupancy: 500,
+      scenarios: [{ name: 'Disperse', keys: [] }] });
+    simulationApi.create.mockResolvedValue({ run: { Sim_ID: 301 }, timesteps: { frames: [[1, 1]], dt: .1, stride: 10 } });
+    renderSimulation();
+    const population = await screen.findByLabelText('People in this run');
+    await waitFor(() => expect(population).toHaveValue(500));
+    fireEvent.focus(population);
+    fireEvent.change(population, { target: { value: '' } });
+    expect(population).toHaveValue(null);
+    fireEvent.change(population, { target: { value: '5' } });
+    fireEvent.change(population, { target: { value: '50' } });
+    fireEvent.blur(population);
+    expect(screen.getByLabelText('People leaving')).toHaveValue(50);
+    fireEvent.change(screen.getByLabelText('Departure period (minutes)'), { target: { value: '2' } });
+    const run = screen.getByRole('button', { name: 'Run Simulation' });
+    expect(run).toBeEnabled();
+    fireEvent.click(run);
+    await waitFor(() => expect(simulationApi.create).toHaveBeenCalledWith(14, expect.objectContaining({
+      Sim_Occupancy: 50, Sim_DepartingCount: 50, Sim_DepartureWindowS: 120,
+    })));
+  });
+
+  it('keeps the activity mix when the user types a multi-digit smaller population', async () => {
+    simulationApi.capabilities.mockResolvedValue({ occupancy: 500,
+      activity_groups: [{ key: 'booth', label: 'Booth visitors', assets: [] }, { key: 'food', label: 'Food visitors', assets: [] }],
+      scenarios: [{ name: 'Circulation & Activity', keys: [{ key: 'booth', available: true }, { key: 'food', available: true }] }] });
+    renderSimulation();
+    const population = await screen.findByLabelText('People in this run');
+    await waitFor(() => expect(population).toHaveValue(500));
+    fireEvent.change(screen.getByLabelText('Booth visitors'), { target: { value: '300' } });
+    fireEvent.change(screen.getByLabelText('Food visitors'), { target: { value: '200' } });
+    fireEvent.focus(population);
+    fireEvent.change(population, { target: { value: '' } });
+    fireEvent.change(population, { target: { value: '5' } });
+    fireEvent.change(population, { target: { value: '50' } });
+    fireEvent.blur(population);
+    expect(screen.getByLabelText('Booth visitors')).toHaveValue(30);
+    expect(screen.getByLabelText('Food visitors')).toHaveValue(20);
+    expect(screen.getByRole('button', { name: 'Run Simulation' })).toBeEnabled();
+  });
+
   it('sends the chosen trial settings and observation source with a run', async () => {
     simulationApi.create.mockResolvedValue({ run: { Sim_ID: 201 },
       timesteps: { frames: [[1, 1], [2, 2]], dt: .1, stride: 10 } });
@@ -104,6 +146,7 @@ describe('Background simulation jobs', () => {
 
   it('uses simulated time for playback length and seek position', async () => {
     simulationApi.create.mockResolvedValue({ ...recording,
+      reproducibility: { config: { arrival_window_s: 300 } },
       timesteps: { frames: [[1, 1], [2, 2], [2, 2]], prepared_frame: [1, 1],
         frame_times: [0.1, 2, 9], dt: 0.1, stride: 1 } });
     renderSimulation();
@@ -113,7 +156,13 @@ describe('Background simulation jobs', () => {
     await waitFor(() => expect(slider).toBeEnabled());
     expect(slider).toHaveAttribute('max', '2');
     fireEvent.change(slider, { target: { value: '1.5' } });
-    expect(slider).toHaveValue('2');
+    expect(slider).toHaveValue('1.5');
+    fireEvent.click(screen.getByTitle('Play'));
+    await waitFor(() => expect(Number(slider.value)).toBeGreaterThan(1.5));
+    fireEvent.click(screen.getByTitle('Pause'));
+    expect(screen.getByText(/Arrivals were scheduled across 05:00/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Arrival period (minutes)'), { target: { value: '8' } });
+    expect(screen.getByText('Arrival period changed. Run Simulation again to update this playback.')).toBeInTheDocument();
   });
 
   it('shows real progress and delivers the completed recording to paused playback', async () => {

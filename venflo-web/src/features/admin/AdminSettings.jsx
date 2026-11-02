@@ -3,6 +3,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import { updateAdminSettings, toggleMaintenanceMode, fetchPlatformHealth } from '../../store/adminSlice';
 import { adminApi } from '../../api/endpoints';
 import PlatformHealthPanel from './PlatformHealthPanel';
+import { Link } from 'react-router-dom';
 
 function ToggleSwitch({ checked, onChange, disabled = false }) {
   return (
@@ -141,14 +142,13 @@ export default function AdminSettings() {
         <h2 className="text-[15px] font-bold text-venflo-gray-900 mb-1">Security &amp; Access</h2>
         <p className="text-[11.5px] text-venflo-text-soft mb-4">Authentication policies and recovery credentials.</p>
         <div className="space-y-4">
-          {/* The 2FA toggle was removed: no two-factor flow exists on the
-              server, so an "enforced" switch overstated the security posture. */}
-          <div className="flex items-center justify-between opacity-60">
+          {/* Preview access only; no enforcement policy is saved. */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="text-[13px] font-semibold text-venflo-gray-900">Require Two-Factor Authentication</p>
-              <p className="text-[11.5px] text-venflo-text-soft">Not available — two-factor authentication is not implemented yet.</p>
+              <p className="text-[11.5px] text-venflo-text-soft">Preview the setup flow. Enforcement is unavailable until Firebase is connected.</p>
             </div>
-            <ToggleSwitch checked={false} disabled onChange={() => {}} />
+            <Link to="/admin/profile#two-factor" className="rounded-lg border border-venflo-border px-4 py-2 text-[12px] font-semibold text-venflo-blue hover:bg-venflo-navy-tint">Preview 2FA setup</Link>
           </div>
           <div className="flex items-center justify-between">
             <div>

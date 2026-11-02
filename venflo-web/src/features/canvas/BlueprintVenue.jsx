@@ -20,6 +20,7 @@ import { useState } from 'react';
 import ArchitectureVenue from './ArchitectureVenue';
 import { Group, Line, Arc, Rect, Text, Circle } from 'react-konva';
 import { doorOrientation, openingSegment, partitionPolygons } from '../../utils/venueGeometry';
+import { openingDragBound } from './openingDrag';
 
 const WALL_T = 0.25;      // exterior wall thickness (m)
 const C_LINE = '#1B1D29'; // linework color (dark navy, blueprint style)
@@ -255,9 +256,8 @@ export default function BlueprintVenue({
             onTap={(e) => { e.cancelBubble = true; onSelect({ kind: 'door', id: door.id }); }}
             onDblClick={(e) => { e.cancelBubble = true; onSelect({ kind: 'door', id: door.id, dblClick: true }); }}
             onDblTap={(e) => { e.cancelBubble = true; onSelect({ kind: 'door', id: door.id, dblClick: true }); }}
-            dragBoundFunc={(pos) => {
-              const horiz = door.wall === 'bottom' || door.wall === 'top';
-              return horiz ? { x: pos.x, y: gy } : { x: gx, y: pos.y };
+            dragBoundFunc={function (pos) {
+              return openingDragBound(pos, this.getParent().getAbsoluteTransform(), door.wall, { x: gx, y: gy });
             }}
             onDragMove={(e) => {
               // Hard-enforce wall attachment every frame (belt & braces with dragBoundFunc)
@@ -275,7 +275,7 @@ export default function BlueprintVenue({
               setDragPreview(null);
               onMove({ kind: 'door', id: door.id }, finalPos, { final: true });
               // Force the node to the committed position immediately (don't rely on re-render)
-              e.target.position({ x: finalPos * scale, y: gy });
+              e.target.position(horiz ? { x: finalPos * scale, y: gy } : { x: gx, y: finalPos * scale });
             }}
           >
             <Rect x={hitX} y={hitY} width={hitW} height={hitH} fill="transparent" />
@@ -340,7 +340,9 @@ export default function BlueprintVenue({
             onTap={(e) => { e.cancelBubble = true; onSelect({ kind: 'window', id: win.id }); }}
             onDblClick={(e) => { e.cancelBubble = true; onSelect({ kind: 'window', id: win.id, dblClick: true }); }}
             onDblTap={(e) => { e.cancelBubble = true; onSelect({ kind: 'window', id: win.id, dblClick: true }); }}
-            dragBoundFunc={(pos) => (horiz ? { x: pos.x, y: gy } : { x: gx, y: pos.y })}
+            dragBoundFunc={function (pos) {
+              return openingDragBound(pos, this.getParent().getAbsoluteTransform(), win.wall, { x: gx, y: gy });
+            }}
             onDragMove={(e) => {
               // Hard-enforce wall attachment every frame
               if (horiz) e.target.y(gy); else e.target.x(gx);

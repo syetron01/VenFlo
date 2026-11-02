@@ -7,7 +7,7 @@ import { isTypingTarget } from './useCanvasViewport';
 import { useMediaUrl } from '../planner/captureUi';
 import { pointInMesh } from '../../utils/venueGeometry';
 import { clone, uid, wallEnds, projectToWall, snapPoint, addWall, removeEntity, splitWall, joinWall, transformPlan, addRoomPreset, moveNodes } from './floorplanTools';
-import { roomFaces, prepareRoomTransform, transformRoom, removeRoom } from './floorplanInteraction';
+import { roomFaces, prepareRoomTransform, transformRoom, removeRoom, nudgeOpening } from './floorplanInteraction';
 import { CANVAS_SCALE } from './canvasScale';
 import { assertWallLocks } from './structuralSnapping';
 import { getCachedVenueStructure, setCachedVenueStructure } from './editorCache';
@@ -257,7 +257,7 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,onR
       else if(e.key.startsWith('Arrow')&&selection){
         e.preventDefault();const step=e.shiftKey?1:.1,dx=e.key==='ArrowRight'?step:e.key==='ArrowLeft'?-step:0,dy=e.key==='ArrowDown'?step:e.key==='ArrowUp'?-step:0;
         if(selection.kind==='node'){const n=graph.nodes.find(n=>n.id===selection.id);patch('nodes',n.id,{x:n.x+dx,y:n.y+dy});}
-        else if(selection.kind==='opening'){updateSelected({position:selected.position+(dx||-dy)});}
+        else if(selection.kind==='opening'){commitGesture(nudgeOpening(graph, selection.id, dx, dy));}
         else if(selection.kind==='feature'){updateSelected({points:selected.points.map(([x,y])=>[x+dx,y+dy])});}
         else if(selection.kind==='space'){const faces=roomFaces(graph),room=faces.find(f=>f.id===selection.id);if(room)commitGesture(transformRoom(prepareRoomTransform(graph,room,faces),{dx,dy}),{kind:'room',roomId:room.id,ring:room.ring,dx,dy,angle:0,pivot:[0,0]});}
       }

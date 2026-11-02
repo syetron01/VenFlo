@@ -61,10 +61,7 @@ export default function ConstraintAnalysis() {
       document.removeEventListener('keydown', closeOnEscape);
     };
   }, [openPin]);
-  // The compliance chatbot replaces the old one-shot NLP card; open by
-  // default so the feature is discoverable, with a taller transcript when the
-  // planner expands it.
-  const [chatOpen, setChatOpen] = useState(true);
+  const [chatOpen, setChatOpen] = useState(false);
   const [chatMax, setChatMax] = useState(false);
   const [realtimeAuditor, setRealtimeAuditor] = useState(true);
   const [checking, setChecking] = useState(false);
@@ -474,7 +471,7 @@ export default function ConstraintAnalysis() {
     : [];
   const drawingOrder = [...placedAssets].sort((a, b) => Number(String(a.AsstP_ID) === String(selectedAssetId)) - Number(String(b.AsstP_ID) === String(selectedAssetId)));
 
-  const incomplete = summary?.assessment_complete === false;
+  const incomplete = !summary || summary.assessment_complete === false;
   const score = incomplete ? 0 : summary?.score ?? 100;
   const totalExits = summary?.total_exits ?? bpDoors.filter((d) => ['entrance', 'exit'].includes(d.type)).length;
   const occupantLoad = summary?.occupant_load ?? project.Proj_Occupancy ?? 0;
@@ -497,14 +494,40 @@ export default function ConstraintAnalysis() {
   return (
     <div>
       {/* ===== PAGE HEADER ===== */}
-      <div className="flex items-center justify-between mb-3.5 flex-wrap gap-2.5">
+      <div className="flex items-end justify-between mb-5 flex-wrap gap-4">
         <div className="flex flex-col gap-[3px]">
           <div className="text-[11px] text-venflo-text-soft font-semibold">
             Project List / <b className="text-venflo-blue">{project.Proj_Name}</b>
           </div>
-          <div className="text-[19px] font-bold text-venflo-text">Violation Check</div>
+          <h1 className="text-[24px] font-bold tracking-tight text-venflo-text">Violation Check</h1>
+          <p className="text-[12px] text-venflo-text-soft">Review the plan and address the findings that need attention.</p>
         </div>
-        <div className="flex items-center gap-2.5 flex-wrap">
+        <div className="flex items-center gap-2.5">
+          <button type="button" onClick={runCheck} disabled={checking}
+            className="rounded-lg bg-venflo-blue px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-venflo-blue-light disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue">
+            {checking ? 'Checking…' : 'Run check'}
+          </button>
+          <details className="relative group z-40">
+            <summary className="list-none cursor-pointer rounded-lg border border-venflo-border bg-white px-3.5 py-2.5 text-xs font-semibold text-venflo-text hover:bg-venflo-bg focus-visible:outline-2 focus-visible:outline-venflo-blue [&::-webkit-details-marker]:hidden">More actions</summary>
+            <div className="absolute right-0 top-full mt-2 w-[min(280px,85vw)] rounded-xl border border-venflo-border bg-white p-2 shadow-[0_14px_36px_rgba(24,42,84,0.14)] flex flex-col gap-1">
+              {lastUndo ? (
+                <button onClick={handleUndoAutoResolve} disabled={undoing} className="rounded-lg px-3 py-2 text-left text-xs font-semibold text-venflo-text hover:bg-venflo-bg disabled:opacity-60">{undoing ? 'Reverting…' : 'Undo Auto-Resolve'}</button>
+              ) : (
+                <button onClick={() => setShowAutoResolve(true)} disabled={checking || isFree} title={isFree ? 'Premium feature — upgrade in Account Settings' : undefined} className="rounded-lg px-3 py-2 text-left text-xs font-semibold text-venflo-text hover:bg-venflo-bg disabled:opacity-60">{isFree ? '🔒 ' : ''}Auto-Resolve</button>
+              )}
+              <button onClick={() => setShowSaveVersion(true)} className="rounded-lg px-3 py-2 text-left text-xs font-semibold text-venflo-text hover:bg-venflo-bg">Save version</button>
+              <button onClick={handleExportAudit} disabled={exporting || isFree} title={isFree ? 'Premium feature — upgrade in Account Settings' : undefined} className="rounded-lg px-3 py-2 text-left text-xs font-semibold text-venflo-text hover:bg-venflo-bg disabled:opacity-60">{exporting ? 'Generating…' : `${isFree ? '🔒 ' : ''}Export preliminary RA 9514 report (PDF)`}</button>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <details className="mb-4 rounded-xl border border-venflo-border bg-white px-4 py-3 group">
+        <summary className="cursor-pointer list-none flex items-center justify-between gap-3 text-[12px] font-semibold text-venflo-text focus-visible:outline-2 focus-visible:outline-venflo-blue [&::-webkit-details-marker]:hidden">
+          <span>Inspection tools <span className="ml-2 font-normal text-venflo-text-soft">Path clearances and travel distance</span></span>
+          <span className="text-venflo-text-soft group-open:rotate-180 transition-transform" aria-hidden="true">⌄</span>
+        </summary>
+        <div className="mt-3 flex flex-wrap gap-2 border-t border-venflo-border pt-3">
           <button onClick={runClearanceValidation} disabled={checking}
             className={`bg-white border rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60 transition-colors ${
               focusMode === 'clearance'
@@ -523,33 +546,8 @@ export default function ConstraintAnalysis() {
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 20L14 4M14 4h6v6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
             {traceReview ? 'Hide Egress Trace' : 'Trace Egress Travel Distance'}
           </button>
-          {lastUndo ? (
-            <button onClick={handleUndoAutoResolve} disabled={undoing}
-              className="bg-white border border-venflo-accent rounded-lg px-3.5 py-2 text-xs font-semibold text-[#8A6413] flex items-center gap-1.5 hover:bg-venflo-accent-light disabled:opacity-60">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 12a8 8 0 118 8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><path d="M4 6v6h6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
-              {undoing ? 'Reverting…' : 'Undo Auto-Resolve'}
-            </button>
-          ) : (
-            <button onClick={() => setShowAutoResolve(true)} disabled={checking || isFree}
-              title={isFree ? 'Premium feature — upgrade in Account Settings' : undefined}
-              className="bg-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-blue flex items-center gap-1.5 hover:bg-venflo-navy-tint disabled:opacity-60">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M13 2L4.5 13H11l-1 9 8.5-11H12l1-9z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/></svg>
-              {isFree ? '🔒 Auto-Resolve' : 'Auto-Resolve'}
-            </button>
-          )}
-          <button onClick={() => setShowSaveVersion(true)}
-            title="Freeze the current layout as the next saved version"
-            className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC]">
-            Save version
-          </button>
-          <button onClick={handleExportAudit} disabled={exporting || isFree}
-            title={isFree ? 'Premium feature — upgrade in Account Settings' : undefined}
-            className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-venflo-blue-light disabled:opacity-60">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="white" strokeWidth="1.6"/><path d="M9 13h6M9 17h6" stroke="white" strokeWidth="1.6" strokeLinecap="round"/></svg>
-            {exporting ? 'Generating…' : `${isFree ? '🔒 ' : ''}Export Preliminary RA 9514 Report (PDF)`}
-          </button>
         </div>
-      </div>
+      </details>
 
       {/* ===== LEGACY CONFIRMATION BANNER ===== */}
       {project?.Proj_OccupancyClassConfirmed === false && (
@@ -593,21 +591,15 @@ export default function ConstraintAnalysis() {
             {/* The factor is the whole point of the choice — show what it costs
                 in permitted occupancy rather than leaving the label opaque. */}
             {occClass && summary?.load_factor != null && (
-              <div className="text-[10.5px] text-venflo-text-soft flex flex-col gap-0.5 mt-1">
-                <div>
-                  {summary.load_factor} sqm/person
-                  {summary.max_occupant_load != null && <> · max {summary.max_occupant_load} persons</>}
+              <details className="mt-1 text-[11px] text-venflo-text-soft">
+                <summary className="w-fit cursor-pointer rounded text-venflo-blue focus-visible:outline-2 focus-visible:outline-venflo-blue">How occupant load is calculated</summary>
+                <div className="mt-2 max-w-[320px] space-y-1 leading-relaxed">
+                  <div>{summary.load_factor} sqm/person{summary.max_occupant_load != null && <> · max {summary.max_occupant_load} persons</>}</div>
+                  <div className="font-semibold text-venflo-text">Net usable area ÷ selected m²/person = calculated occupant load</div>
+                  <div>{summary.floor_area ?? '—'} m² ÷ {summary.load_factor} m²/person{summary.max_occupant_load != null ? ` = max ${summary.max_occupant_load} persons` : ''}</div>
+                  <div>This is an area-based calculation under RA 9514, not the number of physical seats provided by tables and chairs.</div>
                 </div>
-                <div className="font-semibold text-venflo-text">
-                  Net usable area ÷ selected m²/person = calculated occupant load
-                </div>
-                <div>
-                  {summary.floor_area ?? '—'} m² ÷ {summary.load_factor ?? '—'} m²/person{summary.max_occupant_load != null ? ` = max ${summary.max_occupant_load} persons` : ''}
-                </div>
-                <div className="text-[10px] text-venflo-text-soft">
-                  This is an area-based calculation under RA 9514, not the number of physical seats provided by tables and chairs.
-                </div>
-              </div>
+              </details>
             )}
           </div>
 
@@ -745,79 +737,12 @@ export default function ConstraintAnalysis() {
         </section>
       )}
 
-      {/* ===== BODY: 3-column layout ===== */}
-      <div className="flex gap-3.5 items-stretch">
-        {/* LEFT COLUMN — 266px */}
-        <div className="w-[266px] min-w-[266px] flex flex-col gap-3.5">
-          {/* Summary Findings */}
-          <div className="bg-white border border-venflo-border rounded-xl p-4">
-            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-3">Summary Findings</div>
-            <div className="flex gap-2.5">
-              <div className="flex-1 text-center p-2.5 rounded-lg bg-venflo-bg">
-                <div className="text-lg font-bold text-venflo-blue">{totalExits}</div>
-                <div className="text-[9.5px] font-bold text-venflo-text-soft tracking-[0.03em] mt-[3px]">TOTAL EXITS</div>
-              </div>
-              <div className="flex-1 text-center p-2.5 rounded-lg bg-venflo-bg">
-                <div className="text-lg font-bold text-venflo-blue">{occupantLoad}</div>
-                <div className="text-[9.5px] font-bold text-venflo-text-soft tracking-[0.03em] mt-[3px]">OCCUPANT LOAD</div>
-              </div>
-              <div className="flex-1 text-center p-2.5 rounded-lg bg-venflo-bg">
-                <div className="text-lg font-bold text-venflo-red">{obstructions}</div>
-                <div className="text-[9.5px] font-bold text-venflo-text-soft tracking-[0.03em] mt-[3px]">OBSTRUCTIONS</div>
-              </div>
-            </div>
-          </div>
-
-          {/* Rules Panel — live FireCodeRule rows. Scrolls inside the card so a
-              long rule set cannot stretch the page. */}
-          <div className="bg-white border border-venflo-border rounded-xl p-4">
-            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-3">Rules Panel</div>
-            {fireCodeRules.length === 0 && <p className="text-xs text-venflo-text-soft">Loading rules…</p>}
-            <div className="max-h-[240px] overflow-y-auto pr-1">
-              {fireCodeRules.map((r) => (
-                <div key={r.Frcode_ID} className="py-2.5 border-b border-venflo-border text-xs first:pt-0 last:border-b-0 last:pb-0">
-                  <div className="font-bold mb-[3px] text-venflo-text flex items-center justify-between">
-                    {r.Frcode_Title}
-                    <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${
-                      r.Frcode_ComplianceLevel === 'mandatory' ? 'bg-venflo-red-tint text-venflo-red' : 'bg-venflo-blue-tint text-venflo-blue'
-                    }`}>{r.Frcode_ComplianceLevel}</span>
-                  </div>
-                  <div className="text-venflo-text-soft text-[11.5px] leading-relaxed">
-                    {r.Frcode_Operator} {r.Frcode_CurrentValue}{r.Frcode_Unit ? ` ${r.Frcode_Unit}` : ''}
-                    {r.Frcode_Section ? ` · ${r.Frcode_Section}` : ''}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Violation History Log — capped and scrollable. */}
-          <div className="bg-white border border-venflo-border rounded-xl p-4">
-            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-3">Violation History Log</div>
-            {projectViolations.length === 0 && <p className="text-xs text-venflo-text-soft">No violations recorded yet — run a compliance check.</p>}
-            <div className="max-h-[360px] overflow-y-auto pr-1">
-              {projectViolations.map((v) => (
-                <div key={v.CmpV_ID} className="flex gap-2 py-[9px] border-b border-venflo-border text-[11.5px] last:border-b-0 last:pb-0">
-                  <div className={`w-1.5 h-1.5 rounded-full mt-[5px] flex-shrink-0 ${
-                    v.CmpV_Resolved ? 'bg-venflo-green' : v.CmpV_Severity === 'critical' ? 'bg-venflo-red' : 'bg-venflo-accent'
-                  }`} />
-                  <div>
-                    <div className="leading-relaxed text-venflo-text">
-                      {v.CmpV_Resolved && <span className="text-venflo-green font-bold">Resolved — </span>}
-                      {v.CmpV_Message.length > 90 ? v.CmpV_Message.slice(0, 90) + '…' : v.CmpV_Message}
-                    </div>
-                    <div className="text-[10px] text-venflo-text-soft">{formatDateTime(v.CmpV_DetectedAt, dtPrefs)}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* CENTER CANVAS — flex-1, blueprint + violation pins */}
-        <div ref={canvasContainerRef} className="flex-1 bg-white border border-venflo-border rounded-xl relative overflow-hidden" style={{ minHeight: '600px' }}>
-          <div className="absolute top-4 left-1/2 -translate-x-1/2 text-[11px] font-bold text-venflo-text-soft tracking-[0.04em] whitespace-nowrap z-20 pointer-events-none">
-            {(project.Proj_VenueName || 'VENUE').toUpperCase()} — MAIN HALL · DRAG DOORS, WINDOWS &amp; ASSETS TO ADJUST
+      {/* The plan and current findings are the primary review surface. */}
+      <div className="flex flex-col xl:flex-row gap-4 items-stretch">
+        {/* Plan — the main review surface. */}
+        <div ref={canvasContainerRef} className="w-full min-w-0 flex-1 bg-white border border-venflo-border rounded-xl relative overflow-hidden" style={{ minHeight: 'min(620px, 68vh)' }}>
+          <div className="absolute top-4 left-4 right-4 text-center text-[10px] sm:text-[11px] font-semibold text-venflo-text-soft tracking-[0.04em] z-20 pointer-events-none">
+            {(project.Proj_VenueName || 'VENUE').toUpperCase()} · Drag doors, windows and assets to adjust
           </div>
 
           {canvasSize.w > 0 && (
@@ -1039,52 +964,92 @@ export default function ConstraintAnalysis() {
           )}
         </div>
 
-        {/* RIGHT COLUMN — 312px */}
-        <div className="w-[312px] min-w-[312px] flex flex-col gap-3.5">
-          {/* Violation List — scrolls inside the card; the chatbot expansion
-              trades some of its height back to the list. */}
-          <div className="bg-white border border-venflo-border rounded-xl p-4">
-            <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-3 flex items-center justify-between">
-              Violation List
-              <span className={`font-bold ${activeViolations.length > 0 ? 'text-venflo-red' : 'text-venflo-green'}`}>
+        <aside className="w-full xl:w-[320px] xl:min-w-[320px] flex flex-col gap-3.5" aria-label="Current findings">
+          <div className="bg-white border border-venflo-border rounded-xl p-4 sm:p-5">
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-[15px] font-bold text-venflo-text">Findings</h2>
+                <p className="mt-0.5 text-[11px] text-venflo-text-soft">Select a finding to see it on the plan.</p>
+              </div>
+              <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${activeViolations.length > 0 ? 'bg-venflo-red-tint text-venflo-red' : 'bg-venflo-green-tint text-venflo-green'}`}>
                 {activeViolations.length} active
               </span>
             </div>
             {activeViolations.length === 0 && (
-              <div className="text-xs text-venflo-text-soft bg-venflo-green-tint rounded-lg p-3">
-                ✅ No active violations. Run a compliance check to validate the current layout.
+              <div className="text-xs leading-relaxed text-venflo-text-soft bg-venflo-green-tint rounded-lg p-4">
+                {summary ? 'No active findings. Run a check after changing the layout.' : 'No findings recorded yet. Run a check to review this layout.'}
               </div>
             )}
-            <div className={`overflow-y-auto pr-1 ${chatMax ? 'max-h-[200px]' : 'max-h-[360px]'}`}>
+            <div className="max-h-[540px] overflow-y-auto pr-1 space-y-2">
               {activeViolations.map((v) => (
                 <button key={v.CmpV_ID} type="button" data-violation-trigger onClick={() => setOpenPin((current) => current === v.CmpV_ID ? null : v.CmpV_ID)}
                   aria-expanded={openPin === v.CmpV_ID}
-                  className={`block w-full text-left rounded-lg p-3 mb-2.5 border cursor-pointer ${
-                    v.CmpV_Severity === 'critical'
-                      ? 'bg-venflo-red-tint border-[#F3D3D3]'
-                      : 'bg-venflo-accent-light border-[#F0DDB0]'
+                  className={`block w-full text-left rounded-lg p-3 border-l-[3px] border-y border-r cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-venflo-blue ${
+                    openPin === v.CmpV_ID ? 'bg-venflo-navy-tint border-venflo-blue' :
+                    v.CmpV_Severity === 'critical' ? 'bg-white border-l-venflo-red border-y-venflo-border border-r-venflo-border hover:bg-venflo-red-tint' :
+                      'bg-white border-l-venflo-accent border-y-venflo-border border-r-venflo-border hover:bg-venflo-accent-light'
                   }`}>
                   <div className={`flex items-center gap-[7px] text-[11.5px] font-bold mb-[5px] ${v.CmpV_Severity === 'critical' ? 'text-venflo-red' : 'text-[#9A6B00]'}`}>
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 3l9 16H3l9-16z" stroke={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} strokeWidth="1.8" strokeLinejoin="round" /><path d="M12 10v4" stroke={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} strokeWidth="1.8" strokeLinecap="round" /><circle cx="12" cy="17" r="0.9" fill={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} /></svg>
                     {v.CmpV_Severity === 'critical' ? 'Critical' : 'Warning'} — {ruleFor(v)?.Frcode_Title || 'Rule'}
                   </div>
-                  <div className="text-[11.5px] text-venflo-text-soft leading-relaxed mb-2">{v.CmpV_Message}</div>
-                  <div className="text-[11px] font-bold text-venflo-blue cursor-pointer">View on plan →</div>
+                  <div className="text-[11.5px] text-venflo-text-soft leading-relaxed line-clamp-2">{v.CmpV_Message}</div>
+                  <div className="mt-1 text-[10.5px] font-semibold text-venflo-blue">View on plan →</div>
                 </button>
               ))}
             </div>
           </div>
+        </aside>
+      </div>
 
-          {/* AI Chatbot for Fire Code Compliance — rule answers plus this
-              layout's unresolved violations for the rule asked about. */}
-          <ComplianceChat
-            projectId={id}
-            open={chatOpen}
-            onToggle={() => setChatOpen((value) => !value)}
-            maximized={chatMax}
-            onToggleMaximize={() => setChatMax((value) => !value)}
-          />
+      <details className="mt-4 rounded-xl border border-venflo-border bg-white px-4 py-3 group">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-[12px] font-semibold text-venflo-text focus-visible:outline-2 focus-visible:outline-venflo-blue [&::-webkit-details-marker]:hidden">
+          <span>Review details <span className="ml-2 font-normal text-venflo-text-soft">Measurements, rules and history</span></span>
+          <span className="text-venflo-text-soft transition-transform group-open:rotate-180" aria-hidden="true">⌄</span>
+        </summary>
+        <div className="mt-4 border-t border-venflo-border pt-4">
+          <dl className="mb-5 flex flex-wrap gap-x-8 gap-y-3 text-[12px]">
+            <div><dt className="text-venflo-text-soft">TOTAL EXITS</dt><dd className="font-bold text-venflo-text">{totalExits}</dd></div>
+            <div><dt className="text-venflo-text-soft">OCCUPANT LOAD</dt><dd className="font-bold text-venflo-text">{occupantLoad}</dd></div>
+            <div><dt className="text-venflo-text-soft">OBSTRUCTIONS</dt><dd className="font-bold text-venflo-text">{obstructions}</dd></div>
+          </dl>
+          <div className="grid gap-6 md:grid-cols-2">
+            <section aria-label="Applicable rules">
+              <h2 className="mb-2 text-[13px] font-bold text-venflo-text">Rules Panel</h2>
+              {fireCodeRules.length === 0 && <p className="text-xs text-venflo-text-soft">Loading rules…</p>}
+              <div className="max-h-[240px] overflow-y-auto divide-y divide-venflo-border pr-2">
+                {fireCodeRules.map((rule) => (
+                  <div key={rule.Frcode_ID} className="py-2 text-[11.5px] first:pt-0">
+                    <div className="font-semibold text-venflo-text">{rule.Frcode_Title}</div>
+                    <div className="text-venflo-text-soft">{rule.Frcode_Operator} {rule.Frcode_CurrentValue}{rule.Frcode_Unit ? ` ${rule.Frcode_Unit}` : ''}{rule.Frcode_Section ? ` · ${rule.Frcode_Section}` : ''}</div>
+                  </div>
+                ))}
+              </div>
+            </section>
+            <section aria-label="Violation history">
+              <h2 className="mb-2 text-[13px] font-bold text-venflo-text">Violation History Log</h2>
+              {projectViolations.length === 0 && <p className="text-xs text-venflo-text-soft">No violations recorded yet — run a compliance check.</p>}
+              <div className="max-h-[240px] overflow-y-auto divide-y divide-venflo-border pr-2">
+                {projectViolations.map((violation) => (
+                  <div key={violation.CmpV_ID} className="py-2 text-[11.5px] first:pt-0">
+                    <div className="text-venflo-text">{violation.CmpV_Resolved && <span className="font-bold text-venflo-green">Resolved · </span>}{violation.CmpV_Message}</div>
+                    <div className="text-[10px] text-venflo-text-soft">{formatDateTime(violation.CmpV_DetectedAt, dtPrefs)}</div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </div>
         </div>
+      </details>
+
+      <div className="fixed bottom-5 right-5 z-50 max-w-[calc(100vw-2.5rem)]">
+        <ComplianceChat
+          projectId={id}
+          open={chatOpen}
+          onToggle={() => setChatOpen((value) => !value)}
+          maximized={chatMax}
+          onToggleMaximize={() => setChatMax((value) => !value)}
+        />
       </div>
 
       {showAutoResolve && (

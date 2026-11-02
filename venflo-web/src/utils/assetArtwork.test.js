@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import mobile from '../../../venflo-mobile/src/data/assetArtwork.json';
+import mobileAliases from '../../../venflo-mobile/src/data/assetArtworkAliases.json';
+import aliases from '../data/assetArtworkAliases.json';
 import { ARTWORK_CATALOG, loadArtwork, resolveArtwork, normalizeArtworkUpload } from './assetArtwork';
 
 describe('asset artwork compatibility', () => {
+  it('renders the custom Long Table using the same fallback on both platforms', () => {
+    expect(mobileAliases).toEqual(aliases);
+    expect(resolveArtwork({ Asset_Name: ' Long   Table ', Asset_ArtworkKey: null }).key).toBe('rectangular-table');
+    expect(resolveArtwork({ name: 'Long Table' }).key).toBe('rectangular-table');
+    expect(resolveArtwork({ name: 'Long Table', artwork_key: 'folding-chair' }).key).toBe('folding-chair');
+  });
   it('ships identical, complete catalogs on web and mobile', () => {
     expect(mobile).toEqual(ARTWORK_CATALOG);
     expect(new Set(ARTWORK_CATALOG.map(item => item.key)).size).toBe(13);

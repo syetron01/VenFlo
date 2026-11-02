@@ -113,6 +113,49 @@ const chatComponent = (api, props = { projectId: 7 }) => component('src/screens/
 }, props);
 const label = (value) => (node) => node.props.accessibilityLabel === value;
 
+test('smaller mobile trial populations keep departures and activity totals valid', () => {
+  const { resizePopulation } = load('src/screens/simulation/populationCounts.ts');
+  const smaller = resizePopulation('500', '7', { booth: '250', food: '150', stage: '100' }, '500');
+  assert.equal(smaller.departing, '7');
+  assert.equal(Object.values(smaller.counts).reduce((sum, value) => sum + Number(value), 0), 7);
+  assert.equal(smaller.counts.booth, '4');
+  assert.equal(resizePopulation('500', '100', { booth: '20' }, '30').departing, '30');
+});
+
+test('mobile sharing generates a draft passcode and publishes it only on request', async () => {
+  const calls = [];
+  const share = component('src/screens/share/ShareProjectScreen.tsx', {
+    '@react-navigation/native': { useNavigation: () => ({ navigate() {} }) },
+    'react-native-qrcode-svg': { default: 'QRCode' },
+    '../../store/hooks': { useAppDispatch: () => () => {}, useAppSelector: select => select({ projects: {
+      projects: [{ Proj_ID: 7, Proj_Name: 'Hall' }], currentProject: null,
+    } }) },
+    '../../store/projectSlice': { fetchProject: id => id },
+    '../../api/endpoints': { shareApi: {
+      list: async () => [], generatePasscode: async () => ({ passcode: 'ABCD2345' }),
+      create: async (...args) => { calls.push(args); return { Shrlk_ID: 1, Shrlk_Token: 'tok', share_path: '/r/tok', has_passcode: true }; },
+    } },
+    '../../api/config': { WEB_BASE: 'https://venflo.example' },
+    '../../utils/clipboard': { canCopyText: true, copyText: async () => true },
+    '../../utils/datetime': { formatDateTime: () => 'Now' },
+    '../../utils/useDateTimePrefs': { useDateTimePrefs: () => ({}) },
+    '../../components/ProjectShell': { default: 'ProjectShell' },
+    '../../components/Banner': { default: 'Banner' },
+    '../../components/icons/Icons': { IconExport: 'IconExport', IconTrash: 'IconTrash' },
+  }, { route: { params: { projectId: 7 } } });
+  await settle(); share.render();
+  await share.find(node => node.props.label === 'Generate random passcode').props.onPress();
+  share.render();
+  assert.equal(share.find(node => node.props.label?.startsWith('Passcode (')).props.value, 'ABCD2345');
+  assert.equal(calls.length, 0);
+  await share.find(node => node.props.label === 'Generate share link').props.onPress();
+  share.render();
+  assert.equal(calls[0][0], 7);
+  assert.equal(calls[0][1], 'ABCD2345');
+  assert.match(share.text(), /ABCD2345/);
+  share.unmount();
+});
+
 test('chat prevents duplicate requests, announces loading, and retries the preserved question once', async () => {
   const first = deferred();
   const calls = [];
@@ -275,7 +318,8 @@ test('a newly created simulation is immediately available to the cached Heat Map
 test('mobile simulation follows a background job through completion', async () => {
   const calls = [];
   const job = { id: 'run-1', status: 'running', stage: 'simulating', progress: { simulated_seconds: 5, horizon_seconds: 30 } };
-  const result = { run: { Sim_ID: 31 }, analytics: {}, metrics: {}, timesteps: { frames: [[1, 1]] } };
+  const result = { run: { Sim_ID: 31 }, analytics: {}, metrics: {}, timesteps: { frames: [[1, 1]] },
+    reproducibility: { config: { arrival_window_s: 300 } } };
   const data = simulationStore({
     create: async () => job,
     job: async () => { calls.push('poll'); return { ...job, status: 'completed' }; },
@@ -285,6 +329,7 @@ test('mobile simulation follows a background job through completion', async () =
   assert.deepEqual(calls, ['poll', 'result']);
   assert.equal(data.store.getState().simulation.createStatusByProject[7], 'succeeded');
   assert.equal(data.store.getState().simulation.runsByProject[7][0].Sim_ID, 31);
+  assert.equal(data.store.getState().simulation.analyticsByRun[31].reproducibility.config.arrival_window_s, 300);
 });
 
 test('mobile simulation releases loading when the worker fails', async () => {
@@ -306,6 +351,10 @@ test('mobile playback uses recorded times and stops after the last visible movem
   assert.equal(count, 2);
   assert.deepEqual(Array.from(playback.playbackFrameTimes(timesteps, count)), [0.1, 1.7]);
   assert.equal(playback.playbackFrameCount([[1, 1], [], []]), 2);
+  assert.equal(playback.playbackFrameCount([[0, 0], [1, 1], [1.01, 0.99], [1, 1.01]]), 2);
+  assert.equal(playback.playbackStepAtTime([0.1, 1.7], 0), 0);
+  assert.equal(playback.playbackStepAtTime([0.1, 1.7], 1), 1);
+  assert.equal(playback.playbackStepAtTime([0.1, 1.7], 1.7), 2);
 });
 
 test('mobile live previews update immediately and saved snapshots restore authoritative coordinates', () => {

@@ -135,6 +135,9 @@ async def update_profile(
     db: AsyncSession = Depends(get_db),
 ):
     changed = []
+    if 'User_Avatar' in data.model_fields_set and data.User_Avatar != current_user.User_Avatar:
+        current_user.User_Avatar = data.User_Avatar
+        changed.append('avatar')
     if data.User_FirstName is not None and data.User_FirstName != current_user.User_FirstName:
         current_user.User_FirstName = data.User_FirstName
         changed.append("first name")

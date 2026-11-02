@@ -1,15 +1,18 @@
 import type { Timesteps } from '../../api/types';
 
 // The engine may keep recording after all visible movement has stopped.
+// Compare with the final frame so centimetre-scale settling jitter does not
+// extend playback long after the crowd has visibly stopped.
 export function playbackFrameCount(frames: number[][]): number {
-  let count = frames.length;
-  while (count > 1) {
-    const current = frames[count - 1];
-    const previous = frames[count - 2];
-    if (current.length !== previous.length || current.some((value, index) => value !== previous[index])) break;
-    count -= 1;
+  if (frames.length < 2) return frames.length;
+  const final = frames[frames.length - 1];
+  for (let index = frames.length - 2; index >= 0; index -= 1) {
+    const earlier = frames[index];
+    if (earlier.length !== final.length || earlier.some((value, coordinate) => Math.abs(value - final[coordinate]) > 0.03)) {
+      return index + 2;
+    }
   }
-  return count;
+  return 1;
 }
 
 export function playbackFrameTimes(timesteps: Timesteps | null, count: number): number[] {
@@ -24,4 +27,16 @@ export function playbackFrameTimes(timesteps: Timesteps | null, count: number): 
     previous = time;
     return time;
   });
+}
+
+// Return the number of recorded frames at or before an elapsed time.
+export function playbackStepAtTime(frameTimes: number[], seconds: number): number {
+  let low = 0;
+  let high = frameTimes.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (frameTimes[middle] <= seconds) low = middle + 1;
+    else high = middle;
+  }
+  return low;
 }

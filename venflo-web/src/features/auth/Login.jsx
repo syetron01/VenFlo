@@ -71,7 +71,7 @@ export default function Login() {
 
     try {
       const user = await dispatch(loginUser({ email: email.trim(), remember })).unwrap();
-      navigate(user.User_Type === 'admin' ? '/admin' : '/planner');
+      navigate(user.User_Type === 'admin' ? '/2fa' : '/planner', { replace: true });
     } catch (err) {
       setServerError(typeof err === 'string' ? err : 'We could not sign you in. Try again.');
     }

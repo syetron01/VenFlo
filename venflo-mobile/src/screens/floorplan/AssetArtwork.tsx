@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Platform } from 'react-native';
 import { Image, parse, Rect, SvgAst } from 'react-native-svg';
 import catalog from '../../data/assetArtwork.json';
+import aliases from '../../data/assetArtworkAliases.json';
 import { stripSvgFilters } from '../../utils/stripSvgFilters';
 
 const byKey = new Map(catalog.map(item => [item.key, item]));
@@ -18,7 +19,9 @@ export default function AssetArtwork({ width, height, name, artworkKey, artworkI
       return decodeURIComponent(Array.from(bytes, char => `%${char.charCodeAt(0).toString(16).padStart(2, '0')}`).join(''));
     } catch { return null; }
   }, [artworkImage]);
-  const item = artworkKey ? byKey.get(artworkKey) : byName.get((name || '').toLowerCase());
+  const normalizedName = (name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const alias = (aliases as Record<string, string>)[normalizedName];
+  const item = artworkKey ? byKey.get(artworkKey) : byName.get(normalizedName) ?? byKey.get(alias);
   const isPng = artworkImage?.startsWith('data:image/png;base64,');
   const svg = customSvg ?? (isPng ? null : item?.svg);
   const ast = useMemo(() => {

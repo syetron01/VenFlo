@@ -403,6 +403,7 @@ export interface SimulationRunResult {
   layout?: SimulationLayout | null;
   quality?: SimulationQuality | null;
   engine?: string | null;
+  reproducibility?: { config?: { arrival_window_s?: number | null; [key: string]: unknown } } | null;
   run: SimulationRunOut;
   analytics: FlowAnalyticsOut;
   heatmap: HeatmapData | null;
@@ -527,6 +528,7 @@ export interface SimulationAnalytics extends FlowAnalyticsOut {
   stale?: boolean;
   layout?: SimulationLayout | null;
   quality?: SimulationQuality | null;
+  reproducibility?: { config?: { arrival_window_s?: number | null; [key: string]: unknown } } | null;
   engine?: string | null;
   evacuation_travel_time?: number | null;
   evacuation_complete?: boolean | null;

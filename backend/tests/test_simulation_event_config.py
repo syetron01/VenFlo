@@ -79,6 +79,7 @@ def test_short_stationary_run_has_prepared_positions_and_playback(solver):
     assert recording["frame_times"][0] >= 0
     assert recording["frame_times"][-1] > 0
     assert recording["frame_times"] == sorted(recording["frame_times"])
+    assert recording["frame_times"][-1] == pytest.approx(result["metrics"]["sim_seconds"], abs=0.01)
     assert result["heatmap"]["max"] == 0
 
 

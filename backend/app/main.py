@@ -31,6 +31,23 @@ from app.realtime import router as realtime_router, publish_mutation
 logger = logging.getLogger("venflo")
 
 
+class _IgnoreModelProbe(logging.Filter):
+    """Hide an unrelated local OpenAI-compatible model-discovery probe."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        return not (
+            isinstance(args, tuple)
+            and len(args) == 5
+            and args[1] == "GET"
+            and args[2] == "/v1/models"
+            and args[4] == 404
+        )
+
+
+logging.getLogger("uvicorn.access").addFilter(_IgnoreModelProbe())
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     """Fail fast on an unsafe production configuration.

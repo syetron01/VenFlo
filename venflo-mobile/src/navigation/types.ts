@@ -23,7 +23,7 @@ export type SettingsStackParamList = {
 
 export type RegulationsStackParamList = {
   RegulationsHome: { focusRuleId?: number } | undefined;
-  FireCodeArticle: { articleId: number };
+  FireCodeArticle: { articleId: number; projectId?: number };
 };
 
 export type AppTabParamList = {

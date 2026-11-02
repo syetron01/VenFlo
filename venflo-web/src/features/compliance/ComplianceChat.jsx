@@ -151,10 +151,18 @@ export default function ComplianceChat({ projectId, open, onToggle, maximized, o
   };
 
   return (
-    <div className="min-w-0 bg-white border border-venflo-border rounded-xl p-3 sm:p-4 shadow-sm">
-      <div className="flex items-center gap-1">
+    <div className={open
+      ? 'w-[min(380px,calc(100vw-2.5rem))] max-h-[calc(100dvh-2.5rem)] overflow-y-auto min-w-0 rounded-2xl border border-venflo-border bg-white p-3 sm:p-4 shadow-[0_18px_50px_rgba(24,42,84,0.22)]'
+      : 'w-fit ml-auto'}>
+      {!open ? (
+        <button type="button" onClick={onToggle} aria-label="AI Chatbot for Fire Code Compliance" aria-expanded="false"
+          className="flex items-center gap-2 rounded-full bg-venflo-blue px-4 py-3 text-[12px] font-semibold text-white shadow-[0_10px_28px_rgba(24,42,84,0.25)] transition-transform hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue motion-reduce:transition-none">
+          <IconSpark size={18} /><span>Ask AI</span>
+        </button>
+      ) : <div className="flex items-center gap-1">
         <button
           onClick={onToggle}
+          aria-label="AI Chatbot for Fire Code Compliance"
           aria-expanded={open}
           aria-controls="compliance-chat-region"
           className={`flex-1 min-w-0 flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-venflo-blue ${
@@ -163,9 +171,9 @@ export default function ComplianceChat({ projectId, open, onToggle, maximized, o
         >
           <span className="text-venflo-blue flex-shrink-0"><IconSpark /></span>
           <span className="flex-1 min-w-0">
-            <span className="block text-[12.5px] font-bold text-venflo-text">AI Chatbot for Fire Code Compliance</span>
+            <span className="block text-[12.5px] font-bold text-venflo-text">Ask about this check</span>
             <span className="block text-[10.5px] text-venflo-text-soft leading-snug">
-              Talk through this layout's preliminary checks
+              Answers from this layout and its rules
             </span>
           </span>
           <span className={`text-venflo-text-soft flex-shrink-0 transition-transform duration-200 motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}>
@@ -181,15 +189,11 @@ export default function ComplianceChat({ projectId, open, onToggle, maximized, o
             {maximized ? <IconCollapse /> : <IconExpand />}
           </button>
         )}
-      </div>
+        <button type="button" onClick={onToggle} aria-label="Close assistant"
+          className="h-8 w-8 flex-shrink-0 rounded text-[16px] text-venflo-text-soft hover:bg-venflo-navy-tint hover:text-venflo-blue focus-visible:outline-2 focus-visible:outline-venflo-blue">×</button>
+      </div>}
 
-      {/* Height reveal: grid-template-rows 0fr -> 1fr animates to the content's
-          natural height without measuring it. `inert` keeps the collapsed
-          transcript out of the tab order and the accessibility tree. */}
-      <div id="compliance-chat-region" inert={!open}
-        className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none ${
-          open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
-        }`}>
+      {open && <div id="compliance-chat-region">
         <div className="overflow-hidden min-h-0">
           <div className="flex flex-col pt-3 min-h-0">
             <div ref={transcriptRef}
@@ -273,7 +277,7 @@ export default function ComplianceChat({ projectId, open, onToggle, maximized, o
             </div>
           </div>
         </div>
-      </div>
+      </div>}
     </div>
   );
 }

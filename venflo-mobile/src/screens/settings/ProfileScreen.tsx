@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { updateProfileAsync } from '../../store/authSlice';
@@ -11,11 +11,15 @@ import PrimaryButton from '../../components/PrimaryButton';
 import SectionHeader from '../../components/SectionHeader';
 import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
+import PlannerAvatar, { plannerAvatars, findPlannerAvatar } from '../../components/PlannerAvatar';
+import { useTheme } from '../../theme/ThemeProvider';
 
 export default function ProfileScreen() {
   const dispatch = useAppDispatch();
   const currentUser = useAppSelector((state) => state.auth.currentUser);
   const prefs = useDateTimePrefs();
+  const { palette } = useTheme();
+  const [avatarId, setAvatarId] = useState(findPlannerAvatar(currentUser?.User_Avatar)?.id || plannerAvatars[0].id);
 
   const [firstName, setFirstName] = useState(currentUser?.User_FirstName ?? '');
   const [lastName, setLastName] = useState(currentUser?.User_LastName ?? '');
@@ -38,6 +42,7 @@ export default function ProfileScreen() {
           User_LastName: lastName.trim(),
           User_Email: email.trim(),
           User_Company: company.trim(),
+          User_Avatar: avatarId,
         })
       ).unwrap();
       setSaved(true);
@@ -53,6 +58,28 @@ export default function ProfileScreen() {
       <ScrollView className="flex-1" contentContainerStyle={{ padding: 20, paddingBottom: 40 }}>
         {saved ? <Banner tone="success" message="Profile saved." onDismiss={() => setSaved(false)} /> : null}
         {error ? <Banner tone="error" message={error} onDismiss={() => setError('')} /> : null}
+
+        <Card className="mb-5 p-4">
+          <View className="mb-4 flex-row items-center gap-3">
+            <PlannerAvatar avatarId={avatarId} size={64} />
+            <View className="flex-1">
+              <AppText variant="body-bold">Choose your planner avatar</AppText>
+              <AppText tone="soft" className="mt-1 text-[12px]">{findPlannerAvatar(avatarId)?.name}</AppText>
+            </View>
+          </View>
+          <View accessibilityRole="list" className="flex-row flex-wrap justify-between gap-y-3">
+            {plannerAvatars.map((avatar) => <Pressable key={avatar.id} accessibilityRole="button"
+              accessibilityLabel={`Choose ${avatar.name}`} accessibilityState={{ selected: avatarId === avatar.id, disabled: saving }}
+              disabled={saving} onPress={() => { setAvatarId(avatar.id); setSaved(false); }}
+              style={{ width: '24%', borderWidth: 2, borderColor: avatarId === avatar.id ? palette.blue : 'transparent',
+                borderRadius: 12, alignItems: 'center', paddingVertical: 8, backgroundColor: avatarId === avatar.id ? palette.blueTint : 'transparent' }}>
+              <PlannerAvatar avatarId={avatar.id} size={48} />
+              <AppText className="mt-2 text-center text-[10px]" variant="body-semibold">{avatar.name}</AppText>
+              {avatarId === avatar.id ? <AppText style={{ color: palette.blue }} className="text-[10px]">Selected</AppText> : null}
+            </Pressable>)}
+          </View>
+          <AppText tone="soft" className="mt-3 text-[11px]">Save changes to use your avatar on web and mobile.</AppText>
+        </Card>
 
         <FormField label="First name" value={firstName} onChangeText={setFirstName} autoComplete="given-name" />
         <FormField label="Last name" value={lastName} onChangeText={setLastName} autoComplete="family-name" />

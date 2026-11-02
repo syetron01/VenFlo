@@ -40,6 +40,7 @@ export default function ShareProjectScreen({ route }: Props) {
   const [justCreatedPasscode, setJustCreatedPasscode] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [generatingCode, setGeneratingCode] = useState(false);
   const [banner, setBanner] = useState<{ tone: 'error' | 'success' | 'info'; message: string } | null>(null);
 
   useEffect(() => {
@@ -57,6 +58,18 @@ export default function ShareProjectScreen({ route }: Props) {
 
   const activeLink = links[0] ?? null;
   const shareUrl = activeLink ? `${WEB_BASE}${activeLink.share_path}` : null;
+
+  const generateCode = async (forExisting: boolean) => {
+    if (generatingCode || busy) return;
+    setGeneratingCode(true);
+    try {
+      const result = await shareApi.generatePasscode();
+      if (forExisting) setNewPasscode(result.passcode);
+      else setPasscode(result.passcode);
+    } catch (err) {
+      setBanner({ tone: 'error', message: err instanceof Error ? err.message : 'Could not generate a passcode. Try again.' });
+    } finally { setGeneratingCode(false); }
+  };
 
   const handleCreate = async () => {
     const trimmed = passcode.trim();
@@ -245,6 +258,9 @@ export default function ShareProjectScreen({ route }: Props) {
                 maxLength={PASSCODE_MAX}
                 placeholder="Type a new code"
               />
+              <PrimaryButton label={generatingCode ? 'Generating code…' : 'Generate random passcode'} variant="secondary"
+                disabled={busy || generatingCode} onPress={() => generateCode(true)} />
+              <AppText tone="soft" className="my-2 text-[11.5px]">Review the code, then tap Update passcode to apply it.</AppText>
               <PrimaryButton
                 label={busy ? 'Updating…' : 'Update passcode'}
                 busy={busy}
@@ -294,6 +310,9 @@ export default function ShareProjectScreen({ route }: Props) {
                     maxLength={PASSCODE_MAX}
                     placeholder="Leave blank for an open link"
                   />
+                  <PrimaryButton label={generatingCode ? 'Generating code…' : 'Generate random passcode'} variant="secondary"
+                    disabled={busy || generatingCode} onPress={() => generateCode(false)} />
+                  <AppText tone="soft" className="my-2 text-[11.5px]">Generate an 8-character code or enter your own. Keep it to share with your reviewers.</AppText>
                   <PrimaryButton label={busy ? 'Generating…' : 'Generate share link'} busy={busy} onPress={handleCreate} />
                 </Card>
 

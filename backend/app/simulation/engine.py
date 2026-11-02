@@ -1269,7 +1269,6 @@ def _simulate(inputs, config):
         arrival_entries = entry_positions(space, entrance_door, w, h)
         if not arrival_entries:
             raise SimulationGeometryError("The entrance has no body-clear route into the venue. Clear its approach.")
-
         validate_arrival_capacity(n, len(seats), len(arrival_standing))
 
     def seat_for(i):
@@ -1715,8 +1714,10 @@ def _simulate(inputs, config):
         if all(ag.done or ag.exited for ag in agents) and not pending:
             break
 
-    # Even a stationary or sub-frame run needs a recording to inspect/play.
-    if not frames:
+    # Capture the actual stopping state even when the run ends between regular
+    # recording samples. Otherwise playback can stop before the last person
+    # settles or exits.
+    if not frames or frame_times[-1] < round(sim_seconds, 2):
         frames.append([coordinate for ag in agents if not ag.exited
                        for coordinate in (round(ag.x, 2), round(ag.y, 2))])
         frame_times.append(round(sim_seconds, 2))

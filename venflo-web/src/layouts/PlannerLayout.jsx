@@ -7,6 +7,7 @@ import { fetchAssets, fetchVenueTypes } from '../store/assetSlice';
 import { fetchRules, fetchArticles, fetchGuidelines, fetchOccupancyFactors } from '../store/complianceSlice';
 import { fetchNotifications } from '../store/notificationSlice';
 import ProjectLive from '../components/ProjectLive';
+import PlannerAvatar from '../components/PlannerAvatar';
 
 /* ---------- Top navbar: the three top-level destinations ---------- */
 const topnavLinks = [
@@ -231,12 +232,6 @@ export default function PlannerLayout() {
     navigate('/');
   };
 
-  const getInitials = () => {
-    const first = currentUser?.User_FirstName?.[0] || '';
-    const last = currentUser?.User_LastName?.[0] || '';
-    return (first + last).toUpperCase() || '?';
-  };
-
   return (
     <div className="relative flex h-dvh bg-venflo-bg" style={{ fontFamily: "'Inter', -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" }}>
       {/* ========== SIDEBAR ========== */}
@@ -291,7 +286,7 @@ export default function PlannerLayout() {
           {/* Profile */}
           <div className="flex items-center gap-2.5 px-2.5 py-3 mx-4 border-t border-venflo-border mt-3">
             <div className="w-[34px] h-[34px] rounded-full bg-venflo-blue text-white flex items-center justify-center text-[13px] font-bold flex-shrink-0">
-              {getInitials()}
+              <PlannerAvatar avatarId={currentUser?.User_Avatar} size={34} />
             </div>
             <div className="min-w-0">
               <div className="text-[13px] font-semibold text-venflo-text truncate">
@@ -335,7 +330,7 @@ export default function PlannerLayout() {
           {/* Profile (compact) */}
           <div className="flex flex-col items-center gap-2 pt-3.5 pb-3 mx-2.5 w-[83px] border-t border-venflo-border mt-3">
             <div className="w-[34px] h-[34px] rounded-full bg-venflo-blue text-white flex items-center justify-center text-[13px] font-bold">
-              {getInitials()}
+              <PlannerAvatar avatarId={currentUser?.User_Avatar} size={34} />
             </div>
             <div className="text-[11px] font-semibold text-venflo-text text-center leading-tight">
               {currentUser?.User_FirstName}

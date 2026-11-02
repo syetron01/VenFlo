@@ -49,7 +49,7 @@ from app.models import (
 )
 from app.occupancy import normalize_occupancy_class, occupancy_label
 from app.ownership import get_owned_project
-from app.share.security import generate_token, hash_passcode, verify_passcode
+from app.share.security import generate_token, generate_passcode, hash_passcode, verify_passcode
 from app.share.throttle import throttle
 from app.simulation.engine import parse_behavior_rules
 from app.simulation.storage import load_run_payload
@@ -92,6 +92,12 @@ class ShareOut(BaseModel):
 # ========================================================================
 # OWNER-SIDE MANAGEMENT (authenticated)
 # ========================================================================
+@router.post("/passcode")
+async def random_passcode(current_user: User = Depends(get_current_user)):
+    """Draft a code without publishing a link or storing the plaintext."""
+    return {"passcode": generate_passcode()}
+
+
 @router.post("/projects/{proj_id}", response_model=ShareOut, status_code=201)
 async def create_share_link(
     proj_id: int,

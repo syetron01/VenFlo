@@ -48,6 +48,11 @@ class UserUpdate(BaseModel):
     User_LastName: Optional[str] = None
     User_Email: Optional[EmailStr] = None
     User_Company: Optional[str] = None
+    User_Avatar: Optional[Literal[
+        'planner-director', 'planner-coordinator', 'planner-architect', 'planner-host',
+        'planner-producer', 'planner-curator', 'planner-strategist', 'planner-navigator',
+        'planner-designer', 'planner-organizer', 'planner-conductor', 'planner-visionary',
+    ]] = None
 
 
 class PreferencesUpdate(BaseModel):

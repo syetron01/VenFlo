@@ -4,6 +4,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import { updateProfileAsync } from '../../store/authSlice';
 import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
+import AdminTwoFactor from './AdminTwoFactor';
 
 export default function AdminProfile() {
   const dispatch = useDispatch();
@@ -67,7 +68,7 @@ export default function AdminProfile() {
       </div>
 
       {/* Two-column layout: avatar card + panels */}
-      <div className="grid grid-cols-[300px_1fr] gap-5 items-start">
+      <div className="grid grid-cols-1 xl:grid-cols-[280px_minmax(0,1fr)] gap-5 items-start">
         {/* Left: Avatar card */}
         <div className="bg-white rounded-xl border border-venflo-border p-6 flex flex-col items-center text-center">
           <div className="relative mb-4">
@@ -106,9 +107,7 @@ export default function AdminProfile() {
             </div>
             <div className="flex justify-between">
               <span className="text-venflo-text-soft">Two-factor auth</span>
-              <span className={`font-bold ${currentUser?.User_2FAEnabled ? 'text-venflo-green' : 'text-venflo-red'}`}>
-                {currentUser?.User_2FAEnabled ? 'Enabled' : 'Disabled'}
-              </span>
+              <a href="#two-factor" className="font-semibold text-venflo-blue underline underline-offset-2">Preview setup</a>
             </div>
           </div>
         </div>
@@ -144,6 +143,7 @@ export default function AdminProfile() {
           </div>
 
           {/* Change Password */}
+          <AdminTwoFactor />
           <div className="bg-white rounded-xl border border-venflo-border p-6">
             <h2 className="text-[15px] font-bold text-venflo-gray-900 mb-1">Change Password</h2>
             <p className="text-[11.5px] text-venflo-text-soft mb-4">Choose a strong password you don&apos;t use elsewhere.</p>

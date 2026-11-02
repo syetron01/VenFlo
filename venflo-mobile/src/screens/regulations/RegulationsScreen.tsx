@@ -22,6 +22,10 @@ import SegmentedControl from '../../components/SegmentedControl';
 import { IconBookmark, IconCheck, IconChevronDown, IconChevronUp } from '../../components/icons/Icons';
 import { useTheme } from '../../theme/ThemeProvider';
 import type { FireCodeArticleOut } from '../../api/types';
+import { fetchProjects } from '../../store/projectSlice';
+import ProjectLive from '../../components/ProjectLive';
+import PrimaryButton from '../../components/PrimaryButton';
+import { useLiveCompliance } from './useLiveCompliance';
 
 type Props = NativeStackScreenProps<RegulationsStackParamList, 'RegulationsHome'>;
 
@@ -42,6 +46,12 @@ export default function RegulationsScreen({ navigation, route }: Props) {
   const dispatch = useAppDispatch();
   const { palette } = useTheme();
   const { articles, guidelines, factors, articlesStatus, error } = useAppSelector((state) => state.kb);
+  const projects = useAppSelector(state => state.projects.projects);
+  const [selectedProjectId, setSelectedProjectId] = useState<number | undefined>();
+  const projectId = selectedProjectId ?? [...projects].sort((a, b) =>
+    new Date(b.Proj_UpdatedAt || 0).getTime() - new Date(a.Proj_UpdatedAt || 0).getTime() || b.Proj_ID - a.Proj_ID)[0]?.Proj_ID;
+  const live = useLiveCompliance(projectId);
+  const verdicts = new Map(live.summary?.checks.map(check => [check.metric, check]) || []);
 
   const [segment, setSegment] = useState<Segment>('references');
   const [search, setSearch] = useState('');
@@ -53,6 +63,7 @@ export default function RegulationsScreen({ navigation, route }: Props) {
     dispatch(fetchArticles());
     dispatch(fetchGuidelines());
     dispatch(fetchOccupancyFactors());
+    dispatch(fetchProjects());
   }, [dispatch]);
 
   // "See Rule" from a violation opens the matching reference article once the
@@ -63,8 +74,8 @@ export default function RegulationsScreen({ navigation, route }: Props) {
     const article = articles.find((a) => a.Frcode_ID === focusRuleId);
     if (!article) return;
     navigation.setParams({ focusRuleId: undefined });
-    navigation.navigate('FireCodeArticle', { articleId: article.FrcA_ID });
-  }, [focusRuleId, articles, navigation]);
+    navigation.navigate('FireCodeArticle', { articleId: article.FrcA_ID, projectId });
+  }, [focusRuleId, articles, navigation, projectId]);
 
   const chapters = useMemo(() => {
     const unique = Array.from(new Set(articles.map((a) => a.FrcA_Chapter))).sort();
@@ -135,6 +146,20 @@ export default function RegulationsScreen({ navigation, route }: Props) {
 
           <FlatList
             data={visibleArticles}
+            ListHeaderComponent={<View className="mb-3 gap-2">
+              <AppText variant="body-semibold">Check a project against these rules</AppText>
+              {projects.length ? <FilterChips options={projects.map(project => ({ value: String(project.Proj_ID), label: project.Proj_Name }))}
+                value={String(projectId ?? '')} onChange={value => setSelectedProjectId(Number(value))} />
+                : <AppText tone="soft">Create a project to see its layout checks here.</AppText>}
+              {projectId != null && <>
+                <ProjectLive projectId={projectId} focused={live.focused} />
+                <AppText tone="soft" accessibilityLiveRegion="polite">{live.checking ? 'Checking the latest layout…'
+                  : live.summary ? 'Preliminary results update when the layout changes. Rules without a measured check need site verification.'
+                  : 'Check this project to see its preliminary results.'}</AppText>
+                {live.error ? <Banner tone="error" message={live.error} /> : null}
+                <PrimaryButton label="Recheck layout" variant="secondary" busy={live.checking} onPress={live.refresh} />
+              </>}
+            </View>}
             keyExtractor={(a) => String(a.FrcA_ID)}
             contentContainerStyle={{ padding: 20, paddingTop: 12, gap: 8 }}
             ListEmptyComponent={
@@ -186,7 +211,7 @@ export default function RegulationsScreen({ navigation, route }: Props) {
             }
             renderItem={({ item }) => (
               <TouchableOpacity
-                onPress={() => navigation.navigate('FireCodeArticle', { articleId: item.FrcA_ID })}
+                onPress={() => navigation.navigate('FireCodeArticle', { articleId: item.FrcA_ID, projectId })}
                 activeOpacity={0.85}
                 className="rounded-xl border border-venflo-border bg-white p-4"
               >
@@ -230,6 +255,16 @@ export default function RegulationsScreen({ navigation, route }: Props) {
                 <AppText tone="soft" className="mt-1.5 text-[11.5px] leading-snug" numberOfLines={2}>
                   {item.FrcA_PlainText}
                 </AppText>
+                {projectId != null && <View className="mt-2">
+                  <AppText variant="body-semibold" className="text-[12px]" tone={verdicts.get(item.FrcA_Metric || '')?.status === 'fail' ? 'red'
+                    : verdicts.get(item.FrcA_Metric || '')?.status === 'pass' ? 'green' : 'soft'}>
+                    {live.checking ? 'Checking…' : verdicts.get(item.FrcA_Metric || '')?.status === 'pass' ? 'Passing'
+                      : verdicts.get(item.FrcA_Metric || '')?.status === 'fail' ? 'Failing'
+                      : verdicts.get(item.FrcA_Metric || '')?.status === 'warn' ? 'Needs verification'
+                      : live.error ? 'Check unavailable' : item.FrcA_Metric && !live.summary ? 'Not checked' : 'Site verification required'}
+                  </AppText>
+                  {verdicts.get(item.FrcA_Metric || '')?.detail ? <AppText tone="soft" className="mt-1 text-[11.5px]">{verdicts.get(item.FrcA_Metric || '')?.detail}</AppText> : null}
+                </View>}
               </TouchableOpacity>
             )}
           />

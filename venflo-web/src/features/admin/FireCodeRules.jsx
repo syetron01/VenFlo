@@ -100,22 +100,26 @@ export default function FireCodeRules() {
     <div className="space-y-5">
       {/* Page head */}
       <div>
-        <div className="flex items-center gap-3 flex-wrap">
-          <h1 className="text-[22px] font-bold text-venflo-gray-900" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Fire Code Rules Management</h1>
-          <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-venflo-navy-tint text-venflo-blue">RA 9514 Ruleset v4.2</span>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-3 flex-wrap">
+              <h1 className="text-[22px] font-bold text-venflo-gray-900" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Fire Code Rules Management</h1>
+              <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-venflo-navy-tint text-venflo-blue">RA 9514 Ruleset v4.2</span>
+            </div>
+            <p className="text-[13px] text-venflo-text-soft mt-0.5">Configure occupancy, clearance, and egress thresholds enforced across every live project.</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2.5">
+            <button onClick={() => setShowHistoryModal(true)}
+              className="rounded-full bg-venflo-blue px-4 py-2.5 text-[12px] font-semibold text-white transition-colors hover:bg-venflo-blue-light focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
+              View History
+            </button>
+            <button onClick={() => setShowRollbackModal(true)}
+              className="rounded-full bg-venflo-red px-4 py-2.5 text-[12px] font-semibold text-white transition-colors hover:bg-red-700 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
+              Rollback to Previous Version
+            </button>
+          </div>
         </div>
-        <p className="text-[13px] text-venflo-text-soft mt-0.5">Configure occupancy, clearance, and egress thresholds enforced across every live project.</p>
-        <div className="flex items-center gap-3 mt-3">
-          <button onClick={() => setShowHistoryModal(true)}
-            className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC] transition-colors">
-            View History
-          </button>
-          <button onClick={() => setShowRollbackModal(true)}
-            className="px-4 py-2 border border-[#F3C9C9] rounded-lg text-[12px] font-semibold text-venflo-red hover:bg-venflo-red-tint transition-colors">
-            Rollback to Previous Version
-          </button>
-        </div>
-        <p className="text-[11.5px] text-venflo-text-soft mt-2.5">
+        <p className="text-[11.5px] text-venflo-text-soft mt-3">
           Last committed by <strong className="text-venflo-gray-900">System Administrator</strong> on Jul 2, 2026, 3:20 PM — {fireCodeRules.length} active rules currently enforced.
         </p>
       </div>

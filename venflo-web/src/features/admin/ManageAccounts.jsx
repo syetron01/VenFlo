@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { flagUser, fetchUsers, updateUserAsync } from '../../store/authSlice';
+import { fetchUsers, updateUserAsync } from '../../store/authSlice';
 import { fetchUserLogs } from '../../store/adminSlice';
 import { adminApi } from '../../api/endpoints';
 import { formatDate, formatDateTime } from '../../utils/datetime';
@@ -84,50 +84,56 @@ export default function ManageAccounts() {
           <p className="text-[13px] text-venflo-text-soft mt-0.5">Review flagged activity, control access, and reassign roles across all VenFlo accounts.</p>
         </div>
         <button onClick={() => setShowNewAccount(true)}
-          className="px-5 py-2.5 bg-venflo-blue text-white rounded-lg text-[13px] font-bold hover:bg-venflo-blue-light transition-colors">
+          className="rounded-full bg-venflo-blue px-5 py-2.5 text-[13px] font-semibold text-white hover:bg-venflo-blue-light transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
           + New Account
         </button>
       </div>
 
       {/* Stat cards */}
-      <div className="grid grid-cols-3 gap-4">
-        <div className="bg-white rounded-xl border border-venflo-border p-5">
-          <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Total Users</p>
-          <div className="flex items-center gap-3 mt-1.5">
-            <p className="text-[28px] font-bold text-venflo-gray-900">{totalUsers}</p>
-          </div>
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+        <div
+          className="relative overflow-hidden rounded-[20px] border border-venflo-border bg-white p-5"
+          style={{ boxShadow: '0 1px 2px rgba(15,40,100,0.05), 0 8px 24px rgba(15,40,100,0.05)' }}
+        >
+          <span aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-venflo-blue" />
+          <p className="font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">Total Users</p>
+          <p className="mt-2 text-[30px] font-bold leading-none tracking-[-0.02em] text-venflo-blue-dark">{totalUsers}</p>
         </div>
-        <div className="bg-white rounded-xl border border-venflo-border p-5">
-          {/* Was a hardcoded "84 live now" — no session tracking exists.
-              Shows active (non-blocked) accounts instead, which is real. */}
-          <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Active Accounts</p>
-          <div className="flex items-center gap-3 mt-1.5">
-            <p className="text-[28px] font-bold text-venflo-gray-900">
-              {users.filter((u) => u.User_Status === 'active').length}
-            </p>
-          </div>
+        <div
+          className="relative overflow-hidden rounded-[20px] border border-venflo-border bg-white p-5"
+          style={{ boxShadow: '0 1px 2px rgba(15,40,100,0.05), 0 8px 24px rgba(15,40,100,0.05)' }}
+        >
+          <span aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-venflo-green" />
+          <p className="font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">Active Accounts</p>
+          <p className="mt-2 text-[30px] font-bold leading-none tracking-[-0.02em] text-venflo-blue-dark">
+            {users.filter((u) => u.User_Status === 'active').length}
+          </p>
         </div>
-        <div className="bg-white rounded-xl border border-venflo-border p-5">
-          <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Account Flags</p>
-          <div className="flex items-center gap-3 mt-1.5">
-            <p className="text-[28px] font-bold text-venflo-red">{flaggedCount}</p>
-            <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-venflo-red-tint text-venflo-red">Needs review</span>
+        <div
+          className="relative overflow-hidden rounded-[20px] border border-venflo-border bg-white p-5"
+          style={{ boxShadow: '0 1px 2px rgba(15,40,100,0.05), 0 8px 24px rgba(15,40,100,0.05)' }}
+        >
+          <span aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-venflo-red" />
+          <p className="font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">Account Flags</p>
+          <div className="mt-2 flex items-center gap-3">
+            <p className="text-[30px] font-bold leading-none tracking-[-0.02em] text-venflo-red">{flaggedCount}</p>
+            <span className="rounded-full bg-venflo-red-tint px-2.5 py-1 text-[10px] font-bold text-venflo-red">Needs review</span>
           </div>
         </div>
       </div>
 
       {/* Bulk action bar */}
       {selectedIds.length > 0 && (
-        <div className="bg-venflo-navy-tint border border-venflo-border rounded-lg px-4 py-3 flex items-center gap-3">
-          <span className="text-[13px] font-semibold text-venflo-gray-900">{selectedIds.length} account(s) selected</span>
-          <div className="flex gap-2 ml-auto">
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-venflo-border bg-venflo-blue-tint px-4 py-3">
+          <span className="text-[13px] font-semibold text-venflo-blue-dark">{selectedIds.length} account(s) selected</span>
+          <div className="flex flex-wrap gap-2 ml-auto">
             <button onClick={() => { selectedIds.forEach((id) => { const u = users.find((x) => x.User_ID === id); if (u?.User_Status === 'blocked') dispatch(updateUserAsync({ userId: id, data: { User_Status: 'active' } })); }); setSelectedIds([]); }}
-              className="px-3 py-1.5 bg-venflo-green-tint text-venflo-green rounded-lg text-[12px] font-bold">✓ Unblock Selected</button>
+              className="rounded-full bg-venflo-green-tint px-3 py-1.5 text-[11.5px] font-bold text-venflo-green">✓ Unblock Selected</button>
             <button onClick={() => { selectedIds.forEach((id) => { const u = users.find((x) => x.User_ID === id); if (u?.User_Status !== 'blocked') dispatch(updateUserAsync({ userId: id, data: { User_Status: 'blocked' } })); }); setSelectedIds([]); }}
-              className="px-3 py-1.5 bg-venflo-red-tint text-venflo-red rounded-lg text-[12px] font-bold">⛔ Block Selected</button>
+              className="rounded-full bg-venflo-red-tint px-3 py-1.5 text-[11.5px] font-bold text-venflo-red">⛔ Block Selected</button>
             <button onClick={() => setShowReassign(true)}
-              className="px-3 py-1.5 bg-venflo-blue text-white rounded-lg text-[12px] font-bold">Reassign Role</button>
-            <button onClick={() => setSelectedIds([])} className="text-[12px] font-semibold text-venflo-blue hover:underline">Clear selection</button>
+              className="rounded-full bg-venflo-blue px-3 py-1.5 text-[11.5px] font-bold text-white">Reassign Role</button>
+            <button onClick={() => setSelectedIds([])} className="rounded-full px-3 py-1.5 text-[11.5px] font-semibold text-venflo-blue hover:bg-white/60">Clear selection</button>
           </div>
         </div>
       )}
@@ -136,16 +142,16 @@ export default function ManageAccounts() {
       <div className="flex gap-3 items-center flex-wrap">
         <input type="text" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }}
           placeholder="Search accounts by name, email, or role..."
-          className="px-3.5 py-2.5 border border-venflo-border rounded-lg text-[13px] w-80 outline-none focus:ring-2 focus:ring-venflo-blue" />
+          className="h-11 w-80 rounded-full border border-venflo-border px-4 text-[13px] outline-none focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/45" />
         <select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}
-          className="px-3 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none">
+          className="h-11 rounded-full border border-venflo-border px-4 text-[13px] outline-none focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/45">
           <option value="">All Statuses</option>
           <option value="active">Active</option>
           <option value="flagged">Flagged</option>
           <option value="blocked">Blocked</option>
         </select>
         <select value={roleFilter} onChange={(e) => { setRoleFilter(e.target.value); setPage(1); }}
-          className="px-3 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none">
+          className="h-11 rounded-full border border-venflo-border px-4 text-[13px] outline-none focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/45">
           <option value="">All Roles</option>
           <option value="planner">Event Planner</option>
           <option value="admin">System Administrator</option>
@@ -153,76 +159,78 @@ export default function ManageAccounts() {
       </div>
 
       {/* Table */}
-      <div className="bg-white rounded-xl border border-venflo-border overflow-hidden">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left text-[11px] font-bold text-venflo-text-soft uppercase tracking-wider bg-[#FBFBFD] border-b border-venflo-border">
-              <th className="px-4 py-3 w-10">
-                <input type="checkbox" checked={paged.length > 0 && paged.every((u) => selectedIds.includes(u.User_ID))}
-                  onChange={(e) => setSelectedIds(e.target.checked ? [...new Set([...selectedIds, ...paged.map((u) => u.User_ID)])] : selectedIds.filter((id) => !paged.some((u) => u.User_ID === id)))} />
-              </th>
-              <th className="px-4 py-3">Account</th>
-              <th className="px-4 py-3">Role</th>
-              <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3">Last Active</th>
-              <th className="px-4 py-3">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {paged.map((u) => (
-              <tr key={u.User_ID} className="border-b border-venflo-border last:border-b-0 hover:bg-[#FBFBFD]"
-                style={u.User_Status === 'flagged' ? { background: '#FFFBF4' } : undefined}>
-                <td className="px-4 py-3">
-                  <input type="checkbox" checked={selectedIds.includes(u.User_ID)} onChange={() => toggleSelect(u.User_ID)} />
-                </td>
-                <td className="px-4 py-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-full bg-venflo-navy-tint text-venflo-blue flex items-center justify-center text-[11px] font-bold flex-shrink-0">
-                      {getInitials(u)}
-                    </div>
-                    <div>
-                      <p className="text-[13px] font-semibold text-venflo-gray-900">{u.User_FirstName} {u.User_LastName}</p>
-                      <p className="text-[11px] text-venflo-text-soft">{u.User_Email}</p>
-                    </div>
-                  </div>
-                </td>
-                <td className="px-4 py-3">
-                  <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-venflo-navy-tint text-venflo-blue">
-                    {(u.User_Role || u.User_Type) === 'admin' ? 'System Administrator' : 'Event Planner'}
-                  </span>
-                </td>
-                <td className="px-4 py-3">
-                  <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold ${
-                    u.User_Status === 'active' ? 'text-venflo-green' :
-                    u.User_Status === 'flagged' ? 'text-venflo-accent' : 'text-venflo-red'
-                  }`}>
-                    <span className={`w-1.5 h-1.5 rounded-full ${
-                      u.User_Status === 'active' ? 'bg-venflo-green' :
-                      u.User_Status === 'flagged' ? 'bg-venflo-accent' : 'bg-venflo-red'
-                    }`} />
-                    <span className="capitalize">{u.User_Status}</span>
-                  </span>
-                  {u.User_Status === 'flagged' && (
-                    <p className="text-[10.5px] text-venflo-text-soft mt-0.5">Needs review</p>
-                  )}
-                </td>
-                <td className="px-4 py-3 text-[12.5px] text-venflo-text-soft">
-                  {u.User_LastLogin ? formatDate(u.User_LastLogin, dtPrefs) : '—'}
-                </td>
-                <td className="px-4 py-3">
-                  <div className="flex gap-3">
-                    {u.User_Status === 'blocked' ? (
-                      <button onClick={() => dispatch(updateUserAsync({ userId: u.User_ID, data: { User_Status: 'active' } }))} className="text-[12px] font-semibold text-venflo-green hover:underline">Unblock</button>
-                    ) : (
-                      <button onClick={() => dispatch(updateUserAsync({ userId: u.User_ID, data: { User_Status: 'blocked' } }))} className="text-[12px] font-semibold text-venflo-red hover:underline">Block</button>
-                    )}
-                    <button onClick={() => openAudit(u)} className="text-[12px] font-semibold text-venflo-blue hover:underline">Audit Trail</button>
-                  </div>
-                </td>
+      <div className="overflow-hidden rounded-[20px] border border-venflo-border bg-white" style={{ boxShadow: '0 1px 2px rgba(15,40,100,0.05), 0 8px 24px rgba(15,40,100,0.05)' }}>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left">
+            <thead>
+              <tr className="bg-[#F4F8FF] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
+                <th className="px-6 py-3 w-10">
+                  <input type="checkbox" checked={paged.length > 0 && paged.every((u) => selectedIds.includes(u.User_ID))}
+                    onChange={(e) => setSelectedIds(e.target.checked ? [...new Set([...selectedIds, ...paged.map((u) => u.User_ID)])] : selectedIds.filter((id) => !paged.some((u) => u.User_ID === id)))} />
+                </th>
+                <th className="px-6 py-3">Account</th>
+                <th className="px-6 py-3">Role</th>
+                <th className="px-6 py-3">Status</th>
+                <th className="px-6 py-3">Last Active</th>
+                <th className="px-6 py-3">Actions</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {paged.map((u) => (
+                <tr key={u.User_ID} className="border-t border-venflo-border transition-colors hover:bg-[#F5F9FF]"
+                  style={u.User_Status === 'flagged' ? { background: '#FFFBF4' } : undefined}>
+                  <td className="px-6 py-3.5">
+                    <input type="checkbox" checked={selectedIds.includes(u.User_ID)} onChange={() => toggleSelect(u.User_ID)} />
+                  </td>
+                  <td className="px-6 py-3.5">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-venflo-blue-tint text-[12px] font-bold text-venflo-blue">
+                        {getInitials(u)}
+                      </div>
+                      <div>
+                        <p className="text-[13.5px] font-semibold text-venflo-blue-dark">{u.User_FirstName} {u.User_LastName}</p>
+                        <p className="text-[11px] text-venflo-text-soft">{u.User_Email}</p>
+                      </div>
+                    </div>
+                  </td>
+                  <td className="px-6 py-3.5">
+                    <span className="rounded-full bg-venflo-blue-tint px-2.5 py-1 text-[10.5px] font-bold text-venflo-blue">
+                      {(u.User_Role || u.User_Type) === 'admin' ? 'System Administrator' : 'Event Planner'}
+                    </span>
+                  </td>
+                  <td className="px-6 py-3.5">
+                    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10.5px] font-bold ${
+                      u.User_Status === 'active' ? 'bg-venflo-green-tint text-venflo-green' :
+                      u.User_Status === 'flagged' ? 'bg-venflo-accent-light text-venflo-accent' : 'bg-venflo-red-tint text-venflo-red'
+                    }`}>
+                      <span className={`h-1.5 w-1.5 rounded-full ${
+                        u.User_Status === 'active' ? 'bg-venflo-green' :
+                        u.User_Status === 'flagged' ? 'bg-venflo-accent' : 'bg-venflo-red'
+                      }`} />
+                      <span className="capitalize">{u.User_Status}</span>
+                    </span>
+                    {u.User_Status === 'flagged' && (
+                      <p className="mt-0.5 text-[10.5px] text-venflo-text-soft">Needs review</p>
+                    )}
+                  </td>
+                  <td className="px-6 py-3.5 text-[12.5px] text-venflo-text-soft">
+                    {u.User_LastLogin ? formatDate(u.User_LastLogin, dtPrefs) : '—'}
+                  </td>
+                  <td className="px-6 py-3.5">
+                    <div className="flex gap-2">
+                      {u.User_Status === 'blocked' ? (
+                        <button onClick={() => dispatch(updateUserAsync({ userId: u.User_ID, data: { User_Status: 'active' } }))} className="rounded-full bg-venflo-green-tint px-3 py-1 text-[11px] font-semibold text-venflo-green hover:underline">Unblock</button>
+                      ) : (
+                        <button onClick={() => dispatch(updateUserAsync({ userId: u.User_ID, data: { User_Status: 'blocked' } }))} className="rounded-full bg-venflo-red-tint px-3 py-1 text-[11px] font-semibold text-venflo-red hover:underline">Block</button>
+                      )}
+                      <button onClick={() => openAudit(u)} className="rounded-full bg-venflo-blue-tint px-3 py-1 text-[11px] font-semibold text-venflo-blue hover:underline">Audit Trail</button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
         {filtered.length === 0 && <p className="text-center py-8 text-venflo-text-soft text-sm">No accounts match the current filters.</p>}
 
         {/* Pagination footer */}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { FlatList, TouchableOpacity, View } from 'react-native';
+import { FlatList, ScrollView, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { RegulationsStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
@@ -13,13 +13,12 @@ import {
 } from '../../store/kbSlice';
 import AppText from '../../components/AppText';
 import Banner from '../../components/Banner';
-import Card from '../../components/Card';
 import EmptyState from '../../components/EmptyState';
-import FilterChips, { type ChipOption } from '../../components/FilterChips';
+import type { ChipOption } from '../../components/FilterChips';
 import ProgressBar from '../../components/ProgressBar';
 import SearchField from '../../components/SearchField';
 import SegmentedControl from '../../components/SegmentedControl';
-import { IconBookmark, IconCheck, IconChevronDown, IconChevronUp } from '../../components/icons/Icons';
+import { IconBookmark, IconCheck, IconChevronDown, IconChevronUp, IconFilter } from '../../components/icons/Icons';
 import { useTheme } from '../../theme/ThemeProvider';
 import type { FireCodeArticleOut } from '../../api/types';
 import { fetchProjects } from '../../store/projectSlice';
@@ -56,8 +55,9 @@ export default function RegulationsScreen({ navigation, route }: Props) {
   const [segment, setSegment] = useState<Segment>('references');
   const [search, setSearch] = useState('');
   const [chapter, setChapter] = useState('all');
-  const [pinnedOnly, setPinnedOnly] = useState(false);
+  const [chapterMenuOpen, setChapterMenuOpen] = useState(false);
   const [showOccupancy, setShowOccupancy] = useState(false);
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
 
   useEffect(() => {
     dispatch(fetchArticles());
@@ -86,16 +86,15 @@ export default function RegulationsScreen({ navigation, route }: Props) {
     const needle = search.trim().toLowerCase();
     return articles
       .filter((a) => (chapter === 'all' ? true : a.FrcA_Chapter === chapter))
-      .filter((a) => (pinnedOnly ? a.FrcA_IsPinned : true))
       .filter((a) =>
         needle
           ? `${a.FrcA_Section} ${a.FrcA_Title} ${a.FrcA_PlainText} ${a.FrcA_RuleTag ?? ''}`.toLowerCase().includes(needle)
           : true
       )
       .sort((a, b) => a.FrcA_Order - b.FrcA_Order);
-  }, [articles, search, chapter, pinnedOnly]);
+  }, [articles, search, chapter]);
 
-  const pinnedCount = articles.filter((a) => a.FrcA_IsPinned).length;
+  const selectedProject = projects.find((p) => p.Proj_ID === projectId);
 
   const thresholdText = (article: FireCodeArticleOut): string | null => {
     if (article.FrcA_Threshold == null) return null;
@@ -104,16 +103,16 @@ export default function RegulationsScreen({ navigation, route }: Props) {
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-venflo-bg" edges={['top', 'bottom']}>
+    <SafeAreaView className="flex-1 bg-white" edges={['top', 'bottom']}>
       <View className="px-5 pt-4">
-        <AppText variant="display" className="text-[20px]">
+        <AppText variant="display" className="text-[22px] leading-[27px] text-venflo-blue-dark">
           Regulations
         </AppText>
-        <AppText tone="soft" className="mt-0.5 text-[12.5px]">
+        <AppText tone="soft" className="mt-1 text-[13px] leading-relaxed">
           RA 9514 references the engine enforces, and the BFP filing checklist.
         </AppText>
         <View className="mt-3">
-          <SegmentedControl options={SEGMENTS} value={segment} onChange={setSegment} />
+          <SegmentedControl options={SEGMENTS} value={segment} onChange={setSegment} variant="pill" />
         </View>
       </View>
 
@@ -126,42 +125,163 @@ export default function RegulationsScreen({ navigation, route }: Props) {
       {segment === 'references' ? (
         <>
           <View className="gap-2 px-5 pb-1 pt-3">
-            <SearchField value={search} onChangeText={setSearch} placeholder="Search sections, titles, rule text" />
-            <FilterChips options={chapters} value={chapter} onChange={setChapter} />
             <View className="flex-row items-center gap-2">
+              <View className="flex-1">
+                <SearchField value={search} onChangeText={setSearch} placeholder="Search sections, titles, rule text" pill />
+              </View>
               <TouchableOpacity
-                onPress={() => setPinnedOnly((prev) => !prev)}
-                style={pinnedOnly ? { backgroundColor: palette.blue, borderColor: palette.blue } : undefined}
-                className={`flex-row items-center gap-1.5 rounded-full border px-3 py-1.5 ${
-                  pinnedOnly ? '' : 'border-venflo-border bg-white'
-                }`}
+                onPress={() => setChapterMenuOpen((open) => !open)}
+                accessibilityRole="button"
+                accessibilityLabel="Filter by chapter"
+                accessibilityState={{ expanded: chapterMenuOpen }}
+                style={chapter !== 'all' || chapterMenuOpen ? {
+                  backgroundColor: palette.blue,
+                  borderColor: palette.blue,
+                  shadowColor: '#0F285F',
+                  shadowOpacity: 0.16,
+                  shadowRadius: 8,
+                  shadowOffset: { width: 0, height: 3 },
+                  elevation: 2,
+                } : { borderColor: '#E2E5EE', backgroundColor: '#FFFFFF' }}
+                className="h-11 w-11 items-center justify-center rounded-full border"
               >
-                <IconBookmark size={12} color={pinnedOnly ? '#FFFFFF' : '#4B5160'} />
-                <AppText variant="body-semibold" tone={pinnedOnly ? 'white' : 'soft'} className="text-[11.5px]">
-                  Pinned only{pinnedCount > 0 ? ` (${pinnedCount})` : ''}
-                </AppText>
+                <IconFilter size={17} color={chapter !== 'all' || chapterMenuOpen ? '#FFFFFF' : '#4B5160'} />
               </TouchableOpacity>
             </View>
+
+            {chapterMenuOpen && (
+              <View
+                className="overflow-hidden rounded-2xl border border-venflo-border bg-white"
+                style={{
+                  shadowColor: '#0F285F',
+                  shadowOpacity: 0.08,
+                  shadowRadius: 16,
+                  shadowOffset: { width: 0, height: 8 },
+                  elevation: 4,
+                }}
+              >
+                <ScrollView style={{ maxHeight: 260 }} nestedScrollEnabled>
+                  {chapters.map((option, index) => {
+                    const selected = chapter === option.value;
+                    return (
+                      <TouchableOpacity
+                        key={option.value}
+                        onPress={() => {
+                          setChapter(option.value);
+                          setChapterMenuOpen(false);
+                        }}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        className={`flex-row items-center justify-between px-4 py-3 ${
+                          index === chapters.length - 1 ? '' : 'border-b border-venflo-border'
+                        }`}
+                        style={selected ? { backgroundColor: palette.blueTint } : undefined}
+                      >
+                        <AppText
+                          variant={selected ? 'body-semibold' : 'body'}
+                          className="flex-1 text-[12.5px]"
+                          style={selected ? { color: palette.blue } : undefined}
+                          numberOfLines={1}
+                        >
+                          {option.label}
+                        </AppText>
+                        {selected ? <IconCheck size={14} color={palette.blue} /> : null}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            )}
           </View>
 
           <FlatList
             data={visibleArticles}
-            ListHeaderComponent={<View className="mb-3 gap-2">
-              <AppText variant="body-semibold">Check a project against these rules</AppText>
-              {projects.length ? <FilterChips options={projects.map(project => ({ value: String(project.Proj_ID), label: project.Proj_Name }))}
-                value={String(projectId ?? '')} onChange={value => setSelectedProjectId(Number(value))} />
-                : <AppText tone="soft">Create a project to see its layout checks here.</AppText>}
+            ListHeaderComponent={<View
+              className="mb-4 gap-3 rounded-[20px] border border-venflo-border bg-white p-4"
+              style={{
+                shadowColor: '#0F285F',
+                shadowOpacity: 0.05,
+                shadowRadius: 16,
+                shadowOffset: { width: 0, height: 8 },
+                elevation: 2,
+              }}
+            >
+              <AppText variant="body-bold" className="text-[13px] text-venflo-blue-dark">
+                Check a project against these rules
+              </AppText>
+              {projects.length ? (
+                <View>
+                  <TouchableOpacity
+                    onPress={() => setProjectMenuOpen((open) => !open)}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: projectMenuOpen }}
+                    accessibilityLabel="Select a project to check"
+                    className="flex-row items-center justify-between gap-2 rounded-full border border-venflo-border bg-white px-4 py-3"
+                  >
+                    <AppText className="flex-1 text-[12.5px] text-venflo-text" numberOfLines={1}>
+                      {selectedProject?.Proj_Name ?? 'Select a project'}
+                    </AppText>
+                    <IconChevronDown size={14} color="#6B7280" />
+                  </TouchableOpacity>
+
+                  {projectMenuOpen && (
+                    <View
+                      className="mt-1 overflow-hidden rounded-2xl border border-venflo-border bg-white"
+                      style={{
+                        shadowColor: '#0F285F',
+                        shadowOpacity: 0.08,
+                        shadowRadius: 16,
+                        shadowOffset: { width: 0, height: 8 },
+                        elevation: 4,
+                      }}
+                    >
+                      <ScrollView style={{ maxHeight: 220 }} nestedScrollEnabled>
+                        {projects.map((project, index) => {
+                          const selected = String(project.Proj_ID) === String(projectId ?? '');
+                          return (
+                            <TouchableOpacity
+                              key={project.Proj_ID}
+                              onPress={() => {
+                                setSelectedProjectId(project.Proj_ID);
+                                setProjectMenuOpen(false);
+                              }}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected }}
+                              className={`flex-row items-center justify-between px-4 py-3 ${
+                                index === projects.length - 1 ? '' : 'border-b border-venflo-border'
+                              }`}
+                              style={selected ? { backgroundColor: palette.blueTint } : undefined}
+                            >
+                              <AppText
+                                variant={selected ? 'body-semibold' : 'body'}
+                                className="flex-1 text-[12.5px]"
+                                style={selected ? { color: palette.blue } : undefined}
+                                numberOfLines={1}
+                              >
+                                {project.Proj_Name}
+                              </AppText>
+                              {selected ? <IconCheck size={14} color={palette.blue} /> : null}
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </ScrollView>
+                    </View>
+                  )}
+                </View>
+              ) : (
+                <AppText tone="soft" className="text-[12px]">Create a project to see its layout checks here.</AppText>
+              )}
               {projectId != null && <>
                 <ProjectLive projectId={projectId} focused={live.focused} />
-                <AppText tone="soft" accessibilityLiveRegion="polite">{live.checking ? 'Checking the latest layout…'
+                <AppText tone="soft" accessibilityLiveRegion="polite" className="text-[11.5px] leading-relaxed">{live.checking ? 'Checking the latest layout…'
                   : live.summary ? 'Preliminary results update when the layout changes. Rules without a measured check need site verification.'
                   : 'Check this project to see its preliminary results.'}</AppText>
                 {live.error ? <Banner tone="error" message={live.error} /> : null}
-                <PrimaryButton label="Recheck layout" variant="secondary" busy={live.checking} onPress={live.refresh} />
+                <PrimaryButton label="Recheck layout" busy={live.checking} onPress={live.refresh} />
               </>}
             </View>}
             keyExtractor={(a) => String(a.FrcA_ID)}
-            contentContainerStyle={{ padding: 20, paddingTop: 12, gap: 8 }}
+            contentContainerStyle={{ padding: 20, paddingTop: 12, gap: 10, backgroundColor: '#FFFFFF' }}
             ListEmptyComponent={
               articlesStatus === 'loading' ? null : (
                 <EmptyState
@@ -175,7 +295,14 @@ export default function RegulationsScreen({ navigation, route }: Props) {
                 <View className="mt-4">
                   <TouchableOpacity
                     onPress={() => setShowOccupancy((prev) => !prev)}
-                    className="flex-row items-center justify-between rounded-xl border border-venflo-border bg-white px-4 py-3"
+                    className="flex-row items-center justify-between rounded-[20px] border border-venflo-border bg-white px-4 py-3"
+                    style={{
+                      shadowColor: '#0F285F',
+                      shadowOpacity: 0.05,
+                      shadowRadius: 16,
+                      shadowOffset: { width: 0, height: 8 },
+                      elevation: 2,
+                    }}
                   >
                     <AppText variant="body-semibold" className="text-[13px]">
                       Occupant load quick reference
@@ -183,7 +310,7 @@ export default function RegulationsScreen({ navigation, route }: Props) {
                     {showOccupancy ? <IconChevronUp size={14} color="#6B7280" /> : <IconChevronDown size={14} color="#6B7280" />}
                   </TouchableOpacity>
                   {showOccupancy ? (
-                    <Card className="mt-2">
+                    <View className="mt-2 overflow-hidden rounded-[20px] border border-venflo-border bg-white">
                       {factors.map((factor, index) => (
                         <View
                           key={factor.code}
@@ -204,86 +331,119 @@ export default function RegulationsScreen({ navigation, route }: Props) {
                           </AppText>
                         </View>
                       ))}
-                    </Card>
+                    </View>
                   ) : null}
                 </View>
               ) : null
             }
-            renderItem={({ item }) => (
-              <TouchableOpacity
-                onPress={() => navigation.navigate('FireCodeArticle', { articleId: item.FrcA_ID, projectId })}
-                activeOpacity={0.85}
-                className="rounded-xl border border-venflo-border bg-white p-4"
-              >
-                <View className="flex-row items-start justify-between gap-2">
-                  <View className="flex-1">
-                    <AppText variant="mono" tone="soft" className="text-[10px] uppercase tracking-[0.08em]">
-                      {item.FrcA_Section}
-                    </AppText>
-                    <AppText variant="body-semibold" className="mt-0.5 text-[13.5px]">
-                      {item.FrcA_Title}
-                    </AppText>
-                  </View>
-                  <TouchableOpacity
-                    accessibilityLabel={item.FrcA_IsPinned ? 'Unpin article' : 'Pin article'}
-                    hitSlop={8}
-                    onPress={() => dispatch(toggleArticlePin(item.FrcA_ID))}
-                  >
-                    <IconBookmark size={16} color={item.FrcA_IsPinned ? palette.blue : '#CDD1DC'} />
-                  </TouchableOpacity>
-                </View>
-                <View className="mt-2 flex-row items-center gap-2">
-                  <View
-                    style={{ backgroundColor: item.FrcA_Compliance === 'mandatory' ? '#FCEBEB' : '#EEF0F4' }}
-                    className="rounded-full px-2 py-0.5"
-                  >
-                    <AppText
-                      variant="body-bold"
-                      className={`text-[9.5px] uppercase tracking-wide ${
-                        item.FrcA_Compliance === 'mandatory' ? 'text-venflo-red' : 'text-venflo-text-soft'
-                      }`}
+            renderItem={({ item }) => {
+              const verdict = verdicts.get(item.FrcA_Metric || '');
+              const verdictBg = verdict?.status === 'pass' ? '#E7F5EE'
+                : verdict?.status === 'fail' ? '#FCEBEB'
+                  : verdict?.status === 'warn' ? '#FBF2E1' : '#F5F6FA';
+              const verdictFg = verdict?.status === 'pass' ? '#0F6B43'
+                : verdict?.status === 'fail' ? '#B42318'
+                  : verdict?.status === 'warn' ? '#B45309' : '#6B7280';
+              const verdictText = live.checking ? 'Checking…' : verdict?.status === 'pass' ? 'Passing'
+                : verdict?.status === 'fail' ? 'Failing'
+                  : verdict?.status === 'warn' ? 'Needs verification'
+                    : live.error ? 'Check unavailable' : item.FrcA_Metric && !live.summary ? 'Not checked' : 'Site verification required';
+              return (
+                <TouchableOpacity
+                  onPress={() => navigation.navigate('FireCodeArticle', { articleId: item.FrcA_ID, projectId })}
+                  activeOpacity={0.85}
+                  className="rounded-[20px] border border-venflo-border bg-white p-4"
+                  style={{
+                    shadowColor: '#0F285F',
+                    shadowOpacity: 0.05,
+                    shadowRadius: 16,
+                    shadowOffset: { width: 0, height: 8 },
+                    elevation: 2,
+                  }}
+                >
+                  <View className="flex-row items-start justify-between gap-2">
+                    <View className="flex-1">
+                      <AppText variant="mono" tone="soft" className="text-[9.5px] uppercase tracking-[0.1em]">
+                        {item.FrcA_Section}
+                      </AppText>
+                      <AppText variant="body-bold" className="mt-1 text-[14px] leading-snug text-venflo-blue-dark">
+                        {item.FrcA_Title}
+                      </AppText>
+                    </View>
+                    <TouchableOpacity
+                      accessibilityLabel={item.FrcA_IsPinned ? 'Unpin article' : 'Pin article'}
+                      hitSlop={8}
+                      onPress={() => dispatch(toggleArticlePin(item.FrcA_ID))}
                     >
-                      {item.FrcA_Compliance}
-                    </AppText>
+                      <IconBookmark size={16} color={item.FrcA_IsPinned ? palette.blue : '#CDD1DC'} />
+                    </TouchableOpacity>
                   </View>
-                  {thresholdText(item) ? (
-                    <AppText variant="mono" tone="soft" className="text-[10.5px]">
-                      limit {thresholdText(item)}
-                    </AppText>
-                  ) : null}
-                </View>
-                <AppText tone="soft" className="mt-1.5 text-[11.5px] leading-snug" numberOfLines={2}>
-                  {item.FrcA_PlainText}
-                </AppText>
-                {projectId != null && <View className="mt-2">
-                  <AppText variant="body-semibold" className="text-[12px]" tone={verdicts.get(item.FrcA_Metric || '')?.status === 'fail' ? 'red'
-                    : verdicts.get(item.FrcA_Metric || '')?.status === 'pass' ? 'green' : 'soft'}>
-                    {live.checking ? 'Checking…' : verdicts.get(item.FrcA_Metric || '')?.status === 'pass' ? 'Passing'
-                      : verdicts.get(item.FrcA_Metric || '')?.status === 'fail' ? 'Failing'
-                      : verdicts.get(item.FrcA_Metric || '')?.status === 'warn' ? 'Needs verification'
-                      : live.error ? 'Check unavailable' : item.FrcA_Metric && !live.summary ? 'Not checked' : 'Site verification required'}
+                  <View className="mt-2.5 flex-row flex-wrap items-center gap-2">
+                    <View
+                      style={{ backgroundColor: item.FrcA_Compliance === 'mandatory' ? '#FCEBEB' : '#EEF0F4' }}
+                      className="rounded-full px-2.5 py-1"
+                    >
+                      <AppText
+                        variant="body-bold"
+                        className={`text-[9.5px] uppercase tracking-wide ${
+                          item.FrcA_Compliance === 'mandatory' ? 'text-venflo-red' : 'text-venflo-text-soft'
+                        }`}
+                      >
+                        {item.FrcA_Compliance}
+                      </AppText>
+                    </View>
+                    {thresholdText(item) ? (
+                      <AppText variant="mono" tone="soft" className="text-[10.5px]">
+                        limit {thresholdText(item)}
+                      </AppText>
+                    ) : null}
+                  </View>
+                  <AppText tone="soft" className="mt-2 text-[11.5px] leading-relaxed" numberOfLines={2}>
+                    {item.FrcA_PlainText}
                   </AppText>
-                  {verdicts.get(item.FrcA_Metric || '')?.detail ? <AppText tone="soft" className="mt-1 text-[11.5px]">{verdicts.get(item.FrcA_Metric || '')?.detail}</AppText> : null}
-                </View>}
-              </TouchableOpacity>
-            )}
+                  {projectId != null && (
+                    <View className="mt-2.5">
+                      <View style={{ backgroundColor: verdictBg }} className="self-start rounded-full px-2.5 py-1">
+                        <AppText variant="body-semibold" className="text-[10.5px]" style={{ color: verdictFg }}>
+                          {verdictText}
+                        </AppText>
+                      </View>
+                      {verdict?.detail ? (
+                        <AppText tone="soft" className="mt-1.5 text-[11px] leading-relaxed">
+                          {verdict.detail}
+                        </AppText>
+                      ) : null}
+                    </View>
+                  )}
+                </TouchableOpacity>
+              );
+            }}
           />
         </>
       ) : (
         <FlatList
           data={guidelines}
           keyExtractor={(s) => String(s.CmpG_ID)}
-          contentContainerStyle={{ padding: 20, paddingTop: 12, gap: 12 }}
+          contentContainerStyle={{ padding: 20, paddingTop: 12, gap: 12, backgroundColor: '#FFFFFF' }}
           ListEmptyComponent={<EmptyState title="No guidelines" body="The BFP filing checklist could not be loaded." />}
           renderItem={({ item: stage }) => {
             const done = stage.items.filter((i) => i.CmpI_Done).length;
             const pct = stage.items.length ? (done / stage.items.length) * 100 : 0;
             const style = STATUS_STYLE[stage.CmpG_Status] || STATUS_STYLE.todo;
             return (
-              <Card className="p-4">
+              <View
+                className="rounded-[20px] border border-venflo-border bg-white p-4"
+                style={{
+                  shadowColor: '#0F285F',
+                  shadowOpacity: 0.05,
+                  shadowRadius: 16,
+                  shadowOffset: { width: 0, height: 8 },
+                  elevation: 2,
+                }}
+              >
                 <View className="flex-row items-start justify-between gap-2">
                   <View className="flex-1">
-                    <AppText variant="body-bold" className="text-[14px]">
+                    <AppText variant="body-bold" className="text-[14.5px] leading-snug text-venflo-blue-dark">
                       {stage.CmpG_Stage}
                     </AppText>
                     {stage.CmpG_Description ? (
@@ -316,7 +476,7 @@ export default function RegulationsScreen({ navigation, route }: Props) {
                     >
                       <View
                         style={item.CmpI_Done ? { backgroundColor: palette.blue, borderColor: palette.blue } : undefined}
-                        className={`mt-0.5 h-5 w-5 items-center justify-center rounded border ${
+                        className={`mt-0.5 h-5 w-5 items-center justify-center rounded-full border ${
                           item.CmpI_Done ? '' : 'border-venflo-gray-300 bg-white'
                         }`}
                       >
@@ -344,7 +504,7 @@ export default function RegulationsScreen({ navigation, route }: Props) {
                     </TouchableOpacity>
                   ))}
                 </View>
-              </Card>
+              </View>
             );
           }}
         />

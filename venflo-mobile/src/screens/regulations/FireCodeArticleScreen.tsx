@@ -6,7 +6,6 @@ import type { RegulationsStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchArticles, toggleArticlePin } from '../../store/kbSlice';
 import AppText from '../../components/AppText';
-import Card from '../../components/Card';
 import EmptyState from '../../components/EmptyState';
 import SectionHeader from '../../components/SectionHeader';
 import { IconBookmark, IconExport } from '../../components/icons/Icons';
@@ -31,7 +30,7 @@ export default function FireCodeArticleScreen({ route }: Props) {
 
   if (!article) {
     return (
-      <SafeAreaView className="flex-1 bg-venflo-bg" edges={['bottom']}>
+      <SafeAreaView className="flex-1 bg-white" edges={['bottom']}>
         <View className="p-4">
           <EmptyState title="Loading reference…" body="If this persists, go back and reopen the article." />
         </View>
@@ -47,22 +46,33 @@ export default function FireCodeArticleScreen({ route }: Props) {
       : null;
 
   return (
-    <SafeAreaView className="flex-1 bg-venflo-bg" edges={['bottom']}>
-      <ScrollView className="flex-1" contentContainerStyle={{ padding: 20, paddingBottom: 40 }}>
-        <AppText variant="mono" tone="soft" className="text-[10.5px] uppercase tracking-[0.1em]">
+    <SafeAreaView className="flex-1 bg-white" edges={['bottom']}>
+      <ScrollView className="flex-1" contentContainerStyle={{ padding: 20, paddingBottom: 40, backgroundColor: '#FFFFFF' }}>
+        <AppText variant="mono" tone="soft" className="text-[10px] uppercase tracking-[0.12em]">
           {article.FrcA_Chapter} · {article.FrcA_Section}
         </AppText>
-        <AppText variant="display" className="mt-1 text-[19px] leading-snug">
+        <AppText variant="display" className="mt-1 text-[21px] leading-[26px] text-venflo-blue-dark">
           {article.FrcA_Title}
         </AppText>
-        {projectId != null && <View className="mt-4 gap-2">
-          <AppText variant="body-semibold">This project's layout check</AppText>
+        {projectId != null && <View
+          className="mt-4 gap-2 rounded-[20px] border border-venflo-border bg-white p-4"
+          style={{
+            shadowColor: '#0F285F',
+            shadowOpacity: 0.05,
+            shadowRadius: 16,
+            shadowOffset: { width: 0, height: 8 },
+            elevation: 2,
+          }}
+        >
+          <AppText variant="body-bold" className="text-[13px] text-venflo-blue-dark">
+            This project's layout check
+          </AppText>
           <ProjectLive projectId={projectId} focused={live.focused} />
-          <AppText accessibilityLiveRegion="polite">{live.checking ? 'Checking the latest layout…'
+          <AppText accessibilityLiveRegion="polite" className="text-[11.5px] leading-relaxed text-venflo-text-soft">{live.checking ? 'Checking the latest layout…'
             : live.error ? 'Check unavailable'
             : live.summary?.checks.find(check => check.metric === article.FrcA_Metric)?.detail || 'This rule needs site verification.'}</AppText>
           {live.error ? <Banner tone="error" message={live.error} /> : null}
-          <PrimaryButton label="Recheck layout" variant="secondary" busy={live.checking} onPress={live.refresh} />
+          <PrimaryButton label="Recheck layout" busy={live.checking} onPress={live.refresh} />
         </View>}
 
         <View className="mt-3 flex-row items-center gap-2">
@@ -98,11 +108,14 @@ export default function FireCodeArticleScreen({ route }: Props) {
         </View>
 
         {threshold ? (
-          <Card className="mt-4 p-4">
+          <View
+            className="mt-4 rounded-[20px] border border-venflo-border bg-white p-4"
+            style={{ shadowColor: '#0F285F', shadowOpacity: 0.05, shadowRadius: 16, shadowOffset: { width: 0, height: 8 }, elevation: 2 }}
+          >
             <AppText variant="mono" tone="soft" className="text-[10px] uppercase tracking-[0.1em]">
               Enforced threshold
             </AppText>
-            <AppText variant="display" className="mt-1 text-[20px]">
+            <AppText variant="display" className="mt-1 text-[22px] text-venflo-blue-dark">
               {threshold}
             </AppText>
             {article.FrcA_Metric ? (
@@ -110,34 +123,46 @@ export default function FireCodeArticleScreen({ route }: Props) {
                 {article.FrcA_Metric}
               </AppText>
             ) : null}
-          </Card>
+          </View>
         ) : null}
 
         <SectionHeader title="Requirement" />
-        <Card className="p-4">
-          <AppText className="text-[13px] leading-relaxed">{article.FrcA_PlainText}</AppText>
-        </Card>
+        <View
+          className="rounded-[20px] border border-venflo-border bg-white p-4"
+          style={{ shadowColor: '#0F285F', shadowOpacity: 0.05, shadowRadius: 16, shadowOffset: { width: 0, height: 8 }, elevation: 2 }}
+        >
+          <AppText className="text-[13px] leading-relaxed text-venflo-text">{article.FrcA_PlainText}</AppText>
+        </View>
 
         {article.FrcA_Why ? (
           <>
             <SectionHeader title="Why it matters" />
-            <Card className="p-4">
-              <AppText className="text-[12.5px] leading-relaxed">{article.FrcA_Why}</AppText>
-            </Card>
+            <View
+              className="rounded-[20px] border border-venflo-border bg-white p-4"
+              style={{ shadowColor: '#0F285F', shadowOpacity: 0.05, shadowRadius: 16, shadowOffset: { width: 0, height: 8 }, elevation: 2 }}
+            >
+              <AppText className="text-[12.5px] leading-relaxed text-venflo-text">{article.FrcA_Why}</AppText>
+            </View>
           </>
         ) : null}
 
         {article.FrcA_HowChecked ? (
           <>
             <SectionHeader title="How VenFlo checks it" />
-            <Card className="p-4">
-              <AppText className="text-[12.5px] leading-relaxed">{article.FrcA_HowChecked}</AppText>
-            </Card>
+            <View
+              className="rounded-[20px] border border-venflo-border bg-white p-4"
+              style={{ shadowColor: '#0F285F', shadowOpacity: 0.05, shadowRadius: 16, shadowOffset: { width: 0, height: 8 }, elevation: 2 }}
+            >
+              <AppText className="text-[12.5px] leading-relaxed text-venflo-text">{article.FrcA_HowChecked}</AppText>
+            </View>
           </>
         ) : null}
 
         <SectionHeader title="Verification" />
-        <Card className="flex-row items-center justify-between p-4">
+        <View
+          className="flex-row items-center justify-between rounded-[20px] border border-venflo-border bg-white p-4"
+          style={{ shadowColor: '#0F285F', shadowOpacity: 0.05, shadowRadius: 16, shadowOffset: { width: 0, height: 8 }, elevation: 2 }}
+        >
           <AppText variant="body-semibold" className="text-[12.5px] capitalize">
             {article.FrcA_Verification.replace(/_/g, ' ')}
           </AppText>
@@ -152,7 +177,7 @@ export default function FireCodeArticleScreen({ route }: Props) {
               </AppText>
             </TouchableOpacity>
           ) : null}
-        </Card>
+        </View>
       </ScrollView>
     </SafeAreaView>
   );

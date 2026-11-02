@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { FlatList, RefreshControl, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -17,7 +17,6 @@ import { useTheme } from '../../theme/ThemeProvider';
 type Props = NativeStackScreenProps<ProjectStackParamList, 'ProjectList'>;
 
 type StatusFilter = '' | 'draft' | 'active' | 'completed' | 'archived';
-type SortKey = 'recent' | 'name' | 'score';
 
 const STATUS_OPTIONS: ChipOption<StatusFilter>[] = [
   { value: '', label: 'All' },
@@ -27,12 +26,6 @@ const STATUS_OPTIONS: ChipOption<StatusFilter>[] = [
   { value: 'archived', label: 'Archived' },
 ];
 
-const SORT_OPTIONS: ChipOption<SortKey>[] = [
-  { value: 'recent', label: 'Recent' },
-  { value: 'name', label: 'Name' },
-  { value: 'score', label: 'Score' },
-];
-
 export default function ProjectListScreen({ navigation }: Props) {
   const dispatch = useAppDispatch();
   const { projects, status } = useAppSelector((state) => state.projects);
@@ -40,7 +33,6 @@ export default function ProjectListScreen({ navigation }: Props) {
 
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState<StatusFilter>('');
-  const [sort, setSort] = useState<SortKey>('recent');
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(
@@ -70,53 +62,37 @@ export default function ProjectListScreen({ navigation }: Props) {
     setRefreshing(false);
   };
 
-  const visible = useMemo(() => {
-    const list = [...projects];
-    if (sort === 'name') list.sort((a, b) => a.Proj_Name.localeCompare(b.Proj_Name));
-    if (sort === 'score') {
-      // "Never checked" sorts last, not as 0%.
-      list.sort((a, b) => (b.Proj_ComplianceScore ?? -1) - (a.Proj_ComplianceScore ?? -1));
-    }
-    return list;
-  }, [projects, sort]);
-
   const loading = status === 'loading' && projects.length === 0;
 
   return (
-    <SafeAreaView className="flex-1 bg-venflo-bg" edges={['top', 'bottom']}>
+    <SafeAreaView className="flex-1 bg-white" edges={['top', 'bottom']}>
       <View className="px-5 pt-4">
-        <AppText variant="display" className="text-[20px]">
+        <AppText variant="display" className="text-[22px] leading-[27px] text-venflo-blue-dark">
           Projects
         </AppText>
-        <AppText tone="soft" className="mb-4 mt-0.5 text-[12.5px]">
+        <AppText tone="soft" className="mb-4 mt-1 text-[13px]">
           Search, filter, and open any floor plan.
         </AppText>
 
-        <SearchField value={search} onChangeText={setSearch} placeholder="Search projects" />
+        <FilterChips
+          options={STATUS_OPTIONS}
+          value={filterStatus}
+          onChange={(value) => {
+            setFilterStatus(value);
+            load({ status: value });
+          }}
+          variant="pill"
+        />
 
         <View className="mt-3">
-          <FilterChips
-            options={STATUS_OPTIONS}
-            value={filterStatus}
-            onChange={(value) => {
-              setFilterStatus(value);
-              load({ status: value });
-            }}
-          />
-        </View>
-
-        <View className="mt-2 flex-row items-center gap-2">
-          <AppText variant="mono" tone="soft" className="text-[10px] uppercase tracking-[0.1em]">
-            Sort
-          </AppText>
-          <FilterChips options={SORT_OPTIONS} value={sort} onChange={setSort} />
+          <SearchField value={search} onChangeText={setSearch} placeholder="Search projects" pill />
         </View>
       </View>
 
       <FlatList
-        data={visible}
+        data={projects}
         keyExtractor={(item) => String(item.Proj_ID)}
-        contentContainerStyle={{ padding: 20, paddingTop: 14, gap: 10 }}
+        contentContainerStyle={{ padding: 20, paddingTop: 16, gap: 12, backgroundColor: '#FFFFFF' }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={palette.blue} colors={[palette.blue]} />}
         ListEmptyComponent={
           loading ? null : (
@@ -151,11 +127,24 @@ function ProjectCard({
   onPress: () => void;
   onOpenVersions: () => void;
 }) {
+  const { palette } = useTheme();
+
   return (
-    <TouchableOpacity onPress={onPress} activeOpacity={0.85} className="rounded-xl border border-venflo-border bg-white p-4">
+    <TouchableOpacity
+      onPress={onPress}
+      activeOpacity={0.85}
+      className="rounded-[20px] border border-venflo-border bg-white p-4"
+      style={{
+        shadowColor: '#0F285F',
+        shadowOpacity: 0.05,
+        shadowRadius: 16,
+        shadowOffset: { width: 0, height: 8 },
+        elevation: 2,
+      }}
+    >
       <View className="flex-row items-start justify-between gap-2">
         <View className="flex-1">
-          <AppText variant="body-bold" className="text-[14.5px]" numberOfLines={1}>
+          <AppText variant="body-bold" className="text-[15px] text-venflo-blue-dark" numberOfLines={1}>
             {project.Proj_Name}
           </AppText>
           <AppText tone="soft" className="mt-0.5 text-[12.5px]" numberOfLines={1}>
@@ -170,9 +159,14 @@ function ProjectCard({
           <ScoreBadge score={project.Proj_ComplianceScore} />
           <VersionBadge version={project.Proj_Version} onPress={onOpenVersions} />
         </View>
-        <AppText variant="body-semibold" tone="blue" className="text-[12px]">
-          Open plan →
-        </AppText>
+        <View
+          className="rounded-full border bg-white px-3 py-1.5"
+          style={{ borderColor: palette.blueTint }}
+        >
+          <AppText variant="body-semibold" tone="blue" className="text-[11.5px]">
+            Open plan →
+          </AppText>
+        </View>
       </View>
     </TouchableOpacity>
   );

@@ -85,7 +85,7 @@ export default function Preferences() {
   };
 
   return (
-    <div className="max-w-3xl mx-auto space-y-5">
+    <div className="space-y-5">
       {saved && <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-sm text-green-800 font-medium">Preferences updated.</div>}
       {saveError && <div className="bg-venflo-red-tint border border-[#F3C9C9] rounded-lg p-3 text-sm text-venflo-red font-medium">{saveError}</div>}
 

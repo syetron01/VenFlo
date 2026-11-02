@@ -56,7 +56,7 @@ export default function AccountSettings() {
   };
 
   return (
-    <div className="max-w-3xl mx-auto space-y-5">
+    <div className="space-y-5">
       {saved && <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-sm text-green-800 font-medium">Changes saved successfully.</div>}
       {saveError && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800 font-medium">{saveError}</div>}
 
@@ -66,10 +66,6 @@ export default function AccountSettings() {
           <h1 className="text-[22px] font-bold text-venflo-gray-900" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Account Settings</h1>
           <p className="text-[13px] text-venflo-text-soft mt-0.5">Manage your profile and plan.</p>
         </div>
-        <button onClick={handleSaveAll} disabled={saving}
-          className="px-6 py-2.5 bg-venflo-blue text-white rounded-lg text-[13px] font-bold hover:bg-venflo-blue-light transition-colors">
-          {saving ? 'Saving…' : 'Save All Changes'}
-        </button>
       </div>
 
       {/* Profile Card */}

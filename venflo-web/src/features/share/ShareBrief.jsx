@@ -219,7 +219,7 @@ export default function ShareBrief() {
   const neverChecked = Boolean(project) && !project.Proj_LastCheckedAt;
 
   return (
-    <div className="mx-auto max-w-4xl space-y-5 pb-10">
+    <div className="space-y-5 pb-10">
       {/* One live region for both outcomes — a screen reader should hear the
           result of an action without having to go looking for it. */}
       <div aria-live="polite" className="empty:hidden">

@@ -25,19 +25,6 @@ const WATCH = 60;
 const band = (score) =>
   score == null ? 'unchecked' : score >= CLEAR ? 'clear' : score >= WATCH ? 'watch' : 'fail';
 
-const BAND_TEXT = {
-  clear: 'text-venflo-green',
-  watch: 'text-venflo-accent',
-  fail: 'text-venflo-red',
-  unchecked: 'text-venflo-text-soft',
-};
-
-const BAND_BAR = {
-  clear: 'bg-venflo-green',
-  watch: 'bg-venflo-accent',
-  fail: 'bg-venflo-red',
-};
-
 const BAND_INK = {
   clear: '#1E8E5A',
   watch: '#E0A82E',
@@ -253,17 +240,17 @@ export default function Dashboard() {
   return (
     <div className="pb-10">
       {/* ===== Header: who you are, what needs you, and the way in ===== */}
-      <header className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-venflo-border pb-5">
+      <header className="mb-6 flex flex-col items-start justify-between gap-4 min-[640px]:flex-row">
         <div className="min-w-0">
-          <h1 className="text-[24px] font-bold leading-tight text-venflo-text">
+          <h1 className="text-[24px] font-bold leading-tight text-venflo-blue-dark">
             {greeting()}
             {currentUser?.User_FirstName ? `, ${currentUser.User_FirstName}` : ''}.
           </h1>
-          <p className="mt-1.5 text-[13.5px] leading-relaxed text-venflo-text-soft">
+          <p className="mt-1.5 max-w-2xl text-[13.5px] leading-relaxed text-venflo-text-soft">
             <Triage total={active.length} attention={attention.length} unchecked={unchecked.length} loading={loading} />
           </p>
           {nextEvent && (
-            <p className="mt-2 font-mono text-[11px] uppercase tracking-[0.1em] text-venflo-text-soft">
+            <p className="mt-2 font-['JetBrains_Mono'] text-[11px] font-medium uppercase tracking-[0.1em] text-venflo-text-soft">
               Next event · {nextEvent.project.Proj_Name} · {whenLabel(nextEvent.days)}
             </p>
           )}
@@ -271,7 +258,7 @@ export default function Dashboard() {
 
         <button
           onClick={() => setShowCreateModal(true)}
-          className="flex shrink-0 items-center gap-2 rounded-lg bg-venflo-blue px-[18px] py-[11px] text-[13px] font-bold text-white transition-colors hover:bg-venflo-blue-light"
+          className="inline-flex shrink-0 items-center gap-2 rounded-full bg-venflo-blue px-[18px] py-[11px] text-[13px] font-semibold text-white shadow-[0_8px_20px_color-mix(in_srgb,var(--color-venflo-blue)_30%,transparent)] transition-colors hover:bg-venflo-blue-light focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45"
         >
           Create new project
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
@@ -281,10 +268,10 @@ export default function Dashboard() {
       </header>
 
       {/* ===== Overview ===== */}
-      <p className="mb-3 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-text-soft">
+      <p className="mb-3 font-['JetBrains_Mono'] text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-text-soft">
         Overview
       </p>
-      <div className="mb-7 grid gap-4 sm:grid-cols-3">
+      <div className="mb-7 grid grid-cols-1 gap-4 min-[640px]:grid-cols-2 min-[980px]:grid-cols-3">
         <Stat label="Active venues" icon={<IconVenues />} value={active.length}
               sub={`${userProjects.length} in total`} />
         <Stat
@@ -304,19 +291,19 @@ export default function Dashboard() {
       </div>
 
       {/* ===== Venues, worst first ===== */}
-      <div className="mb-3 flex items-center justify-between">
-        <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-text-soft">
+      <div className="mb-3 flex flex-col items-start justify-between gap-3 min-[640px]:flex-row min-[640px]:items-center">
+        <p className="font-['JetBrains_Mono'] text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-text-soft">
           Venues · needing attention first
         </p>
         <Link to="/planner/projects"
-              className="rounded-lg border border-venflo-border bg-white px-3.5 py-2 text-xs font-semibold text-venflo-text hover:bg-[#F7F8FC]">
+              className="rounded-full border-[1.5px] border-venflo-blue/30 bg-white px-3.5 py-2 text-xs font-semibold text-venflo-blue transition-colors hover:bg-venflo-blue-tint focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
           View all
         </Link>
       </div>
 
-      <div className="mb-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="mb-7 grid grid-cols-1 gap-4 min-[640px]:grid-cols-2 min-[980px]:grid-cols-3">
         {loading && [0, 1, 2].map((i) => (
-          <div key={i} className="h-[290px] animate-pulse rounded-xl border border-venflo-border bg-white" />
+          <div key={i} className="h-[290px] animate-pulse rounded-[20px] border border-venflo-border bg-white" />
         ))}
 
         {!loading && triaged.slice(0, 3).map((p) => (
@@ -324,15 +311,15 @@ export default function Dashboard() {
         ))}
 
         {!loading && triaged.length === 0 && (
-          <div className="rounded-xl border border-dashed border-venflo-gray-300 bg-white p-8 text-center sm:col-span-2 lg:col-span-3">
-            <p className="text-[14px] font-bold text-venflo-text">No active venues</p>
+          <div className="rounded-[20px] border border-dashed border-venflo-blue/20 bg-white p-8 text-center min-[640px]:col-span-2 min-[980px]:col-span-3">
+            <p className="text-[14px] font-bold text-venflo-blue-dark">No active venues</p>
             <p className="mx-auto mt-1.5 max-w-sm text-[12.5px] leading-relaxed text-venflo-text-soft">
               Create a project to draw a room, place its assets, and have every move measured against
               RA 9514 as you go.
             </p>
             <button
               onClick={() => setShowCreateModal(true)}
-              className="mt-4 rounded-lg bg-venflo-blue px-5 py-2.5 text-[13px] font-bold text-white hover:bg-venflo-blue-light"
+              className="mt-4 rounded-full bg-venflo-blue px-5 py-2.5 text-[13px] font-semibold text-white shadow-[0_8px_20px_color-mix(in_srgb,var(--color-venflo-blue)_30%,transparent)] hover:bg-venflo-blue-light focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45"
             >
               Create your first project
             </button>
@@ -345,20 +332,20 @@ export default function Dashboard() {
         {/* Driven by the user's real notifications. This was previously five
             hardcoded entries naming a teammate and projects that do not exist
             in the database. */}
-        <section className="rounded-xl border border-venflo-border bg-white p-5">
-          <p className="mb-1 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-text-soft">
+        <section className="rounded-[20px] border border-venflo-border bg-white p-5 shadow-[0_1px_2px_rgba(15,40,100,0.05),0_8px_24px_rgba(15,40,100,0.05)]">
+          <p className="mb-2 font-['JetBrains_Mono'] text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-text-soft">
             Recent activity
           </p>
           {recentActivity.map((n) => (
             <div key={n.Notif_ID} className="flex items-start gap-3 border-b border-venflo-border py-3 last:border-b-0 last:pb-0">
               <span className={`mt-[6px] h-2 w-2 shrink-0 rounded-full ${
-                n.Notif_Type === 'critical' ? 'bg-venflo-red'
-                  : n.Notif_Type === 'warning' ? 'bg-venflo-accent' : 'bg-venflo-blue'
-              }`} />
-              <p className="flex-1 text-[12.5px] leading-relaxed text-venflo-text">
+                n.Notif_Type === 'critical' ? 'bg-[#B42318]'
+                  : n.Notif_Type === 'warning' ? 'bg-[#F2A71B]' : 'bg-venflo-blue'
+              }`} aria-hidden="true" />
+              <p className="flex-1 text-[12.5px] leading-relaxed text-venflo-text-soft [&_b]:font-semibold [&_b]:text-venflo-blue-dark">
                 <b>{n.Notif_Title}</b> — {n.Notif_Message}
               </p>
-              <span className="ml-auto shrink-0 font-mono text-[10.5px] text-venflo-text-soft">
+              <span className="ml-auto shrink-0 text-[10.5px] tabular-nums text-venflo-text-soft">
                 {ago(n.Notif_CreatedAt) || ''}
               </span>
             </div>
@@ -374,12 +361,12 @@ export default function Dashboard() {
             "14% flow improvement" proposal, a fabricated Hall C fire code
             violation, and a tip pointing at a PDF export that does not exist.
             Nothing generated any of it. */}
-        <section className="rounded-xl border border-venflo-border bg-white p-5">
+        <section className="rounded-[20px] border border-venflo-border bg-white p-5 shadow-[0_1px_2px_rgba(15,40,100,0.05),0_8px_24px_rgba(15,40,100,0.05)]">
           <div className="mb-3 flex items-center justify-between">
-            <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-text-soft">
+            <p className="font-['JetBrains_Mono'] text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-text-soft">
               Alerts
             </p>
-            <Link to="/planner/notifications" className="text-[11px] font-bold text-venflo-blue hover:underline">
+            <Link to="/planner/notifications" className="rounded text-[11px] font-bold text-venflo-blue hover:underline focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
               View all
             </Link>
           </div>
@@ -388,15 +375,15 @@ export default function Dashboard() {
             const critical = n.Notif_Type === 'critical';
             return (
               <div key={n.Notif_ID}
-                   className={`mb-3 rounded-lg p-3.5 last:mb-0 ${critical ? 'bg-venflo-red-tint' : 'bg-venflo-blue-tint'}`}>
-                <p className={`mb-1.5 flex items-center gap-2 text-[12.5px] font-bold ${critical ? 'text-venflo-red' : 'text-venflo-blue'}`}>
+                   className={`mb-3 rounded-xl p-3.5 last:mb-0 ${critical ? 'bg-[#FEF3F2]' : 'bg-venflo-blue-tint'}`}>
+                <p className={`mb-1.5 flex items-center gap-2 text-[12.5px] font-bold ${critical ? 'text-[#B42318]' : 'text-venflo-blue'}`}>
                   {critical ? <IconAlert /> : <IconInfo />}
                   {n.Notif_Title}
                 </p>
-                <p className="mb-2.5 text-xs leading-relaxed text-venflo-text-soft">{n.Notif_Message}</p>
+                <p className="mb-2.5 text-[12px] leading-relaxed text-venflo-text-soft">{n.Notif_Message}</p>
                 {n.Notif_ActionLink && (
                   <Link to={n.Notif_ActionLink}
-                        className={`text-xs font-bold ${critical ? 'text-venflo-red' : 'text-venflo-blue'}`}>
+                        className={`rounded text-[12px] font-bold focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 ${critical ? 'text-[#B42318]' : 'text-venflo-blue'}`}>
                     {n.Notif_Action || 'View'} →
                   </Link>
                 )}
@@ -405,8 +392,8 @@ export default function Dashboard() {
           })}
 
           {openAlerts.length === 0 && (
-            <div className="rounded-lg bg-venflo-navy-tint p-3.5">
-              <p className="text-[11.5px] leading-relaxed text-venflo-blue">
+            <div className="rounded-xl bg-venflo-blue-tint p-3.5">
+              <p className="text-[12px] leading-relaxed text-venflo-blue">
                 No open alerts. Run a compliance check on a venue and its findings land here.
               </p>
             </div>
@@ -437,40 +424,40 @@ function Triage({ total, attention, unchecked, loading }) {
   if (attention > 0) {
     return (
       <>
-        <b className="font-semibold text-venflo-red">{attention} of {total}</b> venues are below the
+        <b className="font-bold text-[#B42318]">{attention} of {total}</b> venues are below the
         compliance threshold.
-        {unchecked > 0 && <> Another <b className="font-semibold text-venflo-accent">{unchecked}</b> {unchecked === 1 ? 'has' : 'have'} never been checked.</>}
+        {unchecked > 0 && <> Another <b className="font-bold text-[#B45309]">{unchecked}</b> {unchecked === 1 ? 'has' : 'have'} never been checked.</>}
       </>
     );
   }
   if (unchecked > 0) {
     return (
       <>
-        <b className="font-semibold text-venflo-accent">{unchecked} of {total}</b> venues
+        <b className="font-bold text-[#B45309]">{unchecked} of {total}</b> venues
         {unchecked === 1 ? ' has' : ' have'} never been checked against the fire code.
       </>
     );
   }
-  return <>All <b className="font-semibold text-venflo-green">{total}</b> venues passed their last compliance check.</>;
+  return <>All <b className="font-bold text-[#1E8E5A]">{total}</b> venues passed their last compliance check.</>;
 }
 
 function Stat({ label, icon, value, sub, tone = 'muted' }) {
-  const valueColor = tone === 'fail' ? 'text-venflo-red'
-    : tone === 'watch' ? 'text-venflo-accent'
-      : tone === 'clear' ? 'text-venflo-green'
-        : 'text-venflo-text';
+  const valueColor = tone === 'fail' ? 'text-[#B42318]'
+    : tone === 'watch' ? 'text-[#B45309]'
+      : 'text-venflo-blue-dark';
   return (
-    <div className="rounded-xl border border-venflo-border bg-white px-5 py-[18px]">
+    <div className="relative overflow-hidden rounded-[20px] border border-venflo-border bg-white px-5 py-[18px] shadow-[0_1px_2px_rgba(15,40,100,0.05),0_8px_24px_rgba(15,40,100,0.05)]">
+      <span aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-venflo-blue" />
       <div className="mb-3.5 flex items-center justify-between">
-        <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
+        <span className="font-['JetBrains_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
           {label}
         </span>
-        <span className="flex h-7 w-7 items-center justify-center rounded-[7px] bg-venflo-navy-tint text-venflo-blue">
+        <span className="flex h-7 w-7 items-center justify-center rounded-[7px] bg-venflo-blue-tint text-venflo-blue [&_svg]:h-[15px] [&_svg]:w-[15px]">
           {icon}
         </span>
       </div>
       <p className={`text-[28px] font-bold leading-none tracking-[-0.02em] ${valueColor}`}>{value}</p>
-      {sub && <p className="mt-2 font-mono text-[10.5px] text-venflo-text-soft">{sub}</p>}
+      {sub && <p className="mt-2 text-[10.5px] text-venflo-text-soft">{sub}</p>}
     </div>
   );
 }
@@ -496,13 +483,13 @@ function MiniPlan({ width, height, doors, tone }) {
     >
       <path
         fillRule="evenodd"
-        fill="#DDE1EC"
+        style={{ fill: 'color-mix(in srgb, var(--color-venflo-blue) 8%, #FFFFFF)' }}
         d={`M0,0 H${width} V${height} H0 Z M${t},${t} H${width - t} V${height - t} H${t} Z`}
       />
       <rect x="0" y="0" width={width} height={height} fill="none"
-            stroke="#1B1D29" strokeWidth="1.4" vectorEffect="non-scaling-stroke" />
+            stroke="#1E3A8A" strokeWidth="1.2" vectorEffect="non-scaling-stroke" />
       <rect x={t} y={t} width={width - t * 2} height={height - t * 2} fill="none"
-            stroke="#1B1D29" strokeWidth="0.9" vectorEffect="non-scaling-stroke" />
+            stroke="#1E3A8A" strokeOpacity="0.4" strokeWidth="0.6" vectorEffect="non-scaling-stroke" />
 
       {doors.map((d, i) => {
         const seg = doorSegment(d, width, height);
@@ -511,10 +498,10 @@ function MiniPlan({ width, height, doors, tone }) {
         return (
           <g key={d.id ?? i}>
             {/* knock the opening out of the wall band, then draw the leaf */}
-            <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#FBFBFD"
-                  strokeWidth="9" vectorEffect="non-scaling-stroke" />
+            <line x1={x1} y1={y1} x2={x2} y2={y2} style={{ stroke: 'color-mix(in srgb, var(--color-venflo-blue-tint, #EAF0FF) 45%, #FFFFFF)' }}
+                  strokeWidth="11" vectorEffect="non-scaling-stroke" />
             <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={accent}
-                  strokeWidth="3.5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                  strokeWidth="5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
           </g>
         );
       })}
@@ -531,52 +518,64 @@ function VenueCard({ project, venueTypes }) {
   return (
     <Link
       to={`/planner/projects/${project.Proj_ID}/editor`}
-      className="group block overflow-hidden rounded-xl border border-venflo-border bg-white transition-colors hover:border-venflo-blue"
+      className="group block cursor-pointer overflow-hidden rounded-[20px] border border-venflo-border bg-white shadow-[0_1px_2px_rgba(15,40,100,0.05),0_8px_24px_rgba(15,40,100,0.05)] transition-[transform,box-shadow,border-color] duration-[180ms] ease-out hover:-translate-y-[3px] hover:border-venflo-blue/40 hover:shadow-[0_18px_44px_color-mix(in_srgb,var(--color-venflo-blue)_18%,transparent)] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 first:border-venflo-blue/35 first:shadow-[0_2px_4px_rgba(15,40,100,0.06),0_14px_34px_rgba(15,40,100,0.10)] first:hover:shadow-[0_20px_48px_color-mix(in_srgb,var(--color-venflo-blue)_22%,transparent)]"
     >
-      <div className="relative h-[158px] border-b border-venflo-border bg-[#FBFBFD] p-4">
+      <div
+        className="relative h-[158px] overflow-hidden border-b border-venflo-border"
+        style={{
+          backgroundColor: 'color-mix(in srgb, var(--color-venflo-blue-tint, #EAF0FF) 45%, #FFFFFF)',
+          backgroundImage: 'radial-gradient(circle, color-mix(in srgb, var(--color-venflo-blue) 16%, transparent) 1px, transparent 1px)',
+          backgroundSize: '18px 18px',
+        }}
+      >
         {room ? (
           <>
-            <MiniPlan {...room} tone={tone} />
-            <span className="absolute bottom-2 left-4 font-mono text-[10px] text-venflo-text-soft">
+            <span className="absolute left-3 top-3 z-10 rounded-full border border-venflo-border bg-white px-2 py-0.5 text-[10px] font-semibold text-venflo-text-soft">
               {room.width.toFixed(1)} × {room.height.toFixed(1)} m
             </span>
+            <div className="absolute inset-x-4 bottom-3 top-9">
+              <MiniPlan {...room} tone={tone} />
+            </div>
           </>
         ) : (
-          <p className="grid h-full place-items-center font-mono text-[10.5px] uppercase tracking-[0.12em] text-venflo-text-soft">
+          <p className="grid h-full place-items-center px-4 text-center font-['JetBrains_Mono'] text-[10.5px] uppercase tracking-[0.12em] text-venflo-text-soft">
             Geometry not set
           </p>
         )}
       </div>
 
       <div className="p-4">
-        <p className="truncate text-sm font-bold leading-tight text-venflo-text">{project.Proj_Name}</p>
+        <p className="truncate text-sm font-bold leading-tight text-venflo-blue-dark">{project.Proj_Name}</p>
         <p className="mt-1 truncate text-[11.5px] text-venflo-text-soft">
           {project.Proj_VenueName || 'No venue named'}
         </p>
 
         <div className="mt-3.5 flex items-baseline justify-between gap-2">
-          <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
+          <span className="font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
             Compliance
           </span>
-          <span className={`font-mono text-[12.5px] font-bold ${BAND_TEXT[tone]}`}>
-            {score == null ? 'Not measured' : `${Math.round(score)}%`}
+          <span className="text-[12.5px] font-bold tabular-nums text-[#B45309]">
+            {score == null ? <span className="text-venflo-text-soft">Not measured</span> : `${Math.round(score)}%`}
           </span>
         </div>
 
         {/* An unmeasured venue gets hatching, not a bar. A filled track would
             claim a reading the engine has never taken. */}
-        <div className="mt-1.5 h-1.5 overflow-hidden rounded bg-venflo-gray-100">
+        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-venflo-blue-tint/50">
           {score == null ? (
             <div className="h-full w-full" style={{
-              backgroundImage: 'repeating-linear-gradient(45deg, #CDD1DC 0 3px, transparent 3px 7px)',
+              backgroundImage: 'repeating-linear-gradient(45deg, color-mix(in srgb, var(--color-venflo-blue) 14%, transparent) 0 4px, transparent 4px 8px)',
             }} />
           ) : (
-            <div className={`h-full rounded ${BAND_BAR[tone]}`}
-                 style={{ width: `${Math.max(2, Math.min(100, score))}%` }} />
+            <div className="h-full rounded-full"
+                 style={{
+                   width: `${Math.max(2, Math.min(100, score))}%`,
+                   backgroundImage: 'linear-gradient(90deg, #F5B83D 0%, #E8920C 100%)',
+                 }} />
           )}
         </div>
 
-        <p className="mt-2.5 font-mono text-[10px] text-venflo-text-soft">
+        <p className="mt-2.5 text-[10px] text-venflo-text-soft">
           {project.Proj_Occupancy ? `${project.Proj_Occupancy} guests` : 'occupancy not set'}
           {' · '}
           {checkedAt ? `checked ${checkedAt}` : 'never checked'}
@@ -712,11 +711,11 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
       <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => !busy && onClose()} />
 
       <div role="dialog" aria-modal="true" aria-labelledby="create-title"
-           className="relative z-10 max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+           className="relative z-10 max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-[20px] border border-venflo-border bg-white p-6 shadow-[0_24px_60px_rgba(15,40,100,0.18)]">
         <div className="mb-1 flex items-start justify-between gap-4">
-          <h2 id="create-title" className="text-lg font-bold text-venflo-text">Create new project</h2>
+          <h2 id="create-title" className="text-[18px] font-bold text-venflo-blue-dark">Create new project</h2>
           <button onClick={onClose} disabled={busy} aria-label="Close"
-                  className="rounded p-1 text-venflo-text-soft hover:bg-venflo-gray-50 hover:text-venflo-text">
+                  className="rounded-lg p-1 text-venflo-text-soft transition-colors hover:bg-venflo-blue-tint hover:text-venflo-blue-dark focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
             <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M6 6l12 12M18 6L6 18" {...stroke} strokeWidth="1.8" />
             </svg>
@@ -724,7 +723,7 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
         </div>
 
         {error && (
-          <p role="alert" className="mt-3 rounded-lg border border-venflo-red/25 bg-venflo-red-tint p-3 text-[12.5px] font-semibold text-venflo-red">
+          <p role="alert" className="mt-3 rounded-xl border border-[#FDA29B] bg-[#FEF3F2] p-3 text-[12.5px] font-semibold text-[#B42318]">
             {error}
           </p>
         )}
@@ -744,14 +743,14 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
                     onClick={() => !locked && setStep(m.id)}
                     disabled={locked}
                     title={locked ? 'Premium feature — upgrade in Account Settings' : undefined}
-                    className={`flex flex-col rounded-xl border-2 p-4 text-left transition-colors ${
+                    className={`flex flex-col rounded-xl border-2 p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 ${
                       locked
-                        ? 'border-venflo-border bg-[#F7F8FC] opacity-60 cursor-not-allowed'
-                        : 'border-venflo-border hover:border-venflo-blue hover:bg-venflo-navy-tint'
+                        ? 'border-venflo-border bg-venflo-bg opacity-60 cursor-not-allowed'
+                        : 'border-venflo-border hover:border-venflo-blue hover:bg-venflo-blue-tint'
                     }`}
                   >
-                    <span className="mb-2.5 text-venflo-blue">{m.icon}</span>
-                    <span className="text-[13.5px] font-bold text-venflo-text">
+                    <span className="mb-2.5 text-venflo-blue [&_svg]:h-[22px] [&_svg]:w-[22px]">{m.icon}</span>
+                    <span className="text-[13.5px] font-bold text-venflo-blue-dark">
                       {m.title}{locked && <span className="ml-1.5 text-[10px] font-bold text-venflo-text-soft">🔒 PRO</span>}
                     </span>
                     <span className="mt-1 text-[11.5px] leading-snug text-venflo-text-soft">{m.body}</span>
@@ -876,12 +875,12 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
 }
 
 const inputClass =
-  'w-full rounded-lg border border-venflo-border bg-white px-3.5 py-3 text-sm outline-none focus:border-transparent focus:ring-2 focus:ring-venflo-blue';
+  'w-full rounded-lg border border-venflo-border bg-white px-3.5 py-3 text-sm text-venflo-blue-dark outline-none transition focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/45';
 
 function Field({ label, required, hint, children }) {
   return (
     <label className="block">
-      <span className="mb-1.5 block font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
+      <span className="mb-1.5 block font-['JetBrains_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
         {label}{required && ' *'}
       </span>
       {children}
@@ -895,15 +894,15 @@ function Actions({ onBack, onSubmit, busy, disabled, hint, label, busyLabel }) {
     <div className="pt-2">
       <div className="flex flex-wrap gap-3">
         <button onClick={onBack} disabled={busy}
-                className="rounded-lg border border-venflo-border px-4 py-2.5 text-sm font-semibold text-venflo-text hover:bg-[#F7F8FC] disabled:opacity-50">
+                className="rounded-full border border-venflo-border px-4 py-2.5 text-sm font-semibold text-venflo-blue-dark transition-colors hover:bg-venflo-blue-tint focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 disabled:opacity-50">
           Back
         </button>
         <button onClick={onSubmit} disabled={busy || disabled}
-                className="rounded-lg bg-venflo-blue px-6 py-2.5 text-sm font-bold text-white hover:bg-venflo-blue-light disabled:cursor-not-allowed disabled:opacity-50">
+                className="rounded-full bg-venflo-blue px-6 py-2.5 text-sm font-semibold text-white shadow-[0_8px_20px_color-mix(in_srgb,var(--color-venflo-blue)_30%,transparent)] transition-colors hover:bg-venflo-blue-light focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 disabled:cursor-not-allowed disabled:opacity-50">
           {busy ? busyLabel : label}
         </button>
       </div>
-      {hint && !busy && <p className="mt-2 text-[11.5px] text-venflo-text-soft">{hint}</p>}
+      {hint && !busy && <p className="mt-2 text-[12px] text-venflo-text-soft">{hint}</p>}
     </div>
   );
 }

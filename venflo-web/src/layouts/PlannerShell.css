@@ -1,0 +1,673 @@
+/* ==========================================================================
+   Planner shell — collapsible dark-blue sidebar + content canvas.
+   Scoped to `.pl-*` so nothing else in the app inherits these rules.
+   ========================================================================== */
+
+.pl-shell {
+  display: flex;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--color-venflo-bg);
+}
+
+.pl-main {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* --------------------------------------------------------------------------
+   Sidebar frame
+   -------------------------------------------------------------------------- */
+
+.pl-sidebar {
+  --pl-width: 272px;
+  --pl-width-collapsed: 88px;
+  --pl-surface: var(--color-venflo-blue-dark, #0e1740);
+  --pl-text: rgba(255, 255, 255, 0.66);
+  --pl-text-strong: #ffffff;
+  --pl-hover: rgba(255, 255, 255, 0.08);
+  --pl-active-bg: #ffffff;
+  --pl-accent: #8ab4ff;
+  --pl-notch: 14px;
+  --pl-line: rgba(255, 255, 255, 0.18);
+
+  position: relative;
+  z-index: 60;
+  flex: 0 0 var(--pl-width);
+  width: var(--pl-width);
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  color: var(--pl-text);
+  background: var(--pl-surface);
+  transition: width 280ms ease, flex-basis 280ms ease, transform 280ms ease;
+}
+
+.pl-sidebar.is-collapsed {
+  flex-basis: var(--pl-width-collapsed);
+  width: var(--pl-width-collapsed);
+}
+
+/* --------------------------------------------------------------------------
+   Brand header
+   -------------------------------------------------------------------------- */
+
+.pl-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 76px;
+  padding: 18px 14px 12px 18px;
+  flex-shrink: 0;
+}
+
+.pl-brand-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--pl-text-strong);
+}
+
+.pl-brand-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.pl-brand-name {
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--pl-text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.pl-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin-left: auto;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.65);
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.pl-toggle:hover {
+  background: var(--pl-hover);
+  color: var(--pl-text-strong);
+}
+
+.pl-toggle:focus-visible,
+.pl-item:focus-visible,
+.pl-subitem:focus-visible,
+.pl-flyout-item:focus-visible,
+.pl-brand-link:focus-visible {
+  outline: 2px solid var(--pl-accent);
+  outline-offset: 2px;
+}
+
+/* --------------------------------------------------------------------------
+   Navigation list
+   -------------------------------------------------------------------------- */
+
+.pl-nav-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 16px 0 14px;
+  scrollbar-width: none;
+}
+
+.pl-nav-scroll::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.pl-nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0 12px;
+  list-style: none;
+}
+
+.pl-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 44px;
+  padding: 0 12px 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--pl-text);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.pl-item:hover {
+  background: var(--pl-hover);
+  color: var(--pl-text-strong);
+}
+
+.pl-item-icon {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+}
+
+.pl-item-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: opacity 180ms ease;
+}
+
+.pl-chevron {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  color: rgba(255, 255, 255, 0.45);
+  transition: transform 220ms ease, color 160ms ease;
+}
+
+.pl-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.pl-item.is-tree-active {
+  color: var(--pl-text-strong);
+}
+
+.pl-item.is-tree-active .pl-chevron {
+  color: var(--pl-accent);
+}
+
+/* --------------------------------------------------------------------------
+   Inverted-radius active state — the light tab merges into the content.
+   Each notch is a dark square painted in the sidebar colour with one rounded
+   corner; its light box-shadow fills the concavity so the sidebar curves
+   smoothly out into the content surface.
+   -------------------------------------------------------------------------- */
+
+.pl-item.is-active {
+  width: calc(100% + 12px);
+  margin-right: -12px;
+  border-radius: 12px 0 0 12px;
+  background: var(--pl-active-bg);
+  color: var(--color-venflo-blue, #1a2b6d);
+  box-shadow: 1px 0 0 var(--pl-active-bg);
+}
+
+.pl-item.is-active:hover {
+  background: var(--pl-active-bg);
+  color: var(--color-venflo-blue, #1a2b6d);
+}
+
+.pl-item.is-active .pl-badge {
+  box-shadow: 0 0 0 2px var(--pl-active-bg);
+}
+
+.pl-item.is-active::before,
+.pl-item.is-active::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  width: var(--pl-notch);
+  height: var(--pl-notch);
+  background: var(--pl-surface);
+  pointer-events: none;
+}
+
+/* Top notch — dark square sits above the tab, bottom-right corner rounded. */
+.pl-item.is-active::before {
+  top: calc(var(--pl-notch) * -1);
+  border-radius: 0 0 var(--pl-notch) 0;
+  box-shadow: 5px 5px 0 5px var(--pl-active-bg);
+}
+
+/* Bottom notch — dark square sits below the tab, top-right corner rounded. */
+.pl-item.is-active::after {
+  bottom: calc(var(--pl-notch) * -1);
+  border-radius: 0 var(--pl-notch) 0 0;
+  box-shadow: 5px -5px 0 5px var(--pl-active-bg);
+}
+
+/* Notification badge */
+.pl-badge {
+  position: absolute;
+  top: -6px;
+  right: -8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--color-venflo-red, #d33b3b);
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 0 0 2px var(--pl-surface);
+}
+
+/* --------------------------------------------------------------------------
+   Nested tree (accordion)
+   -------------------------------------------------------------------------- */
+
+.pl-submenu {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 240ms ease;
+}
+
+.pl-submenu.is-open {
+  grid-template-rows: 1fr;
+}
+
+.pl-submenu > ul {
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pl-submenu.is-open > ul {
+  padding-top: 2px;
+  padding-bottom: 4px;
+}
+
+/* Tree-view connector: the spine sits under the first letter of the parent
+   label (x=54: 12 list padding + 10 item padding + 20 icon + 12 gap). Short
+   branches reach each child row, and the last segment closes into a └. */
+.pl-submenu > ul > li {
+  position: relative;
+}
+
+.pl-submenu > ul > li::before {
+  content: '';
+  position: absolute;
+  left: 42px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--pl-line);
+}
+
+.pl-submenu > ul > li:first-child::before {
+  top: -2px; /* bridge the submenu's top padding back to the parent button */
+}
+
+.pl-submenu > ul > li:last-child::before {
+  bottom: 50%;
+}
+
+.pl-submenu > ul > li::after {
+  content: '';
+  position: absolute;
+  left: 42px;
+  top: 50%;
+  width: 12px; /* x=54 → x=66: stops at the child's rounded left edge */
+  height: 1px;
+  background: var(--pl-line);
+}
+
+.pl-subitem {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  margin: 1px 0 1px 54px;
+  padding: 0 12px;
+  border-radius: 8px;
+  color: rgba(255, 255, 255, 0.58);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.pl-subitem:hover {
+  background: var(--pl-hover);
+  color: var(--pl-text-strong);
+}
+
+.pl-subitem.is-active {
+  background: #ffffff;
+  color: var(--color-venflo-blue-dark, #0e1740);
+}
+
+.pl-subitem.is-active:hover {
+  background: #ffffff;
+  color: var(--color-venflo-blue-dark, #0e1740);
+}
+
+/* --------------------------------------------------------------------------
+   Footer — pinned profile + logout
+   -------------------------------------------------------------------------- */
+
+.pl-footer {
+  margin-top: auto;
+  flex-shrink: 0;
+  padding: 10px 12px 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.pl-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 8px 10px;
+}
+
+.pl-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.pl-user-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.pl-user-name {
+  color: var(--pl-text-strong);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pl-user-email {
+  color: rgba(255, 255, 255, 0.42);
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pl-logout {
+  justify-content: center;
+  background: #ffffff;
+  color: var(--color-venflo-blue, #1a2b6d);
+  border-radius: 10px;
+}
+
+.pl-logout .pl-item-label {
+  flex: 0 0 auto;
+}
+
+.pl-logout:hover {
+  background: #edf1fb;
+  color: var(--color-venflo-blue, #1a2b6d);
+}
+
+/* --------------------------------------------------------------------------
+   Collapsed state
+   -------------------------------------------------------------------------- */
+
+.pl-sidebar.is-collapsed .pl-brand {
+  justify-content: center;
+  gap: 0;
+  padding: 18px 10px 12px 10px;
+}
+
+.pl-sidebar.is-collapsed .pl-brand-link {
+  display: none;
+}
+
+.pl-sidebar.is-collapsed .pl-brand-name {
+  display: none;
+}
+
+.pl-sidebar.is-collapsed .pl-toggle {
+  margin-left: 0;
+}
+
+.pl-sidebar.is-collapsed .pl-nav-list {
+  padding: 0;
+}
+
+.pl-sidebar.is-collapsed .pl-item {
+  justify-content: center;
+  gap: 0;
+  padding: 0;
+}
+
+.pl-sidebar.is-collapsed .pl-item.is-active {
+  width: 100%;
+  margin-right: 0;
+  border-radius: 12px 0 0 12px;
+}
+
+.pl-sidebar.is-collapsed .pl-item-label,
+.pl-sidebar.is-collapsed .pl-chevron {
+  opacity: 0;
+  width: 0;
+  flex: 0 0 0;
+  overflow: hidden;
+}
+
+.pl-sidebar.is-collapsed .pl-user {
+  justify-content: center;
+  padding: 8px 0 10px;
+}
+
+.pl-sidebar.is-collapsed .pl-user-meta {
+  display: none;
+}
+
+.pl-sidebar.is-collapsed .pl-logout {
+  justify-content: center;
+}
+
+.pl-sidebar.is-collapsed .pl-badge {
+  top: -5px;
+  right: -9px;
+}
+
+.pl-sidebar.is-collapsed .pl-badge--inline {
+  display: none;
+}
+
+/* --------------------------------------------------------------------------
+   Collapsed flyout submenu
+   -------------------------------------------------------------------------- */
+
+.pl-flyout {
+  position: fixed;
+  left: calc(var(--pl-width-collapsed) + 10px);
+  z-index: 80;
+  min-width: 214px;
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--pl-surface);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 22px 46px -18px rgba(3, 8, 24, 0.72);
+  color: #fff;
+  animation: pl-flyout-in 140ms ease;
+}
+
+@keyframes pl-flyout-in {
+  from { opacity: 0; transform: translateX(-4px); }
+  to { opacity: 1; transform: none; }
+}
+
+.pl-flyout-title {
+  display: block;
+  padding: 5px 10px 8px;
+  color: rgba(255, 255, 255, 0.42);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+}
+
+.pl-flyout-item {
+  display: block;
+  padding: 9px 10px;
+  border-radius: 8px;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.pl-flyout-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.pl-flyout-item.is-active {
+  background: rgba(138, 180, 255, 0.18);
+  color: #fff;
+}
+
+/* --------------------------------------------------------------------------
+   Workflow rail now lives inside the content column (no top bar above it)
+   -------------------------------------------------------------------------- */
+
+.pl-main .planner-workflow-rail {
+  inset: 0 auto 0 0;
+}
+
+/* --------------------------------------------------------------------------
+   Mobile trigger + scrim
+   -------------------------------------------------------------------------- */
+
+.pl-mobile-trigger {
+  display: none;
+  position: fixed;
+  bottom: 18px;
+  left: 14px;
+  z-index: 50;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border: 0;
+  border-radius: 11px;
+  background: linear-gradient(180deg, var(--color-venflo-blue-dark, #0e1740), var(--color-venflo-blue, #1a2b6d));
+  color: #fff;
+  box-shadow: 0 10px 24px -12px rgba(8, 16, 40, 0.7);
+  cursor: pointer;
+}
+
+.pl-mobile-scrim {
+  display: none;
+}
+
+/* --------------------------------------------------------------------------
+   Responsive
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 900px) {
+  .pl-sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 70;
+    transform: translateX(-100%);
+    box-shadow: 0 0 60px rgba(3, 8, 24, 0.45);
+  }
+
+  .pl-sidebar.is-collapsed {
+    width: var(--pl-width);
+    flex-basis: var(--pl-width);
+  }
+
+  .pl-sidebar.is-mobile-open {
+    transform: translateX(0);
+  }
+
+  .pl-main {
+    width: 100%;
+  }
+
+  .pl-mobile-trigger {
+    display: flex;
+  }
+
+  .pl-mobile-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 65;
+    border: 0;
+    background: rgba(6, 11, 28, 0.5);
+    backdrop-filter: blur(1px);
+  }
+}
+
+@media (min-width: 901px) {
+  .pl-mobile-trigger,
+  .pl-mobile-scrim {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pl-sidebar,
+  .pl-item,
+  .pl-subitem,
+  .pl-submenu,
+  .pl-chevron,
+  .pl-brand-name,
+  .pl-item-label,
+  .pl-toggle {
+    transition: none;
+  }
+
+  .pl-flyout {
+    animation: none;
+  }
+}

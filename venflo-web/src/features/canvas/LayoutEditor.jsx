@@ -1245,10 +1245,10 @@ export default function LayoutEditor() {
             <button type="button" aria-label={project.Proj_Name + ' — Layout Editor menu'} aria-haspopup="menu"
               aria-expanded={projectMenuOpen} aria-controls="editor-project-actions"
               onClick={() => setProjectMenuOpen(!projectMenuOpen)}
-              className="editor-project-trigger flex w-full items-center justify-between gap-4 rounded-xl border border-venflo-border bg-white px-4 py-3 text-left shadow-sm hover:bg-[#FAFBFE]">
+              className="editor-project-trigger flex w-full items-center justify-between gap-4 rounded-xl border border-venflo-blue bg-venflo-blue px-4 py-3 text-left text-white shadow-sm hover:bg-venflo-blue-light">
               <span className="flex min-w-0 flex-col gap-[3px]">
-                <span className="truncate text-[18px] font-bold leading-tight text-venflo-text">{project.Proj_Name}</span>
-                <span className="text-[11px] font-semibold text-venflo-text-soft">Layout Editor</span>
+                <span className="truncate text-[18px] font-bold leading-tight text-white">{project.Proj_Name}</span>
+                <span className="text-[11px] font-semibold text-white/70">Layout Editor</span>
               </span>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true" className={projectMenuOpen ? 'rotate-180 shrink-0' : 'shrink-0'}>
                 <path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
@@ -1924,18 +1924,18 @@ export default function LayoutEditor() {
         </div>
 
         {/* Floating inspector: keep the three tabs visible when closed. */}
-        <div id="editor-inspector" data-open={inspectorOpen} data-canvas-ui="" className="editor-inspector bg-white border border-venflo-border rounded-xl flex flex-col overflow-hidden">
-          <div className="flex border-b border-venflo-border">
+        <div id="editor-inspector" data-open={inspectorOpen} data-canvas-ui="" className="editor-inspector bg-white border border-venflo-blue rounded-xl flex flex-col overflow-hidden">
+          <div className="flex border-b border-venflo-blue bg-venflo-blue">
             <button onClick={() => toggleInspector('venue')} aria-expanded={inspectorOpen && rightTab === 'venue'} aria-controls="editor-inspector-content"
-              className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${inspectorOpen && rightTab === 'venue' ? 'text-venflo-blue border-venflo-blue' : 'text-venflo-text-soft border-transparent'}`}>
+              className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${inspectorOpen && rightTab === 'venue' ? 'text-white border-white' : 'text-white/70 border-transparent hover:text-white'}`}>
               Venue
             </button>
             <button onClick={() => toggleInspector('asset')} aria-expanded={inspectorOpen && rightTab === 'asset'} aria-controls="editor-inspector-content"
-              className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${inspectorOpen && rightTab === 'asset' ? 'text-venflo-blue border-venflo-blue' : 'text-venflo-text-soft border-transparent'}`}>
+              className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${inspectorOpen && rightTab === 'asset' ? 'text-white border-white' : 'text-white/70 border-transparent hover:text-white'}`}>
               Asset
             </button>
             <button onClick={() => toggleInspector('properties')} aria-expanded={inspectorOpen && rightTab === 'properties'} aria-controls="editor-inspector-content"
-              className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${inspectorOpen && rightTab === 'properties' ? 'text-venflo-blue border-venflo-blue' : 'text-venflo-text-soft border-transparent'}`}>
+              className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${inspectorOpen && rightTab === 'properties' ? 'text-white border-white' : 'text-white/70 border-transparent hover:text-white'}`}>
               Properties
             </button>
           </div>

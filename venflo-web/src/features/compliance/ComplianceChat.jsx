@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useDispatch } from 'react-redux';
 import { nlpQueryAsync } from '../../store/complianceSlice';
+import aiFireCodeBot from '../../assets/AIfirecodebot.png';
 
 /**
  * AI Chatbot for Fire Code Compliance — the Violation Check screen's Q&A
@@ -156,8 +157,13 @@ export default function ComplianceChat({ projectId, open, onToggle, maximized, o
       : 'w-fit ml-auto'}>
       {!open ? (
         <button type="button" onClick={onToggle} aria-label="AI Chatbot for Fire Code Compliance" aria-expanded="false"
-          className="flex items-center gap-2 rounded-full bg-venflo-blue px-4 py-3 text-[12px] font-semibold text-white shadow-[0_10px_28px_rgba(24,42,84,0.25)] transition-transform hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue motion-reduce:transition-none">
-          <IconSpark size={18} /><span>Ask AI</span>
+          className="block rounded-[24px] transition-transform hover:-translate-y-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue motion-reduce:transition-none">
+          <img
+            src={aiFireCodeBot}
+            alt=""
+            className="h-32 w-32 object-contain"
+            style={{ filter: 'drop-shadow(0 14px 26px color-mix(in srgb, var(--color-venflo-blue) 38%, transparent))' }}
+          />
         </button>
       ) : <div className="flex items-center gap-1">
         <button

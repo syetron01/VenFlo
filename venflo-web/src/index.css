@@ -138,7 +138,7 @@ body {
 }
 .planner-editor-main { padding: 0; }
 .editor-body > [aria-label='Layout canvas'] { border: 0; border-radius: 0; }
-.editor-project-menu { position: absolute; top: 16px; left: 16px; z-index: 35; width: min(280px, 100% - 32px); }
+.editor-project-menu { position: absolute; top: 16px; left: 16px; z-index: 35; width: min(280px, 100% - 32px); transition: left 200ms ease; }
 .editor-project-action { display: block; width: 100%; padding: 10px 12px; border-radius: 6px; text-align: left; font-size: 12px; font-weight: 600; color: var(--color-venflo-text); cursor: pointer; }
 .editor-project-action:hover { background: var(--color-venflo-navy-tint); }
 .editor-layers, .editor-inspector { position: absolute; z-index: 30; box-shadow: 0 8px 24px rgb(19 32 87 / 12%); }
@@ -147,7 +147,7 @@ body {
 .editor-inspector { top: 16px; right: 16px; width: 320px; max-width: calc(100% - 32px); }
 .editor-inspector[data-open='true'] { bottom: calc(var(--editor-toolbar-height, 48px) + 56px); }
 .editor-toolbar {
-  position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 25;
+  position: absolute; bottom: 28px; left: 50%; transform: translateX(-50%); z-index: 25;
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px;
   width: max-content; max-width: calc(100% - 32px); padding: 6px;
   border: 1px solid var(--color-venflo-border); border-radius: 14px; background: white;
@@ -162,14 +162,14 @@ body {
 .editor-project-menu button:focus-visible, .editor-toolbar button:focus-visible, .editor-inspector button:focus-visible { outline: 2px solid var(--color-venflo-blue); outline-offset: 2px; }
 .editor-scale-bar { position: absolute; bottom: 24px; left: 16px; z-index: 20; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 32px); border-radius: 6px; padding: 6px 8px; background: rgb(255 255 255 / 85%); font-size: 10px; font-weight: 600; color: var(--color-venflo-text-soft); }
 .editor-scale-line { display: block; flex-shrink: 0; height: 6px; border: 1px solid var(--color-venflo-text); border-top: 0; }
-.editor-shortcuts { position: absolute; bottom: calc(var(--editor-toolbar-height, 48px) + 28px); left: 50%; transform: translateX(-50%); z-index: 35; max-height: calc(100% - 100px); overflow-y: auto; }
+.editor-shortcuts { position: absolute; bottom: calc(var(--editor-toolbar-height, 48px) + 40px); left: 50%; transform: translateX(-50%); z-index: 35; max-height: calc(100% - 100px); overflow-y: auto; }
 
 @media (prefers-reduced-motion: reduce) {
   .planner-workflow-rail { transition: none; }
 }
 
 @media (max-width: 900px) {
-  .editor-toolbar { bottom: 12px; max-width: calc(100% - 24px); }
+  .editor-toolbar { bottom: 20px; max-width: calc(100% - 24px); }
   .editor-toolbar-tools > div { padding-inline: 3px; gap: 2px; }
   .editor-scale-bar { left: 12px; bottom: calc(var(--editor-toolbar-height, 84px) + 24px); }
   .editor-tool-label { display: none; }

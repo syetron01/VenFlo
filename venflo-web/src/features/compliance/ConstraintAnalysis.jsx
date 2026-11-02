@@ -473,9 +473,7 @@ export default function ConstraintAnalysis() {
 
   const incomplete = !summary || summary.assessment_complete === false;
   const score = incomplete ? 0 : summary?.score ?? 100;
-  const totalExits = summary?.total_exits ?? bpDoors.filter((d) => ['entrance', 'exit'].includes(d.type)).length;
   const occupantLoad = summary?.occupant_load ?? project.Proj_Occupancy ?? 0;
-  const obstructions = summary?.obstructions ?? projectViolations.filter((v) => !v.CmpV_Resolved).length;
   const activeViolations = projectViolations.filter((v) => !v.CmpV_Resolved);
   const clearanceIds = clearanceRuleIds(fireCodeRules);
   const travelRule = fireCodeRules.find((rule) => rule.Frcode_Metric === 'Travel_Dist_Max');
@@ -522,33 +520,6 @@ export default function ConstraintAnalysis() {
         </div>
       </div>
 
-      <details className="mb-4 rounded-xl border border-venflo-border bg-white px-4 py-3 group">
-        <summary className="cursor-pointer list-none flex items-center justify-between gap-3 text-[12px] font-semibold text-venflo-text focus-visible:outline-2 focus-visible:outline-venflo-blue [&::-webkit-details-marker]:hidden">
-          <span>Inspection tools <span className="ml-2 font-normal text-venflo-text-soft">Path clearances and travel distance</span></span>
-          <span className="text-venflo-text-soft group-open:rotate-180 transition-transform" aria-hidden="true">⌄</span>
-        </summary>
-        <div className="mt-3 flex flex-wrap gap-2 border-t border-venflo-border pt-3">
-          <button onClick={runClearanceValidation} disabled={checking}
-            className={`bg-white border rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60 transition-colors ${
-              focusMode === 'clearance'
-                ? 'border-venflo-blue text-venflo-blue bg-venflo-navy-tint'
-                : 'border-venflo-border text-venflo-text hover:bg-[#F7F8FC]'
-            }`}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 12h6l2-4 4 8 2-4h4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
-            {checking ? 'Checking…' : 'Validate Path Clearances'}
-          </button>
-          <button onClick={runEgressTrace} disabled={checking}
-            className={`bg-white border rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60 transition-colors ${
-              traceReview
-                ? 'border-venflo-red text-venflo-red bg-venflo-red-tint'
-                : 'border-venflo-border text-venflo-text hover:bg-[#F7F8FC]'
-            }`}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 20L14 4M14 4h6v6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
-            {traceReview ? 'Hide Egress Trace' : 'Trace Egress Travel Distance'}
-          </button>
-        </div>
-      </details>
-
       {/* ===== LEGACY CONFIRMATION BANNER ===== */}
       {project?.Proj_OccupancyClassConfirmed === false && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 mb-3.5 flex items-center justify-between gap-3 text-[12.5px] text-amber-900">
@@ -569,94 +540,121 @@ export default function ConstraintAnalysis() {
       )}
 
       {/* ===== SETTINGS BAR ===== */}
-      <div className="bg-white border border-venflo-border rounded-xl px-4 py-3 flex items-center justify-between mb-3.5 flex-wrap gap-3.5">
-        <div className="flex items-center gap-[22px] flex-wrap">
-          <div className="flex flex-col gap-[5px]">
-            <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Occupancy Classification</label>
-            <select
-              value={occClass}
-              disabled={!occClasses.length || checking}
-              onChange={(e) => changeOccupancyClass(e.target.value)}
-              className="border border-venflo-border rounded-lg px-2.5 py-2 text-[12.5px] text-venflo-text bg-white min-w-[230px] disabled:opacity-60"
-            >
-              {(!occClass || occClass === '') && (
-                <option value="" disabled selected={!occClass}>
-                  Not assessed—select an occupancy classification
-                </option>
-              )}
-              {occClasses.length
-                ? occClasses.map((c) => <option key={c.code} value={c.code}>{c.label}</option>)
-                : <option value={occClass}>Loading classifications…</option>}
-            </select>
-            {/* The factor is the whole point of the choice — show what it costs
-                in permitted occupancy rather than leaving the label opaque. */}
-            {occClass && summary?.load_factor != null && (
-              <details className="mt-1 text-[11px] text-venflo-text-soft">
-                <summary className="w-fit cursor-pointer rounded text-venflo-blue focus-visible:outline-2 focus-visible:outline-venflo-blue">How occupant load is calculated</summary>
-                <div className="mt-2 max-w-[320px] space-y-1 leading-relaxed">
-                  <div>{summary.load_factor} sqm/person{summary.max_occupant_load != null && <> · max {summary.max_occupant_load} persons</>}</div>
-                  <div className="font-semibold text-venflo-text">Net usable area ÷ selected m²/person = calculated occupant load</div>
-                  <div>{summary.floor_area ?? '—'} m² ÷ {summary.load_factor} m²/person{summary.max_occupant_load != null ? ` = max ${summary.max_occupant_load} persons` : ''}</div>
-                  <div>This is an area-based calculation under RA 9514, not the number of physical seats provided by tables and chairs.</div>
-                </div>
-              </details>
-            )}
-          </div>
-
-          {/* Expected occupancy — the other half of the occupant-load check,
-              and the half the planner can actually act on. */}
-          <div className="flex flex-col gap-[5px]">
-            <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Expected Occupancy</label>
-            <input
-              type="number" min="1" step="10"
-              value={occupancyDraft}
-              disabled={checking}
-              onChange={(e) => setOccupancyDraft(e.target.value)}
-              onBlur={commitOccupancy}
-              onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-              placeholder="—"
-              className={`border rounded-lg px-2.5 py-2 text-[12.5px] bg-white w-[120px] disabled:opacity-60 ${
-                summary?.max_occupant_load != null && occupantLoad > summary.max_occupant_load
-                  ? 'border-venflo-red text-venflo-red font-bold'
-                  : 'border-venflo-border text-venflo-text'
-              }`}
-            />
-            {summary?.max_occupant_load != null && occupantLoad > summary.max_occupant_load && (
-              <div className="text-[10.5px] font-semibold text-venflo-red">
-                {occupantLoad - summary.max_occupant_load} over the code maximum
+      <div className="mb-3.5 rounded-xl border border-venflo-border bg-white px-4 py-3">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0 flex-1 space-y-3">
+            <div className="flex items-center gap-[22px] flex-wrap">
+              <div className="flex flex-col gap-[5px]">
+                <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Occupancy Classification</label>
+                <select
+                  value={occClass}
+                  disabled={!occClasses.length || checking}
+                  onChange={(e) => changeOccupancyClass(e.target.value)}
+                  className="border border-venflo-border rounded-lg px-2.5 py-2 text-[12.5px] text-venflo-text bg-white min-w-[230px] disabled:opacity-60"
+                >
+                  {(!occClass || occClass === '') && (
+                    <option value="" disabled selected={!occClass}>
+                      Not assessed—select an occupancy classification
+                    </option>
+                  )}
+                  {occClasses.length
+                    ? occClasses.map((c) => <option key={c.code} value={c.code}>{c.label}</option>)
+                    : <option value={occClass}>Loading classifications…</option>}
+                </select>
+                {/* The factor is the whole point of the choice — show what it costs
+                    in permitted occupancy rather than leaving the label opaque. */}
+                {occClass && summary?.load_factor != null && (
+                  <details className="mt-1 text-[11px] text-venflo-text-soft">
+                    <summary className="w-fit cursor-pointer rounded text-venflo-blue focus-visible:outline-2 focus-visible:outline-venflo-blue">How occupant load is calculated</summary>
+                    <div className="mt-2 max-w-[320px] space-y-1 leading-relaxed">
+                      <div>{summary.load_factor} sqm/person{summary.max_occupant_load != null && <> · max {summary.max_occupant_load} persons</>}</div>
+                      <div className="font-semibold text-venflo-text">Net usable area ÷ selected m²/person = calculated occupant load</div>
+                      <div>{summary.floor_area ?? '—'} m² ÷ {summary.load_factor} m²/person{summary.max_occupant_load != null ? ` = max ${summary.max_occupant_load} persons` : ''}</div>
+                      <div>This is an area-based calculation under RA 9514, not the number of physical seats provided by tables and chairs.</div>
+                    </div>
+                  </details>
+                )}
               </div>
-            )}
-          </div>
-          <div className="flex flex-col gap-[5px]">
-            <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">&nbsp;</label>
-            <div className="flex items-center gap-2.5">
-              <label className="relative w-[38px] h-[21px] flex-shrink-0 cursor-pointer">
-                <input type="checkbox" checked={realtimeAuditor} onChange={(e) => setRealtimeAuditor(e.target.checked)} className="sr-only" />
-                <span className={`absolute inset-0 rounded-[20px] transition-colors ${realtimeAuditor ? 'bg-venflo-green' : 'bg-[#CBD0DE]'}`}>
-                  <span className={`absolute w-[15px] h-[15px] bg-white rounded-full top-[3px] transition-transform ${realtimeAuditor ? 'left-[20px]' : 'left-[3px]'}`} />
-                </span>
-              </label>
-              <div>
-                <div className="text-[12.5px] font-semibold text-venflo-text">Real-Time Auditor</div>
-                <div className="text-[10.5px] text-venflo-text-soft">Live feedback while editing the layout</div>
+
+              {/* Expected occupancy — the other half of the occupant-load check,
+                  and the half the planner can actually act on. */}
+              <div className="flex flex-col gap-[5px]">
+                <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Expected Occupancy</label>
+                <input
+                  type="number" min="1" step="10"
+                  value={occupancyDraft}
+                  disabled={checking}
+                  onChange={(e) => setOccupancyDraft(e.target.value)}
+                  onBlur={commitOccupancy}
+                  onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                  placeholder="—"
+                  className={`border rounded-lg px-2.5 py-2 text-[12.5px] bg-white w-[120px] disabled:opacity-60 ${
+                    summary?.max_occupant_load != null && occupantLoad > summary.max_occupant_load
+                      ? 'border-venflo-red text-venflo-red font-bold'
+                      : 'border-venflo-border text-venflo-text'
+                  }`}
+                />
+                {summary?.max_occupant_load != null && occupantLoad > summary.max_occupant_load && (
+                  <div className="text-[10.5px] font-semibold text-venflo-red">
+                    {occupantLoad - summary.max_occupant_load} over the code maximum
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Inspection tools sit below the occupancy classification; the
+                Real-Time Auditor toggle sits beside them. */}
+            <div className="flex flex-wrap items-center gap-3 border-t border-venflo-border pt-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button onClick={runClearanceValidation} disabled={checking}
+                  className={`bg-white border rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60 transition-colors ${
+                    focusMode === 'clearance'
+                      ? 'border-venflo-blue text-venflo-blue bg-venflo-navy-tint'
+                      : 'border-venflo-border text-venflo-text hover:bg-[#F7F8FC]'
+                  }`}>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 12h6l2-4 4 8 2-4h4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                  {checking ? 'Checking…' : 'Validate Path Clearances'}
+                </button>
+                <button onClick={runEgressTrace} disabled={checking}
+                  className={`bg-white border rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60 transition-colors ${
+                    traceReview
+                      ? 'border-venflo-red text-venflo-red bg-venflo-red-tint'
+                      : 'border-venflo-border text-venflo-text hover:bg-[#F7F8FC]'
+                  }`}>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 20L14 4M14 4h6v6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                  {traceReview ? 'Hide Egress Trace' : 'Trace Egress Travel Distance'}
+                </button>
+              </div>
+
+              <div className="ml-auto flex items-center gap-2.5">
+                <label className="relative w-[38px] h-[21px] flex-shrink-0 cursor-pointer">
+                  <input type="checkbox" checked={realtimeAuditor} onChange={(e) => setRealtimeAuditor(e.target.checked)} className="sr-only" />
+                  <span className={`absolute inset-0 rounded-[20px] transition-colors ${realtimeAuditor ? 'bg-venflo-green' : 'bg-[#CBD0DE]'}`}>
+                    <span className={`absolute w-[15px] h-[15px] bg-white rounded-full top-[3px] transition-transform ${realtimeAuditor ? 'left-[20px]' : 'left-[3px]'}`} />
+                  </span>
+                </label>
+                <div>
+                  <div className="text-[12.5px] font-semibold text-venflo-text">Real-Time Auditor</div>
+                  <div className="text-[10.5px] text-venflo-text-soft">Live feedback while editing the layout</div>
+                </div>
               </div>
             </div>
           </div>
-        </div>
 
-        {/* Score ring */}
-        <div className="flex items-center gap-3">
-          <div className="relative w-[52px] h-[52px]">
-            <svg width="52" height="52" viewBox="0 0 52 52" className="-rotate-90">
-              <circle cx="26" cy="26" r="22" stroke="#E2E5EE" strokeWidth="5" fill="none" />
-              <circle cx="26" cy="26" r="22" stroke={score >= 70 ? '#1E8E5A' : score >= 40 ? '#E0A82E' : '#D33B3B'}
-                strokeWidth="5" fill="none" strokeLinecap="round" strokeDasharray={circumference} strokeDashoffset={offset} />
-            </svg>
-            <div className="absolute inset-0 flex items-center justify-center text-xs font-bold text-venflo-blue">{incomplete?'—':`${score}%`}</div>
-          </div>
-          <div>
-            <div className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Safety Compliance Score</div>
-            <div className="text-[13px] font-bold text-venflo-text">{incomplete?'Assessment incomplete':`${score}% — Overall layout & space compliance`}</div>
+          {/* Score ring — right side of the settings block */}
+          <div className="flex items-center gap-3 lg:ml-6 lg:shrink-0">
+            <div className="relative w-[52px] h-[52px]">
+              <svg width="52" height="52" viewBox="0 0 52 52" className="-rotate-90">
+                <circle cx="26" cy="26" r="22" stroke="#E2E5EE" strokeWidth="5" fill="none" />
+                <circle cx="26" cy="26" r="22" stroke={score >= 70 ? '#1E8E5A' : score >= 40 ? '#E0A82E' : '#D33B3B'}
+                  strokeWidth="5" fill="none" strokeLinecap="round" strokeDasharray={circumference} strokeDashoffset={offset} />
+              </svg>
+              <div className="absolute inset-0 flex items-center justify-center text-xs font-bold text-venflo-blue">{incomplete?'—':`${score}%`}</div>
+            </div>
+            <div>
+              <div className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Safety Compliance Score</div>
+              <div className="text-[13px] font-bold text-venflo-text">{incomplete?'Assessment incomplete':`${score}% — Overall layout & space compliance`}</div>
+            </div>
           </div>
         </div>
       </div>
@@ -1001,46 +999,6 @@ export default function ConstraintAnalysis() {
           </div>
         </aside>
       </div>
-
-      <details className="mt-4 rounded-xl border border-venflo-border bg-white px-4 py-3 group">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-[12px] font-semibold text-venflo-text focus-visible:outline-2 focus-visible:outline-venflo-blue [&::-webkit-details-marker]:hidden">
-          <span>Review details <span className="ml-2 font-normal text-venflo-text-soft">Measurements, rules and history</span></span>
-          <span className="text-venflo-text-soft transition-transform group-open:rotate-180" aria-hidden="true">⌄</span>
-        </summary>
-        <div className="mt-4 border-t border-venflo-border pt-4">
-          <dl className="mb-5 flex flex-wrap gap-x-8 gap-y-3 text-[12px]">
-            <div><dt className="text-venflo-text-soft">TOTAL EXITS</dt><dd className="font-bold text-venflo-text">{totalExits}</dd></div>
-            <div><dt className="text-venflo-text-soft">OCCUPANT LOAD</dt><dd className="font-bold text-venflo-text">{occupantLoad}</dd></div>
-            <div><dt className="text-venflo-text-soft">OBSTRUCTIONS</dt><dd className="font-bold text-venflo-text">{obstructions}</dd></div>
-          </dl>
-          <div className="grid gap-6 md:grid-cols-2">
-            <section aria-label="Applicable rules">
-              <h2 className="mb-2 text-[13px] font-bold text-venflo-text">Rules Panel</h2>
-              {fireCodeRules.length === 0 && <p className="text-xs text-venflo-text-soft">Loading rules…</p>}
-              <div className="max-h-[240px] overflow-y-auto divide-y divide-venflo-border pr-2">
-                {fireCodeRules.map((rule) => (
-                  <div key={rule.Frcode_ID} className="py-2 text-[11.5px] first:pt-0">
-                    <div className="font-semibold text-venflo-text">{rule.Frcode_Title}</div>
-                    <div className="text-venflo-text-soft">{rule.Frcode_Operator} {rule.Frcode_CurrentValue}{rule.Frcode_Unit ? ` ${rule.Frcode_Unit}` : ''}{rule.Frcode_Section ? ` · ${rule.Frcode_Section}` : ''}</div>
-                  </div>
-                ))}
-              </div>
-            </section>
-            <section aria-label="Violation history">
-              <h2 className="mb-2 text-[13px] font-bold text-venflo-text">Violation History Log</h2>
-              {projectViolations.length === 0 && <p className="text-xs text-venflo-text-soft">No violations recorded yet — run a compliance check.</p>}
-              <div className="max-h-[240px] overflow-y-auto divide-y divide-venflo-border pr-2">
-                {projectViolations.map((violation) => (
-                  <div key={violation.CmpV_ID} className="py-2 text-[11.5px] first:pt-0">
-                    <div className="text-venflo-text">{violation.CmpV_Resolved && <span className="font-bold text-venflo-green">Resolved · </span>}{violation.CmpV_Message}</div>
-                    <div className="text-[10px] text-venflo-text-soft">{formatDateTime(violation.CmpV_DetectedAt, dtPrefs)}</div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          </div>
-        </div>
-      </details>
 
       <div className="fixed bottom-5 right-5 z-50 max-w-[calc(100vw-2.5rem)]">
         <ComplianceChat

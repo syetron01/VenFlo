@@ -28,16 +28,10 @@ const band = (score) =>
   score == null ? 'unchecked' : score >= CLEAR ? 'clear' : score >= WATCH ? 'watch' : 'fail';
 
 const BAND_TEXT = {
-  clear: 'text-venflo-green',
-  watch: 'text-venflo-accent',
-  fail: 'text-venflo-red',
+  clear: 'text-[#0F6B43]',
+  watch: 'text-[#B45309]',
+  fail: 'text-[#B42318]',
   unchecked: 'text-venflo-text-soft',
-};
-
-const BAND_BAR = {
-  clear: 'bg-venflo-green',
-  watch: 'bg-venflo-accent',
-  fail: 'bg-venflo-red',
 };
 
 const BAND_WORD = {
@@ -55,10 +49,17 @@ const STATUSES = [
 ];
 
 const STATUS_CHIP = {
-  active: 'bg-venflo-navy-tint text-venflo-blue',
-  draft: 'bg-venflo-amber-tint text-venflo-amber',
-  completed: 'bg-venflo-green-tint text-venflo-green',
+  active: 'bg-venflo-blue-tint text-venflo-blue',
+  draft: 'bg-[#FBF2E1] text-[#B45309]',
+  completed: 'bg-[#E3F6EC] text-[#0F6B43]',
   archived: 'bg-venflo-gray-100 text-venflo-text-soft',
+};
+
+const STATUS_DOT = {
+  active: 'bg-venflo-blue',
+  draft: 'bg-[#F2A71B]',
+  completed: 'bg-[#0F6B43]',
+  archived: 'bg-venflo-gray-300',
 };
 
 /* Date leads the register, so it leads the sort too. */
@@ -69,6 +70,10 @@ const SORTS = [
   { value: 'checked', label: 'Recently checked first' },
   { value: 'name', label: 'Name, A to Z' },
 ];
+
+const GRID_STYLE = {
+  gridTemplateColumns: '140px minmax(180px, 1.5fr) 72px minmax(180px, 1.4fr) 140px 220px 96px',
+};
 
 /** Rank worst-first. An unmeasured venue outranks a passing one. */
 const risk = (p) => (p.Proj_ComplianceScore == null ? 70 : p.Proj_ComplianceScore);
@@ -151,6 +156,16 @@ function IconReport({ size = 15 }) {
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
       <path d="M6 3.5h8l4.5 4.5v12a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 6 3.5Z" {...line} />
       <path d="M8.5 12.5h7M8.5 16h4.5" {...line} />
+    </svg>
+  );
+}
+
+function IconMore({ size = 18 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="5" r="1.7" fill="currentColor" />
+      <circle cx="12" cy="12" r="1.7" fill="currentColor" />
+      <circle cx="12" cy="19" r="1.7" fill="currentColor" />
     </svg>
   );
 }
@@ -305,9 +320,9 @@ export default function ProjectList() {
         )}
       </div>
 
-      <header className="mb-5 flex flex-wrap items-start justify-between gap-4 border-b border-venflo-border pb-5">
+      <header className="mb-5 flex flex-col items-start justify-between gap-4 min-[640px]:flex-row">
         <div>
-          <h1 className="text-[22px] font-bold leading-tight text-venflo-text">Projects</h1>
+          <h1 className="text-[22px] font-bold leading-tight text-venflo-blue-dark">Projects</h1>
           <p className="mt-1.5 text-[13px] text-venflo-text-soft">
             {loading ? 'Loading your venues…'
               : userProjects.length === 0 ? 'Nothing here yet.'
@@ -315,7 +330,7 @@ export default function ProjectList() {
                   <>
                     {userProjects.length} venue{userProjects.length === 1 ? '' : 's'}
                     {needingAttention > 0 && (
-                      <> · <b className="font-semibold text-venflo-red">{needingAttention} below the compliance threshold</b></>
+                      <> · <b className="font-bold text-[#B42318]">{needingAttention} below the compliance threshold</b></>
                     )}
                   </>
                 )}
@@ -324,24 +339,62 @@ export default function ProjectList() {
         {atProjectLimit ? (
           <span
             title="Free tier is limited to 2 active projects. Upgrade in Account Settings, or delete one to free a slot."
-            className="shrink-0 cursor-not-allowed rounded-lg bg-venflo-gray-200 px-[18px] py-[11px] text-[13px] font-bold text-venflo-gray-500"
+            className="shrink-0 cursor-not-allowed rounded-full bg-venflo-gray-200 px-[18px] py-[11px] text-[13px] font-semibold text-venflo-text-soft"
           >
             🔒 2 of 2 projects used
           </span>
         ) : (
           <Link
             to="/planner?new=1"
-            className="shrink-0 rounded-lg bg-venflo-blue px-[18px] py-[11px] text-[13px] font-bold text-white transition-colors hover:bg-venflo-blue-light"
+            className="inline-flex shrink-0 items-center gap-2 rounded-full bg-venflo-blue px-[18px] py-[11px] text-[13px] font-semibold text-white shadow-[0_8px_20px_color-mix(in_srgb,var(--color-venflo-blue)_30%,transparent)] transition-colors hover:bg-venflo-blue-light focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45"
           >
             Create new project
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M2 6h8M6 2l4 4-4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
           </Link>
         )}
       </header>
 
       {/* ---- Toolbar ---- */}
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
-          <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-venflo-text-soft">
+        {/* Counts are free here and they answer the question the filter is
+            really asking: is there anything in that bucket at all. */}
+        <div className="flex flex-wrap gap-1 rounded-full border border-venflo-border bg-white p-1">
+          {[{ value: '', label: 'All' }, ...STATUSES].map((s) => (
+            <button
+              key={s.value || 'all'}
+              onClick={() => setFilterStatus(s.value)}
+              aria-pressed={filterStatus === s.value}
+              className={`rounded-full px-3 py-1.5 text-[12px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 ${
+                filterStatus === s.value
+                  ? 'bg-venflo-blue text-white shadow-[0_4px_12px_color-mix(in_srgb,var(--color-venflo-blue)_30%,transparent)]'
+                  : 'text-venflo-text-soft hover:bg-venflo-blue-tint'
+              }`}
+            >
+              {s.label}
+              <span className={`ml-1.5 text-[10.5px] font-semibold ${filterStatus === s.value ? 'text-white/70' : 'text-venflo-text-soft'}`}>
+                {counts[s.value] ?? 0}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        <label className="flex items-center gap-2">
+          <span className="font-['JetBrains_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
+            Sort
+          </span>
+          <select
+            value={sort}
+            onChange={(e) => setSort(e.target.value)}
+            className="h-10 rounded-full border border-venflo-border bg-white px-3 text-[12.5px] text-venflo-blue-dark outline-none transition focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/45"
+          >
+            {SORTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+          </select>
+        </label>
+
+        <div className="relative ml-auto w-full min-w-[220px] max-w-[400px]">
+          <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-venflo-text-soft">
             <IconSearch />
           </span>
           <input
@@ -350,51 +403,16 @@ export default function ProjectList() {
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search by project or venue"
             aria-label="Search projects by name or venue"
-            className="w-full rounded-lg border border-venflo-border bg-white py-2.5 pl-9 pr-3 text-[13px] outline-none focus:border-transparent focus:ring-2 focus:ring-venflo-blue"
+            className="h-10 w-full rounded-full border border-venflo-border bg-white pl-10 pr-3.5 text-[13px] text-venflo-blue-dark outline-none transition focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/45"
           />
         </div>
-
-        {/* Counts are free here and they answer the question the filter is
-            really asking: is there anything in that bucket at all. */}
-        <div className="flex flex-wrap gap-1 rounded-lg border border-venflo-border bg-white p-1">
-          {[{ value: '', label: 'All' }, ...STATUSES].map((s) => (
-            <button
-              key={s.value || 'all'}
-              onClick={() => setFilterStatus(s.value)}
-              aria-pressed={filterStatus === s.value}
-              className={`rounded-md px-3 py-1.5 text-[12px] font-semibold transition-colors ${
-                filterStatus === s.value
-                  ? 'bg-venflo-blue text-white'
-                  : 'text-venflo-text-soft hover:bg-venflo-gray-50'
-              }`}
-            >
-              {s.label}
-              <span className={`ml-1.5 font-mono text-[10.5px] ${filterStatus === s.value ? 'text-white/70' : 'text-venflo-gray-300'}`}>
-                {counts[s.value] ?? 0}
-              </span>
-            </button>
-          ))}
-        </div>
-
-        <label className="ml-auto flex items-center gap-2">
-          <span className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
-            Sort
-          </span>
-          <select
-            value={sort}
-            onChange={(e) => setSort(e.target.value)}
-            className="rounded-lg border border-venflo-border bg-white px-3 py-2 text-[12.5px] outline-none focus:ring-2 focus:ring-venflo-blue"
-          >
-            {SORTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-          </select>
-        </label>
       </div>
 
       {/* ---- Register ---- */}
       {loading ? (
-        <div className="space-y-2">
+        <div className="space-y-3">
           {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="h-[70px] animate-pulse rounded-xl border border-venflo-border bg-white" />
+            <div key={i} className="h-[84px] animate-pulse rounded-[20px] border border-venflo-border bg-white" />
           ))}
         </div>
       ) : visible.length === 0 ? (
@@ -402,73 +420,66 @@ export default function ProjectList() {
       ) : (
         <>
           {/* Desktop: the register proper */}
-          <div className="hidden rounded-xl border border-venflo-border bg-white md:block">
-            {/* Fixed layout so a long project name truncates inside its cell
-                instead of pushing the compliance reading off the row. */}
-            <table className="w-full table-fixed text-left">
-              <caption className="sr-only">
-                Your projects, {SORTS.find((s) => s.value === sort)?.label.toLowerCase()}
-              </caption>
-              <colgroup>
-                <col className="w-[11%]" />
-                <col className="w-[17%]" />
-                <col className="w-[8%]" />
-                <col className="w-[18%]" />
-                <col className="w-[11%]" />
-                <col className="w-[25%]" />
-                <col className="w-[10%]" />
-              </colgroup>
-              <thead>
-                <tr className="border-b border-venflo-border">
-                  <Th className="rounded-tl-xl">Date</Th>
-                  <Th>Name</Th>
-                  <Th>Version</Th>
-                  <Th>Venue</Th>
-                  <Th>Status</Th>
-                  <Th>Safety score</Th>
-                  <Th className="rounded-tr-xl text-right">Actions</Th>
-                </tr>
-              </thead>
-              <tbody>
+          <div className="hidden rounded-[20px] border border-venflo-border bg-white shadow-[0_1px_2px_rgba(15,40,100,0.05),0_8px_24px_rgba(15,40,100,0.05)] md:block">
+            <p className="sr-only">
+              Your projects, {SORTS.find((s) => s.value === sort)?.label.toLowerCase()}
+            </p>
+            <div className="overflow-x-auto">
+              <div className="min-w-[1180px]">
+                <div
+                  className="grid items-center gap-5 rounded-t-[19px] bg-venflo-blue-tint/40 px-4 py-2.5"
+                  style={GRID_STYLE}
+                >
+                  <div className="font-['JetBrains_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">Date</div>
+                  <div className="font-['JetBrains_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">Name</div>
+                  <div className="font-['JetBrains_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">Version</div>
+                  <div className="font-['JetBrains_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">Venue</div>
+                  <div className="font-['JetBrains_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">Status</div>
+                  <div className="font-['JetBrains_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">Safety score</div>
+                  <div className="text-right font-['JetBrains_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">More</div>
+                </div>
+
                 {visible.map((p) => (
-                  <tr key={p.Proj_ID}
-                      className={`border-b border-venflo-border last:border-b-0 hover:bg-[#FAFBFE] ${pending === p.Proj_ID ? 'opacity-50' : ''}`}>
-                    <td className="px-4 py-3.5"><EventCell iso={p.Proj_EventDate} /></td>
-                    <td className="px-4 py-3.5"><NameCell project={p} /></td>
-                    <td className="px-4 py-3.5"><VersionCell project={p} onOpen={setViewingVersions} /></td>
-                    <td className="px-4 py-3.5"><VenueCell project={p} /></td>
-                    <td className="px-4 py-3.5">
+                  <div
+                    key={p.Proj_ID}
+                    className={`grid items-center gap-5 border-t border-venflo-border px-4 py-3.5 transition-colors hover:bg-venflo-blue-tint/30 ${pending === p.Proj_ID ? 'opacity-50' : ''}`}
+                    style={GRID_STYLE}
+                  >
+                    <div><EventCell iso={p.Proj_EventDate} /></div>
+                    <div className="min-w-0"><NameCell project={p} /></div>
+                    <div><VersionCell project={p} onOpen={setViewingVersions} /></div>
+                    <div className="min-w-0"><VenueCell project={p} /></div>
+                    <div>
                       <StatusSelect project={p} busy={pending === p.Proj_ID} onChange={setStatus} />
-                    </td>
-                    <td className="px-4 py-3.5">
+                    </div>
+                    <div className="min-w-0">
                       <ComplianceCell score={p.Proj_ComplianceScore} checkedAt={p.Proj_LastCheckedAt} />
-                    </td>
-                    <td className="px-4 py-3.5">
+                    </div>
+                    <div>
                       <RowActions project={p} busy={pending === p.Proj_ID}
                                   onEdit={setEditing} onDuplicate={duplicate} onDelete={setConfirmDelete} />
-                    </td>
-                  </tr>
+                    </div>
+                  </div>
                 ))}
-              </tbody>
-            </table>
+              </div>
+            </div>
           </div>
 
-          {/* Mobile: the same record, stacked. A five-column table on a phone
-              is a horizontal scrollbar with the important column off-screen. */}
+          {/* Mobile: the same record, stacked. */}
           <div className="space-y-3 md:hidden">
             {visible.map((p) => (
               <div key={p.Proj_ID}
-                   className={`rounded-xl border border-venflo-border bg-white p-4 ${pending === p.Proj_ID ? 'opacity-50' : ''}`}>
+                   className={`rounded-[20px] border border-venflo-border bg-white p-4 shadow-[0_1px_2px_rgba(15,40,100,0.05),0_8px_24px_rgba(15,40,100,0.05)] ${pending === p.Proj_ID ? 'opacity-50' : ''}`}>
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <NameCell project={p} />
                     <div className="mt-0.5"><VenueCell project={p} /></div>
-                    <div className="mt-1"><VersionCell project={p} onOpen={setViewingVersions} /></div>
+                    <div className="mt-1.5"><VersionCell project={p} onOpen={setViewingVersions} /></div>
                   </div>
                   <StatusSelect project={p} busy={pending === p.Proj_ID} onChange={setStatus} />
                 </div>
-                <div className="mt-3.5"><ComplianceCell score={p.Proj_ComplianceScore} checkedAt={p.Proj_LastCheckedAt} /></div>
-                <div className="mt-3 flex items-end justify-between gap-3 border-t border-venflo-border pt-3">
+                <div className="mt-4"><ComplianceCell score={p.Proj_ComplianceScore} checkedAt={p.Proj_LastCheckedAt} /></div>
+                <div className="mt-3 flex flex-wrap items-end justify-between gap-3 border-t border-venflo-border pt-4">
                   <EventCell iso={p.Proj_EventDate} />
                   <RowActions project={p} busy={pending === p.Proj_ID}
                               onEdit={setEditing} onDuplicate={duplicate} onDelete={setConfirmDelete} />
@@ -477,12 +488,12 @@ export default function ProjectList() {
             ))}
           </div>
 
-          <p className="mt-3 font-mono text-[11px] text-venflo-text-soft">
+          <p className="mt-3 text-[11px] text-venflo-text-soft">
             Showing {visible.length} of {userProjects.length}
             {filtering && (
               <>
                 {' · '}
-                <button onClick={clearFilters} className="font-semibold text-venflo-blue hover:underline">
+                <button onClick={clearFilters} className="rounded font-semibold text-venflo-blue hover:underline focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
                   clear filters
                 </button>
               </>
@@ -521,20 +532,11 @@ export default function ProjectList() {
 
 /* ------------------------------------------------------------------ cells */
 
-function Th({ children, className = '' }) {
-  return (
-    <th scope="col"
-        className={`bg-venflo-gray-50 px-4 py-2.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft ${className}`}>
-      {children}
-    </th>
-  );
-}
-
 /* Venue moved out to its own column, so the name column is just the name. */
 function NameCell({ project }) {
   return (
-    <Link to={`/planner/projects/${project.Proj_ID}/editor`} className="group block min-w-0">
-      <span className="block truncate text-[13.5px] font-bold text-venflo-text group-hover:text-venflo-blue">
+    <Link to={`/planner/projects/${project.Proj_ID}/editor`} className="group block min-w-0 rounded-sm focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
+      <span className="block truncate text-[13.5px] font-bold text-venflo-blue-dark group-hover:text-venflo-blue">
         {project.Proj_Name}
       </span>
     </Link>
@@ -544,8 +546,8 @@ function NameCell({ project }) {
 function VenueCell({ project }) {
   const venue = project.Proj_VenueName;
   return venue
-    ? <span className="block truncate text-[12.5px] text-venflo-text">{venue}</span>
-    : <span className="block truncate text-[12.5px] text-venflo-gray-300">No venue named</span>;
+    ? <span title={venue} className="block truncate text-[12.5px] text-venflo-text-soft">{venue}</span>
+    : <span className="block truncate text-[12.5px] text-venflo-text-soft">No venue named</span>;
 }
 
 /** The stored counter, as a chip the history opens from. */
@@ -556,7 +558,7 @@ function VersionCell({ project, onOpen }) {
       onClick={() => onOpen(project)}
       title={`View version history for ${project.Proj_Name}`}
       aria-label={`View version history for ${project.Proj_Name} (v${version})`}
-      className="inline-flex items-center rounded-full border border-venflo-border bg-white px-2.5 py-1 font-mono text-[11.5px] font-semibold text-venflo-blue transition-colors hover:border-venflo-blue hover:bg-venflo-navy-tint"
+      className="inline-flex items-center rounded-full border border-venflo-blue/30 bg-white px-2.5 py-1 text-[11.5px] font-semibold text-venflo-blue transition-colors hover:bg-venflo-blue-tint focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45"
     >
       v{version}
     </button>
@@ -567,14 +569,12 @@ function EventCell({ iso }) {
   const prefs = useDateTimePrefs();
   const e = eventParts(iso, prefs);
   if (!e) {
-    return <span className="font-mono text-[11.5px] text-venflo-text-soft">No date set</span>;
+    return <span className="text-[12px] text-venflo-text-soft">No date set</span>;
   }
   return (
     <span className="block">
-      <span className="block font-mono text-[12px] text-venflo-text">{e.date}</span>
-      <span className={`mt-0.5 block font-mono text-[10.5px] ${
-        e.days < 0 ? 'text-venflo-text-soft' : e.days <= 7 ? 'text-venflo-accent' : 'text-venflo-text-soft'
-      }`}>
+      <span className="block font-['JetBrains_Mono'] text-[12px] font-semibold text-venflo-blue-dark">{e.date}</span>
+      <span className="mt-0.5 block text-[10.5px] text-venflo-text-soft">
         {e.relative}
       </span>
     </span>
@@ -592,24 +592,27 @@ function ComplianceCell({ score, checkedAt }) {
   return (
     <div className="min-w-0">
       <div className="flex items-baseline justify-between gap-3">
-        <span className={`font-mono text-[12px] font-semibold ${BAND_TEXT[tone]}`}>
+        <span className={`text-[12px] font-semibold ${BAND_TEXT[tone]}`}>
           {BAND_WORD[tone]}
         </span>
-        <span className={`font-mono text-[13px] font-bold tabular-nums ${BAND_TEXT[tone]}`}>
+        <span className={`text-[12.5px] font-bold tabular-nums ${BAND_TEXT[tone]}`}>
           {score == null ? '—' : `${Math.round(score)}%`}
         </span>
       </div>
-      <div className="mt-1.5 h-1.5 overflow-hidden rounded bg-venflo-gray-100">
+      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#E8EFFB]">
         {score == null ? (
           <div className="h-full w-full" style={{
-            backgroundImage: 'repeating-linear-gradient(45deg, #CDD1DC 0 3px, transparent 3px 7px)',
+            backgroundImage: 'repeating-linear-gradient(45deg, #C9D6EE 0 4px, #E8EFFB 4px 8px)',
           }} />
         ) : (
-          <div className={`h-full rounded ${BAND_BAR[tone]}`}
-               style={{ width: `${Math.max(2, Math.min(100, score))}%` }} />
+          <div className="h-full rounded-full"
+               style={{
+                 width: `${Math.max(2, Math.min(100, score))}%`,
+                 backgroundImage: 'linear-gradient(90deg, #F5B83D 0%, #E8920C 100%)',
+               }} />
         )}
       </div>
-      <p className="mt-1.5 font-mono text-[10px] text-venflo-text-soft">
+      <p className="mt-1.5 text-[10px] text-venflo-text-soft">
         {when ? `checked ${when}` : 'never checked'}
       </p>
     </div>
@@ -622,12 +625,13 @@ function StatusSelect({ project, busy, onChange }) {
   const status = project.Proj_Status || 'active';
   return (
     <span className={`relative inline-flex items-center rounded-full ${STATUS_CHIP[status] || STATUS_CHIP.archived}`}>
+      <span aria-hidden="true" className={`pointer-events-none absolute left-2.5 h-1.5 w-1.5 rounded-full ${STATUS_DOT[status] || STATUS_DOT.archived}`} />
       <select
         value={status}
         disabled={busy}
         onChange={(e) => e.target.value !== status && onChange(project, e.target.value)}
         aria-label={`Status of ${project.Proj_Name}`}
-        className="cursor-pointer appearance-none rounded-full bg-transparent py-1 pl-3 pr-7 text-[11px] font-bold uppercase tracking-wide outline-none focus:ring-2 focus:ring-venflo-blue disabled:cursor-wait"
+        className="cursor-pointer appearance-none rounded-full bg-transparent py-1 pl-6 pr-6 text-[11px] font-bold uppercase tracking-wide outline-none focus:ring-2 focus:ring-venflo-blue/45 disabled:cursor-wait"
       >
         {STATUSES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
       </select>
@@ -639,45 +643,118 @@ function StatusSelect({ project, busy, onChange }) {
   );
 }
 
+const menuItem = 'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] font-medium text-venflo-text-soft transition-colors hover:bg-venflo-blue-tint hover:text-venflo-blue-dark focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 [&_svg]:h-4 [&_svg]:w-4 disabled:opacity-40';
+const menuDelete = 'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] font-medium text-[#B42318] transition-colors hover:bg-[#FDECEC] hover:text-[#B42318] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 [&_svg]:h-4 [&_svg]:w-4 disabled:opacity-40';
+
 function RowActions({ project, busy, onEdit, onDuplicate, onDelete }) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState({ top: 0, left: 0 });
+  const triggerRef = useRef(null);
+  const menuRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = () => setOpen(false);
+    const onDown = (e) => {
+      if (menuRef.current?.contains(e.target) || triggerRef.current?.contains(e.target)) return;
+      setOpen(false);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (open) {
+      const first = menuRef.current?.querySelector('[role="menuitem"]');
+      if (first) first.focus();
+    }
+  }, [open]);
+
+  const toggle = () => {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    const r = triggerRef.current.getBoundingClientRect();
+    const width = 184;
+    const height = 190;
+    const left = Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8));
+    const top = r.bottom + 6 + height > window.innerHeight
+      ? Math.max(8, r.top - height - 6)
+      : r.bottom + 6;
+    setPos({ top, left });
+    setOpen(true);
+  };
+
+  const run = (fn) => {
+    setOpen(false);
+    fn(project);
+  };
+
   return (
-    <div className="flex justify-end gap-1.5">
-      <Link
-        to={`/planner/projects/${project.Proj_ID}/reports`}
-        title={`Reports for ${project.Proj_Name}`}
-        aria-label={`Reports for ${project.Proj_Name}`}
-        className="rounded-lg border border-venflo-border p-2 text-venflo-text-soft transition-colors hover:bg-venflo-gray-50 hover:text-venflo-text"
-      >
-        <IconReport />
-      </Link>
+    <>
       <button
-        onClick={() => onEdit(project)}
+        ref={triggerRef}
+        type="button"
+        onClick={toggle}
         disabled={busy}
-        title={`Edit ${project.Proj_Name}`}
-        aria-label={`Edit details of ${project.Proj_Name}`}
-        className="rounded-lg border border-venflo-border p-2 text-venflo-text-soft transition-colors hover:bg-venflo-gray-50 hover:text-venflo-text disabled:opacity-40"
+        title={`More actions for ${project.Proj_Name}`}
+        aria-label={`More actions for ${project.Proj_Name}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={`more-actions-${project.Proj_ID}`}
+        className="ml-auto flex h-8 w-8 items-center justify-center rounded-[10px] text-[#4B5B7C] transition-colors hover:bg-venflo-blue-tint hover:text-venflo-blue-light focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 disabled:opacity-40"
       >
-        <IconEdit />
+        <IconMore />
       </button>
-      <button
-        onClick={() => onDuplicate(project)}
-        disabled={busy}
-        title={`Duplicate ${project.Proj_Name}`}
-        aria-label={`Duplicate ${project.Proj_Name}`}
-        className="rounded-lg border border-venflo-border p-2 text-venflo-text-soft transition-colors hover:bg-venflo-gray-50 hover:text-venflo-text disabled:opacity-40"
-      >
-        <IconCopy />
-      </button>
-      <button
-        onClick={() => onDelete(project)}
-        disabled={busy}
-        title={`Delete ${project.Proj_Name}`}
-        aria-label={`Delete ${project.Proj_Name}`}
-        className="rounded-lg border border-venflo-border p-2 text-venflo-text-soft transition-colors hover:border-venflo-red/30 hover:bg-venflo-red-tint hover:text-venflo-red disabled:opacity-40"
-      >
-        <IconTrash />
-      </button>
-    </div>
+
+      {open && (
+        <div
+          ref={menuRef}
+          id={`more-actions-${project.Proj_ID}`}
+          role="menu"
+          aria-label={`Actions for ${project.Proj_Name}`}
+          className="fixed z-[80] w-[184px] rounded-[12px] border border-venflo-border bg-white p-1.5 shadow-[0_18px_40px_rgba(15,40,100,0.16)]"
+          style={{ top: pos.top, left: pos.left }}
+        >
+          <Link
+            to={`/planner/projects/${project.Proj_ID}/reports`}
+            role="menuitem"
+            onClick={() => setOpen(false)}
+            className={menuItem}
+          >
+            <IconReport />
+            <span>Report</span>
+          </Link>
+          <button type="button" role="menuitem" disabled={busy} onClick={() => run(onEdit)} className={menuItem}>
+            <IconEdit />
+            <span>Edit</span>
+          </button>
+          <button type="button" role="menuitem" disabled={busy} onClick={() => run(onDuplicate)} className={menuItem}>
+            <IconCopy />
+            <span>Duplicate</span>
+          </button>
+          <button type="button" role="menuitem" disabled={busy} onClick={() => run(onDelete)} className={menuDelete}>
+            <IconTrash />
+            <span>Delete</span>
+          </button>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -686,27 +763,27 @@ function RowActions({ project, busy, onEdit, onDuplicate, onDelete }) {
 function Empty({ filtering, onClear }) {
   if (filtering) {
     return (
-      <div className="rounded-xl border border-venflo-border bg-white p-10 text-center">
-        <p className="text-[14px] font-bold text-venflo-text">Nothing matches those filters</p>
+      <div className="rounded-[20px] border border-venflo-border bg-white p-10 text-center shadow-[0_1px_2px_rgba(15,40,100,0.05),0_8px_24px_rgba(15,40,100,0.05)]">
+        <p className="text-[14px] font-bold text-venflo-blue-dark">Nothing matches those filters</p>
         <p className="mx-auto mt-1.5 max-w-sm text-[12.5px] leading-relaxed text-venflo-text-soft">
           Try a different search term, or widen the status filter.
         </p>
         <button onClick={onClear}
-                className="mt-4 rounded-lg border border-venflo-border px-4 py-2 text-[13px] font-semibold text-venflo-text hover:bg-venflo-gray-50">
+                className="mt-4 rounded-full border border-venflo-blue/30 px-4 py-2 text-[13px] font-semibold text-venflo-blue transition-colors hover:bg-venflo-blue-tint focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
           Clear filters
         </button>
       </div>
     );
   }
   return (
-    <div className="rounded-xl border border-dashed border-venflo-gray-300 bg-white p-10 text-center">
-      <p className="text-[14px] font-bold text-venflo-text">No projects yet</p>
+    <div className="rounded-[20px] border border-dashed border-venflo-blue/20 bg-white p-10 text-center">
+      <p className="text-[14px] font-bold text-venflo-blue-dark">No projects yet</p>
       <p className="mx-auto mt-1.5 max-w-sm text-[12.5px] leading-relaxed text-venflo-text-soft">
         Create one to draw a room, place its assets, and have every move measured against RA 9514
         as you build.
       </p>
       <Link to="/planner?new=1"
-            className="mt-4 inline-block rounded-lg bg-venflo-blue px-5 py-2.5 text-[13px] font-bold text-white hover:bg-venflo-blue-light">
+            className="mt-4 inline-block rounded-full bg-venflo-blue px-5 py-2.5 text-[13px] font-semibold text-white shadow-[0_8px_20px_color-mix(in_srgb,var(--color-venflo-blue)_30%,transparent)] transition-colors hover:bg-venflo-blue-light focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
         Create your first project
       </Link>
     </div>
@@ -728,8 +805,8 @@ function DeleteDialog({ project, busy, onCancel, onConfirm }) {
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => !busy && onCancel()} />
       <div role="dialog" aria-modal="true" aria-labelledby="del-title"
-           className="relative z-10 w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
-        <h2 id="del-title" className="text-[16px] font-bold text-venflo-text">
+           className="relative z-10 w-full max-w-md rounded-[20px] border border-venflo-border bg-white p-6 shadow-[0_24px_60px_rgba(15,40,100,0.18)]">
+        <h2 id="del-title" className="text-[16px] font-bold text-venflo-blue-dark">
           Delete “{project.Proj_Name}”?
         </h2>
         <p className="mt-2 text-[13px] leading-relaxed text-venflo-text-soft">
@@ -739,11 +816,11 @@ function DeleteDialog({ project, busy, onCancel, onConfirm }) {
         </p>
         <div className="mt-5 flex flex-wrap gap-2">
           <button onClick={onConfirm} disabled={busy}
-                  className="rounded-lg bg-venflo-red px-5 py-2.5 text-[13px] font-bold text-white hover:opacity-90 disabled:opacity-50">
+                  className="rounded-full bg-[#B42318] px-5 py-2.5 text-[13px] font-semibold text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 disabled:opacity-50">
             {busy ? 'Deleting…' : 'Delete the project'}
           </button>
           <button onClick={onCancel} disabled={busy} autoFocus
-                  className="rounded-lg border border-venflo-border px-4 py-2.5 text-[13px] font-semibold text-venflo-text hover:bg-venflo-gray-50 disabled:opacity-50">
+                  className="rounded-full border border-venflo-border px-4 py-2.5 text-[13px] font-semibold text-venflo-blue-dark transition-colors hover:bg-venflo-blue-tint focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 disabled:opacity-50">
             Keep it
           </button>
         </div>

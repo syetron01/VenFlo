@@ -12,7 +12,19 @@
 
 import { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
+import Icon from './landing/Icon';
 import './Auth.css';
+
+const LANDING_THEME_KEY = 'venflo-landing-theme';
+
+function readLandingTheme() {
+  if (typeof window === 'undefined') return 'dark';
+  try {
+    return window.localStorage.getItem(LANDING_THEME_KEY) === 'light' ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
 
 /* ---------- Page frame ---------- */
 
@@ -21,31 +33,42 @@ import './Auth.css';
  * so the form is the first thing on screen.
  */
 export function AuthShell({ sheet, eyebrow, title, deck, facts = [], children }) {
+  const [theme] = useState(readLandingTheme);
+
   return (
-    <div className="au">
-      <div className="au-sheet">
+    <div className={`au${theme === 'light' ? ' au-light' : ''}`} data-theme={theme}>
+      <header className="au-top">
         <Link to="/" className="au-brand" aria-label="VenFlo — back to home">
+          <span className="au-brand-mark" aria-hidden="true">
+            <Icon name="layers" size={17} />
+          </span>
           <span className="au-wordmark">VenFlo</span>
-          <span className="au-tag">{eyebrow}</span>
         </Link>
+        <span className="au-tag au-top-tag">{eyebrow}</span>
+      </header>
 
-        <div className="au-sheet-body au-rise au-rise-1">
-          <span className="au-eyebrow au-tag">{sheet}</span>
-          <h1 className="au-h1">{title}</h1>
-          <p className="au-deck">{deck}</p>
-        </div>
-
-        <dl className="au-sheet-foot au-rise au-rise-2">
-          {facts.map((f) => (
-            <div key={f.term} className={`au-field${f.sheet ? ' au-field--sheet' : ''}`}>
-              <dt>{f.term}</dt>
-              <dd>{f.value}</dd>
+      <main className="au-main">
+        <div className="au-layout">
+          <section className="au-sheet au-rise au-rise-1">
+            <div className="au-sheet-body">
+              <span className="au-eyebrow au-tag">{sheet}</span>
+              <h1 className="au-h1">{title}</h1>
+              <p className="au-deck">{deck}</p>
             </div>
-          ))}
-        </dl>
-      </div>
 
-      <div className="au-plate">{children}</div>
+            <dl className="au-sheet-foot">
+              {facts.map((f) => (
+                <div key={f.term} className={`au-field${f.sheet ? ' au-field--sheet' : ''}`}>
+                  <dt>{f.term}</dt>
+                  <dd>{f.value}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+
+          <div className="au-plate au-rise au-rise-2">{children}</div>
+        </div>
+      </main>
     </div>
   );
 }

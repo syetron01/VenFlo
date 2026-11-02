@@ -1,41 +1,48 @@
 /* ==========================================================================
-   Auth — "signing the sheet".
+   Auth — VenFlo sign-in and enrolment.
 
-   The landing page presents VenFlo as an architectural sheet: cyanotype
-   ground, chalk linework, mono annotation. Signing in is the moment a person
-   puts their name on one, so the form is drawn as a title block — the panel
-   on a real drawing that records who drew the sheet, for which organisation,
-   on what date. Hairline cells, a mono caption per field, the value written
-   straight onto the sheet.
+   Same visual language as the landing page: near-black navy ground, blue
+   radial light, one centered column, a single rounded form card, Space
+   Grotesk display type, and blue primary actions with soft hover motion.
 
-   Two colors keep the meaning they carry everywhere else in the product:
-     --au-brass   = cleared / the primary action
-     --au-redline = a plan-review markup, which is exactly what a field
-                    error is
-
-   Everything is scoped under `.au` so none of it reaches the app shell,
-   which keeps its own navy-on-light-gray system.
+   Everything is scoped under `.au`.
    ========================================================================== */
 
 .au {
-  --au-ink: #0B1533;        /* sheet ground */
-  --au-ink-2: #101E45;      /* title-block plane */
-  --au-field: #0C1737;      /* an inset cell */
-  --au-rule: #1E2F66;       /* hairlines */
-  --au-chalk: #EDF1FB;      /* linework + primary text */
-  --au-graphite: #8494C0;   /* annotation + secondary text */
-  --au-brass: #E0A82E;      /* cleared / primary action */
-  --au-redline: #FF5A5A;    /* plan-review markup */
+  --au-ink: #05070d;
+  --au-ink-2: #070b14;
+  --au-surface: #0a101d;
+  --au-field: #0b1324;
+  --au-rule: rgba(148, 173, 220, 0.14);
+  --au-rule-strong: rgba(148, 173, 220, 0.26);
+  --au-chalk: #f2f6ff;
+  --au-graphite: #98a6c0;
+  --au-graphite-2: #697894;
+  --au-blue: #3b82f6;
+  --au-blue-bright: #60a5fa;
+  --au-blue-soft: #93c5fd;
+  --au-blue-deep: #1d4ed8;
+  --au-redline: #fb7185;
 
-  --au-display: 'Archivo', 'Inter', system-ui, sans-serif;
+  --au-display: 'Space Grotesk', 'Inter', system-ui, sans-serif;
   --au-body: 'Inter', system-ui, sans-serif;
   --au-mono: 'IBM Plex Mono', ui-monospace, monospace;
 
-  display: grid;
-  grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+  display: flex;
+  flex-direction: column;
   min-height: 100vh;
   min-height: 100dvh;
-  background: var(--au-ink);
+  padding: 0 clamp(12px, 2.2vw, 28px) clamp(22px, 3vw, 40px);
+  background-image:
+    linear-gradient(to right, rgba(148, 173, 220, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 173, 220, 0.06) 1px, transparent 1px),
+    linear-gradient(to right, rgba(148, 173, 220, 0.025) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 173, 220, 0.025) 1px, transparent 1px),
+    radial-gradient(1100px 640px at 50% -12%, rgba(37, 99, 235, 0.26), transparent 62%),
+    radial-gradient(900px 560px at 104% 8%, rgba(34, 211, 238, 0.07), transparent 60%),
+    radial-gradient(820px 620px at -8% 92%, rgba(29, 78, 216, 0.09), transparent 60%);
+  background-size: 152px 152px, 152px 152px, 38px 38px, 38px 38px, auto, auto, auto;
+  background-color: var(--au-ink);
   color: var(--au-chalk);
   font-family: var(--au-body);
 }
@@ -44,9 +51,159 @@
 .au *::before,
 .au *::after { box-sizing: border-box; }
 
+html:has(.au),
+body:has(.au) { background: #05070d; }
+
+/* --- Light mode, following the landing page preference ------------------- */
+
+.au-light {
+  --au-ink: #f6f8fe;
+  --au-ink-2: #eef3fc;
+  --au-surface: #ffffff;
+  --au-field: #f7f9ff;
+  --au-rule: rgba(15, 26, 60, 0.1);
+  --au-rule-strong: rgba(15, 26, 60, 0.2);
+  --au-chalk: #0a1020;
+  --au-graphite: #556077;
+  --au-graphite-2: #7a859b;
+  background-image:
+    linear-gradient(to right, rgba(15, 26, 60, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 26, 60, 0.045) 1px, transparent 1px),
+    linear-gradient(to right, rgba(15, 26, 60, 0.02) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 26, 60, 0.02) 1px, transparent 1px),
+    radial-gradient(1100px 640px at 50% -12%, rgba(37, 99, 235, 0.14), transparent 62%),
+    radial-gradient(900px 560px at 104% 8%, rgba(34, 211, 238, 0.08), transparent 60%),
+    radial-gradient(820px 620px at -8% 92%, rgba(29, 78, 216, 0.06), transparent 60%);
+  background-color: var(--au-ink);
+  color: var(--au-chalk);
+}
+
+html:has(.au-light),
+body:has(.au-light) { background: #f6f8fe; }
+
+.au-light :focus-visible { outline-color: #2563eb; }
+
+.au-light .au-brand:hover {
+  border-color: var(--au-rule);
+  background: #eef4ff;
+}
+
+.au-light .au-brand-mark {
+  border-color: rgba(37, 99, 235, 0.25);
+  background: linear-gradient(145deg, #dbeafe, #eff6ff);
+  color: #1d4ed8;
+}
+
+.au-light .au-top-tag {
+  border-color: var(--au-rule);
+  background: rgba(255, 255, 255, 0.75);
+  color: var(--au-graphite);
+}
+
+.au-light .au-eyebrow { color: #2563eb; }
+
+.au-light .au-field {
+  background: rgba(255, 255, 255, 0.72);
+}
+.au-light .au-field:hover {
+  border-color: rgba(37, 99, 235, 0.3);
+  background: #eef4ff;
+}
+.au-light .au-field--sheet dd { color: #1d4ed8; }
+
+.au-light .au-plate {
+  border-color: rgba(37, 99, 235, 0.18);
+  background:
+    radial-gradient(110% 90% at 100% 0%, rgba(37, 99, 235, 0.1), transparent 58%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.7)),
+    var(--au-surface);
+  box-shadow:
+    0 40px 90px -60px rgba(15, 26, 60, 0.5),
+    0 20px 50px -40px rgba(15, 26, 60, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+.au-light .au-head a { color: #1d4ed8; border-bottom-color: rgba(37, 99, 235, 0.3); }
+.au-light .au-head a:hover { color: #1e40af; border-bottom-color: #1d4ed8; }
+
+.au-light .au-cell {
+  background: rgba(255, 255, 255, 0.72);
+}
+.au-light .au-cell:hover { border-color: var(--au-rule-strong); }
+.au-light .au-cell:focus-within {
+  border-color: rgba(37, 99, 235, 0.7);
+  background: #eef4ff;
+}
+.au-light .au-cell:focus-within .au-cell-label { color: #1d4ed8; }
+
+.au-light .au-input { color: var(--au-chalk); }
+.au-light .au-input::placeholder { color: var(--au-graphite-2); }
+.au-light .au-input:-webkit-autofill,
+.au-light .au-input:-webkit-autofill:hover,
+.au-light .au-input:-webkit-autofill:focus,
+.au-light .au-input:-webkit-autofill:active {
+  -webkit-text-fill-color: var(--au-chalk) !important;
+  caret-color: var(--au-chalk);
+}
+
+.au-light .au-reveal {
+  border-color: var(--au-rule);
+  background: rgba(255, 255, 255, 0.7);
+  color: var(--au-graphite);
+}
+.au-light .au-reveal:hover {
+  border-color: rgba(37, 99, 235, 0.4);
+  background: #eef4ff;
+  color: #1d4ed8;
+}
+
+.au-light .au-note--ok { color: #1d4ed8; }
+.au-light .au-meter-bars i.on { background: #2563eb; }
+
+.au-light .au-link:hover { color: #1d4ed8; }
+
+.au-light .au-reset {
+  border-color: var(--au-rule);
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.au-light .au-check input {
+  border-color: var(--au-rule-strong);
+  background: #ffffff;
+}
+.au-light .au-check input:hover { border-color: #2563eb; }
+.au-light .au-check input:checked {
+  border-color: var(--au-blue);
+  background-color: var(--au-blue);
+}
+.au-light .au-check a { color: var(--au-chalk); }
+.au-light .au-check a:hover { border-bottom-color: #2563eb; color: #1d4ed8; }
+
+.au-light .au-demo { border-top-color: var(--au-rule); }
+
+.au-light .au-chip {
+  border-color: var(--au-rule);
+  background: rgba(255, 255, 255, 0.75);
+  color: var(--au-chalk);
+}
+.au-light .au-chip:hover {
+  border-color: rgba(37, 99, 235, 0.4);
+  background: #eef4ff;
+}
+.au-light .au-chip[aria-pressed='true'] {
+  border-color: rgba(37, 99, 235, 0.5);
+  background: #e8f0ff;
+}
+.au-light .au-chip[aria-pressed='true'] span { color: #1d4ed8; }
+
+.au-light .au-stamp {
+  border-color: rgba(211, 59, 59, 0.35);
+  background: linear-gradient(180deg, rgba(211, 59, 59, 0.09), rgba(211, 59, 59, 0.04));
+}
+.au-light .au-stamp-note { color: var(--au-chalk); }
+
 .au h1 {
   font-family: var(--au-display);
-  font-variation-settings: 'wdth' 118;
   margin: 0;
 }
 
@@ -54,236 +211,310 @@
 .au a { color: inherit; text-decoration: none; }
 
 .au :focus-visible {
-  outline: 2px solid var(--au-brass);
+  outline: 2px solid var(--au-blue-bright);
   outline-offset: 3px;
-  border-radius: 2px;
+  border-radius: 8px;
 }
 
 /* --- Shared annotation type ---------------------------------------------- */
 
 .au-tag {
   font-family: var(--au-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.15em;
   text-transform: uppercase;
   color: var(--au-graphite);
 }
 
 .au-wordmark {
   font-family: var(--au-display);
-  font-variation-settings: 'wdth' 118;
-  font-weight: 800;
-  font-size: 21px;
-  letter-spacing: -0.015em;
+  font-weight: 700;
+  font-size: 20px;
+  letter-spacing: -0.03em;
   color: var(--au-chalk);
 }
 
-/* --- Left: the sheet ------------------------------------------------------ */
+/* --- Top bar -------------------------------------------------------------- */
 
+.au-top {
+  width: 100%;
+  max-width: 1320px;
+  margin: 0 auto;
+  padding-block: clamp(12px, 1.8vw, 20px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.au-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 5px 12px 5px 5px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  transition: background-color 0.22s ease, border-color 0.22s ease;
+}
+.au-brand:hover {
+  border-color: var(--au-rule);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.au-brand-mark {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border: 1px solid rgba(147, 197, 253, 0.4);
+  border-radius: 10px;
+  background: linear-gradient(145deg, rgba(96, 165, 250, 0.35), rgba(29, 78, 216, 0.18));
+  color: #dbeafe;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.au-top-tag {
+  padding: 7px 14px;
+  border: 1px solid var(--au-rule);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.025);
+  white-space: nowrap;
+}
+
+/* --- Main centered column ------------------------------------------------- */
+
+.au-main {
+  width: 100%;
+  max-width: 1320px;
+  margin: 0 auto;
+  flex: 1;
+}
+
+.au-layout {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  gap: clamp(18px, 2.4vw, 32px);
+  align-items: stretch;
+}
+
+/* Left column: the copy, on the plotted grid. */
 .au-sheet {
   position: relative;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 40px;
-  padding: clamp(28px, 4vw, 52px);
-  overflow: hidden;
-  /* A plotted grid, at two densities — the ground a plan gets drawn on. */
-  background-image:
-    linear-gradient(to right, rgba(132, 148, 192, 0.13) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(132, 148, 192, 0.13) 1px, transparent 1px),
-    linear-gradient(to right, rgba(132, 148, 192, 0.05) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(132, 148, 192, 0.05) 1px, transparent 1px);
-  background-size: 152px 152px, 152px 152px, 38px 38px, 38px 38px;
-}
-
-/* Registration marks, the way a plotted sheet is trimmed. */
-.au-sheet::before,
-.au-sheet::after {
-  content: '';
-  position: absolute;
-  width: 15px;
-  height: 15px;
-  border: 1px solid var(--au-graphite);
-  opacity: 0.45;
-}
-.au-sheet::before { top: 16px; left: 16px; border-right: 0; border-bottom: 0; }
-.au-sheet::after { bottom: 16px; left: 16px; border-right: 0; border-top: 0; }
-
-.au-brand {
-  display: flex;
-  align-items: baseline;
-  gap: 14px;
+  justify-content: center;
+  gap: clamp(24px, 4vw, 46px);
+  padding: 0;
   min-width: 0;
 }
 
-.au-brand .au-tag { white-space: nowrap; }
-
-.au-sheet-body { max-width: 46ch; }
+.au-sheet-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  max-width: 100%;
+}
 
 .au-eyebrow {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 22px;
+  gap: 9px;
+  margin-bottom: 18px;
+  color: var(--au-blue-soft);
 }
 
 .au-eyebrow::before {
   content: '';
-  width: 26px;
+  width: 22px;
   height: 1px;
-  background: var(--au-brass);
+  background: currentColor;
+  opacity: 0.7;
 }
 
 .au-h1 {
-  font-size: clamp(32px, 3.4vw, 48px);
-  font-weight: 800;
-  line-height: 1.02;
-  letter-spacing: -0.028em;
+  font-size: clamp(33px, 4.4vw, 56px);
+  font-weight: 700;
+  line-height: 1.01;
+  letter-spacing: -0.045em;
   text-wrap: balance;
-  max-width: 15ch;
+  max-width: 19ch;
 }
 
 .au-h1 em {
   font-style: normal;
-  color: var(--au-brass);
+  background: linear-gradient(100deg, var(--au-blue-soft), var(--au-blue-bright) 46%, #22d3ee);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 .au-deck {
-  margin-top: 20px;
-  font-size: 15.5px;
-  line-height: 1.62;
+  margin: 16px 0 0;
+  font-size: clamp(14.5px, 1.3vw, 17px);
+  line-height: 1.68;
+  text-align: left;
+  text-wrap: pretty;
   color: var(--au-graphite);
-  max-width: 44ch;
+  max-width: 46ch;
 }
 
-/* The sheet's own title-block fields — what governs this drawing. */
+/* Facts become compact rounded chips rather than full panels. */
 .au-sheet-foot {
   margin: 0;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1px;
-  background: var(--au-rule);
-  border: 1px solid var(--au-rule);
-  border-radius: 3px;
-  max-width: 460px;
+  gap: 10px;
+  width: 100%;
+  max-width: 480px;
 }
 
 .au-field {
-  background: var(--au-ink);
-  padding: 15px 18px 16px;
   min-width: 0;
+  padding: 12px 15px 13px;
+  border: 1px solid var(--au-rule);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.025);
+  text-align: left;
+  transition: transform 0.24s ease, border-color 0.24s ease, background-color 0.24s ease;
+}
+.au-field:hover {
+  transform: translateY(-2px);
+  border-color: rgba(96, 165, 250, 0.3);
+  background: rgba(59, 130, 246, 0.07);
 }
 
 .au-field dt {
   font-family: var(--au-mono);
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 500;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.15em;
   text-transform: uppercase;
-  color: var(--au-graphite);
-  margin-bottom: 7px;
+  color: var(--au-graphite-2);
+  margin-bottom: 6px;
 }
 
 .au-field dd {
   margin: 0;
   font-family: var(--au-mono);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--au-chalk);
 }
 
-.au-field--sheet dd { color: var(--au-brass); }
+.au-field--sheet dd { color: var(--au-blue-soft); }
 
-/* --- Right: the title block ----------------------------------------------- */
+/* --- The single form card ------------------------------------------------- */
 
 .au-plate {
+  width: 100%;
+  max-width: 500px;
+  justify-self: end;
+  height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: clamp(32px, 4vw, 56px) clamp(20px, 4vw, 56px);
-  background: var(--au-ink-2);
-  border-left: 1px solid var(--au-rule);
+  padding: clamp(20px, 2.7vw, 32px);
+  border: 1px solid rgba(96, 165, 250, 0.22);
+  border-radius: 28px;
+  background:
+    radial-gradient(110% 90% at 100% 0%, rgba(37, 99, 235, 0.16), transparent 58%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.006)),
+    var(--au-surface);
+  box-shadow:
+    0 50px 120px -70px rgba(37, 99, 235, 0.65),
+    0 30px 70px -50px rgba(2, 6, 18, 0.95),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 .au-form {
   width: 100%;
-  max-width: 430px;
 }
 
-.au-head { margin-bottom: 26px; }
+.au-head { margin-bottom: 18px; }
 
 .au-head h2 {
   font-family: var(--au-display);
-  font-variation-settings: 'wdth' 112;
-  font-size: 25px;
+  font-size: 27px;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.035em;
   margin: 0 0 8px;
 }
 
 .au-head p {
-  font-size: 14px;
-  line-height: 1.55;
+  font-size: 13.5px;
+  line-height: 1.6;
   color: var(--au-graphite);
 }
 
 .au-head a {
-  color: var(--au-brass);
-  border-bottom: 1px solid rgba(224, 168, 46, 0.35);
+  color: var(--au-blue-soft);
+  border-bottom: 1px solid rgba(147, 197, 253, 0.32);
   padding-bottom: 1px;
+  transition: border-color 0.2s ease, color 0.2s ease;
 }
-.au-head a:hover { border-bottom-color: var(--au-brass); }
+.au-head a:hover { border-bottom-color: var(--au-blue-bright); color: #dbeafe; }
 
-/* --- Field cells: the title block proper ---------------------------------- */
+/* --- Field cells ---------------------------------------------------------- */
 
 .au-block {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1px;
-  background: var(--au-rule);
-  border: 1px solid var(--au-rule);
-  border-radius: 3px;
+  gap: 10px;
 }
 
 .au-cell {
   position: relative;
   grid-column: 1 / -1;
-  background: var(--au-field);
-  padding: 11px 14px 12px;
   min-width: 0;
-  transition: background-color 0.16s ease, box-shadow 0.16s ease;
+  padding: 9px 14px 10px;
+  border: 1px solid var(--au-rule);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.02);
+  transition:
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
 }
+
+.au-cell:hover { border-color: var(--au-rule-strong); }
 
 .au-cell--half { grid-column: span 1; }
 
 .au-cell:focus-within {
-  background: rgba(224, 168, 46, 0.05);
-  box-shadow: inset 0 0 0 2px var(--au-brass);
+  border-color: rgba(96, 165, 250, 0.8);
+  background: rgba(59, 130, 246, 0.055);
 }
 
-.au-cell--invalid { box-shadow: inset 0 0 0 1px var(--au-redline); }
-.au-cell--invalid:focus-within { box-shadow: inset 0 0 0 2px var(--au-redline); }
+.au-cell--invalid {
+  border-color: rgba(251, 113, 133, 0.7);
+}
+.au-cell--invalid:focus-within {
+  border-color: var(--au-redline);
+}
 
 .au-cell-label {
   display: block;
-  font-family: var(--au-mono);
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--au-graphite);
   margin-bottom: 5px;
-  transition: color 0.16s ease;
+  font-family: var(--au-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--au-graphite-2);
+  transition: color 0.18s ease;
 }
 
-.au-cell:focus-within .au-cell-label { color: var(--au-brass); }
+.au-cell:focus-within .au-cell-label { color: var(--au-blue-soft); }
 .au-cell--invalid .au-cell-label,
 .au-cell--invalid:focus-within .au-cell-label { color: var(--au-redline); }
 
 .au-cell-label span {
-  color: var(--au-graphite);
+  color: var(--au-graphite-2);
   opacity: 0.7;
   letter-spacing: 0.08em;
 }
@@ -298,25 +529,46 @@
   flex: 1;
   min-width: 0;
   width: 100%;
-  border: 0;
+  margin: 0;
   padding: 0;
-  background: transparent;
+  border: 0 !important;
+  border-radius: 0;
+  background: transparent !important;
+  box-shadow: none !important;
   color: var(--au-chalk);
   font-family: var(--au-body);
   font-size: 15px;
   line-height: 24px;
   outline: none;
+  appearance: none;
+  -webkit-appearance: none;
 }
 
-.au-input::placeholder { color: var(--au-graphite); opacity: 0.85; }
+.au-input::placeholder { color: var(--au-graphite-2); opacity: 0.9; }
+.au-input:focus,
+.au-input:focus-visible {
+  outline: none;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
 
-/* The browser's autofill chip repaints the cell white — hold the sheet. */
+/* Chrome paints autofilled inputs with its own opaque background, which
+   appears as a dark rounded box inside the field cell. Keep autofill text
+   readable while forcing the input itself to stay transparent. */
 .au-input:-webkit-autofill,
 .au-input:-webkit-autofill:hover,
-.au-input:-webkit-autofill:focus {
-  -webkit-text-fill-color: var(--au-chalk);
-  -webkit-box-shadow: 0 0 0 60px var(--au-field) inset;
+.au-input:-webkit-autofill:focus,
+.au-input:-webkit-autofill:active {
+  -webkit-text-fill-color: var(--au-chalk) !important;
+  -webkit-box-shadow: none !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
   caret-color: var(--au-chalk);
+  transition: background-color 9999s ease-out 0s;
 }
 
 .au-reveal {
@@ -324,22 +576,25 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 7px;
+  padding: 5px 10px;
   border: 1px solid var(--au-rule);
-  border-radius: 2px;
+  border-radius: 999px;
   background: transparent;
   color: var(--au-graphite);
   font-family: var(--au-mono);
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 600;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   cursor: pointer;
-  transition: color 0.16s ease, border-color 0.16s ease;
+  transition: color 0.18s ease, border-color 0.18s ease, background-color 0.18s ease;
 }
-.au-reveal:hover { color: var(--au-chalk); border-color: var(--au-graphite); }
+.au-reveal:hover {
+  color: var(--au-blue-soft);
+  border-color: rgba(96, 165, 250, 0.4);
+  background: rgba(59, 130, 246, 0.1);
+}
 
-/* A redline note, attached to the cell that earned it. */
 .au-note {
   display: block;
   margin-top: 7px;
@@ -351,9 +606,9 @@
 }
 
 .au-note--quiet { color: var(--au-graphite); }
-.au-note--ok { color: var(--au-brass); }
+.au-note--ok { color: var(--au-blue-soft); }
 
-/* --- Password strength: a measured reading -------------------------------- */
+/* --- Password strength ---------------------------------------------------- */
 
 .au-meter {
   display: flex;
@@ -364,47 +619,49 @@
 
 .au-meter-bars {
   display: flex;
-  gap: 3px;
+  gap: 4px;
   flex: none;
 }
 
 .au-meter-bars i {
   display: block;
-  width: 22px;
-  height: 3px;
-  background: var(--au-rule);
+  width: 24px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(148, 173, 220, 0.16);
   transition: background-color 0.2s ease;
 }
 
-.au-meter-bars i.on { background: var(--au-brass); }
+.au-meter-bars i.on { background: var(--au-blue-bright); }
 .au-meter-bars i.weak { background: var(--au-redline); }
 
 .au-meter-read {
   font-family: var(--au-mono);
-  font-size: 10px;
+  font-size: 9.5px;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--au-graphite);
   min-width: 0;
 }
 
-/* --- The rejection stamp -------------------------------------------------- */
+/* --- Rejection stamp ------------------------------------------------------ */
 
 .au-stamp {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 11px 13px;
+  padding: 13px 15px;
   margin-bottom: 16px;
-  border: 1px solid rgba(255, 90, 90, 0.42);
-  background: rgba(255, 90, 90, 0.09);
-  border-radius: 2px;
+  border: 1px solid rgba(251, 113, 133, 0.4);
+  border-radius: 14px;
+  background:
+    linear-gradient(180deg, rgba(251, 113, 133, 0.11), rgba(251, 113, 133, 0.05));
 }
 
 .au-stamp-mark {
   flex: none;
-  width: 21px;
-  height: 21px;
+  width: 22px;
+  height: 22px;
   display: grid;
   place-items: center;
   border-radius: 50%;
@@ -418,7 +675,7 @@
 .au-stamp-title {
   display: block;
   font-family: var(--au-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -434,7 +691,7 @@
   color: var(--au-chalk);
 }
 
-/* --- Controls under the block --------------------------------------------- */
+/* --- Controls ------------------------------------------------------------- */
 
 .au-controls {
   display: flex;
@@ -442,7 +699,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-top: 14px;
+  margin-top: 12px;
 }
 
 .au-check {
@@ -458,64 +715,68 @@
 .au-check input {
   flex: none;
   appearance: none;
-  width: 15px;
-  height: 15px;
-  margin: 3px 0 0;
-  border: 1px solid var(--au-graphite);
-  border-radius: 2px;
-  background: transparent;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  border: 1px solid var(--au-rule-strong);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.02);
   cursor: pointer;
-  transition: background-color 0.14s ease, border-color 0.14s ease;
+  transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
 }
+.au-check input:hover { border-color: var(--au-blue-bright); }
 
-/* The tick is drawn, not typed — a glyph would inherit the body face and
-   sit off-center at 15px. */
 .au-check input:checked {
-  border-color: var(--au-brass);
-  background-color: var(--au-brass);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.4 5.2 3.9 7.8 8.6 2.4' fill='none' stroke='%230B1533' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  border-color: var(--au-blue);
+  background-color: var(--au-blue);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.4 5.2 3.9 7.8 8.6 2.4' fill='none' stroke='%23ffffff' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: center;
   background-size: 10px 10px;
+}
+.au-check input:checked:focus-visible {
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
 }
 
 .au-check label { cursor: pointer; }
 
 .au-check a {
   color: var(--au-chalk);
-  border-bottom: 1px solid var(--au-rule);
+  border-bottom: 1px solid var(--au-rule-strong);
+  transition: border-color 0.2s ease, color 0.2s ease;
 }
-.au-check a:hover { border-bottom-color: var(--au-graphite); }
+.au-check a:hover { border-bottom-color: var(--au-blue-bright); color: var(--au-blue-soft); }
 
-.au-consent { margin-top: 18px; }
-.au-consent .au-note { margin-left: 24px; }
+.au-consent { margin-top: 14px; }
+.au-consent .au-note { margin-left: 25px; }
 
 .au-link {
   background: none;
   border: 0;
   padding: 0;
   font-family: var(--au-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--au-graphite);
   cursor: pointer;
-  transition: color 0.16s ease;
+  transition: color 0.18s ease;
 }
-.au-link:hover { color: var(--au-chalk); }
+.au-link:hover { color: var(--au-blue-soft); }
 
 .au-reset {
   margin-top: 12px;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border: 1px solid var(--au-rule);
-  border-radius: 2px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.018);
   font-size: 13px;
   line-height: 1.55;
   color: var(--au-graphite);
 }
 
-/* --- Submit --------------------------------------------------------------- */
+/* --- Submit: the landing primary button ----------------------------------- */
 
 .au-submit {
   display: flex;
@@ -523,31 +784,40 @@
   justify-content: center;
   gap: 10px;
   width: 100%;
-  margin-top: 20px;
-  padding: 15px 22px;
-  border: 1px solid var(--au-brass);
-  border-radius: 2px;
-  background: var(--au-brass);
-  color: #241A02;
-  font-family: var(--au-mono);
-  font-size: 12px;
+  margin-top: 15px;
+  padding: 13px 22px;
+  border: 1px solid rgba(147, 197, 253, 0.55);
+  border-radius: 14px;
+  background: linear-gradient(180deg, #4f8df8, #2563eb);
+  color: #fff;
+  font-family: var(--au-body);
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  letter-spacing: -0.01em;
   cursor: pointer;
-  transition: background-color 0.18s ease, border-color 0.18s ease;
+  box-shadow:
+    0 12px 30px -14px rgba(37, 99, 235, 0.9),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
 }
 
-.au-submit:hover:not(:disabled) { background: #F0BC48; border-color: #F0BC48; }
+.au-submit:hover:not(:disabled) {
+  transform: translateY(-2px);
+  background: linear-gradient(180deg, #6aa0fb, #2f6ff0);
+  box-shadow:
+    0 18px 38px -14px rgba(37, 99, 235, 0.95),
+    inset 0 1px 0 rgba(255, 255, 255, 0.26);
+}
+.au-submit:active:not(:disabled) { transform: translateY(0); }
 
-.au-submit:disabled { cursor: wait; opacity: 0.6; }
+.au-submit:disabled { cursor: wait; opacity: 0.65; }
 
 .au-spin {
   flex: none;
   width: 13px;
   height: 13px;
-  border: 2px solid rgba(36, 26, 2, 0.28);
-  border-top-color: #241A02;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
   border-radius: 50%;
   animation: au-spin 0.7s linear infinite;
 }
@@ -557,8 +827,8 @@
 /* --- Demo access ---------------------------------------------------------- */
 
 .au-demo {
-  margin-top: 26px;
-  padding-top: 18px;
+  margin-top: 18px;
+  padding-top: 14px;
   border-top: 1px solid var(--au-rule);
 }
 
@@ -573,53 +843,60 @@
 
 .au-demo-note {
   font-family: var(--au-mono);
-  font-size: 10px;
-  color: var(--au-graphite);
+  font-size: 9.5px;
+  color: var(--au-graphite-2);
 }
 
 .au-demo-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 7px;
+  gap: 8px;
 }
 
 .au-chip {
   display: inline-flex;
   align-items: baseline;
   gap: 7px;
-  padding: 7px 11px;
+  padding: 8px 12px;
   border: 1px solid var(--au-rule);
-  border-radius: 2px;
-  background: transparent;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.02);
   color: var(--au-chalk);
   font-family: var(--au-body);
   font-size: 12.5px;
   cursor: pointer;
-  transition: border-color 0.16s ease, background-color 0.16s ease;
+  transition:
+    transform 0.18s ease,
+    border-color 0.18s ease,
+    background-color 0.18s ease,
+    box-shadow 0.18s ease;
 }
 
-.au-chip:hover { border-color: var(--au-graphite); background: rgba(237, 241, 251, 0.045); }
-
-.au-chip b {
-  font-weight: 500;
+.au-chip:hover {
+  transform: translateY(-2px);
+  border-color: rgba(96, 165, 250, 0.42);
+  background: rgba(59, 130, 246, 0.1);
+  box-shadow: 0 10px 22px -16px rgba(37, 99, 235, 0.7);
 }
+
+.au-chip b { font-weight: 500; }
 
 .au-chip span {
   font-family: var(--au-mono);
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 600;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--au-graphite);
+  color: var(--au-graphite-2);
 }
 
 .au-chip[aria-pressed='true'] {
-  border-color: var(--au-brass);
-  background: rgba(224, 168, 46, 0.08);
+  border-color: rgba(96, 165, 250, 0.55);
+  background: rgba(59, 130, 246, 0.14);
 }
-.au-chip[aria-pressed='true'] span { color: var(--au-brass); }
+.au-chip[aria-pressed='true'] span { color: var(--au-blue-soft); }
 
-/* --- Load sequence: the sheet inks in, then the block settles ------------- */
+/* --- Load sequence -------------------------------------------------------- */
 
 .au-rise {
   animation: au-rise 0.5s cubic-bezier(0.22, 0.8, 0.28, 1) backwards;
@@ -635,30 +912,23 @@
 
 /* --- Responsive ----------------------------------------------------------- */
 
-@media (max-width: 1040px) {
-  .au {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto 1fr;
-  }
-
-  /* The sheet stops carrying the pitch and becomes a header, so the form is
-     the first thing on screen — the only reason anyone opens this page. */
-  .au-sheet {
-    gap: 0;
-    padding: 18px clamp(20px, 5vw, 40px);
-    border-bottom: 1px solid var(--au-rule);
-  }
-  .au-sheet::before,
-  .au-sheet::after { display: none; }
-  .au-sheet-body,
-  .au-sheet-foot { display: none; }
-
-  .au-plate { border-left: 0; }
+@media (min-width: 1021px) {
+  .au-main { display: flex; align-items: center; }
 }
 
-@media (max-width: 480px) {
-  .au-brand .au-tag { display: none; }
-  .au-plate { padding: 30px 20px 44px; }
+@media (max-width: 1020px) {
+  .au-layout { grid-template-columns: minmax(0, 1fr); }
+  .au-sheet { min-height: 0; gap: 28px; }
+  .au-plate { height: auto; }
+}
+
+@media (max-width: 640px) {
+  .au { padding-inline: 8px; }
+  .au-top { padding-block: 14px; }
+  .au-top-tag { display: none; }
+  .au-h1 { font-size: clamp(34px, 10vw, 48px); }
+  .au-sheet-foot { grid-template-columns: minmax(0, 1fr); max-width: 400px; }
+  .au-plate { border-radius: 22px; padding: 22px 18px 28px; }
   .au-block { grid-template-columns: minmax(0, 1fr); }
   .au-cell--half { grid-column: 1 / -1; }
   .au-meter-bars i { width: 18px; }
@@ -670,4 +940,7 @@
   .au-rise { animation: none; }
   .au-spin { animation-duration: 1.6s; }
   .au * { transition-duration: 0.01ms !important; }
+  .au-submit:hover:not(:disabled),
+  .au-chip:hover,
+  .au-field:hover { transform: none; }
 }

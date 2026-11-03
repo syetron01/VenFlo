@@ -31,12 +31,6 @@ const TONE_TEXT = {
   red: 'text-venflo-red',
 };
 
-const TONE_TINT = {
-  green: 'bg-venflo-green-tint',
-  amber: 'bg-venflo-accent-light',
-  red: 'bg-venflo-red-tint',
-};
-
 function StatusIcon({ status }) {
   const Icon = STATUS_ICONS[status] || IconWarning;
   return <Icon size={15} className={TONE_TEXT[healthTone(status)]} />;
@@ -48,18 +42,18 @@ function CheckCard({ check }) {
   const impact = checkImpact(check);
 
   return (
-    <div className="bg-white rounded-xl border border-venflo-border p-5 flex flex-col">
+    <div className="flex flex-col rounded-[20px] border border-venflo-border bg-white p-5 shadow-[0_1px_2px_rgba(15,40,100,0.04),0_8px_24px_rgba(15,40,100,0.04)]">
       <div className="flex items-center gap-3">
-        <span className={`w-10 h-10 rounded-[12px] flex items-center justify-center flex-shrink-0 ${TONE_TINT[tone]} ${TONE_TEXT[tone]}`}>
+        <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-venflo-gray-100 text-venflo-gray-700">
           <CardIcon size={20} />
         </span>
-        <p className="text-[14.5px] font-bold text-venflo-blue-dark">{checkTitle(check)}</p>
+        <p className="text-[15px] font-bold text-venflo-blue-dark">{checkTitle(check)}</p>
       </div>
       <div className="flex items-center gap-2 mt-4">
         <StatusIcon status={check.status} />
-        <p className={`text-[13px] font-bold ${TONE_TEXT[tone]}`}>{checkStatusWord(check)}</p>
+        <p className={`text-[13px] font-semibold ${TONE_TEXT[tone]}`}>{checkStatusWord(check)}</p>
       </div>
-      <p className="text-[12.5px] text-venflo-text-soft mt-1.5 leading-relaxed flex-1">{checkSentence(check)}</p>
+      <p className="mt-2 flex-1 text-[12.5px] leading-relaxed text-venflo-gray-700">{checkSentence(check)}</p>
       {impact && (
         <div className="mt-3 pt-3 border-t border-venflo-border">
           <p className="text-[12px] text-venflo-gray-700 leading-relaxed">{impact.copy}</p>
@@ -133,7 +127,7 @@ export default function PlatformHealthOverview({ report, status, error, onRefres
     <section className="space-y-3" aria-live="polite">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
-          <h2 className="text-[18px] font-bold text-venflo-blue-dark" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Platform Health</h2>
+          <h2 className="text-[20px] font-bold text-venflo-blue-dark" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Platform Health</h2>
           <p className="text-[12.5px] text-venflo-text-soft mt-1">Admin-only, read-only checks of the API, database, and Fire Code rule loading.</p>
         </div>
         {onRefresh && (
@@ -141,12 +135,13 @@ export default function PlatformHealthOverview({ report, status, error, onRefres
             onClick={onRefresh}
             disabled={loading}
             aria-busy={loading}
-            className={`px-4 py-2.5 rounded-full text-[12px] font-bold transition-colors ${
+            className={`inline-flex h-9 items-center gap-2 rounded-lg px-4 text-[12px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue focus-visible:ring-offset-2 ${
               loading
-                ? 'bg-venflo-gray-300 text-venflo-gray-500 cursor-not-allowed'
-                : 'bg-venflo-blue text-white hover:bg-venflo-blue-light'
+                ? 'cursor-not-allowed bg-venflo-gray-200 text-venflo-gray-500'
+                : 'bg-venflo-blue text-white hover:bg-venflo-blue-light active:bg-venflo-blue-dark'
             }`}
           >
+            {loading && <span aria-hidden="true" className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current/30 border-t-current" />}
             {buttonLabel}
           </button>
         )}
@@ -168,13 +163,17 @@ export default function PlatformHealthOverview({ report, status, error, onRefres
         <div className="space-y-1">
           <div className="flex items-center gap-2 flex-wrap">
             <StatusIcon status={summaryStatus} />
-            <p className={`text-[14px] font-bold ${TONE_TEXT[summaryTone]}`}>{summaryLine}</p>
+            <p className={`text-[14px] font-semibold ${TONE_TEXT[summaryTone]}`}>{summaryLine}</p>
             {stale && (
-              <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-venflo-accent-light text-venflo-accent">
+              <span className="ml-1 inline-flex items-center gap-1.5 rounded-full bg-venflo-accent-light px-2.5 py-1 text-[11px] font-semibold text-[#8A5A00]">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="12" r="8.5" stroke="currentColor" strokeWidth="1.7" />
+                  <path d="M12 7.5V12l3 2" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+                </svg>
                 Stale data
               </span>
             )}
-            <p className="ml-auto text-right text-[11.5px] text-venflo-text-soft">
+            <p className="ml-auto text-right text-[11.5px] text-venflo-gray-700">
               {summarySubline}
             </p>
           </div>

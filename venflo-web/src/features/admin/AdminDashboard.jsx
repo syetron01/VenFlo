@@ -49,33 +49,33 @@ export default function AdminDashboard() {
 
       {/* Stat cards — one long card divided into three equal sections. */}
       <div
-        className="grid grid-cols-1 divide-y divide-venflo-border overflow-hidden rounded-[20px] border border-venflo-border bg-white md:grid-cols-3 md:divide-x md:divide-y-0"
+        className="grid grid-cols-1 divide-y divide-venflo-gray-100 overflow-hidden rounded-[20px] border border-venflo-border bg-white md:grid-cols-3 md:divide-x md:divide-y-0"
         style={{ boxShadow: CARD_SHADOW }}
       >
         <div className="flex flex-col items-center justify-center px-5 py-6 text-center">
-          <p className="font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
+          <p className="font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.06em] text-venflo-gray-700">
             Active Users
           </p>
-          <p className="mt-2 text-[30px] font-bold leading-none tracking-[-0.02em] text-venflo-blue-dark">
+          <p className="mt-2 text-[30px] font-semibold leading-none tracking-[-0.02em] tabular-nums text-venflo-blue-dark">
             {activeUsers.length}
           </p>
         </div>
 
         <div className="flex flex-col items-center justify-center px-5 py-6 text-center">
-          <p className="font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
+          <p className="font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.06em] text-venflo-gray-700">
             Active Rules
           </p>
-          <p className="mt-2 text-[30px] font-bold leading-none tracking-[-0.02em] text-venflo-blue-dark">
+          <p className="mt-2 text-[30px] font-semibold leading-none tracking-[-0.02em] tabular-nums text-venflo-blue-dark">
             {fireCodeRules.length}
           </p>
         </div>
 
         <div className="flex flex-col items-center justify-center px-5 py-6 text-center">
-          <p className="font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
+          <p className="font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.06em] text-venflo-gray-700">
             Critical Logs
           </p>
           <div className="mt-2 flex items-center justify-center gap-3">
-            <p className="text-[30px] font-bold leading-none tracking-[-0.02em] text-venflo-red">{criticalLogs.length}</p>
+            <p className={`text-[30px] font-semibold leading-none tracking-[-0.02em] tabular-nums ${criticalLogs.length > 0 ? 'text-venflo-red' : 'text-venflo-blue-dark'}`}>{criticalLogs.length}</p>
             {criticalLogs.length > 0 && <LivePill tone="red">Needs review</LivePill>}
           </div>
         </div>
@@ -91,14 +91,14 @@ export default function AdminDashboard() {
             <h2 className="text-[16px] font-bold text-venflo-blue-dark">Recent Critical Logs</h2>
             <p className="mt-0.5 text-[11.5px] text-venflo-text-soft">{eventsTodayLabel(todayEvents)}</p>
           </div>
-          <Link to="/admin/logs" className="rounded-full border border-venflo-border px-3.5 py-1.5 text-[11.5px] font-semibold text-venflo-blue hover:bg-venflo-blue-tint">
+          <Link to="/admin/logs" className="inline-flex h-8 items-center rounded-lg border border-venflo-border px-3.5 text-[11.5px] font-semibold text-venflo-blue transition-colors hover:bg-venflo-blue-tint active:bg-venflo-navy-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue focus-visible:ring-offset-2">
             View All
           </Link>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left">
             <thead>
-              <tr className="bg-[#F4F8FF] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
+              <tr className="bg-venflo-gray-50 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-venflo-gray-700">
                 <th className="px-6 py-3">Timestamp</th>
                 <th className="px-6 py-3">Event</th>
                 <th className="px-6 py-3">Severity</th>
@@ -129,7 +129,13 @@ export default function AdminDashboard() {
               ))}
               {recentCritical.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-6 py-8 text-center text-[13px] text-venflo-text-soft">
+                  <td colSpan={5} className="px-6 py-12 text-center text-[13px] text-venflo-gray-700">
+                    <span className="mb-2 flex justify-center text-venflo-gray-300">
+                      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                        <path d="M12 3l9 16H3l9-16z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+                        <path d="M12 10v4M12 17h.01" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                      </svg>
+                    </span>
                     No critical logs.
                   </td>
                 </tr>
@@ -139,7 +145,7 @@ export default function AdminDashboard() {
         </div>
         <div className="flex items-center justify-between border-t border-venflo-border px-6 py-3.5">
           <p className="text-[11.5px] text-venflo-text-soft">Showing {recentCritical.length} of {criticalLogs.length} critical logs</p>
-          <Link to="/admin/logs" className="text-[12px] font-semibold text-venflo-blue hover:underline">Open System Logs →</Link>
+          <Link to="/admin/logs" className="text-[12px] font-semibold text-venflo-blue underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue">Open System Logs →</Link>
         </div>
       </div>
 

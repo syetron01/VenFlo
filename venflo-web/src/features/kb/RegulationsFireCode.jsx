@@ -6,6 +6,7 @@ import {
   IconBuilding, IconDoor, IconFireExtinguisher,
   IconDocument, IconUser, IconArrowRight,
 } from '../../components/icons/Icons';
+import TablePagination, { pageSlice } from '../../components/TablePagination';
 import {
   PageHeader, SearchField, TabStrip, Sheet, SheetHead, SheetSkeleton,
   Gauge, StatusMargin, DotLabel, Pill, Chevron, Empty, useSlashFocus,
@@ -587,7 +588,9 @@ function IconPinSolid({ size = 14, className = '' }) {
    Rows come from the rules the engine reads, so an admin who edits a
    load factor moves this table with it. */
 function OccupancyReference({ rows }) {
+  const [page, setPage] = useState(1);
   if (!rows || rows.length === 0) return null;
+  const pagedRows = pageSlice(rows, page);
   return (
     <Sheet>
       <div className="bg-venflo-blue px-4 sm:px-5 py-4 border-b border-venflo-blue text-white">
@@ -607,7 +610,7 @@ function OccupancyReference({ rows }) {
             </tr>
           </thead>
           <tbody className="divide-y divide-venflo-border">
-            {rows.map((row) => (
+            {pagedRows.map((row) => (
               <tr key={row.code} className="align-top hover:bg-[#FBFCFE] transition-colors">
                 <td className="px-5 py-3">
                   <p className="font-semibold text-venflo-gray-900">{row.label}</p>
@@ -630,6 +633,7 @@ function OccupancyReference({ rows }) {
             ))}
           </tbody>
         </table>
+        <TablePagination page={page} total={rows.length} onPageChange={setPage} />
       </div>
     </Sheet>
   );

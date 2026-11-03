@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import TablePagination, { pageSlice } from '../../components/TablePagination';
 import { useSelector, useDispatch } from 'react-redux';
 import { fetchProjectStats } from '../../store/projectSlice';
 import { projectApi } from '../../api/endpoints';
@@ -19,6 +20,8 @@ export default function VersionHistoryModal({ project, onClose }) {
   const { currentUser } = useSelector((state) => state.auth);
   const { projectStats } = useSelector((state) => state.projects);
   const stats = projectStats[project.Proj_ID] || [];
+  const [statsPage,setStatsPage]=useState(1);
+  const pagedStats=pageSlice(stats,statsPage);
   const isFree = currentUser?.User_Tier === 'free';
 
   const [loading, setLoading] = useState(true);
@@ -123,6 +126,7 @@ export default function VersionHistoryModal({ project, onClose }) {
               </p>
             </div>
           ) : (
+            <>
             <table className="w-full text-sm">
               <thead className="border-b border-venflo-gray-200 bg-venflo-gray-50">
                 <tr>
@@ -133,7 +137,7 @@ export default function VersionHistoryModal({ project, onClose }) {
                 </tr>
               </thead>
               <tbody>
-                {stats.map((v) => (
+                {pagedStats.map((v) => (
                   <tr key={v.version} className="border-b border-venflo-gray-100 align-top last:border-b-0">
                     <td className="px-4 py-3 font-medium">v{v.version}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-venflo-gray-500">
@@ -145,6 +149,8 @@ export default function VersionHistoryModal({ project, onClose }) {
                 ))}
               </tbody>
             </table>
+            <TablePagination page={statsPage} total={stats.length} onPageChange={setStatsPage} />
+            </>
           )}
         </div>
       </div>

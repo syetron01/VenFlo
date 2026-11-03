@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import TablePagination, { pageSlice } from '../../components/TablePagination';
 import { useDispatch, useSelector } from 'react-redux';
 import { fetchProjectStats } from '../../store/projectSlice';
 import { formatDate } from '../../utils/datetime';
@@ -74,6 +75,9 @@ export default function StatisticsPanel({ project, venueType, isFree, generating
   const prefs = useDateTimePrefs();
   const { projectStats } = useSelector((state) => state.projects);
   const stats = projectStats[project.Proj_ID];
+  const [statsPage,setStatsPage]=useState(1);
+  const statsList=stats||[];
+  const pagedStats=pageSlice(statsList,statsPage);
   const [loading, setLoading] = useState(!stats);
   const [loadFailed, setLoadFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -181,6 +185,7 @@ export default function StatisticsPanel({ project, venueType, isFree, generating
             </p>
           </div>
         ) : (
+          <>
           <table className="w-full text-sm">
             <thead className="border-b border-venflo-gray-200 bg-venflo-gray-50">
               <tr>
@@ -191,7 +196,7 @@ export default function StatisticsPanel({ project, venueType, isFree, generating
               </tr>
             </thead>
             <tbody>
-              {stats.map((v) => (
+              {pagedStats.map((v) => (
                 <tr key={v.version} className="border-b border-venflo-gray-100 align-top last:border-b-0">
                   <td className="px-4 py-3 font-medium">v{v.version}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-venflo-gray-500">
@@ -203,6 +208,8 @@ export default function StatisticsPanel({ project, venueType, isFree, generating
               ))}
             </tbody>
           </table>
+          <TablePagination page={statsPage} total={statsList.length} onPageChange={setStatsPage} />
+          </>
         )}
       </section>
 

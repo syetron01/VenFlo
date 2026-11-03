@@ -50,16 +50,25 @@ export default function AssetBehaviorEditor({ value, onChange }) {
         {numberField('Service time (seconds)', 'service_s', rules.zone === 'food' ? 12 : 10, 1, 120)}
       </div>}
       {role === 'dwell' && numberField('Visit time (seconds)', 'dwell_s', 120, 10, 1800)}
-      <div className="border-t border-venflo-border pt-3 space-y-1 text-[11.5px] leading-relaxed text-venflo-text-soft">
-        <p className="font-semibold text-venflo-text">What people do</p>
-        {role === 'barrier' && <p>People walk around it. It adds no seats, queue, or destination.</p>}
-        {role === 'seating' && <p>It offers up to {rules.seats ?? 1} seat(s) around its footprint. People start at these seats, return to them after activities, or settle into them after arrival. Crowded layouts can fit fewer seats.</p>}
-        {role === 'queue' && <p>{rules.zone === 'food' ? 'During Circulation, people assigned to food choose the nearest service point, wait in line, then return to their seat.' : 'During Arrival, people choose the nearest check-in point, wait in line, then move to their seat.'} One person is served every {rules.service_s ?? (rules.zone === 'food' ? 12 : 10)} seconds. Overflow waits nearby, and people may leave the line without service after a long wait.</p>}
-        {role === 'dwell' && <p>During Circulation, people assigned to browsing visit the booths and wait {rules.dwell_s ?? 120} seconds at each stop.</p>}
-        {role === 'attract' && <p>During Circulation, people assigned to the stage gather near the closest stage. Their share is set when a simulation is run.</p>}
-        {!role && <p>Older assets infer their activity from their name. Choose a role to make behavior predictable when this asset is placed.</p>}
-        {!known && <p>This saved behavior is not recognized by the editor. Choose a supported role to replace it.</p>}
-        <p>Every placed footprint blocks walking and may obstruct a door. The floor plan sets its size and position; the simulation setup sets how many people take each activity.</p>
+      <div className="border-t border-venflo-border pt-3 space-y-2 text-[12px] leading-relaxed text-venflo-text-soft">
+        {role === 'barrier' && <p className="text-venflo-text">People walk around it; it adds no seats, queue, or destination.</p>}
+        {role === 'seating' && <p className="text-venflo-text">Offers up to {rules.seats ?? 1} seats around its footprint.</p>}
+        {role === 'queue' && <p className="text-venflo-text">People wait in line and are served every {rules.service_s ?? (rules.zone === 'food' ? 12 : 10)} seconds.</p>}
+        {role === 'dwell' && <p className="text-venflo-text">People browse here and stay about {rules.dwell_s ?? 120} seconds.</p>}
+        {role === 'attract' && <p className="text-venflo-text">People gather near this stage during circulation.</p>}
+        {!role && <p className="text-venflo-text">Older assets infer their activity from their name.</p>}
+        {!known && <p className="text-venflo-text">This saved behavior is not recognized. Choose a supported role.</p>}
+        <details>
+          <summary className="cursor-pointer text-[12px] font-semibold text-venflo-blue">Learn more</summary>
+          <div className="mt-1.5 space-y-1.5 text-[12px] text-venflo-text-soft">
+            {role === 'seating' && <p>People start at these seats, return after activities, or settle into them after arrival. Crowded layouts can fit fewer seats.</p>}
+            {role === 'queue' && <p>{rules.zone === 'food' ? 'During Circulation, people assigned to food choose the nearest service point, wait in line, then return to their seat.' : 'During Arrival, people choose the nearest check-in point, wait in line, then move to their seat.'} Overflow waits nearby, and people may leave the line without service after a long wait.</p>}
+            {role === 'dwell' && <p>During Circulation, people assigned to browsing visit the booths and wait at each stop.</p>}
+            {role === 'attract' && <p>During Circulation, people assigned to the stage gather near the closest stage. Their share is set when a simulation is run.</p>}
+            {!role && <p>Choose a role to make behavior predictable when this asset is placed.</p>}
+            <p>Every placed footprint blocks walking and may obstruct a door. The floor plan sets its size and position; the simulation setup sets how many people take each activity.</p>
+          </div>
+        </details>
       </div>
     </div>
   );

@@ -5,6 +5,7 @@ import { commitRulesAsync, rollbackRuleAsync } from '../../store/adminSlice';
 import { fetchNotifications } from '../../store/notificationSlice';
 import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
+import TablePagination, { pageSlice } from '../../components/TablePagination';
 
 /* Safety metric categories (prototype layout) */
 const SAFETY_METRICS = [
@@ -28,6 +29,7 @@ export default function FireCodeRules() {
   const [showRollbackModal, setShowRollbackModal] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [showMetricsModal, setShowMetricsModal] = useState(false);
+  const [historyPage,setHistoryPage]=useState(1);
   const [committing, setCommitting] = useState(false);
   const [commitError, setCommitError] = useState('');
   const [toast, setToast] = useState('');
@@ -338,7 +340,7 @@ export default function FireCodeRules() {
                 </tr>
               </thead>
               <tbody>
-                {fireCodeRules.slice(0, 4).map((rule, i) => (
+                {pageSlice(fireCodeRules, historyPage).map((rule, i) => (
                   <tr key={rule.Frcode_ID} className="border-b border-venflo-border last:border-b-0">
                     <td className="px-4 py-3">
                       <span className="flex items-center gap-2">
@@ -353,6 +355,7 @@ export default function FireCodeRules() {
                 ))}
               </tbody>
             </table>
+            <TablePagination page={historyPage} total={fireCodeRules.length} onPageChange={setHistoryPage} />
             <div className="p-5 border-t border-venflo-border flex justify-end">
               <button onClick={() => setShowHistoryModal(false)} className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC]">Close</button>
             </div>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import TablePagination, { pageSlice } from '../../components/TablePagination';
 import { Btn, Eyebrow, Notice, PhotoCanvas, useMediaUrl } from './captureUi';
 import { CORNERS } from './captureFlow';
 
@@ -12,6 +13,9 @@ export default function CaptureResult({ capture, result, error, busy, active, on
                                         onGenerate, onApply, onTrace, onClearTrace,
                                         onReshoot, onStartOver }) {
   const [refining, setRefining] = useState(false);
+  const [measurePage,setMeasurePage]=useState(1);
+  const measurements=result?.measurements||[];
+  const pagedMeasurements=pageSlice(measurements,measurePage);
   const [wallPoints, setWallPoints] = useState([]);
 
   const traced = capture?.traced_walls || {};
@@ -210,7 +214,7 @@ export default function CaptureResult({ capture, result, error, busy, active, on
                   </tr>
                 </thead>
                 <tbody>
-                  {result.measurements.map((m, i) => (
+                  {pagedMeasurements.map((m, i) => (
                     <tr key={i} className="border-b border-venflo-gray-100 last:border-0">
                       <td className="px-4 py-1.5 capitalize">
                         {m.label}
@@ -231,6 +235,7 @@ export default function CaptureResult({ capture, result, error, busy, active, on
                   ))}
                 </tbody>
               </table>
+              <TablePagination page={measurePage} total={measurements.length} onPageChange={setMeasurePage} />
               <p className="px-4 pb-3 text-[11.5px] text-venflo-gray-500">
                 Struck-through readings never set a dimension. A wall shot at an
                 angle reads short, and one cut off by the edge of the frame was

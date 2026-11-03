@@ -47,6 +47,8 @@ export default function AdminVenueTemplateCanvasEditor({ venueType = null, onCan
   const [saveError, setSaveError] = useState('');
   const [saving, setSaving] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState(initialName);
   const [handMode, setHandMode] = useState(false);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const dialogRef = useRef(null);
@@ -96,6 +98,14 @@ export default function AdminVenueTemplateCanvasEditor({ venueType = null, onCan
   const changed = venue.dirty || name !== initialName || capacity !== initialCapacity;
   const capacityValid = capacity === '' || (Number.isInteger(Number(capacity)) && Number(capacity) > 0);
   const canSave = name.trim().length > 0 && capacityValid && Boolean(venue.draft?.floorplan) && !venue.pending && !saving;
+  const planWidth = Number(venue.draft?.width);
+  const planHeight = Number(venue.draft?.height);
+  const planSummary = Number.isFinite(planWidth) && Number.isFinite(planHeight) && planWidth > 0 && planHeight > 0
+    ? `${Math.round(planWidth)} × ${Math.round(planHeight)} m · ${Math.round(planWidth * planHeight)} m²`
+    : null;
+  const beginTitleEdit = () => { setTitleDraft(name); setEditingTitle(true); };
+  const commitTitle = () => { setName(titleDraft.trim()); setEditingTitle(false); };
+  const cancelTitle = () => { setTitleDraft(name); setEditingTitle(false); };
 
   const close = () => {
     if (saving) return;
@@ -181,19 +191,67 @@ export default function AdminVenueTemplateCanvasEditor({ venueType = null, onCan
   };
   return (
     <div ref={dialogRef} onKeyDown={trapTab} role="dialog" aria-modal="true" aria-labelledby="admin-venue-title" className="fixed inset-0 z-[100] flex flex-col bg-[#F4F6FB] text-venflo-text">
-      <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-venflo-border bg-white px-5 py-3 shadow-sm">
-        <div className="min-w-0 flex-1">
-          <p className="text-[10px] font-bold uppercase tracking-[0.13em] text-venflo-blue">System Admin / Venue templates</p>
-          <h2 id="admin-venue-title" className="text-lg font-bold">{isEdit ? 'Edit venue type' : 'Create venue type'}</h2>
+      <header className="sticky top-0 z-20 flex flex-wrap items-center gap-3 border-b border-venflo-border bg-white px-5 py-3 shadow-sm">
+        <span id="admin-venue-title" className="sr-only">{isEdit ? 'Edit venue type' : 'Create venue type'}</span>
+        <input type="text" value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Convention Hall" aria-hidden="true" tabIndex={-1} className="sr-only" />
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-2">
+          <div className="min-w-0 w-full sm:w-auto sm:max-w-[400px]">
+            <div className="group flex items-center gap-2">
+              <button type="button" onClick={close} aria-label="Back to display management" title="Back to display management" className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg text-venflo-text-soft transition-colors hover:bg-venflo-navy-tint hover:text-venflo-blue focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M15 6l-6 6 6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
+              </button>
+              {editingTitle ? (
+                <input
+                  autoFocus
+                  value={titleDraft}
+                  maxLength={150}
+                  onChange={(event) => setTitleDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') { event.preventDefault(); commitTitle(); }
+                    if (event.key === 'Escape') { event.preventDefault(); cancelTitle(); }
+                  }}
+                  onBlur={commitTitle}
+                  aria-label="Venue type name" placeholder="e.g. Convention Hall"
+                  className="h-9 w-full rounded-lg border border-venflo-border bg-white px-2.5 text-lg font-bold text-venflo-text outline-none focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/20"
+                />
+              ) : (
+                <h2 className="truncate text-lg font-bold text-venflo-text">{name || 'Untitled venue type'}</h2>
+              )}
+              {!editingTitle && (
+                <button type="button" onClick={beginTitleEdit} aria-label="Edit venue type name" title="Edit name" className="rounded p-1 text-venflo-text-soft opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-venflo-navy-tint hover:text-venflo-blue focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3zM13.5 7.5l3 3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="relative">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-venflo-text-soft"><circle cx="9" cy="8" r="2.5" stroke="currentColor" strokeWidth="1.6"/><path d="M4 19c0-2.8 2.2-5 5-5s5 2.2 5 5M16 7.5a2 2 0 0 1 0 4M17 19c0-2-.7-3.7-1.8-4.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>
+              <input
+                type="number"
+                min="1"
+                step="1"
+                value={capacity}
+                onChange={(event) => setCapacity(event.target.value)}
+                aria-label="Maximum capacity (guests)"
+                placeholder="Optional"
+                className="h-9 w-[150px] rounded-lg border border-venflo-border bg-white pl-8 pr-14 text-sm text-venflo-text outline-none focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/20"
+              />
+              <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-venflo-text-soft">guests</span>
+            </div>
+            {planSummary && <p className="text-[12px] text-venflo-text-soft">{planSummary}</p>}
+          </div>
         </div>
-        <label className="min-w-[190px] flex-[2] text-xs font-semibold">Template name
-          <input autoFocus value={name} maxLength={150} onChange={(event) => setName(event.target.value)} placeholder="e.g. Convention Hall" className="mt-1 w-full rounded-lg border border-venflo-border bg-white px-3 py-2 text-sm outline-none focus:border-venflo-blue" />
-        </label>
-        <label className="w-36 text-xs font-semibold">Maximum capacity
-          <input value={capacity} type="number" min="1" step="1" onChange={(event) => setCapacity(event.target.value)} placeholder="Optional" className="mt-1 w-full rounded-lg border border-venflo-border bg-white px-3 py-2 text-sm outline-none focus:border-venflo-blue" />
-        </label>
-        <button type="button" onClick={close} disabled={saving} className="rounded-lg border border-venflo-border px-4 py-2 text-sm font-semibold disabled:opacity-50">Cancel</button>
-        <button type="button" onClick={save} disabled={!canSave} className="rounded-lg bg-venflo-blue px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{saving ? 'Saving…' : isEdit ? 'Save changes' : 'Save template'}</button>
+
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <span className={`flex items-center gap-1.5 text-[11.5px] font-semibold ${changed ? 'text-venflo-accent' : 'text-venflo-green'}`}>
+            <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${changed ? 'bg-venflo-accent' : 'bg-venflo-green'}`} />
+            {changed ? 'Unsaved changes' : 'All changes saved'}
+          </span>
+          <button type="button" onClick={close} disabled={saving} className="h-9 rounded-lg border border-venflo-border px-4 text-[12.5px] font-semibold text-venflo-text transition-colors hover:bg-[#F7F8FC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue disabled:opacity-50">Cancel</button>
+          <button type="button" onClick={save} disabled={!canSave || !changed} className="h-9 rounded-lg bg-venflo-blue px-4 text-[12.5px] font-semibold text-white transition-colors hover:bg-venflo-blue-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50">{saving ? 'Saving…' : isEdit ? 'Save changes' : 'Save template'}</button>
+        </div>
       </header>
 
       {(saveError || !capacityValid) && <div role="alert" className="shrink-0 border-b border-red-200 bg-red-50 px-5 py-2 text-sm text-red-700">{saveError || 'Maximum capacity must be a positive whole number.'}</div>}
@@ -219,8 +277,7 @@ export default function AdminVenueTemplateCanvasEditor({ venueType = null, onCan
             <button type="button" onClick={fit} className="rounded-lg px-2.5 py-2 text-xs font-semibold">Fit</button>
           </div>
         </div>
-        <aside className="flex min-h-0 w-full shrink-0 flex-col border-t border-venflo-border bg-white lg:w-[360px] lg:border-l lg:border-t-0" aria-label="Venue structure inspector">
-          <div className="border-b border-venflo-border px-4 py-3"><h3 className="text-sm font-bold">Venue structure</h3><p className="text-xs text-venflo-text-soft">Draw rooms and fixed features. Event furniture is added by planners.</p></div>
+        <aside className="flex min-h-0 w-full shrink-0 flex-col border-t border-venflo-border bg-white lg:w-[340px] lg:border-l lg:border-t-0" aria-label="Venue structure inspector">
           {venue.panel}
         </aside>
       </div>

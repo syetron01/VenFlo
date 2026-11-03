@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import { formatDateTime } from '../../utils/datetime';
+import TablePagination, { pageSlice } from '../../components/TablePagination';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 
 function sourceLabel(report) {
@@ -20,6 +22,8 @@ function sourceLabel(report) {
 
 export default function ReportHistory({ items = [], status = 'idle', error, onRetry, onDownload }) {
   const prefs = useDateTimePrefs();
+  const [page,setPage]=useState(1);
+  const paged=pageSlice(items,page);
 
   return (
     <section className="mt-5" aria-label="Generated reports">
@@ -70,7 +74,7 @@ export default function ReportHistory({ items = [], status = 'idle', error, onRe
               </tr>
             </thead>
             <tbody>
-              {items.map((r) => (
+              {paged.map((r) => (
                 <tr key={r.Rprt_ID} className="border-b border-venflo-gray-100 last:border-b-0">
                   <td className="px-4 py-3 font-medium">{r.Rprt_Type === 'Flow Analytics' ? 'Heat Map' : r.Rprt_Type}</td>
                   <td className="px-4 py-3">{r.Rprt_Format}</td>
@@ -90,6 +94,9 @@ export default function ReportHistory({ items = [], status = 'idle', error, onRe
               ))}
             </tbody>
           </table>
+        )}
+        {status !== 'loading' && status !== 'failed' && (
+          <TablePagination page={page} total={items.length} onPageChange={setPage} />
         )}
       </div>
     </section>

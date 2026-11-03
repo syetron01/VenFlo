@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import TablePagination, { pageSlice } from '../../components/TablePagination';
 const number = (value) => typeof value === 'number' && Number.isFinite(value)
   ? new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value) : '—';
 
@@ -10,12 +12,15 @@ const METRICS = {
 };
 
 export default function RunReliability({ analytics }) {
+  const [trialsPage,setTrialsPage]=useState(1);
   const provenance = analytics?.reproducibility;
   const trials = analytics?.trials;
   if (!provenance && !trials) return null;
   const config = provenance?.config || {};
   const seed = config.seed ?? provenance?.parameters?.seed;
   const rows = Object.entries(trials?.summary || {}).filter(([key]) => METRICS[key]);
+  const trialRecords=trials?.records||[];
+  const pagedTrials=pageSlice(trialRecords,trialsPage);
   return (
     <section aria-label="Run reliability" className="mt-4 min-w-0 border-t border-venflo-border pt-4 text-xs leading-relaxed text-venflo-text">
       <h3 className="text-sm font-bold">{trials ? 'Repeat-trial results' : 'Saved run settings'}</h3>
@@ -30,11 +35,12 @@ export default function RunReliability({ analytics }) {
               <th className="py-2 pr-3">Seed</th><th className="py-2 pr-3">Status</th>
               <th className="py-2 pr-3">Not placed</th><th className="py-2">Lost</th>
             </tr></thead>
-            <tbody>{trials.records.map((trial) => <tr key={trial.index} className="border-b border-venflo-border">
+            <tbody>{pagedTrials.map((trial) => <tr key={trial.index} className="border-b border-venflo-border">
               <td className="py-2 pr-3">{trial.seed}</td><td className="py-2 pr-3">{trial.quality.status}</td>
               <td className="py-2 pr-3">{number(trial.metrics.spawn_failed_count)}</td><td className="py-2">{number(trial.metrics.ejected_count)}</td>
             </tr>)}</tbody>
           </table>
+          <TablePagination page={trialsPage} total={trialRecords.length} onPageChange={setTrialsPage} />
         </div>
         {rows.length > 0 && <div className="mt-3 space-y-2">
           <p className="font-semibold">Ranges across complete trials</p>

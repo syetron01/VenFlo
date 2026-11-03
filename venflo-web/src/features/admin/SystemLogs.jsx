@@ -4,6 +4,7 @@ import { setLogFilters, flushLogs, updateAdminSettings } from '../../store/admin
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import { IconSearch } from '../../components/icons/Icons';
+import TablePagination from '../../components/TablePagination';
 
 const PAGE_SIZE = 10;
 
@@ -59,7 +60,6 @@ export default function SystemLogs() {
     return true;
   });
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const paged = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
 
@@ -196,24 +196,7 @@ export default function SystemLogs() {
         </div>
         {filtered.length === 0 && <p className="text-center py-8 text-venflo-text-soft text-sm">No logs match the current filters.</p>}
 
-        {/* Pagination footer */}
-        <div className="flex items-center justify-between px-4 py-3 border-t border-venflo-border">
-          <p className="text-[11.5px] text-venflo-text-soft">
-            Showing {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, filtered.length)} of {filtered.length} events
-          </p>
-          <div className="flex gap-1">
-            <button onClick={() => setPage(Math.max(1, page - 1))} disabled={page === 1}
-              className="px-2.5 py-1 text-[12px] font-semibold border border-venflo-border rounded disabled:opacity-40">‹</button>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).slice(0, 7).map((n) => (
-              <button key={n} onClick={() => setPage(n)}
-                className={`px-2.5 py-1 text-[12px] font-semibold border rounded ${
-                  n === page ? 'bg-venflo-blue text-white border-venflo-blue' : 'border-venflo-border'
-                }`}>{n}</button>
-            ))}
-            <button onClick={() => setPage(Math.min(totalPages, page + 1))} disabled={page === totalPages}
-              className="px-2.5 py-1 text-[12px] font-semibold border border-venflo-border rounded disabled:opacity-40">›</button>
-          </div>
-        </div>
+        <TablePagination page={page} total={filtered.length} pageSize={PAGE_SIZE} onPageChange={setPage} />
       </div>
 
       {/* Detail modal */}

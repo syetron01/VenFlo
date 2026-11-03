@@ -1,13 +1,12 @@
 import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import { fetchPlatformHealth } from '../../store/adminSlice';
 import PlatformHealthOverview from './PlatformHealthOverview';
 import { countLogsFromToday, eventsTodayLabel } from '../../utils/adminMetrics';
 
-/* Prototype-style pill + dot components */
 function LivePill({ children, tone = 'green' }) {
   const tones = {
     green: 'bg-venflo-green-tint text-venflo-green',
@@ -15,24 +14,24 @@ function LivePill({ children, tone = 'green' }) {
     amber: 'bg-venflo-accent-light text-venflo-accent',
   };
   return (
-    <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-full ${tones[tone]}`}>
-      <span className="w-1.5 h-1.5 rounded-full bg-current" />
+    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold ${tones[tone]}`}>
+      <span className="h-1.5 w-1.5 rounded-full bg-current" />
       {children}
     </span>
   );
 }
 
+const CARD_SHADOW = '0 1px 2px rgba(15,40,100,0.05), 0 8px 24px rgba(15,40,100,0.05)';
+
 export default function AdminDashboard() {
   const { users } = useSelector((state) => state.auth);
   const { systemLogs, platformHealth, healthStatus, healthError } = useSelector((state) => state.admin);
   const { fireCodeRules } = useSelector((state) => state.compliance);
-  const navigate = useNavigate();
   const dispatch = useDispatch();
   const dtPrefs = useDateTimePrefs();
 
   const activeUsers = users.filter((u) => u.User_Status === 'active');
   const criticalLogs = systemLogs.filter((l) => l.SysL_Severity === 'critical');
-  const flaggedUsers = users.filter((u) => u.User_Status === 'flagged');
   const recentCritical = criticalLogs.slice(0, 5);
   const todayEvents = countLogsFromToday(systemLogs);
 
@@ -40,14 +39,7 @@ export default function AdminDashboard() {
 
   return (
     <div className="space-y-6">
-      {/* Page head */}
-      <div>
-        <h1 className="text-[22px] font-bold text-venflo-gray-900" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>System Command Center</h1>
-        <p className="text-[13px] text-venflo-text-soft mt-0.5">Live platform health, access activity, and the modules that need your attention right now.</p>
-      </div>
-
-      {/* Platform health — real admin-only probes (API, database, Fire Code rules).
-          Unframed by design: the three checks are the only cards. */}
+      {/* Platform health — the primary dashboard surface. */}
       <PlatformHealthOverview
         report={platformHealth}
         status={healthStatus}
@@ -55,24 +47,44 @@ export default function AdminDashboard() {
         onRefresh={() => dispatch(fetchPlatformHealth())}
       />
 
-      {/* Stat cards — 3 (matches prototype) */}
-      <div className="grid grid-cols-3 gap-4">
-        <div className="bg-white rounded-xl border border-venflo-border p-5">
-          <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Active Users</p>
-          <div className="flex items-center gap-3 mt-1.5">
-            <p className="text-[28px] font-bold text-venflo-gray-900">{activeUsers.length}</p>
-          </div>
+      {/* Stat cards */}
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+        <div
+          className="relative overflow-hidden rounded-[20px] border border-venflo-border bg-white p-5"
+          style={{ boxShadow: CARD_SHADOW }}
+        >
+          <span aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-venflo-blue" />
+          <p className="font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
+            Active Users
+          </p>
+          <p className="mt-2 text-[30px] font-bold leading-none tracking-[-0.02em] text-venflo-blue-dark">
+            {activeUsers.length}
+          </p>
         </div>
-        <div className="bg-white rounded-xl border border-venflo-border p-5">
-          <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Active Rules</p>
-          <div className="flex items-center gap-3 mt-1.5">
-            <p className="text-[28px] font-bold text-venflo-gray-900">{fireCodeRules.length}</p>
-          </div>
+
+        <div
+          className="relative overflow-hidden rounded-[20px] border border-venflo-border bg-white p-5"
+          style={{ boxShadow: CARD_SHADOW }}
+        >
+          <span aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-venflo-green" />
+          <p className="font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
+            Active Rules
+          </p>
+          <p className="mt-2 text-[30px] font-bold leading-none tracking-[-0.02em] text-venflo-blue-dark">
+            {fireCodeRules.length}
+          </p>
         </div>
-        <div className="bg-white rounded-xl border border-venflo-border p-5">
-          <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Critical Logs</p>
-          <div className="flex items-center gap-3 mt-1.5">
-            <p className="text-[28px] font-bold text-venflo-red">{criticalLogs.length}</p>
+
+        <div
+          className="relative overflow-hidden rounded-[20px] border border-venflo-border bg-white p-5"
+          style={{ boxShadow: CARD_SHADOW }}
+        >
+          <span aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-venflo-red" />
+          <p className="font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
+            Critical Logs
+          </p>
+          <div className="mt-2 flex items-center gap-3">
+            <p className="text-[30px] font-bold leading-none tracking-[-0.02em] text-venflo-red">{criticalLogs.length}</p>
             {criticalLogs.length > 0 ? (
               <LivePill tone="red">Needs review</LivePill>
             ) : (
@@ -82,71 +94,63 @@ export default function AdminDashboard() {
         </div>
       </div>
 
-      {/* Jump to a Module */}
-      <div>
-        <h2 className="text-[15px] font-bold text-venflo-gray-900 mb-3">Jump to a Module</h2>
-        <div className="grid grid-cols-4 gap-4">
-          {[
-            { to: '/admin/logs', label: 'System Logs', desc: 'Full audit trail of admin and system-level activity, with export and filtering.', meta: eventsTodayLabel(todayEvents), metaTone: 'text-venflo-green' },
-            { to: '/admin/accounts', label: 'Manage Accounts', desc: 'Oversee system access and control user statuses for event safety and planning.', meta: `${flaggedUsers.length} flags need review`, metaTone: 'text-venflo-red' },
-            { to: '/admin/fire-code-rules', label: 'Fire Code Rules', desc: 'Configure occupancy limits, clearance thresholds, and RA 9514 compliance rules.', meta: `${fireCodeRules.length} active rules`, metaTone: 'text-venflo-green' },
-            { to: '/admin/display-management', label: 'Display Management', desc: 'Manage assets and venue templates available across every project.', meta: 'Assets & venue types', metaTone: 'text-venflo-green' },
-          ].map((m) => (
-            <div key={m.to} className="bg-white rounded-xl border border-venflo-border p-4 flex flex-col">
-              <p className="text-[14px] font-bold text-venflo-gray-900">{m.label}</p>
-              <p className="text-[12px] text-venflo-text-soft mt-1 leading-relaxed flex-1">{m.desc}</p>
-              <p className={`text-[11.5px] font-semibold mt-2 ${m.metaTone}`}>{m.meta}</p>
-              <button
-                onClick={() => navigate(m.to)}
-                className="mt-3 w-full py-2 bg-venflo-blue text-white rounded-lg text-[12px] font-bold hover:bg-venflo-blue-light transition-colors"
-              >
-                Launch Viewer
-              </button>
-            </div>
-          ))}
-        </div>
-      </div>
-
       {/* Recent Critical Logs */}
-      <div className="bg-white rounded-xl border border-venflo-border p-5">
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-[15px] font-bold text-venflo-gray-900">Recent Critical Logs</h2>
-          <Link to="/admin/logs" className="text-[12px] font-semibold text-venflo-blue hover:underline">View All</Link>
+      <div
+        className="overflow-hidden rounded-[20px] border border-venflo-border bg-white"
+        style={{ boxShadow: CARD_SHADOW }}
+      >
+        <div className="flex items-center justify-between px-6 py-4">
+          <div>
+            <h2 className="text-[16px] font-bold text-venflo-blue-dark">Recent Critical Logs</h2>
+            <p className="mt-0.5 text-[11.5px] text-venflo-text-soft">{eventsTodayLabel(todayEvents)}</p>
+          </div>
+          <Link to="/admin/logs" className="rounded-full border border-venflo-border px-3.5 py-1.5 text-[11.5px] font-semibold text-venflo-blue hover:bg-venflo-blue-tint">
+            View All
+          </Link>
         </div>
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left text-[11px] font-bold text-venflo-text-soft uppercase tracking-wider border-b border-venflo-border">
-              <th className="py-2.5 pr-3">Timestamp</th>
-              <th className="py-2.5 pr-3">Event</th>
-              <th className="py-2.5 pr-3">Severity</th>
-              <th className="py-2.5 pr-3">Source</th>
-              <th className="py-2.5">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {recentCritical.map((log) => (
-              <tr key={log.SysL_ID} className="border-b border-venflo-border last:border-b-0">
-                  <td className="py-2.5 pr-3 text-[12.5px]">{formatDateTime(log.SysL_CreatedAt, dtPrefs)}</td>
-                <td className="py-2.5 pr-3 text-[12.5px]">{log.SysL_Event}</td>
-                <td className="py-2.5 pr-3">
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-venflo-red">
-                    <span className="w-1.5 h-1.5 rounded-full bg-venflo-red" />
-                    {log.SysL_Severity === 'critical' ? 'Critical' : log.SysL_Severity}
-                  </span>
-                </td>
-                <td className="py-2.5 pr-3 text-[12.5px] text-venflo-text-soft">
-                  {log.SysL_Module}{log.SysL_IP ? ` — ${log.SysL_IP}` : ''}
-                </td>
-                <td className="py-2.5">
-                  <button onClick={() => setSelectedLog(log)} className="text-[12px] font-semibold text-venflo-blue hover:underline">
-                    View Details
-                  </button>
-                </td>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left">
+            <thead>
+              <tr className="bg-[#F4F8FF] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
+                <th className="px-6 py-3">Timestamp</th>
+                <th className="px-6 py-3">Event</th>
+                <th className="px-6 py-3">Severity</th>
+                <th className="px-6 py-3">Source</th>
+                <th className="px-6 py-3">Actions</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-        <div className="flex items-center justify-between mt-3 pt-3 border-t border-venflo-border">
+            </thead>
+            <tbody>
+              {recentCritical.map((log) => (
+                <tr key={log.SysL_ID} className="border-t border-venflo-border transition-colors hover:bg-[#F5F9FF]">
+                  <td className="px-6 py-3.5 text-[12.5px] text-venflo-text-soft">{formatDateTime(log.SysL_CreatedAt, dtPrefs)}</td>
+                  <td className="px-6 py-3.5 text-[13px] font-semibold text-venflo-blue-dark">{log.SysL_Event}</td>
+                  <td className="px-6 py-3.5">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-venflo-red-tint px-2.5 py-1 text-[10.5px] font-bold text-venflo-red">
+                      <span className="h-1.5 w-1.5 rounded-full bg-venflo-red" />
+                      {log.SysL_Severity === 'critical' ? 'Critical' : log.SysL_Severity}
+                    </span>
+                  </td>
+                  <td className="px-6 py-3.5 text-[12.5px] text-venflo-text-soft">
+                    {log.SysL_Module}{log.SysL_IP ? ` — ${log.SysL_IP}` : ''}
+                  </td>
+                  <td className="px-6 py-3.5">
+                    <button onClick={() => setSelectedLog(log)} className="text-[12px] font-semibold text-venflo-blue hover:underline">
+                      View Details
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {recentCritical.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="px-6 py-8 text-center text-[13px] text-venflo-text-soft">
+                    No critical logs.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className="flex items-center justify-between border-t border-venflo-border px-6 py-3.5">
           <p className="text-[11.5px] text-venflo-text-soft">Showing {recentCritical.length} of {criticalLogs.length} critical logs</p>
           <Link to="/admin/logs" className="text-[12px] font-semibold text-venflo-blue hover:underline">Open System Logs →</Link>
         </div>
@@ -156,23 +160,23 @@ export default function AdminDashboard() {
       {selectedLog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(14,23,64,0.55)' }}
           onClick={() => setSelectedLog(null)}>
-          <div className="bg-white rounded-xl w-[480px] max-h-[80vh] overflow-auto" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between p-5 border-b border-venflo-border">
-              <h3 className="text-[15px] font-bold text-venflo-gray-900">Log Details</h3>
+          <div className="w-[480px] max-h-[80vh] overflow-auto rounded-[20px] border border-venflo-border bg-white" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-venflo-border p-5">
+              <h3 className="text-[16px] font-bold text-venflo-blue-dark">Log Details</h3>
               <button onClick={() => setSelectedLog(null)} className="text-venflo-text-soft hover:text-venflo-gray-900">✕</button>
             </div>
-            <div className="p-5 space-y-2.5 text-[13px]">
+            <div className="space-y-2.5 p-5 text-[13px]">
               <div><span className="font-bold text-venflo-text-soft">Event:</span> <span className="text-venflo-gray-900">{selectedLog.SysL_Event}</span></div>
-                <div><span className="font-bold text-venflo-text-soft">Timestamp:</span> <span className="text-venflo-gray-900">{formatDateTime(selectedLog.SysL_CreatedAt, dtPrefs)}</span></div>
-              <div><span className="font-bold text-venflo-text-soft">Severity:</span> <span className="text-venflo-red font-semibold capitalize">{selectedLog.SysL_Severity}</span></div>
+              <div><span className="font-bold text-venflo-text-soft">Timestamp:</span> <span className="text-venflo-gray-900">{formatDateTime(selectedLog.SysL_CreatedAt, dtPrefs)}</span></div>
+              <div><span className="font-bold text-venflo-text-soft">Severity:</span> <span className="font-semibold capitalize text-venflo-red">{selectedLog.SysL_Severity}</span></div>
               <div><span className="font-bold text-venflo-text-soft">Module:</span> <span className="text-venflo-gray-900">{selectedLog.SysL_Module}</span></div>
               <div><span className="font-bold text-venflo-text-soft">IP Address:</span> <span className="text-venflo-gray-900">{selectedLog.SysL_IP || 'internal'}</span></div>
               {selectedLog.SysL_Detail && (
                 <div><span className="font-bold text-venflo-text-soft">Details:</span> <span className="text-venflo-gray-900">{selectedLog.SysL_Detail}</span></div>
               )}
             </div>
-            <div className="p-5 border-t border-venflo-border flex justify-end gap-3">
-              <button onClick={() => setSelectedLog(null)} className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC]">Close</button>
+            <div className="flex justify-end gap-3 border-t border-venflo-border p-5">
+              <button onClick={() => setSelectedLog(null)} className="rounded-full border border-venflo-border px-4 py-2 text-[12px] font-semibold text-venflo-text hover:bg-venflo-blue-tint">Close</button>
             </div>
           </div>
         </div>

@@ -48,22 +48,22 @@ function CheckCard({ check }) {
   const impact = checkImpact(check);
 
   return (
-    <div className="bg-white rounded-xl border border-venflo-border p-4 flex flex-col">
-      <div className="flex items-center gap-2.5">
-        <span className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${TONE_TINT[tone]} ${TONE_TEXT[tone]}`}>
-          <CardIcon size={17} />
+    <div className="bg-white rounded-xl border border-venflo-border p-5 flex flex-col">
+      <div className="flex items-center gap-3">
+        <span className={`w-10 h-10 rounded-[12px] flex items-center justify-center flex-shrink-0 ${TONE_TINT[tone]} ${TONE_TEXT[tone]}`}>
+          <CardIcon size={20} />
         </span>
-        <p className="text-[13.5px] font-bold text-venflo-gray-900">{checkTitle(check)}</p>
+        <p className="text-[14.5px] font-bold text-venflo-blue-dark">{checkTitle(check)}</p>
       </div>
-      <div className="flex items-center gap-2 mt-3">
+      <div className="flex items-center gap-2 mt-4">
         <StatusIcon status={check.status} />
-        <p className={`text-[12.5px] font-bold ${TONE_TEXT[tone]}`}>{checkStatusWord(check)}</p>
+        <p className={`text-[13px] font-bold ${TONE_TEXT[tone]}`}>{checkStatusWord(check)}</p>
       </div>
-      <p className="text-[11.5px] text-venflo-text-soft mt-1 leading-relaxed flex-1">{checkSentence(check)}</p>
+      <p className="text-[12.5px] text-venflo-text-soft mt-1.5 leading-relaxed flex-1">{checkSentence(check)}</p>
       {impact && (
-        <div className="mt-2 pt-2 border-t border-venflo-border">
-          <p className="text-[11.5px] text-venflo-gray-700 leading-relaxed">{impact.copy}</p>
-          <Link to={impact.to} className="inline-block mt-1.5 text-[11.5px] font-semibold text-venflo-blue hover:underline">
+        <div className="mt-3 pt-3 border-t border-venflo-border">
+          <p className="text-[12px] text-venflo-gray-700 leading-relaxed">{impact.copy}</p>
+          <Link to={impact.to} className="inline-block mt-2 text-[11.5px] font-semibold text-venflo-blue hover:underline">
             {impact.linkLabel} →
           </Link>
         </div>
@@ -133,15 +133,15 @@ export default function PlatformHealthOverview({ report, status, error, onRefres
     <section className="space-y-3" aria-live="polite">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
-          <h2 className="text-[15px] font-bold text-venflo-gray-900" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Platform Health</h2>
-          <p className="text-[11.5px] text-venflo-text-soft mt-0.5">Admin-only, read-only checks of the API, database, and Fire Code rule loading.</p>
+          <h2 className="text-[18px] font-bold text-venflo-blue-dark" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Platform Health</h2>
+          <p className="text-[12.5px] text-venflo-text-soft mt-1">Admin-only, read-only checks of the API, database, and Fire Code rule loading.</p>
         </div>
         {onRefresh && (
           <button
             onClick={onRefresh}
             disabled={loading}
             aria-busy={loading}
-            className={`px-4 py-2 rounded-lg text-[12px] font-bold transition-colors ${
+            className={`px-4 py-2.5 rounded-full text-[12px] font-bold transition-colors ${
               loading
                 ? 'bg-venflo-gray-300 text-venflo-gray-500 cursor-not-allowed'
                 : 'bg-venflo-blue text-white hover:bg-venflo-blue-light'
@@ -200,7 +200,7 @@ export default function PlatformHealthOverview({ report, status, error, onRefres
 
       {/* Check cards */}
       {hasReport && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
           {report.checks.map((check) => (
             <CheckCard key={check.id} check={check} />
           ))}
@@ -208,7 +208,7 @@ export default function PlatformHealthOverview({ report, status, error, onRefres
       )}
 
       {loading && !hasReport && !hasFreshError && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
           <SkeletonCard />
           <SkeletonCard />
           <SkeletonCard />

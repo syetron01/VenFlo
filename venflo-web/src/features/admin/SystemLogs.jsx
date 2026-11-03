@@ -5,25 +5,18 @@ import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import { countLogsFromToday } from '../../utils/adminMetrics';
 
-const PRESETS = ['All Activity', 'Failed Logins', 'Account Changes', 'Fire Code Edits', 'Critical Only', 'Last 24 Hours'];
 const PAGE_SIZE = 10;
 
-/* Declared above the component, not as a `const` inside it: the search filter
-   calls this while building the list, which is before any `const` declared
-   further down the component body has been initialised. It was inside and
-   crashed on the first keystroke with "Cannot access 'userName' before
-   initialization". Takes `users` explicitly now, so nothing depends on the
-   order of the component's declarations. */
 const userName = (users, id) => {
   if (!id) return 'unknown';
   if (id === 'system') return 'system';
-  const u = users.find((x) => x.User_ID === id);
-  return u ? `${u.User_FirstName} ${u.User_LastName}` : String(id);
+  const user = users.find((item) => item.User_ID === id);
+  return user ? `${user.User_FirstName} ${user.User_LastName}` : String(id);
 };
 
 export default function SystemLogs() {
   const dispatch = useDispatch();
-  const { systemLogs, logFilters, adminSettings } = useSelector((state) => state.admin);
+  const { systemLogs, logFilters } = useSelector((state) => state.admin);
   const { users } = useSelector((state) => state.auth);
   const dtPrefs = useDateTimePrefs();
   const [selectedLog, setSelectedLog] = useState(null);
@@ -71,19 +64,6 @@ export default function SystemLogs() {
 
   const criticalCount = systemLogs.filter((l) => l.SysL_Severity === 'critical').length;
 
-  const applyPreset = (preset) => {
-    if (preset === 'All Activity') {
-      dispatch(setLogFilters({ severity: '', module: '', dateRange: '', preset: '' }));
-    } else if (preset === 'Critical Only') {
-      dispatch(setLogFilters({ severity: 'critical', preset: 'Critical Only' }));
-    } else if (preset === 'Last 24 Hours') {
-      dispatch(setLogFilters({ dateRange: '24h', preset: 'Last 24 Hours', severity: '' }));
-    } else {
-      dispatch(setLogFilters({ preset, severity: '', module: '', dateRange: '' }));
-    }
-    setPage(1);
-  };
-
   const handleRefresh = () => {
     setRefreshing(true);
     setTimeout(() => setRefreshing(false), 700);
@@ -124,13 +104,6 @@ export default function SystemLogs() {
     }
   };
 
-  const isPresetActive = (p) => {
-    if (p === 'All Activity') return !logFilters.preset && !logFilters.severity && !logFilters.dateRange;
-    if (p === 'Critical Only') return logFilters.preset === 'Critical Only';
-    if (p === 'Last 24 Hours') return logFilters.preset === 'Last 24 Hours';
-    return logFilters.preset === p;
-  };
-
   return (
     <div className="space-y-5">
       {/* Page head + actions */}
@@ -155,92 +128,84 @@ export default function SystemLogs() {
         </div>
       </div>
 
-      {/* Stat cards */}
-      <div className="grid grid-cols-3 gap-4">
-        {/* "Ingestion Rate: 38 events/min" and "System Uptime: 99.98%" were
-            hardcoded — no metrics pipeline exists to produce them. */}
-        <div className="bg-white rounded-xl border border-venflo-border p-5">
-          <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Events Today</p>
-          <div className="flex items-center gap-3 mt-1.5">
-            <p className="text-[28px] font-bold text-venflo-gray-900">{countLogsFromToday(systemLogs)}</p>
-            <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-venflo-green-tint text-venflo-green">{criticalCount} critical</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Filter presets */}
-      <div className="flex gap-2 flex-wrap items-center">
-        {PRESETS.map((p) => (
-          <button key={p} onClick={() => applyPreset(p)}
-            className={`px-4 py-2 rounded-full text-[12px] font-semibold border transition-colors ${
-              isPresetActive(p) ? 'bg-venflo-blue text-white border-venflo-blue' : 'bg-white border-venflo-border text-venflo-text-soft hover:bg-[#F7F8FC]'
-            }`}>
-            {p}
-          </button>
-        ))}
-      </div>
-
       {/* Toolbar */}
       <div className="flex gap-3 flex-wrap items-center">
         <input type="text" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }}
           placeholder="Search logs by user, event, or IP address..."
-          className="px-3.5 py-2.5 border border-venflo-border rounded-lg text-[13px] w-80 outline-none focus:ring-2 focus:ring-venflo-blue" />
+          className="h-11 w-80 rounded-full border border-venflo-border px-4 text-[13px] outline-none focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/45" />
         <select value={logFilters.severity} onChange={(e) => { dispatch(setLogFilters({ severity: e.target.value })); setPage(1); }}
-          className="px-3 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none">
+          className="h-11 rounded-full border border-venflo-border px-4 text-[13px] outline-none focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/45">
           <option value="">All Severities</option>
           <option value="critical">Critical</option>
           <option value="warning">Warning</option>
           <option value="info">Info</option>
         </select>
         <select value={logFilters.module} onChange={(e) => { dispatch(setLogFilters({ module: e.target.value })); setPage(1); }}
-          className="px-3 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none">
+          className="h-11 rounded-full border border-venflo-border px-4 text-[13px] outline-none focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/45">
           <option value="">All Modules</option>
           {[...new Set(systemLogs.map((l) => l.SysL_Module))].map((m) => <option key={m} value={m}>{m}</option>)}
         </select>
         <select value={logFilters.dateRange} onChange={(e) => { dispatch(setLogFilters({ dateRange: e.target.value })); setPage(1); }}
-          className="px-3 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none">
+          className="h-11 rounded-full border border-venflo-border px-4 text-[13px] outline-none focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/45">
           <option value="">All Dates</option>
           <option value="today">Today</option>
           <option value="24h">Last 24 hours</option>
         </select>
+
+        <div
+          className="ml-auto flex items-center gap-3 rounded-2xl border border-venflo-border bg-white px-4 py-2.5"
+          style={{ boxShadow: '0 1px 2px rgba(15,40,100,0.05), 0 8px 24px rgba(15,40,100,0.05)' }}
+        >
+          <div>
+            <p className="font-['JetBrains_Mono'] text-[9px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
+              Events Today
+            </p>
+            <p className="mt-0.5 text-[20px] font-bold leading-none text-venflo-blue-dark">{countLogsFromToday(systemLogs)}</p>
+          </div>
+          <span className="rounded-full bg-venflo-red-tint px-2.5 py-1 text-[10px] font-bold text-venflo-red">
+            {criticalCount} critical
+          </span>
+        </div>
       </div>
 
       {/* Log table */}
-      <div className="bg-white rounded-xl border border-venflo-border overflow-hidden">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left text-[11px] font-bold text-venflo-text-soft uppercase tracking-wider bg-[#FBFBFD] border-b border-venflo-border">
-              <th className="px-4 py-3">Timestamp</th>
-              <th className="px-4 py-3">Event Type</th>
-              <th className="px-4 py-3">Severity</th>
-              <th className="px-4 py-3">User</th>
-              <th className="px-4 py-3">IP Address</th>
-            </tr>
-          </thead>
-          <tbody>
-            {paged.map((log) => (
-              <tr key={log.SysL_ID} className="border-b border-venflo-border last:border-b-0 hover:bg-[#FBFBFD] cursor-pointer"
-                onClick={() => setSelectedLog(log)}>
-                  <td className="px-4 py-3 text-[12.5px]">{formatDateTime(log.SysL_CreatedAt, dtPrefs)}</td>
-                <td className="px-4 py-3 text-[12.5px]">{log.SysL_Event}</td>
-                <td className="px-4 py-3">
-                  <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold ${
-                    log.SysL_Severity === 'critical' ? 'text-venflo-red' :
-                    log.SysL_Severity === 'warning' ? 'text-venflo-accent' : 'text-venflo-blue'
-                  }`}>
-                    <span className={`w-1.5 h-1.5 rounded-full ${
-                      log.SysL_Severity === 'critical' ? 'bg-venflo-red' :
-                      log.SysL_Severity === 'warning' ? 'bg-venflo-accent' : 'bg-venflo-blue'
-                    }`} />
-                    {log.SysL_Severity.charAt(0).toUpperCase() + log.SysL_Severity.slice(1)}
-                  </span>
-                </td>
-                <td className="px-4 py-3 text-[12.5px] text-venflo-text-soft">{userName(users, log.SysL_UserID)}</td>
-                <td className="px-4 py-3 text-[12.5px] text-venflo-text-soft font-mono">{log.SysL_IP || 'internal'}</td>
+      <div className="overflow-hidden rounded-[20px] border border-venflo-border bg-white" style={{ boxShadow: '0 1px 2px rgba(15,40,100,0.05), 0 8px 24px rgba(15,40,100,0.05)' }}>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left">
+            <thead>
+              <tr className="bg-[#F4F8FF] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
+                <th className="px-6 py-3">Timestamp</th>
+                <th className="px-6 py-3">Event Type</th>
+                <th className="px-6 py-3">Severity</th>
+                <th className="px-6 py-3">User</th>
+                <th className="px-6 py-3">IP Address</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {paged.map((log) => (
+                <tr key={log.SysL_ID} className="cursor-pointer border-t border-venflo-border transition-colors hover:bg-[#F5F9FF]"
+                  onClick={() => setSelectedLog(log)}>
+                  <td className="px-6 py-3.5 text-[12.5px] text-venflo-text-soft">{formatDateTime(log.SysL_CreatedAt, dtPrefs)}</td>
+                  <td className="px-6 py-3.5 text-[13px] font-semibold text-venflo-blue-dark">{log.SysL_Event}</td>
+                  <td className="px-6 py-3.5">
+                    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10.5px] font-bold ${
+                      log.SysL_Severity === 'critical' ? 'bg-venflo-red-tint text-venflo-red' :
+                      log.SysL_Severity === 'warning' ? 'bg-venflo-accent-light text-venflo-accent' : 'bg-venflo-navy-tint text-venflo-blue'
+                    }`}>
+                      <span className={`h-1.5 w-1.5 rounded-full ${
+                        log.SysL_Severity === 'critical' ? 'bg-venflo-red' :
+                        log.SysL_Severity === 'warning' ? 'bg-venflo-accent' : 'bg-venflo-blue'
+                      }`} />
+                      {log.SysL_Severity.charAt(0).toUpperCase() + log.SysL_Severity.slice(1)}
+                    </span>
+                  </td>
+                  <td className="px-6 py-3.5 text-[12.5px] text-venflo-text-soft">{userName(users, log.SysL_UserID)}</td>
+                  <td className="px-6 py-3.5 font-mono text-[12px] text-venflo-text-soft">{log.SysL_IP || 'internal'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
         {filtered.length === 0 && <p className="text-center py-8 text-venflo-text-soft text-sm">No logs match the current filters.</p>}
 
         {/* Pagination footer */}

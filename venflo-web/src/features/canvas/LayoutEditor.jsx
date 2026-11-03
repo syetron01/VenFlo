@@ -10,6 +10,7 @@ import { reportLayoutExitAsync } from '../../store/notificationSlice';
 import BlueprintVenue from './BlueprintVenue';
 import CanvasInteractionOverlay from './CanvasInteractionOverlay';
 import AssetPlacementChat from './AssetPlacementChat';
+import layoutAiBot from '../../assets/layoutAIbot.png';
 import SaveVersionModal from '../planner/SaveVersionModal';
 import { resolveVenueGeometry, fitsVenue, nearestValidPlacement, pointInOutline, hasAssetCollision } from '../../utils/venueGeometry';
 import useVenueStructure from './useVenueStructure';
@@ -72,15 +73,6 @@ function IconDrag() {
 function IconSearch() {
   return <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="1.6"/><path d="M21 21l-4.3-4.3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>;
 }
-function IconSpark({ size = 14, className = '' }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className}>
-      <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"
-        stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
 export default function LayoutEditor() {
   const { id } = useParams();
   const dispatch = useDispatch();
@@ -144,7 +136,7 @@ export default function LayoutEditor() {
   const projectMenuRef = useRef(null);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(() => Boolean(cachedTab?.inspectorOpen));
+  const [inspectorOpen, setInspectorOpen] = useState(() => cachedTab?.inspectorOpen ?? true);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [hoveredAssetId, setHoveredAssetId] = useState(null);
   const [dragInvalidId, setDragInvalidId] = useState(null);
@@ -1370,20 +1362,6 @@ export default function LayoutEditor() {
             <p className="text-[11px] text-venflo-text-soft px-1.5 py-2">No assets placed yet. Drag from the Asset panel.</p>
           )}
 
-          <div className="h-px bg-venflo-border my-2.5" />
-
-          <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.08em] uppercase mb-2">Selection</p>
-          {selection.length > 1 ? (
-            <p className="text-[11.5px] text-venflo-text-soft px-1.5">{selection.length} assets selected. Drag to move together. Shift-click to change the selection.</p>
-          ) : selectedPlacement && selectedAsset ? (
-            <div className="text-[11.5px] text-venflo-text-soft leading-relaxed px-1.5">
-              <span className="font-semibold text-venflo-text">{selectedAsset.Asset_Name}</span> selected.
-              {selectedPlacement.AsstP_Rotation ? ` Rotated ${selectedPlacement.AsstP_Rotation}°.` : ''}
-              <br />Drag to move, or edit in Properties tab.
-            </div>
-          ) : (
-            <p className="text-[11.5px] text-venflo-text-soft leading-relaxed px-1.5">Click an asset on the canvas to select it.</p>
-          )}
         </div>
 
           {/* CSS grid background — synced with Konva pan position */}
@@ -2043,7 +2021,27 @@ export default function LayoutEditor() {
 
         {/* Floating inspector: keep the three tabs visible when closed. */}
         <div id="editor-inspector" data-open={inspectorOpen} data-canvas-ui="" className="editor-inspector bg-white border border-venflo-blue rounded-xl flex flex-col overflow-hidden">
-          <div className="flex border-b border-venflo-blue bg-venflo-blue">
+          <div className="flex items-stretch border-b border-venflo-blue bg-venflo-blue">
+            <button
+              type="button"
+              onClick={() => setInspectorOpen((open) => !open)}
+              aria-expanded={inspectorOpen}
+              aria-controls="editor-inspector-content"
+              aria-label={inspectorOpen ? 'Hide inspector contents' : 'Show inspector contents'}
+              title={inspectorOpen ? 'Hide contents' : 'Show contents'}
+              className="flex w-9 flex-none items-center justify-center border-r border-white/25 text-white/80 hover:bg-white/10 hover:text-white cursor-pointer"
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                aria-hidden="true"
+                className={`transition-transform ${inspectorOpen ? '' : 'rotate-180'}`}
+              >
+                <path d="M15 6l-6 6 6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
             <button onClick={() => toggleInspector('venue')} aria-expanded={inspectorOpen && rightTab === 'venue'} aria-controls="editor-inspector-content"
               className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${inspectorOpen && rightTab === 'venue' ? 'text-white border-white' : 'text-white/70 border-transparent hover:text-white'}`}>
               Venue
@@ -2065,95 +2063,12 @@ export default function LayoutEditor() {
             {venue.panel}
           </>}
 
-          {/* ASSET TAB — always mounted, hidden while the other tabs are
-              active. The placement chat's transcript and per-message Undo live
-              in its own state, so unmounting on a routine trip to Properties
-              would silently discard them; `hidden` (display:none) removes the
-              tab from layout, focus and the accessibility tree. */}
+          {/* ASSET TAB — the browse catalogue only. The Layout Assistant lives
+              in its own floating panel so the two are no longer competing for
+              the same inspector height. */}
           <div className={`${rightTab === 'asset' ? 'flex' : 'hidden'} p-4 flex-1 flex flex-col min-h-0 overflow-hidden`}>
-            {/* Mode switch: Browse | Place with AI */}
-            <div role="tablist" aria-label="Asset mode" className="flex shrink-0 mb-3 p-1 rounded-lg bg-venflo-gray-100 border border-venflo-border">
-              <button
-                type="button"
-                role="tab"
-                id="asset-mode-browse"
-                aria-selected={assetMode === 'browse'}
-                aria-controls="asset-browse-view"
-                onClick={() => setAssetMode('browse')}
-                className={`flex-1 py-1.5 px-3 rounded-md text-[12px] font-semibold transition-all focus-visible:ring-2 focus-visible:ring-venflo-blue outline-none ${
-                  assetMode === 'browse'
-                    ? 'bg-white text-venflo-blue shadow-sm font-bold'
-                    : 'text-venflo-text-soft hover:text-venflo-text'
-                }`}
-              >
-                Browse
-              </button>
-              <button
-                type="button"
-                role="tab"
-                id="asset-mode-ai"
-                aria-selected={assetMode === 'ai'}
-                aria-controls="asset-ai-view"
-                onClick={() => setAssetMode('ai')}
-                className={`flex-1 py-1.5 px-3 rounded-md text-[12px] font-semibold transition-all flex items-center justify-center gap-1.5 focus-visible:ring-2 focus-visible:ring-venflo-blue outline-none ${
-                  assetMode === 'ai'
-                    ? 'bg-white text-venflo-blue shadow-sm font-bold'
-                    : 'text-venflo-text-soft hover:text-venflo-text'
-                }`}
-              >
-                <IconSpark size={13} />
-                Place with AI
-              </button>
-            </div>
-
-            {/* Place with AI view: full inspector height */}
-            <div
-              id="asset-ai-view"
-              role="tabpanel"
-              aria-labelledby="asset-mode-ai"
-              hidden={assetMode !== 'ai'}
-              inert={assetMode !== 'ai'}
-              className={`${assetMode === 'ai' ? 'flex flex-1 flex-col min-h-0 h-full' : 'hidden'}`}
-            >
-              <AssetPlacementChat
-                projectId={id}
-                locked={isFree}
-                onBeforeChange={flushEditor}
-                currentLayoutRevision={layoutRevision}
-                onAiApplied={({ messageId, undo: aiUndo, placements: aiPlacements, diff, summary, appliedRevision }) => {
-                  pushHistory({
-                    type: 'ai',
-                    messageId,
-                    undo: aiUndo,
-                    afterPlacements: aiPlacements,
-                    revision: appliedRevision,
-                  });
-                  setLayoutRevision(appliedRevision);
-
-                  const changedIds = (diff?.additions || []).map((a) => a.id).concat((diff?.moves || []).map((m) => m.id));
-                  if (changedIds.length > 0) {
-                    setAiHighlightedIds(new Set(changedIds));
-                    setTimeout(() => setAiHighlightedIds(new Set()), 3500);
-                  }
-                }}
-                onUndoTurn={() => {
-                  setLayoutRevision((r) => r + 1);
-                }}
-                onPreview={(previewData) => {
-                  setAiPreview(previewData);
-                }}
-              />
-            </div>
-
             {/* Browse catalog view: full inspector height */}
-            <div
-              id="asset-browse-view"
-              role="tabpanel"
-              aria-labelledby="asset-mode-browse"
-              hidden={assetMode !== 'browse'}
-              inert={assetMode !== 'browse'}
-              className={`${assetMode === 'browse' ? 'flex flex-1 flex-col min-h-0 h-full overflow-hidden' : 'hidden'}`}
-            >
+            <div id="asset-browse-view" className="flex flex-1 flex-col min-h-0 h-full overflow-hidden">
               <div className="h-full overflow-y-auto">
                 <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Search Assets</p>
                 <div className="relative mb-4">
@@ -2294,6 +2209,72 @@ export default function LayoutEditor() {
           </div>
         </div>
 
+      </div>
+
+      {/* Floating AI Layout Assistant: the preview buttons live in one place
+          now, so the Asset tab stays a catalogue and the assistant can keep its
+          transcript while the panel is closed. */}
+      <div className="fixed bottom-5 right-5 z-50 max-w-[calc(100vw-2.5rem)]">
+        {assetMode !== 'ai' && (
+          <button
+            type="button"
+            onClick={() => setAssetMode('ai')}
+            aria-label="Open AI Layout Assistant"
+            aria-expanded={false}
+            className="block rounded-[24px] transition-transform hover:-translate-y-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue motion-reduce:transition-none"
+          >
+            <img
+              src={layoutAiBot}
+              alt=""
+              className="h-32 w-32 object-contain"
+              style={{ filter: 'drop-shadow(0 14px 26px color-mix(in srgb, var(--color-venflo-blue) 38%, transparent))' }}
+            />
+          </button>
+        )}
+        <div
+          className={assetMode === 'ai'
+            ? 'w-[min(400px,calc(100vw-2.5rem))] h-[min(600px,calc(100dvh-2.5rem))] overflow-hidden rounded-2xl border border-venflo-border bg-white shadow-[0_18px_50px_rgba(24,42,84,0.22)]'
+            : 'hidden'}
+        >
+          <AssetPlacementChat
+            projectId={id}
+            locked={isFree}
+            onBeforeChange={flushEditor}
+            currentLayoutRevision={layoutRevision}
+            onAiApplied={({ messageId, undo: aiUndo, placements: aiPlacements, diff, summary, appliedRevision }) => {
+              pushHistory({
+                type: 'ai',
+                messageId,
+                undo: aiUndo,
+                afterPlacements: aiPlacements,
+                revision: appliedRevision,
+              });
+              setLayoutRevision(appliedRevision);
+
+              const changedIds = (diff?.additions || []).map((a) => a.id).concat((diff?.moves || []).map((m) => m.id));
+              if (changedIds.length > 0) {
+                setAiHighlightedIds(new Set(changedIds));
+                setTimeout(() => setAiHighlightedIds(new Set()), 3500);
+              }
+            }}
+            onUndoTurn={() => {
+              setLayoutRevision((r) => r + 1);
+            }}
+            onPreview={(previewData) => {
+              setAiPreview(previewData);
+            }}
+            headerActions={(
+              <button
+                type="button"
+                onClick={() => setAssetMode('browse')}
+                aria-label="Close layout assistant"
+                className="h-8 w-8 flex-shrink-0 rounded text-[16px] text-venflo-text-soft hover:bg-venflo-navy-tint hover:text-venflo-blue focus-visible:outline-2 focus-visible:outline-venflo-blue"
+              >
+                ×
+              </button>
+            )}
+          />
+        </div>
       </div>
 
       {/* ===== CLEAR CANVAS MODAL ===== */}

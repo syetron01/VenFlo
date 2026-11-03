@@ -1,9 +1,9 @@
 /**
- * The Layout Assistant, embedded in the Layout Editor's Asset tab (Place with AI mode).
+ * The Layout Assistant for the Layout Editor, opened from the floating
+ * layoutAIbot button at the bottom-right of the canvas.
  *
- * Shows only when Place with AI is selected, occupying full inspector height.
- * The nested expand/maximize controls and duplicate headers have been removed
- * in favor of a clean, dedicated view that leaves the canvas visible.
+ * The panel stays mounted while closed so its transcript and per-message Undo
+ * survive, and it leaves the canvas visible while the planner talks to it.
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -21,6 +21,7 @@ export default function AssetPlacementChat({
   onUndoTurn = null,
   onPreview = null,
   onTurn = null,
+  headerActions = null,
 }) {
   const dispatch = useDispatch();
   const focus = useSelector((s) => s.assistant.focus);
@@ -108,6 +109,7 @@ export default function AssetPlacementChat({
           onUndoTurn={onUndoTurn}
           onTurn={handleTurn}
           onBeforeChange={onBeforeChange}
+          headerActions={headerActions}
         />
       </div>
     </div>

@@ -402,13 +402,9 @@ html:has(.lv) { scroll-behavior: smooth; }
 .lv-brand-mark {
   display: grid;
   place-items: center;
-  width: 33px;
-  height: 33px;
-  border: 1px solid rgba(147, 197, 253, 0.4);
-  border-radius: 10px;
-  background: linear-gradient(145deg, rgba(96, 165, 250, 0.35), rgba(29, 78, 216, 0.18));
+  width: 41px;
+  height: 41px;
   color: #dbeafe;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 .lv-wordmark {
   font-family: var(--display);
@@ -527,8 +523,6 @@ html:has(.lv) { scroll-behavior: smooth; }
     inset 0 1px 0 rgba(255, 255, 255, 0.7);
 }
 .lv-theme-light .lv-brand-mark {
-  border-color: rgba(37, 99, 235, 0.25);
-  background: linear-gradient(145deg, #dbeafe, #eff6ff);
   color: #1d4ed8;
 }
 .lv-theme-light .lv-nav .lv-btn--ghost {
@@ -2483,7 +2477,7 @@ html:has(.lv) { scroll-behavior: smooth; }
   .lv { --gutter: 18px; }
   .lv-nav { min-height: 55px; padding: 7px 8px 7px 14px; }
   .lv-wordmark { font-size: 18px; }
-  .lv-brand-mark { width: 30px; height: 30px; }
+  .lv-brand-mark { width: 36px; height: 36px; }
 
   .lv-h1 { font-size: clamp(40px, 11vw, 66px); }
   .lv-hero { padding-top: 48px; }

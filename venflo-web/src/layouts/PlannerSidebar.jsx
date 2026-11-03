@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import PlannerAvatar from '../components/PlannerAvatar';
+import logoUrl from '../assets/logo.png';
 
 /* --------------------------------------------------------------------------
    Icons — inline so the sidebar owns no extra dependencies and every glyph
@@ -93,10 +94,7 @@ function IconChevrons({ direction = 'left', size = 18 }) {
 
 export function BrandShield({ size = 20 }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M12 2L3 7v6c0 5 4 8.5 9 9 5-.5 9-4 9-9V7l-9-5z" stroke="white" strokeWidth="1.6" strokeLinejoin="round" />
-      <path d="M9 12l2 2 4-4" stroke="white" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
+    <img src={logoUrl} alt="" width={size} height={size} className="brand-logo-img" aria-hidden="true" />
   );
 }
 

@@ -89,6 +89,20 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* VenFlo logo asset inside brand marks. The PNG is black line art, so it is
+   inverted on dark surfaces and left as-is in light themes. */
+.brand-logo-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: brightness(0) invert(1);
+}
+.lv-theme-light .brand-logo-img,
+.au-light .brand-logo-img {
+  filter: none;
+}
+
 .planner-topnav {
   min-height: 64px;
   padding: 0 32px;
@@ -145,12 +159,14 @@ body {
 .editor-layers { left: 16px; top: 96px; bottom: calc(var(--editor-toolbar-height, 48px) + 56px); width: 240px; max-width: calc(100% - 32px); }
 .editor-layers[data-open='false'] { display: none; }
 .editor-inspector { top: 16px; right: 16px; width: 320px; max-width: calc(100% - 32px); }
-.editor-inspector[data-open='true'] { bottom: calc(var(--editor-toolbar-height, 48px) + 56px); }
+/* Keep the Venue/Asset/Properties inspector clear of the floating Layout
+   Assistant (128px image + 20px offset + breathing room). */
+.editor-inspector[data-open='true'] { bottom: calc(128px + 20px + 16px); }
 .editor-toolbar {
   position: absolute; bottom: 28px; left: 50%; transform: translateX(-50%); z-index: 25;
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px;
   width: max-content; max-width: calc(100% - 32px); padding: 6px;
-  border: 1px solid var(--color-venflo-border); border-radius: 14px; background: white;
+  border: 1px solid var(--color-venflo-blue); border-radius: 14px; background: white;
   box-shadow: 0 6px 18px rgb(10 15 40 / 10%);
 }
 .editor-toolbar-tools { display: contents; }
@@ -203,21 +219,28 @@ h1, h2, h3, h4 {
 .toggle-switch {
   position: relative;
   display: inline-block;
-  width: 40px;
-  height: 22px;
+  width: 44px;
+  height: 24px;
   flex-shrink: 0;
 }
 .toggle-switch input {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  margin: 0;
   opacity: 0;
-  width: 0;
-  height: 0;
+  cursor: pointer;
 }
+.toggle-switch input:disabled { cursor: not-allowed; }
 .toggle-switch .toggle-bg {
   position: absolute;
   inset: 0;
   border-radius: 9999px;
-  transition: background-color 0.2s;
+  transition: background-color 0.2s, box-shadow 0.2s;
   background-color: #CBD0DE;
+  box-shadow: inset 0 0 0 1px rgb(15 23 56 / 6%);
 }
 .toggle-switch input:checked ~ .toggle-bg {
   background-color: var(--color-venflo-blue);
@@ -225,21 +248,29 @@ h1, h2, h3, h4 {
 .toggle-switch input:checked ~ .toggle-bg.locked {
   background-color: var(--color-venflo-green);
 }
+.toggle-switch input:focus-visible ~ .toggle-bg {
+  outline: 2px solid var(--color-venflo-blue);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-venflo-blue) 18%, transparent);
+}
 .toggle-switch .toggle-knob {
   position: absolute;
-  width: 16px;
-  height: 16px;
+  z-index: 1;
+  width: 18px;
+  height: 18px;
   top: 3px;
   left: 3px;
   border-radius: 50%;
   background: white;
+  box-shadow: 0 1px 3px rgb(15 23 56 / 25%);
   transition: transform 0.2s;
 }
 .toggle-switch input:checked ~ .toggle-knob {
-  transform: translateX(18px);
+  transform: translateX(20px);
 }
 .toggle-switch.disabled {
   cursor: not-allowed;
+  opacity: 0.6;
 }
 
 /* Status chips */

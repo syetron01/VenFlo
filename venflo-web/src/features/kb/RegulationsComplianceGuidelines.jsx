@@ -104,12 +104,6 @@ export default function RegulationsComplianceGuidelines() {
   };
 
   const isFiltered = query !== '' || filter !== 'all';
-  const shownCount = visibleStages.reduce((n, s) => n + s.visibleItems.length, 0);
-  const hint = total === 0
-    ? null
-    : isFiltered
-      ? `${shownCount} of ${total} steps match`
-      : `${total} steps across ${guidelineStages.length} stages · ${total - doneCount} outstanding`;
 
   const tabs = FILTERS.map((f) => ({
     key: f.key,
@@ -135,7 +129,6 @@ export default function RegulationsComplianceGuidelines() {
           onChange={setSearch}
           label="Search the compliance checklist"
           placeholder="Search steps — “extinguisher”, “FSEC”, “assembly point”"
-          hint={hint}
         />
         {guidelineStages.length > 0 && (
           <TabStrip tabs={tabs} active={filter} onSelect={setFilter} ariaLabel="Filter steps by state" />
@@ -205,27 +198,27 @@ export default function RegulationsComplianceGuidelines() {
    A single bar would say how far along you are; this says where you are. */
 function ProgressSummary({ stages, done, total, progress }) {
   return (
-    <div className="bg-white border border-venflo-border rounded-xl p-4 lg:w-[300px]">
+    <div className="bg-venflo-blue border border-venflo-blue rounded-xl p-4 text-white shadow-[0_10px_24px_-14px_color-mix(in_srgb,var(--color-venflo-blue)_70%,transparent)] lg:w-[300px]">
       <div className="flex items-baseline justify-between gap-3">
-        <p className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.16em] text-venflo-text-soft">
+        <p className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.16em] text-white/70">
           Filing progress
         </p>
-        <p className="font-mono text-[11px] tabular-nums text-venflo-text-soft">
-          <span className="font-semibold text-venflo-gray-900">{done}</span>/{total} steps
+        <p className="font-mono text-[11px] tabular-nums text-white/70">
+          <span className="font-semibold text-white">{done}</span>/{total} steps
         </p>
       </div>
 
       <div className="flex gap-1 mt-2.5" role="progressbar" aria-valuenow={progress} aria-valuemin={0}
         aria-valuemax={100} aria-label="Checklist progress">
         {stages.length === 0 ? (
-          <div className="flex-1 h-2 rounded-full bg-venflo-gray-100" />
+          <div className="flex-1 h-2 rounded-full bg-white/20" />
         ) : (
           stages.map((s) => {
             const stageDone = s.items.filter((i) => i.done).length;
             const pct = s.items.length === 0 ? 0 : (stageDone / s.items.length) * 100;
             const color = pct === 100 ? '#1E8E5A' : pct > 0 ? '#E0A82E' : '#EEF0F4';
             return (
-              <div key={s.id} className="flex-1 h-2 rounded-full bg-venflo-gray-100 overflow-hidden" title={`${s.stage} — ${stageDone}/${s.items.length}`}>
+              <div key={s.id} className="flex-1 h-2 rounded-full bg-white/20 overflow-hidden" title={`${s.stage} — ${stageDone}/${s.items.length}`}>
                 <div className="h-2 rounded-full reg-bar" style={{ width: `${Math.max(pct, pct > 0 ? 12 : 0)}%`, backgroundColor: color }} />
               </div>
             );
@@ -233,7 +226,7 @@ function ProgressSummary({ stages, done, total, progress }) {
         )}
       </div>
 
-      <p className="text-[11.5px] text-venflo-text-soft mt-2.5 leading-snug">
+      <p className="text-[11.5px] text-white/75 mt-2.5 leading-snug">
         {total === 0
           ? 'No steps loaded yet.'
           : done === total
@@ -253,15 +246,9 @@ function StageSheet({ stage, index, onToggle }) {
 
   return (
     <Sheet>
-      <div className="flex items-start gap-3.5 px-4 sm:px-5 py-4 border-b border-venflo-border bg-[#FAFBFD]">
+      <div className="flex items-start gap-3.5 px-4 sm:px-5 py-4 border-b border-venflo-border bg-venflo-blue-tint/70">
         <div
-          className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 font-mono text-[13px] font-semibold tabular-nums border ${
-            complete
-              ? 'bg-venflo-green-tint border-venflo-green/40 text-venflo-green'
-              : stage.status === 'progress'
-                ? 'bg-white border-venflo-blue text-venflo-blue'
-                : 'bg-white border-venflo-border text-venflo-gray-300'
-          }`}
+          className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 font-mono text-[13px] font-semibold tabular-nums border bg-venflo-blue border-venflo-blue text-white"
         >
           {complete ? (
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">

@@ -5,9 +5,9 @@ import {
   IconMonitor,
   IconSettings,
   IconShield,
-  IconShieldCheck,
   IconUser,
 } from '../components/icons/Icons';
+import logoUrl from '../assets/logo.png';
 import './PlannerShell.css';
 
 const NAV = [
@@ -62,7 +62,7 @@ export default function AdminSidebar({
       <div className="pl-brand">
         <NavLink to="/admin/dashboard" className="pl-brand-link" aria-label="VenFlo admin dashboard" onClick={handleNavigate}>
           <span className="pl-brand-mark">
-            <IconShieldCheck size={18} color="#FFFFFF" />
+            <img src={logoUrl} alt="" className="brand-logo-img" aria-hidden="true" />
           </span>
           <span className="pl-brand-text">
             <span className="pl-brand-name">VENFLO</span>

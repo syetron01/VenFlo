@@ -14,8 +14,7 @@ import aiFireCodeBot from '../../assets/AIfirecodebot.png';
  * a new conversation. Supporting rules and check details stay in Sources.
  */
 
-const COMPACT_HEIGHT = 'min(300px, 45vh)';
-const EXPANDED_HEIGHT = 'min(560px, 70vh)';
+
 
 const SUGGESTIONS = [
   'Why was my layout flagged?',
@@ -166,7 +165,7 @@ export default function ComplianceChat({ projectId, open, onToggle, maximized, o
 
   return (
     <div className={open
-      ? 'w-[min(380px,calc(100vw-2.5rem))] max-h-[calc(100dvh-2.5rem)] overflow-y-auto min-w-0 rounded-2xl border border-venflo-border bg-white p-3 sm:p-4 shadow-[0_18px_50px_rgba(24,42,84,0.22)]'
+      ? `flex w-[min(400px,calc(100vw-2.5rem))] ${maximized ? 'h-[min(760px,calc(100dvh-2.5rem))]' : 'h-[min(600px,calc(100dvh-2.5rem))]'} min-w-0 flex-col overflow-hidden rounded-2xl border border-venflo-border bg-white p-3 sm:p-4 shadow-[0_18px_50px_rgba(24,42,84,0.22)]`
       : 'w-fit ml-auto'}>
       {!open ? (
         <button type="button" onClick={onToggle} aria-label="AI Chatbot for Fire Code Compliance" aria-expanded="false"
@@ -212,12 +211,11 @@ export default function ComplianceChat({ projectId, open, onToggle, maximized, o
           className="h-8 w-8 flex-shrink-0 rounded text-[16px] text-venflo-text-soft hover:bg-venflo-navy-tint hover:text-venflo-blue focus-visible:outline-2 focus-visible:outline-venflo-blue">×</button>
       </div>}
 
-      {open && <div id="compliance-chat-region">
-        <div className="overflow-hidden min-h-0">
-          <div className="flex flex-col pt-3 min-h-0">
+      {open && <div id="compliance-chat-region" className="flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="flex min-h-0 flex-1 flex-col pt-3">
             <div ref={transcriptRef}
-              className="min-w-0 overflow-y-auto pr-1 space-y-3"
-              style={{ maxHeight: maximized ? EXPANDED_HEIGHT : COMPACT_HEIGHT }}
+              className="min-h-0 min-w-0 flex-1 overflow-y-auto pr-1 space-y-3"
               role="log" aria-label="Compliance conversation" aria-live="polite" aria-relevant="additions text">
               {messages.length === 0 && !loading && (
                 <div className="text-[13px] text-venflo-text-soft bg-venflo-bg rounded-lg p-3 leading-relaxed">

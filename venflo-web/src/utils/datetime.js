@@ -18,11 +18,13 @@ export const DEFAULT_DATE_TIME_PREFS = {
 
 export const TIMEZONE_OPTIONS = [
   { value: 'Asia/Manila', label: 'GMT+8 Manila / Cebu' },
-  { value: 'Asia/Singapore', label: 'Asia/Singapore (UTC+8)' },
-  { value: 'Asia/Tokyo', label: 'Asia/Tokyo (UTC+9)' },
+  { value: 'Asia/Singapore', label: 'GMT+8 Singapore' },
+  { value: 'Asia/Tokyo', label: 'GMT+9 Tokyo' },
+  { value: 'Europe/London', label: 'GMT+0 London' },
+  { value: 'America/New_York', label: 'GMT-5 New York' },
 ];
 
-export const DATE_FORMAT_OPTIONS = ['Mon D, YYYY', 'MM/DD/YYYY', 'DD/MM/YYYY', 'YYYY-MM-DD'];
+export const DATE_FORMAT_OPTIONS = ['Mon D, YYYY', 'DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'];
 
 function toDate(value) {
   if (value == null) return null;

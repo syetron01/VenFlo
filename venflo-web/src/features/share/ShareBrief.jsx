@@ -571,18 +571,6 @@ export default function ShareBrief() {
         </div>
       )}
 
-      <section className="rounded-xl border border-venflo-border bg-white p-5">
-              <h2 className="text-[15px] font-bold text-venflo-gray-900">What viewers get</h2>
-        <ul className="mt-2.5 space-y-1.5 text-[12.5px] leading-relaxed text-venflo-text-soft">
-          <li>The event details: venue, event, date and room dimensions</li>
-          <li>Floor plan with every exit door keyed and marked on the drawing</li>
-          <li>Expected occupancy against the RA 9514 maximum for the floor area</li>
-          <li>The compliance percentage from the last check</li>
-        </ul>
-        <p className="mt-3 text-[11.5px] leading-relaxed text-venflo-text-soft">
-          The shared layout is view-only and carries no personal data, no asset costs and no project notes.
-        </p>
-      </section>
     </div>
   );
 }

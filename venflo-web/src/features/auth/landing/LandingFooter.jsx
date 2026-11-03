@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import Icon from './Icon';
+import logoUrl from '../../../assets/logo.png';
 
 const PRODUCT_LINKS = [
   { href: '#challenges', label: 'Challenges' },
@@ -23,7 +23,7 @@ export default function LandingFooter() {
           <div className="lv-footer-brand">
             <Link to="/" className="lv-brand" aria-label="VenFlo home">
               <span className="lv-brand-mark" aria-hidden="true">
-                <Icon name="layers" size={17} />
+                <img src={logoUrl} alt="" className="brand-logo-img" />
               </span>
               <span className="lv-wordmark">VenFlo</span>
             </Link>

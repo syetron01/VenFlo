@@ -182,7 +182,7 @@ export default function UploadVenue() {
   }
 
   return (
-    <div className="max-w-6xl mx-auto pb-12">
+    <div className="pb-12">
       <header className="mb-6">
         <Link to="/planner/projects"
           className="font-mono text-[11px] tracking-wider text-venflo-gray-500 hover:text-venflo-blue">

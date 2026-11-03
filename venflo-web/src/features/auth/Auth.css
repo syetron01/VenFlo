@@ -89,8 +89,6 @@ body:has(.au-light) { background: #f6f8fe; }
 }
 
 .au-light .au-brand-mark {
-  border-color: rgba(37, 99, 235, 0.25);
-  background: linear-gradient(145deg, #dbeafe, #eff6ff);
   color: #1d4ed8;
 }
 
@@ -249,14 +247,10 @@ body:has(.au-light) { background: #f6f8fe; }
 .au-brand-mark {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 42px;
+  height: 42px;
   flex: none;
-  border: 1px solid rgba(147, 197, 253, 0.4);
-  border-radius: 10px;
-  background: linear-gradient(145deg, rgba(96, 165, 250, 0.35), rgba(29, 78, 216, 0.18));
   color: #dbeafe;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 
 .au-top-tag {
@@ -757,6 +751,133 @@ body:has(.au-light) { background: #f6f8fe; }
   font-size: 13px;
   line-height: 1.55;
   color: var(--au-graphite);
+}
+
+/* --- Legal modal (Terms of Service / Privacy Policy) ---------------------- */
+
+.au-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(3, 6, 14, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+.au-modal-card {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100%);
+  max-height: min(80vh, 720px);
+  border: 1px solid var(--au-rule-strong);
+  border-radius: 18px;
+  background: var(--au-surface);
+  color: var(--au-chalk);
+  box-shadow: 0 30px 80px -24px rgba(0, 0, 0, 0.7);
+  overflow: hidden;
+}
+
+.au-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 22px 16px;
+  border-bottom: 1px solid var(--au-rule);
+}
+
+.au-modal-head h2 {
+  margin: 4px 0 0;
+  font-family: var(--au-display);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.au-modal-eyebrow {
+  margin: 0;
+  font-family: var(--au-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--au-blue-soft);
+}
+
+.au-modal-updated {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--au-graphite-2);
+}
+
+.au-modal-close {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--au-rule);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--au-graphite);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.16s ease, border-color 0.16s ease;
+}
+.au-modal-close:hover { color: var(--au-chalk); border-color: var(--au-rule-strong); }
+
+.au-modal-body {
+  padding: 18px 22px 8px;
+  overflow-y: auto;
+}
+
+.au-modal-intro {
+  margin: 0 0 16px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--au-graphite);
+}
+
+.au-modal-body section { margin-bottom: 16px; }
+.au-modal-body h3 {
+  margin: 0 0 5px;
+  font-family: var(--au-display);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--au-chalk);
+}
+.au-modal-body p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.62;
+  color: var(--au-graphite);
+}
+
+.au-modal-foot {
+  padding: 14px 22px 18px;
+  border-top: 1px solid var(--au-rule);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.au-modal-dismiss {
+  padding: 9px 20px;
+  border: 1px solid rgba(147, 197, 253, 0.55);
+  border-radius: 11px;
+  background: linear-gradient(180deg, #4f8df8, #2563eb);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.18s ease, transform 0.18s ease;
+}
+.au-modal-dismiss:hover { background: linear-gradient(180deg, #6aa0fb, #2f6ff0); transform: translateY(-1px); }
+
+.au-modal button:focus-visible {
+  outline: 2px solid var(--au-blue-bright);
+  outline-offset: 2px;
 }
 
 /* --- Submit: the landing primary button ----------------------------------- */

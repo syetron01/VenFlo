@@ -23,6 +23,13 @@ import { hasAssetCollision, placementsOverlap, resolveVenueGeometry } from '../.
 
 const CHECK_LABELS = { pass: 'Passed', fail: 'Flagged', warn: 'Needs review', not_evaluated: 'Not assessed' };
 
+/* Only the two assembly classifications VenFlo enforces, shown in plain
+   language. The engine still keys on A-1 / A-2. */
+const OCCUPANCY_OPTION_LABELS = {
+  'A-1': 'Concentrated assembly, no fixed seats',
+  'A-2': 'Less concentrated assembly',
+};
+
 export default function ConstraintAnalysis() {
   const { id } = useParams();
   const dispatch = useDispatch();
@@ -598,7 +605,9 @@ export default function ConstraintAnalysis() {
                     </option>
                   )}
                   {occClasses.length
-                    ? occClasses.map((c) => <option key={c.code} value={c.code}>{c.label}</option>)
+                    ? occClasses
+                      .filter((c) => OCCUPANCY_OPTION_LABELS[c.code])
+                      .map((c) => <option key={c.code} value={c.code}>{OCCUPANCY_OPTION_LABELS[c.code]}</option>)
                     : <option value={occClass}>Loading classifications…</option>}
                 </select>
                 {/* The factor is the whole point of the choice — show what it costs

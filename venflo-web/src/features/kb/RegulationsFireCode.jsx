@@ -8,7 +8,7 @@ import {
 } from '../../components/icons/Icons';
 import {
   PageHeader, SearchField, TabStrip, Sheet, SheetHead, SheetSkeleton,
-  Gauge, StatusMargin, DotLabel, Pill, Chevron, Empty, Disclosure, useSlashFocus,
+  Gauge, StatusMargin, DotLabel, Pill, Chevron, Empty, useSlashFocus,
 } from './regParts';
 
 /* ─────────────────────────────────────────────────────────────
@@ -198,12 +198,6 @@ export default function RegulationsFireCode() {
     try { await dispatch(runCheckAsync(projectId)); } finally { setRunning(false); }
   };
 
-  const hint = kbArticles.length === 0
-    ? null
-    : isFiltered
-      ? `${filtered.length} of ${kbArticles.length} rules match`
-      : `${kbArticles.length} rules · ${kbArticles.filter((a) => a.metric).length} checked automatically`;
-
   const tabs = [
     { key: 'All', label: 'All chapters', count: kbArticles.length },
     ...chapters.map((c) => ({ key: c.name, label: c.name, count: c.count })),
@@ -221,7 +215,6 @@ export default function RegulationsFireCode() {
             projects={projects}
             projectId={projectId}
             onSelect={setProjectId}
-            summary={summary}
             running={running}
             onRun={runCheck}
           />
@@ -229,20 +222,42 @@ export default function RegulationsFireCode() {
       />
 
       <div className="space-y-3.5">
-        <SearchField
-          inputRef={searchRef}
-          value={search}
-          onChange={setSearch}
-          label="Search fire code references"
-          placeholder="Search by rule, section, or what you are trying to fix — “aisle”, “exit width”, “how many exits”"
-          hint={hint}
-        />
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <SearchField
+              inputRef={searchRef}
+              value={search}
+              onChange={setSearch}
+              label="Search fire code references"
+              placeholder="Search by rule, section, or what you are trying to fix — “aisle”, “exit width”, “how many exits”"
+            />
+          </div>
+          <details className="relative flex-shrink-0">
+            <summary
+              aria-label="Where these rules come from"
+              title="Where these rules come from"
+              className="flex h-11 w-11 cursor-pointer list-none items-center justify-center rounded-lg border border-venflo-border bg-white text-venflo-text-soft transition-colors hover:border-venflo-blue/40 hover:text-venflo-blue focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue [&::-webkit-details-marker]:hidden"
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.7" />
+                <path d="M9.6 9.2a2.5 2.5 0 114.2 1.9c-.8.7-1.5 1.2-1.5 2.4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+                <circle cx="12" cy="16.8" r="1" fill="currentColor" />
+              </svg>
+            </summary>
+            <div className="absolute right-0 top-full z-30 mt-2 w-[min(360px,calc(100vw-3rem))] rounded-xl border border-venflo-border bg-white p-4 shadow-[0_16px_40px_rgba(15,40,100,0.16)]">
+              <p className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.16em] text-venflo-text-soft">
+                Where these figures come from
+              </p>
+              <ProvenanceDetails />
+            </div>
+          </details>
+        </div>
         {chapters.length > 0 && (
           <TabStrip tabs={tabs} active={chapter} onSelect={setChapter} ariaLabel="Filter by chapter" />
         )}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5 items-start">
+      <div className="space-y-5">
         <div className="space-y-4">
           {loading && <SheetSkeleton />}
 
@@ -305,20 +320,13 @@ export default function RegulationsFireCode() {
           )}
         </div>
 
-        {/* ── Right rail ──
-            The rail scrolls as one region rather than nesting a capped list
-            inside a pinned panel: a sticky block taller than the viewport puts
-            its own footer out of reach. */}
-        <div className="lg:sticky lg:top-6 self-start space-y-4 lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto lg:pr-0.5">
-          <VerdictPanel
-            projects={projects}
-            project={project}
-            summary={summary}
-            running={running}
-            onRun={runCheck}
-          />
-          <VerificationLegend />
-        </div>
+        <VerdictPanel
+          projects={projects}
+          project={project}
+          summary={summary}
+          running={running}
+          onRun={runCheck}
+        />
       </div>
     </div>
   );
@@ -327,17 +335,17 @@ export default function RegulationsFireCode() {
 /* ───────── Header control ─────────
    The project sits in the header because it changes what every row on
    the page means — it is not a rail-level preference. */
-function ProjectPicker({ projects, projectId, onSelect, summary, running, onRun }) {
+function ProjectPicker({ projects, projectId, onSelect, running, onRun }) {
   if (projects.length === 0) {
     return (
-      <div className="bg-white border border-venflo-border rounded-xl px-4 py-3.5 lg:w-[300px]">
-        <p className="text-[12.5px] font-bold text-venflo-gray-900">No project to measure yet</p>
-        <p className="text-[11.5px] text-venflo-text-soft mt-1 leading-relaxed">
+      <div className="bg-venflo-blue rounded-xl px-4 py-3.5 text-white shadow-[0_10px_24px_-14px_color-mix(in_srgb,var(--color-venflo-blue)_70%,transparent)] lg:w-[300px]">
+        <p className="text-[12.5px] font-bold text-white">No project to measure yet</p>
+        <p className="text-[11.5px] text-white/70 mt-1 leading-relaxed">
           Lay out a room and every rule here reports your own figures beside the code&rsquo;s.
         </p>
         <Link
           to="/planner/projects"
-          className="inline-flex items-center gap-1.5 text-[12px] font-bold text-venflo-blue hover:underline mt-2"
+          className="inline-flex items-center gap-1.5 text-[12px] font-bold text-white hover:underline mt-2"
         >
           Go to projects <IconArrowRight size={12} />
         </Link>
@@ -346,10 +354,10 @@ function ProjectPicker({ projects, projectId, onSelect, summary, running, onRun 
   }
 
   return (
-    <div className="bg-white border border-venflo-border rounded-xl p-3.5 lg:w-[300px]">
+    <div className="bg-venflo-blue rounded-xl p-3.5 text-white shadow-[0_10px_24px_-14px_color-mix(in_srgb,var(--color-venflo-blue)_70%,transparent)] lg:w-[300px]">
       <label
         htmlFor="verdict-project"
-        className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.16em] text-venflo-text-soft"
+        className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.16em] text-white/70"
       >
         Measuring against
       </label>
@@ -358,7 +366,7 @@ function ProjectPicker({ projects, projectId, onSelect, summary, running, onRun 
           id="verdict-project"
           value={projectId ?? ''}
           onChange={(e) => onSelect(Number(e.target.value))}
-          className="flex-1 min-w-0 bg-white border border-venflo-border rounded-lg px-2.5 h-9 text-[13px] font-semibold text-venflo-text outline-none focus:border-venflo-blue transition-colors"
+          className="flex-1 min-w-0 bg-white border border-white/25 rounded-lg px-2.5 h-9 text-[13px] font-semibold text-venflo-gray-900 outline-none focus:ring-2 focus:ring-white/60 transition-colors"
         >
           {projects.map((p) => (
             <option key={p.Proj_ID} value={p.Proj_ID}>{p.Proj_Name}</option>
@@ -367,9 +375,9 @@ function ProjectPicker({ projects, projectId, onSelect, summary, running, onRun 
         <button
           onClick={onRun}
           disabled={running || projectId == null}
-          className="flex-shrink-0 bg-venflo-blue text-white text-[12.5px] font-bold px-3.5 h-9 rounded-lg hover:bg-venflo-blue-light disabled:opacity-60 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue focus-visible:ring-offset-1"
+          className="flex-shrink-0 bg-white text-venflo-blue text-[12.5px] font-bold px-3.5 h-9 rounded-lg hover:bg-white/90 disabled:opacity-60 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-venflo-blue"
         >
-          {running ? 'Checking…' : summary ? 'Re-check' : 'Run check'}
+          {running ? 'Checking…' : 'Run check'}
         </button>
       </div>
     </div>
@@ -582,11 +590,10 @@ function OccupancyReference({ rows }) {
   if (!rows || rows.length === 0) return null;
   return (
     <Sheet>
-      <div className="px-4 sm:px-5 py-4 border-b border-venflo-border">
-        <h2 className="text-[14px] font-bold text-venflo-gray-900">Occupant load at a glance</h2>
-        <p className="text-[11.5px] text-venflo-text-soft mt-1 leading-relaxed max-w-[68ch]">
-          How the room is used decides the factor, not how big it is. These are the rules in force — edit
-          them in Fire Code Rules and this table moves with them.
+      <div className="bg-venflo-blue px-4 sm:px-5 py-4 border-b border-venflo-blue text-white">
+        <h2 className="text-[14px] font-bold text-white">Occupant load at a glance</h2>
+        <p className="text-[11.5px] text-white/70 mt-1 leading-relaxed">
+          How the room is used decides the factor, not how big it is — these are the rules in force, so edit them in Fire Code Rules and this table moves with them.
         </p>
       </div>
       <div className="overflow-x-auto">
@@ -638,28 +645,7 @@ function VerdictPanel({ projects, project, summary, running, onRun }) {
   const warning = checks.filter((c) => c.status === 'warn').length;
   const passing = checks.length - failing - warning;
 
-  if (score == null) {
-    return (
-      <div className="bg-venflo-blue rounded-xl p-5 text-white">
-        <p className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.16em] text-white/55">
-          Never checked
-        </p>
-        <h2 className="text-[15px] font-bold mt-2 leading-snug">
-          Measure {project?.Proj_Name || 'this layout'} against the code
-        </h2>
-        <p className="text-[11.5px] text-white/70 leading-relaxed mt-2">
-          The engine reports on every rule on this page and paints its verdict into the margin beside each one.
-        </p>
-        <button
-          onClick={onRun}
-          disabled={running}
-          className="w-full bg-white text-venflo-blue text-[13px] font-bold h-10 rounded-lg hover:bg-white/90 disabled:opacity-60 disabled:cursor-not-allowed transition-colors mt-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
-        >
-          {running ? 'Checking…' : 'Run check'}
-        </button>
-      </div>
-    );
-  }
+  if (score == null) return null;
 
   const scoreColor = score >= 90 ? '#1E8E5A' : score >= 70 ? '#E0A82E' : '#D33B3B';
 
@@ -715,7 +701,7 @@ function VerdictPanel({ projects, project, summary, running, onRun }) {
           disabled={running}
           className="w-full bg-venflo-blue text-white text-[12.5px] font-bold h-9 rounded-lg hover:bg-venflo-blue-light disabled:opacity-60 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue focus-visible:ring-offset-1"
         >
-          {running ? 'Checking…' : 'Run check again'}
+          {running ? 'Checking…' : 'Run check'}
         </button>
         {project && (
           <Link
@@ -743,14 +729,14 @@ function rank(status) {
   return status === 'fail' ? 0 : status === 'warn' ? 1 : 2;
 }
 
-/* ───────── Provenance legend ─────────
+/* ───────── Provenance details ─────────
    The library carries figures of four different standings. Saying which is
-   which is the difference between a reference and an assertion — but it is
-   reference material, so it opens on demand rather than holding the rail. */
-function VerificationLegend() {
+   which is the difference between a reference and an assertion — surfaced
+   from the help button beside the search field. */
+function ProvenanceDetails() {
   const order = ['confirmed', 'partial', 'design-rule', 'unverified'];
   return (
-    <Disclosure summary="Where these figures come from">
+    <>
       <p className="text-[11.5px] text-venflo-text-soft leading-relaxed mt-2.5">
         Every rule carries one of these standings. Not all of them are statute.
       </p>
@@ -768,6 +754,6 @@ function VerificationLegend() {
           </li>
         ))}
       </ul>
-    </Disclosure>
+    </>
   );
 }

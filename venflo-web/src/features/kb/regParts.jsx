@@ -100,7 +100,7 @@ export function SearchField({ inputRef, value, onChange, label, placeholder, hin
    not as a tray of loose pills. */
 export function TabStrip({ tabs, active, onSelect, ariaLabel }) {
   return (
-    <div className="border-b border-venflo-border overflow-x-auto" role="tablist" aria-label={ariaLabel}>
+    <div className="border-b border-venflo-border overflow-x-auto overflow-y-hidden" role="tablist" aria-label={ariaLabel}>
       <div className="flex gap-1 min-w-max">
         {tabs.map((tab) => {
           const isActive = tab.key === active;

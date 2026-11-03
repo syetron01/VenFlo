@@ -12,7 +12,7 @@
 
 import { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
-import Icon from './landing/Icon';
+import logoUrl from '../../assets/logo.png';
 import './Auth.css';
 
 const LANDING_THEME_KEY = 'venflo-landing-theme';
@@ -40,7 +40,7 @@ export function AuthShell({ sheet, eyebrow, title, deck, facts = [], children })
       <header className="au-top">
         <Link to="/" className="au-brand" aria-label="VenFlo — back to home">
           <span className="au-brand-mark" aria-hidden="true">
-            <Icon name="layers" size={17} />
+            <img src={logoUrl} alt="" className="brand-logo-img" />
           </span>
           <span className="au-wordmark">VenFlo</span>
         </Link>

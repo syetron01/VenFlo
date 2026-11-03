@@ -78,7 +78,7 @@ export default function Login() {
         <div className="au-head au-rise au-rise-1">
           <h2>Log in</h2>
           <p>
-            No account yet? <Link to="/register">Start a floor plan</Link>
+            No account yet? <Link to="/register">Create an account</Link>
           </p>
         </div>
 

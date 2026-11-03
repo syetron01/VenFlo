@@ -180,6 +180,15 @@ function IconInfo({ size = 13 }) {
   );
 }
 
+function IconCalendar({ size = 13 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="3.5" y="5" width="17" height="15" rx="2" {...stroke} />
+      <path d="M3.5 9.5h17M8 3v4M16 3v4" {...stroke} />
+    </svg>
+  );
+}
+
 /* ------------------------------------------------------------------- page */
 
 export default function Dashboard() {
@@ -242,7 +251,7 @@ export default function Dashboard() {
       {/* ===== Header: who you are, what needs you, and the way in ===== */}
       <header className="mb-6 flex flex-col items-start justify-between gap-4 min-[640px]:flex-row">
         <div className="min-w-0">
-          <h1 className="text-[24px] font-bold leading-tight text-venflo-blue-dark">
+          <h1 className="text-[24px] font-extrabold leading-tight text-venflo-blue-dark">
             {greeting()}
             {currentUser?.User_FirstName ? `, ${currentUser.User_FirstName}` : ''}.
           </h1>
@@ -250,8 +259,15 @@ export default function Dashboard() {
             <Triage total={active.length} attention={attention.length} unchecked={unchecked.length} loading={loading} />
           </p>
           {nextEvent && (
-            <p className="mt-2 font-['JetBrains_Mono'] text-[11px] font-medium uppercase tracking-[0.1em] text-venflo-text-soft">
-              Next event · {nextEvent.project.Proj_Name} · {whenLabel(nextEvent.days)}
+            <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
+              <span className="flex items-center gap-1.5 font-['JetBrains_Mono'] font-medium uppercase tracking-[0.1em] text-venflo-text-soft">
+                <IconCalendar />
+                Next event
+              </span>
+              <span className="font-semibold text-venflo-blue-dark">{nextEvent.project.Proj_Name}</span>
+              <span className="rounded-full bg-venflo-blue-tint px-2 py-0.5 font-semibold text-venflo-blue-dark">
+                {whenLabel(nextEvent.days) === 'today' ? 'Today' : whenLabel(nextEvent.days)}
+              </span>
             </p>
           )}
         </div>
@@ -268,7 +284,7 @@ export default function Dashboard() {
       </header>
 
       {/* ===== Overview ===== */}
-      <p className="mb-3 font-['JetBrains_Mono'] text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-text-soft">
+      <p className="mb-3 font-['JetBrains_Mono'] text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-gray-700">
         Overview
       </p>
       <div className="mb-7 grid grid-cols-1 gap-4 min-[640px]:grid-cols-2 min-[980px]:grid-cols-3">
@@ -292,7 +308,7 @@ export default function Dashboard() {
 
       {/* ===== Venues, worst first ===== */}
       <div className="mb-3 flex flex-col items-start justify-between gap-3 min-[640px]:flex-row min-[640px]:items-center">
-        <p className="font-['JetBrains_Mono'] text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-text-soft">
+        <p className="font-['JetBrains_Mono'] text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-gray-700">
           Venues · needing attention first
         </p>
         <Link to="/planner/projects"
@@ -416,29 +432,40 @@ export default function Dashboard() {
 
 /* ------------------------------------------------------------------ parts */
 
-function Triage({ total, attention, unchecked, loading }) {
+function Triage({ total, unchecked, loading }) {
   if (loading) return <>Loading your venues…</>;
   if (total === 0) {
     return <>No venues yet. Create one and VenFlo starts measuring it against RA 9514 as you build.</>;
   }
-  if (attention > 0) {
+  if (unchecked >= total) {
+    if (total === 1) {
+      return (
+        <>
+          <span className="font-semibold text-[#B45309]">Your venue</span> still needs a fire code check.
+        </>
+      );
+    }
+    if (total === 2) {
+      return (
+        <>
+          <span className="font-semibold text-[#B45309]">Both venues</span> still need a fire code check.
+        </>
+      );
+    }
     return (
       <>
-        <b className="font-bold text-[#B42318]">{attention} of {total}</b> venues are below the
-        compliance threshold.
-        {unchecked > 0 && <> Another <b className="font-bold text-[#B45309]">{unchecked}</b> {unchecked === 1 ? 'has' : 'have'} never been checked.</>}
+        <span className="font-semibold text-[#B45309]">All {total} venues</span> still need a fire code check.
       </>
     );
   }
   if (unchecked > 0) {
     return (
       <>
-        <b className="font-bold text-[#B45309]">{unchecked} of {total}</b> venues
-        {unchecked === 1 ? ' has' : ' have'} never been checked against the fire code.
+        <span className="font-semibold text-[#B45309]">{unchecked} of {total} venues</span> still need a fire code check.
       </>
     );
   }
-  return <>All <b className="font-bold text-[#1E8E5A]">{total}</b> venues passed their last compliance check.</>;
+  return <>All venues have been checked against the fire code.</>;
 }
 
 function Stat({ label, icon, value, sub, tone = 'muted' }) {
@@ -457,7 +484,7 @@ function Stat({ label, icon, value, sub, tone = 'muted' }) {
         </span>
       </div>
       <p className={`text-[28px] font-bold leading-none tracking-[-0.02em] ${valueColor}`}>{value}</p>
-      {sub && <p className="mt-2 text-[10.5px] text-venflo-text-soft">{sub}</p>}
+      {sub && <p className="mt-2 text-[10.5px] text-venflo-gray-700">{sub}</p>}
     </div>
   );
 }
@@ -555,7 +582,7 @@ function VenueCard({ project, venueTypes }) {
             Compliance
           </span>
           <span className="text-[12.5px] font-bold tabular-nums text-[#B45309]">
-            {score == null ? <span className="text-venflo-text-soft">Not measured</span> : `${Math.round(score)}%`}
+            {score == null ? <span className="font-semibold text-[#B45309]">Not measured</span> : `${Math.round(score)}%`}
           </span>
         </div>
 
@@ -707,7 +734,7 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
   const assistBlocker = blocker;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="absolute inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => !busy && onClose()} />
 
       <div role="dialog" aria-modal="true" aria-labelledby="create-title"

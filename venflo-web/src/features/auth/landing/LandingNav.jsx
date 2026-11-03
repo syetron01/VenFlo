@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import Icon from './Icon';
+import logoUrl from '../../../assets/logo.png';
 import { NAV_LINKS } from './data';
 
 export default function LandingNav({ theme, onToggleTheme }) {
@@ -13,7 +14,7 @@ export default function LandingNav({ theme, onToggleTheme }) {
       <nav className="lv-nav" aria-label="Primary">
         <Link to="/" className="lv-brand" aria-label="VenFlo home">
           <span className="lv-brand-mark" aria-hidden="true">
-            <Icon name="layers" size={17} />
+            <img src={logoUrl} alt="" className="brand-logo-img" />
           </span>
           <span className="lv-wordmark">VenFlo</span>
         </Link>

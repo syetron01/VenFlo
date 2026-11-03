@@ -1,12 +1,17 @@
 // SVG icon components extracted from the VenFlo HTML prototype design system.
 // All icons use currentColor for easy theming via Tailwind text-* classes.
 
+import logoUrl from '../../assets/logo.png';
+
 export function BrandLogo({ size = 24, className = '' }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className}>
-      <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="2" />
-      <polygon points="12,3 14,10 21,10 15,15 17,22 12,17 7,22 9,15 3,10 10,10" fill="currentColor" />
-    </svg>
+    <img
+      src={logoUrl}
+      alt=""
+      width={size}
+      height={size}
+      className={`object-contain ${className}`}
+    />
   );
 }
 

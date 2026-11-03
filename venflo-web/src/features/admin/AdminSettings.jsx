@@ -127,13 +127,13 @@ export default function AdminSettings() {
         <h2 className="text-[16px] font-bold text-venflo-blue-dark mb-1">Security &amp; Access</h2>
         <p className="text-[11.5px] text-venflo-text-soft mb-4">Authentication policies and recovery credentials.</p>
         <div className="space-y-4">
-          {/* Preview access only; no enforcement policy is saved. */}
+          {/* Configured on the server; no enforcement toggle is persisted. */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="text-[13px] font-semibold text-venflo-gray-900">Require Two-Factor Authentication</p>
-              <p className="text-[11.5px] text-venflo-text-soft">Preview the setup flow. Enforcement is unavailable until Firebase is connected.</p>
+              <p className="text-[11.5px] text-venflo-text-soft">Every admin sign-in requires the server password and the current Manila time code.</p>
             </div>
-            <Link to="/admin/profile#two-factor" className="rounded-lg border border-venflo-border px-4 py-2 text-[12px] font-semibold text-venflo-blue hover:bg-venflo-navy-tint">Preview 2FA setup</Link>
+            <Link to="/admin/profile#two-factor" className="rounded-lg border border-venflo-border px-4 py-2 text-[12px] font-semibold text-venflo-blue hover:bg-venflo-navy-tint">View sign-in security</Link>
           </div>
           <div className="flex items-center justify-between">
             <div>

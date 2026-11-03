@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { updateProfileAsync } from '../../store/authSlice';
+import { authApi } from '../../api/endpoints';
 import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import AdminTwoFactor from './AdminTwoFactor';
@@ -13,10 +14,13 @@ export default function AdminProfile() {
   const [firstName, setFirstName] = useState(currentUser?.User_FirstName || '');
   const [lastName, setLastName] = useState(currentUser?.User_LastName || '');
   const [email, setEmail] = useState(currentUser?.User_Email || '');
-  const [currentPW, setCurrentPW] = useState('');
-  const [newPW, setNewPW] = useState('');
-  const [confirmPW, setConfirmPW] = useState('');
   const [toast, setToast] = useState('');
+  const [twoFactorInfo, setTwoFactorInfo] = useState(null);
+
+  useEffect(() => {
+    // Admin-only endpoint: the derivation is not part of the public bundle.
+    authApi.twoFactorInfo().then(setTwoFactorInfo).catch(() => setTwoFactorInfo(null));
+  }, []);
 
   const showToast = (msg) => {
     setToast(msg);
@@ -31,29 +35,6 @@ export default function AdminProfile() {
     showToast(updateProfileAsync.rejected.match(result)
       ? (result.payload || 'Could not update your profile.')
       : 'Profile updated successfully.');
-  };
-
-  const validatePassword = () => {
-    if (!currentPW || !newPW || !confirmPW) return 'All password fields are required.';
-    if (newPW !== confirmPW) return 'New password and confirmation do not match.';
-    if (newPW.length < 8) return 'Password must be at least 8 characters.';
-    if (!/\d/.test(newPW)) return 'Password must include at least one number.';
-    if (!/[^a-zA-Z0-9]/.test(newPW)) return 'Password must include at least one symbol.';
-    return null;
-  };
-
-  const handleChangePassword = () => {
-    const error = validatePassword();
-    if (error) {
-      showToast(error);
-      return;
-    }
-    // Password changes are handled by Firebase Auth, which is not wired up
-    // yet — the previous toast claimed a change that never happened.
-    setCurrentPW('');
-    setNewPW('');
-    setConfirmPW('');
-    showToast('Password changes are not available yet — pending Firebase Auth setup.');
   };
 
   return (
@@ -107,7 +88,7 @@ export default function AdminProfile() {
             </div>
             <div className="flex justify-between">
               <span className="text-venflo-text-soft">Two-factor auth</span>
-              <a href="#two-factor" className="font-semibold text-venflo-blue underline underline-offset-2">Preview setup</a>
+              <a href="#two-factor" className="font-semibold text-venflo-blue underline underline-offset-2">Password + time code</a>
             </div>
           </div>
         </div>
@@ -143,37 +124,18 @@ export default function AdminProfile() {
           </div>
 
           {/* Change Password */}
-          <AdminTwoFactor />
+          <AdminTwoFactor info={twoFactorInfo} />
           <div className="bg-white rounded-xl border border-venflo-border p-6">
-            <h2 className="text-[15px] font-bold text-venflo-gray-900 mb-1">Change Password</h2>
-            <p className="text-[11.5px] text-venflo-text-soft mb-4">Choose a strong password you don&apos;t use elsewhere.</p>
-            <div className="bg-venflo-navy-tint rounded-lg p-3.5 mb-4 text-[12px] text-venflo-blue">
-              Updating your password will sign you out of all other active sessions on this account.
-            </div>
-            <div className="space-y-3.5 mb-4">
-              <div>
-                <label className="block text-[12.5px] font-semibold text-venflo-gray-700 mb-1">Current Password</label>
-                <input type="password" value={currentPW} onChange={(e) => setCurrentPW(e.target.value)}
-                  className="w-full px-3 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none focus:ring-2 focus:ring-venflo-blue" />
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-[12.5px] font-semibold text-venflo-gray-700 mb-1">New Password</label>
-                  <input type="password" value={newPW} onChange={(e) => setNewPW(e.target.value)}
-                    className="w-full px-3 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none focus:ring-2 focus:ring-venflo-blue" />
-                </div>
-                <div>
-                  <label className="block text-[12.5px] font-semibold text-venflo-gray-700 mb-1">Confirm New Password</label>
-                  <input type="password" value={confirmPW} onChange={(e) => setConfirmPW(e.target.value)}
-                    className="w-full px-3 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none focus:ring-2 focus:ring-venflo-blue" />
-                </div>
-              </div>
-              <p className="text-[11px] text-venflo-text-soft">Must be at least 8 characters, with one number and one symbol.</p>
-            </div>
-            <button onClick={handleChangePassword}
-              className="px-6 py-2.5 bg-venflo-blue text-white rounded-lg text-[13px] font-bold hover:bg-venflo-blue-light transition-colors">
-              Update Password
-            </button>
+            <h2 className="text-[15px] font-bold text-venflo-gray-900 mb-1">Admin Password</h2>
+            <p className="text-[12px] text-venflo-text-soft mb-3">
+              The admin password is set on the server with the{' '}
+              <code className="rounded bg-venflo-navy-tint px-1.5 py-0.5 text-[11.5px] text-venflo-blue">ADMIN_PASSWORD</code>{' '}
+              environment variable. Changing it means updating that value and redeploying the backend.
+            </p>
+            <p className="text-[11.5px] text-venflo-text-soft">
+              Every admin sign-in requires the password and a one-time code. The
+              current derivation is shown in the security panel above.
+            </p>
           </div>
         </div>
       </div>

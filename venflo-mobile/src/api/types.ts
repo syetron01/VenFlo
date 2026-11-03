@@ -17,6 +17,13 @@ export interface UserPreferences {
   theme?: 'navy' | 'teal' | 'violet' | 'emerald';
 }
 
+export interface DevLoginResponse {
+  token?: string | null;
+  requires_2fa?: boolean;
+  challenge_token?: string | null;
+  user: UserOut;
+}
+
 export interface UserOut {
   User_ID: number;
   User_FirebaseUID: string;

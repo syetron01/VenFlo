@@ -134,15 +134,17 @@ npm run dev
 
 Open `http://localhost:5173`. `npm ci` uses the committed `package-lock.json` and is the repeatable first install. In local development, leave `VITE_API_URL` **unset**: Vite proxies `/api/*` to `http://localhost:8000/*`. If you already have a `VITE_API_URL` set in your shell or a web `.env` file, remove it for a normal local setup, or it can bypass the local backend.
 
-On the login screen, click a demo account and submit. The button fills a placeholder password; the development login endpoint checks the seeded email, **not** that password. These users are seeded by migration `002_seed_data.sql`:
+On the login screen, sign in with a seeded email. Planner accounts accept any non-empty password in this build; the admin account requires `ADMIN_PASSWORD` and then the current Manila time code (hour + minutes + day). The demo account chips were removed from the login page. These users are seeded by migration `002_seed_data.sql`:
 
 | Email | Access |
 | --- | --- |
 | `planner@venflo.com` | Premium planner |
 | `free@venflo.com` | Free planner |
-| `admin@venflo.com` | Admin |
+| `admin@venflo.com` | Admin — password + time code |
 
-The backend's development authentication accepts the returned UID token. This is for local development only; do not expose a development-mode backend to an untrusted network.
+The admin password defaults to `VenFloAdmin!2026`; override it with `ADMIN_PASSWORD` in `backend/.env` (or the Render environment). At 3:56 on 3 November the time code is `3563`, and the server accepts the current minute and one minute either side.
+
+The backend's development authentication accepts the returned UID token for planners. Admin sessions use a signed token issued only after the password and time code. This is for local development only; do not expose a development-mode backend to an untrusted network.
 
 ## 6. Mobile app (if your work needs it)
 

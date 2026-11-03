@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRE_MINUTES: int = 1440        # 24 hours
 
+    # Admin sign-in. This build has no per-user password column, so the admin
+    # password is configuration rather than database state. Override it in the
+    # environment for any shared or public deployment.
+    ADMIN_PASSWORD: str = "VenFloAdmin!2026"
+    ADMIN_2FA_TTL_MINUTES: int = 10       # time to enter the clock code
+
     ENV: str = "development"
     DEBUG: bool = True
 

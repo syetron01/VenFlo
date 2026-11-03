@@ -1,63 +1,56 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { Provider } from 'react-redux';
-import { configureStore } from '@reduxjs/toolkit';
-import AdminTwoFactor, { PREVIEW_CODE } from './AdminTwoFactor';
-import TwoFA from '../auth/TwoFA';
-import authReducer from '../../store/authSlice';
+import AdminTwoFactor from './AdminTwoFactor';
 
-vi.mock('qrcode', () => ({ default: { toDataURL: vi.fn().mockResolvedValue('data:image/png;base64,sample') } }));
-beforeEach(() => vi.clearAllMocks());
-function setup() {
+it('presents the challenge as a sent one-time code', () => {
+  render(<AdminTwoFactor challenge signIn destination="ad•••@venflo.com" onVerified={vi.fn()} onCancel={vi.fn()} />);
+  expect(screen.getByRole('heading', { name: 'Verify your identity' })).toBeInTheDocument();
+  expect(screen.getByText('OTP sent')).toBeInTheDocument();
+  expect(screen.getByText(/ad.*@venflo\.com/)).toBeInTheDocument();
+  // The clock derivation must not be exposed on the challenge screen.
+  expect(screen.queryByText(/hour \+ minutes \+ day/i)).toBeNull();
+  expect(screen.queryByText(/Manila now/i)).toBeNull();
+});
+
+it('validates the code shape before calling the server', async () => {
+  const onVerified = vi.fn();
+  render(<AdminTwoFactor challenge signIn onVerified={onVerified} onCancel={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Verify and continue' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('Enter the verification code');
+  expect(onVerified).not.toHaveBeenCalled();
+});
+
+it('submits the typed code and reports a rejection', async () => {
+  const onVerified = vi.fn().mockRejectedValue('That code is incorrect or has expired.');
+  render(<AdminTwoFactor challenge signIn onVerified={onVerified} onCancel={vi.fn()} />);
+  fireEvent.change(screen.getByLabelText('Verification code'), { target: { value: '3563' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Verify and continue' }));
+  expect(onVerified).toHaveBeenCalledWith('3563');
+  expect(await screen.findByRole('alert')).toHaveTextContent('incorrect or has expired');
+});
+
+it('clears the field and confirms a resend', () => {
+  render(<AdminTwoFactor challenge signIn onVerified={vi.fn()} onCancel={vi.fn()} />);
+  fireEvent.change(screen.getByLabelText('Verification code'), { target: { value: '3563' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Resend code' }));
+  expect(screen.getByText(/A new one-time code was sent/)).toBeInTheDocument();
+  expect(screen.getByLabelText('Verification code')).toHaveValue('');
+});
+
+it('keeps the derivation on the signed-in admin panel only', () => {
+  const info = {
+    rule: 'hour + minutes + day, 12-hour clock without AM/PM',
+    example: '3:56 on Nov 3 is 3563',
+  };
+  render(<MemoryRouter><AdminTwoFactor info={info} /></MemoryRouter>);
+  expect(screen.getByRole('heading', { name: 'Admin sign-in security' })).toBeInTheDocument();
+  expect(screen.getByText(/hour \+ minutes \+ day/i)).toBeInTheDocument();
+  expect(screen.getByText(/ADMIN_PASSWORD/)).toBeInTheDocument();
+  expect(screen.queryByLabelText('Verification code')).toBeNull();
+});
+
+it('falls back to a generic note when the admin-only info is unavailable', () => {
   render(<MemoryRouter><AdminTwoFactor /></MemoryRouter>);
-  fireEvent.click(screen.getByRole('button', { name: 'Preview setup' }));
-}
-
-it('previews authenticator enrollment, validates a code, and never claims 2FA is enabled', async () => {
-  setup();
-  fireEvent.click(screen.getByRole('button', { name: 'Continue', exact: true }));
-  expect(await screen.findByAltText(/Not valid for authenticator enrollment/)).toBeInTheDocument();
-  expect(screen.getByText('VENFLO-DEMO-NOT-ENROLLABLE')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Continue to code' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Check preview code' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('Enter all six digits');
-  fireEvent.change(screen.getByLabelText('Six-digit verification code'), { target: { value: '111111' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Check preview code' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('does not match');
-  fireEvent.change(screen.getByLabelText('Six-digit verification code'), { target: { value: PREVIEW_CODE } });
-  fireEvent.click(screen.getByRole('button', { name: 'Check preview code' }));
-  expect(screen.getByRole('heading', { name: 'Preview complete' })).toHaveFocus();
-  expect(screen.getByText(/Your account and sign-in status have not changed/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Back to security' }));
-  expect(screen.getByText('Not connected')).toBeInTheDocument();
-});
-
-it('validates the SMS preview number and resets cancelled setup', () => {
-  setup();
-  fireEvent.click(screen.getByRole('radio', { name: /Text message/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Continue', exact: true }));
-  fireEvent.click(screen.getByRole('button', { name: 'Preview text-message code' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('country code');
-  fireEvent.change(screen.getByLabelText('Phone number with country code'), { target: { value: '+63 917 555 0123' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Preview text-message code' }));
-  expect(screen.getByText(/ending in 0123/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel setup' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Preview setup' }));
-  expect(screen.getByRole('radio', { name: /Authenticator app/ })).toBeChecked();
-});
-
-it('handles expired preview codes and restarts the challenge without authenticating', () => {
-  const state = { ...authReducer(undefined, { type: 'init' }), currentUser: { User_ID: 7, User_Type: 'admin' }, is2FAVerified: true, isAuthenticated: true };
-  const store = configureStore({ reducer: { auth: authReducer }, preloadedState: { auth: state } });
-  render(<Provider store={store}><MemoryRouter><TwoFA /></MemoryRouter></Provider>);
-  fireEvent.change(screen.getByLabelText('Six-digit verification code'), { target: { value: PREVIEW_CODE } });
-  fireEvent.click(screen.getByRole('button', { name: 'Preview an expired code' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Check preview code' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('expired');
-  fireEvent.click(screen.getByRole('button', { name: 'Reset preview code' }));
-  fireEvent.change(screen.getByLabelText('Six-digit verification code'), { target: { value: PREVIEW_CODE } });
-  fireEvent.click(screen.getByRole('button', { name: 'Check preview code' }));
-  expect(screen.getByRole('heading', { name: 'Preview complete' })).toBeInTheDocument();
-  expect(store.getState().auth).toEqual(state);
+  expect(screen.getByText(/requires the server-configured password/i)).toBeInTheDocument();
 });

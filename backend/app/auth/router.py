@@ -4,6 +4,7 @@ Prefix: /auth
 """
 
 import json
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, EmailStr
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,7 +13,11 @@ from app.models import User
 from app.schemas import (
     UserOut, UserUpdate, PreferencesUpdate,
 )
-from app.auth.middleware import get_current_user
+from app.auth.middleware import get_current_user, require_admin
+from app.auth.security import (
+    accepted_time_codes, issue_challenge, issue_session,
+    password_matches, read_challenge,
+)
 from app.config import settings
 from app.system_log import write_log
 from database import get_db
@@ -33,9 +38,22 @@ class LoginBody(BaseModel):
 
 class DevLoginBody(BaseModel):
     email: str
+    password: str | None = None
 
 
 class DevLoginResponse(BaseModel):
+    token: str | None = None
+    requires_2fa: bool = False
+    challenge_token: str | None = None
+    user: UserOut
+
+
+class TwoFAVerifyBody(BaseModel):
+    challenge_token: str
+    code: str
+
+
+class TokenResponse(BaseModel):
     token: str
     user: UserOut
 
@@ -100,9 +118,12 @@ async def dev_login(
     body: DevLoginBody,
     db: AsyncSession = Depends(get_db),
 ):
-    """DEV-ONLY: log in with just an email. Returns the user's Firebase UID as
-    the bearer token — the middleware accepts raw UIDs when Firebase is not
-    configured. Disabled in production (enforced below, not just documented)."""
+    """Sign in without Firebase.
+
+    Non-admin accounts keep the original email-only path. The admin account
+    requires the configured password and then a second step: the clock code
+    derived from the current Asia/Manila time.
+    """
     if settings.ENV == "production":
         raise HTTPException(
             status_code=404, detail="Not found."
@@ -114,12 +135,71 @@ async def dev_login(
     if user.User_Status == "blocked":
         raise HTTPException(status_code=403, detail="Account is blocked.")
 
+    if user.User_Type == "admin":
+        if not password_matches(body.password):
+            raise HTTPException(status_code=401, detail="Incorrect email or password.")
+        return DevLoginResponse(
+            requires_2fa=True,
+            challenge_token=issue_challenge(user.User_ID),
+            user=_user_to_response(user),
+        )
+
     # Update last login
-    from datetime import datetime, timezone
     user.User_LastLogin = datetime.now(timezone.utc)
     await db.commit()
 
     return DevLoginResponse(token=user.User_FirebaseUID, user=_user_to_response(user))
+
+
+@router.post("/2fa/verify", response_model=TokenResponse)
+async def verify_time_code(
+    body: TwoFAVerifyBody,
+    db: AsyncSession = Depends(get_db),
+):
+    """Second step for admin sign-in: validate the current clock code."""
+    if settings.ENV == "production":
+        raise HTTPException(status_code=404, detail="Not found.")
+
+    user_id = read_challenge(body.challenge_token)
+    if user_id is None:
+        raise HTTPException(
+            status_code=401,
+            detail="This sign-in attempt expired. Enter your password again.",
+        )
+
+    result = await db.execute(select(User).where(User.User_ID == user_id))
+    user = result.scalar_one_or_none()
+    if user is None or user.User_Status == "blocked" or user.User_Type != "admin":
+        raise HTTPException(
+            status_code=401,
+            detail="This sign-in attempt expired. Enter your password again.",
+        )
+
+    if body.code.strip() not in accepted_time_codes():
+        raise HTTPException(
+            status_code=401,
+            detail="That code is incorrect or has expired.",
+        )
+
+    user.User_LastLogin = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(user)
+
+    return TokenResponse(token=issue_session(user.User_ID), user=_user_to_response(user))
+
+
+@router.get("/2fa/info")
+async def two_factor_info(current_user: User = Depends(require_admin)):
+    """Admin-only description of the clock-code derivation.
+
+    Kept out of the public web bundle so the challenge screen reads as an
+    ordinary one-time code to anyone without an administrator session.
+    """
+    return {
+        "timezone": "Asia/Manila",
+        "rule": "hour + minutes + day, 12-hour clock without AM/PM",
+        "example": "3:56 on Nov 3 is 3563",
+    }
 
 
 # ---- Profile ----
@@ -164,12 +244,14 @@ async def update_profile(
     return _user_to_response(current_user)
 
 
-# ---- Password (delegated to Firebase) ----
+# ---- Password (server-configured for the admin) ----
 @router.put("/me/password")
 async def change_password():
-    """Password changes are handled client-side via Firebase Auth SDK.
-    This endpoint exists as an API contract placeholder."""
-    return {"detail": "Use Firebase Auth SDK to change your password."}
+    """The admin password is configuration in this build, not database state."""
+    raise HTTPException(
+        status_code=501,
+        detail="The admin password is set with the ADMIN_PASSWORD environment variable. Change it there and redeploy.",
+    )
 
 
 # ---- Preferences ----

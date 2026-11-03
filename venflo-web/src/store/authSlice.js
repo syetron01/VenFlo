@@ -1,34 +1,62 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import { authApi, adminApi } from '../api/endpoints';
-import { setToken, clearToken, getToken } from '../api/client';
-import { ADMIN_DEMO_CODE, isAdminAccount } from '../utils/adminDemo2FA';
+import { setToken, clearToken } from '../api/client';
 
 const initialState = {
   currentUser: null,
   isAuthenticated: false,
   is2FAVerified: false,
   is2FARequired: false,
+  challengeToken: null,
+  remember: false,
   users: [],        // hydrated by fetchUsers (admin screens)
   status: 'idle',      // 'idle' | 'loading' | 'succeeded' | 'failed'
   error: null,
 };
 
-function acceptSignIn(state, user, preserveVerified = false) {
-  const verified = preserveVerified && state.is2FAVerified && state.isAuthenticated
-    && isAdminAccount(state.currentUser) && state.currentUser?.User_ID === user.User_ID;
+function acceptSignIn(state, user) {
   state.currentUser = { ...user, User_Role: user.User_Type || user.User_Role };
-  state.is2FARequired = isAdminAccount(user) && !verified;
-  state.is2FAVerified = !state.is2FARequired;
-  state.isAuthenticated = !state.is2FARequired;
+  state.is2FARequired = false;
+  state.is2FAVerified = true;
+  state.isAuthenticated = true;
+  state.challengeToken = null;
+  state.remember = false;
 }
 
 /* ---------- Async thunks (real API) ---------- */
 
 export const loginUser = createAsyncThunk(
   'auth/loginUser',
-  async ({ email, remember = false }, { rejectWithValue }) => {
+  async ({ email, password = '', remember = false }, { rejectWithValue }) => {
     try {
-      const data = await authApi.devLogin(email);
+      const data = await authApi.devLogin(email, password);
+      // Admin sign-in is two steps: the server returns a short-lived challenge
+      // after the password, and a session token only after the clock code.
+      if (data.requires_2fa) {
+        return {
+          requires2fa: true,
+          user: data.user,
+          challengeToken: data.challenge_token,
+          remember,
+        };
+      }
+      setToken(data.token, { remember });
+      return { requires2fa: false, user: data.user };
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const verify2FA = createAsyncThunk(
+  'auth/verify2FA',
+  async ({ code }, { getState, rejectWithValue }) => {
+    const { challengeToken, remember } = getState().auth;
+    if (!challengeToken) {
+      return rejectWithValue('Your sign-in attempt expired. Enter your password again.');
+    }
+    try {
+      const data = await authApi.verify2FA({ challengeToken, code });
       setToken(data.token, { remember });
       return data.user;
     } catch (err) {
@@ -133,15 +161,6 @@ const authSlice = createSlice({
         acceptSignIn(state, user);
       }
     },
-    verify2FA(state, action) {
-      const { code } = action.payload;
-      // Demo gate only, never evidence of real MFA. No arbitrary-code bypass.
-      if ((state.is2FARequired || !state.is2FAVerified) && isAdminAccount(state.currentUser) && code === ADMIN_DEMO_CODE) {
-        state.is2FAVerified = true;
-        state.isAuthenticated = true;
-        state.is2FARequired = false;
-      }
-    },
     register(state, action) {
       const newUser = {
         User_ID: `u${state.users.length + 1}`,
@@ -173,6 +192,8 @@ const authSlice = createSlice({
       state.isAuthenticated = false;
       state.is2FAVerified = false;
       state.is2FARequired = false;
+      state.challengeToken = null;
+      state.remember = false;
       state.status = 'idle';
       state.error = null;
       clearToken();
@@ -232,11 +253,34 @@ const authSlice = createSlice({
       })
       .addCase(loginUser.fulfilled, (state, action) => {
         state.status = 'succeeded';
-        acceptSignIn(state, action.payload);
+        const { requires2fa, user, challengeToken, remember } = action.payload;
+        if (requires2fa) {
+          state.currentUser = { ...user, User_Role: user.User_Type || user.User_Role };
+          state.challengeToken = challengeToken;
+          state.remember = remember;
+          state.isAuthenticated = false;
+          state.is2FAVerified = false;
+          state.is2FARequired = true;
+          return;
+        }
+        acceptSignIn(state, user);
       })
       .addCase(loginUser.rejected, (state, action) => {
         state.status = 'failed';
         state.error = action.payload || 'Login failed';
+      })
+      // verify2FA — second step for admin sign-in
+      .addCase(verify2FA.pending, (state) => {
+        state.status = 'loading';
+        state.error = null;
+      })
+      .addCase(verify2FA.fulfilled, (state, action) => {
+        state.status = 'succeeded';
+        acceptSignIn(state, action.payload);
+      })
+      .addCase(verify2FA.rejected, (state, action) => {
+        state.status = 'failed';
+        state.error = action.payload || 'Verification failed';
       })
       // registerUser
       .addCase(registerUser.pending, (state) => {
@@ -258,7 +302,7 @@ const authSlice = createSlice({
       })
       .addCase(fetchProfile.fulfilled, (state, action) => {
         state.status = 'succeeded';
-        acceptSignIn(state, action.payload, true);
+        acceptSignIn(state, action.payload);
       })
       .addCase(fetchProfile.rejected, (state, action) => {
         state.currentUser = null;
@@ -313,7 +357,7 @@ const authSlice = createSlice({
 });
 
 export const {
-  login, verify2FA, register, logout,
+  login, register, logout,
   updateProfile, changePassword, updatePreferences,
   upgradeTier,
   blockUser, flagUser, deleteUser, revokeAllSessions,

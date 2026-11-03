@@ -22,9 +22,12 @@ const initialState: AuthState = {
 
 export const loginUser = createAsyncThunk(
   'auth/loginUser',
-  async (params: { email: string }, { rejectWithValue }) => {
+  async (params: { email: string; password?: string }, { rejectWithValue }) => {
     try {
-      const data = await authApi.devLogin(params.email);
+      const data = await authApi.devLogin(params.email, params.password);
+      if (data.requires_2fa || !data.token) {
+        throw new Error('Admin accounts must complete sign-in in the web app.');
+      }
       await setToken(data.token);
       return data.user;
     } catch (err) {

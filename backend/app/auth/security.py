@@ -1,0 +1,96 @@
+"""Admin password and time-derived second factor.
+
+This deployment has no per-user password column, so the admin password lives in
+configuration (``ADMIN_PASSWORD``). The second factor is read off the clock in
+Asia/Manila: the 12-hour hour (no leading zero), the two-digit minute, and the
+day of the month, concatenated. 3:56 on 3 November is ``3563``.
+
+Codes are accepted for the current minute and one minute either side, so a
+slow typist is not punished by a minute boundary. Both the challenge token and
+the issued session token are signed with ``JWT_SECRET``; nothing is stored in
+the database.
+"""
+
+from datetime import datetime, timedelta, timezone
+import hmac
+
+from jose import JWTError, jwt
+
+from app.config import settings
+
+# The Philippines has no daylight saving, so a fixed offset is exact and
+# avoids depending on the host's tz database.
+PH_TZ = timezone(timedelta(hours=8))
+
+CHALLENGE_SCOPE = "admin_2fa"
+SESSION_SCOPE = "session"
+
+
+def _signing_key() -> str:
+    """Prefer JWT_SECRET; fall back to the admin password.
+
+    The shipped default JWT_SECRET is public. If a deployment never set it,
+    signing with it would make challenge and session tokens forgeable. The
+    admin password is at least a secret, and both are env-overridable.
+    """
+    if settings.JWT_SECRET and settings.JWT_SECRET != "change-me-in-production":
+        return settings.JWT_SECRET
+    return settings.ADMIN_PASSWORD
+
+
+def password_matches(candidate: str | None) -> bool:
+    """Constant-time comparison against the configured admin password."""
+    if not candidate:
+        return False
+    return hmac.compare_digest(candidate, settings.ADMIN_PASSWORD)
+
+
+def time_code(moment: datetime) -> str:
+    """Hour + minutes + day, e.g. 3:56 on 3 November -> ``3563``."""
+    local = moment.astimezone(PH_TZ)
+    hour = local.hour % 12 or 12
+    return f"{hour}{local.minute:02d}{local.day}"
+
+
+def accepted_time_codes(now: datetime | None = None) -> set[str]:
+    now = now or datetime.now(timezone.utc)
+    return {time_code(now + timedelta(minutes=offset)) for offset in (-1, 0, 1)}
+
+
+def issue_challenge(user_id: int) -> str:
+    expires = datetime.now(timezone.utc) + timedelta(minutes=settings.ADMIN_2FA_TTL_MINUTES)
+    return jwt.encode(
+        {"sub": str(user_id), "scope": CHALLENGE_SCOPE, "exp": expires},
+        _signing_key(),
+        algorithm=settings.JWT_ALGORITHM,
+    )
+
+
+def read_challenge(token: str) -> int | None:
+    return _read_user_id(token, CHALLENGE_SCOPE)
+
+
+def issue_session(user_id: int) -> str:
+    expires = datetime.now(timezone.utc) + timedelta(minutes=settings.JWT_EXPIRE_MINUTES)
+    return jwt.encode(
+        {"sub": str(user_id), "scope": SESSION_SCOPE, "exp": expires},
+        _signing_key(),
+        algorithm=settings.JWT_ALGORITHM,
+    )
+
+
+def read_session(token: str) -> int | None:
+    return _read_user_id(token, SESSION_SCOPE)
+
+
+def _read_user_id(token: str, scope: str) -> int | None:
+    try:
+        claims = jwt.decode(token, _signing_key(), algorithms=[settings.JWT_ALGORITHM])
+    except JWTError:
+        return None
+    if claims.get("scope") != scope:
+        return None
+    try:
+        return int(claims["sub"])
+    except (KeyError, TypeError, ValueError):
+        return None

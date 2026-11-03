@@ -45,9 +45,17 @@ The frontend's Vite dev server proxies `/api/*` → `http://localhost:8000/*`.
 | `free@venflo.com` | Event Planner | free |
 | `admin@venflo.com` | System Admin | — |
 
-In dev mode, get a token with
+In dev mode, get a planner token with
 `POST /auth/dev-login` body `{"email": "planner@venflo.com"}` and pass the
 returned token as `Authorization: Bearer <token>`.
+
+The admin account is stricter. Send
+`{"email": "admin@venflo.com", "password": "<ADMIN_PASSWORD>"}`; the response
+contains a short-lived `challenge_token` instead of a session. Compute the
+current time code in Asia/Manila as hour + minutes + day (3:56 on 3 November is
+`3563`), then `POST /auth/2fa/verify` with `{"challenge_token": ..., "code": ...}`.
+That returns the signed session token. The password defaults to
+`VenFloAdmin!2026` for local work; override it with `ADMIN_PASSWORD`.
 
 ## Migrations
 

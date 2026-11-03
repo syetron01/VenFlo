@@ -15,6 +15,8 @@ services:
         value: "true"
       - key: JWT_SECRET
         generateValue: true
+      - key: ADMIN_PASSWORD
+        sync: false
       - key: GEMINI_API_KEY
         sync: false
       - key: GCS_BUCKET

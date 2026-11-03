@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.models import User
 from app.config import settings
+from app.auth.security import read_session
 from database import get_db
 
 # Firebase Admin SDK — lazy init (works in dev without credentials for testing)
@@ -77,29 +78,46 @@ async def get_current_user(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing authorization header")
 
     token = credentials.credentials
-    firebase_uid: str | None = None
 
-    # Outside the try: a production misconfiguration must surface as itself,
-    # not be laundered into a misleading "invalid token" 401.
-    fb = _get_firebase_auth()
+    # Admin sessions are signed tokens issued only after the password and the
+    # clock-code challenge. Try those first; a raw Firebase UID falls through.
+    session_user_id = read_session(token)
+    if session_user_id is not None:
+        result = await db.execute(select(User).where(User.User_ID == session_user_id))
+        user = result.scalar_one_or_none()
+    else:
+        firebase_uid: str | None = None
 
-    try:
-        if fb is not None:
-            from firebase_admin import auth as firebase_auth
-            decoded = firebase_auth.verify_id_token(token)
-            firebase_uid = decoded.get("uid")
-        else:
-            # Dev mode only (ENV != production, enforced above) — treat the
-            # token as the Firebase UID directly.
-            firebase_uid = token
-    except Exception:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
+        # Outside the try: a production misconfiguration must surface as itself,
+        # not be laundered into a misleading "invalid token" 401.
+        fb = _get_firebase_auth()
 
-    if not firebase_uid:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not extract user from token")
+        try:
+            if fb is not None:
+                from firebase_admin import auth as firebase_auth
+                decoded = firebase_auth.verify_id_token(token)
+                firebase_uid = decoded.get("uid")
+            else:
+                # Dev mode only (ENV != production, enforced above) — treat the
+                # token as the Firebase UID directly.
+                firebase_uid = token
+        except Exception:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
 
-    result = await db.execute(select(User).where(User.User_FirebaseUID == firebase_uid))
-    user = result.scalar_one_or_none()
+        if not firebase_uid:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not extract user from token")
+
+        result = await db.execute(select(User).where(User.User_FirebaseUID == firebase_uid))
+        user = result.scalar_one_or_none()
+
+        # A raw UID is not strong enough for the admin surface. Admins must
+        # complete the password + clock-code challenge, which issues the signed
+        # session token handled above.
+        if user is not None and user.User_Type == "admin":
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Admin accounts must sign in with a password and time code.",
+            )
 
     if user is None:
         # 401, not 404: a distinct "user not found" reply would let an

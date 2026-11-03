@@ -42,7 +42,7 @@ export default function LoginScreen({ navigation }: Props) {
     if (Object.keys(found).length) return;
 
     try {
-      await dispatch(loginUser({ email: email.trim() })).unwrap();
+      await dispatch(loginUser({ email: email.trim(), password })).unwrap();
       // RootNavigator switches to the App tabs automatically once
       // isAuthenticated flips true — nothing to navigate to here.
     } catch (err) {

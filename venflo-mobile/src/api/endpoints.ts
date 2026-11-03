@@ -10,6 +10,7 @@ import type {
   AutoResolvePlan,
   ComplianceCheckResponse,
   ComplianceCheckSummary,
+  DevLoginResponse,
   FireCodeArticleOut,
   FireCodeRuleOut,
   GuidelineItemOut,
@@ -42,8 +43,8 @@ import type {
 } from './types';
 
 export const authApi = {
-  devLogin: (email: string) =>
-    apiFetch<{ token: string; user: UserOut }>('/auth/dev-login', { method: 'POST', body: { email } }),
+  devLogin: (email: string, password?: string) =>
+    apiFetch<DevLoginResponse>('/auth/dev-login', { method: 'POST', body: { email, password } }),
 
   register: (params: { firstName: string; lastName: string; email: string; firebase_uid: string }) =>
     apiFetch<UserOut>('/auth/register', {

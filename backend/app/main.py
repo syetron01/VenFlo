@@ -71,6 +71,16 @@ async def lifespan(_app: FastAPI):
             "accepted as user IDs. Never expose this outside local development.",
             settings.ENV,
         )
+    if settings.JWT_SECRET == "change-me-in-production":
+        logger.warning(
+            "JWT_SECRET is the default value — admin tokens are signed with "
+            "ADMIN_PASSWORD instead. Set JWT_SECRET before sharing this deployment."
+        )
+    if settings.ADMIN_PASSWORD == "VenFloAdmin!2026":
+        logger.warning(
+            "ADMIN_PASSWORD is the built-in default. Set ADMIN_PASSWORD before "
+            "sharing this deployment."
+        )
     try:
         yield
     finally:

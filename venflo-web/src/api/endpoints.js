@@ -10,7 +10,16 @@ import { PLATFORM_HEALTH_CLIENT_TIMEOUT_MS } from '../utils/platformHealth';
 // AUTH
 // ================================================================
 export const authApi = {
-  devLogin: (email) => apiFetch('/auth/dev-login', { method: 'POST', body: { email } }),
+  devLogin: (email, password) =>
+    apiFetch('/auth/dev-login', { method: 'POST', body: { email, password } }),
+
+  verify2FA: ({ challengeToken, code }) =>
+    apiFetch('/auth/2fa/verify', {
+      method: 'POST',
+      body: { challenge_token: challengeToken, code },
+    }),
+
+  twoFactorInfo: () => apiFetch('/auth/2fa/info'),
 
   login: (firebase_uid) => apiFetch('/auth/login', { method: 'POST', body: { firebase_uid } }),
 

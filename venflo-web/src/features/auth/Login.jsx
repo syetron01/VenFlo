@@ -55,8 +55,12 @@ export default function Login() {
     }
 
     try {
-      const user = await dispatch(loginUser({ email: email.trim(), remember })).unwrap();
-      navigate(user.User_Type === 'admin' ? '/2fa' : '/planner', { replace: true });
+      const result = await dispatch(loginUser({ email: email.trim(), password, remember })).unwrap();
+      if (result.requires2fa) {
+        navigate('/2fa', { replace: true });
+        return;
+      }
+      navigate(result.user.User_Type === 'admin' ? '/admin' : '/planner', { replace: true });
     } catch (err) {
       setServerError(typeof err === 'string' ? err : 'We could not sign you in. Try again.');
     }
@@ -127,8 +131,8 @@ export default function Login() {
 
         {resetOpen && (
           <p className="au-reset">
-            Self-service reset is not in this build. Ask your VenFlo administrator to
-            issue a new password from Manage Accounts.
+            Self-service reset is not available in this build. Contact your VenFlo
+            administrator to regain access.
           </p>
         )}
 

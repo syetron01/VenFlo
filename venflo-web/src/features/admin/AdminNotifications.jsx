@@ -36,10 +36,10 @@ export default function AdminNotifications() {
   };
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-[22px] font-bold text-venflo-gray-900">Notifications</h1>
+          <h1 className="text-[22px] font-bold text-venflo-blue-dark">Notifications</h1>
           <p className="mt-0.5 text-[13px] text-venflo-text-soft">
             {unreadCount ? `${unreadCount} unread update${unreadCount === 1 ? '' : 's'}` : 'You are all caught up.'}
           </p>

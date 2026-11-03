@@ -15,7 +15,8 @@ from sqlalchemy import select
 
 from app.compliance.audit import collect_audit_data
 from app.compliance.audit_pdf import build_audit_pdf
-from app.models import AssetPlacement, FlowAnalyticsReport, ProjectVersion, Report
+from app.models import (AssetPlacement, FlowAnalyticsReport, ProjectVersion, Report,
+                        VenueType)
 from app.ownership import get_owned_run
 from app.reports import storage
 from app.reports.statistics import (build_statistics_csv, build_statistics_pdf,
@@ -53,8 +54,12 @@ async def generate_report(project, rprt_type, rprt_format, current_user, db,
                 status_code=409,
                 detail="Save a project version before generating a statistics report.",
             )
-        data = (build_statistics_csv(project, versions) if rprt_format == "CSV"
-                else build_statistics_pdf(project, versions))
+        # The venue template is the second step of the geometry precedence; a
+        # project that never edited its room still measures against it.
+        venue_type = await _load_venue_type(project.Vntyp_ID, db)
+        data = (build_statistics_csv(project, versions, venue_type)
+                if rprt_format == "CSV"
+                else build_statistics_pdf(project, versions, venue_type=venue_type))
         return await _freeze(db, project, rprt_type, rprt_format, data,
                              statistics_meta(versions),
                              source_version=project.Proj_Version)
@@ -100,6 +105,15 @@ async def _load_versions(proj_id, db):
         .order_by(ProjectVersion.ProjV_Version)
     )
     return result.scalars().all()
+
+
+async def _load_venue_type(vntyp_id, db):
+    if not vntyp_id:
+        return None
+    result = await db.execute(
+        select(VenueType).where(VenueType.Vntyp_ID == vntyp_id)
+    )
+    return result.scalar_one_or_none()
 
 
 async def _load_placements(proj_id, db):

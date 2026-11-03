@@ -209,6 +209,11 @@ function payloadToAnalytics(data) {
     zoneAssets: data.zone_assets || {},
     bottleneck: data.bottleneck || null,
     timesteps: data.timesteps || null,
+    // The server re-derives staleness on every read. Carrying it through means a
+    // fresh run or a refetch clears an earlier "Layout changed" instead of the
+    // banner sticking for the rest of the session (the spread in the reducers
+    // only overrides keys this object actually contains).
+    ...('stale' in data ? { stale: Boolean(data.stale) } : {}),
   };
 }
 

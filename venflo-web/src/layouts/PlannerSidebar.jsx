@@ -155,6 +155,9 @@ export default function PlannerSidebar({
   mobileOpen = false,
   onCloseMobile,
   unreadCount = 0,
+  // True for one beat after a notification lands, so the badge beats once
+  // instead of pulsing forever (an endlessly pulsing dot reads as an error).
+  pulseDot = false,
   currentUser,
   onLogout,
 }) {
@@ -318,7 +321,8 @@ export default function PlannerSidebar({
                   <span className="pl-item-icon">
                     <Icon />
                     {item.badge && unreadCount > 0 && (
-                      <span className="pl-badge" aria-hidden="true">
+                      <span className="pl-badge notification-dot" data-pulse={pulseDot ? 'true' : undefined}
+                        aria-hidden="true">
                         {unreadCount > 99 ? '99+' : unreadCount}
                       </span>
                     )}

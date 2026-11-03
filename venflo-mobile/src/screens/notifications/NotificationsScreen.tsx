@@ -37,8 +37,19 @@ const FILTER_OPTIONS: { value: FilterValue; label: string }[] = [
 ];
 
 /** Maps a web route (e.g. /planner/projects/12/flow-analytics) to a mobile destination. */
-function routeForActionLink(link: string | null | undefined): { screen: 'FloorPlanViewer' | 'ComplianceReport'; projectId: number } | null {
+type ActionDestination =
+  | { screen: 'FloorPlanViewer' | 'ComplianceReport'; projectId: number }
+  | { screen: 'RegulationsHome'; focusRuleId?: number };
+
+function routeForActionLink(link: string | null | undefined): ActionDestination | null {
   if (!link) return null;
+  const regulation = link.match(/^\/planner\/regulations\/fire-codes(?:\?(.*))?$/);
+  if (regulation) {
+    // `?article=<Frcode_ID>` points at one rule; the Codes tab resolves it once
+    // its articles load and opens the reference article.
+    const ruleId = Number(new URLSearchParams(regulation[1] ?? '').get('article'));
+    return { screen: 'RegulationsHome', focusRuleId: Number.isFinite(ruleId) && ruleId > 0 ? ruleId : undefined };
+  }
   const match = link.match(/\/projects\/(\d+)\/(flow-analytics|compliance|editor)/);
   if (!match) return null;
   const projectId = Number(match[1]);
@@ -139,11 +150,17 @@ export default function NotificationsScreen({ navigation }: Props) {
   const openNotification = (n: NotificationOut) => {
     if (!n.Notif_ReadFlag) dispatch(markReadAsync(n.Notif_ID));
     const dest = routeForActionLink(n.Notif_ActionLink);
-    if (dest) {
-      // `initial: false` keeps the project list in the stack beneath the target
-      // screen so back navigation always lands somewhere.
-      navigation.navigate('ProjectsTab', { screen: dest.screen, params: { projectId: dest.projectId }, initial: false });
+    if (!dest) return;
+    if (dest.screen === 'RegulationsHome') {
+      navigation.navigate('RegulationsTab', {
+        screen: 'RegulationsHome',
+        params: dest.focusRuleId != null ? { focusRuleId: dest.focusRuleId } : undefined,
+      });
+      return;
     }
+    // `initial: false` keeps the project list in the stack beneath the target
+    // screen so back navigation always lands somewhere.
+    navigation.navigate('ProjectsTab', { screen: dest.screen, params: { projectId: dest.projectId }, initial: false });
   };
 
   return (
@@ -306,15 +323,24 @@ export default function NotificationsScreen({ navigation }: Props) {
                 </View>
                 <AppText className="mt-1 text-[12.5px] leading-relaxed text-[#3B4C70]">{item.Notif_Message}</AppText>
                 {item.Notif_Type === 'regulatory' ? (
-                  <TouchableOpacity
-                    onPress={() => openApply(item)}
-                    style={{ backgroundColor: palette.blueTint }}
-                    className="mt-2.5 self-start rounded-full px-3 py-1.5"
-                  >
-                    <AppText variant="body-semibold" tone="blue" className="text-[11px]">
-                      Apply update to projects
-                    </AppText>
-                  </TouchableOpacity>
+                  <View className="mt-2.5 flex-row items-center gap-2">
+                    <TouchableOpacity
+                      onPress={() => openApply(item)}
+                      style={{ backgroundColor: palette.blueTint }}
+                      className="self-start rounded-full px-3 py-1.5"
+                    >
+                      <AppText variant="body-semibold" tone="blue" className="text-[11px]">
+                        Apply update to projects
+                      </AppText>
+                    </TouchableOpacity>
+                    {/* Tapping the card acknowledges; say so, or the row looks
+                        like nothing happened after coming back to this screen. */}
+                    {!unread ? (
+                      <AppText variant="body-semibold" className="text-[11px]" style={{ color: '#0F6B43' }}>
+                        Acknowledged
+                      </AppText>
+                    ) : null}
+                  </View>
                 ) : null}
                 <View className="mt-2.5 flex-row items-center justify-between">
                   <AppText tone="soft" className="text-[10.5px]">

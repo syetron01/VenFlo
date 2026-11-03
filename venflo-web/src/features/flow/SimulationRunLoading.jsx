@@ -19,7 +19,9 @@ const STAGES = {
   trial: 'Preparing the next trial',
 };
 
-export default function SimulationRunLoading({ job, onCancel, cancelling = false }) {
+export default function SimulationRunLoading({
+  job, onCancel, cancelling = false, notifyOnComplete = false, onToggleNotify,
+}) {
   const [tipIndex, setTipIndex] = useState(() => Math.floor(Math.random() * TIPS.length));
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
@@ -61,6 +63,31 @@ export default function SimulationRunLoading({ job, onCancel, cancelling = false
           {progress.ejected_agents > 0 && <p className="mt-1 text-venflo-red">{progress.ejected_agents} people lost through the geometry; result requires review.</p>}
         </div>}
         <p className="mt-3 text-[11px] text-venflo-text-soft" aria-live="off">{elapsed}s elapsed · Larger crowds and longer periods take more time.</p>
+        {/* The run already continues in the background; this only decides
+            whether the bell gets an entry when it finishes. Checked on exit:
+            setting it while the overlay is up latches it, and pressing it
+            before the run starts is just a default. */}
+        {job?.id && onToggleNotify && (
+          <label className={`mt-4 flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left text-xs font-semibold transition-colors ${
+            notifyOnComplete ? 'border-venflo-blue bg-venflo-blue-tint text-venflo-blue' : 'border-venflo-border bg-white text-venflo-text hover:bg-venflo-bg'
+          }`}>
+            <input
+              type="checkbox"
+              className="mt-0.5 h-3.5 w-3.5 accent-venflo-blue"
+              checked={notifyOnComplete}
+              disabled={isCancelling}
+              onChange={(event) => onToggleNotify(event.target.checked)}
+            />
+            <span>
+              {notifyOnComplete ? 'We’ll notify you when this finishes' : 'Notify me when this finishes'}
+              <span className="mt-0.5 block text-[11px] font-normal leading-snug text-venflo-text-soft">
+                {notifyOnComplete
+                  ? 'You can leave this page — the run keeps going and the bell will tell you when it’s ready.'
+                  : 'Untick and leave the page open if you’d rather watch it finish.'}
+              </span>
+            </span>
+          </label>
+        )}
         {job?.id && <p className="mt-2 text-[10px] font-mono text-venflo-text-soft">Run reference: {job.id.slice(0, 12)}</p>}
         {job?.id && <button type="button" onClick={onCancel}
           disabled={isCancelling || job.status === 'saving' || job.status === 'completed'}

@@ -21,6 +21,7 @@ from reportlab.platypus import (KeepTogether, Paragraph, SimpleDocTemplate,
                                 Spacer, Table, TableStyle)
 
 from app.reports.format import csv_cell, display_metric
+from app.venue_types import resolve_geometry
 
 NAVY = colors.HexColor("#1A2B6D")
 GREY = colors.HexColor("#6B7280")
@@ -33,13 +34,18 @@ def _project_name(project):
     return getattr(project, "Proj_Name", None) or "Untitled project"
 
 
-def _dimensions(project):
-    dims = getattr(project, "Proj_CustomDimensions", None) or {}
+def _dimensions(project, venue_type=None):
+    """The room the engine measures, resolved like every other screen.
+
+    A project that inherits its venue template's dimensions has nothing in
+    `Proj_CustomDimensions` until someone edits the geometry; reading only that
+    column reported such a venue as "Not measured".
+    """
     try:
-        width = float(dims.get("width"))
-        height = float(dims.get("height"))
-    except (TypeError, ValueError, AttributeError):
+        geometry = resolve_geometry(project, venue_type)
+    except (ValueError, TypeError, IndexError, KeyError):
         return None
+    width, height = geometry["width"], geometry["height"]
     return f"{width:.1f} m x {height:.1f} m ({width * height:.1f} m2)"
 
 
@@ -51,13 +57,13 @@ def _fmt_date(value):
     return str(value)
 
 
-def project_venue_rows(project):
+def project_venue_rows(project, venue_type=None):
     """Label/value pairs shared by the CSV header and the PDF details table."""
     return [
         ["Project", _project_name(project)],
         ["Venue", getattr(project, "Proj_VenueName", None) or "Not recorded"],
         ["Event date", _fmt_date(getattr(project, "Proj_EventDate", None)) or "Not scheduled"],
-        ["Room dimensions", _dimensions(project) or "Not measured"],
+        ["Room dimensions", _dimensions(project, venue_type) or "Not measured"],
         ["Expected occupancy",
          display_metric(getattr(project, "Proj_Occupancy", None), " persons")],
         ["Occupancy classification",
@@ -80,12 +86,12 @@ def statistics_meta(versions):
     }
 
 
-def build_statistics_csv(project, versions) -> bytes:
+def build_statistics_csv(project, versions, venue_type=None) -> bytes:
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(["VenFlo Project Statistics Report"])
     writer.writerow(["Generated", datetime.now(timezone.utc).isoformat()])
-    for label, value in project_venue_rows(project):
+    for label, value in project_venue_rows(project, venue_type):
         writer.writerow([csv_cell(label), csv_cell(value)])
     writer.writerow([])
     writer.writerow(CSV_COLUMNS)
@@ -159,7 +165,7 @@ def _trend_chart(versions):
     return drawing
 
 
-def build_statistics_pdf(project, versions, generated_at=None) -> bytes:
+def build_statistics_pdf(project, versions, generated_at=None, venue_type=None) -> bytes:
     st = _styles()
     generated_at = generated_at or datetime.now(timezone.utc)
     ordered = sorted(versions, key=lambda item: item.ProjV_Version)
@@ -179,7 +185,7 @@ def build_statistics_pdf(project, versions, generated_at=None) -> bytes:
             f"{generated_at.strftime('%d %B %Y, %H:%M UTC')}",
             st["subtitle"]),
         Paragraph("1. Project and venue", st["h2"]),
-        _kv_table(project_venue_rows(project), [42 * mm, 126 * mm]),
+        _kv_table(project_venue_rows(project, venue_type), [42 * mm, 126 * mm]),
     ]
 
     story.append(Paragraph("2. Saved-version history", st["h2"]))

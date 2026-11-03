@@ -110,6 +110,7 @@ const settle = async () => { await new Promise((resolve) => setImmediate(resolve
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 const chatComponent = (api, props = { projectId: 7 }) => component('src/screens/compliance/ComplianceChat.tsx', {
   '../../api/endpoints': { complianceApi: { nlpQuery: api } },
+  '../../store/kbSlice': { fetchArticles: () => ({ type: 'kb/fetchArticles' }) },
 }, props);
 const label = (value) => (node) => node.props.accessibilityLabel === value;
 
@@ -190,7 +191,7 @@ test('chat discloses only returned sources and measurements and sends follow-up 
   chat.find((node) => node.type === 'TextInput').props.onChangeText('What about the left exit?'); chat.render();
   await chat.find(label('Send question')).props.onPress(); chat.render();
   assert.doesNotMatch(chat.text(), /Provided section|Left exit measured/);
-  const sources = chat.find((node) => node.type === 'TouchableOpacity' && node.props.accessibilityState?.expanded === false);
+  const sources = chat.find(label('Sources / How this was checked'));
   sources.props.onPress(); chat.render();
   assert.match(chat.text(), /Provided section/);
   assert.match(chat.text(), /Left exit measured: 0.7 m/);
@@ -201,6 +202,33 @@ test('chat discloses only returned sources and measurements and sends follow-up 
   assert.equal(calls[1][2][0].content, 'What about the left exit?');
   chat.find(label('Dismiss suggestions')).props.onPress(); chat.render();
   assert.equal(chat.find(label('Dismiss suggestions')), undefined);
+  chat.unmount();
+});
+
+test('a chat citation opens the provision it names', async () => {  const opened = [];
+  const chat = chatComponent(async () => ({ response: 'Review the left exit.',
+    citations: [{ title: 'Exit width', section: 'RA 9514 § 10.4.1', article_id: 41, rule_id: 3, value: 0.91, unit: 'm' }] }), {
+    projectId: 7, onOpenCitation: (citation) => opened.push(citation),
+  });
+  chat.find((node) => node.type === 'TextInput').props.onChangeText('What about the left exit?'); chat.render();
+  await chat.find(label('Send question')).props.onPress(); chat.render();
+  chat.find(label('Sources / How this was checked')).props.onPress(); chat.render();
+  const link = chat.find(label('Open Exit width · RA 9514 § 10.4.1 in Fire Code References'));
+  assert.ok(link, 'citation renders as a link');
+  assert.equal(link.props.accessibilityRole, 'link');
+  link.props.onPress();
+  assert.deepEqual(opened, [{ title: 'Exit width', section: 'RA 9514 § 10.4.1', article_id: 41, rule_id: 3, value: 0.91, unit: 'm' }]);
+  chat.unmount();
+});
+
+test('without a handler a citation stays plain text', async () => {
+  const chat = chatComponent(async () => ({ response: 'Aisle answer.',
+    citations: [{ title: 'Minimum Aisle Width', section: 'RIRR 2019 Rule 10' }] }));
+  chat.find((node) => node.type === 'TextInput').props.onChangeText('aisle?'); chat.render();
+  await chat.find(label('Send question')).props.onPress(); chat.render();
+  chat.find(label('Sources / How this was checked')).props.onPress(); chat.render();
+  assert.match(chat.text(), /Minimum Aisle Width · RIRR 2019 Rule 10/);
+  assert.equal(chat.find((node) => node.props.accessibilityRole === 'link'), undefined);
   chat.unmount();
 });
 
@@ -427,6 +455,7 @@ test('layout changes remove a displayed egress trace and mark the review stale',
     projects: { projects: [{ Proj_ID: 7, Proj_CustomDimensions: { width: 20, height: 15 } }], placements: { 7: [] }, assets: [], venueTypes: [] },
     compliance: { violationsByProject: { 7: [] }, lastCheckByProject: { 7: currentSummary }, rules: [] },
     auth: { currentUser: { User_Tier: 'premium' } },
+    kb: { articles: [], articlesStatus: 'idle' },
   };
   const thunk = (type) => (arg) => ({ type, arg });
   const stubs = Object.fromEntries(['ScoreBadge', 'EmptyState', 'ProjectShell', 'Banner', 'ProgressBar'].map((name) => [`../../components/${name}`, { default: name }]));
@@ -437,6 +466,7 @@ test('layout changes remove a displayed egress trace and mark the review stale',
     '../../store/hooks': { useAppSelector: (selector) => selector(state), useAppDispatch: () => (action) => ({ unwrap: async () => ({ summary: currentSummary, violations: [] }) }) },
     '../../store/projectSlice': Object.fromEntries(['fetchProject', 'fetchPlacements', 'fetchAssets', 'fetchVenueTypes'].map((name) => [name, thunk(name)])),
     '../../store/complianceSlice': Object.fromEntries(['fetchRules', 'fetchViolations', 'resolveViolationAsync', 'runCheck', 'setCheckSummary'].map((name) => [name, thunk(name)])),
+    '../../store/kbSlice': { fetchArticles: thunk('fetchArticles') },
     '../../store/authSlice': { updatePreferencesAsync: thunk('preferences') },
     '../../api/endpoints': { complianceApi: {} },
     '../floorplan/FloorPlanCanvas': { default: 'FloorPlanCanvas' },
@@ -456,6 +486,48 @@ test('layout changes remove a displayed egress trace and mark the review stale',
   assert.match(screen.text(), /layout or check inputs changed/);
   currentSummary.assessment_complete = false; screen.render();
   assert.match(screen.text(), /Assessment incomplete/);
+  screen.unmount();
+});
+
+test('a report chat citation opens its article, or the rule behind it', async () => {
+  const navigations = [];
+  const tabNav = { navigate: (...args) => navigations.push(args) };
+  const state = {
+    projects: { projects: [{ Proj_ID: 7, Proj_CustomDimensions: { width: 20, height: 15 } }], placements: { 7: [] }, assets: [], venueTypes: [] },
+    compliance: { violationsByProject: { 7: [] }, lastCheckByProject: {}, rules: [{ Frcode_ID: 5, Frcode_Metric: 'Travel_Dist_Max' }] },
+    auth: { currentUser: { User_Tier: 'premium' } },
+    kb: { articles: [], articlesStatus: 'succeeded' },
+  };
+  const thunk = (type) => (arg) => ({ type, arg });
+  const stubs = Object.fromEntries(['ScoreBadge', 'EmptyState', 'ProjectShell', 'Banner', 'ProgressBar'].map((name) => [`../../components/${name}`, { default: name }]));
+  const screen = component('src/screens/compliance/ComplianceReportScreen.tsx', {
+    ...stubs,
+    '@react-navigation/native': { useIsFocused: () => false },
+    'react-native-svg': { default: 'Svg' },
+    '../../store/hooks': { useAppSelector: (selector) => selector(state), useAppDispatch: () => (action) => ({ unwrap: async () => ({ summary: {}, violations: [] }) }) },
+    '../../store/projectSlice': Object.fromEntries(['fetchProject', 'fetchPlacements', 'fetchAssets', 'fetchVenueTypes'].map((name) => [name, thunk(name)])),
+    '../../store/complianceSlice': Object.fromEntries(['fetchRules', 'fetchViolations', 'resolveViolationAsync', 'runCheck', 'setCheckSummary'].map((name) => [name, thunk(name)])),
+    '../../store/kbSlice': { fetchArticles: thunk('fetchArticles') },
+    '../../store/authSlice': { updatePreferencesAsync: thunk('preferences') },
+    '../../api/endpoints': { complianceApi: {} },
+    '../floorplan/FloorPlanCanvas': { default: 'FloorPlanCanvas' },
+    '../floorplan/useBlueprint': { useBlueprint: () => ({ width: 20, height: 15, doors: [], windows: [], boundary: null }) },
+    './ComplianceChat': { default: 'ComplianceChat' }, './AutoResolveSheet': { default: 'AutoResolveSheet' },
+    './OccupancyReview': { default: 'OccupancyReview' }, './ComplianceReviews': { default: 'ComplianceReviews' },
+    '../../utils/datetime': { formatDateTime: () => 'today' },
+    '../../utils/useDateTimePrefs': { useDateTimePrefs: () => ({}) },
+    '../../utils/reportExport': {},
+  }, { route: { params: { projectId: 7 } }, navigation: { getParent: () => tabNav } });
+  const open = screen.find((node) => node.type === 'ComplianceChat').props.onOpenCitation;
+  assert.equal(typeof open, 'function');
+
+  open({ title: 'Exit width', article_id: 41, rule_id: 3 });
+  open({ title: 'Travel distance', metric: 'Travel_Dist_Max' });
+  open({ title: 'Unknown' });
+  assert.equal(JSON.stringify(navigations), JSON.stringify([
+    ['RegulationsTab', { screen: 'FireCodeArticle', params: { articleId: 41, projectId: 7 } }],
+    ['RegulationsTab', { screen: 'RegulationsHome', params: { focusRuleId: 5 } }],
+  ]));
   screen.unmount();
 });
 

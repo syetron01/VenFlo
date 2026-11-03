@@ -8,6 +8,7 @@ import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { updatePreferencesAsync } from '../../store/authSlice';
 import { fetchAssets, fetchPlacements, fetchProject, fetchVenueTypes } from '../../store/projectSlice';
 import { fetchRules, fetchViolations, resolveViolationAsync, runCheck, setCheckSummary } from '../../store/complianceSlice';
+import { fetchArticles } from '../../store/kbSlice';
 import { complianceApi } from '../../api/endpoints';
 import FloorPlanCanvas, { type CanvasPlacement, type CanvasViolation } from '../floorplan/FloorPlanCanvas';
 import { useBlueprint } from '../floorplan/useBlueprint';
@@ -29,7 +30,7 @@ import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import { generateAndShareReport } from '../../utils/reportExport';
 import { useTheme } from '../../theme/ThemeProvider';
-import type { AutoResolveApplyResult, ComplianceCheckItem, ComplianceCheckResponse, ViolationOut } from '../../api/types';
+import type { AutoResolveApplyResult, ComplianceCheckItem, ComplianceCheckResponse, NlpQueryCitation, ViolationOut } from '../../api/types';
 
 type Props = NativeStackScreenProps<ProjectStackParamList, 'ComplianceReport'>;
 
@@ -244,6 +245,13 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
     });
   };
 
+  const handleFixFailed = (message: string) => {
+    setBanner({
+      tone: 'error',
+      message: `Auto-fix not saved — the layout is unchanged. ${message}`,
+    });
+  };
+
   const handleUndoFix = async () => {
     if (!appliedFix) return;
     setChecking(true);
@@ -350,11 +358,34 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
     }
   };
 
+  const articlesStatus = useAppSelector((state) => state.kb.articlesStatus);
+
+  // Citations open the provision itself. The reference list is loaded once
+  // here when the reporter has not visited Codes yet; a failed load simply
+  // leaves the citation plain.
+  useEffect(() => {
+    if (articlesStatus === 'idle') dispatch(fetchArticles());
+  }, [articlesStatus, dispatch]);
+
   const openRule = (ruleId: number) => {
     const tabNav = navigation.getParent() as unknown as
       | { navigate: (name: string, params?: unknown) => void }
       | undefined;
     tabNav?.navigate('RegulationsTab', { screen: 'RegulationsHome', params: { focusRuleId: ruleId } });
+  };
+
+  /** Where a citation points: its article, else the rule behind it. */
+  const openCitation = (citation: NlpQueryCitation) => {
+    if (citation.article_id != null) {
+      const tabNav = navigation.getParent() as unknown as
+        | { navigate: (name: string, params?: unknown) => void }
+        | undefined;
+      tabNav?.navigate('RegulationsTab', { screen: 'FireCodeArticle', params: { articleId: citation.article_id, projectId } });
+      return;
+    }
+    const ruleId = citation.rule_id
+      ?? rules.find((rule) => citation.metric && rule.Frcode_Metric === citation.metric)?.Frcode_ID;
+    if (ruleId != null) openRule(ruleId);
   };
 
   return (
@@ -646,7 +677,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
           ))
         )}
 
-        <ComplianceChat projectId={projectId} />
+        <ComplianceChat projectId={projectId} onOpenCitation={openCitation} />
       </ScrollView>
 
       <AutoResolveSheet
@@ -654,6 +685,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
         visible={fixOpen}
         onClose={() => setFixOpen(false)}
         onApplied={handleFixApplied}
+        onApplyFailed={handleFixFailed}
       />
     </ProjectShell>
   );

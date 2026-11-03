@@ -62,6 +62,42 @@ def test_statistics_csv_has_project_header_and_versions():
     assert ["2", "02 Apr 2026, 00:00 UTC", "85.0", "Moved stage"] in rows
 
 
+def test_statistics_csv_reports_dimensions_inherited_from_the_venue_template():
+    project = make_project()
+    project.Proj_CustomDimensions = None
+    project.Vntyp_ID = "HALL"
+    venue_type = SimpleNamespace(
+        Vntyp_Dimensions={"width": 42.0, "height": 28.0},
+        Vntyp_StructuralData={},
+        Vntyp_Shape="rectangular",
+    )
+    rows = csv_rows(build_statistics_csv(project, [version(1, 90.0, "Initial")], venue_type))
+    assert any(r.startswith("Room dimensions|42.0 m x 28.0 m") for r in ["|".join(r) for r in rows])
+
+
+def test_statistics_reports_no_dimensions_when_geometry_cannot_be_resolved():
+    # The engine measures the last-resort default room, but unresolvable
+    # geometry is not a measurement: never invent a size for it.
+    project = make_project()
+    project.Proj_CustomDimensions = {"width": 20, "height": 15,
+                                     "boundary": {"kind": "polygon",
+                                                  "points": [[0, 0], [0, 0], [0, 0]]}}
+    rows = csv_rows(build_statistics_csv(project, [version(1, 90.0, "Initial")]))
+    assert ["Room dimensions", "Not measured"] in rows
+
+
+def test_statistics_pdf_renders_inherited_dimensions():
+    project = make_project()
+    project.Proj_CustomDimensions = None
+    venue_type = SimpleNamespace(
+        Vntyp_Dimensions={"width": 30.0, "height": 20.0},
+        Vntyp_StructuralData={},
+        Vntyp_Shape="rectangular",
+    )
+    pdf = build_statistics_pdf(project, [version(1, 90.0, "Initial")], venue_type=venue_type)
+    assert pdf.startswith(b"%PDF")
+
+
 def test_statistics_csv_guards_formula_injection():
     payload = build_statistics_csv(make_project(), [
         version(1, 90.0, "=HYPERLINK(\"http://evil\")"),

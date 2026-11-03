@@ -318,6 +318,37 @@ h1, h2, h3, h4 {
   50% { opacity: 0.45; }
 }
 
+/* A newly arrived notification: it slides into place and its tint blooms once,
+   so the arrival is noticed without the row pulsing forever. Transform and
+   opacity only — the card must not reflow the list beneath it. */
+.notification-card[data-new="true"] {
+  animation: notification-arrive 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes notification-arrive {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-venflo-blue) 0%, transparent);
+  }
+  60% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-venflo-blue) 16%, transparent);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-venflo-blue) 0%, transparent);
+  }
+}
+
+/* The bell's unread dot gets one emphatic beat when a notification lands. */
+.notification-dot[data-pulse="true"] {
+  animation: notification-dot-beat 900ms cubic-bezier(0.16, 1, 0.3, 1) 2;
+}
+@keyframes notification-dot-beat {
+  0%, 100% { transform: scale(1); }
+  35% { transform: scale(1.7); }
+}
+
 /* Disclosure summaries carry their own chevron */
 summary::-webkit-details-marker { display: none; }
 summary::marker { content: ''; }

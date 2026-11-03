@@ -8,6 +8,7 @@ import { reportsApi } from '../../api/endpoints';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import CrowdChart from '../flow/CrowdChart';
+import ZoneCrowdChart from '../flow/ZoneCrowdChart';
 import FlowSnapshotCanvas from '../flow/FlowSnapshotCanvas';
 import RunStatsCards from '../flow/RunStatsCards';
 import ZoneBars from '../flow/ZoneBars';
@@ -41,6 +42,8 @@ export default function FlowAnalytics() {
   const [toast, setToast] = useState('');
   const [runLookup, setRunLookup] = useState({ projectId: null, status: 'loading' });
   const [lookupAttempt, setLookupAttempt] = useState(0);
+  // Which zone's detail chart is open, set by the crowded-zone marker.
+  const [selectedZone, setSelectedZone] = useState(null);
 
   /* ---- Load once per project; switching sections keeps the Redux snapshot. ---- */
   useEffect(() => {
@@ -119,6 +122,14 @@ export default function FlowAnalytics() {
   const agentCount = a?.agentCount ?? 0;
   const zoneDist = selectedRun?.Sim_ZoneDistribution || {};
   const { peakPoint } = crowdSeries(perMinute);
+
+  /* Clicking the crowded-zone marker opens that zone's own chart. The marker
+     used to render with `listening={false}`, so the click did nothing. */
+  const openZone = (zone) => {
+    if (!zone) return;
+    setSelectedZone((current) => (current === zone ? null : zone));
+    setTab('charts');
+  };
 
   // After the hooks, never before them - an early return above would change the
   // hook order between tiers.
@@ -275,6 +286,8 @@ export default function FlowAnalytics() {
           heatmap={heatmap}
           bottleneck={bottleneck}
           heatmapOn={heatmapOn}
+          onSelectBottleneck={openZone}
+          bottleneckSelected={Boolean(selectedZone && selectedZone === bottleneck?.zone)}
         />
 
         {/* SIDE PANEL (312px, tabbed) */}
@@ -312,6 +325,25 @@ export default function FlowAnalytics() {
                 </div>
                 <CrowdChart perMinute={perMinute} />
               </div>
+
+              {/* Opened from the crowded-zone marker on the plan. */}
+              {selectedZone && (
+                <>
+                  <div className="h-px bg-venflo-border my-3.5" />
+                  <div className="mb-1.5">
+                    <div className="mb-1 flex items-center justify-between">
+                      <span className="text-[10.5px] font-bold uppercase tracking-[0.05em] text-venflo-text-soft">
+                        Zone detail
+                      </span>
+                      <button type="button" onClick={() => setSelectedZone(null)}
+                        className="rounded text-[11px] font-semibold text-venflo-blue hover:underline focus-visible:outline-2 focus-visible:outline-venflo-blue">
+                        Close
+                      </button>
+                    </div>
+                    <ZoneCrowdChart perMinute={perMinute} zone={selectedZone} />
+                  </div>
+                </>
+              )}
 
               <div className="h-px bg-venflo-border my-3.5" />
 

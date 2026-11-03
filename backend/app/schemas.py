@@ -427,6 +427,9 @@ class SimulationCreate(BaseModel):
     # omitted; supplied per-run so a planner can ask "what if 300 show up?"
     # without editing the project.
     Sim_Occupancy: Optional[int] = Field(default=None, ge=0, le=5000)
+    # "Notify me when done": the run already happens in a background job, so
+    # this only decides whether a notification is raised when it finishes.
+    Sim_NotifyOnComplete: bool = False
     Sim_ArrivalWindowS: Optional[int] = Field(default=None, ge=1, le=1500)
     Sim_DepartureWindowS: Optional[int] = Field(default=None, ge=0, le=1500)
     Sim_PreMovementDelayS: Optional[int] = Field(default=None, ge=0, le=900)
@@ -594,6 +597,7 @@ class NotificationOut(BaseModel):
     Notif_ActionLink: Optional[str] = None
     Notif_ReadFlag: bool = False
     Notif_CreatedAt: Optional[datetime] = None
+    Notif_Meta: Optional[dict] = None
 
     class Config:
         from_attributes = True
@@ -672,6 +676,11 @@ class NlpQueryCitation(BaseModel):
     metric: Optional[str] = None
     value: Optional[float] = None
     unit: Optional[str] = None
+    # Identifiers let a client open the provision itself rather than search
+    # for its title. `article_id` and `rule_id` are sent together when the
+    # article is linked to a rule, so either client can resolve the target.
+    rule_id: Optional[int] = None
+    article_id: Optional[int] = None
 
 
 class NlpQueryResponse(BaseModel):

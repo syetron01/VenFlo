@@ -275,6 +275,10 @@ export interface NlpQueryCitation {
   metric?: string | null;
   value?: number | null;
   unit?: string | null;
+  /** Rule the citation came from; opens the linked reference article. */
+  rule_id?: number | null;
+  /** Knowledge-base article for the provision itself. */
+  article_id?: number | null;
 }
 
 export interface NlpQueryResult {
@@ -373,6 +377,8 @@ export interface SimulationConfig {
   Sim_DepartureWindowS?: number;
   Sim_PreMovementDelayS?: number;
   Sim_DesiredSpeedMps?: number;
+  /** Raise a notification when this run finishes (the run is a background job either way). */
+  Sim_NotifyOnComplete?: boolean;
 }
 
 export interface SimulationQuality {

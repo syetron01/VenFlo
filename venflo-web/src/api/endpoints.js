@@ -122,9 +122,11 @@ export const canvasApi = {
     if (preview) params.append('preview', 'true');
     if (apply) params.append('apply', 'true');
     const qs = params.toString() ? `?${params.toString()}` : '';
+    // apiFetch serialises `body`; stringifying here sent a JSON string, which
+    // FastAPI rejected against `body: dict` ("Input should be a valid dictionary").
     return apiFetch(`/canvas/projects/${projId}/auto-arrange${qs}`, {
       method: 'POST',
-      body: body ? JSON.stringify(body) : undefined,
+      body: body ?? undefined,
     });
   },
 };
@@ -294,6 +296,12 @@ export const notificationApi = {
 
   markAllRead: () => apiFetch('/notifications/read-all', { method: 'PATCH' }),
 
+  // Leaving the Layout Editor: check the saved layout and raise the critical
+  // notification. Called on unmount, when the autosave queue has drained.
+  layoutExit: (projId) =>
+    apiFetch(`/notifications/projects/${projId}/layout-exit`,
+      { method: 'POST', keepalive: true }),
+
   // Regulatory update: re-run the compliance engine on the selected projects
   // and mark the notification acknowledged.
   applyRegulatory: (notifId, projectIds) =>
@@ -313,6 +321,11 @@ export const simulationApi = {
   }),
 
   latestJob: (projId) => apiFetch(`/simulation/projects/${projId}/jobs/latest`, { signal: AbortSignal.timeout(15_000) }),
+  // "Notify me when done" can be set after the run has started.
+  setJobNotify: (projId, jobId, notifyOnComplete) =>
+    apiFetch(`/simulation/projects/${projId}/jobs/${jobId}/notify`, {
+      method: 'PATCH', body: { notify_on_complete: notifyOnComplete },
+    }),
   job: (projId, jobId) => apiFetch(`/simulation/projects/${projId}/jobs/${jobId}`, { signal: AbortSignal.timeout(15_000) }),
   cancelJob: (projId, jobId) => apiFetch(`/simulation/projects/${projId}/jobs/${jobId}/cancel`, {
     method: 'POST', signal: AbortSignal.timeout(15_000),

@@ -179,6 +179,17 @@ export default function RegulationsFireCode() {
 
   const loading = status === 'loading' && kbArticles.length === 0;
   const isFiltered = query !== '' || chapter !== 'All';
+
+  /* A focused citation must be reachable: a filter that hides its chapter
+     would leave the link landing on nothing. */
+  useEffect(() => {
+    if (focusId == null || kbArticles.length === 0) return;
+    const target = kbArticles.find((a) => a.id === focusId);
+    if (!target) return;
+    setSearch('');
+    setChapter('All');
+  }, [focusId, kbArticles]);
+
   const clearFilters = () => { setSearch(''); setChapter('All'); };
 
   const runCheck = async () => {
@@ -395,6 +406,9 @@ function RuleRow({ article, verdict, hasProject, focused, onTogglePin }) {
 
   useEffect(() => {
     if (!focused || !ref.current) return;
+    // Reaching the same row twice (chat reply, then the same citation again)
+    // should reopen it, not scroll to a row the planner already collapsed.
+    setOpen(true);
     // The CSS reduced-motion guard cannot reach a scripted scroll, so honour it here.
     const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     ref.current.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' });

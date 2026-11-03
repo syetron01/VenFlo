@@ -40,6 +40,8 @@ interface AutoResolveSheetProps {
   visible: boolean;
   onClose: () => void;
   onApplied: (result: AutoResolveApplyResult) => void;
+  /** A failed save: nothing moved, so the projected score must not be trusted. */
+  onApplyFailed?: (message: string) => void;
 }
 
 /**
@@ -47,9 +49,10 @@ interface AutoResolveSheetProps {
  * Nothing moves until Apply; the projected score is re-scored server-side on
  * every toggle, never estimated on-device.
  */
-export default function AutoResolveSheet({ projectId, visible, onClose, onApplied }: AutoResolveSheetProps) {
+export default function AutoResolveSheet({ projectId, visible, onClose, onApplied, onApplyFailed }: AutoResolveSheetProps) {
   const { palette } = useTheme();
   const [plan, setPlan] = useState<AutoResolvePlan | null>(null);
+  const [failed, setFailed] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [scoring, setScoring] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -111,11 +114,17 @@ export default function AutoResolveSheet({ projectId, visible, onClose, onApplie
   const handleApply = async () => {
     setApplying(true);
     setError('');
+    setFailed(false);
     try {
       const result = await complianceApi.applyAutoResolve(projectId, [...selected]);
       onApplied(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not apply the plan.');
+      const message = err instanceof Error ? err.message : 'Could not apply the plan.';
+      setError(message);
+      // Nothing was written, so the projected score is not what the layout
+      // now holds. Mark the plan unapplied so the header stops advertising it.
+      setFailed(true);
+      onApplyFailed?.(message);
       setApplying(false);
     }
   };
@@ -140,6 +149,13 @@ export default function AutoResolveSheet({ projectId, visible, onClose, onApplie
               </AppText>
             </View>
             {plan ? (
+              failed ? (
+                <View className="rounded-lg bg-venflo-red-tint px-2.5 py-1">
+                  <AppText variant="body-semibold" tone="red" className="text-[11px]">
+                    Not saved
+                  </AppText>
+                </View>
+              ) : (
               <View className={`flex-row items-center gap-2 ${scoring ? 'opacity-40' : ''}`}>
                 <AppText variant="display-medium" tone="soft" className="text-[20px]">
                   {plan.current_score}
@@ -155,6 +171,7 @@ export default function AutoResolveSheet({ projectId, visible, onClose, onApplie
                   {plan.projected_score}
                 </AppText>
               </View>
+              )
             ) : null}
           </View>
 
@@ -171,8 +188,15 @@ export default function AutoResolveSheet({ projectId, visible, onClose, onApplie
             {error ? (
               <View className="mb-3 rounded-lg border border-venflo-red/30 bg-venflo-red-tint p-3">
                 <AppText tone="red" className="text-[12px]">
+                  {failed ? 'The plan was not saved — nothing moved. ' : ''}
                   {error}
                 </AppText>
+                {failed ? (
+                  <AppText tone="soft" className="mt-1 text-[11px] leading-relaxed">
+                    The layout still holds the old positions, so the projected score above does not apply. Retry, or close and
+                    validate clearances to see what is actually saved.
+                  </AppText>
+                ) : null}
               </View>
             ) : null}
 

@@ -218,6 +218,15 @@ class TestCitations:
         citations = compliance_citations(rule(), [article(title="Minimum Aisle Width")])
         assert len(citations) == 1
 
+    def test_citations_carry_the_ids_their_provision_is_opened_by(self):
+        articles = [SimpleNamespace(**{**vars(article(title="Aisle Width Debated in Committee")), "FrcA_ID": 41})]
+        citations = compliance_citations(rule(), articles)
+
+        assert citations[0]["rule_id"] == 2
+        assert citations[0].get("article_id") is None
+        assert citations[1]["article_id"] == 41
+        assert citations[1]["rule_id"] == 2
+
 
 class FakeResult:
     def __init__(self, rows):
@@ -432,6 +441,7 @@ class TestEndpointGemini:
         assert captured["facts"]["current_violations"][0]["x_m"] == 3.5
         assert captured["history"] == [{"role": "user", "content": "prior question"}]
         assert response.citations[0].title == "Minimum Aisle Width"
+        assert response.citations[0].rule_id == 2
 
     def test_a_model_failure_falls_back_to_the_rule_text(self, monkeypatch):
         monkeypatch.setattr(llm, "available", lambda: True)

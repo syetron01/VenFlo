@@ -12,7 +12,7 @@ import { roomFaces } from '../canvas/floorplanInteraction';
 import { CANVAS_SCALE } from '../canvas/canvasScale';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
-import { fetchViolations, runCheckAsync, resolveViolationAsync } from '../../store/complianceSlice';
+import { fetchRules, fetchViolations, runCheckAsync, resolveViolationAsync } from '../../store/complianceSlice';
 import { fetchPlacementsAsync, updatePlacementAsync, updateProjectAsync, setProjectVersion, fetchProjects } from '../../store/projectSlice';
 import { canvasApi, complianceApi, reportsApi } from '../../api/endpoints';
 import AutoResolveModal from './AutoResolveModal';
@@ -353,11 +353,33 @@ export default function ConstraintAnalysis() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
+  /* Rules are fetched once by the planner shell, so a tab opened before an
+     administrator commits a change kept showing the old thresholds until a
+     full reload. The check itself always reads live rules server-side, so only
+     this screen's copy of them went stale. Re-read on entering the screen and
+     whenever the tab regains focus. */
+  useEffect(() => {
+    if (!id) return undefined;
+    const refresh = () => { if (!document.hidden) dispatch(fetchRules()); };
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => document.removeEventListener('visibilitychange', refresh);
+  }, [dispatch, id]);
+
+  /* A check is a full engine run over the layout — seconds of server work plus
+     a delete-and-reinsert of the stored verdict. Overlapping runs on one
+     project are never useful: they double the wait and the second one races
+     the first's writes. StrictMode's double effect invocation makes that the
+     normal case on mount, so coalesce instead of trusting callers. */
+  const checkInFlight = useRef(null);
   const runCheck = async () => {
+    if (checkInFlight.current) return checkInFlight.current;
     const requestedKey = layoutKeyRef.current;
     setChecking(true);
     try {
-      await dispatch(runCheckAsync(Number(id))).unwrap();
+      const run = dispatch(runCheckAsync(Number(id))).unwrap();
+      checkInFlight.current = run;
+      await run;
       if (layoutKeyRef.current === requestedKey) {
         setLastCheckedKey(requestedKey);
         setLastCheckedAt(new Date().toISOString());
@@ -366,18 +388,22 @@ export default function ConstraintAnalysis() {
       setToast('Compliance check failed — is the backend running?');
       setTimeout(() => setToast(''), 2800);
     } finally {
+      checkInFlight.current = null;
       setChecking(false);
     }
   };
 
   /* Validate Path Clearances — runs the clearance checks (exit width, aisle
-     width, exit clearance zones) and highlights only those violations. */
+     width, exit clearance zones) and highlights only those violations.
+     A cached verdict is reused only when it was computed for this exact
+     layout AND nothing has tried to change the layout since. Reusing it after
+     a failed save would present pre-arrange clearances as the current ones. */
   const runClearanceValidation = async () => {
     setAnalysisStale(false);
     setEgressTrace(null);
     setTraceReview(null);
+    const fresh = !analysisStale && lastCheckedKey === layoutKey && summary;
     try {
-      const fresh = lastCheckedKey === layoutKey && summary;
       if (!fresh) setChecking(true);
       const res = fresh
         ? { summary, violations: projectViolations }
@@ -391,6 +417,9 @@ export default function ConstraintAnalysis() {
       setClearanceReview({ ...summarizeClearanceResult(res.violations, res.summary, fireCodeRules), checkedAt });
       setFocusMode('clearance');
     } catch {
+      // Leaving the button looking untouched hides that the last validation
+      // produced nothing; say so until the next attempt.
+      setAnalysisStale(true);
       setToast('Validation failed — is the backend running?');
       setTimeout(() => setToast(''), 2800);
     } finally {
@@ -475,6 +504,17 @@ export default function ConstraintAnalysis() {
   const score = incomplete ? 0 : summary?.score ?? 100;
   const occupantLoad = summary?.occupant_load ?? project.Proj_Occupancy ?? 0;
   const activeViolations = projectViolations.filter((v) => !v.CmpV_Resolved);
+  /* The configured limit behind a clearance check, phrased for the card.
+     Reads the live rule value rather than the check's prose, and returns null
+     when the rule is missing so the card never asserts a threshold it does
+     not have. */
+  const checkThreshold = (metric) => {
+    const rule = fireCodeRules.find((r) => r.Frcode_Metric === metric);
+    const value = Number(rule?.Frcode_Value);
+    if (!rule || !Number.isFinite(value)) return null;
+    return `${value} m cleared`;
+  };
+
   const clearanceIds = clearanceRuleIds(fireCodeRules);
   const travelRule = fireCodeRules.find((rule) => rule.Frcode_Metric === 'Travel_Dist_Max');
   const traceColor = traceReview?.check?.status === 'fail' ? '#D33B3B'
@@ -661,7 +701,7 @@ export default function ConstraintAnalysis() {
 
       {analysisStale && !clearanceReview && !traceReview && (
         <div role="status" className="mb-3.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[12px] text-amber-900">
-          The layout or check inputs changed. Run a clearance review or egress trace to see current results.
+          The layout or check inputs changed since the last review. Run a clearance review or egress trace to see current results.
         </div>
       )}
       {clearanceReview && (
@@ -680,13 +720,25 @@ export default function ConstraintAnalysis() {
             <span className="rounded-md bg-venflo-navy-tint px-2 py-1 text-venflo-blue">{clearanceReview.needsVerification} checks need verification</span>
           </div>
           {clearanceReview.status === 'clear' && <p className="mt-3 text-venflo-green font-semibold">All three evaluated clearance checks passed.</p>}
+          {/* Show the threshold each check was measured against. Without it a
+              rule change (say a 1.5 m buffer becoming 1.6 m) is invisible on
+              this screen: the card reads "Passed" either way, and the planner
+              cannot tell what the pass was against. */}
           <div className="mt-3 grid gap-2 sm:grid-cols-3">
-            {clearanceReview.checks.map((check) => (
-              <div key={check.metric} className="rounded-lg border border-venflo-border bg-venflo-bg px-3 py-2 leading-relaxed">
-                <div className="font-semibold">{check.title} · {CHECK_LABELS[check.status] || 'Needs review'}</div>
-                <div className="text-venflo-text-soft">{check.detail}</div>
-              </div>
-            ))}
+            {clearanceReview.checks.map((check) => {
+              const threshold = checkThreshold(check.metric);
+              return (
+                <div key={check.metric} className="rounded-lg border border-venflo-border bg-venflo-bg px-3 py-2 leading-relaxed">
+                  <div className="font-semibold">{check.title} · {CHECK_LABELS[check.status] || 'Needs review'}</div>
+                  {threshold && (
+                    <div className="mt-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em] text-venflo-blue">
+                      Limit {threshold}
+                    </div>
+                  )}
+                  <div className="text-venflo-text-soft">{check.detail}</div>
+                </div>
+              );
+            })}
           </div>
           {clearanceReview.findings.length > 0 && (
             <div className="mt-3 max-h-36 overflow-y-auto space-y-1.5" aria-label="Measured clearance findings">

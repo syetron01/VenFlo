@@ -102,6 +102,38 @@ def test_flow_analytics_requires_a_run():
     validate_report_request("Compliance Audit", "PDF")
 
 
+def test_statistics_report_receives_the_venue_template(monkeypatch):
+    """A project that never edited its room inherits the template's dimensions."""
+    template = SimpleNamespace(Vntyp_ID="HALL")
+    seen = {}
+
+    async def versions(_proj_id, _db):
+        return [SimpleNamespace(ProjV_Version=1, ProjV_SafetyCompliance=None)]
+
+    async def venue_type(vntyp_id, _db):
+        seen["vntyp_id"] = vntyp_id
+        return template
+
+    async def freeze(*args, **kwargs):
+        return kwargs["source_version"]
+
+    def build_csv(project, loaded_versions, loaded_template):
+        seen["template"] = loaded_template
+        return b"csv"
+
+    monkeypatch.setattr(service, "_load_versions", versions)
+    monkeypatch.setattr(service, "_load_venue_type", venue_type)
+    monkeypatch.setattr(service, "_freeze", freeze)
+    monkeypatch.setattr(service, "build_statistics_csv", build_csv)
+
+    project = SimpleNamespace(Proj_ID=2, Vntyp_ID="HALL", Proj_Version=1)
+    asyncio.run(service.generate_report(
+        project, "Project Statistics", "CSV",
+        SimpleNamespace(User_ID=1), FakeDB()))
+
+    assert seen == {"vntyp_id": "HALL", "template": template}
+
+
 @pytest.mark.parametrize("snapshot", [{"geometry": {"width": 12}, "placements": []}, None])
 def test_flow_report_uses_only_the_saved_run_layout(snapshot, monkeypatch):
     async def owned_run(*args):

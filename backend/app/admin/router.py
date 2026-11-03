@@ -14,6 +14,7 @@ from app.auth.middleware import get_current_user, require_admin
 from app.notifications.service import notify_regulatory_update
 from app.platform_health import run_platform_health_checks
 from app.system_log import write_log
+from app.realtime import rules_watchers
 from database import get_db
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -337,6 +338,7 @@ async def commit_rules(
 
     notified = await notify_regulatory_update(db, changes)
     await db.commit()
+    await rules_watchers.changed()
     return {"rules": committed, "changes": changes, "notified": notified}
 
 
@@ -355,6 +357,8 @@ async def commit_rule(
     await _apply_rule_commit(db, rule, body.new_value, current_user)
     await db.commit()
     await db.refresh(rule)
+    # Tell every planner looking at a compliance screen that the ruleset moved.
+    await rules_watchers.changed()
     return {
         "Frcode_ID": rule.Frcode_ID,
         "Frcode_Version": rule.Frcode_Version,
@@ -397,6 +401,8 @@ async def rollback_rule(
               source=current_user.User_ID)
     await db.commit()
     await db.refresh(rule)
+    # A rollback moves thresholds too, so watchers must hear about it.
+    await rules_watchers.changed()
     return {
         "Frcode_ID": rule.Frcode_ID,
         "Frcode_Version": rule.Frcode_Version,

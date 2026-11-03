@@ -8,6 +8,19 @@ import { countLogsFromToday } from '../../utils/adminMetrics';
 const PRESETS = ['All Activity', 'Failed Logins', 'Account Changes', 'Fire Code Edits', 'Critical Only', 'Last 24 Hours'];
 const PAGE_SIZE = 10;
 
+/* Declared above the component, not as a `const` inside it: the search filter
+   calls this while building the list, which is before any `const` declared
+   further down the component body has been initialised. It was inside and
+   crashed on the first keystroke with "Cannot access 'userName' before
+   initialization". Takes `users` explicitly now, so nothing depends on the
+   order of the component's declarations. */
+const userName = (users, id) => {
+  if (!id) return 'unknown';
+  if (id === 'system') return 'system';
+  const u = users.find((x) => x.User_ID === id);
+  return u ? `${u.User_FirstName} ${u.User_LastName}` : String(id);
+};
+
 export default function SystemLogs() {
   const dispatch = useDispatch();
   const { systemLogs, logFilters, adminSettings } = useSelector((state) => state.admin);
@@ -47,7 +60,7 @@ export default function SystemLogs() {
     if (logFilters.preset === 'Fire Code Edits' && log.SysL_Module !== 'Fire Code Module') return false;
     if (search) {
       const q = search.toLowerCase();
-      const hay = `${log.SysL_Event} ${log.SysL_Module} ${log.SysL_IP || ''} ${userName(log.SysL_UserID)}`.toLowerCase();
+      const hay = `${log.SysL_Event} ${log.SysL_Module} ${log.SysL_IP || ''} ${userName(users, log.SysL_UserID)}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -57,13 +70,6 @@ export default function SystemLogs() {
   const paged = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   const criticalCount = systemLogs.filter((l) => l.SysL_Severity === 'critical').length;
-
-  const userName = (id) => {
-    if (!id) return 'unknown';
-    if (id === 'system') return 'system';
-    const u = users.find((x) => x.User_ID === id);
-    return u ? `${u.User_FirstName} ${u.User_LastName}` : String(id);
-  };
 
   const applyPreset = (preset) => {
     if (preset === 'All Activity') {
@@ -91,7 +97,7 @@ export default function SystemLogs() {
         l.SysL_Event,
         l.SysL_Severity,
         l.SysL_Module,
-        userName(l.SysL_UserID),
+        userName(users, l.SysL_UserID),
         l.SysL_IP || 'internal',
       ]),
     ];
@@ -229,7 +235,7 @@ export default function SystemLogs() {
                     {log.SysL_Severity.charAt(0).toUpperCase() + log.SysL_Severity.slice(1)}
                   </span>
                 </td>
-                <td className="px-4 py-3 text-[12.5px] text-venflo-text-soft">{userName(log.SysL_UserID)}</td>
+                <td className="px-4 py-3 text-[12.5px] text-venflo-text-soft">{userName(users, log.SysL_UserID)}</td>
                 <td className="px-4 py-3 text-[12.5px] text-venflo-text-soft font-mono">{log.SysL_IP || 'internal'}</td>
               </tr>
             ))}
@@ -269,7 +275,7 @@ export default function SystemLogs() {
               <div><span className="font-bold text-venflo-text-soft">Event:</span> <span className="text-venflo-gray-900">{selectedLog.SysL_Event}</span></div>
                 <div><span className="font-bold text-venflo-text-soft">Timestamp:</span> <span className="text-venflo-gray-900">{formatDateTime(selectedLog.SysL_CreatedAt, dtPrefs)}</span></div>
               <div><span className="font-bold text-venflo-text-soft">Severity:</span> <span className="text-venflo-red font-semibold capitalize">{selectedLog.SysL_Severity}</span></div>
-              <div><span className="font-bold text-venflo-text-soft">User:</span> <span className="text-venflo-gray-900">{userName(selectedLog.SysL_UserID)}</span></div>
+              <div><span className="font-bold text-venflo-text-soft">User:</span> <span className="text-venflo-gray-900">{userName(users, selectedLog.SysL_UserID)}</span></div>
               <div><span className="font-bold text-venflo-text-soft">IP Address:</span> <span className="text-venflo-gray-900 font-mono">{selectedLog.SysL_IP || 'internal'}</span></div>
               <div><span className="font-bold text-venflo-text-soft">Module:</span> <span className="text-venflo-gray-900">{selectedLog.SysL_Module}</span></div>
             </div>

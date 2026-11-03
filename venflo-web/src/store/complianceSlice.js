@@ -45,6 +45,9 @@ function normalizeViolation(apiViolation) {
 function normalizeArticle(apiArticle) {
   return {
     id: apiArticle.FrcA_ID,
+    // The rule this article explains. Lets a citation tagged only with a rule
+    // id find its provision without guessing from titles.
+    ruleId: apiArticle.Frcode_ID ?? null,
     chapter: apiArticle.FrcA_Chapter,
     section: apiArticle.FrcA_Section,
     title: apiArticle.FrcA_Title,

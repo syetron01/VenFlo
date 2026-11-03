@@ -2,32 +2,61 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
-import complianceReducer from '../../store/complianceSlice';
-import { complianceApi } from '../../api/endpoints';
+import { MemoryRouter } from 'react-router-dom';
+import complianceReducer, { fetchArticles } from '../../store/complianceSlice';
+import { complianceApi, kbApi } from '../../api/endpoints';
+import { citationHref, citationTarget } from '../kb/citationTarget';
 import ComplianceChat from './ComplianceChat';
 
 vi.mock('../../api/endpoints', () => ({
   complianceApi: { nlpQuery: vi.fn() },
+  kbApi: { listArticles: vi.fn() },
 }));
 
 function renderChat(props = {}) {
   const store = configureStore({ reducer: { compliance: complianceReducer } });
   const view = render(
-    <Provider store={store}>
-      <ComplianceChat
-        projectId={1}
-        open
-        onToggle={vi.fn()}
-        maximized={false}
-        onToggleMaximize={vi.fn()}
-        {...props}
-      />
-    </Provider>
+    <MemoryRouter>
+      <Provider store={store}>
+        <ComplianceChat
+          projectId={1}
+          open
+          onToggle={vi.fn()}
+          maximized={false}
+          onToggleMaximize={vi.fn()}
+          {...props}
+        />
+      </Provider>
+    </MemoryRouter>
   );
   return { ...view, store };
 }
 
 const input = () => screen.getByPlaceholderText(/why is my aisle width failing/i);
+
+const ARTICLES = [
+  {
+    id: 41,
+    ruleId: 2,
+    metric: 'Aisle_Width_Min',
+    section: 'RA 9514 § 10.2.3',
+    title: 'Aisle Width — Plain Language',
+  },
+  {
+    id: 17,
+    ruleId: 5,
+    metric: 'Travel_Dist_Max',
+    section: 'RIRR 2019 Rule 12',
+    title: 'Travel Distance',
+  },
+];
+
+function seededStore() {
+  return configureStore({
+    reducer: { compliance: complianceReducer },
+    preloadedState: { compliance: { ...complianceReducer(undefined, { type: '@@init' }), kbArticles: ARTICLES } },
+  });
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -154,6 +183,43 @@ describe('ComplianceChat — question and answer', () => {
     fireEvent.click(screen.getByText('Sources / How this was checked'));
     expect(screen.getByText('Minimum Aisle Width')).toBeInTheDocument();
     expect(screen.getByText(/Checked: Aisle between tables is 0.90 m/)).toBeInTheDocument();
+  });
+
+  it('loads the reference set so a citation can open its provision', async () => {
+    complianceApi.nlpQuery.mockResolvedValue({ query: 'q', response: 'Answer.' });
+    kbApi.listArticles.mockResolvedValue([]);
+    renderChat();
+    await waitFor(() => expect(kbApi.listArticles).toHaveBeenCalledTimes(1));
+  });
+
+  it('opens a cited provision by its article id', async () => {
+    complianceApi.nlpQuery.mockResolvedValue({
+      query: 'q',
+      response: 'Aisles must stay at least 1.12 m wide.',
+      citations: [{
+        title: 'Aisle Width — Plain Language',
+        section: 'RA 9514 § 10.2.3',
+        metric: 'Aisle_Width_Min',
+        article_id: 41,
+        rule_id: 2,
+      }],
+    });
+    const store = seededStore();
+    render(
+      <MemoryRouter>
+        <Provider store={store}>
+          <ComplianceChat projectId={1} open onToggle={vi.fn()} maximized={false} onToggleMaximize={vi.fn()} />
+        </Provider>
+      </MemoryRouter>
+    );
+
+    fireEvent.change(input(), { target: { value: 'aisle?' } });
+    fireEvent.click(screen.getByRole('button', { name: /^send$/i }));
+    await screen.findByText(/Aisles must stay at least/i);
+    fireEvent.click(screen.getByText('Sources / How this was checked'));
+
+    expect(screen.getByRole('link', { name: /aisle width — plain language/i }))
+      .toHaveAttribute('href', '/planner/regulations/fire-codes?article=41');
   });
 
   it('does not expose technical answer-source labels', async () => {

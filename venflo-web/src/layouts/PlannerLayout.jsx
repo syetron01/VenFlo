@@ -7,6 +7,7 @@ import { fetchAssets, fetchVenueTypes } from '../store/assetSlice';
 import { fetchRules, fetchArticles, fetchGuidelines, fetchOccupancyFactors } from '../store/complianceSlice';
 import { fetchNotifications } from '../store/notificationSlice';
 import ProjectLive from '../components/ProjectLive';
+import { connectRules } from '../utils/rulesLive';
 import PlannerSidebar from './PlannerSidebar';
 import './PlannerShell.css';
 
@@ -142,6 +143,38 @@ export default function PlannerLayout() {
     dispatch(fetchOccupancyFactors());
   }, [dispatch]);
 
+  /* Beat the bell once when something new lands, then stop. Driven by the
+     store's arrival list rather than the count, so marking something read does
+     not re-trigger it. */
+  const latestIds = useSelector((state) => state.notifications.latestIds);
+  const [pulseDot, setPulseDot] = useState(false);
+  useEffect(() => {
+    if (!latestIds?.length) return undefined;
+    setPulseDot(true);
+    const stop = setTimeout(() => setPulseDot(false), 1900);
+    return () => clearTimeout(stop);
+  }, [latestIds]);
+
+  /* Notifications are written by the server while the planner is elsewhere —
+     a finished background simulation, a project checked on editor exit. A
+     one-shot load on mount meant the bell stayed empty until a reload, which
+     defeats the point of asking to be notified. Poll while the tab is
+     visible, and immediately when it is brought back. */
+  useEffect(() => {
+    const refresh = () => { if (!document.hidden) dispatch(fetchNotifications()); };
+    const timer = setInterval(refresh, 30000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [dispatch]);
+
+  /* A threshold changed by an administrator is news for every open tab, not
+     just the one that happens to reload. Subscribe once for the whole planner
+     and re-read the rules when the server says the ruleset moved. */
+  useEffect(() => connectRules(() => dispatch(fetchRules())), [dispatch]);
+
   /* Build workflow tile routes using the current project ID */
   const workflowTiles = [
     { to: id ? `/planner/projects/${id}/editor` : '/planner/projects', label: 'Layout', sub: 'Design', icon: 'layout' },
@@ -183,6 +216,7 @@ export default function PlannerLayout() {
         mobileOpen={mobileOpen}
         onCloseMobile={() => setMobileOpen(false)}
         unreadCount={unreadCount}
+        pulseDot={pulseDot}
         currentUser={currentUser}
         onLogout={handleLogout}
       />

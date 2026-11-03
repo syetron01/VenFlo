@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchProjectStats } from '../../store/projectSlice';
+import { resolveBlueprint } from '../floorplan/blueprint';
 import { generateAndShareReport } from '../../utils/reportExport';
 import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
@@ -43,6 +44,7 @@ export default function StatisticsTab({ projectId, isPremium }: StatisticsTabPro
     (state) => state.projects.projects.find((p) => p.Proj_ID === projectId) || state.projects.currentProject
   );
   const stats = useAppSelector((state) => state.projects.projectStats[projectId]);
+  const venueTypes = useAppSelector((state) => state.projects.venueTypes);
   const summary = useAppSelector((state) => state.compliance.lastCheckByProject[projectId]);
 
   const [loading, setLoading] = useState(true);
@@ -91,11 +93,20 @@ export default function StatisticsTab({ projectId, isPremium }: StatisticsTabPro
     }
   };
 
-  const dims = project?.Proj_CustomDimensions;
-  const dimsText =
-    dims?.width && dims?.height
-      ? `${dims.width} m × ${dims.height} m (${(dims.width * dims.height).toFixed(1)} m²)`
-      : 'Not measured';
+  // The same precedence the engine measures against: project custom geometry,
+  // then the venue template's, then the default room — which is reported as
+  // "Not measured" rather than a room nobody measured.
+  const room = useMemo(() => {
+    const template = venueTypes.find((vt) => vt.Vntyp_ID === project?.Vntyp_ID);
+    return resolveBlueprint(
+      project?.Proj_CustomDimensions,
+      template?.Vntyp_Dimensions,
+      template?.Vntyp_StructuralData
+    );
+  }, [project?.Proj_CustomDimensions, project?.Vntyp_ID, venueTypes]);
+  const dimsText = room.usingDefaults
+    ? 'Not measured'
+    : `${room.width} m × ${room.height} m (${(room.width * room.height).toFixed(1)} m²)`;
   const occupancyText =
     project?.Proj_Occupancy != null
       ? `${project.Proj_Occupancy} persons${project.Proj_OccupancyClass ? ` · Class ${project.Proj_OccupancyClass}` : ''}`

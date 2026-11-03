@@ -27,7 +27,9 @@ export default function Reports() {
   const { currentUser } = useSelector((state) => state.auth);
   const { projects } = useSelector((state) => state.projects);
   const { byProject, generating } = useSelector((state) => state.reports);
+  const { venueTypes } = useSelector((state) => state.assets);
   const project = projects.find((p) => String(p.Proj_ID) === String(id));
+  const venueType = venueTypes.find((v) => String(v.VenuT_ID) === String(project?.Proj_VenueTypeID)) || null;
   const isFree = currentUser?.User_Tier === 'free';
 
   const [tab, setTab] = useState('statistics');
@@ -115,6 +117,7 @@ export default function Reports() {
       {tab === 'statistics' && (
         <StatisticsPanel
           project={project}
+          venueType={venueType}
           isFree={isFree}
           generating={generating}
           onGenerate={handleGenerate}

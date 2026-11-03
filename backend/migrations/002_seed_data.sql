@@ -120,7 +120,7 @@ INSERT INTO GuidelineItem (CmpG_ID, CmpI_Text, CmpI_Done, CmpI_Order) VALUES
 INSERT INTO Notification (Notif_ID, User_ID, Notif_Title, Notif_Type, Notif_Severity, Notif_Message, Notif_Action, Notif_ActionLink, Notif_ReadFlag) VALUES
 (1, 1, 'Blocked Emergency Exit',    'critical', 'critical', 'Tech Summit 2026: Registration desk is blocking exit clearance zone.', 'View on Map', '/planner/projects/1/compliance', false),
 (2, 1, 'Aisle Width Violation',     'warning',  'warning',  'Tech Summit 2026: Aisle width below 1.2m minimum between Tables 3 and 4.', 'Apply Auto Fix', '/planner/projects/1/compliance', false),
-(3, 1, 'Fire Code Rule Updated',    'info',     'info',     'RA 9514 § 10.2.1 (Minimum Exit Width) has been updated to v2.', 'See Regulation', '/planner/kb/fire-codes', true),
+(3, 1, 'Fire Code Rule Updated',    'info',     'info',     'RA 9514 § 10.2.1 (Minimum Exit Width) has been updated to v2.', 'See Regulation', '/planner/regulations/fire-codes?article=1', true),
 (4, 1, 'Simulation Completed',      'info',     'info',     'Medical Convention Expo: Flow simulation complete. View heatmap and analytics.', 'View Report', '/planner/projects/2/flow-analytics', true);
 
 SELECT setval(pg_get_serial_sequence('notification', 'notif_id'), 4);

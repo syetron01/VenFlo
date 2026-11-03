@@ -41,6 +41,8 @@ const actionDelete = 'inline-flex items-center gap-1 rounded-full px-3 py-1.5 te
 
 const KINDS = [
   { value: 'all', label: 'All kinds' },
+  { value: 'critical', label: 'Critical violations' },
+  { value: 'simulation', label: 'Simulations' },
   { value: 'regulatory', label: 'Regulatory updates' },
   { value: 'other', label: 'Other alerts' },
 ];
@@ -69,9 +71,15 @@ function dateCutoff(range) {
  * against the notifications that pass the rest of the toolbar — a count of 0
  * is then the answer to "is there any point clicking this".
  */
+/* Kinds the toolbar names explicitly. Anything else falls under "Other", so a
+   new server-side kind never disappears from every filter at once. */
+const NAMED_KINDS = new Set(['regulatory', 'critical', 'simulation']);
+
 function matchesFilters(n, { kind, cutoff, q }) {
-  if (kind === 'regulatory' && n.Notif_Kind !== 'regulatory') return false;
-  if (kind === 'other' && n.Notif_Kind === 'regulatory') return false;
+  if (kind === 'regulatory' || kind === 'critical' || kind === 'simulation') {
+    return n.Notif_Kind === kind;
+  }
+  if (kind === 'other') return !NAMED_KINDS.has(n.Notif_Kind);
   if (cutoff != null) {
     const at = n.Notif_CreatedAt ? new Date(n.Notif_CreatedAt).getTime() : NaN;
     if (Number.isNaN(at) || at < cutoff) return false;
@@ -80,10 +88,11 @@ function matchesFilters(n, { kind, cutoff, q }) {
   return true;
 }
 
+
 export default function Notifications() {
   const dispatch = useDispatch();
   const { currentUser } = useSelector((state) => state.auth);
-  const { notifications, applyResults } = useSelector((state) => state.notifications);
+  const { notifications, applyResults, latestIds = [] } = useSelector((state) => state.notifications);
   const { projects } = useSelector((state) => state.projects);
   const dtPrefs = useDateTimePrefs();
 
@@ -271,9 +280,13 @@ export default function Notifications() {
                 const itemMeta = SEVERITY_META[n.Notif_Type] || SEVERITY_META.info;
                 const SeverityIcon = itemMeta.Icon;
                 const unread = !n.Notif_IsRead;
+                // Only rows that arrived since the last poll animate; a row
+                // that merely got re-rendered by a filter must sit still.
+                const isNew = latestIds.includes(n.Notif_ID);
                 return (
                   <div key={n.Notif_ID}
-                    className={`relative flex items-start gap-3 overflow-hidden rounded-[20px] border p-4 transition-[transform,box-shadow] duration-[180ms] hover:-translate-y-0.5 hover:shadow-[0_12px_28px_color-mix(in_srgb,var(--color-venflo-blue)_14%,transparent)] ${
+                    data-new={isNew ? 'true' : undefined}
+                    className={`notification-card relative flex items-start gap-3 overflow-hidden rounded-[20px] border p-4 transition-[transform,box-shadow] duration-[180ms] hover:-translate-y-0.5 hover:shadow-[0_12px_28px_color-mix(in_srgb,var(--color-venflo-blue)_14%,transparent)] ${
                       unread ? 'border-venflo-blue/30 bg-venflo-blue-tint/40' : 'border-[#DCE6F7] bg-white'
                     }`}>
                     {unread && (
@@ -301,10 +314,21 @@ export default function Notifications() {
                             {openPicker === n.Notif_ID ? 'Close' : 'Apply to Projects…'}
                           </button>
                         )}
-                        <button onClick={() => dispatch(markReadAsync(n.Notif_ID))}
-                          className={actionGhost}>
-                          {isRegulatory ? 'Acknowledge' : 'Mark Read'}
-                        </button>
+                        {/* Once acknowledged there is nothing left to do, so the
+                            control goes away rather than staying on screen as a
+                            no-op button. A plain "Mark Read" hides for the same
+                            reason — a read row is not actionable again. */}
+                        {unread && (
+                          <button onClick={() => dispatch(markReadAsync(n.Notif_ID))}
+                            className={actionGhost}>
+                            {isRegulatory ? 'Acknowledge' : 'Mark Read'}
+                          </button>
+                        )}
+                        {isRegulatory && !unread && (
+                          <span className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold text-[#0F6B43]">
+                            Acknowledged
+                          </span>
+                        )}
                         <button onClick={() => dispatch(deleteNotificationAsync(n.Notif_ID))}
                           className={actionDelete}>
                           Delete

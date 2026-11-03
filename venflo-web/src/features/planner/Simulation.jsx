@@ -113,6 +113,23 @@ export default function Simulation() {
   const runningRef = useRef(false);
   const watcherRef = useRef(null);
   const [cancelling, setCancelling] = useState(false);
+  /* "Notify me when done" — off by default; the run itself is unaffected.
+     Remembered per project so the choice survives leaving this screen, which
+     is the whole point: the planner ticks it, navigates away, and comes back. */
+  const notifyKey = `venflo.simulation.notify.${id}`;
+  const [notifyOnComplete, setNotifyOnComplete] = useState(() => {
+    try { return localStorage.getItem(notifyKey) === '1'; } catch { return false; }
+  });
+  const setNotify = (on) => {
+    setNotifyOnComplete(on);
+    try { localStorage.setItem(notifyKey, on ? '1' : '0'); } catch { /* Storage may be disabled. */ }
+    // Tell the server too: the run is already under way, so the flag must be
+    // patched onto the job the completion handler reads, not the spent request.
+    const running = jobs?.[id];
+    if (running?.id && ACTIVE_JOB_STATUSES.includes(running.status)) {
+      simulationApi.setJobNotify(Number(id), running.id, on).catch(() => {});
+    }
+  };
   const drawnFrameRef = useRef(null);
 
   useEffect(() => {
@@ -414,6 +431,9 @@ export default function Simulation() {
           Sim_PreMovementDelayS: scenarioName === 'Evacuation' ? Number(preMovementSeconds) : undefined,
           Sim_DesiredSpeedMps: Number(walkingSpeedMps),
           Sim_SpawnPoints: [],
+          // The run is a background job either way; this asks the server to
+          // raise a notification when it finishes.
+          Sim_NotifyOnComplete: notifyOnComplete,
           ...calibrationRequest(calibration),
         },
       }));
@@ -494,6 +514,13 @@ export default function Simulation() {
       simulationApi.latestJob(Number(id)).then((latest) => {
         if (!active || !latest) return;
         dispatch(jobStatusUpdated({ projId: Number(id), job: latest }));
+        // The job is the source of truth while a run is in flight: it is the
+        // one the completion handler will read, so show what it actually holds
+        // rather than what this browser remembered.
+        if (ACTIVE_JOB_STATUSES.includes(latest.status) && typeof latest.notify_on_complete === 'boolean') {
+          setNotifyOnComplete(latest.notify_on_complete);
+          try { localStorage.setItem(notifyKey, latest.notify_on_complete ? '1' : '0'); } catch { /* optional */ }
+        }
         let pendingId;
         try { pendingId = sessionStorage.getItem(`venflo.simulation.job.${Number(id)}`); } catch { /* Optional hint. */ }
         if (ACTIVE_JOB_STATUSES.includes(latest.status) || latest.status === 'completed' && pendingId === latest.id) {
@@ -705,7 +732,15 @@ export default function Simulation() {
                   : 'People are placed. Press Play to start the recording.'}
               </div>
             )}
-            {isRunning && <SimulationRunLoading job={job} cancelling={cancelling} onCancel={cancelRun} />}
+            {isRunning && (
+              <SimulationRunLoading
+                job={job}
+                cancelling={cancelling}
+                onCancel={cancelRun}
+                notifyOnComplete={notifyOnComplete}
+                onToggleNotify={setNotify}
+              />
+            )}
           </div>
 
           {/* Playback — one phase's recorded run, not an agenda for the day */}

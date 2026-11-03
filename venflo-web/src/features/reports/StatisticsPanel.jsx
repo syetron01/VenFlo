@@ -3,6 +3,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { fetchProjectStats } from '../../store/projectSlice';
 import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
+import { resolveVenueGeometry } from '../../utils/venueGeometry';
 
 const pct = (value) => (value == null ? 'Not measured' : `${Math.round(value)}%`);
 
@@ -11,11 +12,11 @@ const OCCUPANCY_LABELS = {
   'A-2': 'Less concentrated assembly, such as a conference or exhibit room — 1.40 m²/person',
 };
 
-function dimensions(project) {
-  const dims = project.Proj_CustomDimensions || {};
-  const w = Number(dims.width);
-  const h = Number(dims.height);
-  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return 'Not measured';
+function dimensions(project, venueType) {
+  const { width: w, height: h, usingDefaults } = resolveVenueGeometry(project, venueType);
+  // usingDefaults means nobody has measured this venue — not that the engine
+  // would use a 20×15 room.
+  if (usingDefaults) return 'Not measured';
   return `${w.toFixed(1)} m × ${h.toFixed(1)} m (${(w * h).toFixed(1)} m²)`;
 }
 
@@ -68,7 +69,7 @@ function ScoreTrend({ versions }) {
   );
 }
 
-export default function StatisticsPanel({ project, isFree, generating, onGenerate }) {
+export default function StatisticsPanel({ project, venueType, isFree, generating, onGenerate }) {
   const dispatch = useDispatch();
   const prefs = useDateTimePrefs();
   const { projectStats } = useSelector((state) => state.projects);
@@ -100,7 +101,7 @@ export default function StatisticsPanel({ project, isFree, generating, onGenerat
             <dt className="text-venflo-text-soft font-semibold">Project</dt><dd className="text-venflo-text">{project.Proj_Name}</dd>
             <dt className="text-venflo-text-soft font-semibold">Venue</dt><dd className="text-venflo-text">{project.Proj_VenueName || 'Not recorded'}</dd>
             <dt className="text-venflo-text-soft font-semibold">Event date</dt><dd className="text-venflo-text">{project.Proj_EventDate || 'Not scheduled'}</dd>
-            <dt className="text-venflo-text-soft font-semibold">Dimensions</dt><dd className="text-venflo-text">{dimensions(project)}</dd>
+            <dt className="text-venflo-text-soft font-semibold">Dimensions</dt><dd className="text-venflo-text">{dimensions(project, venueType)}</dd>
             <dt className="text-venflo-text-soft font-semibold">Occupancy</dt>
             <dd className="text-venflo-text">
               {project.Proj_Occupancy != null ? `${project.Proj_Occupancy} persons` : 'Not set'}

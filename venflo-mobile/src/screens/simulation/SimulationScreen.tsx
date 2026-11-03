@@ -87,6 +87,9 @@ export default function SimulationScreen({ route, navigation }: Props) {
   const [departureMinutes, setDepartureMinutes] = useState('');
   const [preMovementSeconds, setPreMovementSeconds] = useState('0');
   const [walkingSpeedMps, setWalkingSpeedMps] = useState('1.3');
+  // "Notify me when done": does not change the run, only whether the bell
+  // gets an entry when it finishes.
+  const [notifyOnComplete, setNotifyOnComplete] = useState(false);
   const [showCalibration, setShowCalibration] = useState(false);
   const [checkingLayout, setCheckingLayout] = useState(false);
   const [selectedRunId, setSelectedRunId] = useState<number | null>(null);
@@ -330,6 +333,7 @@ export default function SimulationScreen({ route, navigation }: Props) {
       Sim_DepartureWindowS: scenarioName === 'Disperse' ? Number(departureMinutes) * 60 : undefined,
       Sim_PreMovementDelayS: scenarioName === 'Evacuation' ? Number(preMovementSeconds) : undefined,
       Sim_DesiredSpeedMps: Number(walkingSpeedMps),
+      Sim_NotifyOnComplete: notifyOnComplete,
     };
     try {
       const res = await dispatch(createRun({ projId: projectId, config })).unwrap();
@@ -684,6 +688,25 @@ export default function SimulationScreen({ route, navigation }: Props) {
                     </AppText>
                   </View>
                 ) : null}
+                {/* The run continues on the server either way; this only
+                    decides whether the bell gets an entry when it finishes. */}
+                <Pressable
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: notifyOnComplete }}
+                  onPress={() => setNotifyOnComplete((on) => !on)}
+                  className={`mt-3 flex-row items-start gap-2.5 rounded-lg border px-3 py-2.5 ${
+                    notifyOnComplete ? 'border-venflo-blue bg-venflo-blue-light/10' : 'border-venflo-border'
+                  }`}
+                >
+                  <AppText variant="body-semibold" className={`text-[12.5px] ${notifyOnComplete ? 'text-venflo-blue' : 'text-venflo-text'}`}>
+                    {notifyOnComplete ? '☑' : '☐'}  Notify me when this finishes
+                  </AppText>
+                  <AppText tone="soft" className="flex-1 text-[11px] leading-snug">
+                    {notifyOnComplete
+                      ? 'You can leave this screen — the bell will tell you when it’s ready.'
+                      : 'Without this, leaving the screen hides the result until you come back.'}
+                  </AppText>
+                </Pressable>
               </View>
             ) : null}
           </View>

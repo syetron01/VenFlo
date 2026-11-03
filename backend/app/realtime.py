@@ -151,6 +151,83 @@ async def project_events(socket: WebSocket, project_id: int):
         streams.clients.get(project_id, set()).discard(queue)
 
 
+class RulesWatchers:
+    """Everyone watching the fire-code ruleset, across projects.
+
+    Rules are global, so this cannot ride the per-project stream: a planner
+    looking at project A still needs to hear that an administrator changed a
+    threshold. The message carries only a version stamp; clients re-fetch the
+    rules over HTTP, which stays the single source of truth.
+    """
+
+    def __init__(self):
+        self.clients = set()
+
+    async def broadcast(self, version):
+        event = {"type": "rules.changed", "version": version, "updated_at": time.time()}
+        for queue in list(self.clients):
+            if queue.full():
+                with suppress(asyncio.QueueEmpty):
+                    queue.get_nowait()
+            with suppress(asyncio.QueueFull):
+                queue.put_nowait(event)
+
+    async def changed(self):
+        """Announce the current ruleset version to every watcher."""
+        from sqlalchemy import func
+        from app.models import FireCodeRule
+        async with connected_session() as db:
+            version = (await db.execute(
+                select(func.coalesce(func.max(FireCodeRule.Frcode_Version), 0)))).scalar()
+        await self.broadcast(int(version or 0))
+
+
+rules_watchers = RulesWatchers()
+
+
+@router.websocket('/rules/events')
+async def rules_events(socket: WebSocket):
+    """Authenticated stream of fire-code ruleset changes."""
+    await socket.accept()
+    queue = asyncio.Queue(maxsize=16)
+    try:
+        # Same handshake as the project stream: the token travels in the first
+        # message, never in the URL.
+        auth = await asyncio.wait_for(socket.receive_json(), 10)
+        if auth.get("type") != "auth" or not isinstance(auth.get("token"), str):
+            raise HTTPException(401)
+        async with connected_session() as db:
+            await get_current_user(
+                HTTPAuthorizationCredentials(scheme="Bearer", credentials=auth["token"]), db)
+        rules_watchers.clients.add(queue)
+
+        async def send():
+            while True:
+                await socket.send_json(await queue.get())
+
+        async def receive():
+            # Keeps the socket alive and lets a client ask for the current
+            # version, closing the window where a commit landed while it was
+            # disconnected and the event was therefore missed.
+            while True:
+                message = await socket.receive_json()
+                if message.get("type") == "refresh":
+                    await rules_watchers.changed()
+
+        tasks = [asyncio.create_task(send()), asyncio.create_task(receive())]
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+    except HTTPException as exc:
+        with suppress(RuntimeError):
+            await socket.close(code=1013 if exc.status_code == 503 else 1008)
+    except (WebSocketDisconnect, asyncio.TimeoutError, ValueError, KeyError):
+        with suppress(RuntimeError):
+            await socket.close(code=1008)
+    finally:
+        rules_watchers.clients.discard(queue)
+
+
 async def publish_mutation(request, response):
     if request.method not in ('POST', 'PUT', 'PATCH', 'DELETE') or response.status_code >= 300:
         return

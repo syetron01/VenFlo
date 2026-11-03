@@ -15,6 +15,11 @@ export default function FlowSnapshotCanvas({
   heatmapOn = true,
   layout = null,
   preview = false,
+  // Opening the bottleneck's zone detail. The marker is the affordance, so it
+  // has to be clickable — it rendered with `listening={false}` and a click did
+  // nothing at all.
+  onSelectBottleneck = null,
+  bottleneckSelected = false,
 }) {
   const venueType = project?.Proj_VenueTypeID
     ? venueTypes.find((vt) => String(vt.VenuT_ID) === String(project.Proj_VenueTypeID))
@@ -111,15 +116,25 @@ export default function FlowSnapshotCanvas({
                   })}
                 </Group>
               )}
-              {/* Bottleneck marker */}
+              {/* Bottleneck marker — clickable when the caller can show its zone. */}
               {bottleneck?.cell && (
-                <Group listening={false} x={bottleneck.cell[0] * scale} y={bottleneck.cell[1] * scale}>
+                <Group x={bottleneck.cell[0] * scale} y={bottleneck.cell[1] * scale}
+                  listening={Boolean(onSelectBottleneck)}
+                  {...(onSelectBottleneck ? {
+                    onClick: () => onSelectBottleneck(bottleneck.zone),
+                    onTap: () => onSelectBottleneck(bottleneck.zone),
+                    onMouseEnter: (e) => { e.target.getStage().container().style.cursor = 'pointer'; },
+                    onMouseLeave: (e) => { e.target.getStage().container().style.cursor = 'default'; },
+                  } : {})}>
                   <Circle radius={5} fill="#D33B3B" />
-                  <Circle radius={10} stroke="#D33B3B" strokeWidth={1.4} dash={[3, 2]} />
+                  <Circle radius={bottleneckSelected ? 13 : 10} stroke="#D33B3B"
+                    strokeWidth={bottleneckSelected ? 2.4 : 1.4} dash={bottleneckSelected ? undefined : [3, 2]} />
                   <Group x={12} y={-8}>
-                    <Rect width={64} height={16} fill="white" opacity={0.92} cornerRadius={3} />
-                    <Text width={64} height={16} align="center" verticalAlign="middle"
-                      text={`${bottleneck.count} peak`} fontSize={9} fill="#D33B3B" fontStyle="bold" />
+                    <Rect width={bottleneckSelected ? 84 : 64} height={16}
+                      fill={bottleneckSelected ? '#FDECEC' : 'white'} opacity={0.95} cornerRadius={3} />
+                    <Text width={bottleneckSelected ? 84 : 64} height={16} align="center" verticalAlign="middle"
+                      text={bottleneckSelected ? `${bottleneck.count} peak · view` : `${bottleneck.count} peak`}
+                      fontSize={9} fill="#D33B3B" fontStyle="bold" />
                   </Group>
                 </Group>
               )}

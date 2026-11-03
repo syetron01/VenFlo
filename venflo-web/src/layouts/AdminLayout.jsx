@@ -4,7 +4,6 @@ import { useSelector, useDispatch } from 'react-redux';
 import { logout, fetchUsers } from '../store/authSlice';
 import { fetchLogs, fetchAdminSettings, fetchPlatformHealth } from '../store/adminSlice';
 import { fetchRules } from '../store/complianceSlice';
-import { fetchNotifications } from '../store/notificationSlice';
 import { formatClock } from '../utils/datetime';
 import { useDateTimePrefs } from '../utils/useDateTimePrefs';
 
@@ -79,10 +78,6 @@ export default function AdminLayout() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { currentUser } = useSelector((state) => state.auth);
-  const { notifications } = useSelector((state) => state.notifications);
-  const unreadCount = notifications.filter((n) =>
-    currentUser?.User_ID != null && String(n.Notif_UserID) === String(currentUser.User_ID) && !n.Notif_IsRead
-  ).length;
   const dtPrefs = useDateTimePrefs();
 
   /* Live clock — ticks every 30s (matches prototype) */
@@ -101,19 +96,6 @@ export default function AdminLayout() {
     dispatch(fetchUsers());
     dispatch(fetchRules());
     dispatch(fetchPlatformHealth());
-    dispatch(fetchNotifications());
-  }, [dispatch]);
-
-  useEffect(() => {
-    const refresh = () => {
-      if (!document.hidden) dispatch(fetchNotifications());
-    };
-    const interval = setInterval(refresh, 60000);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      clearInterval(interval);
-      document.removeEventListener('visibilitychange', refresh);
-    };
   }, [dispatch]);
 
   const handleLogout = () => {
@@ -206,15 +188,9 @@ export default function AdminLayout() {
             <span className="text-xs text-venflo-text-soft font-semibold">
                 {formatClock(now, dtPrefs)}
             </span>
-            <button type="button" onClick={() => { dispatch(fetchNotifications()); navigate('/admin/notifications'); }}
-              aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ''}`}
-              className="relative w-9 h-9 rounded-full bg-white border border-venflo-border flex items-center justify-center hover:bg-venflo-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-                <path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9" stroke="#1B1D29" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                <path d="M13.7 21a2 2 0 01-3.4 0" stroke="#1B1D29" strokeWidth="1.6" strokeLinecap="round" />
-              </svg>
-              {unreadCount > 0 && <span aria-hidden="true" className="absolute top-1 right-1 min-w-2 h-2 rounded-full bg-venflo-red border border-white" />}
-            </button>
+            {/* No admin notification bell: the module spec lists notifications
+                as a Planner feature and gives admins System Logs instead
+                (27-chapter3-program-specification-list-of-modules.md:39-40). */}
           </div>
         </header>
 

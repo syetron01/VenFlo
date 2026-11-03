@@ -3,8 +3,10 @@ import { useParams, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { Stage, Layer, Group, Circle, Line, Rect } from 'react-konva';
 import { addPlacementAsync, removePlacementAsync, autoArrangeAsync, clearCanvasAsync, fetchPlacementsAsync, fetchProjects, updateProjectAsync, updatePlacement, setProjectVersion } from '../../store/projectSlice';
+import { runCheckAsync } from '../../store/complianceSlice';
 import { sendPlacementPreview } from '../../utils/projectLive';
 import { clearFocus, setFocus, setPickMode } from '../../store/assistantSlice';
+import { reportLayoutExitAsync } from '../../store/notificationSlice';
 import BlueprintVenue from './BlueprintVenue';
 import CanvasInteractionOverlay from './CanvasInteractionOverlay';
 import AssetPlacementChat from './AssetPlacementChat';
@@ -116,6 +118,11 @@ export default function LayoutEditor() {
   const [autoArrangeStale, setAutoArrangeStale] = useState(false);
   const [autoArrangeHighlightIds, setAutoArrangeHighlightIds] = useState(() => new Set());
   const [autoArrangeNotice, setAutoArrangeNotice] = useState(null);
+  // A failed apply is reported on the preview, not in a floating notice the
+  // panel can cover, so the "after" column is never read as saved.
+  const [autoArrangeError, setAutoArrangeError] = useState('');
+  // True only once the server has committed this preview.
+  const [autoArrangeApplied, setAutoArrangeApplied] = useState(false);
   const previewFingerprintRef = useRef(null);
   const previewRevisionRef = useRef(0);
 
@@ -999,6 +1006,8 @@ export default function LayoutEditor() {
     if (!canAutoArrange || autoArrangeLoading) return;
     if (!await flushEditor()) return;
     setAutoArrangeLoading(true);
+    setAutoArrangeError('');
+    setAutoArrangeApplied(false);
     try {
       const action = await dispatch(autoArrangeAsync({ projectId: Number(id), preview: true }));
       if (autoArrangeAsync.fulfilled.match(action)) {
@@ -1022,6 +1031,7 @@ export default function LayoutEditor() {
   const handleCancelAutoArrange = () => {
     setAutoArrangePreview(null);
     setAutoArrangeStale(false);
+    setAutoArrangeError('');
   };
 
   const handleApplyAutoArrange = async () => {
@@ -1060,12 +1070,49 @@ export default function LayoutEditor() {
         });
         setAutoArrangePreview(null);
         setAutoArrangeStale(false);
+        setAutoArrangeError('');
+        setAutoArrangeApplied(true);
       } else {
-        if (action.payload && String(action.payload).includes('409')) {
+        const message = typeof action.payload === 'object' && action.payload !== null
+          ? (action.payload.message || 'Failed to apply Auto-Arrange.')
+          : (action.payload || 'Failed to apply Auto-Arrange.');
+        const stale = (typeof action.payload === 'object' && action.payload !== null && action.payload.status === 409)
+          || String(message).includes('409')
+          || /has changed since/i.test(String(message));
+        // Nothing was written. Say so on the preview itself: the panel would
+        // otherwise keep advertising an "after" verdict for a layout the
+        // server never received, and the planner would have no way to tell
+        // the improvement apart from one that is actually in force.
+        setAutoArrangeError(message);
+        if (stale) {
           setAutoArrangeStale(true);
         } else {
-          setGeometryNotice(action.payload || 'Failed to apply Auto-Arrange.');
+          setAutoArrangeApplied(false);
+          setAutoArrangeStale(true);
         }
+      }
+    } finally {
+      setAutoArrangeLoading(false);
+    }
+  };
+
+  /* Re-run the server's own check on what is stored, so the clearance
+     verdict shown after the preview can be verified rather than assumed. */
+  const handleVerifyAutoArrange = async () => {
+    if (autoArrangeLoading) return;
+    setAutoArrangeLoading(true);
+    try {
+      const action = await dispatch(runCheckAsync(Number(id)));
+      if (runCheckAsync.fulfilled.match(action)) {
+        const failing = (action.payload.summary?.checks || []).filter((check) => check.status === 'fail');
+        setAutoArrangeNotice({
+          text: failing.length
+            ? `Verified on the saved layout: ${failing.length} check${failing.length === 1 ? '' : 's'} still failing${failing[0]?.rule_title ? ` — ${failing[0].rule_title}` : ''}.`
+            : 'Verified on the saved layout: every clearance check passes.',
+          canUndo: false,
+        });
+      } else {
+        setAutoArrangeError('Could not verify the saved layout. Re-run the check from Constraint Analysis.');
       }
     } finally {
       setAutoArrangeLoading(false);
@@ -1170,6 +1217,32 @@ export default function LayoutEditor() {
     setVersionToast(`Saved v${version.ProjV_Version} to the version history.`);
     setTimeout(() => setVersionToast(''), 3500);
   };
+
+  /* Leaving the editor is when the layout the planner just built is settled.
+     Autosave has kept the server current throughout, so hand over to the check
+     that raises the critical notification: drain what is still queued first, or
+     the check would judge a layout missing the planner's last edit.
+
+     Page-hide included because closing the tab unmounts React without the
+     effect cleanup running in the same way; `keepalive` lets the request
+     outlive the document. */
+  const exitReportedRef = useRef(false);
+  const reportExit = () => {
+    if (exitReportedRef.current) return;
+    exitReportedRef.current = true;
+    placementSave.queue.flush()
+      .catch(() => {})            // a failed save is already surfaced in-canvas
+      .then(() => dispatch(reportLayoutExitAsync(Number(id))));
+  };
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === 'hidden') reportExit(); };
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      reportExit();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
 
   const filteredAssets = assets.filter((a) => !assetSearch || a.Asset_Name.toLowerCase().includes(assetSearch.toLowerCase()) || a.Asset_Category.toLowerCase().includes(assetSearch.toLowerCase()));
   const standardAssets = filteredAssets.filter((a) => !isFree || !a.Asset_IsPro);
@@ -1404,6 +1477,10 @@ export default function LayoutEditor() {
               {(() => {
                 const beforeChecks = autoArrangePreview.before_summary?.checks || [];
                 const afterChecks = autoArrangePreview.after_summary?.checks || autoArrangePreview.summary?.checks || [];
+                // A preview whose save failed never reached the layout, so no
+                // check moved. Showing the projected "after" here would be
+                // reporting an improvement that does not exist.
+                const unsaved = Boolean(autoArrangeError) && !autoArrangeApplied;
                 const relevant = afterChecks.filter((after) => {
                   const before = beforeChecks.find((b) => b.rule_id === after.rule_id);
                   return (before && before.status !== after.status) || after.status !== 'pass' || (before && before.status !== 'pass');
@@ -1411,20 +1488,26 @@ export default function LayoutEditor() {
                 if (relevant.length === 0) return null;
                 return (
                   <div className="border-t border-venflo-border pt-2">
-                    <p className="text-[10.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Relevant Checks</p>
+                    <p className="text-[10.5px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">
+                      {unsaved ? 'Checks — not applied' : 'Relevant Checks'}
+                    </p>
                     <div className="space-y-1.5 max-h-32 overflow-y-auto pr-1">
                       {relevant.map((check) => {
                         const before = beforeChecks.find((b) => b.rule_id === check.rule_id);
                         const statusBefore = before?.status || 'pass';
-                        const statusAfter = check.status || 'pass';
+                        const statusAfter = unsaved ? statusBefore : (check.status || 'pass');
                         return (
                           <div key={check.rule_id} className="flex items-center justify-between text-xs py-1 px-2 rounded bg-[#F8FAFC] border border-slate-200/60">
                             <span className="font-medium text-venflo-text truncate pr-2">{check.rule_title}</span>
-                            <span className="flex items-center gap-1.5 shrink-0 text-[11px]">
-                              <span className={`capitalize ${statusBefore === 'pass' ? 'text-emerald-600' : 'text-rose-600 font-semibold'}`}>{statusBefore}</span>
-                              <span className="text-slate-400">→</span>
-                              <span className={`capitalize font-bold ${statusAfter === 'pass' ? 'text-emerald-600' : 'text-rose-600'}`}>{statusAfter}</span>
-                            </span>
+                            {unsaved ? (
+                              <span className="shrink-0 text-[11px] font-semibold text-venflo-text-soft">unchanged</span>
+                            ) : (
+                              <span className="flex items-center gap-1.5 shrink-0 text-[11px]">
+                                <span className={`capitalize ${statusBefore === 'pass' ? 'text-emerald-600' : 'text-rose-600 font-semibold'}`}>{statusBefore}</span>
+                                <span className="text-slate-400">→</span>
+                                <span className={`capitalize font-bold ${statusAfter === 'pass' ? 'text-emerald-600' : 'text-rose-600'}`}>{statusAfter}</span>
+                              </span>
+                            )}
                           </div>
                         );
                       })}
@@ -1433,11 +1516,46 @@ export default function LayoutEditor() {
                 );
               })()}
 
+              {/* Save failed — the arrangement is still only a preview */}
+              {autoArrangeError && (
+                <div role="alert" className="rounded-lg bg-rose-50 border border-rose-200 p-2.5 text-xs text-rose-900">
+                  <p className="font-bold">Not saved — the layout is unchanged</p>
+                  <p className="text-[11.5px] mt-0.5">{autoArrangeError}</p>
+                  <p className="text-[11.5px] mt-1">
+                    Nothing was written, so no clearance was improved. Retry the apply, or verify what is actually saved now.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleVerifyAutoArrange}
+                    disabled={autoArrangeLoading}
+                    className="mt-2 font-bold text-venflo-blue hover:underline disabled:opacity-50 cursor-pointer"
+                  >
+                    {autoArrangeLoading ? 'Verifying…' : 'Verify saved layout'}
+                  </button>
+                </div>
+              )}
+
               {/* Stale Warning */}
               {autoArrangeStale && (
                 <div className="rounded-lg bg-amber-50 border border-amber-300 p-2.5 text-xs text-amber-900">
                   <p className="font-bold">Layout Changed</p>
                   <p className="text-[11.5px] mt-0.5">The canvas was edited after this preview was generated. Regenerate preview before applying.</p>
+                </div>
+              )}
+
+              {/* Saves that succeeded can be verified against what was stored. */}
+              {autoArrangeApplied && !autoArrangeError && (
+                <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-2.5 text-xs text-emerald-900">
+                  <p className="font-bold">Saved</p>
+                  <p className="text-[11.5px] mt-0.5">The checks above describe the layout that was written.</p>
+                  <button
+                    type="button"
+                    onClick={handleVerifyAutoArrange}
+                    disabled={autoArrangeLoading}
+                    className="mt-1.5 font-bold text-venflo-blue hover:underline disabled:opacity-50 cursor-pointer"
+                  >
+                    {autoArrangeLoading ? 'Verifying…' : 'Verify saved layout'}
+                  </button>
                 </div>
               )}
 

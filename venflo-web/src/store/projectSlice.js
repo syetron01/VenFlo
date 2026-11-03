@@ -229,7 +229,10 @@ export const autoArrangeAsync = createAsyncThunk(
         venue_issues: res.venue_issues || [],
       };
     } catch (err) {
-      return rejectWithValue(err.message);
+      // The status is what tells a stale preview (409) apart from a dropped
+      // connection, so it has to survive the thunk rather than be re-parsed
+      // out of the message text.
+      return rejectWithValue({ message: err?.message || 'Auto-Arrange failed.', status: err?.status ?? null });
     }
   }
 );
@@ -541,7 +544,12 @@ const projectSlice = createSlice({
           action.type.endsWith('/rejected') &&
           /Placement|autoArrange|clearCanvas/.test(action.type),
         (state, action) => {
-          state.error = action.payload || 'Could not save your canvas change.';
+          // autoArrangeAsync rejects with `{ message, status }` so the editor
+          // can tell a stale preview from a failed save; everything else still
+          // rejects with a plain message.
+          const payload = action.payload;
+          state.error = (typeof payload === 'object' && payload !== null ? payload.message : payload)
+            || 'Could not save your canvas change.';
         }
       );
   },

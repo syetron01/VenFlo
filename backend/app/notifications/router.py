@@ -12,6 +12,8 @@ from sqlalchemy import select, update
 from app.models import User, Notification, Project
 from app.schemas import NotificationOut
 from app.auth.middleware import get_current_user
+from app.notifications.service import notify_critical_layout
+from app.ownership import get_owned_project
 from app.system_log import write_log
 from database import get_db
 
@@ -149,6 +151,52 @@ async def apply_regulatory_update(
     }
 
 
+@router.post("/projects/{proj_id}/layout-exit")
+async def notify_on_layout_exit(
+    proj_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Check the saved layout as the planner leaves the editor, and alert on criticals.
+
+    The editor autosaves continuously, so checking on every save would both
+    waste a full engine run per keystroke and bury the planner in duplicate
+    alerts. Leaving is the moment the verdict is useful and the layout is
+    settled: this re-runs the engine so the stored violation set and score match
+    what was just saved, then raises one notification when criticals remain.
+
+    Idempotent per exit: the notification is only created when the layout still
+    has criticals, and the response reports what happened so the caller can
+    stay silent on failure.
+    """
+    from app.compliance.router import _persist_check, _run_engine
+
+    project = await get_owned_project(proj_id, current_user.User_ID, db)
+    try:
+        violations, summary = await _run_engine(proj_id, db)
+        await _persist_check(proj_id, violations, summary, db)
+    except Exception:
+        # A failed check must never block the planner from leaving the editor.
+        logger.exception("layout-exit check failed for project %s", proj_id)
+        return {"checked": False, "critical": 0, "notified": False}
+
+    criticals = [
+        {"description": v.get("Vltn_Description"), "x": v.get("Vltn_X"), "y": v.get("Vltn_Y")}
+        for v in violations
+        if v.get("Vltn_Severity") == "critical"
+    ]
+    notif = await notify_critical_layout(
+        db, current_user.User_ID, proj_id, project.Proj_Name, criticals)
+    await db.commit()
+    return {
+        "checked": True,
+        "critical": len(criticals),
+        "score": summary.get("score"),
+        "status": summary.get("status"),
+        "notified": notif is not None,
+    }
+
+
 @router.patch("/read-all")
 async def mark_all_read(
     current_user: User = Depends(get_current_user),
@@ -194,4 +242,5 @@ def _notif_to_response(n: Notification) -> dict:
         "Notif_ActionLink": n.Notif_ActionLink,
         "Notif_ReadFlag": n.Notif_ReadFlag,
         "Notif_CreatedAt": n.Notif_CreatedAt.isoformat() if n.Notif_CreatedAt else None,
+        "Notif_Meta": n.Notif_Meta,
     }

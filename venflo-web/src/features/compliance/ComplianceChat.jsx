@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { useDispatch } from 'react-redux';
-import { nlpQueryAsync } from '../../store/complianceSlice';
+import { useDispatch, useSelector } from 'react-redux';
+import { Link } from 'react-router-dom';
+import { nlpQueryAsync, fetchArticles } from '../../store/complianceSlice';
+import { citationHref } from '../kb/citationTarget';
 import aiFireCodeBot from '../../assets/AIfirecodebot.png';
 
 /**
@@ -69,6 +71,10 @@ function IconCollapse() {
 
 export default function ComplianceChat({ projectId, open, onToggle, maximized, onToggleMaximize }) {
   const dispatch = useDispatch();
+  // The loaded reference set turns a citation's ids into the article the
+  // Fire Code library can scroll to. Empty until that page is visited, in
+  // which case the citation falls back to its plain title.
+  const kbArticles = useSelector((s) => s.compliance?.kbArticles ?? []);
   const [messages, setMessages] = useState([]);   // { id, role, text }
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -102,6 +108,13 @@ export default function ComplianceChat({ projectId, open, onToggle, maximized, o
     const el = transcriptRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages, loading, open, maximized]);
+
+  /* Sources here are links into the reference library. Loading the articles
+     once lets a citation open its exact provision even when the planner has
+     not visited that page yet; a failure just leaves the plain list link. */
+  useEffect(() => {
+    if (open && kbArticles.length === 0) dispatch(fetchArticles());
+  }, [open, kbArticles.length, dispatch]);
 
   const send = async (text, retry = false) => {
     const question = (text ?? input).trim();
@@ -225,13 +238,25 @@ export default function ComplianceChat({ projectId, open, onToggle, maximized, o
                     <details className="mt-1.5 text-[11px] text-venflo-text-soft group">
                       <summary className="cursor-pointer rounded px-1 py-1 font-semibold text-venflo-blue focus-visible:outline-2 focus-visible:outline-venflo-blue">Sources / How this was checked</summary>
                       <div className="mt-1 rounded-lg border border-venflo-border bg-white p-2.5 space-y-2 leading-relaxed">
-                        {message.citations?.length ? message.citations.map((citation, index) => (
-                          <div key={`${citation.title}-${index}`}>
-                            <span className="font-semibold text-venflo-text">{citation.title}</span>
-                            {citation.section && <span> · {citation.section}</span>}
-                            {citation.value != null && <div>Configured threshold: {citation.value} {citation.unit || ''}</div>}
-                          </div>
-                        )) : <div>No specific rule citation applies to this reply.</div>}
+                        {message.citations?.length ? message.citations.map((citation, index) => {
+                          // Opens the cited provision itself (the library reads
+                          // ?article=), so a matching rule is one click away.
+                          const href = citationHref(citation, kbArticles);
+                          return (
+                            <div key={`${citation.title}-${index}`}>
+                              <Link
+                                to={href}
+                                title={`Open ${citation.section || citation.title} in Fire Code References`}
+                                className="font-semibold text-venflo-text hover:text-venflo-blue hover:underline rounded focus-visible:outline-2 focus-visible:outline-venflo-blue"
+                              >
+                                {citation.title}
+                                {citation.section && <span className="font-normal text-venflo-text-soft"> · {citation.section}</span>}
+                                <span aria-hidden="true"> ↗</span>
+                              </Link>
+                              {citation.value != null && <div>Configured threshold: {citation.value} {citation.unit || ''}</div>}
+                            </div>
+                          );
+                        }) : <div>No specific rule citation applies to this reply.</div>}
                         {message.checkedMeasurements?.map((measurement, index) => <div key={index}>Checked: {measurement}</div>)}
                         <div>Preliminary layout assessment; site details may need verification.</div>
                       </div>

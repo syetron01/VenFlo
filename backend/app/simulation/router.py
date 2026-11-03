@@ -21,13 +21,14 @@ from functools import partial
 import anyio
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.middleware import get_current_user, require_premium
-from app.models import (Asset, AssetPlacement, FlowAnalyticsReport, Notification,
-                        Project, SimulationRun, User, VenueType)
-from app.notifications.service import in_app_enabled
+from app.models import (Asset, AssetPlacement, FlowAnalyticsReport, Project,
+                        SimulationRun, User, VenueType)
+from app.notifications.service import notify_simulation_complete
 from app.ownership import get_owned_project, get_owned_run
 from app.schemas import SimulationCreate, SimulationRunOut
 from app.simulation.engine import (DWELL_DEFAULT, LEGACY_PHASE_ALIASES, SCENARIOS,
@@ -624,27 +625,17 @@ async def _persist_simulation(proj_id, inputs, config, result, project, db):
             notes.append(
                 f"no {zone} asset placed — the {zone} zone used the default position")
     quality_warnings = (result.get("quality") or {}).get("warnings", [])
+    # Kept as a single de-duplicated list: the payload reports them to the
+    # planner's result screen, which is now the only place they are shown.
     caveats = list(dict.fromkeys(problems + notes + quality_warnings))
-    caveat_text = f" Note: {'; '.join(caveats)}." if caveats else ""
 
-    # The in-app toggle gates non-critical alerts only. A planner who turned it
-    # off still gets the run, the analytics and the heatmap — just not the bell
-    # entry. Regulatory updates are delivered unconditionally elsewhere.
-    owner = await db.get(User, project.Owner_ID)
-    if in_app_enabled(_parse_json(owner.User_Preferences if owner else None, {})):
-        db.add(Notification(
-            User_ID=project.Owner_ID,
-            Notif_Title="Simulation Completed",
-            Notif_Type="simulation",
-            Notif_Severity="warning" if problems or quality_warnings else "info",
-            Notif_Message=(
-                f"{project.Proj_Name}: {scenario} flow simulation complete — "
-                f"{round(metrics.get('crowd_reach_percent') or 0, 1)}% of the crowd reached their zone. "
-                f"(engine: {result['engine']}){caveat_text}"
-            ),
-            Notif_Action="View Report",
-            Notif_ActionLink=f"/planner/projects/{proj_id}/flow-analytics",
-        ))
+    # A finished run no longer posts to the bell on its own. Every run is a
+    # background job, so an unconditional entry told the planner about results
+    # they were still watching on screen, and a planner with two projects
+    # running got two identical "Simulation Completed" rows. The bell entry is
+    # now opt-in ("Notify me when done"), raised by the job that owns the run
+    # once the planner has left the page. The run, analytics and heatmap are
+    # unaffected; only the notification moved.
     await db.flush()
     await db.refresh(far)
 
@@ -673,8 +664,18 @@ async def _persist_job(request, result):
     context = request["context"]
     async with AsyncSessionLocal() as db:
         project = await get_owned_project(context["project_id"], context["owner_id"], db)
-        return await _persist_simulation(context["project_id"], request["inputs"],
-                                         request["config"], result, project, db)
+        response = await _persist_simulation(context["project_id"], request["inputs"],
+                                             request["config"], result, project, db)
+        if context.get("notify_on_complete"):
+            # "Notify me when done": the planner has probably left the page by
+            # now, so the bell is the only way they learn the run is ready.
+            await notify_simulation_complete(
+                db, context["owner_id"], context["project_id"], project.Proj_Name,
+                response["run"]["Sim_ID"], request["config"]["phase"],
+                request["inputs"].get("occupancy") or 0,
+                result.get("metrics") or {})
+            await db.commit()
+        return response
 
 
 @router.post("/projects/{proj_id}/jobs", status_code=202)
@@ -683,14 +684,16 @@ async def start_simulation_job(
     current_user: User = Depends(require_premium), db: AsyncSession = Depends(get_db),
 ):
     inputs, config = await _prepare_simulation(proj_id, data, current_user, db)
-    return await _submit_prepared_job(proj_id, current_user.User_ID, inputs, config)
+    return await _submit_prepared_job(proj_id, current_user.User_ID, inputs, config,
+                                      notify_on_complete=data.Sim_NotifyOnComplete)
 
 
-async def _submit_prepared_job(proj_id, owner_id, inputs, config):
+async def _submit_prepared_job(proj_id, owner_id, inputs, config, notify_on_complete=False):
     snapshot = {key: value for key, value in inputs.items() if key != "project"}
     try:
         return await job_manager.submit(proj_id, owner_id, snapshot, config,
-            {"project_id": proj_id, "owner_id": owner_id}, _persist_job)
+            {"project_id": proj_id, "owner_id": owner_id,
+             "notify_on_complete": bool(notify_on_complete)}, _persist_job)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -719,6 +722,28 @@ async def simulation_job_status(
     db: AsyncSession = Depends(get_db),
 ):
     return public_job(await _owned_job(proj_id, job_id, current_user, db))
+
+
+class NotifyPreference(BaseModel):
+    notify_on_complete: bool
+
+
+@router.patch("/projects/{proj_id}/jobs/{job_id}/notify")
+async def set_simulation_notify(
+    proj_id: int, job_id: str, body: NotifyPreference,
+    current_user: User = Depends(require_premium), db: AsyncSession = Depends(get_db),
+):
+    """Turn "notify me when done" on or off for a run that is already going.
+
+    The checkbox lives on the loading screen, so the planner sees it after the
+    run has started; it must be settable then, and it must survive leaving the
+    page. Stored on the job, which the completion path reads.
+    """
+    job = await _owned_job(proj_id, job_id, current_user, db)
+    if job["status"] in ACTIVE:
+        job = await anyio.to_thread.run_sync(lambda: job_manager.store.update(
+            job_id, notify_on_complete=bool(body.notify_on_complete)))
+    return public_job(job)
 
 
 @router.post("/projects/{proj_id}/jobs/{job_id}/cancel")

@@ -5,6 +5,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import LayoutEditor from './LayoutEditor';
 import projectReducer from '../../store/projectSlice';
+import complianceReducer from '../../store/complianceSlice';
 import assistantReducer from '../../store/assistantSlice';
 import { canvasApi } from '../../api/endpoints';
 import { addRoomPreset } from './floorplanTools';
@@ -67,7 +68,7 @@ beforeEach(() => {
 afterEach(async()=>{await act(async()=>{});});
 function setup() {
   const store = configureStore({
-    reducer: { projects: projectReducer, assistant: assistantReducer,
+    reducer: { projects: projectReducer, assistant: assistantReducer, compliance: complianceReducer,
       auth: () => ({ currentUser: { User_ID: 1, User_Tier: 'free' } }),
       assets: () => ({ assets: [asset], venueTypes: [] }) },
     preloadedState: { projects: { projects: [{ Proj_ID: 14, Proj_Name: 'Test Hall',
@@ -384,6 +385,49 @@ describe('editor keyboard and history', () => {
       fireEvent.click(cancelBtn);
     });
     expect(screen.queryByRole('dialog', { name: 'Auto-Arrange Preview' })).not.toBeInTheDocument();
+  });
+
+  it('Auto-Arrange shows a failed save on the preview instead of its projected checks', async () => {
+    const preview = {
+      preview: true,
+      proposal_id: 'aa-test-3',
+      layout_fingerprint: 'fp-789',
+      no_useful_changes: false,
+      explanation: 'Resolved exit clearance conflict (1 asset adjusted with minimal movement).',
+      placements: [
+        { AsstP_ID: 12, Proj_ID: 14, Asset_ID: 1, AsstP_X: 6, AsstP_Y: 3, AsstP_Width: 2, AsstP_Height: 1, AsstP_Label: 'Table 2', AsstP_Rotation: 0 },
+      ],
+      diff: { moves: [{ id: 12, name: 'Table', label: 'Table 2', from: [5, 3], to: [6, 3], w: 2, h: 1 }] },
+      stats: { moved: 1, unchanged: 0, unresolved: 0 },
+      before_summary: { score: 75, status: 'warning', checks: [{ rule_id: 'fr3', rule_title: 'Exit Clearance', status: 'fail' }] },
+      after_summary: { score: 100, status: 'pass', checks: [{ rule_id: 'fr3', rule_title: 'Exit Clearance', status: 'pass' }] },
+      summary: { score: 100, status: 'pass', checks: [{ rule_id: 'fr3', rule_title: 'Exit Clearance', status: 'pass' }] },
+      notes: { count: 1, moved: 1, unchanged: 0, unresolved: [], no_useful_changes: false },
+    };
+    canvasApi.autoArrange.mockResolvedValueOnce(preview);
+    canvasApi.autoArrange.mockRejectedValueOnce(Object.assign(new Error('Could not write placements.'), { status: 500 }));
+
+    const store = setup();
+    await ready();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Auto-Arrange/i })); });
+
+    const dialog = screen.getByRole('dialog', { name: 'Auto-Arrange Preview' });
+    expect(dialog).toHaveTextContent(/Exit Clearance/);
+    expect(dialog).toHaveTextContent(/pass/);
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Apply Changes/i })); });
+
+    // The save never happened: the panel must say so and must not keep
+    // advertising the projected clearance improvement.
+    const failed = screen.getByRole('dialog', { name: 'Auto-Arrange Preview' });
+    expect(failed).toHaveTextContent(/Not saved — the layout is unchanged/);
+    expect(failed).toHaveTextContent(/Could not write placements/);
+    expect(failed).toHaveTextContent(/Checks — not applied/);
+    expect(failed).not.toHaveTextContent(/→/);
+    expect(failed).not.toHaveTextContent(/pass/);
+    // And verification of what is actually stored stays reachable.
+    expect(screen.getByRole('button', { name: /Verify saved layout/i })).toBeInTheDocument();
+    expect(store.getState().projects.error).toMatch(/Could not write placements/);
   });
 
   it('Auto-Arrange applies proposed layout with reliable undo', async () => {

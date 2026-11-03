@@ -119,12 +119,20 @@ class JobStore:
                    "started_at": None, "finished_at": None, "heartbeat": time.time(),
                    "wall_limit_s": MAX_WALL_SECONDS, "scenario": config["phase"],
                    "population": inputs["occupancy"], "progress": {}, "diagnostics": [],
-                   "error": None, "run_id": None}
+                   "error": None, "run_id": None,
+                   # "Notify me when done" — carried on the job so the client can
+                   # read it back after a reload, not just at submit time.
+                   "notify_on_complete": bool(context.get("notify_on_complete"))}
             write_json(directory / "request.json", {
                 "inputs": inputs, "config": config, "context": context})
             conn.execute("INSERT INTO jobs VALUES (?, ?, ?, 1, ?)",
                          (job_id, project, owner, json.dumps(job)))
             return job, True
+
+    # Changes that only record a preference, not progress towards completion.
+    # They must apply even to a queued job and must not be mistaken for the
+    # worker reporting a stage.
+    PREFERENCE_KEYS = ("notify_on_complete",)
 
     def update(self, job_id, **changes):
         with closing(self.connect()) as conn, conn:
@@ -264,6 +272,16 @@ class JobManager:
                 result = await anyio.to_thread.run_sync(lambda: read_json(directory / "engine-result.json"))
                 result["execution"] = {"job_id": job_id, "calculation_seconds": elapsed,
                                        "diagnostics": job.get("diagnostics", [])}
+                # The planner may have asked to be notified after the run
+                # started, so read the preference at completion rather than
+                # trusting only what arrived in the original request.
+                latest = await anyio.to_thread.run_sync(lambda: self.store.get(job_id))
+                if latest.get("notify_on_complete") or job.get("notify_on_complete"):
+                    request = {**request,
+                               "context": {**request["context"], "notify_on_complete": True}}
+                else:
+                    request = {**request,
+                               "context": {**request["context"], "notify_on_complete": False}}
                 response = await persist(request, result)
                 await self._update(job_id, run_id=response["run"]["Sim_ID"])
                 await anyio.to_thread.run_sync(lambda: write_json(directory / "result.json", response))

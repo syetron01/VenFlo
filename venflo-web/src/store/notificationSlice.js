@@ -1,11 +1,14 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import { notificationApi } from '../api/endpoints';
+import { fetchRules } from './complianceSlice';
 
 const initialState = {
   notifications: [],   // hydrated by fetchNotifications
   // Regulatory-update results, keyed by notification id. Session-only: after a
   // reload the re-checked projects carry the updated score instead.
   applyResults: {},
+  // Ids that arrived in the most recent poll — drives the arrival animation.
+  latestIds: [],
   status: 'idle',
   error: null,
 };
@@ -33,6 +36,21 @@ export const fetchNotifications = createAsyncThunk(
     try {
       const notifications = await notificationApi.list();
       return notifications.map(normalizeNotification);
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+/* Leaving the Layout Editor is the moment the saved layout's verdict matters:
+   autosave has been running throughout, so one check here catches what the
+   planner just built. The server raises the critical notification; the editor
+   only needs the result to decide whether to say so. */
+export const reportLayoutExitAsync = createAsyncThunk(
+  'notifications/reportLayoutExitAsync',
+  async (projectId, { rejectWithValue }) => {
+    try {
+      return await notificationApi.layoutExit(projectId);
     } catch (err) {
       return rejectWithValue(err.message);
     }
@@ -77,9 +95,13 @@ export const deleteNotificationAsync = createAsyncThunk(
 
 export const applyRegulatoryAsync = createAsyncThunk(
   'notifications/applyRegulatoryAsync',
-  async ({ notifId, projectIds }, { rejectWithValue }) => {
+  async ({ notifId, projectIds }, { rejectWithValue, dispatch }) => {
     try {
       const res = await notificationApi.applyRegulatory(notifId, projectIds);
+      // Applying is the moment the planner adopts the new thresholds, so the
+      // rule copy the compliance screens read must not stay on the old values
+      // until the next reload.
+      dispatch(fetchRules());
       return { notifId, ...res };
     } catch (err) {
       return rejectWithValue(err.message);
@@ -117,8 +139,20 @@ const notificationSlice = createSlice({
         state.error = null;
       })
       .addCase(fetchNotifications.fulfilled, (state, action) => {
+        const previous = state.notifications;
         state.status = 'succeeded';
         state.notifications = action.payload;
+        // Which rows are new to this session, so the list can animate only the
+        // arrivals instead of replaying everything on each poll. Empty on the
+        // first load: the whole list is not "new".
+        if (!previous.length) {
+          state.latestIds = [];
+          return;
+        }
+        const known = new Set(previous.map((n) => n.Notif_ID));
+        state.latestIds = action.payload
+          .filter((n) => !known.has(n.Notif_ID))
+          .map((n) => n.Notif_ID);
       })
       .addCase(fetchNotifications.rejected, (state, action) => {
         state.status = 'failed';

@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, delete, or_
+from sqlalchemy.exc import InvalidRequestError
 from app.compliance.audit import collect_audit_data
 from app.compliance.audit_pdf import build_audit_pdf
 from app.models import (User, FireCodeRule, ComplianceViolation, Project, VenueType,
@@ -1252,12 +1253,32 @@ def _evaluate(proj_id, inputs):
     return violations, summary
 
 
+async def _lock_project(proj_id, db):
+    """Serialise the check per project for the rest of the transaction.
+
+    The verdict is written delete-then-insert. Two checks running at once on
+    the same project (the editor fires one on mount and another when the
+    layout key settles) interleaved: the later DELETE removed rows the earlier
+    request had just inserted, so its `db.refresh` raised InvalidRequestError —
+    the 500 the planner saw on Run check. Even when both survived, whichever
+    committed last silently replaced the other's violation set.
+
+    Locking the project row makes the second waiter re-read the layout only
+    after the first has committed. Callers that already hold this lock (version
+    saves) take it again harmlessly — it is the same transaction.
+    """
+    await db.execute(
+        select(Project.Proj_ID).where(Project.Proj_ID == proj_id).with_for_update()
+    )
+
+
 async def apply_check_state(proj_id, violations, summary, db):
     """Stage a verdict: replace the violation set and set the project's score.
 
     The caller owns the commit — version saves keep their project-row lock
     until their own commit, so the score and the snapshot land atomically.
     """
+    await _lock_project(proj_id, db)
     project = await db.get(Project, proj_id)
     await db.execute(delete(ComplianceViolation).where(ComplianceViolation.Proj_ID == proj_id))
     rows = [ComplianceViolation(**v) for v in violations]
@@ -1287,9 +1308,17 @@ async def _persist_check(proj_id, violations, summary, db):
     """
     rows = await apply_check_state(proj_id, violations, summary, db)
     await db.commit()
+    # A row can only vanish from here if something bypassed the project lock
+    # (a manual DELETE during the check). That is not a reason to 500 a check
+    # that already committed: drop the vanished row from the response instead.
+    refreshed = []
     for r in rows:
-        await db.refresh(r)
-    return rows
+        try:
+            await db.refresh(r)
+        except InvalidRequestError:
+            continue
+        refreshed.append(r)
+    return refreshed
 
 
 @router.post("/projects/{proj_id}/check")
@@ -1445,23 +1474,36 @@ def compliance_answer_facts(rule, articles, violations, question) -> dict:
     }
 
 
-def compliance_citations(rule, articles) -> list[dict]:
-    """The rule and article citations shown beneath an answer, deduped."""
-    candidates = [{
+def _rule_citation(rule) -> dict:
+    """Citation for a rule, tagged with the id its article links back to."""
+    return {
         "title": rule.Frcode_Title,
         "section": rule.Frcode_Section,
         "metric": rule.Frcode_Metric,
         "value": float(rule.Frcode_Value),
         "unit": rule.Frcode_Unit,
-    }]
+        "rule_id": rule.Frcode_ID,
+    }
+
+
+def _article_citation(article, rule=None) -> dict:
+    """Citation for a knowledge-base article, tagged with its own id."""
+    return {
+        "title": article.FrcA_Title,
+        "section": article.FrcA_Section,
+        "metric": article.FrcA_Metric or (rule.Frcode_Metric if rule else None),
+        "value": None,
+        "unit": None,
+        "rule_id": getattr(article, "Frcode_ID", None),
+        "article_id": getattr(article, "FrcA_ID", None),
+    }
+
+
+def compliance_citations(rule, articles) -> list[dict]:
+    """The rule and article citations shown beneath an answer, deduped."""
+    candidates = [_rule_citation(rule)]
     for article in (articles or [])[:2]:
-        candidates.append({
-            "title": article.FrcA_Title,
-            "section": article.FrcA_Section,
-            "metric": article.FrcA_Metric or rule.Frcode_Metric,
-            "value": None,
-            "unit": None,
-        })
+        candidates.append(_article_citation(article, rule))
     seen, out = set(), []
     for citation in candidates:
         key = str(citation["title"] or "").strip().lower()
@@ -1652,6 +1694,7 @@ def compliance_context_citations(query: str, inputs, articles, preferred_metric=
         "metric": rule.Frcode_Metric,
         "value": float(rule.Frcode_Value),
         "unit": rule.Frcode_Unit,
+        "rule_id": rule.Frcode_ID,
     } for rule in selected]
     candidates.extend({
         "title": article.FrcA_Title,
@@ -1659,6 +1702,8 @@ def compliance_context_citations(query: str, inputs, articles, preferred_metric=
         "metric": article.FrcA_Metric,
         "value": None,
         "unit": None,
+        "rule_id": getattr(article, "Frcode_ID", None),
+        "article_id": getattr(article, "FrcA_ID", None),
     } for article in (articles or [])[:3]
         if article.FrcA_Section and article.FrcA_Section.lower() in query.lower())
 
@@ -1724,7 +1769,8 @@ def _fallback_compliance_reply(query, metric, rules, violations, summary=None,
     threshold = f"{float(rule.Frcode_Value):g} {rule.Frcode_Unit or ''}".strip()
     section = f" ({rule.Frcode_Section})" if rule.Frcode_Section else ""
     citation = {"title": rule.Frcode_Title, "section": rule.Frcode_Section,
-                "metric": metric, "value": float(rule.Frcode_Value), "unit": rule.Frcode_Unit}
+                "metric": metric, "value": float(rule.Frcode_Value), "unit": rule.Frcode_Unit,
+                "rule_id": rule.Frcode_ID}
     description = (rule.Frcode_Description or "").split(" Source:")[0].strip()
     requirement = ""
     if metric in {"Exit_Width_Min", "Travel_Dist_Max"} and description:
@@ -1824,7 +1870,7 @@ def _current_violation_list(query, severity, live_violations, rules, metric=None
             cited_rules.append(rule)
     citations = [{"title": rule.Frcode_Title, "section": rule.Frcode_Section,
                   "metric": rule.Frcode_Metric, "value": float(rule.Frcode_Value),
-                  "unit": rule.Frcode_Unit} for rule in cited_rules[:6]]
+                  "unit": rule.Frcode_Unit, "rule_id": rule.Frcode_ID} for rule in cited_rules[:6]]
     checked = [str(item.get("Vltn_Description")) for item in shown[:4]
                if item.get("Vltn_Description")]
     return answer, citations, checked

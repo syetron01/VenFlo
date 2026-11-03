@@ -373,6 +373,10 @@ class Notification(Base):
     Notif_ActionLink    = Column("Notif_ActionLink", String(500), nullable=True, quote=False)
     Notif_ReadFlag      = Column("Notif_ReadFlag", Boolean, nullable=False, default=False, quote=False)
     Notif_CreatedAt     = Column("Notif_CreatedAt", DateTime(timezone=True), server_default=func.now(), quote=False)
+    # Structured detail behind the message: the finding list for a critical
+    # layout alert, the run id and metrics for a finished simulation. Kept out
+    # of Notif_Message so the copy stays readable and the data stays queryable.
+    Notif_Meta          = Column("Notif_Meta", JSONB, nullable=True, quote=False)
 
     user = relationship("User", back_populates="notifications")
 

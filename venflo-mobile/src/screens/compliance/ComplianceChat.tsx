@@ -16,7 +16,11 @@ interface ChatTurn {
   measurements?: string[];
 }
 
-export default function ComplianceChat({ projectId }: { projectId: number }) {
+export default function ComplianceChat({ projectId, onOpenCitation }: {
+  projectId: number;
+  /** Opens the cited provision; omitted means citations stay plain text. */
+  onOpenCitation?: (citation: NlpQueryCitation) => void;
+}) {
   const { palette } = useTheme();
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [input, setInput] = useState('');
@@ -115,6 +119,7 @@ export default function ComplianceChat({ projectId }: { projectId: number }) {
                 <View className="mt-1.5">
                   <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: expanded.includes(index) }}
                     onPress={() => setExpanded((current) => current.includes(index) ? current.filter((item) => item !== index) : [...current, index])}
+                    accessibilityLabel="Sources / How this was checked"
                     className="min-h-11 justify-center rounded-lg px-1">
                     <AppText variant="body-semibold" tone="blue" className="text-[12px]">
                       {expanded.includes(index) ? '▾' : '▸'} Sources / How this was checked
@@ -122,12 +127,29 @@ export default function ComplianceChat({ projectId }: { projectId: number }) {
                   </TouchableOpacity>
                   {expanded.includes(index) && (
                     <View className="gap-2 rounded-lg border border-venflo-border p-3">
-                      {turn.citations?.length ? turn.citations.map((citation, citationIndex) => (
-                        <View key={citationIndex}>
-                          <AppText variant="body-semibold" className="text-[11.5px]">{citation.title}{citation.section ? ` · ${citation.section}` : ''}</AppText>
-                          {citation.value != null && <AppText tone="soft" className="text-[11.5px]">Configured threshold: {citation.value} {citation.unit ?? ''}</AppText>}
-                        </View>
-                      )) : <AppText tone="soft" className="text-[11.5px]">No specific rule citation applies to this reply.</AppText>}
+                      {turn.citations?.length ? turn.citations.map((citation, citationIndex) => {
+                        const section = `${citation.title}${citation.section ? ` · ${citation.section}` : ''}`;
+                        return (
+                          <View key={citationIndex}>
+                            {onOpenCitation ? (
+                              <TouchableOpacity
+                                accessibilityRole="link"
+                                accessibilityLabel={`Open ${section} in Fire Code References`}
+                                accessibilityHint="Shows this provision in the code library"
+                                onPress={() => onOpenCitation(citation)}
+                                className="min-h-11 justify-center rounded-lg"
+                              >
+                                <AppText variant="body-semibold" tone="blue" className="text-[11.5px] underline">
+                                  {section} ↗
+                                </AppText>
+                              </TouchableOpacity>
+                            ) : (
+                              <AppText variant="body-semibold" className="text-[11.5px]">{section}</AppText>
+                            )}
+                            {citation.value != null && <AppText tone="soft" className="text-[11.5px]">Configured threshold: {citation.value} {citation.unit ?? ''}</AppText>}
+                          </View>
+                        );
+                      }) : <AppText tone="soft" className="text-[11.5px]">No specific rule citation applies to this reply.</AppText>}
                       {turn.measurements?.map((measurement, i) => <AppText key={i} className="text-[11.5px]">Checked: {measurement}</AppText>)}
                       <AppText tone="soft" className="text-[11px]">Preliminary layout assessment; site details may need verification. BFP approval requires its own review.</AppText>
                     </View>

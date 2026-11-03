@@ -36,6 +36,41 @@ export function zoneLabel(z) {
 
 export const CHART_LAYOUT = { w: 280, h: 150, l: 26, r: 270, t: 8, b: 120 };
 
+/**
+ * One zone's occupancy over the run, taken from the per-minute rows the engine
+ * already records (`row.zones.<zone>`).
+ *
+ * Returns null when the run has no time-series or never records that zone, so
+ * the caller can say "not measured" rather than draw an empty chart that looks
+ * like zero crowd.
+ */
+export function zoneSeries(perMinute, zone) {
+  if (!zone) return null;
+  const rows = (perMinute || []).filter((row) => row?.zones && zone in row.zones);
+  if (rows.length < 2) return null;
+  const { l: plotL, r: plotR, t: plotT, b: plotB } = CHART_LAYOUT;
+  const values = rows.map((row) => Number(row.zones[zone]) || 0);
+  const max = Math.max(1, ...values);
+  const points = rows.map((row, i) => ({
+    t: row.t,
+    value: values[i],
+    x: plotL + (i / (rows.length - 1)) * (plotR - plotL),
+    y: plotB - (values[i] / max) * (plotB - plotT),
+  }));
+  const peak = points.reduce((best, p) => (p.value > best.value ? p : best), points[0]);
+  const last = points[points.length - 1].t;
+  return {
+    points,
+    max,
+    peak,
+    // Share of the run during which the zone held at least one person.
+    occupiedShare: Math.round((100 * values.filter((v) => v > 0).length) / values.length),
+    polyline: points.map((p) => `${p.x},${p.y}`).join(' '),
+    areaPath: `M ${plotL},${plotB} ${points.map((p) => `L ${p.x},${p.y}`).join(' ')} L ${plotR},${plotB} Z`,
+    durationSeconds: last,
+  };
+}
+
 export function crowdSeries(perMinute) {
   const rows = perMinute || [];
   const { l: plotL, r: plotR, t: plotT, b: plotB } = CHART_LAYOUT;

@@ -8,14 +8,6 @@ import {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/* The seeded accounts from migrations/002_seed_data.sql. One click fills the
-   form — retyping an address off a help block is not a demo. */
-const DEMO = [
-  { email: 'planner@venflo.com', name: 'Maria Santos', role: 'Planner' },
-  { email: 'free@venflo.com', name: 'Juan Dela Cruz', role: 'Planner' },
-  { email: 'admin@venflo.com', name: 'Carlos Reyes', role: 'Admin' },
-];
-
 const FACTS = [
   { term: 'Governing code', value: 'RA 9514 · RIRR 2019' },
   { term: 'Sheet', value: 'A-01 / ACCESS', sheet: true },
@@ -48,13 +40,6 @@ export default function Login() {
   const revalidate = (patch) => {
     if (!submitted) return;
     setErrors(validate({ email, password, ...patch }));
-  };
-
-  const fillDemo = (account) => {
-    setEmail(account.email);
-    setPassword('venflo-demo');
-    setErrors({});
-    setServerError('');
   };
 
   const handleSubmit = async (e) => {
@@ -148,27 +133,6 @@ export default function Login() {
         )}
 
         <Submit busy={busy} busyLabel="Logging in…">Log in</Submit>
-
-        <div className="au-demo au-rise au-rise-3">
-          <div className="au-demo-head">
-            <span className="au-tag">Demo access</span>
-            <span className="au-demo-note">Dev build · password not checked</span>
-          </div>
-          <div className="au-demo-list">
-            {DEMO.map((account) => (
-              <button
-                key={account.email}
-                type="button"
-                className="au-chip"
-                aria-pressed={email === account.email}
-                onClick={() => fillDemo(account)}
-              >
-                <b>{account.name}</b>
-                <span>{account.role}</span>
-              </button>
-            ))}
-          </div>
-        </div>
       </form>
     </AuthShell>
   );

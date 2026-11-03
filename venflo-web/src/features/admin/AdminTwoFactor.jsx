@@ -19,6 +19,7 @@ export default function AdminTwoFactor({
   info = null,
   onVerified,
   onCancel,
+  showSignOut = true,
 }) {
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
@@ -129,9 +130,11 @@ export default function AdminTwoFactor({
               <button type="button" className="atf-link" onClick={resend}>
                 Resend code
               </button>
-              <button type="button" className="atf-link" onClick={onCancel}>
-                Sign out
-              </button>
+              {showSignOut && (
+                <button type="button" className="atf-link" onClick={onCancel}>
+                  Sign out
+                </button>
+              )}
             </div>
           </form>
         </div>

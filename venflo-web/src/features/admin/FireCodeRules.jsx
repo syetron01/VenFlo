@@ -27,6 +27,7 @@ export default function FireCodeRules() {
   const [showCommitModal, setShowCommitModal] = useState(false);
   const [showRollbackModal, setShowRollbackModal] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [showMetricsModal, setShowMetricsModal] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [commitError, setCommitError] = useState('');
   const [toast, setToast] = useState('');
@@ -109,6 +110,10 @@ export default function FireCodeRules() {
             <p className="text-[13px] text-venflo-text-soft mt-0.5">Configure occupancy, clearance, and egress thresholds enforced across every live project.</p>
           </div>
           <div className="flex shrink-0 items-center gap-2.5">
+            <button onClick={() => setShowMetricsModal(true)}
+              className="rounded-full bg-venflo-blue px-4 py-2.5 text-[12px] font-semibold text-white transition-colors hover:bg-venflo-blue-light focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
+              Safety Metrics
+            </button>
             <button onClick={() => setShowHistoryModal(true)}
               className="rounded-full bg-venflo-blue px-4 py-2.5 text-[12px] font-semibold text-white transition-colors hover:bg-venflo-blue-light focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
               View History
@@ -119,17 +124,17 @@ export default function FireCodeRules() {
             </button>
           </div>
         </div>
-        <p className="text-[11.5px] text-venflo-text-soft mt-3">
-          Last committed by <strong className="text-venflo-gray-900">System Administrator</strong> on Jul 2, 2026, 3:20 PM — {fireCodeRules.length} active rules currently enforced.
-        </p>
       </div>
 
       {/* Two-panel grid */}
       <div className="grid grid-cols-2 gap-4">
         {/* Left: Edit Parameters */}
-        <div className="bg-white rounded-xl border border-venflo-border p-5">
-          <h2 className="text-[15px] font-bold text-venflo-gray-900 mb-1">Edit Parameters</h2>
-          <p className="text-[11.5px] text-venflo-text-soft mb-4">Changes stage in Review before commit.</p>
+        <div className="overflow-hidden rounded-xl border border-venflo-border bg-white">
+          <div className="border-b border-venflo-border bg-venflo-blue-tint/70 px-5 py-4">
+            <h2 className="text-[15px] font-bold text-venflo-gray-900 mb-1">Edit Parameters</h2>
+            <p className="text-[11.5px] text-venflo-text-soft">Changes stage in Review before commit.</p>
+          </div>
+          <div className="p-5">
           <div className="space-y-4">
             {fireCodeRules.map((rule) => {
               const isChanged = stagedChanges[rule.Frcode_ID] !== undefined;
@@ -155,15 +160,19 @@ export default function FireCodeRules() {
               );
             })}
           </div>
+          </div>
         </div>
 
         {/* Right: Review & Commit */}
-        <div className="bg-white rounded-xl border border-venflo-border p-5 flex flex-col">
-          <div className="flex items-center justify-between mb-1">
-            <h2 className="text-[15px] font-bold text-venflo-gray-900">Review &amp; Commit Changes</h2>
-            <span className="text-[11px] font-bold text-venflo-text-soft">{changedRules.length} changes</span>
+        <div className="flex flex-col overflow-hidden rounded-xl border border-venflo-border bg-white">
+          <div className="border-b border-venflo-border bg-venflo-blue-tint/70 px-5 py-4">
+            <div className="mb-1 flex items-center justify-between">
+              <h2 className="text-[15px] font-bold text-venflo-gray-900">Review &amp; Commit Changes</h2>
+              <span className="text-[11px] font-bold text-venflo-text-soft">{changedRules.length} changes</span>
+            </div>
+            <p className="text-[11.5px] text-venflo-text-soft">Old vs new values appear here before you commit.</p>
           </div>
-          <p className="text-[11.5px] text-venflo-text-soft mb-4">Old vs new values appear here before you commit.</p>
+          <div className="flex flex-1 flex-col p-5">
 
           {changedRules.length === 0 ? (
             <div className="flex-1 flex items-center justify-center text-center p-8">
@@ -201,34 +210,48 @@ export default function FireCodeRules() {
               Commit Changes
             </button>
           </div>
+          </div>
         </div>
       </div>
 
-      {/* Safety Metrics panel */}
-      <div className="bg-white rounded-xl border border-venflo-border p-5">
-        <h2 className="text-[15px] font-bold text-venflo-gray-900 mb-1">Safety Metrics</h2>
-        <p className="text-[11.5px] text-venflo-text-soft mb-4">Rule categories currently enforced across all venues.</p>
-        <div className="space-y-3">
-          {SAFETY_METRICS.map((m) => {
-            const count = fireCodeRules.filter((r) => {
-              if (m.key === 'Egress') return r.Frcode_Category === 'Egress';
-              if (m.key === 'Occupancy') return r.Frcode_Category === 'Occupancy' || r.Frcode_Category === 'Building Design';
-              return true;
-            }).length;
-            return (
-              <div key={m.name} className="flex items-center gap-3">
-                <span className="text-lg w-7 text-center">{m.icon}</span>
-                <div className="flex-1">
-                  <p className="text-[13.5px] font-semibold text-venflo-gray-900">{m.name}</p>
-                  <p className="text-[11px] text-venflo-text-soft">{m.sub}</p>
-                </div>
-                <span className="text-[20px] font-bold text-venflo-gray-900" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>{count}</span>
-                <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-venflo-green-tint text-venflo-green">Enforced</span>
+      <p className="text-center text-[11.5px] text-venflo-text-soft">
+        Last committed by <strong className="text-venflo-gray-900">System Administrator</strong> on Jul 2, 2026, 3:20 PM — {fireCodeRules.length} active rules currently enforced.
+      </p>
+
+      {/* Safety Metrics modal */}
+      {showMetricsModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(14,23,64,0.55)' }} onClick={() => setShowMetricsModal(false)}>
+          <div className="w-[500px] max-w-[95vw] rounded-xl bg-white" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-venflo-border p-5">
+              <div>
+                <h3 className="text-[15px] font-bold text-venflo-gray-900">Safety Metrics</h3>
+                <p className="mt-0.5 text-[11.5px] text-venflo-text-soft">Rule categories currently enforced across all venues.</p>
               </div>
-            );
-          })}
+              <button onClick={() => setShowMetricsModal(false)} aria-label="Close safety metrics" className="text-venflo-text-soft">✕</button>
+            </div>
+            <div className="space-y-3 p-5">
+              {SAFETY_METRICS.map((m) => {
+                const count = fireCodeRules.filter((r) => {
+                  if (m.key === 'Egress') return r.Frcode_Category === 'Egress';
+                  if (m.key === 'Occupancy') return r.Frcode_Category === 'Occupancy' || r.Frcode_Category === 'Building Design';
+                  return true;
+                }).length;
+                return (
+                  <div key={m.name} className="flex items-center gap-3">
+                    <span className="w-7 text-center text-lg">{m.icon}</span>
+                    <div className="flex-1">
+                      <p className="text-[13.5px] font-semibold text-venflo-gray-900">{m.name}</p>
+                      <p className="text-[11px] text-venflo-text-soft">{m.sub}</p>
+                    </div>
+                    <span className="text-[20px] font-bold text-venflo-gray-900" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>{count}</span>
+                    <span className="rounded-full bg-venflo-green-tint px-2.5 py-1 text-[11px] font-bold text-venflo-green">Enforced</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Commit modal */}
       {showCommitModal && (

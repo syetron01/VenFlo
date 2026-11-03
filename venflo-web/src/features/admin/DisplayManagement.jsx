@@ -11,6 +11,7 @@ import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import AdminVenueTemplateCanvasEditor from './AdminVenueTemplateCanvasEditor';
 import AssetBehaviorEditor from './AssetBehaviorEditor';
+import { IconSearch } from '../../components/icons/Icons';
 import { readBehavior } from '../../utils/assetBehavior';
 import { canvasApi } from '../../api/endpoints';
 
@@ -46,6 +47,8 @@ export default function DisplayManagement() {
     dispatch(fetchVenueTypes());
   }, [dispatch]);
 
+  const [activeTab, setActiveTab] = useState('assets');
+
   /* Asset modal state */
   const [assetModal, setAssetModal] = useState(null); // { mode: 'create'|'edit', asset? }
   const [assetForm, setAssetForm] = useState({ Asset_Name: '', Asset_Category: 'Furniture & Seating', Asset_Dimensions: { width: 1, height: 1 }, Asset_Color: '#888888', Asset_IsPro: false });
@@ -67,12 +70,6 @@ export default function DisplayManagement() {
 
   const filteredAssets = assets.filter((a) => !assetSearch || a.Asset_Name.toLowerCase().includes(assetSearch.toLowerCase()));
   const filteredVenueTypes = venueTypes.filter((v) => !vtSearch || v.VenuT_Name.toLowerCase().includes(vtSearch.toLowerCase()));
-  const templatesWithStructure = venueTypes.filter((v) => {
-    const structure = v.VenuT_StructuralData || {};
-    return (structure.doors || []).length
-      || (structure.windows || []).length
-      || (structure.columns || []).length || (structure.partitions || []).length;
-  }).length;
 
   /* ---------- Asset handlers ---------- */
   const openCreateAsset = () => {
@@ -207,35 +204,60 @@ export default function DisplayManagement() {
         </div>
       </div>
 
-      {/* Stat cards — every figure is a live count. */}
-      <div className="grid grid-cols-3 gap-4">
-        <div className="bg-white rounded-xl border border-venflo-border p-5">
-          <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Total Assets</p>
-          <div className="flex items-center gap-3 mt-1.5">
-            <p className="text-[28px] font-bold text-venflo-gray-900">{assets.length}</p>
-          </div>
+      {/* Connected folder tabs */}
+      <div>
+        <div role="tablist" aria-label="Display management sections" className="flex items-end gap-1 overflow-x-auto overflow-y-hidden border-b border-venflo-border">
+          <button
+            type="button"
+            role="tab"
+            id="dm-assets-tab"
+            aria-controls="dm-assets-panel"
+            aria-selected={activeTab === 'assets'}
+            onClick={() => setActiveTab('assets')}
+            className={`relative -mb-px whitespace-nowrap rounded-t-lg border border-b px-4 py-2.5 text-[12.5px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue ${
+              activeTab === 'assets'
+                ? 'z-10 border-venflo-blue border-b-venflo-blue bg-venflo-blue text-white'
+                : 'border-venflo-border bg-[#F3F5FA] text-venflo-text-soft hover:bg-white'
+            }`}
+          >
+            Assets Management
+            <span className={`ml-1.5 text-[11px] font-normal tabular-nums ${activeTab === 'assets' ? 'text-white/80' : 'text-venflo-text-soft'}`}>{assets.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="dm-venues-tab"
+            aria-controls="dm-venues-panel"
+            aria-selected={activeTab === 'venues'}
+            onClick={() => setActiveTab('venues')}
+            className={`relative -mb-px whitespace-nowrap rounded-t-lg border border-b px-4 py-2.5 text-[12.5px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue ${
+              activeTab === 'venues'
+                ? 'z-10 border-venflo-blue border-b-venflo-blue bg-venflo-blue text-white'
+                : 'border-venflo-border bg-[#F3F5FA] text-venflo-text-soft hover:bg-white'
+            }`}
+          >
+            Venue Management
+            <span className={`ml-1.5 text-[11px] font-normal tabular-nums ${activeTab === 'venues' ? 'text-white/80' : 'text-venflo-text-soft'}`}>{venueTypes.length}</span>
+          </button>
         </div>
-        <div className="bg-white rounded-xl border border-venflo-border p-5">
-          <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Venue Types</p>
-          <div className="flex items-center gap-3 mt-1.5">
-            <p className="text-[28px] font-bold text-venflo-gray-900">{venueTypes.length}</p>
-          </div>
-        </div>
-        <div className="bg-white rounded-xl border border-venflo-border p-5">
-          <p className="text-[11px] font-bold text-venflo-text-soft tracking-wider uppercase">Templates With Structure</p>
-          <div className="flex items-center gap-3 mt-1.5">
-            <p className="text-[28px] font-bold text-venflo-gray-900">{templatesWithStructure}</p>
-          </div>
-        </div>
-      </div>
 
-      {/* ============ Assets Management ============ */}
-      <div className="bg-white rounded-xl border border-venflo-border overflow-hidden">
-        <div className="px-5 pt-5 pb-4">
-          <h2 className="text-[15px] font-bold text-venflo-gray-900">Assets Management</h2>
-          <p className="text-[11.5px] text-venflo-text-soft">Furniture, structures, and signage available to place on any floor plan.</p>
-          <input type="text" value={assetSearch} onChange={(e) => setAssetSearch(e.target.value)}
-            placeholder="Search assets..." className="mt-3 px-3.5 py-2.5 border border-venflo-border rounded-lg text-[13px] w-72 outline-none focus:ring-2 focus:ring-venflo-blue" />
+        {/* ============ Assets Management ============ */}
+        <div
+          id="dm-assets-panel"
+          role="tabpanel"
+          aria-labelledby="dm-assets-tab"
+          className={`overflow-hidden rounded-b-xl border-x border-b border-venflo-border bg-white ${activeTab === 'assets' ? '' : 'hidden'}`}
+        >
+        <div className="flex flex-wrap items-start justify-between gap-3 px-5 pt-5 pb-4">
+          <div className="min-w-0">
+            <h2 className="text-[15px] font-bold text-venflo-gray-900">Assets Management</h2>
+            <p className="text-[11.5px] text-venflo-text-soft">Furniture, structures, and signage available to place on any floor plan.</p>
+          </div>
+          <div className="relative w-72 max-w-full flex-shrink-0">
+            <IconSearch size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-venflo-text-soft" />
+            <input type="text" value={assetSearch} onChange={(e) => setAssetSearch(e.target.value)}
+              placeholder="Search assets..." className="w-full py-2.5 pl-9 pr-3.5 border border-venflo-border rounded-lg text-[13px] outline-none focus:ring-2 focus:ring-venflo-blue" />
+          </div>
         </div>
         <table className="w-full text-sm">
           <thead>
@@ -283,12 +305,22 @@ export default function DisplayManagement() {
       </div>
 
       {/* ============ Venue Type Management ============ */}
-      <div className="bg-white rounded-xl border border-venflo-border overflow-hidden">
-        <div className="px-5 pt-5 pb-4">
-          <h2 className="text-[15px] font-bold text-venflo-gray-900">Venue Type Management</h2>
-          <p className="text-[11.5px] text-venflo-text-soft">Reusable structural templates planners choose from when starting a new project.</p>
-          <input type="text" value={vtSearch} onChange={(e) => setVtSearch(e.target.value)}
-            placeholder="Search venue types..." className="mt-3 px-3.5 py-2.5 border border-venflo-border rounded-lg text-[13px] w-72 outline-none focus:ring-2 focus:ring-venflo-blue" />
+      <div
+        id="dm-venues-panel"
+        role="tabpanel"
+        aria-labelledby="dm-venues-tab"
+        className={`overflow-hidden rounded-b-xl border-x border-b border-venflo-border bg-white ${activeTab === 'venues' ? '' : 'hidden'}`}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3 px-5 pt-5 pb-4">
+          <div className="min-w-0">
+            <h2 className="text-[15px] font-bold text-venflo-gray-900">Venue Type Management</h2>
+            <p className="text-[11.5px] text-venflo-text-soft">Reusable structural templates planners choose from when starting a new project.</p>
+          </div>
+          <div className="relative w-72 max-w-full flex-shrink-0">
+            <IconSearch size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-venflo-text-soft" />
+            <input type="text" value={vtSearch} onChange={(e) => setVtSearch(e.target.value)}
+              placeholder="Search venue types..." className="w-full py-2.5 pl-9 pr-3.5 border border-venflo-border rounded-lg text-[13px] outline-none focus:ring-2 focus:ring-venflo-blue" />
+          </div>
         </div>
 
         {vtActionError && (
@@ -349,6 +381,7 @@ export default function DisplayManagement() {
         </table>
         <div className="px-5 py-3 border-t border-venflo-border">
           <p className="text-[11.5px] text-venflo-text-soft">Showing {filteredVenueTypes.length} of {venueTypes.length} venue types</p>
+        </div>
         </div>
       </div>
 

@@ -47,13 +47,12 @@ export default function AdminDashboard() {
         onRefresh={() => dispatch(fetchPlatformHealth())}
       />
 
-      {/* Stat cards */}
-      <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-        <div
-          className="relative overflow-hidden rounded-[20px] border border-venflo-border bg-white p-5"
-          style={{ boxShadow: CARD_SHADOW }}
-        >
-          <span aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-venflo-blue" />
+      {/* Stat cards — one long card divided into three equal sections. */}
+      <div
+        className="grid grid-cols-1 divide-y divide-venflo-border overflow-hidden rounded-[20px] border border-venflo-border bg-white md:grid-cols-3 md:divide-x md:divide-y-0"
+        style={{ boxShadow: CARD_SHADOW }}
+      >
+        <div className="flex flex-col items-center justify-center px-5 py-6 text-center">
           <p className="font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
             Active Users
           </p>
@@ -62,11 +61,7 @@ export default function AdminDashboard() {
           </p>
         </div>
 
-        <div
-          className="relative overflow-hidden rounded-[20px] border border-venflo-border bg-white p-5"
-          style={{ boxShadow: CARD_SHADOW }}
-        >
-          <span aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-venflo-green" />
+        <div className="flex flex-col items-center justify-center px-5 py-6 text-center">
           <p className="font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
             Active Rules
           </p>
@@ -75,21 +70,13 @@ export default function AdminDashboard() {
           </p>
         </div>
 
-        <div
-          className="relative overflow-hidden rounded-[20px] border border-venflo-border bg-white p-5"
-          style={{ boxShadow: CARD_SHADOW }}
-        >
-          <span aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-venflo-red" />
+        <div className="flex flex-col items-center justify-center px-5 py-6 text-center">
           <p className="font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
             Critical Logs
           </p>
-          <div className="mt-2 flex items-center gap-3">
+          <div className="mt-2 flex items-center justify-center gap-3">
             <p className="text-[30px] font-bold leading-none tracking-[-0.02em] text-venflo-red">{criticalLogs.length}</p>
-            {criticalLogs.length > 0 ? (
-              <LivePill tone="red">Needs review</LivePill>
-            ) : (
-              <LivePill tone="green">Clear</LivePill>
-            )}
+            {criticalLogs.length > 0 && <LivePill tone="red">Needs review</LivePill>}
           </div>
         </div>
       </div>

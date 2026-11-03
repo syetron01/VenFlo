@@ -174,11 +174,10 @@ export default function PlatformHealthOverview({ report, status, error, onRefres
                 Stale data
               </span>
             )}
+            <p className="ml-auto text-right text-[11.5px] text-venflo-text-soft">
+              {summarySubline}
+            </p>
           </div>
-          <p className="text-[11.5px] text-venflo-text-soft">
-            {summarySubline}
-            {stale && ' · Over 5 minutes old — refresh for current results.'}
-          </p>
           {refreshFailed && (
             <p className="text-[11.5px] text-venflo-red">Last refresh failed: {error}</p>
           )}

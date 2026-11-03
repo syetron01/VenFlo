@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
-import { loginUser } from '../../store/authSlice';
+import { loginUser, verify2FA, logout } from '../../store/authSlice';
+import AdminTwoFactor from '../admin/AdminTwoFactor';
 import {
   AuthShell, RejectStamp, TextField, PasswordField, Submit, useFieldIds,
 } from './AuthKit';
@@ -25,6 +26,7 @@ export default function Login() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const busy = useSelector((state) => state.auth.status) === 'loading';
+  const { currentUser, is2FARequired } = useSelector((state) => state.auth);
   const id = useFieldIds(['email', 'password']);
 
   const validate = (values) => {
@@ -56,15 +58,28 @@ export default function Login() {
 
     try {
       const result = await dispatch(loginUser({ email: email.trim(), password, remember })).unwrap();
-      if (result.requires2fa) {
-        navigate('/2fa', { replace: true });
-        return;
-      }
+      if (result.requires2fa) return;
       navigate(result.user.User_Type === 'admin' ? '/admin' : '/planner', { replace: true });
     } catch (err) {
       setServerError(typeof err === 'string' ? err : 'We could not sign you in. Try again.');
     }
   };
+
+  const complete2FA = async (code) => {
+    try {
+      await dispatch(verify2FA({ code })).unwrap();
+      navigate('/admin', { replace: true });
+    } catch (err) {
+      throw typeof err === 'string' ? err : 'That code is incorrect or has expired.';
+    }
+  };
+
+  const cancel2FA = () => { dispatch(logout()); };
+
+  const accountEmail = currentUser?.User_Email || '';
+  const maskedEmail = accountEmail.includes('@')
+    ? `${accountEmail.slice(0, 2)}${'•'.repeat(Math.max(2, accountEmail.split('@')[0].length - 2))}@${accountEmail.split('@')[1]}`
+    : 'the administrator email on file';
 
   return (
     <AuthShell
@@ -138,6 +153,21 @@ export default function Login() {
 
         <Submit busy={busy} busyLabel="Logging in…">Log in</Submit>
       </form>
+
+      {is2FARequired && currentUser && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/45 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-xl rounded-[24px] bg-white shadow-[0_30px_80px_-24px_rgba(2,6,18,0.55)]">
+            <AdminTwoFactor
+              challenge
+              signIn
+              destination={maskedEmail}
+              onVerified={complete2FA}
+              onCancel={cancel2FA}
+              showSignOut={false}
+            />
+          </div>
+        </div>
+      )}
     </AuthShell>
   );
 }

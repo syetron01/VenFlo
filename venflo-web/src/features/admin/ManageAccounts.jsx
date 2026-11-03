@@ -5,6 +5,7 @@ import { fetchUserLogs } from '../../store/adminSlice';
 import { adminApi } from '../../api/endpoints';
 import { formatDate, formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
+import { IconSearch } from '../../components/icons/Icons';
 
 const PAGE_SIZE = 10;
 
@@ -39,8 +40,6 @@ export default function ManageAccounts() {
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const paged = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
-  const totalUsers = users.length;
-  const flaggedCount = users.filter((u) => u.User_Status === 'flagged').length;
 
   const toggleSelect = (id) => {
     setSelectedIds((prev) => prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]);
@@ -89,39 +88,6 @@ export default function ManageAccounts() {
         </button>
       </div>
 
-      {/* Stat cards */}
-      <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-        <div
-          className="relative overflow-hidden rounded-[20px] border border-venflo-border bg-white p-5"
-          style={{ boxShadow: '0 1px 2px rgba(15,40,100,0.05), 0 8px 24px rgba(15,40,100,0.05)' }}
-        >
-          <span aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-venflo-blue" />
-          <p className="font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">Total Users</p>
-          <p className="mt-2 text-[30px] font-bold leading-none tracking-[-0.02em] text-venflo-blue-dark">{totalUsers}</p>
-        </div>
-        <div
-          className="relative overflow-hidden rounded-[20px] border border-venflo-border bg-white p-5"
-          style={{ boxShadow: '0 1px 2px rgba(15,40,100,0.05), 0 8px 24px rgba(15,40,100,0.05)' }}
-        >
-          <span aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-venflo-green" />
-          <p className="font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">Active Accounts</p>
-          <p className="mt-2 text-[30px] font-bold leading-none tracking-[-0.02em] text-venflo-blue-dark">
-            {users.filter((u) => u.User_Status === 'active').length}
-          </p>
-        </div>
-        <div
-          className="relative overflow-hidden rounded-[20px] border border-venflo-border bg-white p-5"
-          style={{ boxShadow: '0 1px 2px rgba(15,40,100,0.05), 0 8px 24px rgba(15,40,100,0.05)' }}
-        >
-          <span aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-venflo-red" />
-          <p className="font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">Account Flags</p>
-          <div className="mt-2 flex items-center gap-3">
-            <p className="text-[30px] font-bold leading-none tracking-[-0.02em] text-venflo-red">{flaggedCount}</p>
-            <span className="rounded-full bg-venflo-red-tint px-2.5 py-1 text-[10px] font-bold text-venflo-red">Needs review</span>
-          </div>
-        </div>
-      </div>
-
       {/* Bulk action bar */}
       {selectedIds.length > 0 && (
         <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-venflo-border bg-venflo-blue-tint px-4 py-3">
@@ -140,9 +106,6 @@ export default function ManageAccounts() {
 
       {/* Toolbar */}
       <div className="flex gap-3 items-center flex-wrap">
-        <input type="text" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-          placeholder="Search accounts by name, email, or role..."
-          className="h-11 w-80 rounded-full border border-venflo-border px-4 text-[13px] outline-none focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/45" />
         <select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}
           className="h-11 rounded-full border border-venflo-border px-4 text-[13px] outline-none focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/45">
           <option value="">All Statuses</option>
@@ -156,6 +119,12 @@ export default function ManageAccounts() {
           <option value="planner">Event Planner</option>
           <option value="admin">System Administrator</option>
         </select>
+        <div className="relative ml-auto w-80 max-w-full">
+          <IconSearch size={14} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-venflo-text-soft" />
+          <input type="text" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+            placeholder="Search accounts by name, email, or role..."
+            className="h-11 w-full rounded-full border border-venflo-border py-2 pl-9 pr-4 text-[13px] outline-none focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/45" />
+        </div>
       </div>
 
       {/* Table */}

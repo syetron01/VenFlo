@@ -4,8 +4,6 @@ import { useSelector, useDispatch } from 'react-redux';
 import { logout, fetchUsers } from '../store/authSlice';
 import { fetchLogs, fetchAdminSettings, fetchPlatformHealth } from '../store/adminSlice';
 import { fetchRules } from '../store/complianceSlice';
-import { formatClock } from '../utils/datetime';
-import { useDateTimePrefs } from '../utils/useDateTimePrefs';
 import AdminSidebar from './AdminSidebar';
 
 const SIDEBAR_KEY = 'venflo-admin-sidebar-collapsed';
@@ -43,18 +41,10 @@ export default function AdminLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const { currentUser } = useSelector((state) => state.auth);
-  const dtPrefs = useDateTimePrefs();
   const isMobile = useIsMobile();
 
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [mobileOpen, setMobileOpen] = useState(false);
-
-  /* Live clock — ticks every 30s (matches prototype) */
-  const [now, setNow] = useState(new Date());
-  useEffect(() => {
-    const interval = setInterval(() => setNow(new Date()), 30000);
-    return () => clearInterval(interval);
-  }, []);
 
   useEffect(() => {
     window.localStorage.setItem(SIDEBAR_KEY, collapsed ? '1' : '0');
@@ -122,11 +112,7 @@ export default function AdminLayout() {
       )}
 
       <div className="pl-main">
-        <header className="flex flex-shrink-0 items-center justify-end gap-4 border-b border-venflo-border bg-white px-8 py-3">
-          <span className="text-xs font-semibold text-venflo-text-soft">{formatClock(now, dtPrefs)}</span>
-        </header>
-
-        <main className="flex-1 overflow-auto" style={{ padding: '28px 34px' }}>
+        <main className="flex-1 overflow-auto" style={{ padding: '28px 34px', background: '#ffffff' }}>
           <Outlet />
         </main>
       </div>

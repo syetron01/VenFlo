@@ -47,9 +47,12 @@ export default function AdminSettings() {
       </div>
 
       {/* System Preferences */}
-      <div className="rounded-[20px] border border-venflo-border bg-white p-6" style={{ boxShadow: '0 1px 2px rgba(15,40,100,0.05), 0 8px 24px rgba(15,40,100,0.05)' }}>
-        <h2 className="text-[16px] font-bold text-venflo-blue-dark mb-1">System Preferences</h2>
-        <p className="text-[11.5px] text-venflo-text-soft mb-4">Defaults applied across every planner and admin session.</p>
+      <div className="overflow-hidden rounded-[20px] border border-venflo-border bg-white" style={{ boxShadow: '0 1px 2px rgba(15,40,100,0.05), 0 8px 24px rgba(15,40,100,0.05)' }}>
+        <div className="border-b border-venflo-border bg-venflo-blue-tint/70 px-6 py-4">
+          <h2 className="text-[16px] font-bold text-venflo-blue-dark mb-1">System Preferences</h2>
+          <p className="text-[11.5px] text-venflo-text-soft">Defaults applied across every planner and admin session.</p>
+        </div>
+        <div className="p-6">
         <div className="grid grid-cols-3 gap-4">
           <div>
             <label className="block text-[11px] font-bold text-venflo-text-soft uppercase tracking-wider mb-1.5">Default Measurement Units</label>
@@ -104,6 +107,7 @@ export default function AdminSettings() {
           </div>
           <ToggleSwitch checked={adminSettings.maintenanceMode} onChange={() => dispatch(toggleMaintenanceMode())} />
         </div>
+        </div>
       </div>
 
       {/* Rule Engine Health & Diagnostics — real, admin-only read-only probes.
@@ -111,21 +115,28 @@ export default function AdminSettings() {
           no measurement source and live under "Additional monitoring".
           The old Run Diagnostics button and hardcoded module list were removed
           in ac4405e; this panel is backed by GET /admin/health. */}
-      <div className="rounded-[20px] border border-venflo-border bg-white p-6" style={{ boxShadow: '0 1px 2px rgba(15,40,100,0.05), 0 8px 24px rgba(15,40,100,0.05)' }}>
-        <h2 className="text-[16px] font-bold text-venflo-blue-dark mb-1">Rule Engine Health &amp; Diagnostics</h2>
-        <p className="text-[11.5px] text-venflo-text-soft mb-4">Deterministic, rule-based validation engine (RA 9514). Read-only probes of API availability, database connectivity, and Fire Code rule loading.</p>
-        <PlatformHealthPanel
-          report={platformHealth}
-          status={healthStatus}
-          error={healthError}
-          onRefresh={() => dispatch(fetchPlatformHealth())}
-        />
+      <div className="overflow-hidden rounded-[20px] border border-venflo-border bg-white" style={{ boxShadow: '0 1px 2px rgba(15,40,100,0.05), 0 8px 24px rgba(15,40,100,0.05)' }}>
+        <div className="border-b border-venflo-border bg-venflo-blue-tint/70 px-6 py-4">
+          <h2 className="text-[16px] font-bold text-venflo-blue-dark mb-1">Rule Engine Health &amp; Diagnostics</h2>
+          <p className="text-[11.5px] text-venflo-text-soft">Deterministic, rule-based validation engine (RA 9514). Read-only probes of API availability, database connectivity, and Fire Code rule loading.</p>
+        </div>
+        <div className="p-6">
+          <PlatformHealthPanel
+            report={platformHealth}
+            status={healthStatus}
+            error={healthError}
+            onRefresh={() => dispatch(fetchPlatformHealth())}
+          />
+        </div>
       </div>
 
       {/* Security & Access */}
-      <div className="rounded-[20px] border border-venflo-border bg-white p-6" style={{ boxShadow: '0 1px 2px rgba(15,40,100,0.05), 0 8px 24px rgba(15,40,100,0.05)' }}>
-        <h2 className="text-[16px] font-bold text-venflo-blue-dark mb-1">Security &amp; Access</h2>
-        <p className="text-[11.5px] text-venflo-text-soft mb-4">Authentication policies and recovery credentials.</p>
+      <div className="overflow-hidden rounded-[20px] border border-venflo-border bg-white" style={{ boxShadow: '0 1px 2px rgba(15,40,100,0.05), 0 8px 24px rgba(15,40,100,0.05)' }}>
+        <div className="border-b border-venflo-border bg-venflo-blue-tint/70 px-6 py-4">
+          <h2 className="text-[16px] font-bold text-venflo-blue-dark mb-1">Security &amp; Access</h2>
+          <p className="text-[11.5px] text-venflo-text-soft">Authentication policies and recovery credentials.</p>
+        </div>
+        <div className="p-6">
         <div className="space-y-4">
           {/* Configured on the server; no enforcement toggle is persisted. */}
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -152,6 +163,7 @@ export default function AdminSettings() {
               Rotate Recovery Keys
             </button>
           </div>
+        </div>
         </div>
       </div>
 

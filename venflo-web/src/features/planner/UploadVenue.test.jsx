@@ -87,7 +87,7 @@ describe('UploadVenue', () => {
     captureApi.listReferences.mockResolvedValue([]);
   });
 
-  it('advances to the scale step once the fourth photo is captured', async () => {
+  it('lets the planner review the fourth photo and continue to the scale step', async () => {
     const threeCorners = ALL_CORNERS.slice(0, 3);
     captureApi.get.mockResolvedValue(mkCapture({
       stage: 'photos',
@@ -103,8 +103,15 @@ describe('UploadVenue', () => {
 
     const { container } = renderFlow();
     await screen.findByText(/corner 1 of 4/i);
+    expect(screen.getByRole('button', { name: /continue to the scale/i })).toBeDisabled();
 
     firePhoto(container);
+
+    await screen.findByText(/all four corners captured/i);
+    expect(captureApi.detectReference).not.toHaveBeenCalled();
+    const next = screen.getByRole('button', { name: /continue to the scale/i });
+    await waitFor(() => expect(next).toBeEnabled());
+    fireEvent.click(next);
 
     expect(await screen.findByText('Confirm the scale')).toBeInTheDocument();
     expect(captureApi.uploadPhoto).toHaveBeenCalledWith('7', 'Front-Left', expect.any(File));

@@ -84,13 +84,11 @@ export default function UploadVenue() {
     setBusy(corner); setError(null);
     try {
       const res = await captureApi.uploadPhoto(id, corner, file);
-      const before = capture;
       setCapture(res.capture);
       // A photo change invalidates whatever was measured from the old set.
       setResult(null);
-      const filled = (before?.captured_corners?.length || 0) < CORNERS.length
-        && res.capture.captured_corners.length === CORNERS.length;
-      if (res.calibration_cleared || filled) setStep('scale');
+      // Let the planner review all four photos and explicitly continue.
+      if (res.calibration_cleared) setStep('scale');
       else setActive(nextMissingCorner(res.capture.captured_corners) || corner);
     } catch (e) {
       setError({ message: e.message });

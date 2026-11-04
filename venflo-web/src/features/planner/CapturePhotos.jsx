@@ -25,9 +25,13 @@ export default function CapturePhotos({ capture, active, busy, onPick, onUpload,
         {allCaptured ? 'All four corners captured' : `Corner ${corner.n} of 4`}
       </h2>
       <p className="text-[13px] text-venflo-gray-500 mt-1 mb-4 max-w-lg">
-        Shoot clockwise. Stand at <strong className="font-mono">{corner.key}</strong> and
-        face the <strong>{corner.wall} wall</strong> square-on, with its full run and
-        the floor line in frame.
+        {allCaptured ? 'Review your photos below, then continue to confirm the scale.' : (
+          <>
+            Shoot clockwise. Stand at <strong className="font-mono">{corner.key}</strong> and
+            face the <strong>{corner.wall} wall</strong> square-on, with its full run and
+            the floor line in frame.
+          </>
+        )}
       </p>
 
       <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden"
@@ -59,7 +63,7 @@ export default function CapturePhotos({ capture, active, busy, onPick, onUpload,
               <p className="text-[11.5px] text-[#7A5410] mt-0.5 leading-snug">{advise[0]}</p>
             )}
           </div>
-          <Btn onClick={() => cornerInput.current?.click()} disabled={busy === corner.key}>
+          <Btn onClick={() => cornerInput.current?.click()} disabled={!!busy}>
             {shot ? 'Retake this corner' : 'Choose photo'}
           </Btn>
         </div>
@@ -70,7 +74,7 @@ export default function CapturePhotos({ capture, active, busy, onPick, onUpload,
           const s = photos[c.key];
           const w = s?.quality?.warnings || [];
           return (
-            <button key={c.key} type="button" onClick={() => onPick(c.key)}
+            <button key={c.key} type="button" onClick={() => onPick(c.key)} disabled={!!busy}
               aria-label={`${c.key}${s ? ', photographed' : ''}, tap to ${s ? 'retake' : 'select'}`}
               className={`relative aspect-square rounded-[--radius-md] border-2 overflow-hidden
                 motion-safe:transition focus-visible:outline-2 focus-visible:outline-offset-2
@@ -93,14 +97,22 @@ export default function CapturePhotos({ capture, active, busy, onPick, onUpload,
         {captured.length}/4 CAPTURED — TAP A THUMBNAIL TO RETAKE ITS CORNER
       </p>
 
-      <div className="flex items-center gap-3 mt-5">
-        {allCaptured && (
-          <Btn onClick={onContinue}>Continue to the scale</Btn>
-        )}
-        <Link to={editorHref}
-          className="text-[12.5px] text-venflo-gray-500 hover:text-venflo-blue ml-auto">
-          Skip and type the dimensions instead
-        </Link>
+      <div className="sticky bottom-0 z-10 mt-5 border-t border-venflo-border bg-white py-4">
+        <p id="capture-continue-hint" role="status" className="text-[13px] text-venflo-gray-500 mb-3">
+          {busy ? 'Saving your photo. Please wait…'
+            : allCaptured ? 'All 4 photos saved. Next, confirm a known measurement to set the scale.'
+              : `Add all 4 corner photos to continue (${captured.length}/4 saved).`}
+        </p>
+        <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center">
+          <Btn type="button" onClick={onContinue} disabled={!allCaptured || !!busy}
+            aria-describedby="capture-continue-hint">
+            Continue to the scale
+          </Btn>
+          <Link to={editorHref}
+            className="text-[12.5px] text-venflo-gray-500 hover:text-venflo-blue sm:ml-auto">
+            Skip and type the dimensions instead
+          </Link>
+        </div>
       </div>
     </div>
   );

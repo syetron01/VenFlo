@@ -29,6 +29,13 @@
       "expo-font",
       "expo-sharing",
       [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow VenFlo to access your camera to capture venue corners.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
         "expo-screen-orientation",
         {
           "initialOrientation": "DEFAULT"
@@ -43,7 +50,7 @@
     "runtimeVersion": "exposdk:57.0.0",
     "updates": {
       "url": "https://u.expo.dev/7687d766-c8a1-4049-827f-e142017aa728",
-      "checkAutomatically": "ON_LOAD",
+      "checkAutomatically": "NEVER",
       "fallbackToCacheTimeout": 0
     }
   }

@@ -1,9 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { setStatusBarHidden } from 'expo-status-bar';
-import ProjectOptionsPanel, { PANEL_TAB_HEIGHT, type WorkflowKey } from './ProjectOptionsPanel';
+import { type WorkflowKey } from './ProjectOptionsPanel';
 import RotateIntroOverlay from './RotateIntroOverlay';
 import { isLandscape, lockLandscape } from '../utils/orientation';
 import ProjectLive from './ProjectLive';
@@ -19,14 +18,12 @@ interface ProjectShellProps {
  *
  * - Locks the device to landscape (via the rotate intro when still portrait).
  * - Hides the status bar while focused.
- * - Provides the notch tab + slidable top options panel; all other chrome lives
- *   inside that panel so the canvas gets the full screen.
+ * - The persistent navbar is mounted once by the project stack above this
+ *   content, so the page starts directly below the bar.
  */
-export default function ProjectShell({ projectId, active, children }: ProjectShellProps) {
-  const insets = useSafeAreaInsets();
+export default function ProjectShell({ projectId, children }: ProjectShellProps) {
   const isFocused = useIsFocused();
   const [intro, setIntro] = useState(false);
-  const [panelOpen, setPanelOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -47,19 +44,16 @@ export default function ProjectShell({ projectId, active, children }: ProjectShe
 
   return (
     <View className="flex-1 bg-venflo-bg">
-      {/* Top strip reserved for the notch tab so content never sits under it. */}
-      <View style={{ flex: 1, paddingTop: insets.top + PANEL_TAB_HEIGHT }}>
-        <ProjectLive projectId={projectId} focused={isFocused} />
+      <View style={{ flex: 1 }}>
+        <View
+          accessible={false}
+          importantForAccessibility="no-hide-descendants"
+          style={{ height: 0, overflow: 'hidden' }}
+        >
+          <ProjectLive projectId={projectId} focused={isFocused} />
+        </View>
         {children}
       </View>
-
-      <ProjectOptionsPanel
-        projectId={projectId}
-        active={active}
-        open={panelOpen}
-        onToggle={() => setPanelOpen((prev) => !prev)}
-        topInset={insets.top}
-      />
 
       {intro ? <RotateIntroOverlay onFinished={() => setIntro(false)} /> : null}
     </View>

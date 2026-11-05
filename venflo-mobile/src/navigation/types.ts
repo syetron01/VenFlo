@@ -8,7 +8,7 @@ export type AuthStackParamList = {
 
 export type ProjectStackParamList = {
   ProjectList: undefined;
-  FloorPlanViewer: { projectId: number };
+  FloorPlanViewer: { projectId: number; captures?: string[] };
   ComplianceReport: { projectId: number };
   Simulation: { projectId: number };
   FlowAnalytics: { projectId: number };
@@ -30,14 +30,15 @@ export type RegulationsStackParamList = {
 export type AppTabParamList = {
   HomeTab: undefined;
   ProjectsTab: NavigatorScreenParams<ProjectStackParamList>;
+  CaptureTab: undefined;
   RegulationsTab: NavigatorScreenParams<RegulationsStackParamList> | undefined;
   NotificationsTab: undefined;
-  SettingsTab: NavigatorScreenParams<SettingsStackParamList>;
 };
 
 export type RootStackParamList = {
   Auth: NavigatorScreenParams<AuthStackParamList>;
   App: NavigatorScreenParams<AppTabParamList>;
+  Settings: undefined;
   ShareViewer: { token: string };
 };
 

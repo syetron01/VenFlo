@@ -2,6 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { AppState } from 'react-native';
 import * as Updates from 'expo-updates';
 
+const isDevEnvironment = typeof __DEV__ !== 'undefined' && __DEV__;
+
 /**
  * Reads the OTA update state and drives the check/download/reload cycle.
  *
@@ -57,7 +59,7 @@ export function useAppUpdateController(): AppUpdateState {
 
   const checkNow = useCallback(async () => {
     const state = nativeRef.current;
-    if (!Updates.isEnabled || inFlight.current || state.isStartupProcedureRunning ||
+    if (isDevEnvironment || !Updates.isEnabled || inFlight.current || state.isStartupProcedureRunning ||
         state.isChecking || state.isDownloading || state.isUpdatePending) return;
     inFlight.current = true;
     setIsRequestRunning(true);
@@ -104,8 +106,8 @@ export function useAppUpdateController(): AppUpdateState {
   }, []);
 
   useEffect(() => {
-    if (!Updates.isEnabled || native.isStartupProcedureRunning) return undefined;
-    // The native ON_LOAD download must settle before calling the JS APIs.
+    if (isDevEnvironment || !Updates.isEnabled || native.isStartupProcedureRunning) return undefined;
+    // The native startup procedure must settle before calling the JS APIs.
     void checkNow();
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') void checkNow();

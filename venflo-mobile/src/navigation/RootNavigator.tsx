@@ -9,6 +9,7 @@ import { LANDSCAPE_ROUTES, lockPortrait } from '../utils/orientation';
 import { useTheme } from '../theme/ThemeProvider';
 import AuthStack from './AuthStack';
 import AppTabs from './AppTabs';
+import SettingsStack from './SettingsStack';
 import ShareViewerScreen from '../screens/share/ShareViewerScreen';
 import type { RootStackParamList } from './types';
 
@@ -86,6 +87,7 @@ export default function RootNavigator() {
         ) : (
           <Stack.Screen name="Auth" component={AuthStack} />
         )}
+        <Stack.Screen name="Settings" component={SettingsStack} />
         <Stack.Screen name="ShareViewer" component={ShareViewerScreen} />
       </Stack.Navigator>
     </NavigationContainer>

@@ -1,18 +1,60 @@
 import { useEffect, useState, useRef } from 'react';
 import { AppState, View } from 'react-native';
+import Animated, {
+  Easing,
+  cancelAnimation,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+} from 'react-native-reanimated';
 import { API_BASE } from '../api/config';
 import { getToken } from '../api/client';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import { fetchAnalytics } from '../store/simulationSlice';
 import AppText from './AppText';
 
-export default function ProjectLive({ projectId, focused }: { projectId: number; focused: boolean }) {
+export default function ProjectLive({
+  projectId,
+  focused,
+  color,
+  fontSize = 11,
+  showDot,
+  className,
+}: {
+  projectId: number;
+  focused: boolean;
+  color?: string;
+  fontSize?: number;
+  showDot?: boolean;
+  className?: string;
+}) {
   const dispatch = useAppDispatch();
   const simulation = useAppSelector((state) => state.simulation);
   const simulationRef = useRef(simulation);
   simulationRef.current = simulation;
   const [status, setStatus] = useState('Connecting…');
   const [editor, setEditor] = useState('');
+  const pulse = useSharedValue(1);
+
+  useEffect(() => {
+    if (!showDot) return undefined;
+    pulse.value = withRepeat(
+      withTiming(0.35, { duration: 900, easing: Easing.inOut(Easing.ease) }),
+      -1,
+      true
+    );
+    return () => {
+      cancelAnimation(pulse);
+      pulse.value = 1;
+    };
+  }, [showDot, pulse]);
+
+  const dotStyle = useAnimatedStyle(() => ({
+    opacity: pulse.value,
+    transform: [{ scale: 0.8 + pulse.value * 0.2 }],
+  }));
+
   useEffect(() => {
     if (!focused) return;
     let stopped = false, socket: WebSocket | undefined;
@@ -67,7 +109,23 @@ export default function ProjectLive({ projectId, focused }: { projectId: number;
     });
     return () => { stopped = true; clearTimeout(retry); clearTimeout(previewExpiry); subscription.remove(); socket?.close(); };
   }, [projectId, focused, dispatch]);
-  return <View className="px-4 py-1"><AppText tone="soft" className="text-[11px]">
-    {status}{editor ? ` · Updated by ${editor}` : ''}
-  </AppText></View>;
+  return (
+    <View
+      className={className ?? 'px-4 py-1'}
+      style={showDot ? { flexDirection: 'row', alignItems: 'center', gap: 6 } : undefined}
+    >
+      {showDot ? (
+        <Animated.View style={[{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#1E8E5A' }, dotStyle]} />
+      ) : null}
+      <AppText
+        variant={showDot ? 'body-semibold' : 'body'}
+        tone={color ? undefined : 'soft'}
+        numberOfLines={showDot ? 1 : undefined}
+        className={showDot ? 'text-[12px] uppercase tracking-[0.08em]' : 'text-[11px]'}
+        style={{ color, fontSize }}
+      >
+        {status}{editor ? ` · Updated by ${editor}` : ''}
+      </AppText>
+    </View>
+  );
 }

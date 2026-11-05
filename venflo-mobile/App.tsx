@@ -1,5 +1,5 @@
 import './global.css';
-import { ActivityIndicator, View } from 'react-native';
+import { ActivityIndicator, LogBox, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { Provider } from 'react-redux';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -10,6 +10,11 @@ import UpdatePrompt from './src/components/UpdatePrompt';
 import AppUpdateProvider from './src/utils/AppUpdateProvider';
 import { useAppFonts } from './src/theme/fonts';
 import { ThemeProvider } from './src/theme/ThemeProvider';
+
+// Expo Go shows this warning as a white toast over the bottom nav. It is a
+// dev-only Redux middleware timing notice, not an app error, so hide the toast
+// without affecting production.
+LogBox.ignoreLogs(['SerializableStateInvariantMiddleware']);
 
 export default function App() {
   const fontsLoaded = useAppFonts();

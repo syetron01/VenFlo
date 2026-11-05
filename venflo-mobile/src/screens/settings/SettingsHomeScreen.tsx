@@ -1,30 +1,132 @@
-import { useState } from 'react';
+import { useState, type ComponentType } from 'react';
 import { Alert, ScrollView, Share, TouchableOpacity, View } from 'react-native';
 import * as Updates from 'expo-updates';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, type NavigationProp } from '@react-navigation/native';
+import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { logout, upgradeTierAsync } from '../../store/authSlice';
 import AppText from '../../components/AppText';
-import Card from '../../components/Card';
 import PrimaryButton from '../../components/PrimaryButton';
-import SectionHeader from '../../components/SectionHeader';
-import { IconChevronRight, IconRefresh, IconSliders, IconUserProfile } from '../../components/icons/Icons';
-import PlannerAvatar from '../../components/PlannerAvatar';
+import {
+  IconChevronRight,
+  IconLogout,
+  IconRefresh,
+  IconSliders,
+  IconUserProfile,
+} from '../../components/icons/Icons';
+import type { IconProps } from '../../components/icons/Icons';
+import PlannerAvatar, { findPlannerAvatar } from '../../components/PlannerAvatar';
 import { useAppUpdate } from '../../utils/useAppUpdate';
 import { useTheme } from '../../theme/ThemeProvider';
 import type { SettingsStackParamList } from '../../navigation/types';
+
+const PAGE_BG = '#F3F5FA';
+const TEXT_PRIMARY = '#0F172A';
+const TEXT_SECONDARY = '#475569';
+const DIVIDER = '#EEF1F6';
+const ICON_TILE_BG = '#E4E9FA';
+
+const CARD_STYLE = {
+  backgroundColor: '#FFFFFF',
+  borderRadius: 18,
+  shadowColor: '#0F172A',
+  shadowOpacity: 0.06,
+  shadowRadius: 2,
+  shadowOffset: { width: 0, height: 1 },
+  elevation: 1,
+} as const;
+
+function SectionLabel({ label }: { label: string }) {
+  return (
+    <AppText
+      variant="body-semibold"
+      style={{
+        marginLeft: 4,
+        marginTop: 6,
+        fontSize: 12,
+        letterSpacing: 0.96,
+        color: TEXT_SECONDARY,
+        textTransform: 'uppercase',
+      }}
+    >
+      {label}
+    </AppText>
+  );
+}
+
+function SettingRow({
+  Icon,
+  title,
+  description,
+  onPress,
+  disabled,
+  iconColor,
+}: {
+  Icon: ComponentType<IconProps>;
+  title: string;
+  description: string;
+  onPress: () => void;
+  disabled?: boolean;
+  iconColor: string;
+}) {
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: Boolean(disabled) }}
+      style={{
+        minHeight: 64,
+        paddingVertical: 14,
+        paddingHorizontal: 16,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        opacity: disabled ? 0.6 : 1,
+      }}
+    >
+      <View
+        style={{
+          width: 40,
+          height: 40,
+          borderRadius: 12,
+          backgroundColor: ICON_TILE_BG,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <Icon size={20} color={iconColor} />
+      </View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <AppText variant="body-semibold" style={{ fontSize: 15, color: TEXT_PRIMARY }}>
+          {title}
+        </AppText>
+        <AppText style={{ marginTop: 2, fontSize: 13, lineHeight: 18, color: TEXT_SECONDARY }} numberOfLines={2}>
+          {description}
+        </AppText>
+      </View>
+      <View accessible={false} importantForAccessibility="no-hide-descendants">
+        <IconChevronRight size={18} color={TEXT_SECONDARY} />
+      </View>
+    </TouchableOpacity>
+  );
+}
 
 export default function SettingsHomeScreen() {
   const dispatch = useAppDispatch();
   const navigation = useNavigation<NavigationProp<SettingsStackParamList>>();
   const currentUser = useAppSelector((state) => state.auth.currentUser);
   const { palette } = useTheme();
+  const tabBarHeight = useBottomTabBarHeight();
   const [upgrading, setUpgrading] = useState(false);
   // The app root owns the shared update controller and foreground checks.
   const update = useAppUpdate();
 
   const isPremium = currentUser?.User_Tier === 'premium';
+  const fullName = `${currentUser?.User_FirstName ?? ''} ${currentUser?.User_LastName ?? ''}`.trim();
+  const initials = `${currentUser?.User_FirstName?.[0] ?? ''}${currentUser?.User_LastName?.[0] ?? ''}`.toUpperCase();
+  const avatar = findPlannerAvatar(currentUser?.User_Avatar);
 
   const handleUpgrade = async () => {
     setUpgrading(true);
@@ -82,118 +184,171 @@ export default function SettingsHomeScreen() {
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-venflo-bg" edges={['top', 'bottom']}>
-      <ScrollView className="flex-1" contentContainerStyle={{ padding: 20, paddingBottom: 40 }}>
-        <AppText variant="display" className="text-[20px]">
-          Settings
-        </AppText>
-        <AppText tone="soft" className="mb-5 mt-0.5 text-[12.5px]">
-          Manage your profile and app preferences.
-        </AppText>
-
-        <Card className="flex-row items-center p-4">
-          <View style={{ backgroundColor: palette.blue }} className="h-12 w-12 items-center justify-center rounded-full">
-            <PlannerAvatar avatarId={currentUser?.User_Avatar} size={48} />
-          </View>
-          <View className="ml-3.5 flex-1">
-            <AppText variant="body-bold" className="text-[14.5px]" numberOfLines={1}>
-              {currentUser?.User_FirstName} {currentUser?.User_LastName}
-            </AppText>
-            <AppText tone="soft" className="text-[12px]" numberOfLines={1}>
-              {currentUser?.User_Email}
-            </AppText>
-          </View>
-          <View
-            style={{ backgroundColor: isPremium ? '#E7F5EE' : '#EEF0F4' }}
-            className="rounded-full px-2.5 py-1"
-          >
-            <AppText variant="body-bold" tone={isPremium ? 'green' : 'soft'} className="text-[10px] uppercase tracking-wide">
-              {isPremium ? 'Premium' : 'Free'}
-            </AppText>
-          </View>
-        </Card>
-
-        <SectionHeader title="Account" />
-        <Card>
-          <TouchableOpacity
-            onPress={() => navigation.navigate('Profile')}
-            className="flex-row items-center border-b border-venflo-border px-4 py-3.5"
-          >
-            <IconUserProfile size={17} color={palette.blue} />
-            <View className="ml-3 flex-1">
-              <AppText variant="body-semibold" className="text-[13.5px]">
-                Profile
-              </AppText>
-              <AppText tone="soft" className="text-[11.5px]">
-                View and update your details
-              </AppText>
-            </View>
-            <IconChevronRight size={15} color="#9AA1B2" />
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => navigation.navigate('Preferences')} className="flex-row items-center px-4 py-3.5">
-            <IconSliders size={17} color={palette.blue} />
-            <View className="ml-3 flex-1">
-              <AppText variant="body-semibold" className="text-[13.5px]">
-                Preferences
-              </AppText>
-              <AppText tone="soft" className="text-[11.5px]">
-                Theme, timezone, date format, alerts
-              </AppText>
-            </View>
-            <IconChevronRight size={15} color="#9AA1B2" />
-          </TouchableOpacity>
-        </Card>
-
-        <SectionHeader title="App" />
-        <Card>
-          <TouchableOpacity
-            onPress={handleUpdatePress}
-            disabled={!update.enabled || update.isChecking || update.isDownloading}
-            className={`flex-row items-center px-4 py-3.5 ${
-              !update.enabled || update.isChecking || update.isDownloading ? 'opacity-60' : ''
-            }`}
-          >
-            <IconRefresh size={17} color={palette.blue} />
-            <View className="ml-3 flex-1">
-              <AppText variant="body-semibold" className="text-[13.5px]">
-                Check for updates
-              </AppText>
-              <AppText tone="soft" className="text-[11.5px]">
-                {updateStatus}
-              </AppText>
-            </View>
-            <IconChevronRight size={15} color="#9AA1B2" />
-          </TouchableOpacity>
-        </Card>
-
-        <TouchableOpacity onPress={showUpdateDetails} className="mt-2 px-1 py-2">
-          <AppText tone="soft" className="text-[11.5px]">
-            {Updates.isEmbeddedLaunch ? 'Built-in version' : `OTA ${Updates.updateId?.slice(0, 8) ?? ''}`} · Update details
+    <SafeAreaView className="flex-1" style={{ backgroundColor: PAGE_BG }} edges={['top']}>
+      <ScrollView
+        className="flex-1"
+        contentContainerStyle={{ padding: 20, paddingBottom: tabBarHeight + 16, gap: 14 }}
+      >
+        <View>
+          <AppText variant="display" style={{ fontSize: 28, lineHeight: 32, color: TEXT_PRIMARY }}>
+            Settings
           </AppText>
-        </TouchableOpacity>
+          <AppText style={{ marginTop: 2, fontSize: 14, color: TEXT_SECONDARY }}>
+            Manage your profile and app preferences.
+          </AppText>
+        </View>
+
+        <View style={[CARD_STYLE, { padding: 16 }]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+            <View
+              accessible
+              accessibilityLabel={fullName || 'User avatar'}
+              style={{
+                width: 56,
+                height: 56,
+                borderRadius: 28,
+                backgroundColor: palette.blue,
+                alignItems: 'center',
+                justifyContent: 'center',
+                overflow: 'hidden',
+              }}
+            >
+              {avatar ? (
+                <PlannerAvatar avatarId={currentUser?.User_Avatar} size={56} />
+              ) : (
+                <AppText variant="display" style={{ fontSize: 20, color: '#FFFFFF' }}>
+                  {initials || '?'}
+                </AppText>
+              )}
+            </View>
+
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <AppText variant="body-semibold" numberOfLines={1} style={{ fontSize: 17, color: TEXT_PRIMARY }}>
+                {fullName || 'Planner'}
+              </AppText>
+              <AppText numberOfLines={1} style={{ marginTop: 2, fontSize: 13, color: TEXT_SECONDARY }}>
+                {currentUser?.User_Email ?? ''}
+              </AppText>
+            </View>
+
+            <View
+              style={{
+                flexShrink: 0,
+                backgroundColor: isPremium ? '#DCFCE7' : '#E2E8F0',
+                paddingVertical: 4,
+                paddingHorizontal: 10,
+                borderRadius: 999,
+              }}
+            >
+              <AppText
+                variant="body-bold"
+                style={{
+                  fontSize: 11,
+                  letterSpacing: 0.55,
+                  textTransform: 'uppercase',
+                  color: isPremium ? '#166534' : '#334155',
+                }}
+              >
+                {isPremium ? 'Premium' : 'Free'}
+              </AppText>
+            </View>
+          </View>
+        </View>
+
+        <View style={{ gap: 10 }}>
+          <SectionLabel label="Account" />
+          <View style={[CARD_STYLE, { overflow: 'hidden' }]}>
+            <SettingRow
+              Icon={IconUserProfile}
+              title="Profile"
+              description="View and update your details"
+              onPress={() => navigation.navigate('Profile')}
+              iconColor={palette.blue}
+            />
+            <View style={{ height: 1, backgroundColor: DIVIDER, marginHorizontal: 16 }} />
+            <SettingRow
+              Icon={IconSliders}
+              title="Preferences"
+              description="Theme, timezone, date format, alerts"
+              onPress={() => navigation.navigate('Preferences')}
+              iconColor={palette.blue}
+            />
+          </View>
+        </View>
+
+        <View style={{ gap: 10 }}>
+          <SectionLabel label="App" />
+          <View style={[CARD_STYLE, { overflow: 'hidden' }]}>
+            <SettingRow
+              Icon={IconRefresh}
+              title="Check for updates"
+              description={updateStatus}
+              onPress={handleUpdatePress}
+              disabled={!update.enabled || update.isChecking || update.isDownloading}
+              iconColor={palette.blue}
+            />
+          </View>
+
+          <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', marginLeft: 4 }}>
+            <AppText style={{ fontSize: 13, color: TEXT_SECONDARY }}>
+              {Updates.isEmbeddedLaunch ? 'Built-in version' : `OTA ${Updates.updateId?.slice(0, 8) ?? ''}`} ·
+            </AppText>
+            <TouchableOpacity
+              onPress={showUpdateDetails}
+              accessibilityRole="button"
+              accessibilityLabel="Update details"
+              style={{ minHeight: 36, justifyContent: 'center', paddingHorizontal: 4 }}
+            >
+              <AppText variant="body-semibold" style={{ fontSize: 13, color: palette.blue }}>
+                Update details
+              </AppText>
+            </TouchableOpacity>
+          </View>
+        </View>
 
         {!isPremium ? (
-          <>
-            <SectionHeader title="Plan" />
-            <Card className="p-4">
-              <AppText variant="body-semibold" className="text-[13.5px]">
+          <View style={{ gap: 10 }}>
+            <SectionLabel label="Plan" />
+            <View style={[CARD_STYLE, { padding: 16 }]}>
+              <AppText variant="body-semibold" style={{ fontSize: 15, color: TEXT_PRIMARY }}>
                 Free tier limits
               </AppText>
-              <AppText tone="soft" className="mt-1 text-[12px] leading-relaxed">
+              <AppText style={{ marginTop: 4, fontSize: 13, lineHeight: 20, color: TEXT_SECONDARY }}>
                 2 active projects, standard assets, no simulation, no AI auto-fix, no RA 9514 report export. Upgrade to unlock the
                 full engine.
               </AppText>
-              <PrimaryButton label={upgrading ? 'Upgrading…' : 'Upgrade to Premium'} busy={upgrading} onPress={handleUpgrade} className="mt-3" />
-            </Card>
-          </>
+              <PrimaryButton
+                label={upgrading ? 'Upgrading…' : 'Upgrade to Premium'}
+                busy={upgrading}
+                onPress={handleUpgrade}
+                className="mt-3"
+              />
+            </View>
+          </View>
         ) : null}
 
-        <PrimaryButton
-          label="Log out"
-          variant="secondary"
-          className="mt-8"
+        <TouchableOpacity
           onPress={() => dispatch(logout())}
-        />
+          accessibilityRole="button"
+          accessibilityLabel="Log out"
+          style={{
+            marginTop: 6,
+            height: 52,
+            borderRadius: 14,
+            borderWidth: 1,
+            borderColor: '#FECACA',
+            backgroundColor: '#FFFFFF',
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 8,
+          }}
+        >
+          <IconLogout size={20} color="#B91C1C" />
+          <AppText variant="body-semibold" style={{ fontSize: 15, color: '#B91C1C' }}>
+            Log out
+          </AppText>
+        </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
   );

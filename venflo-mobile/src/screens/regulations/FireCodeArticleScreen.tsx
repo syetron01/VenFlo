@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Linking, ScrollView, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import type { RegulationsStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchArticles, toggleArticlePin } from '../../store/kbSlice';
@@ -22,6 +23,7 @@ export default function FireCodeArticleScreen({ route }: Props) {
   const live = useLiveCompliance(projectId);
   const dispatch = useAppDispatch();
   const { palette } = useTheme();
+  const tabBarHeight = useBottomTabBarHeight();
   const article = useAppSelector((state) => state.kb.articles.find((a) => a.FrcA_ID === articleId));
 
   useEffect(() => {
@@ -30,7 +32,7 @@ export default function FireCodeArticleScreen({ route }: Props) {
 
   if (!article) {
     return (
-      <SafeAreaView className="flex-1 bg-white" edges={['bottom']}>
+      <SafeAreaView className="flex-1 bg-white" edges={[]}>
         <View className="p-4">
           <EmptyState title="Loading reference…" body="If this persists, go back and reopen the article." />
         </View>
@@ -46,8 +48,8 @@ export default function FireCodeArticleScreen({ route }: Props) {
       : null;
 
   return (
-    <SafeAreaView className="flex-1 bg-white" edges={['bottom']}>
-      <ScrollView className="flex-1" contentContainerStyle={{ padding: 20, paddingBottom: 40, backgroundColor: '#FFFFFF' }}>
+    <SafeAreaView className="flex-1 bg-white" edges={[]}>
+      <ScrollView className="flex-1" contentContainerStyle={{ padding: 20, paddingBottom: tabBarHeight + 16, backgroundColor: '#FFFFFF' }}>
         <AppText variant="mono" tone="soft" className="text-[10px] uppercase tracking-[0.12em]">
           {article.FrcA_Chapter} · {article.FrcA_Section}
         </AppText>

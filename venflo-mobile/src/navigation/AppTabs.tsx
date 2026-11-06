@@ -16,7 +16,7 @@ import HomeScreen from '../screens/dashboard/HomeScreen';
 import ProjectStack from './ProjectStack';
 import RegulationsStack from './RegulationsStack';
 import NotificationsScreen from '../screens/notifications/NotificationsScreen';
-import CaptureScreen from '../screens/capture/CaptureScreen';
+import CaptureTabScreen from '../screens/capture/CaptureTabScreen';
 import { useAppSelector } from '../store/hooks';
 import { LANDSCAPE_ROUTES } from '../utils/orientation';
 import AppText from '../components/AppText';
@@ -386,7 +386,7 @@ export default function AppTabs() {
       />
       <Tab.Screen
         name="CaptureTab"
-        component={CaptureScreen}
+        component={CaptureTabScreen}
         options={{ title: 'Capture', tabBarStyle: { display: 'none' } }}
       />
       <Tab.Screen name="RegulationsTab" component={RegulationsStack} options={{ title: 'Codes' }} />

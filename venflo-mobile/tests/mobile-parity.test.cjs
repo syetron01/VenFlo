@@ -33,6 +33,10 @@ const primitiveComponents = {
   '../../components/icons/Icons': { IconSend: 'IconSend' },
   '../../theme/ThemeProvider': { useTheme: () => ({ palette }) },
   './complianceReview': reviewHelpers,
+  'react-native-safe-area-context': {
+    useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+    SafeAreaView: 'SafeAreaView',
+  },
 };
 
 // Exercise component event handlers and their hook state without native UI bindings.
@@ -71,7 +75,22 @@ function component(file, imports = {}, props = {}) {
   const jsx = (type, props) => ({ type, props: props ?? {} });
   const native = {
     View: 'View', Image: 'Image', TouchableOpacity: 'TouchableOpacity', ScrollView: 'ScrollView', TextInput: 'TextInput',
-    Platform: { OS: 'android' },
+    Pressable: 'Pressable', ActivityIndicator: 'ActivityIndicator', Modal: 'Modal', Switch: 'Switch',
+    KeyboardAvoidingView: 'KeyboardAvoidingView',
+    Alert: { alert: () => {} },
+    Share: { share: async () => ({ action: 'sharedAction' }) },
+    Linking: { openSettings: async () => {}, openURL: async () => {} },
+    useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
+    Dimensions: { get: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }) },
+    StyleSheet: {
+      create: (styles) => styles,
+      flatten: (style) => style,
+      compose: (a, b) => [a, b],
+      absoluteFill: {},
+      absoluteFillObject: {},
+      hairlineWidth: 1,
+    },
+    Platform: { OS: 'android', select: (options) => options.android ?? options.default },
     AccessibilityInfo: { isReduceMotionEnabled: async () => true, addEventListener: () => ({ remove() {} }) },
     Animated: { Value: class { setValue() {} }, View: 'AnimatedView', timing() {}, sequence() {}, loop: () => ({ start() {}, stop() {} }) },
   };
@@ -142,6 +161,7 @@ test('mobile sharing generates a draft passcode and publishes it only on request
     '../../utils/useDateTimePrefs': { useDateTimePrefs: () => ({}) },
     '../../components/ProjectShell': { default: 'ProjectShell' },
     '../../components/Banner': { default: 'Banner' },
+    '../../theme/colors': { colors: { blue: '#1A2B6D', text: '#1B1D29' } },
     '../../components/icons/Icons': { IconExport: 'IconExport', IconTrash: 'IconTrash' },
   }, { route: { params: { projectId: 7 } } });
   await settle(); share.render();
@@ -416,11 +436,11 @@ test('occupancy confirmation updates the selected project and rechecks it', asyn
     '../../store/projectSlice': { updateProject: (action) => action },
   }, { project, onUpdated: async () => { checks += 1; } });
   await settle(); screen.render();
-  await screen.find((node) => node.props.label === 'Confirm occupancy classification').props.onPress(); screen.render();
+  await screen.find((node) => node.props.label === 'Confirm classification').props.onPress(); screen.render();
   assert.equal(calls[0].projectId, 7); assert.equal(calls[0].updates.Proj_OccupancyClassConfirmed, true);
   assert.equal(calls[0].updates.Proj_Status, 'active'); assert.equal(checks, 1);
   screen.find((node) => node.type === 'FormField').props.onChangeText('2.5'); screen.render();
-  screen.find((node) => node.props.label === 'Save expected occupancy').props.onPress(); screen.render();
+  screen.find((node) => node.props.label === 'Save occupancy').props.onPress(); screen.render();
   assert.match(screen.text(), /whole number/); assert.equal(calls.length, 1);
   screen.unmount();
 });
@@ -461,6 +481,7 @@ test('layout changes remove a displayed egress trace and mark the review stale',
   const stubs = Object.fromEntries(['ScoreBadge', 'EmptyState', 'ProjectShell', 'Banner', 'ProgressBar'].map((name) => [`../../components/${name}`, { default: name }]));
   const screen = component('src/screens/compliance/ComplianceReportScreen.tsx', {
     ...stubs,
+    '../../components/SegmentedControl': { default: 'SegmentedControl' },
     '@react-navigation/native': { useIsFocused: () => false },
     'react-native-svg': { default: 'Svg' },
     '../../store/hooks': { useAppSelector: (selector) => selector(state), useAppDispatch: () => (action) => ({ unwrap: async () => ({ summary: currentSummary, violations: [] }) }) },
@@ -473,11 +494,12 @@ test('layout changes remove a displayed egress trace and mark the review stale',
     '../floorplan/useBlueprint': { useBlueprint: () => ({ width: 20, height: 15, doors: [], windows: [], boundary: null }) },
     './ComplianceChat': { default: 'ComplianceChat' }, './AutoResolveSheet': { default: 'AutoResolveSheet' },
     './OccupancyReview': { default: 'OccupancyReview' }, './ComplianceReviews': { default: 'ComplianceReviews' },
+    './FloatingFireCodeBot': { default: 'FloatingFireCodeBot' },
     '../../utils/datetime': { formatDateTime: () => 'today' },
     '../../utils/useDateTimePrefs': { useDateTimePrefs: () => ({}) },
     '../../utils/reportExport': {},
   }, { route: { params: { projectId: 7 } }, navigation: {} });
-  await screen.find((node) => node.props.title === 'Trace egress').props.onPress();
+  await screen.find((node) => node.props.label === 'Egress').props.onPress();
   await settle(); screen.render();
   assert.ok(screen.find((node) => node.type === 'ComplianceReviews'));
   state.projects.placements[7] = [{ AsstP_ID: 10, AsstP_X: 1, AsstP_Y: 2 }];
@@ -502,6 +524,7 @@ test('a report chat citation opens its article, or the rule behind it', async ()
   const stubs = Object.fromEntries(['ScoreBadge', 'EmptyState', 'ProjectShell', 'Banner', 'ProgressBar'].map((name) => [`../../components/${name}`, { default: name }]));
   const screen = component('src/screens/compliance/ComplianceReportScreen.tsx', {
     ...stubs,
+    '../../components/SegmentedControl': { default: 'SegmentedControl' },
     '@react-navigation/native': { useIsFocused: () => false },
     'react-native-svg': { default: 'Svg' },
     '../../store/hooks': { useAppSelector: (selector) => selector(state), useAppDispatch: () => (action) => ({ unwrap: async () => ({ summary: {}, violations: [] }) }) },
@@ -514,11 +537,12 @@ test('a report chat citation opens its article, or the rule behind it', async ()
     '../floorplan/useBlueprint': { useBlueprint: () => ({ width: 20, height: 15, doors: [], windows: [], boundary: null }) },
     './ComplianceChat': { default: 'ComplianceChat' }, './AutoResolveSheet': { default: 'AutoResolveSheet' },
     './OccupancyReview': { default: 'OccupancyReview' }, './ComplianceReviews': { default: 'ComplianceReviews' },
+    './FloatingFireCodeBot': { default: 'FloatingFireCodeBot' },
     '../../utils/datetime': { formatDateTime: () => 'today' },
     '../../utils/useDateTimePrefs': { useDateTimePrefs: () => ({}) },
     '../../utils/reportExport': {},
   }, { route: { params: { projectId: 7 } }, navigation: { getParent: () => tabNav } });
-  const open = screen.find((node) => node.type === 'ComplianceChat').props.onOpenCitation;
+  const open = screen.find((node) => node.type === 'FloatingFireCodeBot').props.onOpenCitation;
   assert.equal(typeof open, 'function');
 
   open({ title: 'Exit width', article_id: 41, rule_id: 3 });

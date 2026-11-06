@@ -1,0 +1,48 @@
+# This repository contains the web app, API, docs, and mobile app. EAS Build
+# only needs the Expo project in venflo-mobile, so keep the upload small.
+# .easignore replaces all .gitignore files, so repeat the excludes that matter
+# for the mobile project.
+
+.git
+node_modules/
+**/node_modules/
+dist/
+dist-ssr/
+.expo/
+.ota-check/
+web-build/
+android/
+ios/
+*.local
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+*.log
+
+# Repository areas that are not part of the mobile build.
+/backend
+/venflo-web
+/manuscript
+/venflo_knowledge_base
+/docs
+/tmp
+/goals
+/team-agents
+/tools
+/Tools-KnowledgeBase
+/.worktrees
+/.agents
+/.claude
+/.asset-work
+/.firecrawl
+/implemantationTestPilot.md
+/DEPLOYMENT.md
+/DEVELOPMENT-COMMANDS.md
+/DEVELOPMENT-ROADMAP.md
+/README.md
+/README_FOR_TEAM.md
+/SETUP.md
+/TEST_INFRA.md
+/TEST_READY.md

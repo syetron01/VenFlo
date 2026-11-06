@@ -19,7 +19,7 @@ export const BOT_SIZE = 96;
 export const BOT_MARGIN = 12;
 export const CHAT_PANEL_WIDTH = 360;
 
-const aiFireCodeBot = require('../../../../venflo-web/src/assets/AIfirecodebot.png');
+const aiFireCodeBot = require('../../../assets/fire-code-assistant.png');
 
 interface FloatingFireCodeBotProps {
   projectId: number;

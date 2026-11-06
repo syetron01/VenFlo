@@ -3,7 +3,7 @@
     "name": "VenFlo",
     "slug": "venflo-mobile",
     "scheme": "venflo",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -13,6 +13,7 @@
     },
     "android": {
       "package": "com.venflo.app",
+      "versionCode": 2,
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -47,7 +48,7 @@
         "projectId": "7687d766-c8a1-4049-827f-e142017aa728"
       }
     },
-    "runtimeVersion": "exposdk:57.0.0",
+    "runtimeVersion": "1.1.0",
     "updates": {
       "url": "https://u.expo.dev/7687d766-c8a1-4049-827f-e142017aa728",
       "checkAutomatically": "NEVER",

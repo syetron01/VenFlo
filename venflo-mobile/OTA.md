@@ -12,12 +12,23 @@ printed on startup. Use `-Serial DEVICE_SERIAL` if several devices are connected
 ADB captures JavaScript errors, native signals and Java crashes emitted by the app;
 system debugger backtraces may require a separate full Android crash-buffer dump.
 
-## Publishing updates
+## Installed preview builds
 
-The October 2, 2026 preview APK uses channel `preview`, runtime
-`exposdk:57.0.0`, and project `7687d766-c8a1-4049-827f-e142017aa728`.
-It includes Expo Updates and Expo Clipboard, but lacks Expo Linking.
-The app uses React Native linking so the current JavaScript can run on that APK.
+The current preview APK was built on November 7, 2026:
+
+- Version `1.1.0` (version code `2`)
+- Channel `preview`, runtime `1.1.0`
+- Project `7687d766-c8a1-4049-827f-e142017aa728`
+- Build page: https://expo.dev/accounts/venflo/projects/venflo-mobile/builds/88cd503a-1382-49d8-9cee-30c8b7d79bd8
+
+It includes Expo Camera, Expo Updates, Expo Clipboard, and Expo Linking.
+
+The earlier October 2, 2026 preview APK used runtime `exposdk:57.0.0`. It stays
+on the last compatible update (`01a1b1dd-d9ba-7a60-a2b9-f364c0e51143`) and does
+not receive updates published for runtime `1.1.0`. Install the November 7 APK
+to use venue camera capture.
+
+## Publishing updates
 
 Publish JavaScript and asset changes from this directory:
 
@@ -27,7 +38,10 @@ Publish JavaScript and asset changes from this directory:
 ```
 
 The publish script validates types, runs the update tests, exports Android
-with the hosted API/web URLs, and publishes to the preview channel.
+with the hosted API/web URLs, and publishes to the preview channel. It uses the
+`runtimeVersion` from `app.json` (currently `1.1.0`). Bump that value and build
+a new APK before shipping native dependency changes; updates never cross runtime
+versions.
 The verification script downloads the manifest, bundle, and every asset
 using the manifest's per-asset authorization headers, then checks SHA-256 hashes.
 A bare asset URL returning 403 is not an outage test.

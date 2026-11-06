@@ -185,11 +185,11 @@ Remove-Item Env:EXPO_PUBLIC_API_URL -ErrorAction SilentlyContinue
 
 ## Update the installed Android preview app (OTA)
 
-For the mobile Share Project QR fix, run this from PowerShell. It publishes the current mobile source to the Android `preview` channel used by the installed preview APK:
+For normal JavaScript and asset changes, run this from PowerShell. It publishes the current mobile source to the Android `preview` channel. The current preview APK uses runtime `1.1.0` (version 1.1.0, version code 2):
 
 ```powershell
 cd D:\Development\VenFlo\venflo-mobile
-powershell -ExecutionPolicy Bypass -File .\scripts\publish-preview.ps1 -Message 'Fix Share Project QR link'
+powershell -ExecutionPolicy Bypass -File .\scripts\publish-preview.ps1 -Message 'Describe the change'
 ```
 
 Run `npm install` first if dependencies are missing. Sign in with `& .\node_modules\.bin\eas.cmd login` if EAS reports that you are not logged in. The script checks TypeScript and tests, exports the Android bundle with `https://venflo.vercel.app` as the QR destination, and publishes it. It includes all current mobile source changes in the working directory, so review them before running it.
@@ -209,6 +209,17 @@ powershell -ExecutionPolicy Bypass -File .\scripts\verify-ota.ps1 -Channel previ
 On the phone, open VenFlo while online and allow the update to download. Fully close and reopen it to apply the update. Then generate a new Share Project QR code and scan it. QR codes previously generated with the old `venflo-web.vercel.app` URL still point to the missing deployment and must be replaced.
 
 This command reaches only Android installs built for the `preview` channel with a compatible runtime. Production or development channel installs need an update published to their own channel. OTA updates cannot add native modules or change Android native settings; those changes require a new app build.
+
+## Build a new Android preview APK
+
+When native dependencies or Android configuration change, build a new APK instead of publishing an OTA. Run from `venflo-mobile`:
+
+```powershell
+cd D:\Development\VenFlo\venflo-mobile
+& .\node_modules\.bin\eas.cmd build --platform android --profile preview --non-interactive
+```
+
+Bump `expo.runtimeVersion` in `app.json` first (currently `1.1.0`) and update `expo.version` / `android.versionCode` so the new APK installs over the old one and is isolated from older runtimes. The `.easignore` at the repository root keeps the EAS upload limited to `venflo-mobile`.
 
 ## Android device logs / debugger output
 

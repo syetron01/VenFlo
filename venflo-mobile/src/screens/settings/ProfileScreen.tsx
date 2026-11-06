@@ -1,26 +1,136 @@
-import { useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  TextInput,
+  TouchableOpacity,
+  View,
+  useWindowDimensions,
+  type TextInputProps,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
+import { useNavigation, type NavigationProp } from '@react-navigation/native';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { updateProfileAsync } from '../../store/authSlice';
 import AppText from '../../components/AppText';
 import Banner from '../../components/Banner';
-import Card from '../../components/Card';
-import FormField from '../../components/FormField';
-import PrimaryButton from '../../components/PrimaryButton';
-import SectionHeader from '../../components/SectionHeader';
+import PlannerAvatar, { plannerAvatars, findPlannerAvatar } from '../../components/PlannerAvatar';
+import { IconArrowLeft, IconCheck } from '../../components/icons/Icons';
 import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
-import PlannerAvatar, { plannerAvatars, findPlannerAvatar } from '../../components/PlannerAvatar';
 import { useTheme } from '../../theme/ThemeProvider';
+import type { SettingsStackParamList } from '../../navigation/types';
+
+const PAGE_BG = '#F3F5FA';
+const TEXT_PRIMARY = '#0F172A';
+const TEXT_SECONDARY = '#475569';
+const DIVIDER = '#EEF1F6';
+const INPUT_BORDER = '#CBD5E1';
+
+const CARD_STYLE = {
+  backgroundColor: '#FFFFFF',
+  borderRadius: 18,
+  shadowColor: '#0F172A',
+  shadowOpacity: 0.06,
+  shadowRadius: 2,
+  shadowOffset: { width: 0, height: 1 },
+  elevation: 1,
+} as const;
+
+function Field({
+  label,
+  value,
+  onChangeText,
+  keyboardType,
+  autoCapitalize,
+  autoComplete,
+  autoCorrect,
+}: {
+  label: string;
+  value: string;
+  onChangeText: (value: string) => void;
+  keyboardType?: TextInputProps['keyboardType'];
+  autoCapitalize?: TextInputProps['autoCapitalize'];
+  autoComplete?: TextInputProps['autoComplete'];
+  autoCorrect?: boolean;
+}) {
+  const { palette } = useTheme();
+  const [focused, setFocused] = useState(false);
+
+  return (
+    <View style={{ gap: 6 }}>
+      <AppText variant="body-semibold" style={{ fontSize: 13, color: '#334155' }}>
+        {label}
+      </AppText>
+      <TextInput
+        value={value}
+        onChangeText={onChangeText}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        keyboardType={keyboardType}
+        autoCapitalize={autoCapitalize}
+        autoComplete={autoComplete}
+        autoCorrect={autoCorrect}
+        style={{
+          height: 48,
+          borderRadius: 12,
+          borderWidth: focused ? 2 : 1,
+          borderColor: focused ? palette.blue : INPUT_BORDER,
+          backgroundColor: '#FFFFFF',
+          paddingHorizontal: 14,
+          fontFamily: 'Inter_400Regular',
+          fontSize: 15,
+          color: TEXT_PRIMARY,
+        }}
+      />
+    </View>
+  );
+}
+
+function InfoRow({
+  label,
+  first,
+  children,
+}: {
+  label: string;
+  first?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <View
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+        paddingVertical: 14,
+        borderTopWidth: first ? 0 : 1,
+        borderTopColor: DIVIDER,
+      }}
+    >
+      <AppText style={{ fontSize: 14, color: TEXT_SECONDARY }}>{label}</AppText>
+      <View style={{ flexShrink: 0 }}>{children}</View>
+    </View>
+  );
+}
 
 export default function ProfileScreen() {
   const dispatch = useAppDispatch();
+  const navigation = useNavigation<NavigationProp<SettingsStackParamList>>();
   const currentUser = useAppSelector((state) => state.auth.currentUser);
   const prefs = useDateTimePrefs();
   const { palette } = useTheme();
-  const [avatarId, setAvatarId] = useState(findPlannerAvatar(currentUser?.User_Avatar)?.id || plannerAvatars[0].id);
+  const tabBarHeight = useBottomTabBarHeight();
+  const { width } = useWindowDimensions();
 
+  // The screen supplies its own app bar, so hide the native stack header.
+  useLayoutEffect(() => {
+    navigation.setOptions({ headerShown: false });
+  }, [navigation]);
+
+  const [avatarId, setAvatarId] = useState(findPlannerAvatar(currentUser?.User_Avatar)?.id || plannerAvatars[0].id);
   const [firstName, setFirstName] = useState(currentUser?.User_FirstName ?? '');
   const [lastName, setLastName] = useState(currentUser?.User_LastName ?? '');
   const [email, setEmail] = useState(currentUser?.User_Email ?? '');
@@ -30,6 +140,11 @@ export default function ProfileScreen() {
   const [error, setError] = useState('');
 
   const isPremium = currentUser?.User_Tier === 'premium';
+  const selectedAvatar = findPlannerAvatar(avatarId);
+  const stackNames = width < 340;
+
+  const gridWidth = width - 40 - 32;
+  const cellWidth = (gridWidth - 3 * 4) / 4;
 
   const handleSave = async () => {
     setSaving(true);
@@ -54,73 +169,244 @@ export default function ProfileScreen() {
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-venflo-bg" edges={['bottom']}>
-      <ScrollView className="flex-1" contentContainerStyle={{ padding: 20, paddingBottom: 40 }}>
+    <SafeAreaView className="flex-1" style={{ backgroundColor: PAGE_BG }} edges={['top']}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 20 }}>
+        <TouchableOpacity
+          onPress={() => navigation.goBack()}
+          accessibilityRole="button"
+          accessibilityLabel="Back"
+          hitSlop={8}
+          style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginLeft: -8 }}
+        >
+          <IconArrowLeft size={24} color={palette.blue} />
+        </TouchableOpacity>
+        <AppText variant="display" style={{ marginLeft: 6, fontSize: 24, color: TEXT_PRIMARY }}>
+          Profile
+        </AppText>
+      </View>
+
+      <ScrollView
+        className="flex-1"
+        contentContainerStyle={{ padding: 20, paddingTop: 14, paddingBottom: tabBarHeight + 16, gap: 14 }}
+        keyboardShouldPersistTaps="handled"
+      >
         {saved ? <Banner tone="success" message="Profile saved." onDismiss={() => setSaved(false)} /> : null}
         {error ? <Banner tone="error" message={error} onDismiss={() => setError('')} /> : null}
 
-        <Card className="mb-5 p-4">
-          <View className="mb-4 flex-row items-center gap-3">
-            <PlannerAvatar avatarId={avatarId} size={64} />
-            <View className="flex-1">
-              <AppText variant="body-bold">Choose your planner avatar</AppText>
-              <AppText tone="soft" className="mt-1 text-[12px]">{findPlannerAvatar(avatarId)?.name}</AppText>
+        <View style={[CARD_STYLE, { padding: 16, gap: 14 }]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+            <View
+              accessible={false}
+              importantForAccessibility="no-hide-descendants"
+              style={{ width: 64, height: 64, borderRadius: 32, overflow: 'hidden' }}
+            >
+              <PlannerAvatar avatarId={avatarId} size={64} />
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <AppText variant="body-semibold" style={{ fontSize: 16, color: TEXT_PRIMARY }}>
+                Choose your planner avatar
+              </AppText>
+              <AppText style={{ marginTop: 2, fontSize: 13, color: TEXT_SECONDARY }}>
+                {selectedAvatar?.name}
+              </AppText>
             </View>
           </View>
-          <View accessibilityRole="list" className="flex-row flex-wrap justify-between gap-y-3">
-            {plannerAvatars.map((avatar) => <Pressable key={avatar.id} accessibilityRole="button"
-              accessibilityLabel={`Choose ${avatar.name}`} accessibilityState={{ selected: avatarId === avatar.id, disabled: saving }}
-              disabled={saving} onPress={() => { setAvatarId(avatar.id); setSaved(false); }}
-              style={{ width: '24%', borderWidth: 2, borderColor: avatarId === avatar.id ? palette.blue : 'transparent',
-                borderRadius: 12, alignItems: 'center', paddingVertical: 8, backgroundColor: avatarId === avatar.id ? palette.blueTint : 'transparent' }}>
-              <PlannerAvatar avatarId={avatar.id} size={48} />
-              <AppText className="mt-2 text-center text-[10px]" variant="body-semibold">{avatar.name}</AppText>
-              {avatarId === avatar.id ? <AppText style={{ color: palette.blue }} className="text-[10px]">Selected</AppText> : null}
-            </Pressable>)}
+
+          <View
+            accessibilityRole="list"
+            style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 4, rowGap: 6 }}
+          >
+            {plannerAvatars.map((avatar) => {
+              const selected = avatarId === avatar.id;
+              return (
+                <Pressable
+                  key={avatar.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={avatar.name}
+                  accessibilityState={{ selected, disabled: saving }}
+                  disabled={saving}
+                  onPress={() => {
+                    setAvatarId(avatar.id);
+                    setSaved(false);
+                  }}
+                  style={{
+                    width: cellWidth,
+                    minHeight: 96,
+                    borderRadius: 14,
+                    borderWidth: 2,
+                    borderColor: selected ? palette.blue : 'transparent',
+                    backgroundColor: selected ? '#EEF1FB' : 'transparent',
+                    alignItems: 'center',
+                    paddingVertical: 8,
+                    paddingHorizontal: 2,
+                    gap: 4,
+                  }}
+                >
+                  <View
+                    accessible={false}
+                    importantForAccessibility="no-hide-descendants"
+                    style={{ width: 52, height: 52, position: 'relative' }}
+                  >
+                    <View style={{ width: 52, height: 52, borderRadius: 26, overflow: 'hidden' }}>
+                      <PlannerAvatar avatarId={avatar.id} size={52} />
+                    </View>
+                    {selected ? (
+                      <View
+                        style={{
+                          position: 'absolute',
+                          top: -6,
+                          right: -6,
+                          width: 20,
+                          height: 20,
+                          borderRadius: 10,
+                          backgroundColor: palette.blue,
+                          borderWidth: 2,
+                          borderColor: '#FFFFFF',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <IconCheck size={12} color="#FFFFFF" />
+                      </View>
+                    ) : null}
+                  </View>
+                  <AppText
+                    variant="body-semibold"
+                    numberOfLines={2}
+                    style={{ fontSize: 12, lineHeight: 15, textAlign: 'center', color: TEXT_PRIMARY }}
+                  >
+                    {avatar.name}
+                  </AppText>
+                  {selected ? (
+                    <AppText variant="body-semibold" style={{ fontSize: 11, color: palette.blue }}>
+                      Selected
+                    </AppText>
+                  ) : null}
+                </Pressable>
+              );
+            })}
           </View>
-          <AppText tone="soft" className="mt-3 text-[11px]">Save changes to use your avatar on web and mobile.</AppText>
-        </Card>
 
-        <FormField label="First name" value={firstName} onChangeText={setFirstName} autoComplete="given-name" />
-        <FormField label="Last name" value={lastName} onChangeText={setLastName} autoComplete="family-name" />
-        <FormField
-          label="Email"
-          value={email}
-          onChangeText={setEmail}
-          keyboardType="email-address"
-          autoCapitalize="none"
-          autoComplete="email"
-        />
-        <FormField label="Company" value={company} onChangeText={setCompany} autoComplete="organization" />
+          <AppText style={{ fontSize: 12, lineHeight: 17, color: TEXT_SECONDARY }}>
+            Save changes to use your avatar on web and mobile.
+          </AppText>
+        </View>
 
-        <PrimaryButton label="Save changes" busy={saving} onPress={handleSave} />
+        <View style={{ marginTop: 4, gap: 14 }}>
+          <View style={{ flexDirection: stackNames ? 'column' : 'row', gap: 12 }}>
+            <View style={stackNames ? undefined : { flex: 1, minWidth: 0 }}>
+              <Field
+                label="First name"
+                value={firstName}
+                onChangeText={setFirstName}
+                autoComplete="given-name"
+              />
+            </View>
+            <View style={stackNames ? undefined : { flex: 1, minWidth: 0 }}>
+              <Field
+                label="Last name"
+                value={lastName}
+                onChangeText={setLastName}
+                autoComplete="family-name"
+              />
+            </View>
+          </View>
+          <Field
+            label="Email"
+            value={email}
+            onChangeText={setEmail}
+            keyboardType="email-address"
+            autoCapitalize="none"
+            autoComplete="email"
+          />
+          <Field
+            label="Company"
+            value={company}
+            onChangeText={setCompany}
+            autoComplete="organization"
+          />
+        </View>
 
-        <SectionHeader title="Account" />
-        <Card className="p-4">
-          <InfoRow label="Plan" value={isPremium ? 'Premium' : 'Free tier'} />
-          <InfoRow label="Member since" value={formatDate(currentUser?.User_CreatedAt, prefs)} />
-          <InfoRow label="Last login" value={formatDate(currentUser?.User_LastLogin, prefs)} last />
-        </Card>
+        <TouchableOpacity
+          onPress={handleSave}
+          disabled={saving}
+          accessibilityRole="button"
+          accessibilityLabel="Save changes"
+          accessibilityState={{ disabled: saving, busy: saving }}
+          style={{
+            marginTop: 2,
+            height: 52,
+            borderRadius: 14,
+            backgroundColor: palette.blue,
+            alignItems: 'center',
+            justifyContent: 'center',
+            opacity: saving ? 0.5 : 1,
+          }}
+        >
+          {saving ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <AppText variant="body-semibold" style={{ fontSize: 15, color: '#FFFFFF' }}>
+              Save changes
+            </AppText>
+          )}
+        </TouchableOpacity>
 
-        <View className="mt-4">
-          <AppText tone="soft" className="text-[11px] leading-relaxed">
+        <View style={{ gap: 10 }}>
+          <AppText
+            variant="body-semibold"
+            style={{
+              marginLeft: 4,
+              fontSize: 12,
+              letterSpacing: 0.96,
+              color: TEXT_SECONDARY,
+              textTransform: 'uppercase',
+            }}
+          >
+            Account
+          </AppText>
+          <View style={[CARD_STYLE, { paddingVertical: 2, paddingHorizontal: 16 }]}>
+            <InfoRow label="Plan" first>
+              <View
+                style={{
+                  backgroundColor: isPremium ? '#DCFCE7' : '#E2E8F0',
+                  paddingVertical: 4,
+                  paddingHorizontal: 10,
+                  borderRadius: 999,
+                }}
+              >
+                <AppText
+                  variant="body-bold"
+                  style={{
+                    fontSize: 11,
+                    letterSpacing: 0.55,
+                    textTransform: 'uppercase',
+                    color: isPremium ? '#166534' : '#334155',
+                  }}
+                >
+                  {isPremium ? 'Premium' : 'Free tier'}
+                </AppText>
+              </View>
+            </InfoRow>
+            <InfoRow label="Member since">
+              <AppText variant="body-semibold" style={{ fontSize: 14, color: TEXT_PRIMARY }}>
+                {formatDate(currentUser?.User_CreatedAt, prefs)}
+              </AppText>
+            </InfoRow>
+            <InfoRow label="Last login">
+              <AppText variant="body-semibold" style={{ fontSize: 14, color: TEXT_PRIMARY }}>
+                {formatDate(currentUser?.User_LastLogin, prefs)}
+              </AppText>
+            </InfoRow>
+          </View>
+        </View>
+
+        <View style={{ marginHorizontal: 4 }}>
+          <AppText style={{ fontSize: 13, lineHeight: 20, color: TEXT_SECONDARY }}>
             Profile details are shared with venflo-web. Password and two-factor settings are managed there.
           </AppText>
         </View>
       </ScrollView>
     </SafeAreaView>
-  );
-}
-
-function InfoRow({ label, value, last }: { label: string; value: string; last?: boolean }) {
-  return (
-    <View className={`flex-row items-center justify-between py-2.5 ${last ? '' : 'border-b border-venflo-border'}`}>
-      <AppText tone="soft" className="text-[12px]">
-        {label}
-      </AppText>
-      <AppText variant="body-semibold" className="text-[12.5px] capitalize">
-        {value}
-      </AppText>
-    </View>
   );
 }

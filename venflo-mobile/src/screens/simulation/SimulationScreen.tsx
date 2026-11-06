@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useFocusEffect } from '@react-navigation/native';
-import { Pressable, ScrollView, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 import Slider from '@react-native-community/slider';
 import Svg, { Circle, G, Rect, Text as SvgText } from 'react-native-svg';
 import type { ProjectStackParamList } from '../../navigation/types';
@@ -25,7 +25,7 @@ import ProjectShell from '../../components/ProjectShell';
 import SectionHeader from '../../components/SectionHeader';
 import SimulationReadinessNotice from '../../components/SimulationReadinessNotice';
 import SimulationAssetEffects from '../../components/SimulationAssetEffects';
-import { IconPause, IconPlay, IconRefresh } from '../../components/icons/Icons';
+import { IconChevronRight, IconInfo, IconLayers, IconPause, IconPlay, IconRefresh, IconShieldCheck, IconSliders, IconX } from '../../components/icons/Icons';
 import { colors } from '../../theme/colors';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
@@ -53,9 +53,177 @@ const SPEED_OPTIONS: ChipOption<string>[] = [
 
 const PLAYBACK_FACTORS: Record<string, number> = { '0.5': 0.5, '1': 1, '2': 2 };
 
+const SCENARIO_SHORT_LABELS: Record<string, string> = {
+  'Arrival & Settling': 'Arrival',
+  'Circulation & Activity': 'Circulation',
+  Disperse: 'Disperse',
+  Evacuation: 'Evacuation',
+};
+
+type InfoKind = 'scenario' | 'people' | 'details' | 'advanced' | 'assets' | 'layout';
+
 function formatSimClock(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function InfoBadge({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      className="h-6 w-6 items-center justify-center rounded-full"
+    >
+      <IconInfo size={16} color={colors.textSoft} />
+    </Pressable>
+  );
+}
+
+function InfoModal({
+  visible,
+  title,
+  onClose,
+  children,
+  dimBackdrop = true,
+}: {
+  visible: boolean;
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  dimBackdrop?: boolean;
+}) {
+  const { width } = useWindowDimensions();
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View
+        className="flex-1 items-center justify-center px-4"
+        style={{ backgroundColor: dimBackdrop ? 'rgba(0,0,0,0.4)' : 'transparent' }}
+      >
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Close dialog"
+        />
+        <View
+          className="rounded-2xl border border-venflo-border bg-white p-4"
+          style={{
+            width: Math.min(width - 40, 540),
+            maxHeight: '84%',
+            elevation: 8,
+            shadowColor: '#0E1740',
+            shadowOpacity: 0.18,
+            shadowRadius: 18,
+            shadowOffset: { width: 0, height: 8 },
+          }}
+        >
+          <View className="mb-2 flex-row items-start justify-between gap-3">
+            <AppText variant="display-semibold" className="flex-1 text-[15px]">
+              {title}
+            </AppText>
+            <Pressable
+              onPress={onClose}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+              className="h-7 w-7 items-center justify-center rounded-full bg-venflo-gray-100"
+            >
+              <IconX size={15} color={colors.textSoft} />
+            </Pressable>
+          </View>
+          <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            {children}
+          </ScrollView>
+          <PrimaryButton label="Got it" className="mt-4" onPress={onClose} />
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+function NumberField({
+  value,
+  onChangeText,
+  accessibilityLabel,
+  width = 88,
+  maxLength,
+  suffix,
+  flex = false,
+  decimal = false,
+  onFocus,
+  onBlur,
+}: {
+  value: string;
+  onChangeText: (value: string) => void;
+  accessibilityLabel: string;
+  width?: number;
+  maxLength?: number;
+  suffix?: string;
+  flex?: boolean;
+  decimal?: boolean;
+  onFocus?: () => void;
+  onBlur?: () => void;
+}) {
+  return (
+    <View className={`flex-row items-center gap-1 ${flex ? 'flex-1' : ''}`}>
+      <TextInput
+        accessibilityLabel={accessibilityLabel}
+        keyboardType={decimal ? 'decimal-pad' : 'number-pad'}
+        value={value}
+        onChangeText={onChangeText}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        maxLength={maxLength}
+        selectTextOnFocus
+        numberOfLines={1}
+        style={{
+          width: flex ? undefined : width,
+          height: 38,
+          paddingHorizontal: 6,
+          paddingVertical: 0,
+          textAlignVertical: 'center',
+          fontVariant: ['tabular-nums'],
+        }}
+        className={`rounded-lg border border-venflo-border bg-white text-center font-body text-[13px] text-venflo-text ${flex ? 'flex-1' : ''}`}
+      />
+      {suffix ? <AppText tone="soft" className="text-[10.5px]">{suffix}</AppText> : null}
+    </View>
+  );
+}
+
+function ActionTile({
+  icon,
+  title,
+  subtitle,
+  iconBackground = colors.blueTint,
+  onPress,
+}: {
+  icon: ReactNode;
+  title: string;
+  subtitle: string;
+  iconBackground?: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${title}. ${subtitle}`}
+      style={({ pressed }) => ({ opacity: pressed ? 0.72 : 1 })}
+      className="w-full flex-row items-center gap-3 rounded-xl border border-venflo-border bg-white px-3 py-2.5"
+    >
+      <View style={{ backgroundColor: iconBackground }} className="h-9 w-9 items-center justify-center rounded-lg">
+        {icon}
+      </View>
+      <View className="min-w-0 flex-1">
+        <AppText variant="body-semibold" className="text-[12px]">{title}</AppText>
+        <AppText tone="soft" className="mt-0.5 text-[10.5px] leading-snug">{subtitle}</AppText>
+      </View>
+      <IconChevronRight size={15} color={colors.textSoft} />
+    </Pressable>
+  );
 }
 
 export default function SimulationScreen({ route, navigation }: Props) {
@@ -90,7 +258,7 @@ export default function SimulationScreen({ route, navigation }: Props) {
   // "Notify me when done": does not change the run, only whether the bell
   // gets an entry when it finishes.
   const [notifyOnComplete, setNotifyOnComplete] = useState(false);
-  const [showCalibration, setShowCalibration] = useState(false);
+  const [info, setInfo] = useState<InfoKind | null>(null);
   const [checkingLayout, setCheckingLayout] = useState(false);
   const [selectedRunId, setSelectedRunId] = useState<number | null>(null);
   const [stepIndex, setStepIndex] = useState(0);
@@ -102,9 +270,20 @@ export default function SimulationScreen({ route, navigation }: Props) {
   const previousSimStatus = useRef(simStatus);
 
   const scenarios = useMemo(() => capabilities?.scenarios ?? [], [capabilities]);
+  const scenarioOptions = useMemo(
+    () => scenarios.map((s) => ({ value: s.name, label: SCENARIO_SHORT_LABELS[s.name] ?? s.name })),
+    [scenarios]
+  );
   const currentScenario = scenarios.find((s) => s.name === scenarioName) ?? null;
   const readiness = currentScenario?.readiness;
   const layoutBlocked = readiness?.ready === false;
+  const maxSimulatedPeople = capabilities?.max_simulated_people || 600;
+  const maxPeopleDigits = Math.max(3, String(maxSimulatedPeople).length);
+  const layoutSubtitle = layoutBlocked
+    ? `${readiness?.blockers.length ?? 0} blocking issue${(readiness?.blockers.length ?? 0) === 1 ? '' : 's'} to resolve`
+    : readiness
+      ? `Ready · ${readiness.usable_exit_count} usable exit${readiness.usable_exit_count === 1 ? '' : 's'}`
+      : 'Checking exits and clearances…';
   const affectedAssets = new Set([...(readiness?.blockers ?? []), ...(readiness?.warnings ?? [])]
     .flatMap((issue) => issue.asset_ids).map(String));
 
@@ -144,6 +323,18 @@ export default function SimulationScreen({ route, navigation }: Props) {
     setActivityCounts(resized.counts);
     setDepartingCount(resized.departing);
     setPeopleCount(value);
+  };
+
+  const stepPopulation = (delta: number) => {
+    const max = capabilities?.max_simulated_people || 600;
+    const current = Number.isFinite(population) && population > 0 ? population : Number(capabilities?.occupancy) || 1;
+    changePopulation(String(Math.min(max, Math.max(1, Math.round(current + delta)))));
+  };
+
+  const splitEvenly = () => {
+    if (!validPopulation || activityKeys.length === 0) return;
+    setActivityCounts(Object.fromEntries(activityKeys.map((group, index) => [group.key,
+      String(Math.floor(population / activityKeys.length) + Number(index < population % activityKeys.length))])));
   };
 
   /* Slider/marker colours per activity, matching web's zone palette. */
@@ -544,136 +735,228 @@ export default function SimulationScreen({ route, navigation }: Props) {
 
         {/* Configuration */}
         <SectionHeader title="Simulation setup" />
-        <Card className="p-4">
-          <AppText variant="body-semibold" className="mb-2 text-[12.5px]">
-            Choose what happens
-          </AppText>
-          {scenarios.length > 0 ? (
-            <FilterChips
-              options={scenarios.map((s) => ({ value: s.name, label: s.name }))}
-              value={currentScenario?.name ?? ''}
-              onChange={applyScenario}
-            />
-          ) : (
-            <AppText tone="soft" className="text-[11.5px]">
-              Loading scenario options…
-            </AppText>
-          )}
-
+        <Card className="p-3">
           {currentScenario ? (
             <>
-              <AppText tone="soft" className="mt-2 text-[11px] leading-relaxed">
-                {currentScenario.note}
-              </AppText>
-              <SimulationReadinessNotice readiness={readiness} checking={checkingLayout}
-                onReview={() => navigation.navigate('FloorPlanViewer', { projectId })} onRecheck={recheckLayout} />
-              <SimulationAssetEffects effects={capabilities?.asset_effects} scenario={currentScenario.name}
-                overriddenZones={new Set()} />
+              <View className="flex-row gap-3">
+                <View className="flex-1 rounded-lg border border-venflo-border bg-venflo-gray-50 p-3">
+                  <View className="mb-2 flex-row items-center justify-between">
+                    <AppText variant="body-semibold" className="text-[12.5px]">Scenario</AppText>
+                    <InfoBadge label="About scenarios" onPress={() => setInfo('scenario')} />
+                  </View>
+                  <FilterChips options={scenarioOptions} value={currentScenario.name} onChange={applyScenario} />
 
-              <AppText variant="body-semibold" className="mt-4 mb-1 text-[12px]">People in this run</AppText>
-              <TextInput accessibilityLabel="People in this run" keyboardType="number-pad" value={peopleCount} onChangeText={changePopulation}
-                onFocus={() => { populationDraft.current = { peopleCount, activityCounts, departingCount }; }}
-                onBlur={() => { populationDraft.current = null; }}
-                className="rounded-lg border border-venflo-border px-3 py-2" />
-              <AppText tone="soft" className="mt-1 text-[11px]">Project estimate: {capabilities?.occupancy ?? '—'}. Try any count from 1 to {capabilities?.max_simulated_people || 600}; this does not change your project estimate. Reducing this count also reduces activity totals that exceed it and the number leaving.</AppText>
-              {scenarioName === 'Arrival & Settling' ? (
-                <View className="mt-3">
-                  <AppText variant="body-semibold" className="mb-1 text-[12px]">Arrival period (minutes)</AppText>
-                  <TextInput keyboardType="number-pad" value={arrivalMinutes}
-                    onChangeText={(value) => { setArrivalMinutes(value); setArrivalPeriodEdited(true); }}
-                    className="rounded-lg border border-venflo-border px-3 py-2" />
-                  <AppText tone="soft" className="mt-1 text-[11px]">People enter throughout this period, then head to check-in or seats. {validMinutes(arrivalMinutes) && population > 1 ? `The last arrival is scheduled near ${formatSimClock(Number(arrivalMinutes) * 60)}. ` : ''}Run the simulation again after changing it.</AppText>
-                  {infoKeys.map((k) => <AppText key={k.key} tone="soft" className="mt-1 text-[11px]">Check-in: {k.count ?? 0} placed desk(s).</AppText>)}
-                </View>
-              ) : null}
-              {scenarioName === 'Circulation & Activity' ? (
-                <View className="mt-3">
-                  <AppText variant="body-semibold" className="mb-1 text-[12px]">Visitors to placed assets</AppText>
-                  <AppText tone="soft" className="text-[11px]">Split your people between these destinations. The total must be at most {validPopulation ? population : 'the number of people in this run'}. Anyone unassigned stays seated or standing.</AppText>
-                  {activityKeys.length > 0 && <View className="mt-2">
-                    <PrimaryButton label="Split all people between destinations" variant="secondary" disabled={!validPopulation}
-                      onPress={() => setActivityCounts(Object.fromEntries(activityKeys.map((group, index) => [group.key,
-                        String(Math.floor(population / activityKeys.length) + Number(index < population % activityKeys.length))])))} />
-                  </View>}
-                  {activityKeys.map((k) => (
-                    <View key={k.key} className="mt-2">
-                      <View className="flex-row items-center justify-between">
-                        <AppText variant="body-semibold" className="text-[12px]">{k.label}</AppText>
-                        <TextInput accessibilityLabel={`Visitors to ${k.label}`} keyboardType="number-pad" value={activityCounts[k.key]}
-                          onChangeText={(value) => setActivityCounts((prev) => ({ ...prev, [k.key]: value }))}
-                          className="w-20 rounded-lg border border-venflo-border px-2 py-1.5" />
-                      </View>
-                      <AppText tone="soft" className="mt-1 text-[11px]">{k.assets.map((asset) => asset.name).join(', ')}. {k.routing}</AppText>
+                  <View className="mt-3">
+                    <View className="mb-1 flex-row items-center justify-between">
+                      <AppText variant="body-semibold" className="text-[11px]">People in this run</AppText>
+                      <InfoBadge label="About the run population" onPress={() => setInfo('people')} />
                     </View>
-                  ))}
-                  {activityKeys.length === 0 ? <AppText tone="soft" className="mt-2 text-[11px]">No placed assets are configured as destinations for this scenario.</AppText> : null}
-                  <AppText tone="soft" className="mt-2 text-[11px]">{Math.max(0, population - activityTotal)} remain at their seats or standing positions.</AppText>
-                  {activityTotal === 0 && <AppText tone="soft" className="mt-2 text-[11px]">{activityKeys.length
-                    ? 'No visitors assigned yet. Assign people to a destination to simulate movement.'
-                    : 'This layout has no activity destinations. Choose Arrival, Disperse, or Evacuation to simulate movement, or configure destination assets on the web.'}</AppText>}
+                    <View className="flex-row items-center">
+                      <Pressable
+                        onPress={() => stepPopulation(-1)}
+                        accessibilityRole="button"
+                        accessibilityLabel="Decrease people"
+                        className="h-9 w-9 items-center justify-center rounded-l-lg border border-venflo-border bg-white"
+                      >
+                        <AppText variant="body-bold" tone="blue" className="text-[16px]">−</AppText>
+                      </Pressable>
+                      <NumberField
+                        flex
+                        accessibilityLabel="People in this run"
+                        value={peopleCount}
+                        onChangeText={changePopulation}
+                        maxLength={maxPeopleDigits}
+                        onFocus={() => { populationDraft.current = { peopleCount, activityCounts, departingCount }; }}
+                        onBlur={() => { populationDraft.current = null; }}
+                      />
+                      <Pressable
+                        onPress={() => stepPopulation(1)}
+                        accessibilityRole="button"
+                        accessibilityLabel="Increase people"
+                        className="h-9 w-9 items-center justify-center rounded-r-lg border border-venflo-border bg-white"
+                      >
+                        <AppText variant="body-bold" tone="blue" className="text-[16px]">+</AppText>
+                      </Pressable>
+                    </View>
+                  </View>
                 </View>
-              ) : null}
-              {scenarioName === 'Disperse' ? (
-                <View className="mt-3">
-                  <AppText variant="body-semibold" className="mb-1 text-[12px]">People leaving</AppText>
-                  <TextInput keyboardType="number-pad" value={departingCount} onChangeText={setDepartingCount}
-                    className="rounded-lg border border-venflo-border px-3 py-2" />
-                  <AppText variant="body-semibold" className="mt-3 mb-1 text-[12px]">Departure period (minutes)</AppText>
-                  <TextInput keyboardType="number-pad" value={departureMinutes} onChangeText={setDepartureMinutes}
-                    className="rounded-lg border border-venflo-border px-3 py-2" />
-                  <AppText tone="soft" className="mt-1 text-[11px]">People begin leaving evenly; zero means together.</AppText>
+
+                <View className="flex-1 rounded-lg border border-venflo-border bg-white p-3">
+                  <View className="mb-2 flex-row items-center justify-between">
+                    <AppText variant="body-semibold" className="text-[12.5px]">
+                      {scenarioName === 'Circulation & Activity' ? 'Destinations' : 'Timing'}
+                    </AppText>
+                    <InfoBadge label="About these settings" onPress={() => setInfo('details')} />
+                  </View>
+
+                  {scenarioName === 'Circulation & Activity' ? (
+                    <>
+                      <AppText tone="soft" className="text-[10.5px]">
+                        {activityTotal} assigned · {Math.max(0, population - activityTotal)} in place
+                      </AppText>
+                      {activityKeys.length > 0 ? (
+                        <>
+                          <View className="mt-1.5 gap-1">
+                            {activityKeys.map((k) => (
+                              <View key={k.key} className="flex-row items-center justify-between gap-2">
+                                <AppText className="flex-1 text-[11.5px]" numberOfLines={1}>{k.label}</AppText>
+                                <NumberField
+                                  accessibilityLabel={`Visitors to ${k.label}`}
+                                  value={activityCounts[k.key]}
+                                  onChangeText={(value) => setActivityCounts((prev) => ({ ...prev, [k.key]: value }))}
+                                  width={92}
+                                  maxLength={maxPeopleDigits}
+                                />
+                              </View>
+                            ))}
+                          </View>
+                          <Pressable
+                            onPress={splitEvenly}
+                            disabled={!validPopulation}
+                            accessibilityRole="button"
+                            accessibilityState={{ disabled: !validPopulation }}
+                            className="mt-2"
+                          >
+                            <AppText tone={validPopulation ? 'blue' : 'soft'} className="text-[10.5px]">Split all people evenly</AppText>
+                          </Pressable>
+                          {activityTotal === 0 ? (
+                            <AppText tone="soft" className="mt-1 text-[10.5px]">Assign at least one visitor to see movement.</AppText>
+                          ) : null}
+                        </>
+                      ) : (
+                        <AppText tone="soft" className="mt-1 text-[10.5px] leading-relaxed">
+                          No destination assets configured.
+                        </AppText>
+                      )}
+                    </>
+                  ) : null}
+
+                  {scenarioName === 'Arrival & Settling' ? (
+                    <>
+                      <View className="flex-row items-center justify-between gap-2">
+                        <AppText className="text-[11.5px]">Arrival window</AppText>
+                        <NumberField
+                          accessibilityLabel="Arrival window in minutes"
+                          value={arrivalMinutes}
+                          onChangeText={(value) => { setArrivalMinutes(value); setArrivalPeriodEdited(true); }}
+                          width={76}
+                          maxLength={2}
+                          suffix="min"
+                        />
+                      </View>
+                      <AppText tone="soft" className="mt-2 text-[10.5px]">Check-in desks: {infoKeys[0]?.count ?? 0}</AppText>
+                    </>
+                  ) : null}
+
+                  {scenarioName === 'Disperse' ? (
+                    <>
+                      <View className="flex-row items-center justify-between gap-2">
+                        <AppText className="text-[11.5px]">People leaving</AppText>
+                        <NumberField
+                          accessibilityLabel="People leaving"
+                          value={departingCount}
+                          onChangeText={setDepartingCount}
+                          width={92}
+                          maxLength={maxPeopleDigits}
+                        />
+                      </View>
+                      <View className="mt-2 flex-row items-center justify-between gap-2">
+                        <AppText className="text-[11.5px]">Departure window</AppText>
+                        <NumberField
+                          accessibilityLabel="Departure window in minutes"
+                          value={departureMinutes}
+                          onChangeText={setDepartureMinutes}
+                          width={76}
+                          maxLength={2}
+                          suffix="min"
+                        />
+                      </View>
+                    </>
+                  ) : null}
+
+                  {scenarioName === 'Evacuation' ? (
+                    <>
+                      <AppText className="text-[11.5px]">All {population || 0} people leave.</AppText>
+                      <View className="mt-2 flex-row items-center justify-between gap-2">
+                        <AppText className="text-[11.5px]">Pre-movement delay</AppText>
+                        <NumberField
+                          accessibilityLabel="Pre-movement delay in seconds"
+                          value={preMovementSeconds}
+                          onChangeText={setPreMovementSeconds}
+                          width={88}
+                          maxLength={3}
+                          suffix="s"
+                        />
+                      </View>
+                    </>
+                  ) : null}
                 </View>
-              ) : null}
-              {scenarioName === 'Evacuation' ? (
-                <View className="mt-3">
-                  <AppText className="text-[12px]">All {population || 0} people are instructed to leave.</AppText>
-                  <AppText variant="body-semibold" className="mt-2 mb-1 text-[12px]">Assumed pre-movement delay (seconds)</AppText>
-                  <TextInput keyboardType="number-pad" value={preMovementSeconds} onChangeText={setPreMovementSeconds}
-                    className="rounded-lg border border-venflo-border px-3 py-2" />
-                  <AppText tone="soft" className="mt-1 text-[11px]">Zero starts movement immediately. Detection, alarm, and smoke are not modelled.</AppText>
-                </View>
-              ) : null}
-              <View className="mt-4 rounded-lg bg-venflo-navy-tint p-3">
-                <AppText variant="body-semibold" className="text-[11px]">Review this run</AppText>
-                <AppText tone="soft" className="mt-1 text-[11px]">{validPopulation ? `${population} people` : `Enter 1–${capabilities?.max_simulated_people || 600} people`} · {layoutBlocked ? 'Layout needs attention' : 'Layout ready'}</AppText>
-                {scenarioName === 'Circulation & Activity' && <AppText tone="soft" className="mt-1 text-[11px]">{activityTotal} assigned to activities · {Math.max(0, population - activityTotal)} staying in place</AppText>}
-                <AppText tone="soft" className="mt-1 text-[11px]">Walking speed: {walkingSpeedMps} m/s · Run limit: up to 30 minutes.</AppText>
               </View>
-            </>
-          ) : null}
 
-          <AppText tone="blue" className="mt-4 text-[12px]" onPress={() => setShowCalibration((value) => !value)}>Advanced calibration</AppText>
-          {showCalibration ? (
-            <View className="mt-2">
-              <AppText className="mb-1 text-[11px]">Assumed desired walking speed (m/s)</AppText>
-              <TextInput keyboardType="decimal-pad" value={walkingSpeedMps} onChangeText={setWalkingSpeedMps}
-                className="rounded-lg border border-venflo-border px-3 py-2" />
-              <AppText tone="soft" className="mt-1 text-[11px]">Default 1.3 m/s; calibrate with observed movement data.</AppText>
-            </View>
-          ) : null}
+              <View className="mt-3 flex-row flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-venflo-navy-tint px-3 py-2">
+                <View className="flex-row items-center gap-1.5">
+                  <View
+                    style={{ backgroundColor: layoutBlocked ? colors.red : readiness ? colors.green : colors.textSoft }}
+                    className="h-2 w-2 rounded-full"
+                  />
+                  <AppText variant="body-semibold" tone={layoutBlocked ? 'red' : readiness ? 'green' : 'soft'} className="text-[10.5px]">
+                    {layoutBlocked ? 'Layout needs attention' : readiness ? 'Layout ready' : 'Checking layout'}
+                  </AppText>
+                </View>
+                <AppText tone="soft" className="text-[10px]">·</AppText>
+                <AppText className="text-[10.5px] text-venflo-text">{validPopulation ? `${population} people` : 'Set people'}</AppText>
+                {scenarioName === 'Circulation & Activity' ? (
+                  <>
+                    <AppText tone="soft" className="text-[10px]">·</AppText>
+                    <AppText className="text-[10.5px] text-venflo-text">{activityTotal} assigned</AppText>
+                  </>
+                ) : null}
+                <AppText tone="soft" className="text-[10px]">·</AppText>
+                <AppText className="text-[10.5px] text-venflo-text">{walkingSpeedMps || '—'} m/s</AppText>
+              </View>
 
-          <View className="mt-5">
-            <AppText variant="body-semibold" tone={!currentScenario ? 'soft' : configValid && !layoutBlocked ? 'green' : 'red'} className="mb-2 text-[11.5px]">
-              {!currentScenario
-                ? 'Loading scenario options…'
-                : layoutBlocked
-                  ? 'Resolve the blocking layout issue before running this scenario.'
-                : configValid
-                  ? 'Event setup ready to run.'
-                  : !validPopulation ? `Enter a whole number from 1 to ${capabilities?.max_simulated_people || 600} people.`
-                  : !validSpeed ? 'Set a walking speed between 0.3 and 2.2 m/s.'
-                  : scenarioName === 'Arrival & Settling' ? 'Enter an arrival period from 1 to 25 minutes.'
-                  : scenarioName === 'Disperse' ? `Enter 0–${population} people leaving and a departure period from 0 to 25 minutes.`
-                  : scenarioName === 'Evacuation' ? 'Enter a whole delay from 0 to 900 seconds.'
-                  : `Enter whole visitor counts with a combined total of at most ${population}.`}
-            </AppText>
-            <PrimaryButton
-              label={simStatus === 'loading' ? 'Running the crowd model…' : 'Run simulation'}
-              busy={simStatus === 'loading'}
-              disabled={!currentScenario || !configValid || layoutBlocked || checkingLayout}
-              onPress={handleRun}
-            />
-            {simStatus === 'loading' && job ? (
+              <View className="mt-2 gap-2">
+                <ActionTile
+                  icon={<IconShieldCheck size={18} color={layoutBlocked ? colors.red : readiness ? colors.green : colors.textSoft} />}
+                  title="Layout checks"
+                  subtitle={layoutSubtitle}
+                  iconBackground={layoutBlocked ? colors.redTint : readiness ? colors.greenTint : colors.gray100}
+                  onPress={() => setInfo('layout')}
+                />
+                <ActionTile
+                  icon={<IconLayers size={18} color={colors.blue} />}
+                  title="Asset effects"
+                  subtitle="How furniture and structures affect crowd movement"
+                  onPress={() => setInfo('assets')}
+                />
+                <ActionTile
+                  icon={<IconSliders size={18} color={colors.blue} />}
+                  title="Advanced settings"
+                  subtitle={`Walking speed and simulation assumptions · ${walkingSpeedMps || '1.3'} m/s`}
+                  onPress={() => setInfo('advanced')}
+                />
+              </View>
+
+              <View className="mt-3">
+                <PrimaryButton
+                  label={simStatus === 'loading' ? 'Running the crowd model…' : 'Run simulation'}
+                  busy={simStatus === 'loading'}
+                  disabled={!configValid || layoutBlocked || checkingLayout}
+                  onPress={handleRun}
+                />
+                {layoutBlocked || !configValid ? (
+                  <AppText tone="red" className="mt-2 text-[10.5px] leading-snug">
+                    {layoutBlocked
+                      ? 'Resolve the blocking layout issue before running this scenario.'
+                      : !validPopulation ? `Enter a whole number from 1 to ${capabilities?.max_simulated_people || 600} people.`
+                        : !validSpeed ? 'Set a walking speed between 0.3 and 2.2 m/s.'
+                          : scenarioName === 'Arrival & Settling' ? 'Enter an arrival period from 1 to 25 minutes.'
+                            : scenarioName === 'Disperse' ? `Enter 0–${population} people leaving and a departure period from 0 to 25 minutes.`
+                              : scenarioName === 'Evacuation' ? 'Enter a whole delay from 0 to 900 seconds.'
+                                : `Enter whole visitor counts with a combined total of at most ${population}.`}
+                  </AppText>
+                ) : null}
+                {simStatus === 'loading' && job ? (
               <View className="mt-3">
                 <AppText tone="soft" className="text-center text-[12px]">
                   {job.connection_error || (job.status === 'saving' ? 'Saving the recording…'
@@ -708,10 +991,143 @@ export default function SimulationScreen({ route, navigation }: Props) {
                   </AppText>
                 </Pressable>
               </View>
-            ) : null}
-          </View>
+                ) : null}
+              </View>
+            </>
+          ) : (
+            <AppText tone="soft" className="p-1 text-[12px]">Loading scenario options…</AppText>
+          )}
         </Card>
       </ScrollView>
+
+      <InfoModal visible={info === 'scenario'} title="Scenario" onClose={() => setInfo(null)}>
+        <AppText className="text-[12.5px] leading-relaxed">{currentScenario?.note ?? 'Choose a scenario to prepare a simulation.'}</AppText>
+        <AppText tone="soft" className="mt-2 text-[11.5px] leading-relaxed">
+          Each phase is simulated on its own. Playback shows that phase only, not an event-day agenda.
+        </AppText>
+      </InfoModal>
+
+      <InfoModal visible={info === 'people'} title="People in this run" onClose={() => setInfo(null)}>
+        <AppText className="text-[12.5px] leading-relaxed">
+          Project estimate: {capabilities?.occupancy ?? '—'}. Try any count from 1 to {capabilities?.max_simulated_people || 600}.
+          This does not change your project estimate.
+        </AppText>
+        <AppText tone="soft" className="mt-2 text-[11.5px] leading-relaxed">
+          Reducing this count also reduces activity totals that exceed it and the number leaving.
+        </AppText>
+      </InfoModal>
+
+      <InfoModal
+        visible={info === 'details'}
+        title={scenarioName === 'Circulation & Activity' ? 'Destinations' : 'Timing assumptions'}
+        onClose={() => setInfo(null)}
+      >
+        {scenarioName === 'Circulation & Activity' ? (
+          <>
+            <AppText className="text-[12.5px] leading-relaxed">
+              Split your people between these destinations. The total must be at most {validPopulation ? population : 'the number of people in this run'}.
+              Anyone unassigned stays seated or standing.
+            </AppText>
+            {activityKeys.length > 0 ? activityKeys.map((k) => (
+              <View key={k.key} className="mt-3">
+                <AppText variant="body-semibold" className="text-[12px]">{k.label}</AppText>
+                <AppText tone="soft" className="mt-0.5 text-[11.5px] leading-relaxed">
+                  {k.assets.map((asset) => asset.name).join(', ')}. {k.routing}
+                </AppText>
+              </View>
+            )) : (
+              <AppText tone="soft" className="mt-2 text-[11.5px] leading-relaxed">
+                No placed assets are configured as destinations for this scenario.
+              </AppText>
+            )}
+            <AppText tone="soft" className="mt-3 text-[11.5px]">
+              {Math.max(0, population - activityTotal)} remain at their seats or standing positions.
+            </AppText>
+            {activityTotal === 0 ? (
+              <AppText tone="soft" className="mt-2 text-[11.5px] leading-relaxed">
+                {activityKeys.length
+                  ? 'Assign people to a destination to simulate movement.'
+                  : 'This layout has no activity destinations. Choose Arrival, Disperse, or Evacuation, or configure destination assets on the web.'}
+              </AppText>
+            ) : null}
+          </>
+        ) : scenarioName === 'Arrival & Settling' ? (
+          <>
+            <AppText className="text-[12.5px] leading-relaxed">
+              People enter throughout this period, then head to check-in or seats.
+            </AppText>
+            <AppText tone="soft" className="mt-2 text-[11.5px] leading-relaxed">
+              {validMinutes(arrivalMinutes) && population > 1
+                ? `The last arrival is scheduled near ${formatSimClock(Number(arrivalMinutes) * 60)}. `
+                : ''}
+              Run the simulation again after changing it. Check-in: {infoKeys[0]?.count ?? 0} placed desk(s).
+            </AppText>
+          </>
+        ) : scenarioName === 'Disperse' ? (
+          <AppText className="text-[12.5px] leading-relaxed">
+            People begin leaving evenly across the departure window. Zero minutes means everyone leaves together.
+          </AppText>
+        ) : (
+          <AppText className="text-[12.5px] leading-relaxed">
+            All {population || 0} people are instructed to leave. Zero delay starts movement immediately.
+            Detection, alarm, and smoke are not modelled.
+          </AppText>
+        )}
+      </InfoModal>
+
+      <InfoModal visible={info === 'advanced'} title="Walking speed and assumptions" onClose={() => setInfo(null)} dimBackdrop={false}>
+        <AppText tone="soft" className="mb-3 text-[11.5px] leading-relaxed">
+          This controls how quickly simulated people move through the layout.
+        </AppText>
+        <AppText variant="body-semibold" className="mb-1 text-[11.5px]">Assumed desired walking speed</AppText>
+        <NumberField
+          accessibilityLabel="Desired walking speed in metres per second"
+          value={walkingSpeedMps}
+          onChangeText={setWalkingSpeedMps}
+          width={112}
+          maxLength={4}
+          suffix="m/s"
+          decimal
+        />
+        <AppText tone="soft" className="mt-2 text-[11.5px] leading-relaxed">
+          Default 1.3 m/s; calibrate with observed movement data. The run limit is up to 30 minutes.
+        </AppText>
+      </InfoModal>
+
+      <InfoModal visible={info === 'assets'} title="How placed assets affect movement" onClose={() => setInfo(null)} dimBackdrop={false}>
+        <AppText tone="soft" className="mb-1 text-[11.5px] leading-relaxed">
+          Every placed item takes up floor space. Some items also become destinations that guide where people walk in this scenario.
+        </AppText>
+        {capabilities?.asset_effects?.length ? (
+          <SimulationAssetEffects
+            effects={capabilities.asset_effects}
+            scenario={currentScenario?.name}
+            overriddenZones={new Set()}
+            defaultExpanded
+          />
+        ) : (
+          <AppText tone="soft" className="text-[12px]">No placed assets reported for this layout.</AppText>
+        )}
+      </InfoModal>
+
+      <InfoModal visible={info === 'layout'} title="Layout checks" onClose={() => setInfo(null)} dimBackdrop={false}>
+        <AppText tone="soft" className="mb-2 text-[11.5px] leading-relaxed">
+          Before a run, VenFlo checks that exits and walking clearances can be used by the crowd.
+        </AppText>
+        {readiness ? (
+          <SimulationReadinessNotice
+            readiness={readiness}
+            checking={checkingLayout}
+            onReview={() => {
+              setInfo(null);
+              navigation.navigate('FloorPlanViewer', { projectId });
+            }}
+            onRecheck={recheckLayout}
+          />
+        ) : (
+          <AppText tone="soft" className="text-[12px]">Layout checks are not available yet.</AppText>
+        )}
+      </InfoModal>
     </ProjectShell>
   );
 }

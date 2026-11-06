@@ -89,6 +89,21 @@ export function IconBox({ size = 16, color = DEFAULT_COLOR, style }: IconProps) 
   );
 }
 
+export function IconCamera({ size = 16, color = DEFAULT_COLOR, style }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={style}>
+      <Path
+        d="M4 7.5h3l1.4-2h7.2L17 7.5h3A1.5 1.5 0 0121.5 9v9A1.5 1.5 0 0120 19.5H4A1.5 1.5 0 012.5 18V9A1.5 1.5 0 014 7.5z"
+        stroke={color}
+        strokeWidth={1.6}
+        strokeLinejoin="round"
+      />
+      <Circle cx={12} cy={13} r={3.5} stroke={color} strokeWidth={1.6} />
+      <Circle cx={18.5} cy={10} r={0.8} fill={color} />
+    </Svg>
+  );
+}
+
 export function IconChart({ size = 16, color = DEFAULT_COLOR, style }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={style}>

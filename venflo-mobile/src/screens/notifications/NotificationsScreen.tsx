@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
-import { Modal, SectionList, TouchableOpacity, View } from 'react-native';
+import { useBottomTabBarHeight, type BottomTabScreenProps } from '@react-navigation/bottom-tabs';
+import { Modal, SectionList, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { AppTabParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
@@ -12,12 +12,20 @@ import {
   markReadAsync,
 } from '../../store/notificationSlice';
 import { fetchProjects } from '../../store/projectSlice';
-import EmptyState from '../../components/EmptyState';
 import AppText from '../../components/AppText';
 import Banner from '../../components/Banner';
-import SearchField from '../../components/SearchField';
 import PrimaryButton from '../../components/PrimaryButton';
-import { IconAlertCircle, IconCheck, IconFilter, IconInfo, IconTrash, IconWarning } from '../../components/icons/Icons';
+import {
+  IconAlertCircle,
+  IconBell,
+  IconBook,
+  IconCheck,
+  IconFilter,
+  IconInfo,
+  IconSearch,
+  IconTrash,
+  IconX,
+} from '../../components/icons/Icons';
 import { dayGroup, formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import { useTheme } from '../../theme/ThemeProvider';
@@ -35,6 +43,14 @@ const FILTER_OPTIONS: { value: FilterValue; label: string }[] = [
   { value: 'simulation', label: 'Simulation' },
   { value: 'regulatory', label: 'Regulatory' },
 ];
+
+const PAGE_BG = '#F3F5FA';
+const TEXT_PRIMARY = '#0F172A';
+const TEXT_SECONDARY = '#475569';
+const BORDER = '#E2E8F0';
+const NEUTRAL_TILE = '#E2E8F0';
+const SIMULATION_TILE = '#E4E9FA';
+const DIVIDER = '#EEF1F6';
 
 /** Maps a web route (e.g. /planner/projects/12/flow-analytics) to a mobile destination. */
 type ActionDestination =
@@ -58,18 +74,52 @@ function routeForActionLink(link: string | null | undefined): ActionDestination 
   return { screen: 'FloorPlanViewer', projectId };
 }
 
-function SeverityIcon({ severity, size = 16 }: { severity: string; size?: number }) {
-  const { palette } = useTheme();
-  const color = severity === 'critical' ? '#D33B3B' : severity === 'warning' ? '#B45309' : palette.blue;
-  if (severity === 'critical') return <IconAlertCircle size={size} color={color} />;
-  if (severity === 'warning') return <IconWarning size={size} color={color} />;
-  return <IconInfo size={size} color={color} />;
+function notificationVisual(type: string | null | undefined, navy: string) {
+  switch ((type || '').toLowerCase()) {
+    case 'critical':
+      return {
+        tileBg: '#FEE2E2',
+        iconColor: '#B91C1C',
+        tagBg: '#FEE2E2',
+        tagColor: '#B91C1C',
+        label: 'Critical',
+        Icon: IconAlertCircle,
+      };
+    case 'simulation':
+      return {
+        tileBg: SIMULATION_TILE,
+        iconColor: navy,
+        tagBg: SIMULATION_TILE,
+        tagColor: navy,
+        label: 'Simulation',
+        Icon: IconInfo,
+      };
+    case 'regulatory':
+      return {
+        tileBg: NEUTRAL_TILE,
+        iconColor: '#334155',
+        tagBg: NEUTRAL_TILE,
+        tagColor: '#334155',
+        label: 'Regulatory',
+        Icon: IconBook,
+      };
+    default:
+      return {
+        tileBg: NEUTRAL_TILE,
+        iconColor: '#334155',
+        tagBg: NEUTRAL_TILE,
+        tagColor: '#334155',
+        label: type || 'Update',
+        Icon: IconInfo,
+      };
+  }
 }
 
 export default function NotificationsScreen({ navigation }: Props) {
   const dispatch = useAppDispatch();
   const { notifications, status } = useAppSelector((state) => state.notifications);
   const { palette } = useTheme();
+  const tabBarHeight = useBottomTabBarHeight();
   const prefs = useDateTimePrefs();
 
   const [filter, setFilter] = useState<FilterValue>('all');
@@ -164,194 +214,310 @@ export default function NotificationsScreen({ navigation }: Props) {
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-white" edges={['top', 'bottom']}>
-      <View className="flex-row items-center justify-between px-5 pt-4">
-        <AppText variant="display" className="text-[22px] leading-[27px] text-venflo-blue-dark">
-          Notifications
-        </AppText>
-        <TouchableOpacity
-          onPress={() => dispatch(markAllReadAsync())}
-          disabled={unreadCount === 0}
-          hitSlop={8}
-          style={{ backgroundColor: palette.blue }}
-          className={`rounded-full px-3.5 py-2 ${unreadCount === 0 ? 'opacity-40' : ''}`}
-        >
-          <AppText variant="body-semibold" className="text-[11.5px] text-white">
-            Mark all read
-          </AppText>
-        </TouchableOpacity>
-      </View>
-      <AppText tone="soft" className="px-5 pt-1 text-[13px]">
-        {unreadCount > 0 ? `${unreadCount} unread` : 'All caught up'}
-      </AppText>
-
-      <View className="mt-3 flex-row items-center gap-2 px-5">
-        <View className="flex-1">
-          <SearchField value={search} onChangeText={setSearch} placeholder="Search notifications" pill />
+    <SafeAreaView className="flex-1" style={{ backgroundColor: PAGE_BG }} edges={['top']}>
+      <View style={{ paddingHorizontal: 20, paddingTop: 8, gap: 14 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <AppText variant="display" style={{ fontSize: 28, lineHeight: 32, color: TEXT_PRIMARY }}>
+              Notifications
+            </AppText>
+            <AppText style={{ marginTop: 2, fontSize: 14, color: TEXT_SECONDARY }}>
+              {unreadCount} unread
+            </AppText>
+          </View>
+          <TouchableOpacity
+            onPress={() => dispatch(markAllReadAsync())}
+            disabled={unreadCount === 0}
+            accessibilityRole="button"
+            accessibilityLabel="Mark all notifications as read"
+            accessibilityState={{ disabled: unreadCount === 0 }}
+            style={{
+              minHeight: 44,
+              paddingHorizontal: 14,
+              borderRadius: 999,
+              backgroundColor: palette.blue,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              flexShrink: 0,
+              opacity: unreadCount === 0 ? 0.4 : 1,
+            }}
+          >
+            <IconCheck size={16} color="#FFFFFF" />
+            <AppText variant="body-semibold" style={{ fontSize: 13, color: '#FFFFFF' }} numberOfLines={1}>
+              Mark all read
+            </AppText>
+          </TouchableOpacity>
         </View>
-        <TouchableOpacity
-          onPress={() => setFilterMenuOpen((open) => !open)}
-          accessibilityRole="button"
-          accessibilityLabel="Filter notifications"
-          accessibilityState={{ expanded: filterMenuOpen }}
-          style={filter !== 'all' || filterMenuOpen ? {
-            backgroundColor: palette.blue,
-            borderColor: palette.blue,
-            shadowColor: '#0F285F',
-            shadowOpacity: 0.16,
-            shadowRadius: 8,
-            shadowOffset: { width: 0, height: 3 },
-            elevation: 2,
-          } : { borderColor: '#E2E5EE', backgroundColor: '#FFFFFF' }}
-          className="h-11 w-11 items-center justify-center rounded-full border"
-        >
-          <IconFilter size={17} color={filter !== 'all' || filterMenuOpen ? '#FFFFFF' : '#4B5160'} />
-        </TouchableOpacity>
-      </View>
 
-      {filterMenuOpen && (
-        <View
-          className="mx-5 mt-2 overflow-hidden rounded-2xl border border-venflo-border bg-white"
-          style={{
-            shadowColor: '#0F285F',
-            shadowOpacity: 0.08,
-            shadowRadius: 16,
-            shadowOffset: { width: 0, height: 8 },
-            elevation: 4,
-          }}
-        >
-          {FILTER_OPTIONS.map((option, index) => {
-            const selected = filter === option.value;
-            return (
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <View
+            style={{
+              flex: 1,
+              height: 48,
+              borderRadius: 14,
+              borderWidth: 1,
+              borderColor: BORDER,
+              backgroundColor: '#FFFFFF',
+              paddingHorizontal: 14,
+              flexDirection: 'row',
+              alignItems: 'center',
+            }}
+          >
+            <IconSearch size={20} color={TEXT_SECONDARY} />
+            <TextInput
+              value={search}
+              onChangeText={setSearch}
+              placeholder="Search notifications"
+              placeholderTextColor="#94A3B8"
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+              accessibilityLabel="Search notifications"
+              style={{ flex: 1, marginLeft: 10, fontFamily: 'Inter_400Regular', fontSize: 14, color: TEXT_PRIMARY }}
+            />
+            {search ? (
               <TouchableOpacity
-                key={option.value}
-                onPress={() => {
-                  setFilter(option.value);
-                  setFilterMenuOpen(false);
-                }}
                 accessibilityRole="button"
-                accessibilityState={{ selected }}
-                className={`flex-row items-center justify-between px-4 py-3 ${
-                  index === FILTER_OPTIONS.length - 1 ? '' : 'border-b border-venflo-border'
-                }`}
-                style={selected ? { backgroundColor: palette.blueTint } : undefined}
+                accessibilityLabel="Clear search"
+                onPress={() => setSearch('')}
+                hitSlop={8}
               >
-                <AppText
-                  variant={selected ? 'body-semibold' : 'body'}
-                  className="flex-1 text-[12.5px]"
-                  style={selected ? { color: palette.blue } : undefined}
-                >
-                  {option.label}
-                </AppText>
-                {selected ? <IconCheck size={14} color={palette.blue} /> : null}
+                <IconX size={16} color={TEXT_SECONDARY} />
               </TouchableOpacity>
-            );
-          })}
+            ) : null}
+          </View>
+          <TouchableOpacity
+            onPress={() => setFilterMenuOpen((open) => !open)}
+            accessibilityRole="button"
+            accessibilityLabel="Filter notifications"
+            accessibilityState={{ expanded: filterMenuOpen }}
+            style={{
+              width: 48,
+              height: 48,
+              borderRadius: 14,
+              borderWidth: 1,
+              borderColor: filter !== 'all' || filterMenuOpen ? palette.blue : BORDER,
+              backgroundColor: filter !== 'all' || filterMenuOpen ? '#EEF1FB' : '#FFFFFF',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <IconFilter size={20} color={palette.blue} />
+          </TouchableOpacity>
         </View>
-      )}
+
+        {filterMenuOpen && (
+          <View
+            style={{
+              borderRadius: 14,
+              borderWidth: 1,
+              borderColor: BORDER,
+              backgroundColor: '#FFFFFF',
+              overflow: 'hidden',
+              shadowColor: '#0F172A',
+              shadowOpacity: 0.06,
+              shadowRadius: 2,
+              shadowOffset: { width: 0, height: 1 },
+              elevation: 1,
+            }}
+          >
+            {FILTER_OPTIONS.map((option, index) => {
+              const selected = filter === option.value;
+              return (
+                <TouchableOpacity
+                  key={option.value}
+                  onPress={() => {
+                    setFilter(option.value);
+                    setFilterMenuOpen(false);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  style={{
+                    minHeight: 44,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    paddingHorizontal: 14,
+                    borderTopWidth: index === 0 ? 0 : 1,
+                    borderTopColor: DIVIDER,
+                    backgroundColor: selected ? '#EEF1FB' : undefined,
+                  }}
+                >
+                  <AppText
+                    variant={selected ? 'body-semibold' : 'body'}
+                    style={{ flex: 1, fontSize: 14, color: selected ? palette.blue : TEXT_PRIMARY }}
+                  >
+                    {option.label}
+                  </AppText>
+                  {selected ? <IconCheck size={16} color={palette.blue} /> : null}
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
+      </View>
 
       <SectionList
         sections={sections}
         keyExtractor={(n) => String(n.Notif_ID)}
-        contentContainerStyle={{ padding: 20, paddingTop: 14, gap: 10, backgroundColor: '#FFFFFF' }}
+        contentContainerStyle={{
+          paddingHorizontal: 20,
+          paddingTop: 14,
+          paddingBottom: tabBarHeight + 16,
+          backgroundColor: PAGE_BG,
+        }}
         refreshing={status === 'loading'}
         onRefresh={() => dispatch(fetchNotifications())}
         stickySectionHeadersEnabled={false}
         renderSectionHeader={({ section }) => (
-          <AppText variant="mono" tone="soft" className="mb-2 mt-3 text-[10px] uppercase tracking-[0.12em]">
+          <AppText
+            variant="body-semibold"
+            style={{
+              marginTop: 4,
+              marginBottom: 8,
+              fontSize: 12,
+              letterSpacing: 0.96,
+              color: TEXT_SECONDARY,
+              textTransform: 'uppercase',
+            }}
+          >
             {section.title}
           </AppText>
         )}
         ListEmptyComponent={
-          <EmptyState
-            title="No notifications match"
-            body={notifications.length === 0 ? 'All caught up!' : 'Try a different filter combination.'}
-          />
+          <View style={{ alignItems: 'center', paddingVertical: 48, paddingHorizontal: 24 }}>
+            <View
+              style={{
+                width: 56,
+                height: 56,
+                borderRadius: 16,
+                backgroundColor: SIMULATION_TILE,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <IconBell size={26} color={palette.blue} />
+            </View>
+            <AppText variant="body-semibold" style={{ marginTop: 12, fontSize: 16, color: TEXT_PRIMARY }}>
+              No notifications match
+            </AppText>
+            <AppText style={{ marginTop: 4, fontSize: 13, lineHeight: 20, color: TEXT_SECONDARY, textAlign: 'center' }}>
+              {notifications.length === 0 ? 'All caught up!' : 'Try a different filter combination.'}
+            </AppText>
+          </View>
         }
         renderItem={({ item }) => {
           const unread = !item.Notif_ReadFlag;
-          const bar = item.Notif_Severity === 'critical' ? '#D33B3B'
-            : item.Notif_Severity === 'warning' ? '#E0A82E' : palette.blue;
-          const tile = item.Notif_Severity === 'critical' ? '#FDECEC'
-            : item.Notif_Severity === 'warning' ? '#FFF3D6' : palette.blueTint;
+          const visual = notificationVisual(item.Notif_Type, palette.blue);
+          const TypeIcon = visual.Icon;
 
           return (
             <TouchableOpacity
               onPress={() => openNotification(item)}
               activeOpacity={0.85}
-              style={[
-                {
-                  shadowColor: '#0F285F',
-                  shadowOpacity: 0.05,
-                  shadowRadius: 16,
-                  shadowOffset: { width: 0, height: 8 },
-                  elevation: 2,
-                  backgroundColor: unread ? palette.blueTint : '#FFFFFF',
-                  borderColor: unread ? palette.blue : '#DCE6F7',
-                },
-              ]}
-              className="relative flex-row gap-3 overflow-hidden rounded-[20px] border p-4"
+              accessibilityRole="button"
+              accessibilityLabel={item.Notif_Title || item.Notif_Message}
+              style={{
+                marginBottom: 12,
+                borderRadius: 18,
+                paddingVertical: 14,
+                paddingHorizontal: 16,
+                flexDirection: 'row',
+                gap: 12,
+                backgroundColor: unread ? '#FFFFFF' : 'transparent',
+                borderWidth: unread ? 0 : 1,
+                borderColor: unread ? undefined : BORDER,
+                ...(unread
+                  ? {
+                      shadowColor: '#0F172A',
+                      shadowOpacity: 0.08,
+                      shadowRadius: 2,
+                      shadowOffset: { width: 0, height: 1 },
+                      elevation: 1,
+                    }
+                  : {}),
+              }}
             >
-              {unread && (
-                <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, backgroundColor: bar }} />
-              )}
               <View
-                style={{ backgroundColor: tile }}
-                className="mt-0.5 h-9 w-9 items-center justify-center rounded-[10px]"
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 12,
+                  backgroundColor: visual.tileBg,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  marginTop: 1,
+                }}
               >
-                <SeverityIcon severity={item.Notif_Severity} size={17} />
+                <TypeIcon size={22} color={visual.iconColor} />
               </View>
-              <View className="flex-1">
-                <View className="flex-row items-center justify-between gap-2">
-                  <View className="min-w-0 flex-1 flex-row items-center gap-2">
-                    {item.Notif_Title ? (
-                      <AppText
-                        variant={unread ? 'body-bold' : 'body-semibold'}
-                        className="flex-1 text-[14px] text-venflo-blue-dark"
-                        numberOfLines={1}
-                      >
-                        {item.Notif_Title}
-                      </AppText>
-                    ) : (
-                      <View className="flex-1" />
-                    )}
-                    {unread && <View className="h-2 w-2 rounded-full" style={{ backgroundColor: palette.blue }} />}
-                  </View>
-                  <AppText variant="mono" tone="soft" className="text-[9.5px] uppercase tracking-[0.1em]">
-                    {item.Notif_Type}
+
+              <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <AppText
+                    variant={unread ? 'body-semibold' : 'body-medium'}
+                    numberOfLines={1}
+                    style={{ flex: 1, minWidth: 0, fontSize: 15, color: TEXT_PRIMARY }}
+                  >
+                    {item.Notif_Title || 'Notification'}
                   </AppText>
+                  {unread ? (
+                    <View
+                      accessible
+                      accessibilityLabel="Unread"
+                      style={{ width: 9, height: 9, borderRadius: 4.5, backgroundColor: palette.blue }}
+                    />
+                  ) : null}
                 </View>
-                <AppText className="mt-1 text-[12.5px] leading-relaxed text-[#3B4C70]">{item.Notif_Message}</AppText>
+
+                <View style={{ flexDirection: 'row' }}>
+                  <View style={{ backgroundColor: visual.tagBg, paddingVertical: 3, paddingHorizontal: 10, borderRadius: 999 }}>
+                    <AppText
+                      variant="body-bold"
+                      style={{ fontSize: 11, letterSpacing: 0.55, color: visual.tagColor, textTransform: 'uppercase' }}
+                    >
+                      {item.Notif_Type || 'Update'}
+                    </AppText>
+                  </View>
+                </View>
+
+                <AppText style={{ fontSize: 13, lineHeight: 20, color: TEXT_SECONDARY }} numberOfLines={3}>
+                  {item.Notif_Message}
+                </AppText>
+
                 {item.Notif_Type === 'regulatory' ? (
-                  <View className="mt-2.5 flex-row items-center gap-2">
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <TouchableOpacity
                       onPress={() => openApply(item)}
-                      style={{ backgroundColor: palette.blueTint }}
-                      className="self-start rounded-full px-3 py-1.5"
+                      accessibilityRole="button"
+                      style={{ backgroundColor: '#EEF1FB', borderRadius: 999, paddingVertical: 6, paddingHorizontal: 12 }}
                     >
-                      <AppText variant="body-semibold" tone="blue" className="text-[11px]">
+                      <AppText variant="body-semibold" style={{ fontSize: 12, color: palette.blue }}>
                         Apply update to projects
                       </AppText>
                     </TouchableOpacity>
-                    {/* Tapping the card acknowledges; say so, or the row looks
-                        like nothing happened after coming back to this screen. */}
                     {!unread ? (
-                      <AppText variant="body-semibold" className="text-[11px]" style={{ color: '#0F6B43' }}>
+                      <AppText variant="body-semibold" style={{ fontSize: 12, color: '#0F6B43' }}>
                         Acknowledged
                       </AppText>
                     ) : null}
                   </View>
                 ) : null}
-                <View className="mt-2.5 flex-row items-center justify-between">
-                  <AppText tone="soft" className="text-[10.5px]">
+
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <AppText style={{ fontSize: 12, color: TEXT_SECONDARY }}>
                     {item.Notif_CreatedAt ? formatDateTime(item.Notif_CreatedAt, prefs) : ''}
                   </AppText>
                   <TouchableOpacity
                     onPress={() => dispatch(deleteNotificationAsync(item.Notif_ID))}
-                    hitSlop={6}
+                    accessibilityRole="button"
                     accessibilityLabel="Delete notification"
+                    hitSlop={6}
+                    style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginVertical: -13, marginRight: -8 }}
                   >
-                    <IconTrash size={13} color="#6B7280" />
+                    <IconTrash size={18} color={TEXT_SECONDARY} />
                   </TouchableOpacity>
                 </View>
               </View>
@@ -371,7 +537,7 @@ export default function NotificationsScreen({ navigation }: Props) {
             <AppText variant="display" className="text-[16px]">
               Apply regulatory update
             </AppText>
-            <AppText tone="soft" className="mb-3 mt-0.5 text-[11.5px] leading-relaxed">
+            <AppText tone="soft" className="mb-3 mt-0.5 text-[12px] leading-relaxed">
               Re-checks the selected projects against the updated fire-code rules and stores the fresh verdicts.
             </AppText>
 
@@ -386,15 +552,15 @@ export default function NotificationsScreen({ navigation }: Props) {
                 {applyResult.results.map((result) => (
                   <View key={result.proj_id} className="flex-row items-center justify-between border-b border-venflo-border py-2.5">
                     <View className="mr-3 flex-1">
-                      <AppText variant="body-semibold" className="text-[12.5px]" numberOfLines={1}>
+                      <AppText variant="body-semibold" className="text-[13px]" numberOfLines={1}>
                         {result.name}
                       </AppText>
                       {result.error ? (
-                        <AppText tone="red" className="text-[10.5px]">
+                        <AppText tone="red" className="text-[11px]">
                           {result.error}
                         </AppText>
                       ) : (
-                        <AppText tone="soft" className="text-[10.5px]">
+                        <AppText tone="soft" className="text-[11px]">
                           score {result.score ?? '—'} · {result.violations ?? 0} violation(s), {result.critical ?? 0} critical
                         </AppText>
                       )}
@@ -409,7 +575,7 @@ export default function NotificationsScreen({ navigation }: Props) {
             ) : (
               <>
                 <View className="mb-1 flex-row items-center justify-between">
-                  <AppText variant="mono" tone="soft" className="text-[10px] uppercase tracking-[0.1em]">
+                  <AppText variant="body-semibold" className="text-[11px]" style={{ letterSpacing: 0.88, color: TEXT_SECONDARY, textTransform: 'uppercase' }}>
                     Projects ({selectedProjectIds.size} of {projects.length})
                   </AppText>
                   <TouchableOpacity
@@ -419,7 +585,7 @@ export default function NotificationsScreen({ navigation }: Props) {
                       )
                     }
                   >
-                    <AppText variant="body-semibold" tone="blue" className="text-[11px]">
+                    <AppText variant="body-semibold" tone="blue" className="text-[12px]">
                       {selectedProjectIds.size === projects.length ? 'Clear all' : 'Select all'}
                     </AppText>
                   </TouchableOpacity>
@@ -441,10 +607,10 @@ export default function NotificationsScreen({ navigation }: Props) {
                         {checked ? <IconCheck size={13} color="#FFFFFF" /> : null}
                       </View>
                       <View className="flex-1">
-                        <AppText variant="body-semibold" className="text-[12.5px]" numberOfLines={1}>
+                        <AppText variant="body-semibold" className="text-[13px]" numberOfLines={1}>
                           {project.Proj_Name}
                         </AppText>
-                        <AppText tone="soft" className="text-[10.5px]">
+                        <AppText tone="soft" className="text-[11px]">
                           {project.Proj_VenueName || 'No venue named'}
                         </AppText>
                       </View>

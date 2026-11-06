@@ -15,10 +15,11 @@ interface Props {
   effects?: SimulationAssetEffect[];
   scenario?: string;
   overriddenZones: Set<string>;
+  defaultExpanded?: boolean;
 }
 
-export default function SimulationAssetEffects({ effects = [], scenario, overriddenZones }: Props) {
-  const [expanded, setExpanded] = useState(false);
+export default function SimulationAssetEffects({ effects = [], scenario, overriddenZones, defaultExpanded = false }: Props) {
+  const [expanded, setExpanded] = useState(defaultExpanded);
   if (!effects.length) return null;
   const relevant = effects.filter((effect) => effect.activity_scenarios.includes(scenario || '')
     && !overriddenZones.has(effect.zone || '')).length;
@@ -27,12 +28,12 @@ export default function SimulationAssetEffects({ effects = [], scenario, overrid
       <Pressable onPress={() => setExpanded((current) => !current)} accessibilityRole="button"
         accessibilityState={{ expanded }} className="py-2">
         <AppText variant="body-semibold" className="text-[14px]">
-          Placed asset effects · {relevant} relevant / {effects.length} placed {expanded ? '−' : '+'}
+          Placed items · {relevant} active in this scenario / {effects.length} total {expanded ? '−' : '+'}
         </AppText>
       </Pressable>
       {expanded && <View className="pt-1">
         <AppText tone="soft" className="mb-2 text-[12px] leading-relaxed">
-          Every footprint blocks walking in every scenario. Visitor counts are set below when relevant.
+          Every placed item takes up walking space. Items that act as destinations also shape where people go.
         </AppText>
         {effects.map((effect, index) => {
           const applies = effect.activity_scenarios.includes(scenario || '');

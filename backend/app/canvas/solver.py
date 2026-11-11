@@ -43,6 +43,7 @@ the venue or the event — the solver reports them rather than pretending a
 seating plan can resolve them.
 """
 
+import heapq
 import math
 
 from app.compliance.autoresolve import (
@@ -50,6 +51,7 @@ from app.compliance.autoresolve import (
     _clears_doors,
     _clears_neighbours,
     _coverage,
+    _pair_clearance,
     _shapes_overlap,
     safe_wall_spot,
     extinguisher_blocks_approach,
@@ -193,16 +195,21 @@ def _place_near(preferred, item, placed, doors, w, h, aisle_min, clearance_min,
     better reported than delivered.
     """
     px, py = preferred
-    cands = []
     nx = int((w - item["w"] - 2 * WALL_MARGIN) / STEP) + 1
     ny = int((h - item["h"] - 2 * WALL_MARGIN) / STEP) + 1
-    for j in range(max(ny, 0)):
-        cy = WALL_MARGIN + j * STEP
-        for i in range(max(nx, 0)):
-            cx = WALL_MARGIN + i * STEP
-            cands.append(((cx - px) ** 2 + (cy - py) ** 2, cx, cy))
-    cands.sort()
-    for _, cx, cy in cands:
+    if nx <= 0 or ny <= 0:
+        return None
+    xs = [WALL_MARGIN + i * STEP for i in range(nx)]
+    x_distances = sorted(((cx - px) ** 2, cx) for cx in xs)
+
+    def row(cy):
+        dy = (cy - py) ** 2
+        return ((dx + dy, cx, cy) for dx, cx in x_distances)
+
+    # Merge distance-ordered rows lazily. A large room's full lattice can
+    # contain millions of cells, even if the first nearby position fits.
+    candidates = heapq.merge(*(row(WALL_MARGIN + j * STEP) for j in range(ny)))
+    for _, cx, cy in candidates:
         if accept is not None and not accept(cx, cy):
             continue
         if _fits(cx, cy, item, placed, doors, w, h, aisle_min, clearance_min,
@@ -633,16 +640,15 @@ def eval_placement_violations(placements, w, h, doors, aisle_min, clearance_min,
             x1, y1, w1, h1, r1 = _snap(p1["x"]), _snap(p1["y"]), p1["w"], p1["h"], p1.get("rotation") or 0
             x2, y2, w2, h2, r2 = _snap(p2["x"]), _snap(p2["y"]), p2["w"], p2["h"], p2.get("rotation") or 0
 
-            if _shapes_overlap(x1, y1, w1, h1, r1, x2, y2, w2, h2, r2):
+            overlaps, gap = _pair_clearance((x1, y1, w1, h1, r1), (x2, y2, w2, h2, r2), aisle_min)
+            if overlaps:
                 violating_ids.add(p1["id"])
                 violating_ids.add(p2["id"])
                 violations.append({"id": p1["id"], "peer_id": p2["id"], "type": "overlap", "detail": f"Overlap between '{p1['label']}' and '{p2['label']}'."})
-            else:
-                gap = _aisle_gap(x1, y1, w1, h1, r1, x2, y2, w2, h2, r2)
-                if gap is not None and gap < aisle_min:
-                    violating_ids.add(p1["id"])
-                    violating_ids.add(p2["id"])
-                    violations.append({"id": p1["id"], "peer_id": p2["id"], "type": "aisle", "detail": f"Aisle between '{p1['label']}' and '{p2['label']}' is {gap:.2f}m (< {aisle_min}m)."})
+            elif gap is not None and gap < aisle_min:
+                violating_ids.add(p1["id"])
+                violating_ids.add(p2["id"])
+                violations.append({"id": p1["id"], "peer_id": p2["id"], "type": "aisle", "detail": f"Aisle between '{p1['label']}' and '{p2['label']}' is {gap:.2f}m (< {aisle_min}m)."})
 
     return violating_ids, violations
 

@@ -40,6 +40,7 @@ engine over the proposed layout (see _evaluate in router.py).
 """
 
 import math
+from functools import lru_cache
 
 from app.compliance.router import (
     BLOCKING_CATEGORIES,
@@ -122,15 +123,38 @@ def _clears_neighbours(x, y, p, others, aisle_min):
     may be rotated; a candidate is always placed at the asset's own angle.
     """
     prot = p.get("rotation") or 0
+    footprint = (x, y, p["w"], p["h"], prot)
     for o in others:
-        ox, oy, ow, oh = _rect(o)
-        orot = o.get("rotation") or 0
-        if _shapes_overlap(x, y, p["w"], p["h"], prot, ox, oy, ow, oh, orot):
-            return False
-        gap = _aisle_gap(x, y, p["w"], p["h"], prot, ox, oy, ow, oh, orot)
-        if gap is not None and gap < aisle_min:
+        other = (*_rect(o), o.get("rotation") or 0)
+        overlaps, gap = _pair_clearance(footprint, other, aisle_min)
+        if overlaps or (gap is not None and gap < aisle_min):
             return False
     return True
+
+
+def _pair_clearance(first, second, aisle_min):
+    if first[4] or second[4]:
+        if _separated_by_aisle(*first[:4], *second[:4], aisle_min):
+            return False, None
+        return _rotated_pair_clearance(first, second)
+    overlaps = _overlaps(*first[:4], *second[:4])
+    return overlaps, None if overlaps else _aisle_gap(*first, *second)
+
+
+@lru_cache(maxsize=8192)
+def _rotated_pair_clearance(first, second):
+    # The search revisits the same footprint pairs while trying nearby cells.
+    overlaps = _shapes_overlap(*first, *second)
+    return overlaps, None if overlaps else _aisle_gap(*first, *second)
+
+
+def _separated_by_aisle(ax, ay, aw, ah, bx, by, bw, bh, aisle_min):
+    """Skip exact geometry if the shapes cannot be within aisle range at any angle."""
+    # Half the sum of the sides bounds the radius of each footprint. Test
+    # separation along either axis with slack for floating-point comparisons.
+    reach = (abs(aw) + abs(ah) + abs(bw) + abs(bh)) / 2 + max(aisle_min, 0) + 1e-9
+    return (abs((ax + aw / 2) - (bx + bw / 2)) > reach
+            or abs((ay + ah / 2) - (by + bh / 2)) > reach)
 
 
 def _rotated_bounds(p):

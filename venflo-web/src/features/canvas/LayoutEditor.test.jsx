@@ -387,6 +387,19 @@ describe('editor keyboard and history', () => {
     expect(screen.queryByRole('dialog', { name: 'Auto-Arrange Preview' })).not.toBeInTheDocument();
   });
 
+  it('shows the timeout message when Auto-Arrange preview exceeds its limit', async () => {
+    const message = 'Auto-Arrange exceeded its time limit. Try simplifying the layout.';
+    canvasApi.autoArrange.mockRejectedValueOnce(Object.assign(new Error(message), { status: 504 }));
+    setup();
+    await ready();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Auto-Arrange' }));
+
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Auto-Arrange' })).toBeEnabled();
+    expect(canvasApi.updatePlacement).not.toHaveBeenCalled();
+  });
+
   it('Auto-Arrange shows a failed save on the preview instead of its projected checks', async () => {
     const preview = {
       preview: true,

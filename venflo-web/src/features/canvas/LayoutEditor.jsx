@@ -1006,6 +1006,7 @@ export default function LayoutEditor() {
     if (!canAutoArrange || autoArrangeLoading) return;
     if (!await flushEditor()) return;
     setAutoArrangeLoading(true);
+    setGeometryNotice('');
     setAutoArrangeError('');
     setAutoArrangeApplied(false);
     try {
@@ -1017,7 +1018,8 @@ export default function LayoutEditor() {
         setAutoArrangeStale(false);
         setSelectedId(null);
       } else {
-        setGeometryNotice(action.payload || 'Failed to compute Auto-Arrange preview.');
+        const message = typeof action.payload === 'string' ? action.payload : action.payload?.message;
+        setGeometryNotice(message || 'Failed to compute Auto-Arrange preview.');
       }
     } finally {
       setAutoArrangeLoading(false);

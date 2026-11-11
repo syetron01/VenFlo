@@ -7,6 +7,7 @@ import copy
 import logging
 import math
 import uuid
+from time import monotonic
 import anyio
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Body
@@ -19,6 +20,7 @@ from app.schemas import (
     PlacementOut, PlacementCreate, PlacementUpdate,
 )
 from app.auth.middleware import get_current_user, require_admin, require_premium
+from app.canvas.arrange_worker import layout_snapshot, run_layout_calculation
 from app.ownership import get_owned_project
 from app.venue_types import (
     VenueTypeValidationError, duplicate_payload, validate_venue_type,
@@ -464,19 +466,23 @@ async def auto_arrange(
 
     `generate=true`: synthesise a starting layout from headcount.
     """
-    from app.compliance.router import _load_engine_inputs, _evaluate
+    from app.compliance.router import _load_engine_inputs
     from app.assistant.conversation import compute_layout_fingerprint
-    from app.canvas.solver import arrange_placements
 
-    project = await get_owned_project(proj_id, current_user.User_ID, db)
+    owner_id = current_user.User_ID
+    await get_owned_project(proj_id, owner_id, db)
 
     # Geometry + live rules come from the compliance engine's own loader, so
     # the solver is constrained by exactly what the checker will measure.
-    inputs = await _load_engine_inputs(proj_id, db)
+    inputs = layout_snapshot(await _load_engine_inputs(proj_id, db))
+    started_at = monotonic()
 
     if generate:
-        placements, scored, notes = await _generate_layout(project, inputs, db)
-        _, summary = _evaluate(proj_id, {**inputs, "placements": scored})
+        placements, scored, notes = await _generate_layout(proj_id, owner_id, inputs, db, started_at)
+        summary = await run_layout_calculation(
+            "score", proj_id, {**inputs, "placements": scored}, started_at=started_at,
+        )
+        await db.commit()
         return {
             "placements": [_placement_to_response(p) for p in placements],
             "summary": {"score": summary["score"], "status": summary.get("status"),
@@ -491,24 +497,13 @@ async def auto_arrange(
             detail="Nothing to arrange yet — place some assets on the canvas first.")
 
     current_fp = compute_layout_fingerprint(inputs)
+    await db.rollback()  # Release the read transaction while the worker computes.
 
     # 1. Preview mode — compute arrangement, diff, before/after checks without mutating DB
     if preview:
-        _, before_summary = _evaluate(proj_id, inputs)
-        arranged, notes = arrange_placements(
-            inputs["width"], inputs["height"], inputs["doors"],
-            inputs["placements"], inputs["rules"],
-            columns=inputs.get("columns"), boundary=inputs.get("boundary"),
-            partitions=inputs.get("partitions")
+        arranged, notes, before_summary, after_summary = await run_layout_calculation(
+            "preview", proj_id, inputs, started_at=started_at,
         )
-        scored = [
-            {"id": p["id"], "x": float(p["x"]), "y": float(p["y"]),
-             "w": p["w"], "h": p["h"],
-             "rotation": float(p.get("rotation") or 0),
-             "label": p["label"], "category": p.get("category"), "name": p.get("name")}
-            for p in arranged
-        ]
-        _, after_summary = _evaluate(proj_id, {**inputs, "placements": scored})
 
         orig_by_id = {p["id"]: p for p in inputs["placements"]}
         moves = []
@@ -578,49 +573,38 @@ async def auto_arrange(
                 detail="Layout has changed since Auto-Arrange preview was generated. Please regenerate preview."
             )
 
-        if body and body.get("placements"):
-            # Apply exactly the previewed positions
-            rows = await db.execute(select(AssetPlacement).where(AssetPlacement.Proj_ID == proj_id))
-            by_id = {p.AsstP_ID: p for p in rows.scalars().all()}
-            placements = []
-            for item in body["placements"]:
-                pid = item.get("AsstP_ID") or item.get("id")
-                row = by_id.get(pid)
-                if row is None:
-                    continue
-                row.AsstP_X = item.get("AsstP_X", item.get("x"))
-                row.AsstP_Y = item.get("AsstP_Y", item.get("y"))
-                if "AsstP_Rotation" in item or "rotation" in item:
-                    row.AsstP_Rotation = item.get("AsstP_Rotation", item.get("rotation", 0))
-                placements.append(row)
-            await db.commit()
-            for p in placements:
-                await db.refresh(p)
-            notes = (body or {}).get("notes") or {"moved": len(placements)}
-            scored = [
-                {"id": p.AsstP_ID, "x": float(p.AsstP_X), "y": float(p.AsstP_Y),
-                 "w": float(p.AsstP_Width or 1.5), "h": float(p.AsstP_Height or 1.5),
-                 "rotation": float(p.AsstP_Rotation or 0),
-                 "label": p.AsstP_Label, "category": "Furniture & Seating", "name": p.AsstP_Label}
-                for p in placements
-            ]
-        else:
-            placements, scored, notes = await _arrange_canvas(proj_id, inputs, db)
+    if apply and body and body.get("placements"):
+        by_id = await _lock_current_canvas(proj_id, owner_id, inputs, db)
+        placements = []
+        for item in body["placements"]:
+            pid = item.get("AsstP_ID") or item.get("id")
+            row = by_id.get(pid)
+            if row is None:
+                continue
+            row.AsstP_X = item.get("AsstP_X", item.get("x"))
+            row.AsstP_Y = item.get("AsstP_Y", item.get("y"))
+            if "AsstP_Rotation" in item or "rotation" in item:
+                row.AsstP_Rotation = item.get("AsstP_Rotation", item.get("rotation", 0))
+            placements.append(row)
+        await _flush_placements(db, placements)
+        notes = body.get("notes") or {"moved": len(placements)}
+        scored = [
+            {"id": p.AsstP_ID, "x": float(p.AsstP_X), "y": float(p.AsstP_Y),
+             "w": float(p.AsstP_Width or 1.5), "h": float(p.AsstP_Height or 1.5),
+             "rotation": float(p.AsstP_Rotation or 0),
+             "label": p.AsstP_Label, "category": "Furniture & Seating", "name": p.AsstP_Label}
+            for p in placements
+        ]
+    else:
+        # Direct execution and legacy apply requests both run the solver.
+        placements, scored, notes = await _arrange_canvas(proj_id, owner_id, inputs, db, started_at)
 
-        _, summary = _evaluate(proj_id, {**inputs, "placements": scored})
-        return {
-            "applied": True,
-            "placements": [_placement_to_response(p) for p in placements],
-            "summary": {"score": summary["score"], "status": summary.get("status"),
-                        "max_occupant_load": summary.get("max_occupant_load"),
-                        "checks": summary["checks"]},
-            "notes": notes,
-        }
-
-    # 3. Direct execution (backwards-compatible default)
-    placements, scored, notes = await _arrange_canvas(proj_id, inputs, db)
-    _, summary = _evaluate(proj_id, {**inputs, "placements": scored})
+    summary = await run_layout_calculation(
+        "score", proj_id, {**inputs, "placements": scored}, started_at=started_at,
+    )
+    await db.commit()
     return {
+        **({"applied": True} if apply else {}),
         "placements": [_placement_to_response(p) for p in placements],
         "summary": {"score": summary["score"], "status": summary.get("status"),
                     "max_occupant_load": summary.get("max_occupant_load"),
@@ -629,33 +613,49 @@ async def auto_arrange(
     }
 
 
-async def _arrange_canvas(proj_id, inputs, db):
+async def _lock_current_canvas(proj_id, owner_id, inputs, db):
+    """Recheck the layout under row locks before saving a computed result."""
+    from app.compliance.router import _load_engine_inputs
+
+    # Lock the project first to serialize replacements and block placement
+    # inserts via the foreign key. Existing placements have their own locks.
+    await db.execute(select(Project.Proj_ID).where(Project.Proj_ID == proj_id).with_for_update())
+    await get_owned_project(proj_id, owner_id, db)
+    rows = await db.execute(
+        select(AssetPlacement).where(AssetPlacement.Proj_ID == proj_id).with_for_update()
+    )
+    latest = layout_snapshot(await _load_engine_inputs(proj_id, db))
+    latest["placements"] = sorted(latest["placements"], key=lambda item: item["id"])
+    original = {**inputs, "placements": sorted(inputs["placements"], key=lambda item: item["id"])}
+    if latest != original:
+        raise HTTPException(409, "Layout has changed since Auto-Arrange started. Please try again.")
+    return {p.AsstP_ID: p for p in rows.scalars().all()}
+
+
+async def _flush_placements(db, placements):
+    # Get database-generated fields before scoring. A worker failure leaves
+    # these writes uncommitted so the session can roll them back.
+    await db.flush()
+    for placement in placements:
+        await db.refresh(placement)
+
+
+async def _arrange_canvas(proj_id, owner_id, inputs, db, started_at):
     """Move the project's existing placements into the arranger's positions.
 
     Rows are updated in place, so placement ids — and anything hanging off
     them, like a selection in the editor — survive the arrange.
     """
-    from app.canvas.solver import arrange_placements
-
-    arranged, notes = arrange_placements(
-        inputs["width"], inputs["height"], inputs["doors"],
-        inputs["placements"], inputs["rules"],
-        columns=inputs.get("columns"), boundary=inputs.get("boundary"), partitions=inputs.get("partitions"))
-
-    rows = await db.execute(select(AssetPlacement).where(AssetPlacement.Proj_ID == proj_id))
-    by_id = {p.AsstP_ID: p for p in rows.scalars().all()}
+    arranged, notes = await run_layout_calculation("arrange", proj_id, inputs, started_at=started_at)
+    by_id = await _lock_current_canvas(proj_id, owner_id, inputs, db)
     placements = []
     for item in arranged:
-        row = by_id.get(item["id"])
-        if row is None:
-            continue
+        row = by_id[item["id"]]
         row.AsstP_X, row.AsstP_Y = item["x"], item["y"]
         if "rotation" in item:
             row.AsstP_Rotation = item["rotation"]
         placements.append(row)
-    await db.commit()
-    for p in placements:
-        await db.refresh(p)
+    await _flush_placements(db, placements)
 
     scored = [
         {"id": p.AsstP_ID, "x": float(p.AsstP_X), "y": float(p.AsstP_Y),
@@ -667,13 +667,8 @@ async def _arrange_canvas(proj_id, inputs, db):
     return placements, scored, notes
 
 
-async def _generate_layout(project, inputs, db):
+async def _generate_layout(proj_id, owner_id, inputs, db, started_at):
     """Synthesise a layout from the headcount and replace the canvas with it."""
-    from app.canvas.solver import solve_layout
-
-    proj_id = project.Proj_ID
-    occupancy = project.Proj_Occupancy or 100
-
     asset_rows = await db.execute(select(Asset))
     assets_by_name = {
         a.Asset_Name: (a.Asset_ID, float(a.Asset_Width), float(a.Asset_Length),
@@ -681,15 +676,16 @@ async def _generate_layout(project, inputs, db):
         for a in asset_rows.scalars().all()
     }
 
-    solved, notes = solve_layout(
-        inputs["width"], inputs["height"], inputs["doors"], occupancy,
-        assets_by_name, inputs["rules"],
-        columns=inputs.get("columns"), boundary=inputs.get("boundary"), partitions=inputs.get("partitions"))
+    await db.rollback()
+    solved, notes = await run_layout_calculation(
+        "generate", proj_id, inputs, started_at=started_at,
+        generation=(inputs["occupancy"] or 100, assets_by_name),
+    )
 
     # Clear the canvas only once the solver has actually produced something,
     # so a failed solve never leaves the planner with an empty project.
-    existing = await db.execute(select(AssetPlacement).where(AssetPlacement.Proj_ID == proj_id))
-    for p in existing.scalars().all():
+    existing = await _lock_current_canvas(proj_id, owner_id, inputs, db)
+    for p in existing.values():
         await db.delete(p)
 
     placements = [
@@ -701,9 +697,7 @@ async def _generate_layout(project, inputs, db):
         for item in solved
     ]
     db.add_all(placements)
-    await db.commit()
-    for p in placements:
-        await db.refresh(p)
+    await _flush_placements(db, placements)
 
     scored = [
         {"id": p.AsstP_ID, "x": float(p.AsstP_X), "y": float(p.AsstP_Y),

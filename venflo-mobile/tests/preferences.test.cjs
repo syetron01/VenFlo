@@ -22,6 +22,7 @@ test('saving preferences preserves the signed-in account', () => {
   const auth = load('src/store/authSlice.ts', {
     '../api/endpoints': { authApi: {} },
     '../api/client': { clearToken() {}, setToken() {} },
+    '../config/firebase': { isFirebaseConfigured: false },
   });
   const user = {
     User_ID: 42,

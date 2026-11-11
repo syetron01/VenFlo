@@ -21,12 +21,20 @@ export const authApi = {
 
   twoFactorInfo: () => apiFetch('/auth/2fa/info'),
 
-  login: (firebase_uid) => apiFetch('/auth/login', { method: 'POST', body: { firebase_uid } }),
+  config: () => apiFetch('/auth/config'),
 
-  register: ({ firstName, lastName, email, firebase_uid }) =>
+  login: ({ idToken, firebaseUid } = {}) =>
+    apiFetch('/auth/login', {
+      method: 'POST',
+      body: { id_token: idToken ?? null, firebase_uid: firebaseUid ?? null },
+    }),
+
+
+
+  register: ({ firstName, lastName, email, firebase_uid, idToken }) =>
     apiFetch('/auth/register', {
       method: 'POST',
-      body: { firebase_uid, first_name: firstName, last_name: lastName, email },
+      body: { firebase_uid: firebase_uid ?? null, id_token: idToken ?? null, first_name: firstName, last_name: lastName, email },
     }),
 
   getMe: () => apiFetch('/auth/me'),

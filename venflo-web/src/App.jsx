@@ -2,7 +2,8 @@ import { useEffect } from 'react';
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { useDispatch } from 'react-redux';
 import { fetchProfile, logout } from './store/authSlice';
-import { getToken, setUnauthorizedHandler } from './api/client';
+import { getToken, setTokenProvider, setUnauthorizedHandler } from './api/client';
+import { getFreshFirebaseToken } from './config/firebase';
 import ErrorBoundary from './components/ErrorBoundary';
 import ThemeSync from './components/ThemeSync';
 import PlannerLayout from './layouts/PlannerLayout';
@@ -42,9 +43,11 @@ export default function App() {
 
   // Restore session on refresh — if a token exists, fetch the user profile.
   useEffect(() => {
+    setTokenProvider(getFreshFirebaseToken);
     if (getToken()) {
       dispatch(fetchProfile());
     }
+    return () => setTokenProvider(null);
   }, [dispatch]);
 
   // Sign out on any 401. Previously a stale token produced per-request errors

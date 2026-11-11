@@ -10,6 +10,8 @@ class Settings(BaseSettings):
     DB_ECHO: bool = False
 
     FIREBASE_CREDENTIALS: str = ""        # path to service-account JSON
+    FIREBASE_CREDENTIALS_JSON: str = ""   # inline service-account JSON string
+    DEMO_USER_PASSWORD: str = "password123"
     GCS_BUCKET: str = "venflo-storage"
     GEMINI_API_KEY: str = ""
     OPENAI_API_KEY: str = ""

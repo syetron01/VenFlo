@@ -15,29 +15,60 @@ import { API_BASE } from './config';
 import type { ApiError } from './types';
 
 const TOKEN_KEY = 'venflo_token';
+const AUTH_MODE_KEY = 'venflo_auth_mode';
 
 let onUnauthorized: (() => void) | null = null;
 export function setUnauthorizedHandler(fn: (() => void) | null) {
   onUnauthorized = fn;
 }
 
+let tokenProvider: (() => Promise<string | null>) | null = null;
+export function setTokenProvider(fn: (() => Promise<string | null>) | null) {
+  tokenProvider = fn;
+}
+
 export async function getToken(): Promise<string | null> {
   return SecureStore.getItemAsync(TOKEN_KEY);
 }
 
-export async function setToken(token: string): Promise<void> {
-  await SecureStore.setItemAsync(TOKEN_KEY, token);
+export async function getAuthToken(): Promise<string | null> {
+  const [stored, mode] = await Promise.all([
+    SecureStore.getItemAsync(TOKEN_KEY),
+    SecureStore.getItemAsync(AUTH_MODE_KEY),
+  ]);
+  if (mode === 'firebase' && tokenProvider) {
+    try {
+      const fresh = await tokenProvider();
+      if (fresh) {
+        await SecureStore.setItemAsync(TOKEN_KEY, fresh);
+        return fresh;
+      }
+    } catch {
+      /* fall back to stored token */
+    }
+  }
+  return stored;
+}
+
+export async function setToken(token: string, mode: 'firebase' | 'session' = 'session'): Promise<void> {
+  await Promise.all([
+    SecureStore.setItemAsync(TOKEN_KEY, token),
+    SecureStore.setItemAsync(AUTH_MODE_KEY, mode),
+  ]);
 }
 
 export async function clearToken(): Promise<void> {
-  await SecureStore.deleteItemAsync(TOKEN_KEY);
+  await Promise.all([
+    SecureStore.deleteItemAsync(TOKEN_KEY),
+    SecureStore.deleteItemAsync(AUTH_MODE_KEY),
+  ]);
 }
 
 function handleUnauthorized(status: number, path: string) {
   if (status !== 401) return;
   // Login/register endpoints: a 401 there is "wrong credentials", not an
   // expired session — don't sign out someone who was never signed in.
-  if (path.startsWith('/auth/dev-login') || path.startsWith('/auth/login')) return;
+  if (path.startsWith('/auth/dev-login') || path.startsWith('/auth/login') || path.startsWith('/auth/register')) return;
   clearToken();
   if (onUnauthorized) onUnauthorized();
 }
@@ -63,7 +94,7 @@ export async function apiFetch<T = unknown>(path: string, options: FetchOptions 
   if (body !== undefined) {
     finalHeaders['Content-Type'] = 'application/json';
   }
-  const token = await getToken();
+  const token = await getAuthToken();
   if (token) {
     finalHeaders.Authorization = `Bearer ${token}`;
   }
@@ -114,7 +145,7 @@ export async function apiFetch<T = unknown>(path: string, options: FetchOptions 
  * used because RN's fetch cannot hand back bytes efficiently.
  */
 export async function downloadToCache(path: string, filename: string): Promise<string> {
-  const token = await getToken();
+  const token = await getAuthToken();
   const response = await expoFetch(`${API_BASE}${path}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : undefined,
   });

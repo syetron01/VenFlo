@@ -9,6 +9,14 @@ import Login from './Login';
 import TwoFA from './TwoFA';
 import { ProtectedRoute, PublicRoute } from './RouteGuards';
 
+vi.mock('../../config/firebase', () => ({
+  isFirebaseConfigured: false,
+  firebaseSignIn: vi.fn(),
+  firebaseSignUp: vi.fn(),
+  firebaseResetPassword: vi.fn(),
+  firebaseSignOut: vi.fn(() => Promise.resolve()),
+  getFreshFirebaseToken: vi.fn(),
+}));
 vi.mock('../../api/endpoints', () => ({
   authApi: { devLogin: vi.fn(), verify2FA: vi.fn() },
   adminApi: {},

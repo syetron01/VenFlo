@@ -1,6 +1,12 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import { authApi, adminApi } from '../api/endpoints';
 import { setToken, clearToken } from '../api/client';
+import {
+  isFirebaseConfigured,
+  firebaseSignIn,
+  firebaseSignUp,
+  firebaseSignOut,
+} from '../config/firebase';
 
 const initialState = {
   currentUser: null,
@@ -29,9 +35,18 @@ export const loginUser = createAsyncThunk(
   'auth/loginUser',
   async ({ email, password = '', remember = false }, { rejectWithValue }) => {
     try {
-      const data = await authApi.devLogin(email, password);
+      let data;
+      let tokenMode = 'session';
+      if (isFirebaseConfigured) {
+        const { idToken } = await firebaseSignIn(email, password, { remember });
+        data = await authApi.login({ idToken });
+        tokenMode = 'firebase';
+      } else {
+        data = await authApi.devLogin(email, password);
+      }
       // Admin sign-in is two steps: the server returns a short-lived challenge
-      // after the password, and a session token only after the clock code.
+      // after the password (or Firebase Auth), and a session token only after
+      // the clock code.
       if (data.requires_2fa) {
         return {
           requires2fa: true,
@@ -40,7 +55,7 @@ export const loginUser = createAsyncThunk(
           remember,
         };
       }
-      setToken(data.token, { remember });
+      setToken(data.token, { remember, mode: tokenMode });
       return { requires2fa: false, user: data.user };
     } catch (err) {
       return rejectWithValue(err.message);
@@ -57,7 +72,7 @@ export const verify2FA = createAsyncThunk(
     }
     try {
       const data = await authApi.verify2FA({ challengeToken, code });
-      setToken(data.token, { remember });
+      setToken(data.token, { remember, mode: 'session' });
       return data.user;
     } catch (err) {
       return rejectWithValue(err.message);
@@ -67,12 +82,30 @@ export const verify2FA = createAsyncThunk(
 
 export const registerUser = createAsyncThunk(
   'auth/registerUser',
-  async ({ firstName, lastName, email }, { rejectWithValue }) => {
+  async ({ firstName, lastName, email, password = '' }, { rejectWithValue }) => {
     try {
+      if (isFirebaseConfigured) {
+        const displayName = `${firstName} ${lastName}`.trim();
+        const { user: fbUser, idToken } = await firebaseSignUp(email, password, displayName);
+        try {
+          const user = await authApi.register({
+            firstName,
+            lastName,
+            email,
+            firebase_uid: fbUser.uid,
+            idToken,
+          });
+          setToken(idToken, { remember: true, mode: 'firebase' });
+          return user;
+        } catch (err) {
+          await fbUser.delete().catch(() => {});
+          throw err;
+        }
+      }
       // Dev mode: generate a deterministic Firebase UID client-side.
       const firebase_uid = `dev-uid-${Date.now()}`;
       const user = await authApi.register({ firstName, lastName, email, firebase_uid });
-      setToken(firebase_uid);
+      setToken(firebase_uid, { remember: true, mode: 'session' });
       return user;
     } catch (err) {
       return rejectWithValue(err.message);
@@ -197,6 +230,7 @@ const authSlice = createSlice({
       state.status = 'idle';
       state.error = null;
       clearToken();
+      firebaseSignOut().catch(() => {});
     },
     updateProfile(state, action) {
       if (state.currentUser) {

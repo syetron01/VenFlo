@@ -2,11 +2,13 @@
  * API client — fetch wrapper with Bearer token injection.
  *
  * The Vite dev proxy forwards /api/* to http://localhost:8000/* (stripping /api).
- * In dev mode the token is the user's Firebase UID (backend accepts raw UIDs
- * when Firebase is not configured). In real mode it's a Firebase ID token.
+ * When Firebase Auth is configured, attaches fresh Firebase ID tokens for
+ * planners and backend-issued session tokens for 2FA-verified admins.
+ * In dev mode without Firebase, the token is the user's Firebase UID.
  */
 
 const TOKEN_KEY = 'venflo_token';
+const AUTH_MODE_KEY = 'venflo_auth_mode';
 
 /**
  * API base URL.
@@ -24,6 +26,12 @@ export function setUnauthorizedHandler(fn) {
   onUnauthorized = fn;
 }
 
+/** Optional async fresh-token provider (e.g. Firebase getIdToken). */
+let tokenProvider = null;
+export function setTokenProvider(fn) {
+  tokenProvider = fn;
+}
+
 function handleUnauthorized(status, path) {
   // Ignore 401s from the login endpoints themselves — those are ordinary
   // "wrong credentials" responses, not an expired session.
@@ -31,7 +39,7 @@ function handleUnauthorized(status, path) {
   // Login endpoints: a 401 is "wrong credentials", not an expired session.
   // Share endpoints: a 401 is "wrong passcode" on a public page, and signing
   // out a responder who has no account would be nonsense.
-  if (path.startsWith('/auth/dev-login') || path.startsWith('/auth/login')) return;
+  if (path.startsWith('/auth/dev-login') || path.startsWith('/auth/login') || path.startsWith('/auth/register')) return;
   if (path.startsWith('/share/')) return;
   clearToken();
   if (onUnauthorized) onUnauthorized();
@@ -41,6 +49,31 @@ export function getToken() {
   return sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY);
 }
 
+function getAuthMode() {
+  return sessionStorage.getItem(AUTH_MODE_KEY) || localStorage.getItem(AUTH_MODE_KEY) || 'session';
+}
+
+function getActiveStorage() {
+  if (sessionStorage.getItem(TOKEN_KEY)) return sessionStorage;
+  return localStorage;
+}
+
+export async function getAuthToken() {
+  const stored = getToken();
+  if (getAuthMode() === 'firebase' && tokenProvider) {
+    try {
+      const fresh = await tokenProvider();
+      if (fresh) {
+        getActiveStorage().setItem(TOKEN_KEY, fresh);
+        return fresh;
+      }
+    } catch {
+      /* fall back to stored token */
+    }
+  }
+  return stored;
+}
+
 /**
  * Store the session token.
  *
@@ -48,14 +81,18 @@ export function getToken() {
  * sessions survive a browser restart in localStorage, the rest end with the
  * tab. Previously the checkbox on the login form changed nothing at all.
  */
-export function setToken(token, { remember = true } = {}) {
+export function setToken(token, { remember = true, mode = 'session' } = {}) {
   clearToken();
-  (remember ? localStorage : sessionStorage).setItem(TOKEN_KEY, token);
+  const storage = remember ? localStorage : sessionStorage;
+  storage.setItem(TOKEN_KEY, token);
+  storage.setItem(AUTH_MODE_KEY, mode);
 }
 
 export function clearToken() {
   localStorage.removeItem(TOKEN_KEY);
   sessionStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(AUTH_MODE_KEY);
+  sessionStorage.removeItem(AUTH_MODE_KEY);
 }
 
 export async function apiFetch(path, options = {}) {
@@ -65,7 +102,7 @@ export async function apiFetch(path, options = {}) {
   if (body !== undefined && !(body instanceof FormData)) {
     finalHeaders['Content-Type'] = 'application/json';
   }
-  const token = getToken();
+  const token = await getAuthToken();
   if (token) {
     finalHeaders['Authorization'] = `Bearer ${token}`;
   }
@@ -108,7 +145,7 @@ export async function apiFetchRaw(path, options = {}) {
   const { body, headers, ...rest } = options;
 
   const finalHeaders = { ...headers };
-  const token = getToken();
+  const token = await getAuthToken();
   if (token) {
     finalHeaders['Authorization'] = `Bearer ${token}`;
   }
@@ -144,7 +181,7 @@ export async function apiFetchRaw(path, options = {}) {
  */
 export async function apiDownload(path, fallbackName = 'download') {
   const headers = {};
-  const token = getToken();
+  const token = await getAuthToken();
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
   const response = await fetch(`${API_BASE}${path}`, { headers });
@@ -193,7 +230,7 @@ export async function apiDownload(path, fallbackName = 'download') {
  */
 export async function apiObjectUrl(path) {
   const headers = {};
-  const token = getToken();
+  const token = await getAuthToken();
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
   const response = await fetch(`${API_BASE}${path}`, { headers });

@@ -55,7 +55,11 @@ export default function RegisterScreen({ navigation }: Props) {
     return next;
   };
 
-  const set = (key: keyof Values) => (text: string) => setValues((prev) => ({ ...prev, [key]: text }));
+  const set = (key: keyof Values) => (text: string) => {
+    setValues((prev) => ({ ...prev, [key]: text }));
+    if (serverError) setServerError('');
+    if (errors[key]) setErrors((prev) => ({ ...prev, [key]: undefined }));
+  };
 
   const handleSubmit = async () => {
     setServerError('');
@@ -69,10 +73,15 @@ export default function RegisterScreen({ navigation }: Props) {
           firstName: values.firstName.trim(),
           lastName: values.lastName.trim(),
           email: values.email.trim(),
+          password: values.password,
         })
       ).unwrap();
     } catch (err) {
-      setServerError(typeof err === 'string' ? err : 'We could not create the account. Try again.');
+      const message = typeof err === 'string' ? err : err instanceof Error && err.message ? err.message : 'We could not create the account. Try again.';
+      setServerError(message);
+      if (/already exists|already registered/i.test(message)) {
+        setErrors((prev) => ({ ...prev, email: message }));
+      }
     }
   };
 

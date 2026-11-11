@@ -46,11 +46,20 @@ export const authApi = {
   devLogin: (email: string, password?: string) =>
     apiFetch<DevLoginResponse>('/auth/dev-login', { method: 'POST', body: { email, password } }),
 
-  register: (params: { firstName: string; lastName: string; email: string; firebase_uid: string }) =>
+  login: (params: { idToken?: string; firebaseUid?: string }) =>
+    apiFetch<DevLoginResponse>('/auth/login', {
+      method: 'POST',
+      body: { id_token: params.idToken ?? null, firebase_uid: params.firebaseUid ?? null },
+    }),
+
+  config: () => apiFetch<{ firebase_enabled: boolean; dev_login_enabled: boolean }>('/auth/config'),
+
+  register: (params: { firstName: string; lastName: string; email: string; firebase_uid?: string; idToken?: string }) =>
     apiFetch<UserOut>('/auth/register', {
       method: 'POST',
       body: {
-        firebase_uid: params.firebase_uid,
+        firebase_uid: params.firebase_uid ?? null,
+        id_token: params.idToken ?? null,
         first_name: params.firstName,
         last_name: params.lastName,
         email: params.email,

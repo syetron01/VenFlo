@@ -4,7 +4,8 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { ActivityIndicator, View } from 'react-native';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import { fetchProfile, logout, setBootstrapped } from '../store/authSlice';
-import { getToken, setUnauthorizedHandler } from '../api/client';
+import { getToken, setTokenProvider, setUnauthorizedHandler } from '../api/client';
+import { getFreshFirebaseToken } from '../config/firebase';
 import { LANDSCAPE_ROUTES, lockPortrait } from '../utils/orientation';
 import { useTheme } from '../theme/ThemeProvider';
 import AuthStack from './AuthStack';
@@ -37,7 +38,9 @@ export default function RootNavigator() {
   const navigationRef = useNavigationContainerRef();
 
   useEffect(() => {
+    setTokenProvider(getFreshFirebaseToken);
     setUnauthorizedHandler(() => dispatch(logout()));
+    return () => setTokenProvider(null);
   }, [dispatch]);
 
   useEffect(() => {
@@ -83,11 +86,15 @@ export default function RootNavigator() {
     >
       <Stack.Navigator screenOptions={{ headerShown: false }}>
         {isAuthenticated ? (
-          <Stack.Screen name="App" component={AppTabs} />
+          <>
+            <Stack.Screen name="App" component={AppTabs} />
+            {/* Settings is authenticated-only, so logging out while it is open
+                removes the route and falls back to the Auth screen. */}
+            <Stack.Screen name="Settings" component={SettingsStack} />
+          </>
         ) : (
           <Stack.Screen name="Auth" component={AuthStack} />
         )}
-        <Stack.Screen name="Settings" component={SettingsStack} />
         <Stack.Screen name="ShareViewer" component={ShareViewerScreen} />
       </Stack.Navigator>
     </NavigationContainer>

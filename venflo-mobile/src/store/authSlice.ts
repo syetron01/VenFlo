@@ -1,6 +1,12 @@
 import { createAsyncThunk, createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import { authApi } from '../api/endpoints';
 import { clearToken, setToken } from '../api/client';
+import {
+  firebaseSignIn,
+  firebaseSignOut,
+  firebaseSignUp,
+  isFirebaseConfigured,
+} from '../config/firebase';
 import type { UserOut, UserPreferences } from '../api/types';
 
 interface AuthState {
@@ -24,11 +30,19 @@ export const loginUser = createAsyncThunk(
   'auth/loginUser',
   async (params: { email: string; password?: string }, { rejectWithValue }) => {
     try {
-      const data = await authApi.devLogin(params.email, params.password);
+      let data;
+      let mode: 'firebase' | 'session' = 'session';
+      if (isFirebaseConfigured) {
+        const { idToken } = await firebaseSignIn(params.email, params.password ?? '');
+        data = await authApi.login({ idToken });
+        mode = 'firebase';
+      } else {
+        data = await authApi.devLogin(params.email, params.password);
+      }
       if (data.requires_2fa || !data.token) {
         throw new Error('Admin accounts must complete sign-in in the web app.');
       }
-      await setToken(data.token);
+      await setToken(data.token, mode);
       return data.user;
     } catch (err) {
       return rejectWithValue((err as Error).message);
@@ -38,14 +52,30 @@ export const loginUser = createAsyncThunk(
 
 export const registerUser = createAsyncThunk(
   'auth/registerUser',
-  async (params: { firstName: string; lastName: string; email: string }, { rejectWithValue }) => {
+  async (params: { firstName: string; lastName: string; email: string; password?: string }, { rejectWithValue }) => {
     try {
-      // Dev mode: generate a deterministic Firebase UID client-side, exactly
-      // as venflo-web's registerUser thunk does — there is no real Firebase
-      // sign-up step to obtain a real one from yet.
+      if (isFirebaseConfigured) {
+        const displayName = `${params.firstName} ${params.lastName}`.trim();
+        const { user: fbUser, idToken } = await firebaseSignUp(params.email, params.password ?? '', displayName);
+        try {
+          const user = await authApi.register({
+            firstName: params.firstName,
+            lastName: params.lastName,
+            email: params.email,
+            firebase_uid: fbUser.uid,
+            idToken,
+          });
+          await setToken(idToken, 'firebase');
+          return user;
+        } catch (err) {
+          await fbUser.delete().catch(() => {});
+          throw err;
+        }
+      }
+      // Dev mode: generate a deterministic Firebase UID client-side when Firebase is not configured.
       const firebase_uid = `dev-uid-${Date.now()}`;
       const user = await authApi.register({ ...params, firebase_uid });
-      await setToken(firebase_uid);
+      await setToken(firebase_uid, 'session');
       return user;
     } catch (err) {
       return rejectWithValue((err as Error).message);
@@ -103,6 +133,7 @@ const authSlice = createSlice({
       state.status = 'idle';
       state.error = null;
       clearToken();
+      firebaseSignOut().catch(() => {});
     },
     setBootstrapped(state) {
       state.bootstrapped = true;

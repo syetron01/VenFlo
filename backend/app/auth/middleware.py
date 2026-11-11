@@ -13,6 +13,7 @@ Usage:
 
 import os
 import json
+from pathlib import Path
 from fastapi import Depends, HTTPException, status, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,13 +25,29 @@ from database import get_db
 
 # Firebase Admin SDK — lazy init (works in dev without credentials for testing)
 _firebase_app = None
+_BACKEND_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _resolve_credentials_path(raw_path: str) -> str:
+    if not raw_path:
+        return ""
+    candidate = Path(raw_path)
+    if candidate.exists():
+        return str(candidate)
+    rel = _BACKEND_ROOT / raw_path
+    if rel.exists():
+        return str(rel)
+    return raw_path
+
 
 def _get_firebase_auth():
     """Lazy-init Firebase Admin SDK.
 
-    Falls back to a no-op in dev mode — but NEVER in production. The dev
-    fallback treats the bearer token as the user's UID verbatim, so allowing
-    it to engage in production would mean no authentication at all.
+    Supports either an inline JSON string (``FIREBASE_CREDENTIALS_JSON``) or
+    a file path (``FIREBASE_CREDENTIALS``). Falls back to a no-op in dev mode
+    — but NEVER in production. The dev fallback treats the bearer token as the
+    user's UID verbatim, so allowing it to engage in production would mean no
+    authentication at all.
     """
     global _firebase_app
     if _firebase_app is not None:
@@ -40,12 +57,29 @@ def _get_firebase_auth():
     # .env file into the Settings object and are never exported to os.environ,
     # so os.getenv("FIREBASE_CREDENTIALS") always returned "" and silently
     # forced every deployment into the dev bypass below.
-    creds_path = settings.FIREBASE_CREDENTIALS or os.getenv("FIREBASE_CREDENTIALS", "")
+    creds_json = settings.FIREBASE_CREDENTIALS_JSON or os.getenv("FIREBASE_CREDENTIALS_JSON", "")
+    creds_path = _resolve_credentials_path(
+        settings.FIREBASE_CREDENTIALS or os.getenv("FIREBASE_CREDENTIALS", "")
+    )
+
+    if creds_json.strip():
+        import firebase_admin
+        from firebase_admin import credentials
+        try:
+            _firebase_app = firebase_admin.get_app()
+        except ValueError:
+            cred = credentials.Certificate(json.loads(creds_json))
+            _firebase_app = firebase_admin.initialize_app(cred)
+        return _firebase_app
+
     if creds_path and os.path.exists(creds_path):
         import firebase_admin
         from firebase_admin import credentials
-        cred = credentials.Certificate(creds_path)
-        _firebase_app = firebase_admin.initialize_app(cred)
+        try:
+            _firebase_app = firebase_admin.get_app()
+        except ValueError:
+            cred = credentials.Certificate(creds_path)
+            _firebase_app = firebase_admin.initialize_app(cred)
         return _firebase_app
 
     if settings.ENV == "production":
@@ -58,6 +92,47 @@ def _get_firebase_auth():
 
     # Dev fallback — no Firebase, tokens are accepted as-is
     return None
+
+
+def is_firebase_configured() -> bool:
+    """Return True when Firebase Admin SDK is initialized and verifying ID tokens."""
+    return _get_firebase_auth() is not None
+
+
+def get_firebase_auth_module():
+    """Return ``firebase_admin.auth`` when Firebase is configured, else ``None``."""
+    if _get_firebase_auth() is None:
+        return None
+    from firebase_admin import auth as firebase_auth
+    return firebase_auth
+
+
+def verify_firebase_token(token: str, check_revoked: bool = True) -> dict:
+    """Verify a Firebase ID token and return its decoded claims.
+
+    Raises HTTP 401 when the token is invalid, expired, or revoked.
+    """
+    fb_auth = get_firebase_auth_module()
+    if fb_auth is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Firebase authentication is not configured on this server.",
+        )
+    try:
+        return fb_auth.verify_id_token(token, check_revoked=check_revoked)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        revoked_err = getattr(fb_auth, "RevokedIdTokenError", None)
+        if revoked_err and isinstance(exc, revoked_err):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session has been revoked. Please sign in again.",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired token",
+        )
 
 
 security = HTTPBearer(auto_error=False)
@@ -92,17 +167,13 @@ async def get_current_user(
         # not be laundered into a misleading "invalid token" 401.
         fb = _get_firebase_auth()
 
-        try:
-            if fb is not None:
-                from firebase_admin import auth as firebase_auth
-                decoded = firebase_auth.verify_id_token(token)
-                firebase_uid = decoded.get("uid")
-            else:
-                # Dev mode only (ENV != production, enforced above) — treat the
-                # token as the Firebase UID directly.
-                firebase_uid = token
-        except Exception:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
+        if fb is not None:
+            decoded = verify_firebase_token(token, check_revoked=True)
+            firebase_uid = decoded.get("uid")
+        else:
+            # Dev mode only (ENV != production, enforced above) — treat the
+            # token as the Firebase UID directly.
+            firebase_uid = token
 
         if not firebase_uid:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not extract user from token")

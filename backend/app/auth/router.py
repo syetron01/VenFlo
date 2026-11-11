@@ -1,19 +1,27 @@
 """
-Auth endpoints — register, login, profile, preferences.
+Auth endpoints — register, login, profile, preferences, Firebase token verification.
 Prefix: /auth
 """
 
 import json
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, EmailStr
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import func, select
 from app.models import User
 from app.schemas import (
     UserOut, UserUpdate, PreferencesUpdate,
 )
-from app.auth.middleware import get_current_user, require_admin
+from app.auth.middleware import (
+    get_current_user,
+    get_firebase_auth_module,
+    is_firebase_configured,
+    require_admin,
+    security,
+    verify_firebase_token,
+)
 from app.auth.security import (
     accepted_time_codes, issue_challenge, issue_session,
     password_matches, read_challenge,
@@ -24,16 +32,20 @@ from database import get_db
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
+PLACEHOLDER_UID_PREFIXES = ("firebase-uid-", "dev-uid-", "invite-")
+
 
 class RegisterBody(BaseModel):
-    firebase_uid: str
+    firebase_uid: str | None = None
+    id_token: str | None = None
     first_name: str
     last_name: str
     email: EmailStr
 
 
 class LoginBody(BaseModel):
-    firebase_uid: str
+    firebase_uid: str | None = None
+    id_token: str | None = None
 
 
 class DevLoginBody(BaseModel):
@@ -58,25 +70,71 @@ class TokenResponse(BaseModel):
     user: UserOut
 
 
+# ---- Auth capabilities ----
+@router.get("/config")
+async def auth_config():
+    """Report which authentication modes are active on this server."""
+    return {
+        "firebase_enabled": is_firebase_configured(),
+        "dev_login_enabled": settings.ENV != "production",
+    }
+
+
 # ---- Register ----
 @router.post("/register", response_model=UserOut, status_code=201)
 async def register(
     body: RegisterBody,
+    credentials: HTTPAuthorizationCredentials | None = Depends(security),
     db: AsyncSession = Depends(get_db),
 ):
-    """Create a new planner account. The Firebase UID comes from the client after Firebase sign-up."""
-    existing = await db.execute(select(User).where(User.User_Email == str(body.email)))
+    """Create a new planner account backed by a Firebase Auth user."""
+    email_norm = str(body.email).strip().lower()
+
+    if is_firebase_configured():
+        token = (credentials.credentials if credentials else None) or body.id_token
+        if not token:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Firebase ID token required for registration.",
+            )
+        decoded = verify_firebase_token(token, check_revoked=False)
+        firebase_uid = decoded.get("uid")
+        if not firebase_uid:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Could not extract user from token.",
+            )
+        token_email = (decoded.get("email") or "").strip().lower()
+        if token_email and token_email != email_norm:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Email does not match the authenticated Firebase account.",
+            )
+    else:
+        firebase_uid = body.firebase_uid or (credentials.credentials if credentials else None)
+        if not firebase_uid:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="firebase_uid is required when Firebase is not configured.",
+            )
+
+    existing = await db.execute(select(User).where(func.lower(User.User_Email) == email_norm))
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="Email already registered")
 
+    existing_uid = await db.execute(select(User).where(User.User_FirebaseUID == firebase_uid))
+    if existing_uid.scalar_one_or_none():
+        raise HTTPException(status_code=409, detail="Firebase account already registered")
+
     user = User(
-        User_FirebaseUID=body.firebase_uid,
-        User_FirstName=body.first_name,
-        User_LastName=body.last_name,
-        User_Email=str(body.email),
+        User_FirebaseUID=firebase_uid,
+        User_FirstName=body.first_name.strip(),
+        User_LastName=body.last_name.strip(),
+        User_Email=str(body.email).strip(),
         User_Type="planner",
         User_Tier="free",
         User_Status="active",
+        User_LastLogin=datetime.now(timezone.utc),
         User_Preferences={
             "language": "en", "timezone": "Asia/Manila",
             "dateFormat": "Mon D, YYYY", "units": "metric",
@@ -90,26 +148,99 @@ async def register(
     await db.flush()
     write_log(db, severity="info", module="Account", event="Account created",
               source=user.User_ID, subject=user.User_ID,
-              detail="Self-registered via web as Event Planner")
+              detail="Self-registered via Firebase Auth as Event Planner" if is_firebase_configured() else "Self-registered via web as Event Planner")
     await db.commit()
     await db.refresh(user)
     return _user_to_response(user)
 
 
 # ---- Login ----
-@router.post("/login", response_model=UserOut)
+@router.post("/login", response_model=DevLoginResponse)
 async def login(
-    body: LoginBody,
+    body: LoginBody | None = Body(default=None),
+    credentials: HTTPAuthorizationCredentials | None = Depends(security),
     db: AsyncSession = Depends(get_db),
 ):
-    """Verify the user exists after Firebase authentication."""
-    result = await db.execute(select(User).where(User.User_FirebaseUID == body.firebase_uid))
-    user = result.scalar_one_or_none()
+    """Authenticate an existing VenFlo account using a verified Firebase ID token.
+
+    For pre-existing or seeded demo accounts whose ``User_FirebaseUID`` still
+    holds a placeholder prefix (``firebase-uid-``, ``dev-uid-``, ``invite-``),
+    or when the Firebase token carries a verified email matching ``User_Email``,
+    this endpoint automatically links the real Firebase UID on first sign-in.
+    """
+    if is_firebase_configured():
+        token = (credentials.credentials if credentials else None) or (body.id_token if body else None)
+        if not token:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Firebase ID token required.",
+            )
+        decoded = verify_firebase_token(token, check_revoked=True)
+        firebase_uid = decoded.get("uid")
+        if not firebase_uid:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Could not extract user from token.",
+            )
+        token_email = (decoded.get("email") or "").strip().lower()
+        email_verified = bool(decoded.get("email_verified"))
+
+        result = await db.execute(select(User).where(User.User_FirebaseUID == firebase_uid))
+        user = result.scalar_one_or_none()
+
+        if user is None and token_email:
+            email_result = await db.execute(select(User).where(func.lower(User.User_Email) == token_email))
+            candidate = email_result.scalar_one_or_none()
+            if candidate is not None and (
+                email_verified or candidate.User_FirebaseUID.startswith(PLACEHOLDER_UID_PREFIXES)
+            ):
+                old_uid = candidate.User_FirebaseUID
+                candidate.User_FirebaseUID = firebase_uid
+                write_log(
+                    db,
+                    severity="info",
+                    module="Account",
+                    event="Firebase UID linked",
+                    source=candidate.User_ID,
+                    subject=candidate.User_ID,
+                    detail=f"Linked {old_uid} -> {firebase_uid}",
+                )
+                user = candidate
+
+        issued_token = token
+    else:
+        if settings.ENV == "production":
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Firebase authentication is not configured.",
+            )
+        firebase_uid = (body.firebase_uid if body else None) or (credentials.credentials if credentials else None)
+        if not firebase_uid:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="firebase_uid is required.",
+            )
+        result = await db.execute(select(User).where(User.User_FirebaseUID == firebase_uid))
+        user = result.scalar_one_or_none()
+        issued_token = firebase_uid
+
     if not user:
         raise HTTPException(status_code=404, detail="Account not found. Please register first.")
     if user.User_Status == "blocked":
         raise HTTPException(status_code=403, detail="Account is blocked.")
-    return _user_to_response(user)
+
+    if user.User_Type == "admin":
+        await db.commit()
+        return DevLoginResponse(
+            requires_2fa=True,
+            challenge_token=issue_challenge(user.User_ID),
+            user=_user_to_response(user),
+        )
+
+    user.User_LastLogin = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(user)
+    return DevLoginResponse(token=issued_token, requires_2fa=False, user=_user_to_response(user))
 
 
 # ---- Dev Login (no Firebase required) ----
@@ -118,7 +249,7 @@ async def dev_login(
     body: DevLoginBody,
     db: AsyncSession = Depends(get_db),
 ):
-    """Sign in without Firebase.
+    """Sign in without Firebase in local development.
 
     Non-admin accounts keep the original email-only path. The admin account
     requires the configured password and then a second step: the clock code
@@ -128,7 +259,7 @@ async def dev_login(
         raise HTTPException(
             status_code=404, detail="Not found."
         )
-    result = await db.execute(select(User).where(User.User_Email == body.email))
+    result = await db.execute(select(User).where(func.lower(User.User_Email) == body.email.strip().lower()))
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=404, detail="Account not found. Please register first.")
@@ -157,9 +288,6 @@ async def verify_time_code(
     db: AsyncSession = Depends(get_db),
 ):
     """Second step for admin sign-in: validate the current clock code."""
-    if settings.ENV == "production":
-        raise HTTPException(status_code=404, detail="Not found.")
-
     user_id = read_challenge(body.challenge_token)
     if user_id is None:
         raise HTTPException(
@@ -250,7 +378,7 @@ async def change_password():
     """The admin password is configuration in this build, not database state."""
     raise HTTPException(
         status_code=501,
-        detail="The admin password is set with the ADMIN_PASSWORD environment variable. Change it there and redeploy.",
+        detail="Planner passwords are managed via Firebase Auth; the admin password is set via ADMIN_PASSWORD.",
     )
 
 
@@ -305,25 +433,44 @@ async def upgrade_tier(
     return {"detail": "Upgraded to premium", "tier": "premium"}
 
 
-# ---- Sessions (not implemented — needs real session tracking via Firebase) ----
-# These previously returned a fabricated device and location ("Chrome on
-# Windows", "Mandaue City, PH") and a success message for a revoke that did
-# nothing. Inventing session data in a security surface is worse than having
-# none, so both now report their true state.
+# ---- Sessions (Firebase refresh token revocation) ----
 @router.get("/me/sessions")
 async def list_sessions(current_user: User = Depends(get_current_user)):
     raise HTTPException(
         status_code=501,
-        detail="Session tracking is not implemented yet.",
+        detail="Per-device session listing is not supported; use Revoke All Sessions to sign out all devices.",
     )
 
 
 @router.delete("/me/sessions")
-async def revoke_sessions(current_user: User = Depends(get_current_user)):
-    raise HTTPException(
-        status_code=501,
-        detail="Session revocation is not implemented yet.",
+async def revoke_sessions(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    fb_auth = get_firebase_auth_module()
+    if fb_auth is None:
+        raise HTTPException(
+            status_code=501,
+            detail="Session revocation requires Firebase Auth to be configured.",
+        )
+    try:
+        fb_auth.revoke_refresh_tokens(current_user.User_FirebaseUID)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Could not revoke Firebase sessions: {exc}",
+        )
+    write_log(
+        db,
+        severity="info",
+        module="Account",
+        event="Sessions revoked",
+        source=current_user.User_ID,
+        subject=current_user.User_ID,
+        detail="Revoked all Firebase refresh tokens",
     )
+    await db.commit()
+    return {"detail": "All active sessions have been revoked."}
 
 
 # ---- Helper ----

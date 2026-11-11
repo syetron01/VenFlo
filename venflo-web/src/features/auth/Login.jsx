@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { loginUser, verify2FA, logout } from '../../store/authSlice';
+import { isFirebaseConfigured, firebaseResetPassword } from '../../config/firebase';
 import AdminTwoFactor from '../admin/AdminTwoFactor';
 import {
   AuthShell, RejectStamp, TextField, PasswordField, Submit, useFieldIds,
@@ -14,6 +15,27 @@ const FACTS = [
   { term: 'Sheet', value: 'A-01 / ACCESS', sheet: true },
 ];
 
+const DEMO_ACCOUNTS = [
+  {
+    label: 'Maria Santos',
+    tag: 'Premium',
+    email: 'planner@venflo.com',
+    password: 'password123',
+  },
+  {
+    label: 'Juan Dela Cruz',
+    tag: 'Free',
+    email: 'free@venflo.com',
+    password: 'password123',
+  },
+  {
+    label: 'Carlos Reyes',
+    tag: 'Admin · 2FA',
+    email: 'admin@venflo.com',
+    password: '',
+  },
+];
+
 export default function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -22,6 +44,8 @@ export default function Login() {
   const [submitted, setSubmitted] = useState(false);
   const [serverError, setServerError] = useState('');
   const [resetOpen, setResetOpen] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetStatus, setResetStatus] = useState(null);
 
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -40,8 +64,44 @@ export default function Login() {
   /* Re-validate on every keystroke only after a failed submit, so the form
      never scolds someone who is still typing their first character. */
   const revalidate = (patch) => {
+    setServerError('');
     if (!submitted) return;
     setErrors(validate({ email, password, ...patch }));
+  };
+
+  const applyDemo = (account) => {
+    setServerError('');
+    setErrors({});
+    setEmail(account.email);
+    setPassword(account.password);
+    if (!account.password) {
+      document.getElementById(id.password)?.focus();
+    }
+  };
+
+  const handlePasswordReset = async () => {
+    const target = email.trim();
+    if (!target || !EMAIL_RE.test(target)) {
+      setResetStatus({ tone: 'err', text: 'Enter your email address above first.' });
+      document.getElementById(id.email)?.focus();
+      return;
+    }
+    setResetBusy(true);
+    setResetStatus(null);
+    try {
+      await firebaseResetPassword(target);
+      setResetStatus({
+        tone: 'ok',
+        text: `If an account exists for ${target}, a password reset link has been sent.`,
+      });
+    } catch (err) {
+      setResetStatus({
+        tone: 'err',
+        text: err?.message || 'Could not send reset email.',
+      });
+    } finally {
+      setResetBusy(false);
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -61,7 +121,17 @@ export default function Login() {
       if (result.requires2fa) return;
       navigate(result.user.User_Type === 'admin' ? '/admin' : '/planner', { replace: true });
     } catch (err) {
-      setServerError(typeof err === 'string' ? err : 'We could not sign you in. Try again.');
+      const message = typeof err === 'string'
+        ? err
+        : err?.message || 'We could not sign you in. Try again.';
+      setServerError(message);
+      if (/not a valid email/i.test(message)) {
+        setErrors({ email: message });
+        document.getElementById(id.email)?.focus();
+      } else if (/incorrect email or password|wrong password|invalid credentials|too many sign-in/i.test(message)) {
+        setErrors({ password: 'Check your password, or use Forgot password below.' });
+        document.getElementById(id.password)?.focus();
+      }
     }
   };
 
@@ -137,7 +207,7 @@ export default function Login() {
           <button
             type="button"
             className="au-link"
-            onClick={() => setResetOpen((v) => !v)}
+            onClick={() => { setResetOpen((v) => !v); setResetStatus(null); }}
             aria-expanded={resetOpen}
           >
             Forgot password?
@@ -145,13 +215,53 @@ export default function Login() {
         </div>
 
         {resetOpen && (
-          <p className="au-reset">
-            Self-service reset is not available in this build. Contact your VenFlo
-            administrator to regain access.
-          </p>
+          <div className="au-reset">
+            {isFirebaseConfigured ? (
+              <>
+                <p>Send a Firebase password reset link to the email address entered above.</p>
+                <div className="au-reset-actions">
+                  <button
+                    type="button"
+                    className="au-reset-btn"
+                    onClick={handlePasswordReset}
+                    disabled={resetBusy}
+                  >
+                    {resetBusy ? 'Sending…' : 'Send reset email'}
+                  </button>
+                </div>
+                {resetStatus && (
+                  <p className={`au-note ${resetStatus.tone === 'ok' ? 'au-note--ok' : ''}`}>
+                    {resetStatus.text}
+                  </p>
+                )}
+              </>
+            ) : (
+              <p>
+                Self-service password reset activates when Firebase Web configuration
+                is set. For local dev accounts, contact your VenFlo administrator.
+              </p>
+            )}
+          </div>
         )}
 
         <Submit busy={busy} busyLabel="Logging in…">Log in</Submit>
+
+        <div className="au-demo" aria-label="Demo accounts">
+          <span className="au-demo-label">Demo accounts</span>
+          <div className="au-demo-list">
+            {DEMO_ACCOUNTS.map((acct) => (
+              <button
+                key={acct.email}
+                type="button"
+                className="au-demo-chip"
+                onClick={() => applyDemo(acct)}
+              >
+                <span>{acct.label}</span>
+                <span className="au-demo-tag">{acct.tag}</span>
+              </button>
+            ))}
+          </div>
+        </div>
       </form>
 
       {is2FARequired && currentUser && (

@@ -10,7 +10,7 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, update, delete, or_
 from app.models import User, SystemLog, FireCodeRule, FireCodeRuleVersion
-from app.auth.middleware import get_current_user, require_admin
+from app.auth.middleware import get_current_user, get_firebase_auth_module, require_admin
 from app.notifications.service import notify_regulatory_update
 from app.platform_health import run_platform_health_checks
 from app.system_log import write_log
@@ -85,6 +85,16 @@ async def update_user(
                   module="Manage Accounts", event=f"Account {verb} — '{user.User_Email}'",
                   source=current_user.User_ID, subject=user.User_ID,
                   detail=f"Status {old_status} → {body.User_Status}")
+        fb_auth = get_firebase_auth_module()
+        if fb_auth is not None:
+            try:
+                is_blocked = body.User_Status == "blocked"
+                fb_auth.update_user(user.User_FirebaseUID, disabled=is_blocked)
+                if is_blocked:
+                    fb_auth.revoke_refresh_tokens(user.User_FirebaseUID)
+            except Exception:
+                # Best-effort sync: DB status remains authoritative if the Firebase user is not provisioned yet.
+                pass
     if body.User_Type is not None and body.User_Type != user.User_Type:
         old_type = user.User_Type
         user.User_Type = body.User_Type
@@ -106,6 +116,22 @@ async def update_user(
     return _user_to_response(user)
 
 
+def _provision_firebase_uid(email: str, first_name: str, last_name: str) -> str:
+    """Create or look up the Firebase Auth user when Firebase Admin SDK is configured."""
+    fb_auth = get_firebase_auth_module()
+    if fb_auth is None:
+        return f"invite-{int(datetime.now().timestamp())}"
+    try:
+        return fb_auth.get_user_by_email(str(email)).uid
+    except Exception:
+        fb_user = fb_auth.create_user(
+            email=str(email),
+            display_name=f"{first_name} {last_name}".strip(),
+            email_verified=False,
+        )
+        return fb_user.uid
+
+
 @router.post("/users", status_code=201)
 async def create_user(
     body: AdminUserCreate,
@@ -117,7 +143,7 @@ async def create_user(
         raise HTTPException(status_code=409, detail="Email already registered")
 
     user = User(
-        User_FirebaseUID=f"invite-{int(datetime.now().timestamp())}",
+        User_FirebaseUID=_provision_firebase_uid(body.email, body.first_name, body.last_name),
         User_FirstName=body.first_name,
         User_LastName=body.last_name,
         User_Email=str(body.email),

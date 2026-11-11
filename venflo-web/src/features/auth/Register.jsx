@@ -162,6 +162,7 @@ export default function Register() {
   const set = (key) => (e) => {
     const next = { ...values, [key]: e.target.value };
     setValues(next);
+    setServerError('');
     if (submitted) setErrors(validate(next, agreed));
   };
 
@@ -187,10 +188,16 @@ export default function Register() {
         firstName: values.firstName.trim(),
         lastName: values.lastName.trim(),
         email: values.email.trim(),
+        password: values.password,
       })).unwrap();
       navigate('/planner');
     } catch (err) {
-      setServerError(typeof err === 'string' ? err : 'We could not create the account. Try again.');
+      const message = typeof err === 'string' ? err : err?.message || 'We could not create the account. Try again.';
+      setServerError(message);
+      if (/already exists|already registered/i.test(message)) {
+        setErrors((prev) => ({ ...prev, email: message }));
+        document.getElementById(id.email)?.focus();
+      }
     }
   };
 

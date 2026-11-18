@@ -91,7 +91,7 @@ async def register(
     email_norm = str(body.email).strip().lower()
 
     if is_firebase_configured():
-        token = (credentials.credentials if credentials else None) or body.id_token
+        token = body.id_token or (credentials.credentials if credentials else None)
         if not token:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -169,7 +169,8 @@ async def login(
     this endpoint automatically links the real Firebase UID on first sign-in.
     """
     if is_firebase_configured():
-        token = (credentials.credentials if credentials else None) or (body.id_token if body else None)
+        # The API client may attach a saved session token to the request.
+        token = (body.id_token if body else None) or (credentials.credentials if credentials else None)
         if not token:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,

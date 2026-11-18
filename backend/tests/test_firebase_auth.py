@@ -76,23 +76,29 @@ def make_user(**overrides):
     return SimpleNamespace(**defaults)
 
 
-def test_firebase_login_links_existing_placeholder_account(monkeypatch):
+@pytest.mark.parametrize("body", [None, auth_router.LoginBody(id_token="fb-id-token-1")])
+def test_firebase_login_links_existing_placeholder_account(monkeypatch, body):
     user = make_user(User_ID=4, User_Email="hanmal@gmail.com", User_FirebaseUID="dev-uid-1789475122174")
     db = FakeDB([None, user])
 
     monkeypatch.setattr(auth_router, "is_firebase_configured", lambda: True)
-    monkeypatch.setattr(
-        auth_router,
-        "verify_firebase_token",
-        lambda token, check_revoked=True: {
+
+    def verify_token(token, check_revoked=True):
+        assert token == "fb-id-token-1"
+        assert check_revoked is True
+        return {
             "uid": "real-fb-uid-4",
             "email": "hanmal@gmail.com",
             "email_verified": False,
-        },
-    )
+        }
 
-    creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials="fb-id-token-1")
-    res = asyncio.run(auth_router.login(body=None, credentials=creds, db=db))
+    monkeypatch.setattr(auth_router, "verify_firebase_token", verify_token)
+
+    creds = HTTPAuthorizationCredentials(
+        scheme="Bearer",
+        credentials="stale-session-token" if body else "fb-id-token-1",
+    )
+    res = asyncio.run(auth_router.login(body=body, credentials=creds, db=db))
 
     assert res.requires_2fa is False
     assert res.token == "fb-id-token-1"
@@ -144,21 +150,23 @@ def test_firebase_admin_login_requires_clock_2fa_and_works_in_production(monkeyp
 
 def test_firebase_register_uses_verified_uid_and_rejects_mismatched_email(monkeypatch):
     monkeypatch.setattr(auth_router, "is_firebase_configured", lambda: True)
-    monkeypatch.setattr(
-        auth_router,
-        "verify_firebase_token",
-        lambda token, check_revoked=False: {
+
+    def verify_token(token, check_revoked=False):
+        assert token == "fb-new-token"
+        return {
             "uid": "fb-new-user-1",
             "email": "someone@example.com",
-        },
-    )
+        }
+
+    monkeypatch.setattr(auth_router, "verify_firebase_token", verify_token)
+    stale_credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials="stale-session-token")
 
     with pytest.raises(HTTPException) as exc:
         asyncio.run(
             auth_router.register(
                 auth_router.RegisterBody(
                     firebase_uid="forged-uid",
-                    id_token="tok",
+                    id_token="fb-new-token",
                     first_name="Test",
                     last_name="User",
                     email="other@example.com",
@@ -174,12 +182,12 @@ def test_firebase_register_uses_verified_uid_and_rejects_mismatched_email(monkey
         auth_router.register(
             auth_router.RegisterBody(
                 firebase_uid="forged-uid",
-                id_token="tok",
+                id_token="fb-new-token",
                 first_name="Test",
                 last_name="User",
                 email="someone@example.com",
             ),
-            credentials=None,
+            credentials=stale_credentials,
             db=db_ok,
         )
     )

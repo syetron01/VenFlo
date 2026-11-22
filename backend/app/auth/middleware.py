@@ -15,6 +15,7 @@ import os
 import json
 import logging
 from pathlib import Path
+import anyio
 from fastapi import Depends, HTTPException, status, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -178,7 +179,9 @@ async def get_current_user(
         fb = _get_firebase_auth()
 
         if fb is not None:
-            decoded = verify_firebase_token(token, check_revoked=True)
+            decoded = await anyio.to_thread.run_sync(
+                lambda: verify_firebase_token(token, check_revoked=False)
+            )
             firebase_uid = decoded.get("uid")
         else:
             # Dev mode only (ENV != production, enforced above) — treat the

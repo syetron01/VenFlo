@@ -2,11 +2,13 @@
 VenFlo API — FastAPI application entry point.
 """
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from app.config import settings
 from app.venue_types import StructureValidationError
@@ -105,6 +107,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 # Register routers
 app.include_router(auth_router)
@@ -124,13 +127,18 @@ app.include_router(billing_router)
 app.include_router(realtime_router)
 
 
-@app.middleware('http')
-async def project_change_events(request: Request, call_next):
-    response = await call_next(request)
+async def _publish_mutation_safe(request: Request, response):
     try:
         await publish_mutation(request, response)
     except Exception:
         logger.exception('Could not broadcast saved project change')
+
+
+@app.middleware('http')
+async def project_change_events(request: Request, call_next):
+    response = await call_next(request)
+    if request.method in ('POST', 'PUT', 'PATCH', 'DELETE') and response.status_code < 300:
+        asyncio.create_task(_publish_mutation_safe(request, response))
     return response
 
 

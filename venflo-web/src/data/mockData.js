@@ -416,7 +416,7 @@ export const mockNotifications = [
     Notif_Title: 'Simulation Completed',
     Notif_Message: 'Medical Convention Expo: Flow simulation complete. View heatmap and analytics.',
     Notif_Action: 'View Report',
-    Notif_ActionLink: '/planner/projects/p2/flow-analytics',
+    Notif_ActionLink: '/planner/projects/p2/heatmap',
     Notif_IsRead: true,
     Notif_CreatedAt: '2026-08-07T16:00:00Z',
   },

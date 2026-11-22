@@ -91,8 +91,10 @@ export default function ShareBrief() {
         const active = links[0] || null;
         setLink(active);
         if (active) {
-          await renderQr(`${window.location.origin}${active.share_path}`);
-          await loadSummary(active);
+          await Promise.all([
+            renderQr(`${window.location.origin}${active.share_path}`),
+            loadSummary(active),
+          ]);
         }
       } catch (err) {
         if (!cancelled) setError(err.message || 'Could not load sharing status.');

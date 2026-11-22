@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { Suspense, lazy, useEffect } from 'react';
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { useDispatch } from 'react-redux';
 import { fetchProfile, logout } from './store/authSlice';
@@ -9,36 +9,37 @@ import ThemeSync from './components/ThemeSync';
 import ToastViewport from './components/ToastViewport';
 import PlannerLayout from './layouts/PlannerLayout';
 import AdminLayout from './layouts/AdminLayout';
-import Landing from './features/auth/Landing';
-import Login from './features/auth/Login';
-import Register from './features/auth/Register';
-import TwoFA from './features/auth/TwoFA';
-import Dashboard from './features/planner/Dashboard';
-import ProjectList from './features/planner/ProjectList';
-import UploadVenue from './features/planner/UploadVenue';
-import ReviewConfirm from './features/planner/ReviewConfirm';
-import LayoutEditor from './features/canvas/LayoutEditor';
-import ConstraintAnalysis from './features/compliance/ConstraintAnalysis';
-import Simulation from './features/planner/Simulation';
-import FlowAnalytics from './features/planner/FlowAnalytics';
-import Reports from './features/planner/Reports';
-import RegulationsFireCode from './features/kb/RegulationsFireCode';
-import RegulationsComplianceGuidelines from './features/kb/RegulationsComplianceGuidelines';
-import Notifications from './features/planner/Notifications';
-import AccountSettings from './features/planner/AccountSettings';
-import BillingOverview from './features/planner/BillingOverview';
-import BillingCheckout from './features/planner/BillingCheckout';
-import Preferences from './features/planner/Preferences';
-import ShareBrief from './features/share/ShareBrief';
-import ResponderBrief from './features/share/ResponderBrief';
-import AdminDashboard from './features/admin/AdminDashboard';
-import SystemLogs from './features/admin/SystemLogs';
-import ManageAccounts from './features/admin/ManageAccounts';
-import DisplayManagement from './features/admin/DisplayManagement';
-import FireCodeRules from './features/admin/FireCodeRules';
-import AdminSettings from './features/admin/AdminSettings';
-import AdminProfile from './features/admin/AdminProfile';
 import { ProtectedRoute, PublicRoute } from './features/auth/RouteGuards';
+
+const Landing = lazy(() => import('./features/auth/Landing'));
+const Login = lazy(() => import('./features/auth/Login'));
+const Register = lazy(() => import('./features/auth/Register'));
+const TwoFA = lazy(() => import('./features/auth/TwoFA'));
+const Dashboard = lazy(() => import('./features/planner/Dashboard'));
+const ProjectList = lazy(() => import('./features/planner/ProjectList'));
+const UploadVenue = lazy(() => import('./features/planner/UploadVenue'));
+const ReviewConfirm = lazy(() => import('./features/planner/ReviewConfirm'));
+const LayoutEditor = lazy(() => import('./features/canvas/LayoutEditor'));
+const ConstraintAnalysis = lazy(() => import('./features/compliance/ConstraintAnalysis'));
+const Simulation = lazy(() => import('./features/planner/Simulation'));
+const FlowAnalytics = lazy(() => import('./features/planner/FlowAnalytics'));
+const Reports = lazy(() => import('./features/planner/Reports'));
+const RegulationsFireCode = lazy(() => import('./features/kb/RegulationsFireCode'));
+const RegulationsComplianceGuidelines = lazy(() => import('./features/kb/RegulationsComplianceGuidelines'));
+const Notifications = lazy(() => import('./features/planner/Notifications'));
+const AccountSettings = lazy(() => import('./features/planner/AccountSettings'));
+const BillingOverview = lazy(() => import('./features/planner/BillingOverview'));
+const BillingCheckout = lazy(() => import('./features/planner/BillingCheckout'));
+const Preferences = lazy(() => import('./features/planner/Preferences'));
+const ShareBrief = lazy(() => import('./features/share/ShareBrief'));
+const ResponderBrief = lazy(() => import('./features/share/ResponderBrief'));
+const AdminDashboard = lazy(() => import('./features/admin/AdminDashboard'));
+const SystemLogs = lazy(() => import('./features/admin/SystemLogs'));
+const ManageAccounts = lazy(() => import('./features/admin/ManageAccounts'));
+const DisplayManagement = lazy(() => import('./features/admin/DisplayManagement'));
+const FireCodeRules = lazy(() => import('./features/admin/FireCodeRules'));
+const AdminSettings = lazy(() => import('./features/admin/AdminSettings'));
+const AdminProfile = lazy(() => import('./features/admin/AdminProfile'));
 
 export default function App() {
   const dispatch = useDispatch();
@@ -68,6 +69,7 @@ export default function App() {
     <ErrorBoundary>
     <ThemeSync />
     <ToastViewport />
+    <Suspense fallback={<div className="flex min-h-[40vh] items-center justify-center text-sm text-venflo-text-soft">Loading…</div>}>
     <Routes>
       {/* Public */}
       <Route path="/" element={<PublicRoute><Landing /></PublicRoute>} />
@@ -90,7 +92,7 @@ export default function App() {
         <Route path="projects/:id/editor" element={<LayoutEditor />} />
         <Route path="projects/:id/compliance" element={<ConstraintAnalysis />} />
         <Route path="projects/:id/simulation" element={<Simulation />} />
-        <Route path="projects/:id/flow-analytics" element={<FlowAnalytics />} />
+        <Route path="projects/:id/heatmap" element={<FlowAnalytics />} />
         <Route path="projects/:id/reports" element={<Reports />} />
         <Route path="projects/:id/share" element={<ShareBrief />} />
         <Route path="notifications" element={<Notifications />} />
@@ -116,6 +118,7 @@ export default function App() {
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </Suspense>
     </ErrorBoundary>
   );
 }

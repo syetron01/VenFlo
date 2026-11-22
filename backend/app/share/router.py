@@ -21,6 +21,7 @@ Security posture for the public routes:
 """
 
 import math
+import anyio
 from app.venue_geometry import structural_floor
 from datetime import datetime, timezone
 
@@ -306,14 +307,8 @@ async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
     doors = inputs["doors"]
 
     # ---- exits: coordinates + code compliance per opening
-    exit_rule = await db.execute(
-        select(FireCodeRule).where(
-            FireCodeRule.Frcode_Metric == "Exit_Width_Min",
-            FireCodeRule.Frcode_IsActive == True,  # noqa: E712
-        )
-    )
-    rule = exit_rule.scalar_one_or_none()
-    min_exit_width = float(rule.Frcode_Value) if rule else 0.91
+    exit_rule_val = inputs["rules"].get("Exit_Width_Min")
+    min_exit_width = float(exit_rule_val["value"]) if exit_rule_val else 0.91
 
     exits = []
     for door in doors:
@@ -340,16 +335,9 @@ async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
     occ_class = normalize_occupancy_class(project.Proj_OccupancyClass)
     confirmed = bool(getattr(project, "Proj_OccupancyClassConfirmed", False)) if occ_class else False
     if occ_class:
-        lf_rule = await db.execute(
-            select(FireCodeRule).where(
-                FireCodeRule.Frcode_Metric == "Occupant_Load_Factor",
-                FireCodeRule.Frcode_IsActive == True,  # noqa: E712
-            )
-        )
-        rows = lf_rule.scalars().all()
-        lf = next((r for r in rows if r.Frcode_OccupancyClass == occ_class), None)
+        lf = inputs["rules"].get("Occupant_Load_Factor")
         if lf:
-            load_factor = float(lf.Frcode_Value)
+            load_factor = float(lf["value"])
     max_occupancy = int(floor_area / load_factor) if (load_factor and confirmed) else None
     active_spaces = [s for s in (inputs.get('boundary') or {}).get('architecture', {}).get('spaces', []) if s.get('active') and s.get('use') != 'outdoor']
     multi_space = len(active_spaces) > 1
@@ -358,11 +346,17 @@ async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
         load_factor = None
 
     # ---- evacuation figures from the latest simulation
-    evacuation = await _evacuation_summary(link, db)
+    far = None
+    if link.Far_ID:
+        far_result = await db.execute(
+            select(FlowAnalyticsReport).where(FlowAnalyticsReport.Far_ID == link.Far_ID)
+        )
+        far = far_result.scalar_one_or_none()
+    evacuation = await _evacuation_summary(link, db, far=far)
 
     # ---- live egress route, frozen density grid, read-only item counts
-    _, engine_summary = evaluate_layout(proj_id, inputs)
-    density = await _density_grid(link, db)
+    _, engine_summary = await anyio.to_thread.run_sync(evaluate_layout, proj_id, inputs)
+    density = await _density_grid(link, db, far=far)
     legend = await _legend_summary(proj_id, inputs["placements"], len(exits), db)
     # Artwork is served through the authorized brief, independently of engines.
     artwork_result = await db.execute(
@@ -453,7 +447,7 @@ async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
     }
 
 
-async def _evacuation_summary(link: SharedLink, db: AsyncSession) -> dict:
+async def _evacuation_summary(link: SharedLink, db: AsyncSession, far: FlowAnalyticsReport | None = None) -> dict:
     """RSET and congestion data from the report pinned when the link was published.
 
     Later simulation runs do not rewrite a layout already shared; the
@@ -463,8 +457,7 @@ async def _evacuation_summary(link: SharedLink, db: AsyncSession) -> dict:
     stake a decision on, and the shared layout says so rather than presenting a bare
     RSET.
     """
-    far = None
-    if link.Far_ID:
+    if far is None and link.Far_ID:
         result = await db.execute(
             select(FlowAnalyticsReport).where(FlowAnalyticsReport.Far_ID == link.Far_ID)
         )
@@ -552,17 +545,19 @@ async def _legend_summary(proj_id: int, placements: list[dict],
     }
 
 
-async def _density_grid(link: SharedLink, db: AsyncSession) -> dict | None:
+async def _density_grid(link: SharedLink, db: AsyncSession, far: FlowAnalyticsReport | None = None) -> dict | None:
     """Pinned run heatmap, frozen at publish. None when absent or oversized."""
     if not link.Far_ID:
         return None
-    result = await db.execute(
-        select(FlowAnalyticsReport).where(FlowAnalyticsReport.Far_ID == link.Far_ID)
-    )
-    far = result.scalar_one_or_none()
+    if far is None:
+        result = await db.execute(
+            select(FlowAnalyticsReport).where(FlowAnalyticsReport.Far_ID == link.Far_ID)
+        )
+        far = result.scalar_one_or_none()
     if far is None:
         return None
-    heatmap = load_run_payload(far.Sim_ID).get("heatmap")
+    payload = await anyio.to_thread.run_sync(load_run_payload, far.Sim_ID)
+    heatmap = payload.get("heatmap")
     if not heatmap or len(heatmap.get("grid") or []) > MAX_DENSITY_CELLS:
         return None
     return heatmap

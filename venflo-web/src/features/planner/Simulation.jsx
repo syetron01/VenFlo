@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { memo, useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { Stage, Layer, Group, Text, Circle, Shape, Rect } from 'react-konva';
@@ -70,6 +70,8 @@ function primaryZoneFor(phase, distribution) {
   return 'exit';
 }
 
+const MemoBlueprintVenue = memo(BlueprintVenue);
+
 const SPEED_FACTORS = { '0.5x': 0.5, '1x': 1, '2x': 2, '4x': 4 };
 
 function formatSimTime(seconds) {
@@ -131,6 +133,15 @@ export default function Simulation() {
     }
   };
   const drawnFrameRef = useRef(null);
+  const crowdLayerRef = useRef(null);
+  const stepIndexRef = useRef(stepIndex);
+  if (!playing) stepIndexRef.current = stepIndex;
+  const playheadRef = useRef(playheadSeconds);
+  if (!playing) playheadRef.current = playheadSeconds;
+  const assetsById = useMemo(
+    () => new Map(assets.map((a) => [String(a.Asset_ID), a])),
+    [assets]
+  );
 
   useEffect(() => {
     startSimulationDebug(id);
@@ -189,8 +200,8 @@ export default function Simulation() {
               : 'Visitor counts must be whole people and cannot exceed the population.'
           : scenarioName === 'Circulation & Activity' && activityTotal === 0
             ? activityKeys.length === 0
-              ? 'No destination assets are configured in this layout. Add a service point, browsing stop or gathering point, or choose another scenario to simulate movement.'
-              : 'No visitors assigned. Enter visitors for a placed asset group to simulate movement.' : '';
+              ? 'No activity spots (e.g. food/bar stations, booths, registration desks, restrooms) are on this plan yet. Add one in Layout or switch scenarios to see movement.'
+              : 'No visitors assigned. Enter counts below (or click Distribute evenly) to simulate movement.' : '';
 
   const activityCountsKey = JSON.stringify(configuredActivityCounts);
   useEffect(() => {
@@ -335,36 +346,53 @@ export default function Simulation() {
       return undefined;
     }
     const duration = frameTimes.at(-1);
-    const startSeconds = playheadSeconds ?? (stepIndex ? frameTimes[stepIndex - 1] : 0);
+    const startSeconds = playheadRef.current ?? (stepIndexRef.current ? frameTimes[stepIndexRef.current - 1] : 0);
     if (startSeconds >= duration) {
       simulationDebug('playback.finished', { runId: preparedRunId, stepIndex: frameTimes.length,
         frameCount: frameTimes.length, elapsedSimulationSeconds: duration });
       setPlaying(false);
       return undefined;
     }
-    const startedAt = performance.now();
+    let startedAt = null;
     const speed = SPEED_FACTORS[playbackRate] || 1;
-    let lastFrame = stepIndex;
-    const timer = setInterval(() => {
-      const seconds = Math.min(duration, startSeconds + (performance.now() - startedAt) * speed / 1000);
+    let lastFrame = stepIndexRef.current;
+    let lastUiSync = 0;
+    let rafId = null;
+
+    const tick = (now) => {
+      if (startedAt === null) {
+        startedAt = now;
+        lastUiSync = now;
+      }
+      const seconds = Math.min(duration, startSeconds + (now - startedAt) * speed / 1000);
       const nextFrame = playbackStepAtTime(frameTimes, seconds);
+      playheadRef.current = seconds;
       if (nextFrame !== lastFrame) {
         if (nextFrame < 3 || nextFrame % 25 === 0 || seconds >= duration) {
           simulationDebug('playback.frame-advanced', { runId: preparedRunId, from: lastFrame,
             to: nextFrame, elapsedSimulationSeconds: seconds, visibility: document.visibilityState });
         }
         lastFrame = nextFrame;
-        setStepIndex(nextFrame);
+        stepIndexRef.current = nextFrame;
       }
-      setPlayheadSeconds(seconds);
+      crowdLayerRef.current?.batchDraw();
       if (seconds >= duration) {
-        clearInterval(timer);
+        setStepIndex(lastFrame);
+        setPlayheadSeconds(seconds);
         simulationDebug('playback.finished', { runId: preparedRunId, stepIndex: frameTimes.length,
           frameCount: frameTimes.length, elapsedSimulationSeconds: duration });
         setPlaying(false);
+        return;
       }
-    }, 50);
-    return () => clearInterval(timer);
+      if (now - lastUiSync >= 80) {
+        lastUiSync = now;
+        setStepIndex(lastFrame);
+        setPlayheadSeconds(seconds);
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => { if (rafId != null) cancelAnimationFrame(rafId); };
     // The clock restarts only when playback starts or its rate/recording changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing, playbackRate, frameTimes, preparedRunId]);
@@ -595,21 +623,94 @@ export default function Simulation() {
     recordedArrivalWindow != null && Number(arrivalMinutes) * 60 !== Number(recordedArrivalWindow);
 
   const drawCrowd = (ctx) => {
-    const drawKey = `${preparedRunId}:${stepIndex}:${canvasSize.w}:${canvasSize.h}`;
-    if (drawnFrameRef.current !== drawKey && (stepIndex < 3 || stepIndex % 25 === 0 || stepIndex === totalFrames)) {
+    const activeStep = playing ? stepIndexRef.current : stepIndex;
+    const frames = timesteps?.frames || [];
+    const preparedFrame = timesteps?.prepared_frame || frames[0] || [];
+    const liveSeconds = playing
+      ? (playheadRef.current ?? (activeStep ? frameTimes[activeStep - 1] || 0 : 0))
+      : simSeconds;
+
+    let frameA = !timesteps ? [] : activeStep === 0
+      ? preparedFrame
+      : (frames[Math.min(activeStep - 1, frames.length - 1)] || []);
+    let frameB = frameA;
+    let alpha = 0;
+
+    if (timesteps && frames.length && frameTimes.length) {
+      if (liveSeconds <= frameTimes[0] && frameTimes[0] > 0) {
+        frameA = preparedFrame;
+        frameB = frames[0];
+        alpha = Math.min(1, Math.max(0, liveSeconds / frameTimes[0]));
+      } else {
+        // Binary-search bracketing recorded frames for smooth 60 FPS interpolation.
+        let lo = 0;
+        let hi = frameTimes.length - 1;
+        while (lo < hi) {
+          const mid = (lo + hi + 1) >> 1;
+          if (frameTimes[mid] <= liveSeconds) lo = mid;
+          else hi = mid - 1;
+        }
+        frameA = frames[lo] || preparedFrame;
+        if (lo + 1 < frames.length && frameTimes[lo + 1] > frameTimes[lo]) {
+          frameB = frames[lo + 1];
+          alpha = Math.min(1, Math.max(0, (liveSeconds - frameTimes[lo]) / (frameTimes[lo + 1] - frameTimes[lo])));
+        } else {
+          frameB = frameA;
+          alpha = 0;
+        }
+      }
+    }
+
+    const drawKey = `${preparedRunId}:${activeStep}:${canvasSize.w}:${canvasSize.h}`;
+    if (drawnFrameRef.current !== drawKey && (activeStep < 3 || activeStep % 25 === 0 || activeStep === totalFrames)) {
       drawnFrameRef.current = drawKey;
-      simulationDebug('canvas.draw', { runId: preparedRunId, stepIndex, totalFrames,
-        people: frame.length / 2, sampleCoordinatesM: frame.slice(0, 12),
+      simulationDebug('canvas.draw', { runId: preparedRunId, stepIndex: activeStep, totalFrames,
+        people: frameA.length / 2, sampleCoordinatesM: frameA.slice(0, 12),
         canvasWidthPx: canvasSize.w, canvasHeightPx: canvasSize.h, scalePxPerM: scale });
     }
-    for (let i = 0; i < frame.length; i += 2) {
-      const x = frame[i] * scale;
-      const y = frame[i + 1] * scale;
-      ctx.beginPath();
-      ctx.arc(x, y, 3.2, 0, Math.PI * 2);
-      ctx.fillStyle = isAtZone(frame[i], frame[i + 1]) ? '#1A2B6D' : '#1E8E5A';
-      ctx.fill();
+
+    const atZone = [];
+    const moving = [];
+    const sharedLen = Math.min(frameA.length, frameB.length);
+    const maxStepM = 4.0;
+    for (let i = 0; i < frameA.length; i += 2) {
+      let mx = frameA[i];
+      let my = frameA[i + 1];
+      if (alpha > 0 && i + 1 < sharedLen) {
+        const dx = frameB[i] - mx;
+        const dy = frameB[i + 1] - my;
+        if (dx * dx + dy * dy <= maxStepM * maxStepM) {
+          mx += dx * alpha;
+          my += dy * alpha;
+        } else if (alpha >= 0.5) {
+          mx = frameB[i];
+          my = frameB[i + 1];
+        }
+      }
+      const x = mx * scale;
+      const y = my * scale;
+      if (isAtZone(mx, my)) atZone.push(x, y);
+      else moving.push(x, y);
     }
+
+    const radius = 3.5;
+    const drawBatch = (coords, color) => {
+      if (!coords.length) return;
+      ctx.beginPath();
+      for (let i = 0; i < coords.length; i += 2) {
+        const x = coords[i];
+        const y = coords[i + 1];
+        ctx.moveTo(x + radius, y);
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+      }
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    };
+    drawBatch(moving, '#1E8E5A');
+    drawBatch(atZone, '#1A2B6D');
   };
 
   return (
@@ -623,7 +724,7 @@ export default function Simulation() {
           <div className="text-[19px] font-bold text-venflo-text">Simulation</div>
         </div>
         <div className="flex items-center gap-2.5">
-          <Link to={`/planner/projects/${id}/flow-analytics`} className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-venflo-blue-light">
+          <Link to={`/planner/projects/${id}/heatmap`} className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-venflo-blue-light">
             Continue to Heat Map
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2 6h8M6 2l4 4-4 4" stroke="white" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
           </Link>
@@ -632,23 +733,35 @@ export default function Simulation() {
 
       {/* ===== EVENT BAR ===== */}
       <div className="bg-white border border-venflo-border rounded-xl px-4 py-2.5 flex items-center justify-between mb-3.5 flex-wrap gap-3.5">
-        <div className="flex items-center gap-4 flex-wrap">
-          <div className="flex flex-col gap-[5px]">
-            <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Scenario</label>
-            <select value={scenarioName || ''} onChange={(e) => applyScenario(e.target.value)} disabled={scenarios.length === 0 || isRunning} className="border border-venflo-border rounded-lg px-2.5 py-2 text-[12.5px] text-venflo-text bg-white min-w-[230px] disabled:opacity-60">
+        <div className="flex items-center gap-3.5 flex-wrap min-w-0">
+          <div className="flex items-center gap-2.5">
+            <label htmlFor="sim-scenario-select" className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase shrink-0">Scenario</label>
+            <select id="sim-scenario-select" value={scenarioName || ''} onChange={(e) => applyScenario(e.target.value)} disabled={scenarios.length === 0 || isRunning} className="border border-venflo-border rounded-lg px-2.5 py-1.5 text-[12.5px] font-semibold text-venflo-text bg-white min-w-[210px] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-venflo-blue">
               {scenarios.length === 0 && <option value="">{isFree ? 'Premium scenarios' : 'Loading scenarios…'}</option>}
               {scenarios.map((s) => <option key={s.name} value={s.name}>{s.name}</option>)}
             </select>
           </div>
-          {run && (
-            <div className="text-[11px] text-venflo-text-soft font-semibold">
-              Viewing run: <b className="text-venflo-text">{run.phase}</b>
+
+          {currentScenario && (
+            <div className="hidden md:flex items-center gap-2 text-[11px] text-venflo-text-soft border-l border-venflo-border pl-3.5">
+              <span className="font-semibold text-venflo-text">{validPopulation ? `${population} people` : 'Set population'}</span>
+              <span>·</span>
+              <span>{walkingSpeedMps} m/s</span>
+              {run && (
+                <>
+                  <span>·</span>
+                  <span>Run: <b className="text-venflo-text">{run.phase}</b></span>
+                </>
+              )}
             </div>
           )}
         </div>
-        <div className={`flex items-center gap-[7px] text-[11.5px] font-bold py-[7px] px-3 rounded-[20px] ${playing ? 'bg-venflo-green-tint text-venflo-green' : 'bg-venflo-accent-light text-[#8A6413]'}`}>
-          <span className={`w-[7px] h-[7px] rounded-full ${playing ? 'bg-venflo-green animate-pulse' : 'bg-venflo-accent'}`} />
-          {isRunning ? 'Preparing' : playing ? 'Playing back' : run ? stepIndex > 0 ? 'Paused' : 'Ready to play' : 'Ready to prepare'}
+
+        <div className="flex items-center gap-2.5 ml-auto">
+          <div className={`flex items-center gap-[7px] text-[11.5px] font-bold py-1.5 px-3 rounded-full ${playing ? 'bg-venflo-green-tint text-venflo-green' : 'bg-venflo-accent-light text-[#8A6413]'}`}>
+            <span className={`w-[7px] h-[7px] rounded-full ${playing ? 'bg-venflo-green animate-pulse' : 'bg-venflo-accent'}`} />
+            {isRunning ? 'Preparing' : playing ? 'Playing back' : run ? stepIndex > 0 ? 'Paused' : 'Ready to play' : 'Ready to prepare'}
+          </div>
         </div>
       </div>
 
@@ -668,9 +781,9 @@ export default function Simulation() {
 
             {canvasSize.w > 0 && (
               <Stage width={canvasSize.w} height={canvasSize.h}>
-                <Layer>
+                <Layer listening={false}>
                   <Group x={offsetX} y={offsetY}>
-                    <BlueprintVenue
+                    <MemoBlueprintVenue
                       width={bpWidth} height={bpHeight}
                       doors={bpDoors} windows={bpWindows}
                       columns={resolvedGeometry.columns}
@@ -681,7 +794,7 @@ export default function Simulation() {
                     />
                     {/* Placed assets — read-only */}
                     {(placements[id] || []).map((p) => {
-                      const asset = assets.find((a) => String(a.Asset_ID) === String(p.AsstP_AssetID));
+                      const asset = assetsById.get(String(p.AsstP_AssetID));
                       if (!asset) return null;
                       const w = (p.AsstP_Width || asset.Asset_Dimensions?.width || 1) * scale;
                       const h = (p.AsstP_Height || asset.Asset_Dimensions?.height || 1) * scale;
@@ -690,7 +803,7 @@ export default function Simulation() {
                           {/* Rotation about the asset centre — the crowd engine
                               now routes around the same footprint. */}
                           <AssetFootprint asset={asset} width={w} height={h} rotation={p.AsstP_Rotation || 0}
-                            label={p.AsstP_Label || asset.Asset_Name || ''}>
+                            showLabel={false}>
                             {affectedAssets.has(String(p.AsstP_ID)) && (
                               <Rect width={w} height={h} stroke={layoutBlocked ? '#D33B3B' : '#805000'} strokeWidth={2} dash={[5, 3]} listening={false} />
                             )}
@@ -709,8 +822,12 @@ export default function Simulation() {
                         )}
                       </Group>
                     ))}
-                    {/* Crowd dots — one Shape pass for 600 dots */}
-                    {frame.length > 0 && (
+                  </Group>
+                </Layer>
+                <Layer ref={crowdLayerRef} listening={false}>
+                  <Group x={offsetX} y={offsetY}>
+                    {/* Crowd dots — dedicated layer + batched 2-pass Shape */}
+                    {timesteps && (
                       <Shape listening={false} sceneFunc={drawCrowd} />
                     )}
                   </Group>
@@ -745,42 +862,50 @@ export default function Simulation() {
 
           {/* Playback — one phase's recorded run, not an agenda for the day */}
           <div className="bg-white border border-venflo-border rounded-xl px-4 py-3.5">
-            <button type="button" onClick={handleRun}
-              disabled={isFree || !currentScenario || !configValid || isRunning || layoutBlocked || checkingLayout}
-              aria-describedby={[configMessage && 'simulation-config-message', readiness && 'simulation-readiness'].filter(Boolean).join(' ') || undefined}
-              className="mb-3 w-full rounded-xl bg-venflo-blue border border-venflo-blue py-3.5 text-sm font-bold text-white flex items-center justify-center gap-2 hover:bg-venflo-blue-light cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue">
-              {isRunning && <span className="h-4 w-4 rounded-full border-2 border-white/40 border-t-white motion-safe:animate-spin" aria-hidden="true" />}
-              {isFree ? 'Run Simulation (Premium)' : isRunning ? 'Preparing simulation…' : 'Run Simulation'}
-            </button>
-            {configMessage && <p id="simulation-config-message" className="mb-3 text-xs text-venflo-text-soft">{configMessage}</p>}
+            {configMessage && <p id="simulation-config-message" className="mb-2.5 rounded-lg border border-venflo-border bg-venflo-bg/60 px-3 py-2 text-xs text-venflo-text-soft">{configMessage}</p>}
             {runError && (
               <div role="alert" className="mb-3 rounded-lg border border-[#F3D3D3] bg-venflo-red-tint p-3 text-xs text-venflo-red leading-relaxed">
                 <p>{runError}</p>
                 <Link to={`/planner/projects/${id}/editor`} className="inline-block mt-2 font-semibold underline">Review floor plan</Link>
               </div>
             )}
-            <div className="flex items-center justify-between mb-1">
-              <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Playback</div>
-              <div className="text-[13px] font-bold text-venflo-blue">{formatSimTime(simSeconds)} <span className="text-venflo-text-soft font-semibold">/ {formatSimTime(runSeconds)}</span></div>
+            <div className="flex items-center justify-between gap-3 mb-1.5">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Playback</span>
+                {run && <span className="rounded-full bg-venflo-navy-tint px-2 py-0.5 text-[10.5px] font-semibold text-venflo-blue">{run.phase}</span>}
+              </div>
+              <div className="text-[13px] font-bold tabular-nums text-venflo-blue">{formatSimTime(simSeconds)} <span className="text-venflo-text-soft font-semibold">/ {formatSimTime(runSeconds)}</span></div>
             </div>
-            {run?.stale && <p role="status" className="mb-2 text-sm text-amber-700">Layout changed. Run a new simulation to update playback.</p>}
+            {run?.stale && <p role="status" className="mb-2 text-xs font-semibold text-amber-700">Layout changed. Run a new simulation to update playback.</p>}
             {arrivalPeriodChanged && <p role="status" className="mb-2 text-xs font-semibold text-amber-700">Arrival period changed. Run Simulation again to update this playback.</p>}
-            <p className="text-[10.5px] text-venflo-text-soft mb-2">
+            <p className="text-[11px] text-venflo-text-soft mb-2.5">
               {run
-                ? <>Recorded run of the <b className="text-venflo-text">{run.phase}</b> phase — {formatSimTime(runSeconds)} of simulated time.{run.phase === 'Arrival & Settling' && recordedArrivalWindow != null && <> Arrivals were scheduled across {formatSimTime(Number(recordedArrivalWindow))}.</>} Each phase is simulated on its own; this bar is not an event-day agenda.</>
-                : 'Run a phase to record a playback.'}
+                ? <>Recorded run of the <b className="text-venflo-text">{run.phase}</b> phase — {formatSimTime(runSeconds)} of simulated time.{run.phase === 'Arrival & Settling' && recordedArrivalWindow != null && <> Arrivals were scheduled across {formatSimTime(Number(recordedArrivalWindow))}.</>}</>
+                : 'Configure the scenario and click Run Simulation to record a playback.'}
             </p>
             {stationaryRun && (
               <div role="status" className="mb-3 rounded-lg border border-venflo-accent/30 bg-venflo-accent-light px-3 py-2.5 text-xs leading-relaxed text-venflo-text">
                 <p className="font-bold">No visitors were assigned in this run</p>
                 <p className="mt-1">All {run.integrity.seatedStaticCount} people stayed at their seats or standing positions, so playback has no movement. {activityKeys.length
-                  ? 'Enter a visitor count for a placed asset group and run again.'
-                  : 'Add a destination asset with a service, browsing or gathering behavior, or choose another scenario to simulate movement.'}</p>
+                  ? 'Assign visitor counts in Event Config (or click Distribute evenly) and run again.'
+                  : 'Seating and tables do not attract walking traffic in this scenario — add an activity spot (food/bar station, booth, registration desk, or restroom) or switch scenarios.'}</p>
+                {!activityKeys.length && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <Link to={`/planner/projects/${id}/editor`} className="rounded-md bg-white border border-venflo-border px-2.5 py-1 text-[11px] font-semibold text-venflo-blue hover:bg-venflo-bg">
+                      Open Layout Editor
+                    </Link>
+                    {scenarios.some((s) => s.name === 'Arrival & Settling') && (
+                      <button type="button" onClick={() => applyScenario('Arrival & Settling')} className="rounded-md bg-white border border-venflo-border px-2.5 py-1 text-[11px] font-semibold text-venflo-text hover:bg-venflo-bg">
+                        Switch to Arrival &amp; Settling
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
             <div className="relative h-[18px]">
-              <div className="absolute top-[8px] left-0 right-0 h-1 bg-venflo-border rounded" />
-              <div className="absolute top-[8px] left-0 h-1 bg-venflo-blue rounded" style={{ width: `${runSeconds ? (simSeconds / runSeconds) * 100 : 0}%` }} />
+              <div className="absolute top-[7px] left-0 right-0 h-1.5 bg-venflo-border rounded-full" />
+              <div className="absolute top-[7px] left-0 h-1.5 bg-venflo-blue rounded-full" style={{ width: `${runSeconds ? (simSeconds / runSeconds) * 100 : 0}%` }} />
               <input
                 aria-label="Playback position" disabled={!run || isRunning}
                 type="range" min="0" max={runSeconds || 1} step="any"
@@ -796,6 +921,45 @@ export default function Simulation() {
                 className="absolute top-0 left-0 w-full h-full opacity-0 cursor-pointer"
               />
             </div>
+
+            {/* Transport controls & Playback Rate in one clean bar */}
+            <div className="mt-3 pt-3 border-t border-venflo-border flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <button disabled={!run || isRunning} onClick={() => { simulationDebug('playback.reset', { runId: preparedRunId, from: stepIndex }); setPlaying(false); setStepIndex(0); setPlayheadSeconds(null); }} className="w-9 h-9 rounded-lg border border-venflo-border bg-white flex items-center justify-center cursor-pointer text-venflo-text hover:bg-[#F7F8FC] disabled:opacity-40 disabled:cursor-not-allowed" title="Reset">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M4 12a8 8 0 118 8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><path d="M4 6v6h6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                </button>
+                <button
+                  onClick={() => { simulationDebug(playing ? 'playback.pause' : 'playback.play', { runId: preparedRunId,
+                    stepIndex, totalFrames, playbackRate, simulationSeconds: simSeconds, stationaryRun });
+                    if (stepIndex >= totalFrames) { setStepIndex(0); setPlayheadSeconds(null); } setPlaying(!playing); }}
+                  disabled={!timesteps?.frames?.length || isRunning}
+                  className="w-10 h-10 rounded-full bg-venflo-blue border-none text-white flex items-center justify-center cursor-pointer hover:bg-venflo-blue-light disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue"
+                  title={playing ? 'Pause' : 'Play'}
+                >
+                  {playing ? (
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="white"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg>
+                  ) : (
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="white"><path d="M5 4l14 8-14 8V4z" /></svg>
+                  )}
+                </button>
+                <button disabled={!run || isRunning} onClick={() => { simulationDebug('playback.skip-to-end', { runId: preparedRunId, from: stepIndex, to: totalFrames }); setPlaying(false); setStepIndex(totalFrames); setPlayheadSeconds(null); }} className="w-9 h-9 rounded-lg border border-venflo-border bg-white flex items-center justify-center cursor-pointer text-venflo-text hover:bg-[#F7F8FC] disabled:opacity-40 disabled:cursor-not-allowed" title="Skip to end">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M5 5l10 7-10 7V5z" fill="currentColor"/><rect x="17" y="5" width="2.4" height="14" fill="currentColor"/></svg>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase" title="How fast the recording is replayed. Does not change the simulation.">Speed</label>
+                <div className="flex border border-venflo-border rounded-lg overflow-hidden">
+                  {['0.5x', '1x', '2x', '4x'].map((s) => (
+                    <button key={s} onClick={() => { simulationDebug('playback.rate-changed', { from: playbackRate, to: s, stepIndex }); setPlaybackRate(s); }}
+                      className={`px-2.5 py-1.5 text-[11px] font-bold cursor-pointer border-r border-venflo-border last:border-r-0 ${playbackRate === s ? 'bg-venflo-blue text-white' : 'text-venflo-text-soft hover:bg-[#F7F8FC]'}`}>
+                      {s}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
             {run && <ArrivalOutcome counts={run.arrival} />}
             {run && <RunReliability analytics={run} />}
             {caveats.length > 0 && (
@@ -803,55 +967,24 @@ export default function Simulation() {
                 {caveats.map((c) => <li key={c}>{c}</li>)}
               </ul>
             )}
-          {/* Playback bar */}
-          <div className="mt-4 flex flex-col items-center justify-center gap-4 border-t border-venflo-border pt-4">
-            <div className="flex items-center justify-center gap-3">
-              <button disabled={!run || isRunning} onClick={() => { simulationDebug('playback.reset', { runId: preparedRunId, from: stepIndex }); setPlaying(false); setStepIndex(0); setPlayheadSeconds(null); }} className="w-11 h-11 rounded-xl border border-venflo-border bg-white flex items-center justify-center cursor-pointer text-venflo-text hover:bg-[#F7F8FC] disabled:opacity-40 disabled:cursor-not-allowed" title="Reset">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M4 12a8 8 0 118 8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><path d="M4 6v6h6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
-              </button>
-              <button
-                onClick={() => { simulationDebug(playing ? 'playback.pause' : 'playback.play', { runId: preparedRunId,
-                  stepIndex, totalFrames, playbackRate, simulationSeconds: simSeconds, stationaryRun });
-                  if (stepIndex >= totalFrames) { setStepIndex(0); setPlayheadSeconds(null); } setPlaying(!playing); }}
-                disabled={!timesteps?.frames?.length || isRunning}
-                className="w-14 h-14 rounded-full bg-venflo-blue border-none text-white flex items-center justify-center cursor-pointer hover:bg-venflo-blue-light disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue"
-                title={playing ? 'Pause' : 'Play'}
-              >
-                {playing ? (
-                  <svg width="21" height="21" viewBox="0 0 24 24" fill="white"><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></svg>
-                ) : (
-                  <svg width="21" height="21" viewBox="0 0 24 24" fill="white"><path d="M5 4l14 8-14 8V4z" /></svg>
-                )}
-              </button>
-              <button disabled={!run || isRunning} onClick={() => { simulationDebug('playback.skip-to-end', { runId: preparedRunId, from: stepIndex, to: totalFrames }); setPlaying(false); setStepIndex(totalFrames); setPlayheadSeconds(null); }} className="w-11 h-11 rounded-xl border border-venflo-border bg-white flex items-center justify-center cursor-pointer text-venflo-text hover:bg-[#F7F8FC] disabled:opacity-40 disabled:cursor-not-allowed" title="Skip to end">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M5 5l10 7-10 7V5z" fill="currentColor"/><rect x="17" y="5" width="2.4" height="14" fill="currentColor"/></svg>
-              </button>
-            </div>
-            <div className="flex items-center gap-2">
-              <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase" title="How fast the recording is replayed. Does not change the simulation.">Playback Rate</label>
-              <div className="flex border border-venflo-border rounded-lg overflow-hidden">
-                {['0.5x', '1x', '2x', '4x'].map((s) => (
-                  <button key={s} onClick={() => { simulationDebug('playback.rate-changed', { from: playbackRate, to: s, stepIndex }); setPlaybackRate(s); }}
-                    className={`px-3 py-[7px] text-[11.5px] font-bold cursor-pointer border-r border-venflo-border last:border-r-0 ${playbackRate === s ? 'bg-venflo-blue text-white' : 'text-venflo-text-soft'}`}>
-                    {s}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
           </div>
         </div>
 
-        {/* RIGHT: EVENT CONFIG PANEL (312px) */}
-        <div className="w-full xl:w-[312px] xl:min-w-[312px] bg-white border border-venflo-border rounded-xl flex flex-col overflow-hidden">
-          <div className="px-4 py-3.5 border-b border-venflo-border flex items-center justify-between">
-            <div className="text-[13px] font-bold text-venflo-text">Event Config{currentScenario ? ` — ${currentScenario.name}` : ''}</div>
+        {/* RIGHT: EVENT CONFIG PANEL (320px) */}
+        <div className="w-full xl:w-[320px] xl:min-w-[320px] bg-white border border-venflo-border rounded-xl flex flex-col overflow-hidden">
+          <div className="px-4 py-3 border-b border-venflo-border flex items-center justify-between gap-2">
+            <div className="text-[13px] font-bold text-venflo-text truncate">Event Config</div>
+            {currentScenario && (
+              <span className="shrink-0 rounded-full bg-venflo-navy-tint px-2.5 py-0.5 text-[10.5px] font-semibold text-venflo-blue truncate max-w-[170px]">
+                {currentScenario.name}
+              </span>
+            )}
           </div>
-          <fieldset disabled={isRunning} className="p-4 overflow-y-auto flex-1 min-w-0">
+          <fieldset disabled={isRunning} className="p-3.5 overflow-y-auto flex-1 min-w-0 space-y-3">
             <SimulationReadiness readiness={readiness} projectId={id} checking={checkingLayout} onRecheck={recheckLayout} />
             <SimulationAssetEffects effects={cap?.asset_effects} scenario={currentScenario?.name} overriddenZones={new Set()} />
             {isFree && (
-              <div className="bg-venflo-navy-tint border border-venflo-blue/20 rounded-lg p-3 mb-4 text-[11.5px] leading-relaxed">
+              <div className="bg-venflo-navy-tint border border-venflo-blue/20 rounded-xl p-3 text-[11.5px] leading-relaxed">
                 <div className="font-bold text-venflo-blue mb-1">🔒 Premium feature</div>
                 <div className="text-venflo-text-soft">
                   Crowd simulation and heatmaps are Premium-only. Upgrade to run live crowd trials.
@@ -860,71 +993,138 @@ export default function Simulation() {
             )}
             {currentScenario ? (
               <>
-                <p className="text-[11px] text-venflo-text-soft leading-relaxed mb-3">{currentScenario.note}</p>
-                <label htmlFor="sim-population" className="block text-[11px] font-bold text-venflo-text mb-1">People in this run</label>
-                <input id="sim-population" type="number" min="1" max={cap?.max_simulated_people || 600} step="1"
-                  value={peopleCount} onChange={(e) => changePopulation(e.target.value)}
-                  onFocus={() => { populationDraft.current = { peopleCount, activityCounts, departingCount }; }}
-                  onBlur={() => { populationDraft.current = null; }} disabled={isFree}
-                  className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-xs mb-2" />
-                <p className="text-[10.5px] text-venflo-text-soft mb-3">Project estimate: {cap?.occupancy ?? '—'} · Try any count from 1 to {cap?.max_simulated_people || 600}. Reducing this count also reduces activity totals that exceed it and the number leaving.</p>
-                {scenarioName === 'Arrival & Settling' && (
-                  <>
-                    <label htmlFor="sim-arrival" className="block text-[11px] font-bold text-venflo-text mb-1">Arrival period (minutes)</label>
-                    <input id="sim-arrival" type="number" min="1" max="25" step="1" value={arrivalMinutes}
-                      onChange={(e) => setArrivalMinutes(e.target.value)} disabled={isFree}
-                      className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-xs mb-2" />
-                    <p className="text-[10.5px] text-venflo-text-soft mb-3">People enter throughout this period, then move toward check-in or seats. {validMinutes(arrivalMinutes) && population > 1 && `The last arrival is scheduled near ${formatSimTime(Number(arrivalMinutes) * 60)}. `}Run the simulation again after changing it; playback continues until the last recorded movement.</p>
-                    {infoKeys.map((k) => <p key={k.key} className="text-[10.5px] text-venflo-text-soft mb-2">Check-in: {k.count} placed desk(s).</p>)}
-                  </>
-                )}
-                {scenarioName === 'Circulation & Activity' && (
-                  <>
-                    <div className="text-[11px] font-bold text-venflo-text mb-2">Visitors to placed assets</div>
-                    <p className="text-[10.5px] text-venflo-text-soft mb-2">Enter a visitor count for each group. Each person is assigned to one group.</p>
-                    {activityKeys.map((k) => (
-                      <div key={k.key} className="mb-3">
-                        <label className="flex items-center justify-between gap-2 text-[11px] text-venflo-text">
-                          <span className="font-semibold">{k.label}</span>
-                          <input type="number" min="0" max={population} step="1" value={activityCounts[k.key]}
-                            onChange={(e) => setActivityCounts((prev) => ({ ...prev, [k.key]: e.target.value }))}
-                            disabled={isFree} className="w-20 border border-venflo-border rounded-lg px-2 py-1.5 text-xs" />
-                        </label>
-                        <p className="text-[10.5px] text-venflo-text-soft mt-1">{k.assets.map((asset) => asset.name).join(', ')}. {k.routing}</p>
+                <div className="rounded-xl border border-venflo-border bg-venflo-bg/50 p-3 space-y-3">
+                  <p className="text-[11px] text-venflo-text-soft leading-relaxed">{currentScenario.note}</p>
+
+                  <div className="pt-2.5 border-t border-venflo-border/70">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label htmlFor="sim-population" className="text-[11px] font-bold text-venflo-text">People in this run</label>
+                      <span className="text-[10px] font-semibold text-venflo-text-soft">Est. {cap?.occupancy ?? '—'} · Max {cap?.max_simulated_people || 600}</span>
+                    </div>
+                    <input id="sim-population" type="number" min="1" max={cap?.max_simulated_people || 600} step="1"
+                      value={peopleCount} onChange={(e) => changePopulation(e.target.value)}
+                      onFocus={() => { populationDraft.current = { peopleCount, activityCounts, departingCount }; }}
+                      onBlur={() => { populationDraft.current = null; }} disabled={isFree}
+                      className="w-full border border-venflo-border rounded-lg bg-white px-2.5 py-2 text-xs focus-visible:outline-2 focus-visible:outline-venflo-blue" />
+                  </div>
+
+                  {scenarioName === 'Arrival & Settling' && (
+                    <div className="pt-2.5 border-t border-venflo-border/70 space-y-1.5">
+                      <label htmlFor="sim-arrival" className="block text-[11px] font-bold text-venflo-text">Arrival period (minutes)</label>
+                      <input id="sim-arrival" type="number" min="1" max="25" step="1" value={arrivalMinutes}
+                        onChange={(e) => setArrivalMinutes(e.target.value)} disabled={isFree}
+                        className="w-full border border-venflo-border rounded-lg bg-white px-2.5 py-2 text-xs focus-visible:outline-2 focus-visible:outline-venflo-blue" />
+                      <p className="text-[10.5px] text-venflo-text-soft leading-relaxed">
+                        People enter over this window{validMinutes(arrivalMinutes) && population > 1 ? ` (last arrival near ${formatSimTime(Number(arrivalMinutes) * 60)})` : ''}.
+                      </p>
+                      {infoKeys.map((k) => <p key={k.key} className="text-[10.5px] text-venflo-text-soft">Check-in: {k.count} placed desk(s).</p>)}
+                    </div>
+                  )}
+
+                  {scenarioName === 'Circulation & Activity' && (
+                    <div className="pt-2.5 border-t border-venflo-border/70 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-venflo-text">Visitors to placed assets</span>
+                        {activityKeys.length > 0 && validPopulation && !isFree ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const budget = Math.max(1, Math.round(population * 0.5));
+                              const base = Math.floor(budget / activityKeys.length);
+                              let rem = budget - base * activityKeys.length;
+                              const next = {};
+                              for (const k of activityKeys) {
+                                next[k.key] = String(base + (rem-- > 0 ? 1 : 0));
+                              }
+                              setActivityCounts(next);
+                            }}
+                            className="rounded-md border border-venflo-border bg-white px-2 py-0.5 text-[10.5px] font-semibold text-venflo-blue hover:bg-venflo-navy-tint transition-colors"
+                          >
+                            Distribute evenly
+                          </button>
+                        ) : (
+                          <span className="text-[10px] font-semibold text-venflo-text-soft">{Math.max(0, population - activityTotal)} seated</span>
+                        )}
                       </div>
-                    ))}
-                    {activityKeys.length === 0 && <p className="text-[10.5px] text-venflo-text-soft mb-2">No placed assets are configured as destinations for this scenario.</p>}
-                    <p className="text-[10.5px] text-venflo-text-soft mb-3">{Math.max(0, population - activityTotal)} remain at their seats or standing positions.</p>
-                  </>
-                )}
-                {scenarioName === 'Disperse' && (
-                  <>
-                    <label htmlFor="sim-departing" className="block text-[11px] font-bold text-venflo-text mb-1">People leaving</label>
-                    <input id="sim-departing" type="number" min="0" max={population} step="1" value={departingCount}
-                      onChange={(e) => setDepartingCount(e.target.value)} disabled={isFree}
-                      className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-xs mb-2" />
-                    <label htmlFor="sim-departure" className="block text-[11px] font-bold text-venflo-text mb-1">Departure period (minutes)</label>
-                    <input id="sim-departure" type="number" min="0" max="25" step="1" value={departureMinutes}
-                      onChange={(e) => setDepartureMinutes(e.target.value)} disabled={isFree}
-                      className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-xs mb-2" />
-                    <p className="text-[10.5px] text-venflo-text-soft mb-3">People begin leaving evenly over this period; zero means together.</p>
-                  </>
-                )}
-                {scenarioName === 'Evacuation' && (
-                  <>
-                    <p className="text-[11px] text-venflo-text mb-2">All {population || 0} people are instructed to leave.</p>
-                    <label htmlFor="sim-delay" className="block text-[11px] font-bold text-venflo-text mb-1">Assumed pre-movement delay (seconds)</label>
-                    <input id="sim-delay" type="number" min="0" max="900" step="1" value={preMovementSeconds}
-                      onChange={(e) => setPreMovementSeconds(e.target.value)} disabled={isFree}
-                      className="w-full border border-venflo-border rounded-lg px-2.5 py-2 text-xs mb-2" />
-                    <p className="text-[10.5px] text-venflo-text-soft mb-3">Zero starts movement immediately. This does not model detection, alarm, or smoke.</p>
-                  </>
-                )}
-                <div className="rounded-lg bg-venflo-navy-tint p-3 text-[10.5px] text-venflo-text-soft leading-relaxed">
-                  <b className="text-venflo-text">Preflight</b><br />
-                  {validPopulation ? `${population} people` : `Enter 1–${cap?.max_simulated_people || 600} people`} · {readiness?.ready === false ? 'Layout needs attention' : 'Layout ready'}<br />
-                  {scenarioName === 'Evacuation' ? 'All people leave; delay is assumed.' : scenarioName === 'Circulation & Activity' ? `${activityTotal} active; ${Math.max(0, population - activityTotal)} seated.` : 'Movement timing is an assumption.'}
-                  <br />Walking speed: {walkingSpeedMps} m/s · Run limit: up to 30 minutes.
+                      {activityKeys.map((k) => (
+                        <div key={k.key} className="rounded-lg border border-venflo-border bg-white p-2">
+                          <label className="flex items-center justify-between gap-2 text-[11px] text-venflo-text">
+                            <span className="font-semibold truncate">{k.label}</span>
+                            <input type="number" min="0" max={population} step="1" value={activityCounts[k.key]}
+                              onChange={(e) => setActivityCounts((prev) => ({ ...prev, [k.key]: e.target.value }))}
+                              disabled={isFree} className="w-20 border border-venflo-border rounded-md px-2 py-1 text-xs shrink-0" />
+                          </label>
+                          <p className="text-[10px] text-venflo-text-soft mt-1">{k.assets.map((asset) => asset.name).join(', ')}. {k.routing}</p>
+                        </div>
+                      ))}
+                      {activityKeys.length === 0 && (
+                        <div className="rounded-lg border border-amber-200 bg-amber-50/90 p-2.5 text-[11px] leading-relaxed text-amber-950 space-y-2">
+                          <div className="font-bold">No activity spots on your plan yet</div>
+                          <p className="text-[10.5px] text-amber-900">
+                            This scenario moves guests to spots like food/bar stations, booths, registration desks, or restrooms. Seating and tables alone keep everyone stationary.
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            <Link to={`/planner/projects/${id}/editor`} className="rounded-md border border-amber-300 bg-white px-2.5 py-1 text-[10.5px] font-semibold text-venflo-blue hover:bg-venflo-bg">
+                              Add activity spots in Layout
+                            </Link>
+                            {scenarios.some((s) => s.name === 'Arrival & Settling') && (
+                              <button type="button" onClick={() => applyScenario('Arrival & Settling')} className="rounded-md border border-amber-300 bg-white px-2.5 py-1 text-[10.5px] font-semibold text-amber-950 hover:bg-amber-100">
+                                Switch to Arrival &amp; Settling
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                      <p className="text-[10.5px] text-venflo-text-soft">{Math.max(0, population - activityTotal)} remain at their seats or standing positions.</p>
+                    </div>
+                  )}
+
+                  {scenarioName === 'Disperse' && (
+                    <div className="pt-2.5 border-t border-venflo-border/70 grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label htmlFor="sim-departing" className="block text-[11px] font-bold text-venflo-text mb-1">People leaving</label>
+                        <input id="sim-departing" type="number" min="0" max={population} step="1" value={departingCount}
+                          onChange={(e) => setDepartingCount(e.target.value)} disabled={isFree}
+                          className="w-full border border-venflo-border rounded-lg bg-white px-2.5 py-2 text-xs focus-visible:outline-2 focus-visible:outline-venflo-blue" />
+                      </div>
+                      <div>
+                        <label htmlFor="sim-departure" className="block text-[11px] font-bold text-venflo-text mb-1">Departure period (minutes)</label>
+                        <input id="sim-departure" type="number" min="0" max="25" step="1" value={departureMinutes}
+                          onChange={(e) => setDepartureMinutes(e.target.value)} disabled={isFree}
+                          className="w-full border border-venflo-border rounded-lg bg-white px-2.5 py-2 text-xs focus-visible:outline-2 focus-visible:outline-venflo-blue" />
+                      </div>
+                      <p className="col-span-2 text-[10.5px] text-venflo-text-soft">People begin leaving evenly over this period; 0 means together.</p>
+                    </div>
+                  )}
+
+                  {scenarioName === 'Evacuation' && (
+                    <div className="pt-2.5 border-t border-venflo-border/70 space-y-1.5">
+                      <p className="text-[11px] font-semibold text-venflo-text">All {population || 0} people are instructed to leave.</p>
+                      <label htmlFor="sim-delay" className="block text-[11px] font-bold text-venflo-text">Pre-movement delay (seconds)</label>
+                      <input id="sim-delay" type="number" min="0" max="900" step="1" value={preMovementSeconds}
+                        onChange={(e) => setPreMovementSeconds(e.target.value)} disabled={isFree}
+                        className="w-full border border-venflo-border rounded-lg bg-white px-2.5 py-2 text-xs focus-visible:outline-2 focus-visible:outline-venflo-blue" />
+                      <p className="text-[10.5px] text-venflo-text-soft">Zero starts movement immediately. Does not model alarm or smoke.</p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-xl border border-venflo-blue/15 bg-venflo-navy-tint/70 p-3 text-[10.5px] text-venflo-text-soft space-y-1">
+                  <div className="font-bold text-venflo-text">Preflight</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Crowd</span>
+                    <span className="font-semibold text-venflo-text">{validPopulation ? `${population} people` : `1–${cap?.max_simulated_people || 600}`}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Layout</span>
+                    <span className={`font-semibold ${readiness?.ready === false ? 'text-amber-700' : 'text-venflo-green'}`}>
+                      {readiness?.ready === false ? 'Needs attention' : 'Ready'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Speed / Limit</span>
+                    <span className="font-semibold text-venflo-text">{walkingSpeedMps} m/s · 30 min max</span>
+                  </div>
                 </div>
               </>
             ) : (
@@ -936,8 +1136,19 @@ export default function Simulation() {
             <SimulationCalibration value={calibration} onChange={setCalibration} walkingSpeed={walkingSpeedMps}
               onSpeedChange={(e) => setWalkingSpeedMps(e.target.value)} disabled={isFree} />
           </fieldset>
-          <div className="px-4 py-3.5 border-t border-venflo-border flex flex-col gap-2">
-            <button disabled={isRunning || !run} onClick={clearCrowd} className="w-full bg-venflo-red-tint border border-[#F3D3D3] rounded-lg py-2.5 text-[12.5px] font-bold text-venflo-red cursor-pointer flex items-center justify-center gap-[7px] hover:bg-[#FADEDE] disabled:opacity-40 disabled:cursor-not-allowed">
+          <div className="px-4 py-3.5 border-t border-venflo-border bg-venflo-bg/40 flex flex-col gap-2">
+            <button type="button" onClick={handleRun}
+              disabled={isFree || !currentScenario || !configValid || isRunning || layoutBlocked || checkingLayout}
+              aria-describedby={[configMessage && 'simulation-config-message', readiness && 'simulation-readiness'].filter(Boolean).join(' ') || undefined}
+              className="w-full rounded-xl bg-venflo-blue border border-venflo-blue py-3 text-[13px] font-bold text-white flex items-center justify-center gap-2 shadow-sm hover:bg-venflo-blue-light cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue transition-colors">
+              {isRunning ? (
+                <span className="h-4 w-4 rounded-full border-2 border-white/40 border-t-white motion-safe:animate-spin" aria-hidden="true" />
+              ) : (
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4l14 8-14 8V4z" /></svg>
+              )}
+              {isFree ? 'Run Simulation (Premium)' : isRunning ? 'Preparing simulation…' : 'Run Simulation'}
+            </button>
+            <button disabled={isRunning || !run} onClick={clearCrowd} className="w-full bg-venflo-red-tint border border-[#F3D3D3] rounded-lg py-2 text-[12px] font-bold text-venflo-red cursor-pointer flex items-center justify-center gap-[7px] hover:bg-[#FADEDE] disabled:opacity-40 disabled:cursor-not-allowed">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
               Clear Active Crowd
             </button>

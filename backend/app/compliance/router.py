@@ -439,6 +439,58 @@ def _downhill_path(dist, blocked, gx, gy, cell, start_idx):
     return path
 
 
+def _line_of_sight(p0, p1, blocked, gx, gy, cell, check_endpoint=True):
+    """True when the straight segment from p0 to p1 stays inside unblocked cells."""
+    x0, y0 = p0
+    x1, y1 = p1
+    dx, dy = x1 - x0, y1 - y0
+    seg_len = math.hypot(dx, dy)
+    if seg_len <= 1e-9:
+        return True
+    steps = max(1, int(math.ceil(seg_len / (cell * 0.25))))
+    end_step = steps if check_endpoint else steps - 1
+    for s in range(1, end_step + 1):
+        t = s / steps
+        x = x0 + dx * t
+        y = y0 + dy * t
+        i = int(x / cell)
+        j = int(y / cell)
+        if not (0 <= i < gx and 0 <= j < gy) or blocked[j * gx + i]:
+            return False
+    return True
+
+
+def _smooth_path(points, blocked, gx, gy, cell):
+    """String-pull a grid path using line-of-sight to remove 45-degree dog-legs."""
+    if len(points) <= 2:
+        return list(points)
+    smoothed = [points[0]]
+    anchor = 0
+    last_idx = len(points) - 1
+    while anchor < last_idx:
+        # Walk backwards from the end to find the farthest visible vertex.
+        next_idx = anchor + 1
+        for candidate in range(last_idx, anchor + 1, -1):
+            is_door_end = candidate == last_idx
+            if _line_of_sight(points[anchor], points[candidate], blocked, gx, gy, cell,
+                              check_endpoint=not is_door_end):
+                next_idx = candidate
+                break
+        smoothed.append(points[next_idx])
+        anchor = next_idx
+    return smoothed
+
+
+def _polyline_length(points):
+    """Total Euclidean length of a polyline."""
+    if len(points) < 2:
+        return 0.0
+    return sum(
+        math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1])
+        for i in range(1, len(points))
+    )
+
+
 def _simplify_path(points, tol=0.12):
     """Thin the traced route to a handful of vertices instead of one per cell.
 
@@ -638,7 +690,8 @@ async def _load_engine_inputs(proj_id, db):
 
 
 async def _run_engine(proj_id, db):
-    return _evaluate(proj_id, await _load_engine_inputs(proj_id, db))
+    inputs = await _load_engine_inputs(proj_id, db)
+    return await anyio.to_thread.run_sync(_evaluate, proj_id, inputs)
 
 
 async def load_engine_inputs(proj_id, db):
@@ -955,18 +1008,6 @@ def _evaluate(proj_id, inputs):
                 emit(rule, "critical", ux, uy,
                      f"{unreachable * cs * cs:.1f} sqm of floor area has no walkable route to any exit "
                      f"— placed assets have sealed it off ({rule.Frcode_Section}).")
-            if worst > statutory_unsprinklered_max and worst_idx is not None:
-                is_critical = True
-                wx, wy = _cell_center(worst_idx, gx, cs)
-                emit(rule, "critical", wx, wy,
-                     f"Farthest point is {worst:.1f}m of walking distance from the nearest exit "
-                     f"— exceeds the statutory 46m unsprinklered limit ({rule.Frcode_Section}).")
-            elif worst > conservative_limit and worst_idx is not None:
-                is_warn = True
-                wx, wy = _cell_center(worst_idx, gx, cs)
-                emit(rule, "warning", wx, wy,
-                     f"Farthest walking distance is {worst:.1f}m — exceeds the {conservative_limit:g}m conservative design benchmark, "
-                     f"but within the 46m unsprinklered statutory limit ({rule.Frcode_Section}). Sprinkler coverage verification required for extended distances.")
             if worst_idx is not None:
                 raw_path = _downhill_path(dist, blk, gx, gy, cs, worst_idx)
                 end_x, end_y = raw_path[-1]
@@ -974,7 +1015,8 @@ def _evaluate(proj_id, inputs):
                                  _dist_point_segment(end_x, end_y, *egress_segs[index]))
                 exit_door = exit_doors[exit_index]
                 door_point = _closest_point_on_segment(end_x, end_y, egress_segs[exit_index])
-                path = _simplify_path([*raw_path, door_point])
+                path = _smooth_path([*raw_path, door_point], blk, gx, gy, cs)
+                worst = _polyline_length(path)
                 aisle_rule = rules.get("Aisle_Width_Min")
                 route_width = (_route_min_width(raw_path, floor, blocking_rects,
                                                blocking_obbs, float(aisle_rule.Frcode_Value), cs)
@@ -997,6 +1039,18 @@ def _evaluate(proj_id, inputs):
                     "unreachable_at": travel_unreachable_at,
                     "route_width": route_width,
                 }
+            if worst > statutory_unsprinklered_max and worst_idx is not None:
+                is_critical = True
+                wx, wy = _cell_center(worst_idx, gx, cs)
+                emit(rule, "critical", wx, wy,
+                     f"Farthest point is {worst:.1f}m of walking distance from the nearest exit "
+                     f"— exceeds the statutory 46m unsprinklered limit ({rule.Frcode_Section}).")
+            elif worst > conservative_limit and worst_idx is not None:
+                is_warn = True
+                wx, wy = _cell_center(worst_idx, gx, cs)
+                emit(rule, "warning", wx, wy,
+                     f"Farthest walking distance is {worst:.1f}m — exceeds the {conservative_limit:g}m conservative design benchmark, "
+                     f"but within the 46m unsprinklered statutory limit ({rule.Frcode_Section}). Sprinkler coverage verification required for extended distances.")
             detail = f"Max walking distance {worst:.1f}m"
             if unreachable:
                 detail += f"; {unreachable * cs * cs:.1f} sqm unreachable"
@@ -2014,27 +2068,33 @@ async def _build_resolution(proj_id, db, include=None):
     ext_asset = ext_row.scalars().first()
     inputs["extinguisher_asset_id"] = ext_asset.Asset_ID if ext_asset else None
 
-    _, before = _evaluate(proj_id, inputs)
+    def _solve_resolution():
+        _, before = _evaluate(proj_id, inputs)
 
-    # Layout first, then plan venue/event changes against the corrected room —
-    # a door is only proposed for widening if moving furniture did not already
-    # settle the rule that flagged it.
-    layout, stuck = plan_resolution(inputs, before["checks"], before)
-    after_layout = apply_to_inputs(inputs, layout)
-    _, mid = _evaluate(proj_id, after_layout)
-    consequential = plan_venue_and_event(after_layout, mid["checks"], mid)
+        # Layout first, then plan venue/event changes against the corrected room —
+        # a door is only proposed for widening if moving furniture did not already
+        # settle the rule that flagged it.
+        layout, stuck = plan_resolution(inputs, before["checks"], before)
+        after_layout = apply_to_inputs(inputs, layout)
+        _, mid = _evaluate(proj_id, after_layout)
+        consequential = plan_venue_and_event(after_layout, mid["checks"], mid)
 
-    actions = layout + consequential
-    by_id = {a["id"]: a for a in actions}
-    default_ids = [a["id"] for a in layout]
-    selected_ids = default_ids if include is None else [
-        a["id"] for a in actions if a["id"] in set(include)]
-    selected = [by_id[i] for i in selected_ids]
+        actions = layout + consequential
+        by_id = {a["id"]: a for a in actions}
+        default_ids = [a["id"] for a in layout]
+        selected_ids = default_ids if include is None else [
+            a["id"] for a in actions if a["id"] in set(include)]
+        selected = [by_id[i] for i in selected_ids]
 
-    # The projected score is this engine's verdict on the selected changes, not
-    # an estimate. If the selection does not actually help, the number says so.
-    _, after = _evaluate(proj_id, apply_to_inputs(inputs, selected))
-    _, full = _evaluate(proj_id, apply_to_inputs(inputs, actions))
+        # The projected score is this engine's verdict on the selected changes, not
+        # an estimate. If the selection does not actually help, the number says so.
+        _, after = _evaluate(proj_id, apply_to_inputs(inputs, selected))
+        _, full = _evaluate(proj_id, apply_to_inputs(inputs, actions))
+        return before, layout, stuck, actions, selected_ids, default_ids, selected, after, full
+
+    before, layout, stuck, actions, selected_ids, default_ids, selected, after, full = (
+        await anyio.to_thread.run_sync(_solve_resolution)
+    )
 
     fails_before = {c["rule_id"] for c in before["checks"] if c["status"] == "fail"}
     plan = {

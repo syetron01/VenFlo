@@ -813,13 +813,14 @@ async def list_simulations(
 # ========================================================================
 async def _get_far(run_id, db, user_id):
     """Flow analytics for a run the caller owns (via the run's parent project)."""
-    await get_owned_run(run_id, user_id, db)
+    owned_run = await get_owned_run(run_id, user_id, db)
     result = await db.execute(
         select(FlowAnalyticsReport).where(FlowAnalyticsReport.Sim_ID == run_id)
     )
     far = result.scalar_one_or_none()
     if not far:
         raise HTTPException(status_code=404, detail="Flow analytics not found for this run")
+    far._owned_run = owned_run
     return far
 
 
@@ -837,11 +838,11 @@ async def get_flow_analytics(
 ):
     """FlowAnalyticsReport + heatmap + chart series (+ timesteps for replay)."""
     far = await _get_far(run_id, db, current_user.User_ID)
-    payload = _load_payload(run_id)
+    payload = await anyio.to_thread.run_sync(_load_payload, run_id)
     metrics = payload.get("metrics", {})
     response = _far_to_response(far)
     from app.realtime import layout_signature
-    owned_run = await get_owned_run(run_id, current_user.User_ID, db)
+    owned_run = far._owned_run
     current_inputs = await _load_simulation_inputs(owned_run.Proj_ID, db)
     stored_signature = payload.get('layout_signature')
     response['stale'] = stored_signature != layout_signature(current_inputs)
@@ -900,7 +901,7 @@ async def get_heatmap_data(
 ):
     """The heatmap grid referenced by Far_HeatmapURL."""
     await _get_far(run_id, db, current_user.User_ID)  # 404 if the run has no report
-    payload = _load_payload(run_id)
+    payload = await anyio.to_thread.run_sync(_load_payload, run_id)
     if not payload.get("heatmap"):
         raise HTTPException(status_code=404, detail="Heatmap data not found for this run")
     return payload["heatmap"]

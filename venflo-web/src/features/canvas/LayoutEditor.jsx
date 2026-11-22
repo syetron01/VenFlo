@@ -142,6 +142,15 @@ export default function LayoutEditor() {
   const [dragInvalidId, setDragInvalidId] = useState(null);
   const [pendingDrops,setPendingDrops]=useState([]);
   const pendingDropJobs=useRef(new Set());
+  const draggingPaletteAssetRef = useRef(null);
+  const lastDropSnapKeyRef = useRef(null);
+  const blankDragImageRef = useRef(null);
+  useEffect(() => {
+    if (typeof Image === 'undefined') return;
+    const img = new Image();
+    img.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+    blankDragImageRef.current = img;
+  }, []);
   const interactionOverlayRef = useRef(null);
   const marqueeRef = useRef(null);
   const assetNodesRef = useRef(new Map());
@@ -451,7 +460,9 @@ export default function LayoutEditor() {
     if (!el) return undefined;
     const measure = () => {
       const rect = el.getBoundingClientRect();
-      setCanvasSize({ w: rect.width, h: rect.height });
+      setCanvasSize((prev) =>
+        prev.w === rect.width && prev.h === rect.height ? prev : { w: rect.width, h: rect.height }
+      );
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -587,9 +598,8 @@ export default function LayoutEditor() {
     };
   }, []);
 
-  /** Add an asset at a specific point in metres (from a drop), or centred. */
-  const handleDropFromPalette = async (asset, atX, atY) => {
-    if (historyBusyRef.current) return;
+  /** Compute the exact snapped and collision-resolved footprint for a palette drop. */
+  const resolveDropPlacement = (asset, atX, atY) => {
     const wM = asset.Asset_Dimensions?.width || 1;
     const hM = asset.Asset_Dimensions?.height || 1;
     // Drop point is the cursor, so centre the asset under it. With no point
@@ -598,26 +608,52 @@ export default function LayoutEditor() {
     const rawX = atX != null ? atX - wM / 2 : (blueprint.width - wM) / 2;
     const rawY = atY != null ? atY - hM / 2 : (blueprint.height - hM) / 2;
     const snap = (v) => Math.round(v * 2) / 2;
-    let { x, y } = clampToRoom(snap(rawX), snap(rawY), wM, hM, 0);
+    const snappedX = snap(rawX);
+    const snappedY = snap(rawY);
+    const { x, y } = clampToRoom(snappedX, snappedY, wM, hM, 0);
     const candidate = { x, y, w: wM, h: hM, rotation: 0 };
     const currentPlacements = placementsRef.current || projectPlacements;
     const isClear = fitsVenue(candidate, blueprint)
       && !hasAssetCollision(candidate, currentPlacements, new Set(), 1e-4, placementSize);
-    if (!isClear) {
-      const nextPos = nearestValidPlacement(candidate, blueprint, currentPlacements, new Set(), placementSize);
-      const testNext = { ...candidate, x: nextPos.x, y: nextPos.y };
-      if (fitsVenue(testNext, blueprint) && !hasAssetCollision(testNext, currentPlacements, new Set(), 1e-4, placementSize)) {
-        if (atX != null && (nextPos.x !== x || nextPos.y !== y)) {
-          setGeometryNotice('Shifted to the nearest clear spot to avoid overlapping.');
-        }
-        x = nextPos.x;
-        y = nextPos.y;
-      } else {
-        setGeometryNotice('No clear space available here. Choose a position that does not overlap other assets or venue structure.');
-        return;
-      }
+    if (isClear) {
+      return { x, y, w: wM, h: hM, snappedX, snappedY, valid: true, shifted: false };
     }
-    setGeometryNotice('');
+    const nextPos = nearestValidPlacement(candidate, blueprint, currentPlacements, new Set(), placementSize);
+    const testNext = { ...candidate, x: nextPos.x, y: nextPos.y };
+    if (fitsVenue(testNext, blueprint) && !hasAssetCollision(testNext, currentPlacements, new Set(), 1e-4, placementSize)) {
+      return {
+        x: nextPos.x,
+        y: nextPos.y,
+        w: wM,
+        h: hM,
+        snappedX,
+        snappedY,
+        valid: true,
+        shifted: atX != null && (nextPos.x !== x || nextPos.y !== y),
+      };
+    }
+    return { x, y, w: wM, h: hM, snappedX, snappedY, valid: false, shifted: false };
+  };
+
+  const clearDropPreview = () => {
+    lastDropSnapKeyRef.current = null;
+    interactionOverlayRef.current?.update({ placement: null, measure: null });
+  };
+
+  /** Add an asset at a specific point in metres (from a drop), or centred. */
+  const handleDropFromPalette = async (asset, atX, atY) => {
+    if (historyBusyRef.current) return;
+    const resolved = resolveDropPlacement(asset, atX, atY);
+    if (!resolved.valid) {
+      setGeometryNotice('No clear space available here. Choose a position that does not overlap other assets or venue structure.');
+      return;
+    }
+    if (resolved.shifted) {
+      setGeometryNotice('Shifted to the nearest clear spot to avoid overlapping.');
+    } else {
+      setGeometryNotice('');
+    }
+    const { x, y, w: wM, h: hM } = resolved;
     const pendingId=crypto.randomUUID();
     setPendingDrops(previous=>[...previous,{id:pendingId,asset,x,y,w:wM,h:hM}]);
     let request;
@@ -1292,9 +1328,33 @@ export default function LayoutEditor() {
           onAuxClick={(event) => { if (event.button === 1) event.preventDefault(); }}
           /* Real drop target. The palette advertised "Drag from the Asset
              panel" but was wired to onClick, so dragging did nothing at all. */
-          onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+            const draggedAsset = draggingPaletteAssetRef.current;
+            if (!draggedAsset) return;
+            const point = dropPointToMetres(e);
+            if (point.x == null || point.y == null) return;
+            const wM = draggedAsset.Asset_Dimensions?.width || 1;
+            const hM = draggedAsset.Asset_Dimensions?.height || 1;
+            const snapX = Math.round((point.x - wM / 2) * 2) / 2;
+            const snapY = Math.round((point.y - hM / 2) * 2) / 2;
+            const snapKey = `${draggedAsset.Asset_ID}:${snapX}:${snapY}`;
+            if (lastDropSnapKeyRef.current === snapKey) return;
+            lastDropSnapKeyRef.current = snapKey;
+            const resolved = resolveDropPlacement(draggedAsset, point.x, point.y);
+            interactionOverlayRef.current?.update({
+              placement: { ...resolved, asset: draggedAsset },
+              measure: resolved.valid ? { id: '__drop_preview__', x: resolved.x, y: resolved.y, w: resolved.w, h: resolved.h, rotation: 0 } : null,
+            });
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) clearDropPreview();
+          }}
           onDrop={(e) => {
             e.preventDefault();
+            draggingPaletteAssetRef.current = null;
+            clearDropPreview();
             const roomShape=e.dataTransfer.getData('application/venflo-room');
             if(['square','l','u','t'].includes(roomShape)){
               const point=dropPointToMetres(e);setRightTab('venue');setPanMode(false);
@@ -2088,8 +2148,17 @@ export default function LayoutEditor() {
                         <button key={asset.Asset_ID}
                           draggable
                           onDragStart={(e) => {
+                            draggingPaletteAssetRef.current = asset;
+                            lastDropSnapKeyRef.current = null;
+                            if (blankDragImageRef.current) {
+                              e.dataTransfer.setDragImage?.(blankDragImageRef.current, 0, 0);
+                            }
                             e.dataTransfer.setData('application/venflo-asset', String(asset.Asset_ID));
                             e.dataTransfer.effectAllowed = 'copy';
+                          }}
+                          onDragEnd={() => {
+                            draggingPaletteAssetRef.current = null;
+                            clearDropPreview();
                           }}
                           onClick={() => handleDropFromPalette(asset)}
                           title={`Drag ${asset.Asset_Name} onto the plan, or click to place it in the centre`}

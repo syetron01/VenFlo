@@ -2,6 +2,9 @@ import catalog from '../data/assetArtwork.json';
 import aliases from '../data/assetArtworkAliases.json';
 
 export const ARTWORK_CATALOG = catalog;
+const encodedSvgByKey = new Map(
+  catalog.map(item => [item.key, `data:image/svg+xml;charset=utf-8,${encodeURIComponent(item.svg)}`])
+);
 const byKey = new Map(catalog.map(item => [item.key, item]));
 const byName = new Map(catalog.map(item => [item.name.toLowerCase(), item]));
 const cache = new Map();
@@ -12,7 +15,7 @@ export function resolveArtwork(asset = {}) {
   const key = asset.Asset_ArtworkKey ?? asset.artwork_key;
   const name = (asset.Asset_Name ?? asset.name ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
   const item = key ? byKey.get(key) : byName.get(name) ?? byKey.get(aliases[name]);
-  return item ? { ...item, src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(item.svg)}` } : null;
+  return item ? { ...item, src: encodedSvgByKey.get(item.key) } : null;
 }
 
 export function loadArtwork(src) {

@@ -1,7 +1,7 @@
-import { useState, useMemo, useRef } from 'react';
+import { useEffect, useState, useMemo, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { Link } from 'react-router-dom';
-import { toggleGuidelineItemAsync } from '../../store/complianceSlice';
+import { fetchGuidelines, toggleGuidelineItemAsync } from '../../store/complianceSlice';
 import { IconDownload, IconArrowRight, IconAward } from '../../components/icons/Icons';
 import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
@@ -42,6 +42,10 @@ export default function RegulationsComplianceGuidelines() {
   const dispatch = useDispatch();
   const { guidelineStages, error } = useSelector((s) => s.compliance);
   const { projects } = useSelector((s) => s.projects);
+
+  useEffect(() => {
+    if (guidelineStages.length === 0) dispatch(fetchGuidelines());
+  }, [dispatch, guidelineStages.length]);
 
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');

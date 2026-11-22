@@ -299,9 +299,10 @@ describe('Simulation errors', () => {
         seated_static_count: 3, spawn_failed_count: 0},
       timesteps: {prepared_frame: frame, frames: [frame, frame], frame_times: [0, 0.1], dt: 0.1, stride: 5}});
     renderSimulation();
-    await screen.findByText(/No destination assets are configured/);
+    await screen.findByText(/No activity spots.*food\/bar stations/);
     fireEvent.click(screen.getByRole('button', {name: 'Run Simulation'}));
     expect(await screen.findByText('No visitors were assigned in this run')).toBeInTheDocument();
+    expect(screen.getByRole('link', {name: 'Open Layout Editor'})).toBeInTheDocument();
     expect(screen.getByText(/All 3 people stayed at their seats or standing positions/)).toBeInTheDocument();
     fireEvent.click(screen.getByTitle('Play'));
     await waitFor(() => expect(screen.getByTitle('Play')).toBeEnabled());

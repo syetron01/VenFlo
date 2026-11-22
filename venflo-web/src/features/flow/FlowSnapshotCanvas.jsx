@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
-import { Stage, Layer, Group, Rect, Text, Circle } from 'react-konva';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Stage, Layer, Group, Rect, Shape, Text, Circle } from 'react-konva';
 import BlueprintVenue from '../canvas/BlueprintVenue';
 import { resolveVenueGeometry, venueClip } from '../../utils/venueGeometry';
 import { formatSeconds, heatColor } from './heat';
 import AssetFootprint from '../canvas/AssetFootprint';
+
+const MemoBlueprintVenue = memo(BlueprintVenue);
 
 export default function FlowSnapshotCanvas({
   project,
@@ -33,18 +35,24 @@ export default function FlowSnapshotCanvas({
   const canvasContainerRef = useRef(null);
   const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
   useEffect(() => {
+    const el = canvasContainerRef.current;
+    if (!el) return undefined;
     const measure = () => {
-      if (canvasContainerRef.current) {
-        setCanvasSize({
-          w: canvasContainerRef.current.clientWidth,
-          h: canvasContainerRef.current.clientHeight,
-        });
-      }
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      setCanvasSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
     };
     measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(el);
     window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
+    return () => { observer?.disconnect(); window.removeEventListener('resize', measure); };
   }, []);
+
+  const assetsById = useMemo(
+    () => new Map(assets.map((a) => [String(a.Asset_ID), a])),
+    [assets]
+  );
 
   const totalW = bpWidth + 2.6;
   const totalH = bpHeight + 3.6;
@@ -54,6 +62,40 @@ export default function FlowSnapshotCanvas({
   );
   const offsetX = (canvasSize.w - totalW * scale) / 2 + 1.2 * scale;
   const offsetY = (canvasSize.h - totalH * scale) / 2 + 1.4 * scale;
+
+  const heatmapBuckets = useMemo(() => {
+    if (!heatmapOn || !heatmap?.grid?.length) return null;
+    const buckets = new Map();
+    const cellPx = heatmap.cell * scale;
+    for (let i = 0; i < heatmap.grid.length; i += 1) {
+      const v = heatmap.grid[i];
+      const color = heatColor(heatmap.max > 0 ? v / heatmap.max : 0);
+      if (!color) continue;
+      const cx = i % heatmap.gx;
+      const cy = Math.floor(i / heatmap.gx);
+      let list = buckets.get(color);
+      if (!list) {
+        list = [];
+        buckets.set(color, list);
+      }
+      list.push(cx * cellPx, cy * cellPx);
+    }
+    return { buckets, cellPx };
+  }, [heatmapOn, heatmap, scale]);
+
+  const drawHeatmap = useCallback((ctx) => {
+    if (!heatmapBuckets) return;
+    const { buckets, cellPx } = heatmapBuckets;
+    ctx.save();
+    ctx.globalAlpha = 0.45;
+    for (const [color, coords] of buckets) {
+      ctx.fillStyle = color;
+      for (let i = 0; i < coords.length; i += 2) {
+        ctx.fillRect(coords[i], coords[i + 1], cellPx, cellPx);
+      }
+    }
+    ctx.restore();
+  }, [heatmapBuckets]);
 
   return (
     <div ref={canvasContainerRef} className="flex-1 bg-white border border-venflo-border rounded-xl relative overflow-hidden" style={{ minHeight: '640px' }}>
@@ -68,9 +110,9 @@ export default function FlowSnapshotCanvas({
 
       {canvasSize.w > 0 && (
         <Stage width={canvasSize.w} height={canvasSize.h}>
-          <Layer>
+          <Layer listening={false}>
             <Group x={offsetX} y={offsetY}>
-              <BlueprintVenue
+              <MemoBlueprintVenue
                 width={bpWidth} height={bpHeight}
                 doors={bpDoors} windows={bpWindows}
                 columns={resolvedGeometry.columns}
@@ -81,7 +123,7 @@ export default function FlowSnapshotCanvas({
               />
               {/* Placed assets — read-only */}
               {(layout?.placements || placements).map((p, index) => {
-                const asset = layout ? p : assets.find((as) => String(as.Asset_ID) === String(p.AsstP_AssetID));
+                const asset = layout ? p : assetsById.get(String(p.AsstP_AssetID));
                 if (!asset) return null;
                 const w = (p.w || p.AsstP_Width || asset.Asset_Dimensions?.width || 1) * scale;
                 const h = (p.h || p.AsstP_Height || asset.Asset_Dimensions?.height || 1) * scale;
@@ -94,26 +136,14 @@ export default function FlowSnapshotCanvas({
                   </Group>
                 );
               })}
-              {/* Heatmap overlay — one rect per 1 m cell */}
-              {heatmapOn && heatmap?.grid && (
-                <Group listening={false} clipFunc={venueClip(resolvedGeometry,scale)}>
-                  {heatmap.grid.map((v, i) => {
-                    const color = heatColor(heatmap.max > 0 ? v / heatmap.max : 0);
-                    if (!color) return null;
-                    const cx = i % heatmap.gx;
-                    const cy = Math.floor(i / heatmap.gx);
-                    return (
-                      <Rect
-                        key={i}
-                        x={cx * heatmap.cell * scale}
-                        y={cy * heatmap.cell * scale}
-                        width={heatmap.cell * scale}
-                        height={heatmap.cell * scale}
-                        fill={color}
-                        opacity={0.45}
-                      />
-                    );
-                  })}
+            </Group>
+          </Layer>
+          <Layer>
+            <Group x={offsetX} y={offsetY}>
+              {/* Heatmap overlay — single batched Shape */}
+              {heatmapBuckets && (
+                <Group listening={false} clipFunc={venueClip(resolvedGeometry, scale)}>
+                  <Shape listening={false} sceneFunc={drawHeatmap} />
                 </Group>
               )}
               {/* Bottleneck marker — clickable when the caller can show its zone. */}

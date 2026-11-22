@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { Link, useSearchParams } from 'react-router-dom';
-import { togglePinAsync, runCheckAsync } from '../../store/complianceSlice';
+import { fetchArticles, fetchOccupancyFactors, togglePinAsync, runCheckAsync } from '../../store/complianceSlice';
 import {
   IconBuilding, IconDoor, IconFireExtinguisher,
   IconDocument, IconUser, IconArrowRight,
@@ -101,6 +101,11 @@ export default function RegulationsFireCode() {
   const dispatch = useDispatch();
   const { kbArticles, occupancyFactors, checkSummary, status, error } = useSelector((s) => s.compliance);
   const { projects } = useSelector((s) => s.projects);
+
+  useEffect(() => {
+    if (kbArticles.length === 0) dispatch(fetchArticles());
+    if (occupancyFactors.length === 0) dispatch(fetchOccupancyFactors());
+  }, [dispatch, kbArticles.length, occupancyFactors.length]);
 
   const [search, setSearch] = useState('');
   const [chapter, setChapter] = useState('All');

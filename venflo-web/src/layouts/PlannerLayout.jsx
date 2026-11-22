@@ -4,7 +4,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import { logout } from '../store/authSlice';
 import { fetchProjects } from '../store/projectSlice';
 import { fetchAssets, fetchVenueTypes } from '../store/assetSlice';
-import { fetchRules, fetchArticles, fetchGuidelines, fetchOccupancyFactors } from '../store/complianceSlice';
+import { fetchRules } from '../store/complianceSlice';
 import { fetchNotifications } from '../store/notificationSlice';
 import ProjectLive from '../components/ProjectLive';
 import { connectRules } from '../utils/rulesLive';
@@ -63,8 +63,8 @@ function IconMenu({ size = 20 }) {
 const tileIconMap = { layout: IconLayout, compliance: IconCompliance, analytics: IconAnalytics, sim: IconSim, share: IconShare };
 
 // Pages that keep the narrow workflow rail beside the main sidebar.
-const workflowPaths = ['editor', 'compliance', 'simulation', 'flow-analytics', 'share', 'review'];
-const railPaths = ['editor', 'compliance', 'simulation', 'flow-analytics', 'share'];
+const workflowPaths = ['editor', 'compliance', 'simulation', 'heatmap', 'share', 'review'];
+const railPaths = ['editor', 'compliance', 'simulation', 'heatmap', 'share'];
 
 const SIDEBAR_KEY = 'venflo-sidebar-collapsed';
 
@@ -140,9 +140,6 @@ export default function PlannerLayout() {
     dispatch(fetchVenueTypes());
     dispatch(fetchNotifications());
     dispatch(fetchRules());
-    dispatch(fetchArticles());
-    dispatch(fetchGuidelines());
-    dispatch(fetchOccupancyFactors());
   }, [dispatch]);
 
   /* Beat the bell once when something new lands, then stop. Driven by the
@@ -181,7 +178,7 @@ export default function PlannerLayout() {
   const workflowTiles = [
     { to: id ? `/planner/projects/${id}/editor` : '/planner/projects', label: 'Layout', sub: 'Design', icon: 'layout' },
     { to: id ? `/planner/projects/${id}/compliance` : '/planner/projects', label: 'Violation\nCheck', sub: 'Verify', icon: 'compliance' },
-    { to: id ? `/planner/projects/${id}/flow-analytics` : '/planner/projects', label: 'Heat Map', sub: 'Analyze', icon: 'analytics' },
+    { to: id ? `/planner/projects/${id}/heatmap` : '/planner/projects', label: 'Heat Map', sub: 'Analyze', icon: 'analytics' },
     { to: id ? `/planner/projects/${id}/simulation` : '/planner/projects', label: 'Simulation', sub: 'Simulate', icon: 'sim' },
     // Final step: publish the venue's Share Layout so on-site
     // responders can reach the plan without an account.

@@ -105,8 +105,8 @@ async def project_events(socket: WebSocket, project_id: int):
 
         async def refresh():
             while True:
+                await asyncio.sleep(60)
                 await streams.saved(project_id, user_id)
-                await asyncio.sleep(3)
 
         async def receive():
             last = 0

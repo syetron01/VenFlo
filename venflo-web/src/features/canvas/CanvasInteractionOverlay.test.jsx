@@ -5,6 +5,9 @@ import CanvasInteractionOverlay from './CanvasInteractionOverlay';
 
 vi.mock('react-konva', () => ({ Rect: ({ x, y }) => <span data-testid="marquee">{x},{y}</span> }));
 vi.mock('./DragMeasureOverlay', () => ({ default: ({ asset }) => <output>{asset.x},{asset.y}</output> }));
+vi.mock('./PlacementIndentationOverlay', () => ({
+  default: ({ placement }) => <div data-testid="placement-indentation">{placement.x},{placement.y}</div>,
+}));
 afterEach(() => vi.useRealTimers());
 
 describe('canvas pointer previews', () => {
@@ -35,5 +38,22 @@ describe('canvas pointer previews', () => {
     });
     expect(screen.queryByTestId('marquee')).toBeNull();
     expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByTestId('placement-indentation')).toBeNull();
+  });
+
+  it('renders and clears the placement indentation preview on requestAnimationFrame', () => {
+    vi.useFakeTimers();
+    const ref = createRef();
+    render(<CanvasInteractionOverlay ref={ref} width={20} height={15} placements={[]} scale={25} />);
+    act(() => {
+      ref.current.update({ placement: { x: 3.5, y: 2.5, w: 2, h: 1, valid: true, shifted: false } });
+      vi.advanceTimersByTime(17);
+    });
+    expect(screen.getByTestId('placement-indentation')).toHaveTextContent('3.5,2.5');
+    act(() => {
+      ref.current.clear();
+      vi.runAllTimers();
+    });
+    expect(screen.queryByTestId('placement-indentation')).toBeNull();
   });
 });

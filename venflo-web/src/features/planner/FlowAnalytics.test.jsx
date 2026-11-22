@@ -52,10 +52,10 @@ function renderHeatMap() {
     store,
     ...render(
     <Provider store={store}>
-      <MemoryRouter initialEntries={['/planner/projects/2/flow-analytics']}>
+      <MemoryRouter initialEntries={['/planner/projects/2/heatmap']}>
         <Routes>
-          <Route path="/planner/projects/:id/flow-analytics" element={<FlowAnalytics />} />
-          <Route path="/planner/projects/:id/simulation" element={<><div>Simulation page</div><Link to="/planner/projects/2/flow-analytics">Return to Heat Map</Link></>} />
+          <Route path="/planner/projects/:id/heatmap" element={<FlowAnalytics />} />
+          <Route path="/planner/projects/:id/simulation" element={<><div>Simulation page</div><Link to="/planner/projects/2/heatmap">Return to Heat Map</Link></>} />
         </Routes>
       </MemoryRouter>
     </Provider>,

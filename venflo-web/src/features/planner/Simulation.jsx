@@ -22,6 +22,7 @@ import { runCaveats } from '../../utils/runCaveats';
 import { setSimulationRecording, simulationDebug, startSimulationDebug, summarizeRecording } from './simulationDebug';
 import { playbackFrameCount, playbackStepAtTime } from './playbackTimeline';
 import { resizePopulation } from './populationCounts';
+import { toast } from '../../utils/toast';
 
 /* Canonical scenario vocabulary (asset-driven rework) plus the legacy phase
  * names the engine still resolves, so runs recorded before the rework render
@@ -105,7 +106,6 @@ export default function Simulation() {
   const [calibration, setCalibration] = useState(DEFAULT_CALIBRATION);
   const [stepIndex, setStepIndex] = useState(0);
   const [playheadSeconds, setPlayheadSeconds] = useState(null);
-  const [toast, setToast] = useState('');
   const [runError, setRunError] = useState('');
   const [checkingLayout, setCheckingLayout] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
@@ -412,7 +412,6 @@ export default function Simulation() {
     setStepIndex(0);
     setPlayheadSeconds(null);
     setRunError('');
-    setToast('');
     setCancelling(false);
     if (!resumeJobId) dispatch(jobStatusUpdated({ projId: Number(id), job: null }));
     let watcher;
@@ -481,10 +480,11 @@ export default function Simulation() {
       // being read as a capacity finding.
       const quality = res.data.quality;
       const unreliable = quality?.warnings?.length > 0;
-      setToast(unreliable
-        ? `Run ${quality.status}: ${quality.warnings.join(' ')}`
-        : `Simulation ready — ${m.agent_count} people prepared. Press Play to watch.${rsetNote}`);
-      setTimeout(() => setToast(''), unreliable ? 6000 : 3200);
+      if (unreliable) {
+        toast.warning(`Run ${quality.status}: ${quality.warnings.join(' ')}`, { duration: 6000 });
+      } else {
+        toast.success(`Simulation ready — ${m.agent_count} people prepared. Press Play to watch.${rsetNote}`);
+      }
       dispatch(fetchNotifications());
     } catch (err) {
       if (watcherRef.current !== watcher) return;
@@ -944,13 +944,6 @@ export default function Simulation() {
           </div>
         </div>
       </div>
-
-      {/* Toast */}
-      {toast && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-venflo-blue text-white text-[12.5px] font-semibold px-5 py-3 rounded-xl shadow-[0_12px_28px_rgba(10,15,40,0.35)] z-50">
-          {toast}
-        </div>
-      )}
     </div>
   );
 }

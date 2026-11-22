@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { captureApi } from '../../api/endpoints';
 import { Btn, CaptureImg, Eyebrow, Notice, Overlay, PhotoCanvas, useMediaUrl } from './captureUi';
+import CaptureAnalysis from './CaptureAnalysis';
+import { WALLS, wallLabel, wallPhotoUrl } from './captureFlow';
 
 /**
  * Step 02 — one scale confirmation. Detection runs on arrival and the best
@@ -10,7 +12,7 @@ import { Btn, CaptureImg, Eyebrow, Notice, Overlay, PhotoCanvas, useMediaUrl } f
  * rests on a reference the planner accepted.
  */
 export default function CaptureScale({ projectId, capture, active, references,
-                                       onConfirmed, onGenerate, onBackToPhotos }) {
+                                       onPick, onConfirmed, onGenerate, onBackToPhotos }) {
   const calibrated = capture?.calibration;
   const [phase, setPhase] = useState(calibrated ? 'idle' : 'scanning');
   const [offer, setOffer] = useState(null);
@@ -20,13 +22,14 @@ export default function CaptureScale({ projectId, capture, active, references,
   const [refPoints, setRefPoints] = useState([]);
   const [refNatural, setRefNatural] = useState(null);
   const [busy, setBusy] = useState('');
+  const [progress, setProgress] = useState(null);
   const [error, setError] = useState(null);
   const [scanFailed, setScanFailed] = useState(false);
   const [reopening, setReopening] = useState(false);
   const scanned = useRef(false);
 
   const activeShot = capture?.photos?.[active];
-  const activeShotSrc = useMediaUrl(activeShot?.url);
+  const activeShotSrc = useMediaUrl(wallPhotoUrl(activeShot));
   const showing = !calibrated || reopening;
 
   const select = (res, i) => {
@@ -40,9 +43,20 @@ export default function CaptureScale({ projectId, capture, active, references,
   const scan = async () => {
     setPhase('scanning'); setError(null); setOffer(null); setPicked(-1);
     setRefPoints([]); setScanFailed(false); setBusy('scan');
+    setProgress(null);
     try {
-      let res = await captureApi.detectReference(projectId);
-      if (!res.candidates?.length) res = await captureApi.estimateReference(projectId);
+      let res = await captureApi.detectReference(projectId, ({ percent, message }) => {
+        setProgress({ percent: Math.max(1, Math.round(percent * 0.45)),
+          message: percent < 100 ? message : 'Finishing the reference check' });
+      });
+      if (!res.candidates?.length) {
+        setPhase('estimating');
+        setProgress({ percent: 45, message: 'Checking for an estimated scale' });
+        res = await captureApi.estimateReference(projectId, ({ percent, message }) => {
+          setProgress({ percent: 45 + Math.round(percent * 0.55), message });
+        });
+      }
+      setProgress({ percent: 100, message: 'Scale check complete' });
       if (res.candidates?.length) {
         setOffer(res);
         select(res, 0);
@@ -85,7 +99,7 @@ export default function CaptureScale({ projectId, capture, active, references,
       const c = offer.candidates[picked];
       return {
         pixels: c.pixels, imageWidth: c.image_width, estimated: !!c.estimated, corner: c.corner,
-        label: `${c.label} — ${c.estimated ? 'estimated in' : 'found in'} ${c.corner}`,
+        label: `${c.label} — ${c.estimated ? 'estimated in' : 'found in'} ${wallLabel(c.corner).toLowerCase()} photo`,
       };
     }
     if (refPoints.length === 2 && refNatural) {
@@ -143,7 +157,7 @@ export default function CaptureScale({ projectId, capture, active, references,
           </Notice>
           <div className="flex items-center gap-3 flex-wrap">
             {!capture.derived && (
-              <Btn variant="accent" onClick={onGenerate} disabled={busy === 'generate'}>
+              <Btn variant="accent" onClick={() => onGenerate()} disabled={busy === 'generate'}>
                 Generate floor plan
               </Btn>
             )}
@@ -156,19 +170,19 @@ export default function CaptureScale({ projectId, capture, active, references,
             </button>
           </div>
         </div>
-      ) : phase === 'scanning' ? (
-        <Notice title="Looking for something with a known size…">
-          A door, a door frame or a round banquet table — anything whose size is
-          standard. If none is found, a length estimate is the fallback.
-        </Notice>
+      ) : phase === 'scanning' || phase === 'estimating' ? (
+        <CaptureAnalysis capture={capture} active={active} progress={progress}
+          title={phase === 'scanning' ? 'Looking for a scale reference' : 'Checking for an estimated scale'}
+          description={phase === 'scanning'
+            ? 'Gemini is checking your photos for doors, door frames, and round tables.'
+            : 'Gemini is checking the visible features and room type for a usable estimate.'} />
       ) : (
         <div className="space-y-4">
           {best && (
             <div className="rounded-[--radius-md] border-2 border-venflo-accent overflow-hidden bg-white">
               {capture?.photos?.[best.corner] && (
                 <div className="relative">
-                  <CaptureImg url={capture.photos[best.corner].url}
-                    className="block w-full h-40 object-cover" />
+                  <CaptureImg url={wallPhotoUrl(capture.photos[best.corner])} className="block w-full" />
                   <Overlay polygon={best.polygon} width={best.image_width} height={best.image_height} />
                 </div>
               )}
@@ -181,7 +195,7 @@ export default function CaptureScale({ projectId, capture, active, references,
                   )}
                 </div>
                 <p className="font-mono text-[10.5px] text-venflo-gray-500 mt-0.5">
-                  {best.corner.toUpperCase()} · {best.suggested_length_m} M OVER{' '}
+                  {wallLabel(best.corner).toUpperCase()} · {best.suggested_length_m} M OVER{' '}
                   {Math.round(best.pixels)} PX
                 </p>
                 {best.basis && (
@@ -224,7 +238,7 @@ export default function CaptureScale({ projectId, capture, active, references,
               : 'Nothing here had a size we could confirm'}>
               {scanFailed
                 ? 'Measure a reference yourself below — it needs no AI.'
-                : 'Nothing in these photos could support an estimate either. Measure something yourself below, or reshoot a corner with a door or other known object fully in frame.'}
+                : 'Measure something yourself below, or retake a photo with a door or another known object fully in frame.'}
             </Notice>
           )}
 
@@ -240,15 +254,14 @@ export default function CaptureScale({ projectId, capture, active, references,
                       overflow-hidden bg-white motion-safe:transition hover:border-venflo-gray-300">
                     {capture?.photos?.[c.corner] && (
                       <div className="relative">
-                        <CaptureImg url={capture.photos[c.corner].url}
-                          className="block w-full h-24 object-cover" />
+                        <CaptureImg url={wallPhotoUrl(capture.photos[c.corner])} className="block w-full" />
                         <Overlay polygon={c.polygon} width={c.image_width} height={c.image_height} />
                       </div>
                     )}
                     <div className="p-2.5">
                       <p className="text-[12px] font-semibold text-venflo-gray-900">{c.label}</p>
                       <p className="font-mono text-[10px] text-venflo-gray-500 mt-0.5">
-                        {c.corner.toUpperCase()} · {c.suggested_length_m} M OVER {Math.round(c.pixels)} PX
+                        {wallLabel(c.corner).toUpperCase()} · {c.suggested_length_m} M OVER {Math.round(c.pixels)} PX
                       </p>
                     </div>
                   </button>
@@ -264,8 +277,16 @@ export default function CaptureScale({ projectId, capture, active, references,
             </summary>
             <div className="p-3.5 pt-0">
               <p className="text-[12.5px] text-venflo-gray-500 mt-1 mb-3">
-                Pick the photo on the plan, then click the two ends of the object.
+                Choose a wall photo, then click the two ends of the object.
               </p>
+              <div className="mb-3 flex flex-wrap gap-2">
+                {WALLS.filter(({ key }) => capture?.photos?.[key]).map(({ key, label }) => (
+                  <Btn key={key} type="button" variant={active === key ? 'primary' : 'ghost'}
+                    aria-pressed={active === key} disabled={busy === 'scale'} onClick={() => onPick(key)}>
+                    {label}
+                  </Btn>
+                ))}
+              </div>
               {activeShot ? (
                 <PhotoCanvas src={activeShotSrc} points={refPoints} onTap={tapRef} max={2} shape="line"
                   onLoad={(e) => setRefNatural({
@@ -285,8 +306,8 @@ export default function CaptureScale({ projectId, capture, active, references,
                   )}
                 </PhotoCanvas>
               ) : (
-                <Notice title="No photo for this corner yet">
-                  Pick a photographed corner on the plan, or go back to step 01.
+                <Notice title="Choose a wall photo">
+                  Pick a saved photo above, or go back to add one.
                 </Notice>
               )}
               <div className="flex items-end gap-4 flex-wrap mt-4">

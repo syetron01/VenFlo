@@ -9,8 +9,7 @@ import {
   useWindowDimensions,
   type TextInputProps,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, type NavigationProp } from '@react-navigation/native';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { updateProfileAsync } from '../../store/authSlice';
@@ -122,7 +121,7 @@ export default function ProfileScreen() {
   const currentUser = useAppSelector((state) => state.auth.currentUser);
   const prefs = useDateTimePrefs();
   const { palette } = useTheme();
-  const tabBarHeight = useBottomTabBarHeight();
+  const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
 
   // The screen supplies its own app bar, so hide the native stack header.
@@ -187,7 +186,7 @@ export default function ProfileScreen() {
 
       <ScrollView
         className="flex-1"
-        contentContainerStyle={{ padding: 20, paddingTop: 14, paddingBottom: tabBarHeight + 16, gap: 14 }}
+        contentContainerStyle={{ padding: 20, paddingTop: 14, paddingBottom: insets.bottom + 16, gap: 14 }}
         keyboardShouldPersistTaps="handled"
       >
         {saved ? <Banner tone="success" message="Profile saved." onDismiss={() => setSaved(false)} /> : null}

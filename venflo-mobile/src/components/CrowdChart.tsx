@@ -27,24 +27,28 @@ export default function CrowdChart({ points, width = W }: CrowdChartProps) {
   const plotW = W - M.left - M.right;
   const plotH = H - M.top - M.bottom;
 
-  if (points.length < 2) {
+  if (points.length === 0) {
     return (
       <View className="items-center rounded-xl border border-venflo-border bg-white py-8">
         <AppText tone="soft" className="text-[12px]">
-          Not enough timeline samples to draw this run.
+          No timeline samples recorded for this run.
         </AppText>
       </View>
     );
   }
 
-  const tMax = Math.max(1, points[points.length - 1].t);
-  const yMax = niceMax(Math.max(...points.map((p) => Math.max(p.active, p.seated))));
+  const chartPoints = points.length === 1
+    ? [points[0], { ...points[0], t: Math.max(points[0].t + 10, 10) }]
+    : points;
+
+  const tMax = Math.max(1, chartPoints[chartPoints.length - 1].t);
+  const yMax = niceMax(Math.max(...chartPoints.map((p) => Math.max(p.active, p.seated))));
 
   const x = (t: number) => M.left + (t / tMax) * plotW;
   const y = (value: number) => M.top + plotH - (value / yMax) * plotH;
 
-  const activePoints = points.map((p) => `${x(p.t).toFixed(1)},${y(p.active).toFixed(1)}`).join(' ');
-  const seatedPoints = points.map((p) => `${x(p.t).toFixed(1)},${y(p.seated).toFixed(1)}`).join(' ');
+  const activePoints = chartPoints.map((p) => `${x(p.t).toFixed(1)},${y(p.active).toFixed(1)}`).join(' ');
+  const seatedPoints = chartPoints.map((p) => `${x(p.t).toFixed(1)},${y(p.seated).toFixed(1)}`).join(' ');
 
   const gridLines = [0, 1, 2, 3].map((i) => ({
     value: (yMax / 3) * i,

@@ -1,11 +1,10 @@
 import { useState, type ComponentType } from 'react';
 import { Alert, ScrollView, Share, TouchableOpacity, View } from 'react-native';
 import * as Updates from 'expo-updates';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, type NavigationProp } from '@react-navigation/native';
-import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
-import { logout, upgradeTierAsync } from '../../store/authSlice';
+import { logout } from '../../store/authSlice';
 import AppText from '../../components/AppText';
 import PrimaryButton from '../../components/PrimaryButton';
 import {
@@ -118,8 +117,7 @@ export default function SettingsHomeScreen() {
   const navigation = useNavigation<NavigationProp<SettingsStackParamList>>();
   const currentUser = useAppSelector((state) => state.auth.currentUser);
   const { palette } = useTheme();
-  const tabBarHeight = useBottomTabBarHeight();
-  const [upgrading, setUpgrading] = useState(false);
+  const insets = useSafeAreaInsets();
   // The app root owns the shared update controller and foreground checks.
   const update = useAppUpdate();
 
@@ -127,15 +125,6 @@ export default function SettingsHomeScreen() {
   const fullName = `${currentUser?.User_FirstName ?? ''} ${currentUser?.User_LastName ?? ''}`.trim();
   const initials = `${currentUser?.User_FirstName?.[0] ?? ''}${currentUser?.User_LastName?.[0] ?? ''}`.toUpperCase();
   const avatar = findPlannerAvatar(currentUser?.User_Avatar);
-
-  const handleUpgrade = async () => {
-    setUpgrading(true);
-    try {
-      await dispatch(upgradeTierAsync()).unwrap();
-    } finally {
-      setUpgrading(false);
-    }
-  };
 
   const updateStatus = !update.enabled
     ? 'Available in the installed app'
@@ -187,7 +176,7 @@ export default function SettingsHomeScreen() {
     <SafeAreaView className="flex-1" style={{ backgroundColor: PAGE_BG }} edges={['top']}>
       <ScrollView
         className="flex-1"
-        contentContainerStyle={{ padding: 20, paddingBottom: tabBarHeight + 16, gap: 14 }}
+        contentContainerStyle={{ padding: 20, paddingBottom: insets.bottom + 16, gap: 14 }}
       >
         <View>
           <AppText variant="display" style={{ fontSize: 28, lineHeight: 32, color: TEXT_PRIMARY }}>
@@ -273,6 +262,14 @@ export default function SettingsHomeScreen() {
               onPress={() => navigation.navigate('Preferences')}
               iconColor={palette.blue}
             />
+            <View style={{ height: 1, backgroundColor: DIVIDER, marginHorizontal: 16 }} />
+            <SettingRow
+              Icon={IconUserProfile}
+              title="Billing & Plan"
+              description="Subscription status, billing account, payment history"
+              onPress={() => navigation.navigate('BillingOverview')}
+              iconColor={palette.blue}
+            />
           </View>
         </View>
 
@@ -318,9 +315,8 @@ export default function SettingsHomeScreen() {
                 full engine.
               </AppText>
               <PrimaryButton
-                label={upgrading ? 'Upgrading…' : 'Upgrade to Premium'}
-                busy={upgrading}
-                onPress={handleUpgrade}
+                label="Upgrade to Premium"
+                onPress={() => navigation.navigate('BillingCheckout')}
                 className="mt-3"
               />
             </View>

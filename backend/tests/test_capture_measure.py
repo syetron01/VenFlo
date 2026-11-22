@@ -31,6 +31,7 @@ from app.capture.vision import (  # noqa: E402
     polygon_span,
     wall_polygons,
 )
+from app.capture.router import _wall_overlays  # noqa: E402
 
 IMAGE = (1600, 1200)          # (width, height) in pixels
 
@@ -45,6 +46,19 @@ def norm_rect(x0, y0, x1, y1, size=IMAGE):
     w, h = size
     return [[y / h * 1000, x / w * 1000]
             for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+
+
+def test_review_overlays_normalize_the_wall_planes_in_photo_order():
+    walls = wall_polygons({"walls": [
+        {"label": "back", "orientation": "facing", "polygon": norm_rect(400, 240, 1200, 720)},
+        {"label": "left", "orientation": "receding", "polygon": norm_rect(0, 200, 400, 800)},
+        {"label": "right", "orientation": "receding", "polygon": norm_rect(1200, 200, 1600, 800)},
+    ]}, IMAGE)
+    overlays = _wall_overlays({"Front-Left": walls}, {"Front-Left": IMAGE})["Front-Left"]
+    assert [overlay["position"] for overlay in overlays] == ["center", "side", "side"]
+    assert overlays[0]["points"] == [[0.25, 0.2], [0.75, 0.2], [0.75, 0.6], [0.25, 0.6]]
+    assert overlays[1]["points"][0][0] == 0
+    assert overlays[2]["points"][1][0] == 1
 
 
 def mask_png(width, height, fill):

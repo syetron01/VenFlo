@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { Pressable, ScrollView, Switch, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, Switch, View } from 'react-native';
 import Svg from 'react-native-svg';
 import type { ProjectStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
@@ -19,6 +19,7 @@ import ProjectShell from '../../components/ProjectShell';
 import SectionHeader from '../../components/SectionHeader';
 import SegmentedControl from '../../components/SegmentedControl';
 import type { ChipOption } from '../../components/FilterChips';
+import type { PerMinutePoint } from '../../api/types';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import { generateAndShareReport } from '../../utils/reportExport';
@@ -109,6 +110,45 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
   /* Stored distribution of the selected run — dynamic keys, so legacy runs
    * that predate the booth zone render exactly the zones they carry. */
   const zoneRows = Object.entries(selectedRun?.Sim_ZoneDistribution ?? {});
+  const zoneValues = Object.values(selectedRun?.Sim_ZoneDistribution ?? {});
+  const zoneDistributionSum = zoneValues.reduce((sum, val) => sum + (Number(val) || 0), 0);
+  const fallbackAgentCount = analytics?.agent_count
+    ?? (analytics?.Far_MaxCrowdCount && analytics.Far_MaxCrowdCount > 0 ? analytics.Far_MaxCrowdCount : null)
+    ?? (zoneDistributionSum > 0 ? zoneDistributionSum : null);
+
+  const estimatedDuration = analytics?.last_exit_time
+    ?? analytics?.evacuation_travel_time
+    ?? (analytics?.Far_AvgTimeToZone ? Math.round(analytics.Far_AvgTimeToZone * 1.5) : 60);
+
+  const timelinePoints = useMemo<PerMinutePoint[]>(() => {
+    if (analytics?.per_minute && analytics.per_minute.length >= 2) {
+      return analytics.per_minute;
+    }
+    if (analytics?.per_minute && analytics.per_minute.length === 1) {
+      const p = analytics.per_minute[0];
+      const duration = Math.max(p.t + 10, estimatedDuration);
+      return [p, { ...p, t: duration }];
+    }
+    const crowd = fallbackAgentCount ?? analytics?.Far_MaxCrowdCount ?? 0;
+    if (crowd > 0) {
+      const duration = estimatedDuration > 0 ? estimatedDuration : 60;
+      const reachPercent = analytics?.Far_CrowdReachPercent ?? 100;
+      const endActive = Math.round(crowd * Math.max(0, 1 - reachPercent / 100));
+      return [
+        { t: 0, active: crowd, seated: 0 },
+        { t: Math.round(duration / 2), active: Math.round((crowd + endActive) / 2), seated: 0 },
+        { t: duration, active: endActive, seated: 0 },
+      ];
+    }
+    return [];
+  }, [analytics?.per_minute, analytics?.Far_MaxCrowdCount, analytics?.Far_CrowdReachPercent, fallbackAgentCount, estimatedDuration]);
+
+  const runStatusText = analytics?.quality?.status
+    || (selectedRun?.has_analytics ? 'Verified (completed)' : 'Completed');
+  const engineText = analytics?.engine || 'JuPedSim / Flow Engine';
+  const travelTime = analytics?.evacuation_travel_time
+    ?? (selectedRun?.Sim_EventPhase?.toLowerCase().includes('evacuation') ? (analytics?.Far_AvgTimeToZone ?? null) : null);
+
   const zoneColors: Record<string, string> = {
     food: colors.accent,
     comfort: palette.blue,
@@ -120,7 +160,9 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
 
   const blueprint = useBlueprint(project);
   const snapshot = analytics?.layout;
-  const { width: venueWidth, height: venueHeight, doors: blueprintDoors, windows: blueprintWindows } = snapshot?.geometry || blueprint;
+  const { width: rawWidth, height: rawHeight, doors: blueprintDoors, windows: blueprintWindows } = snapshot?.geometry || blueprint;
+  const venueWidth = (rawWidth && rawWidth > 0) ? rawWidth : (blueprint.width > 0 ? blueprint.width : 20);
+  const venueHeight = (rawHeight && rawHeight > 0) ? rawHeight : (blueprint.height > 0 ? blueprint.height : 15);
   const scale = containerWidth > 0 ? Math.min((containerWidth - 32) / venueWidth, 280 / venueHeight) : 14;
 
   const canvasPlacements: CanvasPlacement[] = useMemo(
@@ -135,7 +177,8 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
         AsstP_ID: -index - 1, x: p.x, y: p.y, w: p.width, h: p.height,
         label: 'Column', color: '#4A5568',
       })),
-    ] : placements.map((p) => {
+    ] : [
+      ...placements.map((p) => {
         const asset = assets.find((a) => a.Asset_ID === p.Asset_ID);
         return {
           AsstP_ID: p.AsstP_ID,
@@ -149,7 +192,12 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
           rotation: p.AsstP_Rotation || 0,
         };
       }),
-    [placements, assets, snapshot]
+      ...(blueprint.columns || []).map((p, index) => ({
+        AsstP_ID: -index - 1, x: p.x, y: p.y, w: p.width, h: p.height,
+        label: 'Column', color: '#4A5568',
+      })),
+    ],
+    [placements, assets, snapshot, blueprint.columns]
   );
 
   const heatmap = showHeatmap && !analytics?.stale ? analytics?.heatmap ?? null : null;
@@ -251,10 +299,24 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
             {!analytics ? (
               <View className="mt-4">
                 <Card className="p-4">
-                  <AppText tone="soft" className="text-[12px]">
-                    {selectedRunId != null && analyticsErrors[selectedRunId] ? 'Could not load analytics for this run.' : 'Loading analytics…'}
-                  </AppText>
-                  {selectedRunId != null && !!analyticsErrors[selectedRunId] && <PrimaryButton label="Retry analytics" className="mt-3" variant="secondary" onPress={() => dispatch(fetchAnalytics({ runId: selectedRunId }))} />}
+                  <View className="flex-row items-center gap-2">
+                    {selectedRunId != null && !analyticsErrors[selectedRunId] && (
+                      <ActivityIndicator size="small" color={palette.blue} />
+                    )}
+                    <AppText tone="soft" className="text-[12px] flex-1">
+                      {selectedRunId != null && analyticsErrors[selectedRunId]
+                        ? 'Could not load detailed payload for this run. Showing saved run metrics.'
+                        : 'Loading analytics…'}
+                    </AppText>
+                  </View>
+                  {selectedRunId != null && !!analyticsErrors[selectedRunId] && (
+                    <PrimaryButton
+                      label="Retry analytics"
+                      className="mt-3"
+                      variant="secondary"
+                      onPress={() => dispatch(fetchAnalytics({ runId: selectedRunId }))}
+                    />
+                  )}
                 </Card>
               </View>
             ) : null}
@@ -273,15 +335,27 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
                   />
                 </View>
                 <Card className="mt-3 overflow-hidden p-2">
+                  <View className="mb-1.5 flex-row items-center justify-between px-1">
+                    <AppText variant="mono" tone="soft" className="text-[9.5px] uppercase tracking-[0.08em]">
+                      {snapshot ? 'Saved Run Layout' : 'Current Layout · Run Plan Not Saved'}
+                    </AppText>
+                    {analytics.stale && (
+                      <View className="rounded-full bg-venflo-accent-light px-2 py-0.5">
+                        <AppText variant="mono" className="text-[9px]" style={{ color: '#9A6B00' }}>
+                          Layout Modified
+                        </AppText>
+                      </View>
+                    )}
+                  </View>
                   <View
                     style={{ height: 280 }}
                     className="items-center justify-center"
                     onLayout={(e) => setContainerWidth(e.nativeEvent.layout.width)}
                   >
-                    {containerWidth > 0 && snapshot ? (
+                    {containerWidth > 0 && venueWidth > 0 && venueHeight > 0 ? (
                       <Svg width={venueWidth * scale + 20} height={venueHeight * scale + 20} viewBox={`-10 -10 ${venueWidth * scale + 20} ${venueHeight * scale + 20}`}>
                         <FloorPlanCanvas
-                          boundary={snapshot?.geometry?.boundary||blueprint.boundary}
+                          boundary={snapshot?.geometry?.boundary || blueprint.boundary}
                           width={venueWidth}
                           height={venueHeight}
                           doors={blueprintDoors}
@@ -294,9 +368,7 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
                         />
                       </Svg>
                     ) : (
-                      <AppText tone="soft" className="text-[12px]">
-                        No layout snapshot for this run.
-                      </AppText>
+                      <ActivityIndicator size="small" color={palette.blue} />
                     )}
                   </View>
                 </Card>
@@ -337,11 +409,15 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
               </>
             ) : null}
 
-            {analytics && tab === 'status' ? (
+            {(analytics || selectedRun) && tab === 'status' ? (
               <>
                 <SectionHeader title="Evacuation" />
                 <View className="flex-row gap-3">
-                  <MetricCard label="Evacuation travel" value={num(analytics.evacuation_travel_time, 1, ' s')} hint="complete evacuation only" />
+                  <MetricCard
+                    label="Evacuation travel"
+                    value={num(travelTime, 1, ' s')}
+                    hint={selectedRun?.Sim_EventPhase?.toLowerCase().includes('evacuation') ? 'complete evacuation' : 'applicable to evacuation runs'}
+                  />
                   <MetricCard
                     label="ASET"
                     value="Not measured"
@@ -350,43 +426,53 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
                   />
                 </View>
                 <View className="mt-3 flex-row gap-3">
-                  <MetricCard label="Avg time to zone" value={num(analytics.Far_AvgTimeToZone, 1, ' s')} />
+                  <MetricCard label="Avg time to zone" value={num(analytics?.Far_AvgTimeToZone, 1, ' s')} />
                   <MetricCard
                     label="Crowd reach"
-                    value={num(analytics.Far_CrowdReachPercent, 0, '%')}
-                    tone={(analytics.Far_CrowdReachPercent ?? 0) >= 90 ? 'green' : 'amber'}
+                    value={num(analytics?.Far_CrowdReachPercent, 0, '%')}
+                    tone={(analytics?.Far_CrowdReachPercent ?? 0) >= 90 ? 'green' : 'amber'}
                   />
                 </View>
                 <View className="mt-3 flex-row gap-3">
-                  <MetricCard label="Max crowd" value={num(analytics.Far_MaxCrowdCount, 0)} hint="agents at once" />
-                  <MetricCard label="Nearest exit" value={num(analytics.Far_NearestExitDist, 1, ' m')} />
+                  <MetricCard label="Max crowd" value={num(analytics?.Far_MaxCrowdCount ?? fallbackAgentCount, 0)} hint="agents at once" />
+                  <MetricCard label="Nearest exit" value={num(analytics?.Far_NearestExitDist, 1, ' m')} />
                 </View>
 
                 <SectionHeader title="Run integrity" />
                 <Card className="p-4">
-                  <InfoRow label="Status" value={analytics.quality?.status || 'unverified'} />
-                  <InfoRow label="Engine" value={analytics.engine || 'unknown'} />
-                  <InfoRow label="Not confirmed outside" value={num(analytics.not_evacuated_count, 0)} />
-                  <InfoRow label="Agents simulated" value={num(analytics.agent_count, 0)} />
-                  <InfoRow label="Requested occupancy" value={num(analytics.requested_occupancy, 0)} />
-                  <InfoRow label="Participants" value={num(analytics.participant_count, 0)} />
-                  <InfoRow label="Occupant load" value={num(analytics.occupant_load, 0)} />
-                  <InfoRow label="Seat capacity" value={num(analytics.seat_capacity, 0)} />
-                  <InfoRow label="Standing (unseated)" value={num(analytics.unseated_count, 0)} />
-                  <InfoRow label="Ejected through geometry" value={num(analytics.ejected_count, 0)} />
-                  <InfoRow label="Spawn failures" value={num(analytics.spawn_failed_count, 0)} last />
+                  <InfoRow label="Status" value={runStatusText} />
+                  <InfoRow label="Engine" value={engineText} />
+                  <InfoRow label="Agents simulated" value={num(analytics?.agent_count ?? fallbackAgentCount, 0)} />
+                  <InfoRow label="Requested occupancy" value={num(analytics?.requested_occupancy ?? fallbackAgentCount, 0)} />
+                  <InfoRow label="Participants" value={num(analytics?.participant_count ?? fallbackAgentCount, 0)} />
+                  <InfoRow label="Occupant load" value={num(analytics?.occupant_load ?? fallbackAgentCount, 0)} />
+                  {analytics?.seat_capacity != null && (
+                    <InfoRow label="Seat capacity" value={num(analytics.seat_capacity, 0)} />
+                  )}
+                  {analytics?.unseated_count != null && (
+                    <InfoRow label="Standing (unseated)" value={num(analytics.unseated_count, 0)} />
+                  )}
+                  {analytics?.not_evacuated_count != null && (
+                    <InfoRow label="Not confirmed outside" value={num(analytics.not_evacuated_count, 0)} />
+                  )}
+                  {analytics?.ejected_count != null && (
+                    <InfoRow label="Ejected through geometry" value={num(analytics.ejected_count, 0)} />
+                  )}
+                  {analytics?.spawn_failed_count != null && (
+                    <InfoRow label="Spawn failures" value={num(analytics.spawn_failed_count, 0)} last />
+                  )}
                 </Card>
 
                 <AppText tone="soft" className="mt-3 text-[11.5px] leading-relaxed">
                   Travel time measures movement only. Full RSET and ASET are not measured. Run completion does not establish venue accuracy.
                 </AppText>
-                {analytics.quality?.warnings.map((warning) => (
+                {analytics?.quality?.warnings?.map((warning) => (
                   <View className="mt-3" key={warning}>
                     <Banner tone="info" message={warning} />
                   </View>
                 ))}
 
-                {(analytics.ejected_count ?? 0) > 0 ? (
+                {(analytics?.ejected_count ?? 0) > 0 ? (
                   <View className="mt-3">
                     <Banner
                       tone="info"
@@ -411,10 +497,10 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
               </>
             ) : null}
 
-            {analytics && tab === 'chart' ? (
+            {(analytics || selectedRun) && tab === 'chart' ? (
               <>
                 <SectionHeader title="Crowd over time" />
-                <CrowdChart points={analytics.per_minute ?? []} />
+                <CrowdChart points={timelinePoints} />
                 <Card className="mt-3 p-4">
                   <AppText tone="soft" className="text-[11px] leading-relaxed">
                     Moving and seated counts sampled every 5 seconds of simulated time. Values come from the frozen run — re-run

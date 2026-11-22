@@ -5,8 +5,8 @@ import { captureApi } from '../../api/endpoints';
 import { fetchProjects } from '../../store/projectSlice';
 import PremiumGate from '../../components/PremiumGate';
 import {
-  CORNERS, STEPS, nextMissingCorner, resultFromCapture,
-  stageToStep, stepAvailable, stepDone,
+  WALLS, STEPS, nextMissingWall, resultFromCapture,
+  stageToStep, stepAvailable, stepDone, wallWithMostOutlines,
 } from './captureFlow';
 import { Eyebrow, Notice } from './captureUi';
 import VenuePlan from './VenuePlan';
@@ -39,9 +39,10 @@ export default function UploadVenue() {
   const [capture, setCapture] = useState(null);
   const [references, setReferences] = useState([]);
   const [step, setStep] = useState(null);
-  const [active, setActive] = useState('Front-Left');
+  const [active, setActive] = useState(WALLS[0].key);
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState('');
+  const [progress, setProgress] = useState(null);
   const [error, setError] = useState(null);
   const [switchTo, setSwitchTo] = useState(null);
 
@@ -57,7 +58,17 @@ export default function UploadVenue() {
 
   // Land on whatever the capture still needs, then let the planner steer.
   useEffect(() => {
-    if (capture && step === null) setStep(stageToStep(capture.stage));
+    if (capture && step === null) {
+      const savedOutlines = Object.keys(capture.traced_walls || {});
+      if (capture.stage === 'generate' && savedOutlines.length > 0) {
+        setActive(nextMissingWall(savedOutlines) || WALLS[0].key);
+        setStep('result');
+        return;
+      }
+      const suggested = nextMissingWall(capture.captured_corners) || WALLS[0].key;
+      setActive(wallWithMostOutlines(capture.diagnostics?.wall_overlays, suggested));
+      setStep(stageToStep(capture.stage));
+    }
   }, [capture, step]);
 
   // If the planner chose Blueprint from Create Project (?source=blueprint), switch automatically.
@@ -74,7 +85,7 @@ export default function UploadVenue() {
 
   const captured = capture?.captured_corners || [];
   const calibrated = !!capture?.calibration;
-  const activeCorner = CORNERS.find((c) => c.key === active) || CORNERS[0];
+  const activeWall = WALLS.find((wall) => wall.key === active) || WALLS[0];
   const derived = useMemo(() => result ?? resultFromCapture(capture), [result, capture]);
 
   // --- actions -------------------------------------------------------------
@@ -89,29 +100,35 @@ export default function UploadVenue() {
       setResult(null);
       // Let the planner review all four photos and explicitly continue.
       if (res.calibration_cleared) setStep('scale');
-      else setActive(nextMissingCorner(res.capture.captured_corners) || corner);
+      else setActive(nextMissingWall(res.capture.captured_corners) || corner);
     } catch (e) {
       setError({ message: e.message });
     } finally { setBusy(''); }
   };
 
-  const generate = async () => {
-    setBusy('generate'); setError(null);
+  const generate = async (manualDimensions) => {
+    setBusy('generate'); setProgress(null); setError(null); setStep('result');
     try {
-      const res = await captureApi.generate(id);
+      const res = await captureApi.generate(id, setProgress, manualDimensions);
       setResult(res); setCapture(res.capture); setStep('result');
+      setActive((current) => wallWithMostOutlines(res.capture?.diagnostics?.wall_overlays, current));
+      return true;
     } catch (e) {
-      const d = e.data?.detail;
-      const analysis = typeof d === 'object' ? d?.analysis : null;
+      const detail = e.data?.detail;
+      const d = typeof detail === 'object' && !Array.isArray(detail) ? detail : null;
+      const analysis = d?.analysis;
       const unusable = analysis
         ? Object.entries(analysis.per_corner || {})
           .filter(([, r]) => !r.quality?.usable).map(([c]) => c)
         : [];
-      setError(typeof d === 'object' && d
-        ? { kind: 'generate', message: d.message, traceRequired: d.trace_required || [], unusable,
-            estimate: d.estimate }
-        : { kind: 'generate', message: e.message });
-      setStep('result');
+      setActive((current) => wallWithMostOutlines(d?.wall_overlays, current));
+      setError({
+        kind: 'generate', message: d?.message || e.message,
+        traceRequired: d?.trace_required || [], unusable,
+        estimate: d?.estimate ?? (manualDimensions ? error?.estimate : null),
+        wallOutlines: d?.wall_overlays ?? (manualDimensions ? error?.wallOutlines : null),
+      });
+      return false;
     } finally { setBusy(''); }
   };
 
@@ -124,14 +141,20 @@ export default function UploadVenue() {
     } catch (e) { setError({ kind: 'apply', message: e.message }); setBusy(''); }
   };
 
-  const trace = async (corner, polygon) => {
+  const trace = async (corner, polygon, measurement) => {
     setBusy('wall'); setError(null);
     try {
-      const res = await captureApi.traceWall(id, corner, polygon);
+      const res = measurement === undefined
+        ? await captureApi.traceWall(id, corner, polygon)
+        : await captureApi.traceWall(id, corner, polygon, measurement);
       setCapture(res);
       // An outline change makes any shown result stale (the server agrees).
       setResult(null);
-    } catch (e) { setError({ kind: 'trace', message: e.message }); }
+      return true;
+    } catch (e) {
+      setError({ kind: 'trace', message: e.message });
+      return false;
+    }
     finally { setBusy(''); }
   };
 
@@ -146,7 +169,7 @@ export default function UploadVenue() {
     try {
       const res = await captureApi.reset(id);
       setCapture(res);
-      setResult(null); setStep('photos'); setActive('Front-Left');
+      setResult(null); setStep('photos'); setActive(WALLS[0].key);
     } catch (e) {
       setError({ message: e.message });
     }
@@ -214,40 +237,32 @@ export default function UploadVenue() {
         onDraft={next=>setCapture(prev=>({...prev,blueprint:next}))}
         onReview={()=>navigate(`/planner/projects/${id}/review?source=blueprint`,{state:{mode:'blueprint'}})}/> : <>
 
-      <div className="grid lg:grid-cols-[300px_1fr] gap-6 items-start">
+      <div className="grid lg:grid-cols-[240px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)] gap-6 items-start">
 
         {/* ---- The plan: instruction, progress, and finally the result ---- */}
-        <aside className="lg:sticky lg:top-6 bg-white rounded-[--radius-lg] border border-venflo-border p-4">
-          <Eyebrow>Survey plan</Eyebrow>
-          <div className="mt-2">
-            <VenuePlan captured={captured} traced={capture?.traced_walls || {}}
-              active={active} onPick={setActive}
-              result={derived?.width ? derived : null} />
+        <aside className="grid grid-cols-[minmax(6rem,8rem)_minmax(0,1fr)] items-center gap-x-4 rounded-xl border border-venflo-border bg-white px-3 py-2.5 lg:sticky lg:top-6 lg:block lg:p-4">
+          <div className="col-span-2"><Eyebrow>Room orientation</Eyebrow></div>
+          <div className="lg:mt-2">
+            <VenuePlan captured={captured} active={active}
+              result={busy !== 'generate' && derived?.width ? derived : null} />
           </div>
 
-          <div className="mt-1 pt-3 border-t border-venflo-border">
+          <div className="lg:mt-1 lg:border-t lg:border-venflo-border lg:pt-3">
             {step === 'photos' ? (
-              <>
-                <p className="text-[13px] text-venflo-gray-900 leading-snug">
-                  Stand at <strong className="font-mono">{activeCorner.key}</strong> and face the{' '}
-                  <strong>{activeCorner.wall} wall</strong> square-on.
-                </p>
-                <p className="text-[12px] text-venflo-gray-500 mt-1.5 leading-relaxed">
-                  A wall shot at an angle looks shorter than it is, and a room measured
-                  short asks the fire code for fewer exits than it needs.
-                </p>
-              </>
+              <p className="text-[13px] text-venflo-gray-900 leading-snug">
+                Face the <strong>{activeWall.label.toLowerCase()}</strong>. The dot shows where to stand.
+              </p>
             ) : (
               <p className="text-[13px] text-venflo-gray-900 leading-snug">
                 {step === 'scale'
                   ? 'One known measurement fixes the size of every wall.'
-                  : 'The measured room. Apply it, or refine an outline by hand.'}
+                  : 'Check the wall outlines before using the room dimensions.'}
               </p>
             )}
           </div>
 
-          <dl className="grid grid-cols-2 gap-px mt-3 bg-venflo-border rounded-[--radius-sm] overflow-hidden">
-            {[['Photos', `${captured.length}/4`], ['Scale', calibrated ? '✓' : '—']].map(([k, v]) => (
+          <dl className="col-span-2 hidden grid-cols-2 gap-px mt-3 bg-venflo-border rounded-[--radius-sm] overflow-hidden lg:grid">
+            {[['Photos', `${captured.length}/${WALLS.length}`], ['Scale', calibrated ? '✓' : '—']].map(([k, v]) => (
               <div key={k} className="bg-white px-3 py-2">
                 <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-venflo-gray-500">{k}</dt>
                 <dd className="font-mono text-[15px] font-bold text-venflo-blue">{v}</dd>
@@ -266,7 +281,7 @@ export default function UploadVenue() {
               });
               return (
                 <span key={s.id} className="flex items-center">
-                  <button onClick={() => setStep(s.id)} disabled={!can}
+                  <button onClick={() => setStep(s.id)} disabled={!can || !!busy}
                     aria-current={step === s.id ? 'step' : undefined}
                     className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[--radius-sm]
                       motion-safe:transition focus-visible:outline-2 focus-visible:outline-offset-2
@@ -291,7 +306,7 @@ export default function UploadVenue() {
             <div className="mb-4"><Notice tone="red" title={error.message} /></div>
           )}
 
-          <section className="bg-white rounded-[--radius-lg] border border-venflo-border p-5">
+          <section className="bg-white rounded-[--radius-lg] border border-venflo-border p-3.5 sm:p-5">
             {!capture ? (
               <p className="text-[13px] text-venflo-gray-500">Loading the capture…</p>
             ) : (
@@ -304,13 +319,13 @@ export default function UploadVenue() {
                 )}
                 {step === 'scale' && (
                   <CaptureScale projectId={id} capture={capture} active={active}
-                    references={references}
-                    onConfirmed={(next) => { setCapture(next); setResult(null); setStep('result'); generate(); }}
+                    references={references} onPick={setActive}
+                    onConfirmed={(next) => { setCapture(next); setResult(null); generate(); }}
                     onGenerate={generate}
                     onBackToPhotos={() => setStep('photos')} />
                 )}
                 {step === 'result' && (
-                  <CaptureResult capture={capture} result={derived} error={error} busy={busy}
+                  <CaptureResult capture={capture} result={derived} error={error} busy={busy} progress={progress}
                     active={active} onPick={setActive}
                     onGenerate={generate} onApply={apply}
                     onTrace={trace}

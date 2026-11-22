@@ -138,6 +138,11 @@ const authSlice = createSlice({
     setBootstrapped(state) {
       state.bootstrapped = true;
     },
+    setUserTier(state, action: PayloadAction<'free' | 'premium'>) {
+      if (state.currentUser) {
+        state.currentUser.User_Tier = action.payload;
+      }
+    },
   },
   extraReducers: (builder) => {
     builder
@@ -197,5 +202,5 @@ const authSlice = createSlice({
   },
 });
 
-export const { logout, setBootstrapped } = authSlice.actions;
+export const { logout, setBootstrapped, setUserTier } = authSlice.actions;
 export default authSlice.reducer;

@@ -1,17 +1,16 @@
 // The capture flow's fixed vocabulary and pure decisions. Kept free of React
 // and API calls so the guided behavior can be tested without a browser.
 
-// Shooting order. Each corner is assigned the wall it must face square-on: a
-// diagonal corner shot leaves every wall oblique and therefore unmeasurable.
-export const CORNERS = [
-  { key: 'Front-Left', n: 1, wall: 'back' },
-  { key: 'Front-Right', n: 2, wall: 'left' },
-  { key: 'Back-Right', n: 3, wall: 'front' },
-  { key: 'Back-Left', n: 4, wall: 'right' },
+// Keep the two existing dimensions tied to the same saved photo-slot keys.
+export const WALLS = [
+  { key: 'Back-Right', wall: 'front', label: 'Front wall' },
+  { key: 'Back-Left', wall: 'right', label: 'Right wall' },
+  { key: 'Front-Left', wall: 'back', label: 'Back wall' },
+  { key: 'Front-Right', wall: 'left', label: 'Left wall' },
 ];
 
 export const STEPS = [
-  { id: 'photos', label: 'Photograph' },
+  { id: 'photos', label: 'Wall photos' },
   { id: 'scale', label: 'Confirm scale' },
   { id: 'result', label: 'Review' },
 ];
@@ -28,18 +27,32 @@ export function stageToStep(stage) {
   return STAGE_STEP[stage] || 'photos';
 }
 
-export function nextMissingCorner(captured = []) {
-  return CORNERS.find((c) => !captured.includes(c.key))?.key ?? null;
+export function nextMissingWall(captured = []) {
+  return WALLS.find((wall) => !captured.includes(wall.key))?.key ?? null;
+}
+
+export function wallLabel(key) {
+  return WALLS.find((wall) => wall.key === key)?.label || 'Wall';
+}
+
+export function wallPhotoUrl(photo) {
+  if (!photo?.url || !photo.uploaded_at) return photo?.url;
+  return photo.url + '?v=' + encodeURIComponent(photo.uploaded_at);
+}
+
+export function wallWithMostOutlines(outlines, fallback) {
+  return WALLS.reduce((best, { key }) =>
+    (outlines?.[key]?.length || 0) > (outlines?.[best]?.length || 0) ? key : best, fallback);
 }
 
 export function stepAvailable(step, { capturedCount = 0, calibrated = false } = {}) {
   if (step === 'photos') return true;
-  if (step === 'scale') return capturedCount === CORNERS.length;
+  if (step === 'scale') return capturedCount === WALLS.length;
   return calibrated;
 }
 
 export function stepDone(step, { capturedCount = 0, calibrated = false, hasResult = false } = {}) {
-  if (step === 'photos') return capturedCount === CORNERS.length;
+  if (step === 'photos') return capturedCount === WALLS.length;
   if (step === 'scale') return calibrated;
   return hasResult;
 }
@@ -60,5 +73,7 @@ export function resultFromCapture(capture) {
     reasoning: estimate.method || '',
     warnings: estimate.warnings || [],
     measurements: estimate.measurements || [],
+    doors: capture.diagnostics?.doors,
+    door_review_walls: capture.diagnostics?.door_review_walls || [],
   };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CORNERS, nextMissingCorner, resultFromCapture, stageToStep, stepAvailable, stepDone,
+  WALLS, nextMissingWall, resultFromCapture, stageToStep, stepAvailable, stepDone,
 } from './captureFlow';
 
 describe('captureFlow', () => {
@@ -14,10 +14,11 @@ describe('captureFlow', () => {
     expect(stageToStep(undefined)).toBe('photos');
   });
 
-  it('walks corners in shooting order and stops when none are missing', () => {
-    expect(nextMissingCorner([])).toBe('Front-Left');
-    expect(nextMissingCorner(['Front-Left'])).toBe('Front-Right');
-    expect(nextMissingCorner(CORNERS.map((c) => c.key))).toBeNull();
+  it('walks walls in shooting order using the existing photo-slot keys', () => {
+    expect(WALLS.map((wall) => wall.label)).toEqual(['Front wall', 'Right wall', 'Back wall', 'Left wall']);
+    expect(nextMissingWall([])).toBe('Back-Right');
+    expect(nextMissingWall(['Back-Right'])).toBe('Back-Left');
+    expect(nextMissingWall(WALLS.map(({ key }) => key))).toBeNull();
   });
 
   it('gates forward jumps on the inputs each step needs', () => {

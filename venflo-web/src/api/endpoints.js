@@ -3,7 +3,7 @@
  * All functions return parsed JSON; errors throw with server detail.
  */
 
-import { apiFetch, apiFetchRaw, apiDownload } from './client';
+import { apiFetch, apiFetchRaw, apiDownload, apiFetchProgress } from './client';
 import { PLATFORM_HEALTH_CLIENT_TIMEOUT_MS } from '../utils/platformHealth';
 
 // ================================================================
@@ -205,13 +205,13 @@ export const captureApi = {
 
   // Gemini finds a known-size object (door, table) in the uploaded photos and
   // OpenCV measures its pixel span; the planner confirms the real length.
-  detectReference: (projId) =>
-    apiFetch(`/capture/projects/${projId}/calibration/detect`, { method: 'POST' }),
+  detectReference: (projId, onProgress) =>
+    apiFetchProgress(`/capture/projects/${projId}/calibration/detect`, onProgress),
 
   // For venues with nothing of known size in shot: the model estimates one
   // reference length and says what standard it is judging against.
-  estimateReference: (projId) =>
-    apiFetch(`/capture/projects/${projId}/calibration/estimate`, { method: 'POST' }),
+  estimateReference: (projId, onProgress) =>
+    apiFetchProgress(`/capture/projects/${projId}/calibration/estimate`, onProgress),
 
   setCalibration: (projId, body) =>
     apiFetch(`/capture/projects/${projId}/calibration`, { method: 'PUT', body }),
@@ -229,12 +229,13 @@ export const captureApi = {
   // Manual twin of segmentation: the planner traces the wall's corners when
   // the model is unreachable. Polygon is [y, x] normalised 0-1000; pass null
   // to clear a trace.
-  traceWall: (projId, corner, polygon) =>
+  traceWall: (projId, corner, polygon, measurement) =>
     apiFetch(`/capture/projects/${projId}/walls/${corner}`, {
-      method: 'PUT', body: { polygon },
+      method: 'PUT', body: { polygon, measurement },
     }),
 
-  generate: (projId) => apiFetch(`/capture/projects/${projId}/generate`, { method: 'POST' }),
+  generate: (projId, onProgress, dimensions) =>
+    apiFetchProgress(`/capture/projects/${projId}/generate`, onProgress, dimensions),
 
   apply: (projId) => apiFetch(`/capture/projects/${projId}/apply`, { method: 'POST' }),
   chooseSource: (projId, kind, discard = false) => apiFetch(`/capture/projects/${projId}/source`, {
@@ -429,6 +430,33 @@ export const adminApi = {
 // ================================================================
 // SHARE — Share Layout (tokenized, view-only)
 // ================================================================
+// ================================================================
+// BILLING & PREMIUM CHECKOUT
+// ================================================================
+export const billingApi = {
+  getPlans: () => apiFetch('/billing/plans'),
+
+  getStatus: () => apiFetch('/billing/status'),
+
+  createCheckout: (payload) =>
+    apiFetch('/billing/checkout', {
+      method: 'POST',
+      body: payload,
+    }),
+
+  confirmCheckout: (reference, outcome = 'paid') =>
+    apiFetch(`/billing/checkout/${encodeURIComponent(reference)}/confirm`, {
+      method: 'POST',
+      body: { outcome },
+    }),
+
+  cancelSubscription: (immediate = false) =>
+    apiFetch('/billing/subscription/cancel', {
+      method: 'POST',
+      body: { immediate },
+    }),
+};
+
 export const shareApi = {
   // Owner-side
   create: (projId, passcode) =>

@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, ScrollView, TouchableOpacity, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, type NavigationProp } from '@react-navigation/native';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { updatePreferencesAsync } from '../../store/authSlice';
@@ -203,7 +202,7 @@ export default function PreferencesScreen() {
   const navigation = useNavigation<NavigationProp<SettingsStackParamList>>();
   const currentUser = useAppSelector((state) => state.auth.currentUser);
   const { palette, previewTheme } = useTheme();
-  const tabBarHeight = useBottomTabBarHeight();
+  const insets = useSafeAreaInsets();
 
   // The screen supplies its own app bar, so hide the native stack header.
   useLayoutEffect(() => {
@@ -279,7 +278,7 @@ export default function PreferencesScreen() {
 
       <ScrollView
         className="flex-1"
-        contentContainerStyle={{ padding: 20, paddingTop: 14, paddingBottom: tabBarHeight + 16, gap: 14 }}
+        contentContainerStyle={{ padding: 20, paddingTop: 14, paddingBottom: insets.bottom + 16, gap: 14 }}
       >
         {saved ? <Banner tone="success" message="Preferences saved." onDismiss={() => setSaved(false)} /> : null}
         {error ? <Banner tone="error" message={error} onDismiss={() => setError('')} /> : null}

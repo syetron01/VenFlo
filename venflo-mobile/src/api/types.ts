@@ -782,3 +782,109 @@ export interface NotificationApplyResult {
   new_critical: number;
   notification: NotificationOut;
 }
+
+/* ------------------------------------------------------------------ */
+/* Billing & Premium checkout                                         */
+/* ------------------------------------------------------------------ */
+
+export interface BillingPlanOut {
+  id: string;
+  name: string;
+  tier: string;
+  billing_cycle: 'monthly' | 'annual' | string;
+  duration_days: number;
+  amount_centavos: number;
+  amount: number;
+  currency: string;
+  badge?: string | null;
+  description: string;
+  features: string[];
+}
+
+export interface PaymentMethodOut {
+  id: 'gcash' | 'maya' | 'card' | 'bank_transfer' | string;
+  label: string;
+  description: string;
+  category: string;
+}
+
+export interface BillingPlansResponse {
+  plans: BillingPlanOut[];
+  payment_methods: PaymentMethodOut[];
+  currency: string;
+  provider: string;
+  sandbox: boolean;
+}
+
+export interface SubscriptionOut {
+  Sub_ID: number;
+  Sub_Plan: string;
+  Sub_Status: string;
+  Sub_Provider: string;
+  Sub_AmountCentavos: number;
+  Sub_Amount: number;
+  Sub_Currency: string;
+  Sub_CurrentPeriodStart?: string | null;
+  Sub_CurrentPeriodEnd?: string | null;
+  Sub_CancelAtPeriodEnd: boolean;
+  Sub_CreatedAt?: string | null;
+}
+
+export interface PaymentTransactionOut {
+  Pay_ID: number;
+  Pay_Reference: string;
+  Pay_Plan: string;
+  Pay_Method: string;
+  Pay_Provider: string;
+  Pay_ProviderSessionId?: string | null;
+  Pay_AmountCentavos: number;
+  Pay_Amount: number;
+  Pay_Currency: string;
+  Pay_Status: 'pending' | 'paid' | 'failed' | 'cancelled' | 'refunded' | string;
+  Pay_Meta?: {
+    billing_name?: string;
+    billing_email?: string;
+    company?: string;
+    plan_name?: string;
+    credential_summary?: {
+      type?: string;
+      display?: string;
+      brand?: string;
+      last4?: string;
+    };
+  };
+  Pay_PaidAt?: string | null;
+  Pay_CreatedAt?: string | null;
+}
+
+export interface BillingStatusResponse {
+  tier: 'free' | 'premium' | string;
+  provider: string;
+  sandbox: boolean;
+  subscription: SubscriptionOut | null;
+  transactions: PaymentTransactionOut[];
+}
+
+export interface CheckoutCreateRequest {
+  plan_id: string;
+  payment_method: string;
+  payment_credentials?: Record<string, string>;
+  billing_name?: string | null;
+  billing_email?: string | null;
+  company?: string | null;
+  notes?: string | null;
+}
+
+export interface CheckoutResponse {
+  transaction: PaymentTransactionOut;
+  plan: BillingPlanOut;
+  checkout_mode: 'mock' | 'redirect' | string;
+  checkout_url?: string | null;
+}
+
+export interface ConfirmCheckoutResponse {
+  detail: string;
+  tier: 'free' | 'premium' | string;
+  transaction: PaymentTransactionOut;
+  subscription: SubscriptionOut | null;
+}

@@ -237,3 +237,27 @@ export const shareApi = {
       body: { passcode: passcode || null },
     }),
 };
+
+export const billingApi = {
+  getPlans: () => apiFetch<import('./types').BillingPlansResponse>('/billing/plans'),
+
+  getStatus: () => apiFetch<import('./types').BillingStatusResponse>('/billing/status'),
+
+  createCheckout: (payload: import('./types').CheckoutCreateRequest) =>
+    apiFetch<import('./types').CheckoutResponse>('/billing/checkout', {
+      method: 'POST',
+      body: payload,
+    }),
+
+  confirmCheckout: (reference: string, outcome: 'paid' | 'failed' | 'cancelled' = 'paid') =>
+    apiFetch<import('./types').ConfirmCheckoutResponse>(
+      `/billing/checkout/${encodeURIComponent(reference)}/confirm`,
+      { method: 'POST', body: { outcome } }
+    ),
+
+  cancelSubscription: (immediate = false) =>
+    apiFetch<{ detail: string; tier: string; subscription: import('./types').SubscriptionOut }>(
+      '/billing/subscription/cancel',
+      { method: 'POST', body: { immediate } }
+    ),
+};

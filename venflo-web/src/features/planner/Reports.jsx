@@ -8,6 +8,7 @@ import FlowAnalyticsPanel from '../reports/FlowAnalyticsPanel';
 import ReportHistory from '../reports/ReportHistory';
 import { fetchReportsAsync, generateReportAsync } from '../../store/reportsSlice';
 import { reportsApi } from '../../api/endpoints';
+import { toast } from '../../utils/toast';
 
 const TABS = [
   { key: 'statistics', label: 'Project Statistics' },
@@ -33,7 +34,6 @@ export default function Reports() {
   const isFree = currentUser?.User_Tier === 'free';
 
   const [tab, setTab] = useState('statistics');
-  const [toast, setToast] = useState('');
 
   const history = byProject[projectId] || { items: [], status: 'idle', error: null };
 
@@ -59,11 +59,9 @@ export default function Reports() {
     try {
       const { report } = await dispatch(generateReportAsync({ projId: projectId, body })).unwrap();
       await reportsApi.download(report.Rprt_ID, fallbackName(report));
-      setToast('Report generated and downloaded.');
+      toast.success('Report generated and downloaded.');
     } catch (err) {
-      setToast(err?.message || (typeof err === 'string' ? err : 'Could not generate the report.'));
-    } finally {
-      setTimeout(() => setToast(''), 3200);
+      toast.error(err?.message || (typeof err === 'string' ? err : 'Could not generate the report.'));
     }
   };
 
@@ -71,8 +69,7 @@ export default function Reports() {
     try {
       await reportsApi.download(report.Rprt_ID, fallbackName(report));
     } catch (err) {
-      setToast(err?.message || 'Could not download the report.');
-      setTimeout(() => setToast(''), 3200);
+      toast.error(err?.message || 'Could not download the report.');
     }
   };
 
@@ -156,12 +153,6 @@ export default function Reports() {
         onRetry={() => dispatch(fetchReportsAsync(projectId))}
         onDownload={handleDownload}
       />
-
-      {toast && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-venflo-blue text-white text-[12.5px] font-semibold px-5 py-3 rounded-xl shadow-[0_12px_28px_rgba(10,15,40,0.35)] z-50">
-          {toast}
-        </div>
-      )}
     </div>
   );
 }

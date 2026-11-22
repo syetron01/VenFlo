@@ -24,19 +24,18 @@ describe('CapturePhotos', () => {
     const next = screen.getByRole('button', { name: /continue to the scale/i });
     expect(next).toBeVisible();
     expect(next).toBeDisabled();
-    expect(next).toHaveAccessibleDescription(`Add all 4 corner photos to continue (${count}/4 saved).`);
+    expect(next).toHaveAccessibleDescription(`Add all 4 wall photos to continue (${count}/4 saved).`);
     fireEvent.click(next);
     expect(onContinue).not.toHaveBeenCalled();
   });
 
-  it('guides the next corner in shooting order', () => {
+  it('guides the selected wall with centered framing', () => {
     render(<CapturePhotos {...baseProps} capture={capture({
       photos: { 'Front-Left': { url: null } }, captured_corners: ['Front-Left'],
     })} active="Front-Right" />, { wrapper: MemoryRouter });
 
-    expect(screen.getByText(/corner 2 of 4/i)).toBeInTheDocument();
-    expect(screen.getAllByText(/front-right/i).length).toBeGreaterThan(0);
-    expect(screen.getByText(/stand at/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /left wall/i })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText(/stand centered across from the wall/i)).toBeInTheDocument();
   });
 
   it('shows a photo quality warning on the guided card', () => {
@@ -56,7 +55,7 @@ describe('CapturePhotos', () => {
       photos, captured_corners: Object.keys(photos),
     })} />, { wrapper: MemoryRouter });
 
-    expect(screen.getByText(/all four corners captured/i)).toBeInTheDocument();
+    expect(screen.getByText(/all four wall photos saved/i)).toBeInTheDocument();
     const next = screen.getByRole('button', { name: /continue to the scale/i });
     expect(next).toBeEnabled();
     fireEvent.click(next);
@@ -71,10 +70,10 @@ describe('CapturePhotos', () => {
     })} />, { wrapper: MemoryRouter });
 
     expect(screen.getByRole('button', { name: /continue to the scale/i })).toBeDisabled();
-    expect(screen.getByRole('status')).toHaveTextContent('Saving your photo. Please wait…');
-    expect(screen.getByRole('button', { name: /retake this corner/i })).toBeDisabled();
-    corners.forEach((corner) => {
-      expect(screen.getByRole('button', { name: `${corner}, photographed, tap to retake` })).toBeDisabled();
+    expect(screen.getByRole('status')).toHaveTextContent('Saving your photo and checking its quality…');
+    expect(screen.getByRole('button', { name: /replace photo/i })).toBeDisabled();
+    ['Front', 'Right', 'Back', 'Left'].forEach((wall) => {
+      expect(screen.getByRole('button', { name: `${wall} wall, saved` })).toBeDisabled();
     });
   });
 });

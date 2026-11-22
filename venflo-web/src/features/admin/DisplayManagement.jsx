@@ -15,6 +15,8 @@ import AssetBehaviorEditor from './AssetBehaviorEditor';
 import { IconSearch } from '../../components/icons/Icons';
 import { readBehavior } from '../../utils/assetBehavior';
 import { canvasApi } from '../../api/endpoints';
+import Alert from '../../components/Alert';
+import { toast } from '../../utils/toast';
 
 const CATEGORY_CHIP = {
   'Furniture & Seating': 'bg-venflo-navy-tint text-venflo-blue',
@@ -381,14 +383,14 @@ export default function DisplayManagement() {
         </div>
 
         {vtActionError && (
-          <div role="alert" className="mx-5 mb-3 rounded-lg border border-venflo-red/25 bg-venflo-red-tint p-3 text-[12.5px] font-semibold text-venflo-red">
+          <Alert variant="error" onDismiss={() => setVtActionError('')} autoDismiss={6000} className="mx-5 mb-3">
             {vtActionError}
-          </div>
+          </Alert>
         )}
         {vtNotice && (
-          <div className="mx-5 mb-3 rounded-lg border border-venflo-green/25 bg-venflo-green-tint p-3 text-[12.5px] font-semibold text-venflo-green">
+          <Alert variant="success" onDismiss={() => setVtNotice('')} autoDismiss={4500} className="mx-5 mb-3">
             {vtNotice}
-          </div>
+          </Alert>
         )}
 
         <table className="w-full text-sm">

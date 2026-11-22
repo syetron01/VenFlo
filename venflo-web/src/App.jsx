@@ -6,6 +6,7 @@ import { getToken, setTokenProvider, setUnauthorizedHandler } from './api/client
 import { getFreshFirebaseToken } from './config/firebase';
 import ErrorBoundary from './components/ErrorBoundary';
 import ThemeSync from './components/ThemeSync';
+import ToastViewport from './components/ToastViewport';
 import PlannerLayout from './layouts/PlannerLayout';
 import AdminLayout from './layouts/AdminLayout';
 import Landing from './features/auth/Landing';
@@ -25,6 +26,8 @@ import RegulationsFireCode from './features/kb/RegulationsFireCode';
 import RegulationsComplianceGuidelines from './features/kb/RegulationsComplianceGuidelines';
 import Notifications from './features/planner/Notifications';
 import AccountSettings from './features/planner/AccountSettings';
+import BillingOverview from './features/planner/BillingOverview';
+import BillingCheckout from './features/planner/BillingCheckout';
 import Preferences from './features/planner/Preferences';
 import ShareBrief from './features/share/ShareBrief';
 import ResponderBrief from './features/share/ResponderBrief';
@@ -64,6 +67,7 @@ export default function App() {
   return (
     <ErrorBoundary>
     <ThemeSync />
+    <ToastViewport />
     <Routes>
       {/* Public */}
       <Route path="/" element={<PublicRoute><Landing /></PublicRoute>} />
@@ -93,6 +97,8 @@ export default function App() {
         <Route path="regulations/fire-codes" element={<RegulationsFireCode />} />
         <Route path="regulations/guidelines" element={<RegulationsComplianceGuidelines />} />
         <Route path="settings/account" element={<AccountSettings />} />
+        <Route path="settings/billing" element={<BillingOverview />} />
+        <Route path="settings/billing/checkout" element={<BillingCheckout />} />
         <Route path="settings/preferences" element={<Preferences />} />
       </Route>
 

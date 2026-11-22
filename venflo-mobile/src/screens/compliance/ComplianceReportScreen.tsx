@@ -40,6 +40,7 @@ import {
   IconX,
 } from '../../components/icons/Icons';
 import AutoResolveSheet from './AutoResolveSheet';
+import ReferenceOverlayModal from './ReferenceOverlayModal';
 import ComplianceReviews, { type LayoutReview } from './ComplianceReviews';
 import OccupancyReview from './OccupancyReview';
 import FloatingFireCodeBot from './FloatingFireCodeBot';
@@ -170,6 +171,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
   useEffect(() => {
     checkRequest.current += 1; checkPending.current = false; setChecking(false);
     setReview(null); setFocusMode(null); setTraceOn(false); setAnalysisStale(false); setSelectedViolationId(null);
+    setReferenceRuleId(null); setReferenceArticleId(null);
     setListTab('violations'); setRuleFilter('all'); setExpandedGroupKeys([]); setExpandedViolationIds([]);
     setChatOpen(false); setAiQuestion(''); groupsInitialized.current = false;
     return () => { checkRequest.current += 1; checkPending.current = false; };
@@ -430,6 +432,10 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
   };
 
   const articlesStatus = useAppSelector((state) => state.kb.articlesStatus);
+  const articles = useAppSelector((state) => state.kb.articles);
+
+  const [referenceRuleId, setReferenceRuleId] = useState<number | null>(null);
+  const [referenceArticleId, setReferenceArticleId] = useState<number | null>(null);
 
   // Citations open the provision itself. The reference list is loaded once
   // here when the reporter has not visited Codes yet; a failed load simply
@@ -439,25 +445,53 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
   }, [articlesStatus, dispatch]);
 
   const openRule = (ruleId: number) => {
-    const tabNav = navigation.getParent() as unknown as
-      | { navigate: (name: string, params?: unknown) => void }
-      | undefined;
-    tabNav?.navigate('RegulationsTab', { screen: 'RegulationsHome', params: { focusRuleId: ruleId } });
+    setReferenceArticleId(null);
+    setReferenceRuleId(ruleId);
   };
 
   /** Where a citation points: its article, else the rule behind it. */
   const openCitation = (citation: NlpQueryCitation) => {
     if (citation.article_id != null) {
-      const tabNav = navigation.getParent() as unknown as
-        | { navigate: (name: string, params?: unknown) => void }
-        | undefined;
-      tabNav?.navigate('RegulationsTab', { screen: 'FireCodeArticle', params: { articleId: citation.article_id, projectId } });
+      setReferenceRuleId(null);
+      setReferenceArticleId(citation.article_id);
       return;
     }
     const ruleId = citation.rule_id
       ?? rules.find((rule) => citation.metric && rule.Frcode_Metric === citation.metric)?.Frcode_ID;
     if (ruleId != null) openRule(ruleId);
   };
+
+  const referenceRule = useMemo(() => {
+    if (referenceRuleId != null) {
+      return rules.find((r) => r.Frcode_ID === referenceRuleId) || ruleFor.get(referenceRuleId);
+    }
+    if (referenceArticleId != null) {
+      const art = articles.find((a) => a.FrcA_ID === referenceArticleId);
+      if (art?.Frcode_ID != null) {
+        return rules.find((r) => r.Frcode_ID === art.Frcode_ID) || ruleFor.get(art.Frcode_ID);
+      }
+    }
+    return undefined;
+  }, [referenceRuleId, referenceArticleId, rules, ruleFor, articles]);
+
+  const referenceArticle = useMemo(() => {
+    if (referenceArticleId != null) {
+      return articles.find((a) => a.FrcA_ID === referenceArticleId);
+    }
+    if (referenceRuleId != null) {
+      return articles.find((a) => a.Frcode_ID === referenceRuleId);
+    }
+    return undefined;
+  }, [referenceArticleId, referenceRuleId, articles]);
+
+  const referenceCheck = useMemo(() => {
+    if (!summary?.checks || (!referenceRule && !referenceArticle)) return undefined;
+    const ruleId = referenceRule?.Frcode_ID;
+    const metric = referenceRule?.Frcode_Metric || referenceArticle?.FrcA_Metric;
+    return summary.checks.find(
+      (c) => (ruleId != null && c.rule_id === String(ruleId)) || (metric && c.metric === metric)
+    );
+  }, [summary, referenceRule, referenceArticle]);
 
   const violationGroups = useMemo<ViolationGroup[]>(() => {
     const groups = new Map<string, ViolationGroup>();
@@ -848,6 +882,11 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
                                 <TouchableOpacity onPress={() => setSelectedViolationId(violation.Vltn_ID)} accessibilityRole="link">
                                   <AppText variant="body-bold" tone="blue" className="text-[11px]">View on plan</AppText>
                                 </TouchableOpacity>
+                                {violation.Frcode_ID != null && (
+                                  <TouchableOpacity onPress={() => openRule(violation.Frcode_ID as number)} accessibilityRole="link">
+                                    <AppText variant="body-bold" tone="blue" className="text-[11px]">See Reference</AppText>
+                                  </TouchableOpacity>
+                                )}
                                 <TouchableOpacity onPress={() => askAi(violation)} accessibilityRole="link">
                                   <AppText variant="body-bold" tone="blue" className="text-[11px]">Ask AI</AppText>
                                 </TouchableOpacity>
@@ -899,7 +938,17 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
             </AppText>
           ) : (
             <View className="mt-2">
-              {ruleChecks.map((check) => <RuleCheckRow key={`${check.rule_id}-${check.metric}`} check={check} />)}
+              {ruleChecks.map((check) => {
+                const ruleId = typeof check.rule_id === 'number' ? check.rule_id : Number(check.rule_id);
+                const canOpen = Number.isFinite(ruleId) && ruleId > 0;
+                return (
+                  <RuleCheckRow
+                    key={`${check.rule_id}-${check.metric}`}
+                    check={check}
+                    onPress={canOpen ? () => openRule(ruleId) : undefined}
+                  />
+                );
+              })}
             </View>
           )}
         </View>
@@ -979,6 +1028,17 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
         onApplied={handleFixApplied}
         onApplyFailed={handleFixFailed}
       />
+
+      <ReferenceOverlayModal
+        visible={referenceRuleId != null || referenceArticleId != null}
+        onClose={() => {
+          setReferenceRuleId(null);
+          setReferenceArticleId(null);
+        }}
+        rule={referenceRule}
+        article={referenceArticle}
+        check={referenceCheck}
+      />
     </ProjectShell>
   );
 }
@@ -1007,9 +1067,9 @@ function SummaryBar({ critical, warning, passed }: { critical: number; warning: 
   );
 }
 
-function RuleCheckRow({ check }: { check: ComplianceCheckItem }) {
+function RuleCheckRow({ check, onPress }: { check: ComplianceCheckItem; onPress?: () => void }) {
   const color = checkColor(check.status);
-  return (
+  const content = (
     <View className="mb-1.5 flex-row items-start gap-2 rounded-lg border border-venflo-border bg-white px-2.5 py-2">
       <View style={{ backgroundColor: color }} className="mt-1.5 h-2 w-2 rounded-full" />
       <View className="min-w-0 flex-1">
@@ -1023,6 +1083,15 @@ function RuleCheckRow({ check }: { check: ComplianceCheckItem }) {
       </View>
     </View>
   );
+
+  if (onPress) {
+    return (
+      <TouchableOpacity onPress={onPress} activeOpacity={0.7} accessibilityRole="button">
+        {content}
+      </TouchableOpacity>
+    );
+  }
+  return content;
 }
 
 function ActionToolbarButton({

@@ -279,3 +279,29 @@ def test_sync_users_with_firebase_provisions_demo_and_existing_accounts():
     assert fb.by_uid["dev-uid-blocked"].disabled is True
     assert fb.claims["firebase-uid-carlos"] == {"role": "admin", "tier": "premium"}
     assert actions[2].reset_link == "https://reset.example/darielflores@protonmail.com"
+
+
+def test_verify_firebase_token_tolerates_clock_skew(monkeypatch):
+    from app.auth import middleware as auth_middleware
+
+    captured = {}
+
+    class FakeFirebaseAuth:
+        RevokedIdTokenError = type("RevokedIdTokenError", (Exception,), {})
+
+        @staticmethod
+        def verify_id_token(token, check_revoked=False, clock_skew_seconds=0):
+            captured["token"] = token
+            captured["check_revoked"] = check_revoked
+            captured["clock_skew_seconds"] = clock_skew_seconds
+            return {"uid": "fb-uid-1"}
+
+    monkeypatch.setattr(auth_middleware, "get_firebase_auth_module", lambda: FakeFirebaseAuth)
+
+    claims = auth_middleware.verify_firebase_token("tok-123", check_revoked=True)
+    assert claims == {"uid": "fb-uid-1"}
+    assert captured == {
+        "token": "tok-123",
+        "check_revoked": True,
+        "clock_skew_seconds": 60,
+    }

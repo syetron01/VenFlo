@@ -1,0 +1,372 @@
+/* Scoped from Uiverse.io by chase2k25 (nice-bobcat-53) */
+
+.vf-pay-alert-container {
+  background-color: #e0f7fa;
+  display: flex;
+  width: 250px;
+  height: 75px;
+  position: relative;
+  border-radius: 5px;
+  border: none;
+  padding: 0;
+  text-align: left;
+  transition:
+    transform 0.3s ease-in-out,
+    box-shadow 0.3s ease-in-out;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+}
+
+.vf-pay-alert-container:hover {
+  transform: scale(1.03);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+}
+
+.vf-pay-alert-container:hover .vf-pay-alert-left-side {
+  width: 100%;
+}
+
+.vf-pay-alert-container--active .vf-pay-alert-left-side {
+  animation: vf-pay-alert-expand-left 2.2s ease-in-out 0.1s 1 both;
+}
+
+.vf-pay-alert-container--active:hover .vf-pay-alert-left-side {
+  animation: none;
+  width: 100%;
+}
+
+@keyframes vf-pay-alert-expand-left {
+  0% {
+    width: 85px;
+  }
+  18%,
+  72% {
+    width: 100%;
+  }
+  100% {
+    width: 85px;
+  }
+}
+
+.vf-pay-alert-left-side {
+  background: linear-gradient(135deg, #26a69a, #4dd0e1);
+  width: 85px;
+  height: 75px;
+  border-radius: 4px 0 0 4px;
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  cursor: pointer;
+  transition: width 0.3s ease-in-out;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.vf-pay-alert-right-side {
+  width: calc(100% - 85px);
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  cursor: pointer;
+  justify-content: space-between;
+  white-space: nowrap;
+  position: relative;
+  transition: background-color 0.3s ease-in-out;
+}
+
+.vf-pay-alert-right-side:hover {
+  background-color: #b2ebf2;
+}
+
+.vf-pay-alert-right-side::before {
+  content: "";
+  position: absolute;
+  width: 0;
+  height: 0;
+  background: rgba(255, 255, 255, 0.3);
+  border-radius: 50%;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  transition:
+    width 0.4s ease-out,
+    height 0.4s ease-out;
+}
+
+.vf-pay-alert-right-side:hover::before {
+  width: 200px;
+  height: 200px;
+  opacity: 0;
+}
+
+.vf-pay-alert-arrow {
+  width: 14px;
+  height: 14px;
+  margin-right: 12px;
+  flex-shrink: 0;
+  transition: transform 0.3s ease-in-out;
+}
+
+.vf-pay-alert-right-side:hover .vf-pay-alert-arrow {
+  transform: translateX(5px);
+}
+
+.vf-pay-alert-new {
+  font-size: 15px;
+  font-family: "Inter", sans-serif;
+  font-weight: 600;
+  margin-left: 12px;
+  color: #1a3c34;
+  transition: color 0.3s ease-in-out;
+}
+
+.vf-pay-alert-right-side:hover .vf-pay-alert-new {
+  color: #00695c;
+}
+
+.vf-pay-alert-card {
+  width: 48px;
+  height: 30px;
+  background-color: #80deea;
+  border-radius: 4px;
+  position: absolute;
+  display: flex;
+  z-index: 10;
+  flex-direction: column;
+  align-items: center;
+  box-shadow: 5px 5px 5px -2px rgba(38, 166, 154, 0.4);
+}
+
+.vf-pay-alert-card-line {
+  width: 42px;
+  height: 8px;
+  background-color: #b2ebf2;
+  border-radius: 1px;
+  margin-top: 4px;
+}
+
+@media only screen and (max-width: 480px) {
+  .vf-pay-alert-container {
+    transform: scale(0.85);
+  }
+
+  .vf-pay-alert-container:hover {
+    transform: scale(0.88);
+  }
+
+  .vf-pay-alert-new {
+    font-size: 13px;
+  }
+}
+
+.vf-pay-alert-buttons {
+  width: 5px;
+  height: 5px;
+  background-color: #00796b;
+  box-shadow:
+    0 -6px 0 0 #004d40,
+    0 6px 0 0 #26a69a;
+  border-radius: 50%;
+  transform: rotate(90deg);
+  margin: 6px 0 0 -18px;
+}
+
+.vf-pay-alert-container:hover .vf-pay-alert-card,
+.vf-pay-alert-container--active .vf-pay-alert-card {
+  animation: vf-pay-alert-slide-top 0.9s cubic-bezier(0.68, -0.55, 0.265, 1.55) 0.15s both;
+}
+
+.vf-pay-alert-container:hover .vf-pay-alert-post,
+.vf-pay-alert-container--active .vf-pay-alert-post {
+  animation: vf-pay-alert-slide-post 0.7s cubic-bezier(0.23, 1, 0.32, 1) 0.15s both;
+}
+
+@keyframes vf-pay-alert-slide-top {
+  0% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-45px) rotate(90deg);
+  }
+  60% {
+    transform: translateY(-45px) rotate(90deg);
+  }
+  100% {
+    transform: translateY(-5px) rotate(90deg);
+  }
+}
+
+.vf-pay-alert-post {
+  width: 42px;
+  height: 50px;
+  background-color: #f5f5f5;
+  position: absolute;
+  z-index: 11;
+  bottom: 6px;
+  top: 75px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.vf-pay-alert-post-line {
+  width: 32px;
+  height: 5px;
+  background-color: #555;
+  position: absolute;
+  border-radius: 0 0 2px 2px;
+  right: 5px;
+  top: 5px;
+}
+
+.vf-pay-alert-post-line:before {
+  content: "";
+  position: absolute;
+  width: 32px;
+  height: 5px;
+  background-color: #777;
+  top: -5px;
+}
+
+.vf-pay-alert-screen {
+  width: 32px;
+  height: 15px;
+  background-color: #ffffff;
+  position: absolute;
+  top: 14px;
+  right: 5px;
+  border-radius: 2px;
+}
+
+.vf-pay-alert-numbers {
+  width: 7px;
+  height: 7px;
+  background-color: #888;
+  box-shadow:
+    0 -11px 0 0 #888,
+    0 11px 0 0 #888;
+  border-radius: 1px;
+  position: absolute;
+  transform: rotate(90deg);
+  left: 17px;
+  top: 34px;
+}
+
+.vf-pay-alert-numbers-line2 {
+  width: 7px;
+  height: 7px;
+  background-color: #aaa;
+  box-shadow:
+    0 -11px 0 0 #aaa,
+    0 11px 0 0 #aaa;
+  border-radius: 1px;
+  position: absolute;
+  transform: rotate(90deg);
+  left: 17px;
+  top: 45px;
+}
+
+@keyframes vf-pay-alert-slide-post {
+  50% {
+    transform: translateY(0);
+  }
+  100% {
+    transform: translateY(-45px);
+  }
+}
+
+.vf-pay-alert-icon {
+  position: absolute;
+  font-size: 11px;
+  font-family: "Inter", sans-serif;
+  width: 100%;
+  left: 0;
+  top: 0;
+  color: #d32f2f;
+  text-align: center;
+  animation: vf-pay-alert-bounce 2s infinite;
+}
+
+.vf-pay-alert-container:hover .vf-pay-alert-icon,
+.vf-pay-alert-container--active .vf-pay-alert-icon {
+  animation:
+    vf-pay-alert-fade-in-fwd 0.3s 0.85s backwards,
+    vf-pay-alert-bounce 2s infinite;
+}
+
+@keyframes vf-pay-alert-fade-in-fwd {
+  0% {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes vf-pay-alert-bounce {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+/* Failed / Declined variant */
+.vf-pay-alert-container--failed {
+  background-color: #fdecec;
+}
+
+.vf-pay-alert-container--failed .vf-pay-alert-left-side {
+  background: linear-gradient(135deg, #c62828, #ef5350);
+}
+
+.vf-pay-alert-container--failed .vf-pay-alert-right-side:hover {
+  background-color: #fad7d5;
+}
+
+.vf-pay-alert-container--failed .vf-pay-alert-new {
+  color: #7f1d1d;
+}
+
+.vf-pay-alert-container--failed .vf-pay-alert-right-side:hover .vf-pay-alert-new {
+  color: #b42318;
+}
+
+.vf-pay-alert-container--failed .vf-pay-alert-card {
+  background-color: #ef9a9a;
+  box-shadow: 5px 5px 5px -2px rgba(198, 40, 40, 0.35);
+}
+
+.vf-pay-alert-container--failed .vf-pay-alert-card-line {
+  background-color: #ffcdd2;
+}
+
+.vf-pay-alert-container--failed .vf-pay-alert-buttons {
+  background-color: #b71c1c;
+  box-shadow:
+    0 -6px 0 0 #7f0000,
+    0 6px 0 0 #e53935;
+}
+
+.vf-pay-alert-container--failed.vf-pay-alert-container--active {
+  animation: vf-pay-alert-shake 0.45s ease-in-out 0.9s 1;
+}
+
+@keyframes vf-pay-alert-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20%,
+  60% {
+    transform: translateX(-5px);
+  }
+  40%,
+  80% {
+    transform: translateX(5px);
+  }
+}

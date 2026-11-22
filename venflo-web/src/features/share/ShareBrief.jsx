@@ -4,6 +4,8 @@ import { useSelector } from 'react-redux';
 import QRCode from 'qrcode';
 import { shareApi } from '../../api/endpoints';
 import { renderEntrancePoster } from './poster';
+import Alert from '../../components/Alert';
+import { toast } from '../../utils/toast';
 
 /**
  * Share Layout — planner side.
@@ -31,21 +33,15 @@ export default function ShareBrief() {
   const [confirming, setConfirming] = useState(null);   // 'regenerate' | 'revoke' | null
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [toast, setToast] = useState('');
   const [loading, setLoading] = useState(true);
   const [summary, setSummary] = useState(null);
   const [revealedPasscode, setRevealedPasscode] = useState(null);
 
-  const toastTimer = useRef(null);
   const shareUrl = link ? `${window.location.origin}${link.share_path}` : '';
   const venueName = project?.Proj_VenueName || project?.Proj_Name || 'This venue';
 
-  useEffect(() => () => clearTimeout(toastTimer.current), []);
-
-  const showToast = (msg) => {
-    clearTimeout(toastTimer.current);
-    setToast(msg);
-    toastTimer.current = setTimeout(() => setToast(''), 5000);
+  const showToast = (msg, variant = 'success') => {
+    toast.show(msg, { variant, duration: 5000 });
   };
 
   const renderQr = useCallback(async (url) => {
@@ -178,7 +174,7 @@ export default function ShareBrief() {
       await navigator.clipboard.writeText(shareUrl);
       showToast('Link copied to the clipboard.');
     } catch {
-      showToast('Could not copy. Select the link and copy it manually.');
+      showToast('Could not copy. Select the link and copy it manually.', 'warning');
     }
   };
 
@@ -210,7 +206,7 @@ export default function ShareBrief() {
       await navigator.clipboard.writeText(revealedPasscode);
       showToast('Passcode copied. It will not be shown again after you leave this page.');
     } catch {
-      showToast('Could not copy. Write the passcode down before leaving.');
+      showToast('Could not copy. Write the passcode down before leaving.', 'warning');
     }
   };
 
@@ -220,20 +216,11 @@ export default function ShareBrief() {
 
   return (
     <div className="space-y-5 pb-10">
-      {/* One live region for both outcomes — a screen reader should hear the
-          result of an action without having to go looking for it. */}
-      <div aria-live="polite" className="empty:hidden">
-        {toast && (
-          <div className="rounded-lg border border-venflo-green/25 bg-venflo-green-tint p-3 text-[13px] font-semibold text-venflo-green">
-            {toast}
-          </div>
-        )}
-        {error && (
-          <div className="rounded-lg border border-venflo-red/25 bg-venflo-red-tint p-3 text-[13px] font-semibold text-venflo-red">
-            {error}
-          </div>
-        )}
-      </div>
+      {error && (
+        <Alert variant="error" onDismiss={() => setError('')} autoDismiss={6000}>
+          {error}
+        </Alert>
+      )}
 
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>

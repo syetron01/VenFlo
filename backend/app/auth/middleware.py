@@ -13,6 +13,7 @@ Usage:
 
 import os
 import json
+import logging
 from pathlib import Path
 from fastapi import Depends, HTTPException, status, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -22,6 +23,8 @@ from app.models import User
 from app.config import settings
 from app.auth.security import read_session
 from database import get_db
+
+logger = logging.getLogger(__name__)
 
 # Firebase Admin SDK — lazy init (works in dev without credentials for testing)
 _firebase_app = None
@@ -119,10 +122,17 @@ def verify_firebase_token(token: str, check_revoked: bool = True) -> dict:
             detail="Firebase authentication is not configured on this server.",
         )
     try:
-        return fb_auth.verify_id_token(token, check_revoked=check_revoked)
+        # Tolerate minor local-vs-Google clock drift (Firebase allows 0-60s) so
+        # freshly issued tokens aren't rejected as "Token used too early".
+        return fb_auth.verify_id_token(
+            token,
+            check_revoked=check_revoked,
+            clock_skew_seconds=60,
+        )
     except HTTPException:
         raise
     except Exception as exc:
+        logger.warning("Firebase token verification failed (%s): %s", type(exc).__name__, exc)
         revoked_err = getattr(fb_auth, "RevokedIdTokenError", None)
         if revoked_err and isinstance(exc, revoked_err):
             raise HTTPException(

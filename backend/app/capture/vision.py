@@ -179,8 +179,8 @@ def extract_floor_geometry(image_bytes):
 
     if not left or not right:
         return {"found": False,
-                "reason": "Only one floor-wall edge found — stand in the corner and "
-                          "keep both adjoining walls in frame."}
+                "reason": "Only one floor-wall edge found. Keep the full wall and its "
+                          "adjoining edges in frame."}
 
     a = max(left)[1]
     b = max(right)[1]
@@ -233,11 +233,13 @@ def _denorm_box(box, width, height):
 def polygon_from_points(points, image_size):
     """Denormalise a Gemini point list into an image-pixel polygon."""
     width, height = image_size
-    try:
-        pts = [_denorm_point(p, width, height) for p in points if len(p) >= 2]
-    except (TypeError, ValueError):
+    if not isinstance(points, (list, tuple)) or len(points) < 3:
         return None
-    if len(pts) < 3:
+    try:
+        if any(len(p) != 2 or not all(0 <= float(v) <= 1000 for v in p) for p in points):
+            return None
+        pts = [_denorm_point(p, width, height) for p in points]
+    except (TypeError, ValueError, OverflowError, KeyError):
         return None
     return np.array(pts, dtype=np.float32)
 
@@ -320,8 +322,8 @@ FACING_EDGE_RATIO = 1.35
 EDGE_SAMPLE_INSET = 0.02
 
 
-def _vertical_extent_at(polygon, x):
-    """Height of the polygon at a given x, by intersecting a vertical line.
+def polygon_vertical_bounds(polygon, x):
+    """Top and bottom of the polygon at a given x.
 
     Reading the shape at a column rather than bucketing its vertices is what
     makes this work on the wall faces these venues actually have. A function
@@ -344,7 +346,7 @@ def _vertical_extent_at(polygon, x):
             ys.append(y1 + (x - x1) / (x2 - x1) * (y2 - y1))
     if len(ys) < 2:
         return None
-    return float(max(ys) - min(ys))
+    return min(ys), max(ys)
 
 
 def edge_heights(polygon):
@@ -357,8 +359,12 @@ def edge_heights(polygon):
     if span <= 0:
         return None
     inset = span * EDGE_SAMPLE_INSET
-    left = _vertical_extent_at(polygon, x_min + inset)
-    right = _vertical_extent_at(polygon, x_max - inset)
+    left_bounds = polygon_vertical_bounds(polygon, x_min + inset)
+    right_bounds = polygon_vertical_bounds(polygon, x_max - inset)
+    if left_bounds is None or right_bounds is None:
+        return None
+    left = left_bounds[1] - left_bounds[0]
+    right = right_bounds[1] - right_bounds[0]
     if not left or not right:
         return None
     return (left, right)
@@ -461,6 +467,7 @@ def wall_polygons(segmentation, image_size):
             "model_confidence": wall.get("confidence", "medium"),
             "source": source,
             "span": span,
+            "rectified_metres": wall.get("rectified_metres") if source == "planner" else None,
             # Carried so the calibration can be rescaled to this photo's own
             # resolution rather than assuming every shot matches the one the
             # reference was tapped on.

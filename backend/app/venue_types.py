@@ -453,6 +453,8 @@ def resolve_geometry(project, venue_type) -> dict:
     described a doorless room must not be handed the template's doors back.
     """
     custom = _as_dict(getattr(project, "Proj_CustomDimensions", None))
+    if _as_dict(custom.get("capture_provenance")).get("kind") == "photos":
+        venue_type = None
     dims = _as_dict(getattr(venue_type, "Vntyp_Dimensions", None)) if venue_type else {}
     structure = _as_dict(getattr(venue_type, "Vntyp_StructuralData", None)) if venue_type else {}
     if custom.get('floorplan') is not None:

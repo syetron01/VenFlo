@@ -7,8 +7,9 @@ $previousDotenv = [Environment]::GetEnvironmentVariable('EXPO_NO_DOTENV', 'Proce
 try {
     # Export with the same public endpoints as the installed preview APK.
     # EAS Build profile env values are not automatically applied to EAS Update.
-    $env:EXPO_PUBLIC_API_URL = 'https://venflo.onrender.com'
-    $env:EXPO_PUBLIC_WEB_URL = 'https://venflo.vercel.app'
+    $previewEnv = (Get-Content -LiteralPath "$PSScriptRoot/../eas.json" -Raw | ConvertFrom-Json).build.preview.env
+    $env:EXPO_PUBLIC_API_URL = $previewEnv.EXPO_PUBLIC_API_URL
+    $env:EXPO_PUBLIC_WEB_URL = $previewEnv.EXPO_PUBLIC_WEB_URL
     $env:EXPO_NO_DOTENV = '1'
     & '.\node_modules\.bin\tsc.cmd' --noEmit
     if ($LASTEXITCODE) { throw 'TypeScript validation failed.' }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { canvasApi } from './endpoints';
+import { canvasApi, captureApi } from './endpoints';
 
 /**
  * These tests stop at the real `fetch` boundary rather than mocking canvasApi,
@@ -22,6 +22,38 @@ const wireBody = (fetchMock) => JSON.parse(fetchMock.mock.calls[0][1].body);
 afterEach(() => {
   vi.unstubAllGlobals();
   sessionStorage.clear();
+});
+
+describe('captureApi.generate', () => {
+  function mockProgress(chunks) {
+    const encoder = new TextEncoder();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream({
+      start(controller) {
+        chunks.forEach((chunk) => controller.enqueue(encoder.encode(chunk)));
+        controller.close();
+      },
+    }), { headers: { 'Content-Type': 'application/x-ndjson' } })));
+  }
+
+  it('reports progress and assembles events split between chunks', async () => {
+    mockProgress([
+      '{"type":"progress","percent":1,"message":"Loading photos"}\n{"type":"pro',
+      'gress","percent":100,"message":"Analysis complete"}\n',
+      '{"type":"result","result":{"doors":[]}}\n',
+    ]);
+    const report = vi.fn();
+    await expect(captureApi.generate(14, report, { depth: 19.5 })).resolves.toEqual({ doors: [] });
+    expect(report.mock.calls.map(([event]) => event.percent)).toEqual([1, 100]);
+    expect(fetch.mock.calls[0][1].headers.Accept).toBe('application/x-ndjson');
+    expect(wireBody(fetch)).toEqual({ depth: 19.5 });
+  });
+
+  it('preserves the error details needed by the wall review', async () => {
+    mockProgress(['{"type":"error","status":422,"detail":{"message":"Retake the back wall","trace_required":["Front-Left"]}}\n']);
+    await expect(captureApi.generate(14, vi.fn())).rejects.toMatchObject({
+      status: 422, data: { detail: { trace_required: ['Front-Left'] } },
+    });
+  });
 });
 
 describe('canvasApi.autoArrange', () => {

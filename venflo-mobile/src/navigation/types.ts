@@ -20,6 +20,8 @@ export type SettingsStackParamList = {
   SettingsHome: undefined;
   Profile: undefined;
   Preferences: undefined;
+  BillingOverview: undefined;
+  BillingCheckout: undefined;
 };
 
 export type RegulationsStackParamList = {

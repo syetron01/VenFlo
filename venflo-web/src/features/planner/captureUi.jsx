@@ -12,24 +12,24 @@ import { apiObjectUrl } from '../../api/client';
  * changes or the screen unmounts.
  */
 export function useMediaUrl(url) {
-  const [objectUrl, setObjectUrl] = useState(null);
+  const [media, setMedia] = useState(null);
   useEffect(() => {
-    if (!url) { setObjectUrl(null); return undefined; }
+    if (!url) return undefined;
     let revoked = false;
     let current = null;
     apiObjectUrl(url)
       .then((next) => {
         if (revoked) { URL.revokeObjectURL(next); return; }
         current = next;
-        setObjectUrl(next);
+        setMedia({ url, objectUrl: next });
       })
-      .catch(() => setObjectUrl(null));
+      .catch(() => { if (!revoked) setMedia(null); });
     return () => {
       revoked = true;
       if (current) URL.revokeObjectURL(current);
     };
   }, [url]);
-  return objectUrl;
+  return media && media.url === url ? media.objectUrl : null;
 }
 
 export function CaptureImg({ url, ...rest }) {
@@ -82,8 +82,8 @@ export function PhotoCanvas({ src, points, onTap, max, shape, tone = 'accent', o
 
   return (
     <div className="relative rounded-[--radius-md] overflow-hidden border border-venflo-border bg-venflo-gray-100">
-      <div className="relative cursor-crosshair" onClick={onTap}>
-        <img src={src} alt="" className="block w-full max-h-[26rem] object-contain select-none"
+      <div className="relative mx-auto w-fit max-w-full cursor-crosshair" onClick={onTap}>
+        <img src={src || undefined} alt="" className="block max-w-full max-h-[26rem] select-none"
           draggable={false} onLoad={onLoad} />
         <svg className="absolute inset-0 w-full h-full pointer-events-none"
           viewBox="0 0 1 1" preserveAspectRatio="none">

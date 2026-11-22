@@ -552,3 +552,53 @@ class AssistantPlanningSession(Base):
 
     project = relationship("Project")
 
+
+# ============================================================================
+# 23. SUBSCRIPTION
+# ============================================================================
+class Subscription(Base):
+    __tablename__ = "subscription"
+
+    Sub_ID                 = Column("Sub_ID", Integer, primary_key=True, autoincrement=True, quote=False)
+    User_ID                = Column("User_ID", Integer, ForeignKey('User.User_ID', ondelete="CASCADE"), nullable=False, quote=False)
+    Sub_Plan               = Column("Sub_Plan", String(30), nullable=False, quote=False)
+    Sub_Status             = Column("Sub_Status", String(30), nullable=False, default="active", quote=False)
+    Sub_Provider           = Column("Sub_Provider", String(30), nullable=False, default="mock", quote=False)
+    Sub_ProviderRef        = Column("Sub_ProviderRef", String(150), nullable=True, quote=False)
+    Sub_AmountCentavos     = Column("Sub_AmountCentavos", Integer, nullable=False, default=0, quote=False)
+    Sub_Currency           = Column("Sub_Currency", String(10), nullable=False, default="PHP", quote=False)
+    Sub_CurrentPeriodStart = Column("Sub_CurrentPeriodStart", DateTime(timezone=True), nullable=True, quote=False)
+    Sub_CurrentPeriodEnd   = Column("Sub_CurrentPeriodEnd", DateTime(timezone=True), nullable=True, quote=False)
+    Sub_CancelAtPeriodEnd  = Column("Sub_CancelAtPeriodEnd", Boolean, nullable=False, default=False, quote=False)
+    Sub_CreatedAt          = Column("Sub_CreatedAt", DateTime(timezone=True), server_default=func.now(), quote=False)
+    Sub_UpdatedAt          = Column("Sub_UpdatedAt", DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), quote=False)
+
+    user         = relationship("User")
+    transactions = relationship("PaymentTransaction", back_populates="subscription")
+
+
+# ============================================================================
+# 24. PAYMENT TRANSACTION
+# ============================================================================
+class PaymentTransaction(Base):
+    __tablename__ = "paymenttransaction"
+
+    Pay_ID                = Column("Pay_ID", Integer, primary_key=True, autoincrement=True, quote=False)
+    User_ID               = Column("User_ID", Integer, ForeignKey('User.User_ID', ondelete="CASCADE"), nullable=False, quote=False)
+    Sub_ID                = Column("Sub_ID", Integer, ForeignKey('subscription.Sub_ID', ondelete="SET NULL"), nullable=True, quote=False)
+    Pay_Reference         = Column("Pay_Reference", String(64), unique=True, nullable=False, quote=False)
+    Pay_Plan              = Column("Pay_Plan", String(30), nullable=False, quote=False)
+    Pay_Method            = Column("Pay_Method", String(30), nullable=False, quote=False)
+    Pay_Provider          = Column("Pay_Provider", String(30), nullable=False, default="mock", quote=False)
+    Pay_ProviderSessionId = Column("Pay_ProviderSessionId", String(150), nullable=True, quote=False)
+    Pay_AmountCentavos    = Column("Pay_AmountCentavos", Integer, nullable=False, quote=False)
+    Pay_Currency          = Column("Pay_Currency", String(10), nullable=False, default="PHP", quote=False)
+    Pay_Status            = Column("Pay_Status", String(30), nullable=False, default="pending", quote=False)
+    Pay_Meta              = Column("Pay_Meta", JSONB, nullable=False, default=dict, quote=False)
+    Pay_PaidAt            = Column("Pay_PaidAt", DateTime(timezone=True), nullable=True, quote=False)
+    Pay_CreatedAt         = Column("Pay_CreatedAt", DateTime(timezone=True), server_default=func.now(), quote=False)
+
+    user         = relationship("User")
+    subscription = relationship("Subscription", back_populates="transactions")
+
+

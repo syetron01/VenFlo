@@ -1,0 +1,202 @@
+"""Photo analysis progress and detected openings through the project handoff."""
+
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import cv2
+import numpy as np
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.capture import router as routes
+from app.capture.doorways import apply_doorways, locate_doorways
+from app.capture.measure import CORNER_TARGETS
+from app.capture.progress import MEDIA_TYPE
+from app.capture.wall_rectification import rectified_wall_length
+from app.models import CapturedPhoto, VenueCapture
+from app.venue_types import resolve_geometry
+
+
+def scan(slot, doorways):
+    target = CORNER_TARGETS[slot]
+    left, right = (125, 875) if target in ("front", "back") else (250, 750)
+    return {
+        "walls": [{
+            "label": target, "orientation": "facing",
+            "polygon": [[250, left], [250, right], [750, right], [750, left]],
+            "floor_span": [[750, left], [750, right]],
+        }],
+        "doorways": doorways,
+    }
+
+
+def test_generate_stream_and_apply_openings_at_the_detected_coordinates(monkeypatch):
+    capture = VenueCapture(Capture_ID=1, Capture_Status="Pending Review",
+                           Capture_RefLengthM=2, Capture_RefPixels=200, Capture_RefImageWidth=1600)
+    photos = {slot: CapturedPhoto(Photo_URL=f"/{slot}.jpg") for slot in CORNER_TARGETS}
+    raw = dict.fromkeys(photos, b"fixture")
+    loaded = dict.fromkeys(photos, ("image/jpeg", b"fixture"))
+    project = SimpleNamespace(Proj_CustomDimensions=None)
+    db = AsyncMock()
+    expected = {
+        "back": [{"wall": "back", "base": [[750, 250], [750, 312.5]], "style": "single"}],
+        "front": [{"wall": "front", "base": [[750, 250], [750, 312.5]], "style": "double"}],
+        "left": [{"wall": "left", "base": [[750, 312.5], [750, 375]], "style": "single"}],
+    }
+
+    async def segment(photos_for_model, photo_completed):
+        assert photos_for_model == loaded
+        scans = {}
+        for slot, wall in CORNER_TARGETS.items():
+            scans[slot] = scan(slot, expected.get(wall, []))
+            if wall == "back":
+                scans[slot]["walls"][0]["floor_span"] = None
+            photo_completed()
+        return scans
+
+    monkeypatch.setattr(routes, "get_owned_project", AsyncMock(return_value=project))
+    monkeypatch.setattr(routes, "_get_capture", AsyncMock(return_value=capture))
+    monkeypatch.setattr(routes, "_photos_for", AsyncMock(return_value=photos))
+    monkeypatch.setattr(routes, "_load_photos", lambda _: (loaded, raw))
+    monkeypatch.setattr(routes, "_demo_dimensions", lambda: None)
+    monkeypatch.setattr(routes, "image_size", lambda _: (1600, 1200))
+    monkeypatch.setattr(routes, "analyse_capture", lambda _: {
+        "per_corner": dict.fromkeys(photos, {"quality": {"usable": True}}),
+    })
+    monkeypatch.setattr(routes, "segment_walls", segment)
+
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1)
+    app.dependency_overrides[routes.get_db] = lambda: db
+    client = TestClient(app)
+    path = "/capture/projects/1"
+
+    unscaled = capture.Capture_RefLengthM
+    capture.Capture_RefLengthM = None
+    rejected = client.post(f"{path}/generate", headers={"Accept": MEDIA_TYPE})
+    errors = [json.loads(line) for line in rejected.text.splitlines()]
+    assert errors[-1]["type"] == "error" and errors[-1]["status"] == 422
+    assert all(event.get("percent") != 100 for event in errors)
+    assert client.post(f"{path}/generate").status_code == 422
+    capture.Capture_RefLengthM = unscaled
+
+    response = client.post(f"{path}/generate", headers={"Accept": MEDIA_TYPE})
+    events = [json.loads(line) for line in response.text.splitlines()]
+    assert [event["percent"] for event in events if event["type"] == "progress"] == [
+        1, 10, 28, 47, 66, 85, 90, 95, 100,
+    ]
+    result = events[-1]["result"]
+    assert [(d["wall"], d["position"], d["width"], d["type"]) for d in result["doors"]] == [
+        ("bottom", 9.5, 1, "standard"), ("left", 6.5, 1, "standard"), ("top", 2.5, 1, "standard"),
+    ]
+    assert project.Proj_CustomDimensions is None
+    assert client.post(f"{path}/apply").status_code == 200
+    assert client.post(f"{path}/apply").status_code == 200
+
+    template = SimpleNamespace(Vntyp_StructuralData={"floorplan": {"template": True}})
+    resolved = resolve_geometry(project, template)
+    assert resolved["floorplan"] is None
+    assert [door["segment"] for door in resolved["doors"]] == [
+        [9, 8, 10, 8], [0, 6, 0, 7], [2, 0, 3, 0],
+    ]
+
+
+def test_cropped_wall_retains_review_notice_without_placing_a_door():
+    slot = "Front-Left"
+    segmentation = {slot: scan(slot, [
+        {"wall": "back", "base": [[750, 250], [750, 312.5]], "style": "single"},
+    ])}
+    measured = {slot: [{"label": "back", "orientation": "receding", "clipped": ["left"]}]}
+    assert locate_doorways(segmentation, measured, {slot: (1600, 1200)}, 12, 8) == ([], ["back"])
+
+
+def test_entered_depth_completes_a_capture_with_four_saved_traces(monkeypatch):
+    traces = {}
+    for slot, wall in CORNER_TARGETS.items():
+        points = scan(slot, [])["walls"][0]["polygon"]
+        if wall in ("left", "right"):
+            points = [[250, 0], [250, 1000], [750, 1000], [750, 0]]
+        traces[slot] = {"label": wall, "polygon": points}
+    capture = VenueCapture(Capture_ID=1, Capture_Status="Pending Review",
+                           Capture_RefLengthM=2, Capture_RefPixels=200, Capture_RefImageWidth=1600,
+                           Capture_ManualWalls=traces)
+    photos = {slot: CapturedPhoto(Photo_URL=f"/{slot}.jpg", Photo_Width=1600, Photo_Height=1200)
+              for slot in traces}
+    project = SimpleNamespace(Proj_CustomDimensions=None)
+    segment = AsyncMock()
+    monkeypatch.setattr(routes, "get_owned_project", AsyncMock(return_value=project))
+    monkeypatch.setattr(routes, "_get_capture", AsyncMock(return_value=capture))
+    monkeypatch.setattr(routes, "_photos_for", AsyncMock(return_value=photos))
+    monkeypatch.setattr(routes, "_load_photos", lambda _: ({}, dict.fromkeys(photos, b"fixture")))
+    monkeypatch.setattr(routes, "_demo_dimensions", lambda: None)
+    monkeypatch.setattr(routes, "image_size", lambda _: (1600, 1200))
+    monkeypatch.setattr(routes, "analyse_capture", lambda _: {
+        "per_corner": dict.fromkeys(photos, {"quality": {"usable": True}}),
+    })
+    monkeypatch.setattr(routes, "segment_walls", segment)
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1)
+    app.dependency_overrides[routes.get_db] = lambda: AsyncMock()
+    client = TestClient(app)
+    path = "/capture/projects/1"
+
+    blocked = client.post(f"{path}/generate")
+    assert blocked.status_code == 422
+    assert blocked.json()["detail"]["estimate"]["missing"] == ["depth"]
+    response = client.post(f"{path}/generate", json={"depth": 19.5}, headers={"Accept": MEDIA_TYPE})
+    event = json.loads(response.text.splitlines()[-1])
+    result = event["result"]
+    assert (result["width"], result["height"]) == (12, 19.5)
+    assert result["capture"]["traced_walls"] == traces
+    assert result["capture"]["diagnostics"]["estimate"]["manual_dimensions"] == {"depth": 19.5}
+    segment.assert_not_awaited()
+    assert client.post(f"{path}/apply").status_code == 200
+    assert (project.Proj_CustomDimensions["width"], project.Proj_CustomDimensions["height"]) == (12, 19.5)
+    assert project.Proj_CustomDimensions["capture_provenance"]["manual_dimensions"] == {"depth": 19.5}
+
+    slot = "Front-Right"
+    outline = traces[slot]["polygon"]
+    reference = {"axis": "width", "length_m": 2, "points": [[600, 300], [600, 400]]}
+    body = {"polygon": outline, "measurement": {"full_wall": False, "reference": reference}}
+    assert client.put(f"{path}/walls/{slot}", json=body).status_code == 422
+    body["measurement"]["full_wall"] = True
+    saved = client.put(f"{path}/walls/{slot}", json=body)
+    assert saved.status_code == 200
+    assert saved.json()["traced_walls"][slot]["measurement"]["metres"] == 20
+    result = client.post(f"{path}/generate").json()
+    assert (result["width"], result["height"]) == (12, 20)
+    assert any(reading["perspective_corrected"] for reading in result["measurements"])
+    segment.assert_not_awaited()
+
+
+@pytest.mark.parametrize("axis, endpoints, length", [
+    ("width", [[3, 2, 0], [5, 2, 0]], 2),
+    ("height", [[6, 1, 0], [6, 3, 0]], 2),
+])
+def test_rectifies_an_oblique_wall_using_a_reference_on_its_plane(axis, endpoints, length):
+    size = (1600, 1200)
+    camera = np.array([[1250, 0, 800], [0, 1250, 600], [0, 0, 1]], dtype=float)
+
+    def project(points):
+        pixels, _ = cv2.projectPoints(np.array(points, dtype=float),
+                                      np.array([0.28, -0.45, 0.03]), np.array([-4., -2., 12.]),
+                                      camera, None)
+        return (pixels[:, 0] * 1000 / size)[:, ::-1].tolist()
+
+    outline = project([[0, 0, 0], [10, 0, 0], [10, 4, 0], [0, 4, 0]])
+    reference = {"axis": axis, "length_m": length, "points": project(endpoints)}
+    assert rectified_wall_length(outline, size, reference) == pytest.approx(10, abs=0.01)
+
+
+def test_replaces_legacy_placeholders_but_preserves_manually_added_door():
+    manual = {"id": "manual", "wall": "left", "position": 2, "width": 1, "type": "exit"}
+    custom = {
+        "width": 12, "capture_provenance": {"kind": "photos"},
+        "doors": [manual, {"id": "d1", "wall": "bottom", "position": 6, "width": 1.2,
+                           "type": "entrance", "swing": "inward"}],
+    }
+    assert apply_doorways(custom, []) == [manual]

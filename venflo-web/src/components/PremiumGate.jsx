@@ -20,7 +20,7 @@ export default function PremiumGate({ title, children }) {
         <h1 className="text-[17px] font-bold text-venflo-text">{title}</h1>
         <p className="mt-2 text-[13px] leading-relaxed text-venflo-text-soft">{children}</p>
         <Link
-          to="/planner/settings/account"
+          to="/planner/settings/billing/checkout"
           className="mt-5 inline-block rounded-lg bg-venflo-accent px-5 py-2.5 text-[13px] font-bold text-venflo-blue-dark transition-colors hover:bg-venflo-accent-light"
         >
           Upgrade to Premium

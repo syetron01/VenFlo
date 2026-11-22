@@ -175,6 +175,52 @@ export async function apiFetchRaw(path, options = {}) {
   return text;
 }
 
+export async function apiFetchProgress(path, onProgress, body) {
+  const mediaType = 'application/x-ndjson';
+  const headers = { Accept: mediaType };
+  const token = await getAuthToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch(`${API_BASE}${path}`, {
+    headers, method: 'POST', body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  handleUnauthorized(response.status, path);
+
+  const failure = (status, detail) => Object.assign(new Error(
+    typeof detail === 'string' ? detail : detail?.message || `Request failed with status ${status}`,
+  ), { status, data: { detail } });
+
+  if (!response.ok || !response.headers.get('Content-Type')?.includes(mediaType)) {
+    const data = await response.json().catch(() => null);
+    if (!response.ok || data == null) throw failure(response.status, data?.detail);
+    onProgress?.({ percent: 100, message: 'Analysis complete' });
+    return data;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = '';
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) throw new Error('Analysis ended before a result arrived. Try again.');
+      pending += decoder.decode(value, { stream: true });
+      const lines = pending.split('\n');
+      pending = lines.pop();
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const event = JSON.parse(line);
+        if (event.type === 'progress') onProgress?.(event);
+        if (event.type === 'result') return event.result;
+        if (event.type === 'error') throw failure(event.status, event.detail);
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 /**
  * Fetch a binary attachment (PDF, image) and hand it to the browser as a
  * download. apiFetchRaw returns text, which corrupts binary payloads.

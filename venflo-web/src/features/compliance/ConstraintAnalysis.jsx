@@ -20,6 +20,7 @@ import SaveVersionModal from '../planner/SaveVersionModal';
 import ComplianceChat from './ComplianceChat';
 import { clearanceRuleIds, summarizeClearanceResult, describeEgressResult } from './complianceReview';
 import { hasAssetCollision, placementsOverlap, resolveVenueGeometry } from '../../utils/venueGeometry';
+import { toast } from '../../utils/toast';
 
 const CHECK_LABELS = { pass: 'Passed', fail: 'Flagged', warn: 'Needs review', not_evaluated: 'Not assessed' };
 
@@ -72,7 +73,6 @@ export default function ConstraintAnalysis() {
   const [chatMax, setChatMax] = useState(false);
   const [realtimeAuditor, setRealtimeAuditor] = useState(true);
   const [checking, setChecking] = useState(false);
-  const [toast, setToast] = useState('');
   const [selectedAssetId, setSelectedAssetId] = useState(null);
   const [dragMeasure, setDragMeasure] = useState(null);
   const [egressTrace, setEgressTrace] = useState(null);   // travel-distance trace overlay
@@ -148,14 +148,12 @@ export default function ConstraintAnalysis() {
         },
       })).unwrap();
       const picked = occClasses.find((c) => c.code === code);
-      setToast(picked
+      toast.success(picked
         ? `Occupancy classification set to ${picked.label} — ${picked.load_factor} ${picked.unit}. Re-checking.`
         : 'Occupancy classification updated. Re-checking.');
-      setTimeout(() => setToast(''), 3200);
       await runCheck();
     } catch {
-      setToast('Could not change the occupancy classification.');
-      setTimeout(() => setToast(''), 2800);
+      toast.error('Could not change the occupancy classification.');
     }
   };
 
@@ -168,12 +166,10 @@ export default function ConstraintAnalysis() {
           ...(project?.Proj_Status === 'draft' && occClass ? { Proj_Status: 'active' } : {}),
         },
       })).unwrap();
-      setToast('Occupancy classification confirmed. Re-checking.');
-      setTimeout(() => setToast(''), 3200);
+      toast.success('Occupancy classification confirmed. Re-checking.');
       await runCheck();
     } catch {
-      setToast('Could not confirm the occupancy classification.');
-      setTimeout(() => setToast(''), 2800);
+      toast.error('Could not confirm the occupancy classification.');
     }
   };
 
@@ -187,8 +183,7 @@ export default function ConstraintAnalysis() {
       dispatch(fetchViolations(Number(id))),
     ]);
     await runCheck();
-    setToast(`Auto-resolve applied ${res.applied} change${res.applied === 1 ? '' : 's'} — score ${res.summary?.score ?? '—'}%.`);
-    setTimeout(() => setToast(''), 4000);
+    toast.success(`Auto-resolve applied ${res.applied} change${res.applied === 1 ? '' : 's'} — score ${res.summary?.score ?? '—'}%.`, { duration: 4000 });
   };
 
   const handleUndoAutoResolve = async () => {
@@ -202,11 +197,9 @@ export default function ConstraintAnalysis() {
         dispatch(fetchViolations(Number(id))),
       ]);
       await runCheck();
-      setToast('Auto-resolve reverted — the layout is back where it was.');
-      setTimeout(() => setToast(''), 3200);
+      toast.info('Auto-resolve reverted — the layout is back where it was.');
     } catch {
-      setToast('Could not undo the auto-resolve.');
-      setTimeout(() => setToast(''), 2800);
+      toast.error('Could not undo the auto-resolve.');
     } finally {
       setUndoing(false);
     }
@@ -228,8 +221,7 @@ export default function ConstraintAnalysis() {
       })).unwrap();
       await runCheck();
     } catch {
-      setToast('Could not update the expected occupancy.');
-      setTimeout(() => setToast(''), 2800);
+      toast.error('Could not update the expected occupancy.');
     }
   };
 
@@ -291,8 +283,7 @@ export default function ConstraintAnalysis() {
       })).unwrap();
       if (realtimeAuditor) await runCheck();
     } catch {
-      setToast('Could not save the opening position.');
-      setTimeout(() => setToast(''), 2800);
+      toast.error('Could not save the opening position.');
     }
   };
 
@@ -309,8 +300,7 @@ export default function ConstraintAnalysis() {
     if (!original) return false;
     const candidate = { ...original, AsstP_X: x, AsstP_Y: y };
     if (hasAssetCollision(candidate, placedAssets, new Set([String(placementId)]), 1e-4, placementSize)) {
-      setToast('That footprint overlaps another asset. Choose a clear position.');
-      setTimeout(() => setToast(''), 2800);
+      toast.warning('That footprint overlaps another asset. Choose a clear position.');
       return false;
     }
     try {
@@ -318,8 +308,7 @@ export default function ConstraintAnalysis() {
       if (realtimeAuditor) await runCheck();
       return true;
     } catch {
-      setToast('Could not move the asset. Check that it stays inside usable venue space.');
-      setTimeout(() => setToast(''), 2800);
+      toast.error('Could not move the asset. Check that it stays inside usable venue space.');
       return false;
     }
   };
@@ -392,8 +381,7 @@ export default function ConstraintAnalysis() {
         setLastCheckedAt(new Date().toISOString());
       }
     } catch {
-      setToast('Compliance check failed — is the backend running?');
-      setTimeout(() => setToast(''), 2800);
+      toast.error('Compliance check failed — is the backend running?');
     } finally {
       checkInFlight.current = null;
       setChecking(false);
@@ -427,8 +415,7 @@ export default function ConstraintAnalysis() {
       // Leaving the button looking untouched hides that the last validation
       // produced nothing; say so until the next attempt.
       setAnalysisStale(true);
-      setToast('Validation failed — is the backend running?');
-      setTimeout(() => setToast(''), 2800);
+      toast.error('Validation failed — is the backend running?');
     } finally {
       setChecking(false);
     }
@@ -457,8 +444,7 @@ export default function ConstraintAnalysis() {
       setTraceReview({ ...review, checkedAt });
       setEgressTrace(review.trace);
     } catch {
-      setToast('Trace failed — is the backend running?');
-      setTimeout(() => setToast(''), 2800);
+      toast.error('Trace failed — is the backend running?');
     } finally {
       setChecking(false);
     }
@@ -470,8 +456,7 @@ export default function ConstraintAnalysis() {
       setOpenPin(null);
       invalidateReview();
     } catch {
-      setToast('Could not resolve violation.');
-      setTimeout(() => setToast(''), 2800);
+      toast.error('Could not resolve violation.');
     }
   };
 
@@ -488,12 +473,11 @@ export default function ConstraintAnalysis() {
         Rprt_Format: 'PDF',
       });
       await reportsApi.download(report.Rprt_ID, `Preliminary-RA9514-Report-${id}.pdf`);
-      setToast('Preliminary RA 9514 report downloaded.');
+      toast.success('Preliminary RA 9514 report downloaded.');
     } catch (err) {
-      setToast(err.message || 'Could not generate the audit.');
+      toast.error(err.message || 'Could not generate the audit.');
     } finally {
       setExporting(false);
-      setTimeout(() => setToast(''), 2800);
     }
   };
 
@@ -1090,17 +1074,9 @@ export default function ConstraintAnalysis() {
             // project register so its compliance reading is not stale.
             dispatch(fetchProjects());
             setShowSaveVersion(false);
-            setToast(`Saved v${version.ProjV_Version} to the version history.`);
-            setTimeout(() => setToast(''), 2800);
+            toast.success(`Saved v${version.ProjV_Version} to the version history.`);
           }}
         />
-      )}
-
-      {/* Toast */}
-      {toast && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-venflo-blue text-white px-6 py-3 rounded-lg text-[13px] font-semibold shadow-lg">
-          {toast}
-        </div>
       )}
     </div>
   );

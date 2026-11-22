@@ -111,6 +111,8 @@ export default function PlannerLayout() {
     '/planner/regulations/fire-codes',
     '/planner/regulations/guidelines',
     '/planner/settings/account',
+    '/planner/settings/billing',
+    '/planner/settings/billing/checkout',
     '/planner/settings/preferences',
     '/planner/notifications',
   ]);

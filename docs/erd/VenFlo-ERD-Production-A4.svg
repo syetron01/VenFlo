@@ -1,0 +1,711 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" width="297mm" height="210mm" viewBox="0 0 1120 792" role="img" aria-labelledby="title desc">
+  <title id="title">VenFlo Entity Relationship Diagram — production target</title>
+  <desc id="desc">A4 landscape, one page. Twenty-two existing PostgreSQL application tables grouped into projects and venue setup, accounts and activity, fire safety and compliance, and simulation, reporting and sharing. Selected columns are shown. Foreign-key lines and inline table references account for all existing relationships. A dagger identifies proposed production changes. Project-scoped version references, idempotent simulation analytics, and expiring hashed share tokens are design proposals, not deployed changes.</desc>
+  <style>
+    text { font-family: Arial, "Liberation Sans", sans-serif; fill: #171717; }
+    .title { font-size: 29px; font-weight: 700; }
+    .subtitle { font-size: 12.5px; fill: #424242; }
+    .section { font-size: 13.2px; font-weight: 700; }
+    .section-rule { stroke: #acacac; stroke-width: .85; }
+    .card { fill: #fff; stroke: #414141; stroke-width: .95; }
+    .card-title { font-size: 11.7px; font-weight: 700; }
+    .header-rule, .key-rule { stroke: #575757; stroke-width: .65; }
+    .key { font-size: 8.8px; font-weight: 700; }
+    .field { font-size: 10.8px; }
+    .primary { font-size: 10.8px; font-weight: 700; text-decoration: underline; }
+    .ref { font-size: 10.2px; }
+    .edge, .mark { stroke: #202020; stroke-width: 1.06; fill: none; }
+    .proposal { stroke-dasharray: 3 2; }
+    .zero { stroke: #202020; stroke-width: 1.05; fill: #fff; }
+    .verb { font-size: 10px; fill: #333; }
+    .legend { font-size: 10.8px; }
+    .scope { font-size: 10.4px; fill: #363636; }
+</style>
+  <rect width="1120" height="792" fill="#ffffff" />
+  <text x="36" y="53" class="title">VenFlo Entity Relationship Diagram</text>
+  <text x="36" y="75" class="subtitle">Production target  ·  22 application tables  ·  Selected columns</text>
+  <text x="36" y="106" class="section">Projects, venues and layout</text>
+  <line x1="36" y1="114" x2="662" y2="114" class="section-rule" />
+  <text x="708" y="106" class="section">Accounts and activity</text>
+  <line x1="708" y1="114" x2="1084" y2="114" class="section-rule" />
+  <text x="36" y="458" class="section">Fire safety and compliance</text>
+  <line x1="36" y1="466" x2="662" y2="466" class="section-rule" />
+  <text x="708" y="379" class="section">Simulation, reports and sharing</text>
+  <line x1="708" y1="387" x2="1084" y2="387" class="section-rule" />
+  <g>
+    <title>CapturedPhoto.Capture_ID → VenueCapture</title>
+    <polyline points="262,156.5 236,156.5 236,169.5 210,169.5" class="edge" />
+    <line x1="252.5" y1="160.0" x2="252.5" y2="153.0" class="mark" />
+    <line x1="259.0" y1="160.0" x2="259.0" y2="153.0" class="mark" />
+    <circle cx="219.4" cy="169.5" r="2.65" class="zero" />
+    <polyline points="211.5,165.4 216,169.5 211.5,173.6" class="mark" />
+  </g>
+  <g>
+    <title>VenueCapture.Proj_ID → Project</title>
+    <polyline points="350,240 350,227 456,227 456,169.5 440,169.5" class="edge" />
+    <line x1="346.5" y1="230.5" x2="353.5" y2="230.5" class="mark" />
+    <line x1="346.5" y1="237.0" x2="353.5" y2="237.0" class="mark" />
+    <circle cx="449.4" cy="169.5" r="2.65" class="zero" />
+    <polyline points="441.5,165.4 446,169.5 441.5,173.6" class="mark" />
+  </g>
+  <g>
+    <title>AssetPlacement.Proj_ID → Project</title>
+    <polyline points="262,266.5 242,266.5 242,279.5 210,279.5" class="edge" />
+    <line x1="252.5" y1="270.0" x2="252.5" y2="263.0" class="mark" />
+    <line x1="259.0" y1="270.0" x2="259.0" y2="263.0" class="mark" />
+    <circle cx="219.4" cy="279.5" r="2.65" class="zero" />
+    <polyline points="211.5,275.4 216,279.5 211.5,283.6" class="mark" />
+  </g>
+  <g>
+    <title>AssetPlacement.Asset_ID → Asset</title>
+    <polyline points="210,380.5 224,380.5 224,292.5 210,292.5" class="edge" />
+    <line x1="219.5" y1="377.0" x2="219.5" y2="384.0" class="mark" />
+    <line x1="213.0" y1="377.0" x2="213.0" y2="384.0" class="mark" />
+    <circle cx="219.4" cy="292.5" r="2.65" class="zero" />
+    <polyline points="211.5,288.4 216,292.5 211.5,296.6" class="mark" />
+  </g>
+  <g>
+    <title>ProjectVersion.Proj_ID → Project</title>
+    <polyline points="440,266.5 463,266.5 463,279.5 488,279.5" class="edge" />
+    <line x1="449.5" y1="263.0" x2="449.5" y2="270.0" class="mark" />
+    <line x1="443.0" y1="263.0" x2="443.0" y2="270.0" class="mark" />
+    <circle cx="478.6" cy="279.5" r="2.65" class="zero" />
+    <polyline points="486.5,283.6 482,279.5 486.5,275.4" class="mark" />
+  </g>
+  <g>
+    <title>AssistantPlanningSession.Proj_ID → Project</title>
+    <polyline points="351,325 351,354" class="edge" />
+    <line x1="354.5" y1="334.5" x2="347.5" y2="334.5" class="mark" />
+    <line x1="354.5" y1="328.0" x2="347.5" y2="328.0" class="mark" />
+    <circle cx="351.0" cy="344.6" r="2.65" class="zero" />
+    <line x1="347.5" y1="351.0" x2="354.5" y2="351.0" class="mark" />
+  </g>
+  <g>
+    <title>SystemLog.SysLog_Source → User</title>
+    <polyline points="882,169.5 914,169.5" class="edge" />
+    <circle cx="891.4" cy="169.5" r="2.65" class="zero" />
+    <line x1="885.0" y1="166.0" x2="885.0" y2="173.0" class="mark" />
+    <circle cx="904.6" cy="169.5" r="2.65" class="zero" />
+    <polyline points="912.5,173.6 908,169.5 912.5,165.4" class="mark" />
+  </g>
+  <g>
+    <title>SystemLog.SysLog_Subject → User</title>
+    <polyline points="882,182.5 914,182.5" class="edge" />
+    <circle cx="891.4" cy="182.5" r="2.65" class="zero" />
+    <line x1="885.0" y1="179.0" x2="885.0" y2="186.0" class="mark" />
+    <circle cx="904.6" cy="182.5" r="2.65" class="zero" />
+    <polyline points="912.5,186.6 908,182.5 912.5,178.4" class="mark" />
+  </g>
+  <g>
+    <title>UserProjectMute.User_ID → User</title>
+    <polyline points="795,215 795,240" class="edge" />
+    <line x1="798.5" y1="224.5" x2="791.5" y2="224.5" class="mark" />
+    <line x1="798.5" y1="218.0" x2="791.5" y2="218.0" class="mark" />
+    <circle cx="795.0" cy="230.6" r="2.65" class="zero" />
+    <polyline points="790.9,238.5 795,234 799.1,238.5" class="mark" />
+  </g>
+  <g>
+    <title>Notification.User_ID → User</title>
+    <polyline points="882,197.5 899,197.5 899,279.5 914,279.5" class="edge" />
+    <line x1="891.5" y1="194.0" x2="891.5" y2="201.0" class="mark" />
+    <line x1="885.0" y1="194.0" x2="885.0" y2="201.0" class="mark" />
+    <circle cx="904.6" cy="279.5" r="2.65" class="zero" />
+    <polyline points="912.5,283.6 908,279.5 912.5,275.4" class="mark" />
+  </g>
+  <g>
+    <title>ComplianceViolation.Frcode_ID → FireCodeRule</title>
+    <polyline points="262,521.5 236,521.5 236,534.5 210,534.5" class="edge" />
+    <circle cx="252.6" cy="521.5" r="2.65" class="zero" />
+    <line x1="259.0" y1="525.0" x2="259.0" y2="518.0" class="mark" />
+    <circle cx="219.4" cy="534.5" r="2.65" class="zero" />
+    <polyline points="211.5,530.4 216,534.5 211.5,538.6" class="mark" />
+  </g>
+  <g>
+    <title>FireCodeRuleVersion.Frcode_ID → FireCodeRule</title>
+    <polyline points="440,508.5 463,508.5 463,521.5 488,521.5" class="edge" />
+    <line x1="449.5" y1="505.0" x2="449.5" y2="512.0" class="mark" />
+    <line x1="443.0" y1="505.0" x2="443.0" y2="512.0" class="mark" />
+    <circle cx="478.6" cy="521.5" r="2.65" class="zero" />
+    <polyline points="486.5,525.6 482,521.5 486.5,517.4" class="mark" />
+  </g>
+  <g>
+    <title>FireCodeArticle.Frcode_ID → FireCodeRule</title>
+    <polyline points="381,567 381,585 574,585 574,605" class="edge" />
+    <circle cx="381.0" cy="576.4" r="2.65" class="zero" />
+    <line x1="384.5" y1="570.0" x2="377.5" y2="570.0" class="mark" />
+    <circle cx="574.0" cy="595.6" r="2.65" class="zero" />
+    <polyline points="569.9,603.5 574,599 578.1,603.5" class="mark" />
+  </g>
+  <g>
+    <title>GuidelineItem.CmpG_ID → ComplianceGuideline</title>
+    <polyline points="210,644.5 262,644.5" class="edge" />
+    <line x1="219.5" y1="641.0" x2="219.5" y2="648.0" class="mark" />
+    <line x1="213.0" y1="641.0" x2="213.0" y2="648.0" class="mark" />
+    <circle cx="252.6" cy="644.5" r="2.65" class="zero" />
+    <polyline points="260.5,648.6 256,644.5 260.5,640.4" class="mark" />
+  </g>
+  <g>
+    <title>GuidelineItem.FrcA_ID → FireCodeArticle</title>
+    <polyline points="488,631.5 463,631.5 463,657.5 440,657.5" class="edge" />
+    <circle cx="478.6" cy="631.5" r="2.65" class="zero" />
+    <line x1="485.0" y1="635.0" x2="485.0" y2="628.0" class="mark" />
+    <circle cx="449.4" cy="657.5" r="2.65" class="zero" />
+    <polyline points="441.5,653.4 446,657.5 441.5,661.6" class="mark" />
+  </g>
+  <g>
+    <title>SimulationRun.Proj_ID → Project</title>
+    <polyline points="440,309.5 465,309.5 465,338 681,338 681,442.5 708,442.5" class="edge" />
+    <line x1="449.5" y1="306.0" x2="449.5" y2="313.0" class="mark" />
+    <line x1="443.0" y1="306.0" x2="443.0" y2="313.0" class="mark" />
+    <circle cx="698.6" cy="442.5" r="2.65" class="zero" />
+    <polyline points="706.5,446.6 702,442.5 706.5,438.4" class="mark" />
+  </g>
+  <g>
+    <title>FlowAnalyticsReport.Sim_ID → SimulationRun · Add UNIQUE (Sim_ID). A completed run can produce one analytics row; use an idempotent write keyed by Sim_ID.</title>
+    <polyline points="882,442.5 914,442.5" class="edge proposal" />
+    <line x1="891.5" y1="439.0" x2="891.5" y2="446.0" class="mark" />
+    <line x1="885.0" y1="439.0" x2="885.0" y2="446.0" class="mark" />
+    <circle cx="904.6" cy="442.5" r="2.65" class="zero" />
+    <line x1="911.0" y1="446.0" x2="911.0" y2="439.0" class="mark" />
+  </g>
+  <g>
+    <title>Report.Rprt_SourceRun → SimulationRun · Strengthen the existing FK to (Proj_ID, Rprt_SourceRun), referencing SimulationRun(Proj_ID, Sim_ID). Add a unique constraint on the referenced pair and preserve existing nullable source semantics.</title>
+    <polyline points="795,488 795,564" class="edge proposal" />
+    <circle cx="795.0" cy="497.4" r="2.65" class="zero" />
+    <line x1="798.5" y1="491.0" x2="791.5" y2="491.0" class="mark" />
+    <circle cx="795.0" cy="554.6" r="2.65" class="zero" />
+    <polyline points="790.9,562.5 795,558 799.1,562.5" class="mark" />
+  </g>
+  <g>
+    <title>SharedLink.Far_ID → FlowAnalyticsReport</title>
+    <polyline points="999,488 999,564" class="edge" />
+    <circle cx="999.0" cy="497.4" r="2.65" class="zero" />
+    <line x1="1002.5" y1="491.0" x2="995.5" y2="491.0" class="mark" />
+    <circle cx="999.0" cy="554.6" r="2.65" class="zero" />
+    <polyline points="994.9,562.5 999,558 1003.1,562.5" class="mark" />
+  </g>
+  <text x="236" y="148" class="verb" text-anchor="middle">contains</text>
+  <text x="563" y="351" class="verb" text-anchor="middle">runs</text>
+  <text x="805" y="527" class="verb">source run</text>
+  <text x="1009" y="527" class="verb">pins result</text>
+  <g id="CapturedPhoto">
+    <title>CapturedPhoto</title>
+    <rect x="36" y="130" width="174" height="85" class="card" />
+    <text x="123.0" y="144" class="card-title" text-anchor="middle">CapturedPhoto</text>
+    <line x1="36" y1="150" x2="210" y2="150" class="header-rule" />
+    <line x1="36" y1="163" x2="210" y2="163" class="header-rule" />
+    <line x1="74" y1="150" x2="74" y2="215" class="key-rule" />
+    <text x="55" y="160" class="key" text-anchor="middle">PK</text>
+    <text x="79" y="160" class="primary">Photo_ID<title>CapturedPhoto.Photo_ID · integer</title>
+    </text>
+    <text x="55" y="173" class="key" text-anchor="middle">FK</text>
+    <text x="79" y="173" class="field">Capture_ID<title>CapturedPhoto.Capture_ID · integer</title>
+    </text>
+    <text x="55" y="186" class="key" text-anchor="middle" />
+    <text x="79" y="186" class="field">Photo_CornerLabel<title>CapturedPhoto.Photo_CornerLabel · character varying(20)</title>
+    </text>
+    <text x="55" y="199" class="key" text-anchor="middle" />
+    <text x="79" y="199" class="field">Photo_URL<title>CapturedPhoto.Photo_URL · text</title>
+    </text>
+    <text x="55" y="212" class="key" text-anchor="middle" />
+    <text x="79" y="212" class="field">Photo_Quality ?<title>CapturedPhoto.Photo_Quality · jsonb</title>
+    </text>
+  </g>
+  <g id="VenueCapture">
+    <title>VenueCapture</title>
+    <rect x="262" y="130" width="178" height="85" class="card" />
+    <text x="351.0" y="144" class="card-title" text-anchor="middle">VenueCapture</text>
+    <line x1="262" y1="150" x2="440" y2="150" class="header-rule" />
+    <line x1="262" y1="163" x2="440" y2="163" class="header-rule" />
+    <line x1="300" y1="150" x2="300" y2="215" class="key-rule" />
+    <text x="281" y="160" class="key" text-anchor="middle">PK</text>
+    <text x="305" y="160" class="primary">Capture_ID<title>VenueCapture.Capture_ID · integer</title>
+    </text>
+    <text x="281" y="173" class="key" text-anchor="middle">FK</text>
+    <text x="305" y="173" class="field">Proj_ID<title>VenueCapture.Proj_ID · integer</title>
+    </text>
+    <text x="281" y="186" class="key" text-anchor="middle" />
+    <text x="305" y="186" class="field">Capture_InputKind<title>VenueCapture.Capture_InputKind · character varying(20)</title>
+    </text>
+    <text x="281" y="199" class="key" text-anchor="middle" />
+    <text x="305" y="199" class="field">Capture_Status<title>VenueCapture.Capture_Status · character varying(30)</title>
+    </text>
+    <text x="281" y="212" class="key" text-anchor="middle" />
+    <text x="305" y="212" class="field">Capture_BlueprintDraft ?<title>VenueCapture.Capture_BlueprintDraft · jsonb</title>
+    </text>
+  </g>
+  <g id="VenueType">
+    <title>VenueType</title>
+    <rect x="488" y="130" width="174" height="85" class="card" />
+    <text x="575.0" y="144" class="card-title" text-anchor="middle">VenueType</text>
+    <line x1="488" y1="150" x2="662" y2="150" class="header-rule" />
+    <line x1="488" y1="163" x2="662" y2="163" class="header-rule" />
+    <line x1="526" y1="150" x2="526" y2="215" class="key-rule" />
+    <text x="507" y="160" class="key" text-anchor="middle">PK</text>
+    <text x="531" y="160" class="primary">Vntyp_ID<title>VenueType.Vntyp_ID · integer</title>
+    </text>
+    <text x="507" y="173" class="key" text-anchor="middle">FK</text>
+    <text x="531" y="173" class="ref">Vntyp_CreatedBy → User<title>VenueType.Vntyp_CreatedBy · integer</title>
+    </text>
+    <text x="507" y="186" class="key" text-anchor="middle" />
+    <text x="531" y="186" class="field">Vntyp_Name<title>VenueType.Vntyp_Name · character varying(150)</title>
+    </text>
+    <text x="507" y="199" class="key" text-anchor="middle" />
+    <text x="531" y="199" class="field">Vntyp_Dimensions<title>VenueType.Vntyp_Dimensions · jsonb</title>
+    </text>
+    <text x="507" y="212" class="key" text-anchor="middle" />
+    <text x="531" y="212" class="field">Vntyp_MaxCapacity ?<title>VenueType.Vntyp_MaxCapacity · integer</title>
+    </text>
+  </g>
+  <g id="AssetPlacement">
+    <title>AssetPlacement</title>
+    <rect x="36" y="240" width="174" height="85" class="card" />
+    <text x="123.0" y="254" class="card-title" text-anchor="middle">AssetPlacement</text>
+    <line x1="36" y1="260" x2="210" y2="260" class="header-rule" />
+    <line x1="36" y1="273" x2="210" y2="273" class="header-rule" />
+    <line x1="74" y1="260" x2="74" y2="325" class="key-rule" />
+    <text x="55" y="270" class="key" text-anchor="middle">PK</text>
+    <text x="79" y="270" class="primary">AsstP_ID<title>AssetPlacement.AsstP_ID · integer</title>
+    </text>
+    <text x="55" y="283" class="key" text-anchor="middle">FK</text>
+    <text x="79" y="283" class="field">Proj_ID<title>AssetPlacement.Proj_ID · integer</title>
+    </text>
+    <text x="55" y="296" class="key" text-anchor="middle">FK</text>
+    <text x="79" y="296" class="field">Asset_ID<title>AssetPlacement.Asset_ID · integer</title>
+    </text>
+    <text x="55" y="309" class="key" text-anchor="middle" />
+    <text x="79" y="309" class="field">AsstP_X<title>AssetPlacement.AsstP_X · numeric(10,3)</title>
+    </text>
+    <text x="55" y="322" class="key" text-anchor="middle" />
+    <text x="79" y="322" class="field">AsstP_Y<title>AssetPlacement.AsstP_Y · numeric(10,3)</title>
+    </text>
+  </g>
+  <g id="Project">
+    <title>Project</title>
+    <rect x="262" y="240" width="178" height="85" class="card" />
+    <text x="351.0" y="254" class="card-title" text-anchor="middle">Project</text>
+    <line x1="262" y1="260" x2="440" y2="260" class="header-rule" />
+    <line x1="262" y1="273" x2="440" y2="273" class="header-rule" />
+    <line x1="300" y1="260" x2="300" y2="325" class="key-rule" />
+    <text x="281" y="270" class="key" text-anchor="middle">PK</text>
+    <text x="305" y="270" class="primary">Proj_ID<title>Project.Proj_ID · integer</title>
+    </text>
+    <text x="281" y="283" class="key" text-anchor="middle">FK</text>
+    <text x="305" y="283" class="ref">Owner_ID → User<title>Project.Owner_ID · integer</title>
+    </text>
+    <text x="281" y="296" class="key" text-anchor="middle">FK</text>
+    <text x="305" y="296" class="ref">Vntyp_ID ? → VenueType<title>Project.Vntyp_ID · integer</title>
+    </text>
+    <text x="281" y="309" class="key" text-anchor="middle" />
+    <text x="305" y="309" class="field">Proj_Name<title>Project.Proj_Name · character varying(150)</title>
+    </text>
+    <text x="281" y="322" class="key" text-anchor="middle" />
+    <text x="305" y="322" class="field">Proj_DeletedAt ?<title>Project.Proj_DeletedAt · timestamp with time zone</title>
+    </text>
+  </g>
+  <g id="ProjectVersion">
+    <title>ProjectVersion</title>
+    <rect x="488" y="240" width="174" height="85" class="card" />
+    <text x="575.0" y="254" class="card-title" text-anchor="middle">ProjectVersion</text>
+    <line x1="488" y1="260" x2="662" y2="260" class="header-rule" />
+    <line x1="488" y1="273" x2="662" y2="273" class="header-rule" />
+    <line x1="526" y1="260" x2="526" y2="325" class="key-rule" />
+    <text x="507" y="270" class="key" text-anchor="middle">PK</text>
+    <text x="531" y="270" class="primary">ProjV_ID<title>ProjectVersion.ProjV_ID · integer</title>
+    </text>
+    <text x="507" y="283" class="key" text-anchor="middle">FK</text>
+    <text x="531" y="283" class="field">Proj_ID<title>ProjectVersion.Proj_ID · integer</title>
+    </text>
+    <text x="507" y="296" class="key" text-anchor="middle" />
+    <text x="531" y="296" class="field">ProjV_Version<title>ProjectVersion.ProjV_Version · integer</title>
+    </text>
+    <text x="507" y="309" class="key" text-anchor="middle" />
+    <text x="531" y="309" class="field">ProjV_Snapshot ?<title>ProjectVersion.ProjV_Snapshot · jsonb</title>
+    </text>
+    <text x="507" y="322" class="key" text-anchor="middle" />
+    <text x="531" y="322" class="field">ProjV_CreatedAt<title>ProjectVersion.ProjV_CreatedAt · timestamp with time zone</title>
+    </text>
+  </g>
+  <g id="Asset">
+    <title>Asset</title>
+    <rect x="36" y="354" width="174" height="85" class="card" />
+    <text x="123.0" y="368" class="card-title" text-anchor="middle">Asset</text>
+    <line x1="36" y1="374" x2="210" y2="374" class="header-rule" />
+    <line x1="36" y1="387" x2="210" y2="387" class="header-rule" />
+    <line x1="74" y1="374" x2="74" y2="439" class="key-rule" />
+    <text x="55" y="384" class="key" text-anchor="middle">PK</text>
+    <text x="79" y="384" class="primary">Asset_ID<title>Asset.Asset_ID · integer</title>
+    </text>
+    <text x="55" y="397" class="key" text-anchor="middle">FK</text>
+    <text x="79" y="397" class="ref">Asset_CreatedBy → User<title>Asset.Asset_CreatedBy · integer</title>
+    </text>
+    <text x="55" y="410" class="key" text-anchor="middle" />
+    <text x="79" y="410" class="field">Asset_Name<title>Asset.Asset_Name · character varying(150)</title>
+    </text>
+    <text x="55" y="423" class="key" text-anchor="middle" />
+    <text x="79" y="423" class="field">Asset_Width<title>Asset.Asset_Width · numeric(10,3)</title>
+    </text>
+    <text x="55" y="436" class="key" text-anchor="middle" />
+    <text x="79" y="436" class="field">Asset_Length<title>Asset.Asset_Length · numeric(10,3)</title>
+    </text>
+  </g>
+  <g id="AssistantPlanningSession">
+    <title>AssistantPlanningSession</title>
+    <rect x="262" y="354" width="178" height="72" class="card" />
+    <text x="351.0" y="368" class="card-title" text-anchor="middle">AssistantPlanningSession</text>
+    <line x1="262" y1="374" x2="440" y2="374" class="header-rule" />
+    <line x1="262" y1="387" x2="440" y2="387" class="header-rule" />
+    <line x1="300" y1="374" x2="300" y2="426" class="key-rule" />
+    <text x="281" y="384" class="key" text-anchor="middle">PK</text>
+    <text x="305" y="384" class="primary">Assts_ID<title>AssistantPlanningSession.Assts_ID · integer</title>
+    </text>
+    <text x="281" y="397" class="key" text-anchor="middle">FK/UQ</text>
+    <text x="305" y="397" class="field">Proj_ID<title>AssistantPlanningSession.Proj_ID · integer</title>
+    </text>
+    <text x="281" y="410" class="key" text-anchor="middle" />
+    <text x="305" y="410" class="field">Assts_Preferences<title>AssistantPlanningSession.Assts_Preferences · jsonb</title>
+    </text>
+    <text x="281" y="423" class="key" text-anchor="middle" />
+    <text x="305" y="423" class="field">Assts_Messages<title>AssistantPlanningSession.Assts_Messages · jsonb</title>
+    </text>
+  </g>
+  <g id="User">
+    <title>User</title>
+    <rect x="708" y="130" width="174" height="85" class="card" />
+    <text x="795.0" y="144" class="card-title" text-anchor="middle">User</text>
+    <line x1="708" y1="150" x2="882" y2="150" class="header-rule" />
+    <line x1="708" y1="163" x2="882" y2="163" class="header-rule" />
+    <line x1="746" y1="150" x2="746" y2="215" class="key-rule" />
+    <text x="727" y="160" class="key" text-anchor="middle">PK</text>
+    <text x="751" y="160" class="primary">User_ID<title>User.User_ID · integer</title>
+    </text>
+    <text x="727" y="173" class="key" text-anchor="middle">UQ</text>
+    <text x="751" y="173" class="field">User_FirebaseUID<title>User.User_FirebaseUID · character varying(128)</title>
+    </text>
+    <text x="727" y="186" class="key" text-anchor="middle">UQ</text>
+    <text x="751" y="186" class="field">User_Email<title>User.User_Email · character varying(150)</title>
+    </text>
+    <text x="727" y="199" class="key" text-anchor="middle" />
+    <text x="751" y="199" class="field">User_Type<title>User.User_Type · character varying(20)</title>
+    </text>
+    <text x="727" y="212" class="key" text-anchor="middle" />
+    <text x="751" y="212" class="field">User_Status<title>User.User_Status · character varying(20)</title>
+    </text>
+  </g>
+  <g id="SystemLog">
+    <title>SystemLog</title>
+    <rect x="914" y="130" width="170" height="85" class="card" />
+    <text x="999.0" y="144" class="card-title" text-anchor="middle">SystemLog</text>
+    <line x1="914" y1="150" x2="1084" y2="150" class="header-rule" />
+    <line x1="914" y1="163" x2="1084" y2="163" class="header-rule" />
+    <line x1="952" y1="150" x2="952" y2="215" class="key-rule" />
+    <text x="933" y="160" class="key" text-anchor="middle">PK</text>
+    <text x="957" y="160" class="primary">SysLog_ID<title>SystemLog.SysLog_ID · integer</title>
+    </text>
+    <text x="933" y="173" class="key" text-anchor="middle">FK</text>
+    <text x="957" y="173" class="field">SysLog_Source ?<title>SystemLog.SysLog_Source · integer</title>
+    </text>
+    <text x="933" y="186" class="key" text-anchor="middle">FK</text>
+    <text x="957" y="186" class="field">SysLog_Subject ?<title>SystemLog.SysLog_Subject · integer</title>
+    </text>
+    <text x="933" y="199" class="key" text-anchor="middle" />
+    <text x="957" y="199" class="field">SysLog_Event<title>SystemLog.SysLog_Event · character varying(200)</title>
+    </text>
+    <text x="933" y="212" class="key" text-anchor="middle" />
+    <text x="957" y="212" class="field">SysLog_Timestamp<title>SystemLog.SysLog_Timestamp · timestamp with time zone</title>
+    </text>
+  </g>
+  <g id="UserProjectMute">
+    <title>UserProjectMute</title>
+    <rect x="708" y="240" width="174" height="72" class="card" />
+    <text x="795.0" y="254" class="card-title" text-anchor="middle">UserProjectMute</text>
+    <line x1="708" y1="260" x2="882" y2="260" class="header-rule" />
+    <line x1="708" y1="273" x2="882" y2="273" class="header-rule" />
+    <line x1="746" y1="260" x2="746" y2="312" class="key-rule" />
+    <text x="727" y="270" class="key" text-anchor="middle">PK</text>
+    <text x="751" y="270" class="primary">UsrPrjMute_ID<title>UserProjectMute.UsrPrjMute_ID · integer</title>
+    </text>
+    <text x="727" y="283" class="key" text-anchor="middle">FK</text>
+    <text x="751" y="283" class="field">User_ID<title>UserProjectMute.User_ID · integer</title>
+    </text>
+    <text x="727" y="296" class="key" text-anchor="middle">FK</text>
+    <text x="751" y="296" class="ref">Proj_ID → Project<title>UserProjectMute.Proj_ID · integer</title>
+    </text>
+    <text x="727" y="309" class="key" text-anchor="middle" />
+    <text x="751" y="309" class="field">UsrPrjMute_CreatedAt<title>UserProjectMute.UsrPrjMute_CreatedAt · timestamp with time zone</title>
+    </text>
+  </g>
+  <g id="Notification">
+    <title>Notification</title>
+    <rect x="914" y="240" width="170" height="85" class="card" />
+    <text x="999.0" y="254" class="card-title" text-anchor="middle">Notification</text>
+    <line x1="914" y1="260" x2="1084" y2="260" class="header-rule" />
+    <line x1="914" y1="273" x2="1084" y2="273" class="header-rule" />
+    <line x1="952" y1="260" x2="952" y2="325" class="key-rule" />
+    <text x="933" y="270" class="key" text-anchor="middle">PK</text>
+    <text x="957" y="270" class="primary">Notif_ID<title>Notification.Notif_ID · integer</title>
+    </text>
+    <text x="933" y="283" class="key" text-anchor="middle">FK</text>
+    <text x="957" y="283" class="field">User_ID<title>Notification.User_ID · integer</title>
+    </text>
+    <text x="933" y="296" class="key" text-anchor="middle" />
+    <text x="957" y="296" class="field">Notif_Type<title>Notification.Notif_Type · character varying(150)</title>
+    </text>
+    <text x="933" y="309" class="key" text-anchor="middle" />
+    <text x="957" y="309" class="field">Notif_ReadFlag<title>Notification.Notif_ReadFlag · boolean</title>
+    </text>
+    <text x="933" y="322" class="key" text-anchor="middle" />
+    <text x="957" y="322" class="field">Notif_Meta ?<title>Notification.Notif_Meta · jsonb</title>
+    </text>
+  </g>
+  <g id="ComplianceViolation">
+    <title>ComplianceViolation</title>
+    <rect x="36" y="482" width="174" height="85" class="card" />
+    <text x="123.0" y="496" class="card-title" text-anchor="middle">ComplianceViolation</text>
+    <line x1="36" y1="502" x2="210" y2="502" class="header-rule" />
+    <line x1="36" y1="515" x2="210" y2="515" class="header-rule" />
+    <line x1="74" y1="502" x2="74" y2="567" class="key-rule" />
+    <text x="55" y="512" class="key" text-anchor="middle">PK</text>
+    <text x="79" y="512" class="primary">Vltn_ID<title>ComplianceViolation.Vltn_ID · integer</title>
+    </text>
+    <text x="55" y="525" class="key" text-anchor="middle">FK</text>
+    <text x="79" y="525" class="ref">Proj_ID → Project<title>ComplianceViolation.Proj_ID · integer</title>
+    </text>
+    <text x="55" y="538" class="key" text-anchor="middle">FK</text>
+    <text x="79" y="538" class="field">Frcode_ID ?<title>ComplianceViolation.Frcode_ID · integer</title>
+    </text>
+    <text x="55" y="551" class="key" text-anchor="middle" />
+    <text x="79" y="551" class="field">Vltn_Severity<title>ComplianceViolation.Vltn_Severity · character varying(20)</title>
+    </text>
+    <text x="55" y="564" class="key" text-anchor="middle" />
+    <text x="79" y="564" class="field">Vltn_ResolvedFlag<title>ComplianceViolation.Vltn_ResolvedFlag · boolean</title>
+    </text>
+  </g>
+  <g id="FireCodeRule">
+    <title>FireCodeRule</title>
+    <rect x="262" y="482" width="178" height="85" class="card" />
+    <text x="351.0" y="496" class="card-title" text-anchor="middle">FireCodeRule</text>
+    <line x1="262" y1="502" x2="440" y2="502" class="header-rule" />
+    <line x1="262" y1="515" x2="440" y2="515" class="header-rule" />
+    <line x1="300" y1="502" x2="300" y2="567" class="key-rule" />
+    <text x="281" y="512" class="key" text-anchor="middle">PK</text>
+    <text x="305" y="512" class="primary">Frcode_ID<title>FireCodeRule.Frcode_ID · integer</title>
+    </text>
+    <text x="281" y="525" class="key" text-anchor="middle">FK</text>
+    <text x="305" y="525" class="ref">Frcode_UpdatedBy → User<title>FireCodeRule.Frcode_UpdatedBy · integer</title>
+    </text>
+    <text x="281" y="538" class="key" text-anchor="middle" />
+    <text x="305" y="538" class="field">Frcode_Metric<title>FireCodeRule.Frcode_Metric · character varying(100)</title>
+    </text>
+    <text x="281" y="551" class="key" text-anchor="middle" />
+    <text x="305" y="551" class="field">Frcode_Value<title>FireCodeRule.Frcode_Value · numeric(10,4)</title>
+    </text>
+    <text x="281" y="564" class="key" text-anchor="middle" />
+    <text x="305" y="564" class="field">Frcode_OccupancyClass ?<title>FireCodeRule.Frcode_OccupancyClass · character varying(50)</title>
+    </text>
+  </g>
+  <g id="FireCodeRuleVersion">
+    <title>FireCodeRuleVersion</title>
+    <rect x="488" y="482" width="174" height="85" class="card" />
+    <text x="575.0" y="496" class="card-title" text-anchor="middle">FireCodeRuleVersion</text>
+    <line x1="488" y1="502" x2="662" y2="502" class="header-rule" />
+    <line x1="488" y1="515" x2="662" y2="515" class="header-rule" />
+    <line x1="526" y1="502" x2="526" y2="567" class="key-rule" />
+    <text x="507" y="512" class="key" text-anchor="middle">PK</text>
+    <text x="531" y="512" class="primary">FrcV_ID<title>FireCodeRuleVersion.FrcV_ID · integer</title>
+    </text>
+    <text x="507" y="525" class="key" text-anchor="middle">FK</text>
+    <text x="531" y="525" class="field">Frcode_ID<title>FireCodeRuleVersion.Frcode_ID · integer</title>
+    </text>
+    <text x="507" y="538" class="key" text-anchor="middle">FK</text>
+    <text x="531" y="538" class="ref">FrcV_UpdatedBy → User<title>FireCodeRuleVersion.FrcV_UpdatedBy · integer</title>
+    </text>
+    <text x="507" y="551" class="key" text-anchor="middle" />
+    <text x="531" y="551" class="field">FrcV_Version<title>FireCodeRuleVersion.FrcV_Version · integer</title>
+    </text>
+    <text x="507" y="564" class="key" text-anchor="middle" />
+    <text x="531" y="564" class="field">FrcV_Value<title>FireCodeRuleVersion.FrcV_Value · numeric(10,4)</title>
+    </text>
+  </g>
+  <g id="ComplianceGuideline">
+    <title>ComplianceGuideline</title>
+    <rect x="36" y="605" width="174" height="72" class="card" />
+    <text x="123.0" y="619" class="card-title" text-anchor="middle">ComplianceGuideline</text>
+    <line x1="36" y1="625" x2="210" y2="625" class="header-rule" />
+    <line x1="36" y1="638" x2="210" y2="638" class="header-rule" />
+    <line x1="74" y1="625" x2="74" y2="677" class="key-rule" />
+    <text x="55" y="635" class="key" text-anchor="middle">PK</text>
+    <text x="79" y="635" class="primary">CmpG_ID<title>ComplianceGuideline.CmpG_ID · integer</title>
+    </text>
+    <text x="55" y="648" class="key" text-anchor="middle" />
+    <text x="79" y="648" class="field">CmpG_Stage<title>ComplianceGuideline.CmpG_Stage · character varying(100)</title>
+    </text>
+    <text x="55" y="661" class="key" text-anchor="middle" />
+    <text x="79" y="661" class="field">CmpG_Status<title>ComplianceGuideline.CmpG_Status · character varying(20)</title>
+    </text>
+    <text x="55" y="674" class="key" text-anchor="middle" />
+    <text x="79" y="674" class="field">CmpG_Order<title>ComplianceGuideline.CmpG_Order · integer</title>
+    </text>
+  </g>
+  <g id="GuidelineItem">
+    <title>GuidelineItem</title>
+    <rect x="262" y="605" width="178" height="85" class="card" />
+    <text x="351.0" y="619" class="card-title" text-anchor="middle">GuidelineItem</text>
+    <line x1="262" y1="625" x2="440" y2="625" class="header-rule" />
+    <line x1="262" y1="638" x2="440" y2="638" class="header-rule" />
+    <line x1="300" y1="625" x2="300" y2="690" class="key-rule" />
+    <text x="281" y="635" class="key" text-anchor="middle">PK</text>
+    <text x="305" y="635" class="primary">CmpI_ID<title>GuidelineItem.CmpI_ID · integer</title>
+    </text>
+    <text x="281" y="648" class="key" text-anchor="middle">FK</text>
+    <text x="305" y="648" class="field">CmpG_ID<title>GuidelineItem.CmpG_ID · integer</title>
+    </text>
+    <text x="281" y="661" class="key" text-anchor="middle">FK</text>
+    <text x="305" y="661" class="field">FrcA_ID ?<title>GuidelineItem.FrcA_ID · integer</title>
+    </text>
+    <text x="281" y="674" class="key" text-anchor="middle" />
+    <text x="305" y="674" class="field">CmpI_Text<title>GuidelineItem.CmpI_Text · text</title>
+    </text>
+    <text x="281" y="687" class="key" text-anchor="middle" />
+    <text x="305" y="687" class="field">CmpI_Done<title>GuidelineItem.CmpI_Done · boolean</title>
+    </text>
+  </g>
+  <g id="FireCodeArticle">
+    <title>FireCodeArticle</title>
+    <rect x="488" y="605" width="174" height="85" class="card" />
+    <text x="575.0" y="619" class="card-title" text-anchor="middle">FireCodeArticle</text>
+    <line x1="488" y1="625" x2="662" y2="625" class="header-rule" />
+    <line x1="488" y1="638" x2="662" y2="638" class="header-rule" />
+    <line x1="526" y1="625" x2="526" y2="690" class="key-rule" />
+    <text x="507" y="635" class="key" text-anchor="middle">PK</text>
+    <text x="531" y="635" class="primary">FrcA_ID<title>FireCodeArticle.FrcA_ID · integer</title>
+    </text>
+    <text x="507" y="648" class="key" text-anchor="middle">FK</text>
+    <text x="531" y="648" class="field">Frcode_ID ?<title>FireCodeArticle.Frcode_ID · integer</title>
+    </text>
+    <text x="507" y="661" class="key" text-anchor="middle" />
+    <text x="531" y="661" class="field">FrcA_Title<title>FireCodeArticle.FrcA_Title · character varying(200)</title>
+    </text>
+    <text x="507" y="674" class="key" text-anchor="middle" />
+    <text x="531" y="674" class="field">FrcA_Section<title>FireCodeArticle.FrcA_Section · character varying(100)</title>
+    </text>
+    <text x="507" y="687" class="key" text-anchor="middle" />
+    <text x="531" y="687" class="field">FrcA_SourceUrl ?<title>FireCodeArticle.FrcA_SourceUrl · text</title>
+    </text>
+  </g>
+  <g id="SimulationRun">
+    <title>SimulationRun</title>
+    <rect x="708" y="403" width="174" height="85" class="card" />
+    <text x="795.0" y="417" class="card-title" text-anchor="middle">SimulationRun</text>
+    <line x1="708" y1="423" x2="882" y2="423" class="header-rule" />
+    <line x1="708" y1="436" x2="882" y2="436" class="header-rule" />
+    <line x1="746" y1="423" x2="746" y2="488" class="key-rule" />
+    <text x="727" y="433" class="key" text-anchor="middle">PK</text>
+    <text x="751" y="433" class="primary">Sim_ID<title>SimulationRun.Sim_ID · integer</title>
+    </text>
+    <text x="727" y="446" class="key" text-anchor="middle">FK</text>
+    <text x="751" y="446" class="field">Proj_ID<title>SimulationRun.Proj_ID · integer</title>
+    </text>
+    <text x="727" y="459" class="key" text-anchor="middle">FK†</text>
+    <text x="751" y="459" class="field">Sim_LayoutVersion<title>SimulationRun.Sim_LayoutVersion · New required layout version. Composite FK (Proj_ID, Sim_LayoutVersion) references ProjectVersion(Proj_ID, ProjV_Version).</title>
+    </text>
+    <text x="727" y="472" class="key" text-anchor="middle" />
+    <text x="751" y="472" class="field">Sim_EventPhase<title>SimulationRun.Sim_EventPhase · character varying(100)</title>
+    </text>
+    <text x="727" y="485" class="key" text-anchor="middle" />
+    <text x="751" y="485" class="field">Sim_RunAt<title>SimulationRun.Sim_RunAt · timestamp with time zone</title>
+    </text>
+  </g>
+  <g id="FlowAnalyticsReport">
+    <title>FlowAnalyticsReport</title>
+    <rect x="914" y="403" width="170" height="85" class="card" />
+    <text x="999.0" y="417" class="card-title" text-anchor="middle">FlowAnalyticsReport</text>
+    <line x1="914" y1="423" x2="1084" y2="423" class="header-rule" />
+    <line x1="914" y1="436" x2="1084" y2="436" class="header-rule" />
+    <line x1="952" y1="423" x2="952" y2="488" class="key-rule" />
+    <text x="933" y="433" class="key" text-anchor="middle">PK</text>
+    <text x="957" y="433" class="primary">Far_ID<title>FlowAnalyticsReport.Far_ID · integer</title>
+    </text>
+    <text x="933" y="446" class="key" text-anchor="middle">FK/UQ†</text>
+    <text x="957" y="446" class="field">Sim_ID<title>FlowAnalyticsReport.Sim_ID · integer · Add UNIQUE (Sim_ID). A completed run can produce one analytics row; use an idempotent write keyed by Sim_ID.</title>
+    </text>
+    <text x="933" y="459" class="key" text-anchor="middle" />
+    <text x="957" y="459" class="field">Far_HeatmapURL<title>FlowAnalyticsReport.Far_HeatmapURL · text</title>
+    </text>
+    <text x="933" y="472" class="key" text-anchor="middle" />
+    <text x="957" y="472" class="field">Far_Rset ?<title>FlowAnalyticsReport.Far_Rset · double precision</title>
+    </text>
+    <text x="933" y="485" class="key" text-anchor="middle" />
+    <text x="957" y="485" class="field">Far_GeneratedAt<title>FlowAnalyticsReport.Far_GeneratedAt · timestamp with time zone</title>
+    </text>
+  </g>
+  <g id="Report">
+    <title>Report</title>
+    <rect x="708" y="564" width="174" height="85" class="card" />
+    <text x="795.0" y="578" class="card-title" text-anchor="middle">Report</text>
+    <line x1="708" y1="584" x2="882" y2="584" class="header-rule" />
+    <line x1="708" y1="597" x2="882" y2="597" class="header-rule" />
+    <line x1="746" y1="584" x2="746" y2="649" class="key-rule" />
+    <text x="727" y="594" class="key" text-anchor="middle">PK</text>
+    <text x="751" y="594" class="primary">Rprt_ID<title>Report.Rprt_ID · integer</title>
+    </text>
+    <text x="727" y="607" class="key" text-anchor="middle">FK</text>
+    <text x="751" y="607" class="ref">Proj_ID → Project<title>Report.Proj_ID · integer</title>
+    </text>
+    <text x="727" y="620" class="key" text-anchor="middle">FK†</text>
+    <text x="751" y="620" class="field">Rprt_SourceRun ?<title>Report.Rprt_SourceRun · integer · Strengthen the existing FK to (Proj_ID, Rprt_SourceRun), referencing SimulationRun(Proj_ID, Sim_ID). Add a unique constraint on the referenced pair and preserve existing nullable source semantics.</title>
+    </text>
+    <text x="727" y="633" class="key" text-anchor="middle">FK†</text>
+    <text x="751" y="633" class="field">Rprt_SourceVersion ?<title>Report.Rprt_SourceVersion · integer · Nullable composite FK (Proj_ID, Rprt_SourceVersion) references ProjectVersion(Proj_ID, ProjV_Version).</title>
+    </text>
+    <text x="727" y="646" class="key" text-anchor="middle" />
+    <text x="751" y="646" class="field">Rprt_FileURL<title>Report.Rprt_FileURL · text</title>
+    </text>
+  </g>
+  <g id="SharedLink">
+    <title>SharedLink</title>
+    <rect x="914" y="564" width="170" height="111" class="card" />
+    <text x="999.0" y="578" class="card-title" text-anchor="middle">SharedLink</text>
+    <line x1="914" y1="584" x2="1084" y2="584" class="header-rule" />
+    <line x1="914" y1="597" x2="1084" y2="597" class="header-rule" />
+    <line x1="952" y1="584" x2="952" y2="675" class="key-rule" />
+    <text x="933" y="594" class="key" text-anchor="middle">PK</text>
+    <text x="957" y="594" class="primary">Shrlk_ID<title>SharedLink.Shrlk_ID · integer</title>
+    </text>
+    <text x="933" y="607" class="key" text-anchor="middle">FK</text>
+    <text x="957" y="607" class="ref">Proj_ID → Project<title>SharedLink.Proj_ID · integer</title>
+    </text>
+    <text x="933" y="620" class="key" text-anchor="middle">FK</text>
+    <text x="957" y="620" class="field">Far_ID ?<title>SharedLink.Far_ID · integer</title>
+    </text>
+    <text x="933" y="633" class="key" text-anchor="middle">UQ†</text>
+    <text x="957" y="633" class="field">Shrlk_TokenDigest<title>SharedLink.Shrlk_TokenDigest · Store a unique digest of the high-entropy share token instead of storing the public token. Show the token only when issuing or rotating a link.</title>
+    </text>
+    <text x="933" y="646" class="key" text-anchor="middle">†</text>
+    <text x="957" y="646" class="field">Shrlk_ExpiresAt<title>SharedLink.Shrlk_ExpiresAt · Expiry time for issued links. Public access requires an active link that has not expired.</title>
+    </text>
+    <text x="933" y="659" class="key" text-anchor="middle">†</text>
+    <text x="957" y="659" class="field">Shrlk_IsActive<title>SharedLink.Shrlk_IsActive · boolean · Partial unique index on Proj_ID where Shrlk_IsActive is true. Revoke the prior link before issuing a replacement in the same transaction.</title>
+    </text>
+    <text x="933" y="672" class="key" text-anchor="middle" />
+    <text x="957" y="672" class="field">Shrlk_PasscodeHash ?<title>SharedLink.Shrlk_PasscodeHash · character varying(255)</title>
+    </text>
+  </g>
+  <line x1="36" y1="710" x2="1084" y2="710" class="section-rule" />
+  <text x="36" y="728" class="legend">PK  Primary key    FK  Foreign key    UQ  Unique    ?  Nullable    →  Referenced table    †  Proposed change (dashed when drawn)</text>
+  <text x="36" y="746" class="scope">†  Run and report version FKs point to ProjectVersion within the same project. Report source runs must also match the project.</text>
+  <text x="36" y="761" class="scope">†  At most one analytics result per run and one active link per project. Share links store a unique token digest and expiry.</text>
+  <line x1="795" y1="727" x2="810" y2="727" class="mark" />
+  <line x1="804.5" y1="723.5" x2="804.5" y2="730.5" class="mark" />
+  <line x1="798.0" y1="723.5" x2="798.0" y2="730.5" class="mark" />
+  <text x="814" y="731" class="scope">Exactly one</text>
+  <line x1="895" y1="727" x2="910" y2="727" class="mark" />
+  <circle cx="904.4" cy="727.0" r="2.65" class="zero" />
+  <line x1="898.0" y1="723.5" x2="898.0" y2="730.5" class="mark" />
+  <text x="914" y="731" class="scope">Zero or one</text>
+  <line x1="995" y1="727" x2="1010" y2="727" class="mark" />
+  <circle cx="1004.4" cy="727.0" r="2.65" class="zero" />
+  <polyline points="996.5,722.9 1001,727 996.5,731.1" class="mark" />
+  <text x="1014" y="731" class="scope">Zero or many</text>
+</svg>

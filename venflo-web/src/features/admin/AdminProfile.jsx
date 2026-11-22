@@ -6,6 +6,7 @@ import { authApi } from '../../api/endpoints';
 import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import AdminTwoFactor from './AdminTwoFactor';
+import { toast } from '../../utils/toast';
 
 export default function AdminProfile() {
   const dispatch = useDispatch();
@@ -14,7 +15,6 @@ export default function AdminProfile() {
   const [firstName, setFirstName] = useState(currentUser?.User_FirstName || '');
   const [lastName, setLastName] = useState(currentUser?.User_LastName || '');
   const [email, setEmail] = useState(currentUser?.User_Email || '');
-  const [toast, setToast] = useState('');
   const [twoFactorInfo, setTwoFactorInfo] = useState(null);
 
   useEffect(() => {
@@ -22,19 +22,16 @@ export default function AdminProfile() {
     authApi.twoFactorInfo().then(setTwoFactorInfo).catch(() => setTwoFactorInfo(null));
   }, []);
 
-  const showToast = (msg) => {
-    setToast(msg);
-    setTimeout(() => setToast(''), 2800);
-  };
-
   const handleSave = async () => {
     // Report the server's actual outcome, not an assumed success.
     const result = await dispatch(updateProfileAsync({
       User_FirstName: firstName, User_LastName: lastName, User_Email: email,
     }));
-    showToast(updateProfileAsync.rejected.match(result)
-      ? (result.payload || 'Could not update your profile.')
-      : 'Profile updated successfully.');
+    if (updateProfileAsync.rejected.match(result)) {
+      toast.error(result.payload || 'Could not update your profile.');
+      return;
+    }
+    toast.success('Profile updated successfully.');
   };
 
   return (
@@ -61,7 +58,7 @@ export default function AdminProfile() {
               </svg>
             </div>
             <button
-              onClick={() => showToast('Avatar updated.')}
+              onClick={() => toast.success('Avatar updated.')}
               className="absolute bottom-0 right-0 w-[30px] h-[30px] rounded-full bg-white border border-venflo-border flex items-center justify-center shadow-sm hover:bg-[#F7F8FC] transition-colors"
               title="Change avatar"
             >
@@ -139,13 +136,6 @@ export default function AdminProfile() {
           </div>
         </div>
       </div>
-
-      {/* Toast */}
-      {toast && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-venflo-blue text-white px-6 py-3 rounded-lg text-[13px] font-semibold shadow-lg">
-          {toast}
-        </div>
-      )}
     </div>
   );
 }

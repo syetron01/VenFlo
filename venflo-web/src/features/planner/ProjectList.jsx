@@ -8,6 +8,8 @@ import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import EditProjectModal from './EditProjectModal';
 import VersionHistoryModal from './VersionHistoryModal';
+import Alert from '../../components/Alert';
+import { toast } from '../../utils/toast';
 
 /**
  * Project register.
@@ -189,18 +191,7 @@ export default function ProjectList() {
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [editing, setEditing] = useState(null);      // project open in the edit modal
   const [viewingVersions, setViewingVersions] = useState(null); // project open in the version modal
-  const [toast, setToast] = useState('');
   const [error, setError] = useState('');
-  const toastTimer = useRef(null);
-
-  useEffect(() => () => clearTimeout(toastTimer.current), []);
-
-  const showToast = (msg) => {
-    clearTimeout(toastTimer.current);
-    setToast(msg);
-    setError('');
-    toastTimer.current = setTimeout(() => setToast(''), 4500);
-  };
 
   const userProjects = useMemo(
     () => projects.filter((p) => p.Proj_UserID === currentUser?.User_ID),
@@ -269,7 +260,6 @@ export default function ProjectList() {
       done(result);
     } catch (err) {
       setError(typeof err === 'string' ? err : 'That did not work. Try again.');
-      setToast('');
     } finally {
       setPending(null);
     }
@@ -277,11 +267,11 @@ export default function ProjectList() {
 
   const duplicate = (p) =>
     run(p.Proj_ID, duplicateProjectAsync(p.Proj_ID), (copy) =>
-      showToast(`Copied “${p.Proj_Name}” to “${copy?.Proj_Name || 'a new project'}”.`));
+      toast.success(`Copied “${p.Proj_Name}” to “${copy?.Proj_Name || 'a new project'}”.`));
 
   const setStatus = (p, next) =>
     run(p.Proj_ID, updateProjectAsync({ projectId: p.Proj_ID, updates: { Proj_Status: next } }), () =>
-      showToast(`“${p.Proj_Name}” is now ${next}.`));
+      toast.success(`“${p.Proj_Name}” is now ${next}.`));
 
   /* Details are saved from the modal, so failures are rethrown for the modal
      to show beside the form rather than the page banner behind the overlay. */
@@ -300,25 +290,18 @@ export default function ProjectList() {
   const remove = (p) =>
     run(p.Proj_ID, deleteProjectAsync(p.Proj_ID), () => {
       setConfirmDelete(null);
-      showToast(`Removed “${p.Proj_Name}” from your projects.`);
+      toast.success(`Removed “${p.Proj_Name}” from your projects.`);
     });
 
   const clearFilters = () => { setSearch(''); setFilterStatus(''); };
 
   return (
     <div className="pb-10">
-      <div aria-live="polite">
-        {toast && (
-          <div className="mb-4 rounded-lg border border-venflo-green/25 bg-venflo-green-tint p-3 text-[13px] font-semibold text-venflo-green">
-            {toast}
-          </div>
-        )}
-        {error && (
-          <div className="mb-4 rounded-lg border border-venflo-red/25 bg-venflo-red-tint p-3 text-[13px] font-semibold text-venflo-red">
-            {error}
-          </div>
-        )}
-      </div>
+      {error && (
+        <Alert variant="error" onDismiss={() => setError('')} autoDismiss={6000} className="mb-4">
+          {error}
+        </Alert>
+      )}
 
       <header className="mb-5 flex flex-col items-start justify-between gap-4 min-[640px]:flex-row">
         <div>

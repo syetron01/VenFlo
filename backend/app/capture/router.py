@@ -1,4 +1,4 @@
-"""AI Venue Capture endpoints (Module 3) — four-corner photo → 2D floor plan.
+"""AI Venue Capture endpoints (Module 3) — four wall photos → 2D floor plan.
 
 Flow, per KB `20-chapter3-user-interface-design-web.md`:
 
@@ -38,18 +38,22 @@ import logging
 import re
 import mimetypes
 from datetime import datetime, timezone
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.middleware import require_premium
 from app.capture import storage
+from app.capture.doorways import apply_doorways, locate_doorways
 from app.capture.gemini import (CORNER_ORDER, CaptureFailed, CaptureUnavailable,
                                 classify_room, detect_references, estimate_reference,
                                 segment_walls)
-from app.capture.measure import CORNER_TARGETS, estimate_room
+from app.capture.measure import CORNER_TARGETS, MAX_DIMENSION_M, MIN_DIMENSION_M, estimate_room
+from app.capture.progress import photo_progress, with_capture_progress
 from app.capture.references import (REFERENCES, estimated_candidates,
                                     rank_by_plausibility, reference_candidates,
                                     room_type_candidates)
@@ -57,6 +61,7 @@ from app.capture.session_state import (clear_derived, replace_photo, reset_captu
                                        set_calibration_ref)
 from app.capture.vision import (analyse_capture, assess_quality, calibration_scale,
                                 image_size, wall_polygons)
+from app.capture.wall_rectification import rectified_wall_length
 from app.config import settings
 from app.models import CapturedPhoto, User, VenueCapture
 from app.ownership import get_owned_project
@@ -77,10 +82,12 @@ def _parse_json(value, default):
         return default
 
 
-async def _get_capture(proj_id, db, create=False, photos_only=False):
-    result = await db.execute(
-        select(VenueCapture).where(VenueCapture.Proj_ID == proj_id)
-        .order_by(VenueCapture.Capture_ID.desc()))
+async def _get_capture(proj_id, db, create=False, photos_only=False, lock=False):
+    query = (select(VenueCapture).where(VenueCapture.Proj_ID == proj_id)
+             .order_by(VenueCapture.Capture_ID.desc()).limit(1))
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    result = await db.execute(query)
     capture = result.scalars().first()
     if capture is None and create:
         # Values conform to the KB data dictionary (24-chapter3-data-dictionary.md,
@@ -101,7 +108,8 @@ async def _get_capture(proj_id, db, create=False, photos_only=False):
 
 async def _photos_for(capture, db):
     result = await db.execute(
-        select(CapturedPhoto).where(CapturedPhoto.Capture_ID == capture.Capture_ID))
+        select(CapturedPhoto).where(CapturedPhoto.Capture_ID == capture.Capture_ID)
+        .execution_options(populate_existing=True))
     return {p.Photo_CornerLabel: p for p in result.scalars().all()}
 
 
@@ -111,10 +119,24 @@ def _load_photos(photos):
     for corner, row in photos.items():
         data = storage.read(row.Photo_URL)
         if data is None:
-            raise HTTPException(422, f"The {corner} photo is no longer on disk — reshoot it.")
+            target = CORNER_TARGETS[corner]
+            raise HTTPException(422, f"The {target} wall photo is missing. Retake it to continue.")
         raw[corner] = data
         loaded[corner] = (mimetypes.guess_type(row.Photo_URL)[0] or "image/jpeg", data)
     return loaded, raw
+
+
+def _wall_names(keys):
+    return ", ".join(f"{CORNER_TARGETS[key].capitalize()} wall" for key in keys)
+
+
+def _generation_inputs(capture, photos):
+    return (
+        capture.Capture_ID, capture.Capture_RefLengthM, capture.Capture_RefPixels,
+        capture.Capture_RefImageWidth, capture.Capture_RefEstimated,
+        capture.Capture_RefLabel, capture.Capture_RefCorner, capture.Capture_ManualWalls,
+        {key: (row.Photo_URL, row.Photo_UploadedAt) for key, row in photos.items()},
+    )
 
 
 CONFIDENCE = {"high": "High", "medium": "Medium", "low": "Low"}
@@ -210,7 +232,7 @@ async def reset_session(
 ):
     """Start over: drops the photos and the derived outline for this project."""
     await get_owned_project(proj_id, current_user.User_ID, db)
-    capture = await _get_capture(proj_id, db, create=True, photos_only=True)
+    capture = await _get_capture(proj_id, db, create=True, photos_only=True, lock=True)
     await db.execute(delete(CapturedPhoto).where(CapturedPhoto.Capture_ID == capture.Capture_ID))
     reset_capture(capture)
     await db.commit()
@@ -221,10 +243,16 @@ async def reset_session(
 @router.post("/projects/{proj_id}/calibration/detect")
 async def detect_calibration_reference(
     proj_id: int,
+    request: Request,
     current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
-    """Scan the uploaded corner photos for an object with a standardised size.
+    await get_owned_project(proj_id, current_user.User_ID, db)
+    return await with_capture_progress(request, lambda report: _detect_reference(proj_id, db, report))
+
+
+async def _detect_reference(proj_id, db, report):
+    """Scan the uploaded wall photos for an object with a standardised size.
 
     Gemini finds the object and outlines it; OpenCV measures the outline's
     pixel span along the axis the standard length runs (a door's height, a
@@ -233,16 +261,17 @@ async def detect_calibration_reference(
     length they can correct. "Balanced Integration": the AI suggests, the
     planner decides.
     """
-    await get_owned_project(proj_id, current_user.User_ID, db)
+    report(1, "Loading wall photos")
     capture = await _get_capture(proj_id, db, create=True, photos_only=True)
     photos = await _photos_for(capture, db)
     if not photos:
-        raise HTTPException(422, "Upload at least one corner photo first — "
-                                 "detection scans those.")
+        raise HTTPException(422, "Upload at least one wall photo before checking for a scale reference.")
 
     loaded, raw = _load_photos(photos)
+    report(10, "Checking photos for scale references")
     try:
-        detections = await detect_references(loaded)
+        detections = await detect_references(
+            loaded, photo_progress(report, len(loaded), "Checking photos for scale references"))
     except CaptureUnavailable as exc:
         # Manual tapping still works without a key or credits, so say so.
         raise HTTPException(503, {"message": str(exc),
@@ -251,21 +280,28 @@ async def detect_calibration_reference(
         raise HTTPException(422, {"message": str(exc),
                                   "fallback": "Tap the reference manually instead."})
 
+    report(90, "Checking the detected references")
     sizes = {corner: image_size(data) for corner, data in raw.items()}
     candidates, warnings = reference_candidates(detections, sizes)
     if not candidates:
         warnings.append("No door, door frame or round banquet table was clearly "
                         "visible in the photos. Tap the reference manually, or "
-                        "reshoot a corner with a door fully in frame.")
+                        "retake a wall photo with a door fully in frame.")
     return {"candidates": candidates, "warnings": warnings}
 
 
 @router.post("/projects/{proj_id}/calibration/estimate")
 async def estimate_calibration_reference(
     proj_id: int,
+    request: Request,
     current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
+    await get_owned_project(proj_id, current_user.User_ID, db)
+    return await with_capture_progress(request, lambda report: _estimate_reference(proj_id, db, report))
+
+
+async def _estimate_reference(proj_id, db, report):
     """Ask the model to estimate a scale, for venues with nothing known in shot.
 
     Two routes, tried together and returned as one ranked list, because the
@@ -282,16 +318,18 @@ async def estimate_calibration_reference(
     confidence. Gemini is never asked for a length in either route. Nothing is
     saved here.
     """
-    await get_owned_project(proj_id, current_user.User_ID, db)
+    report(1, "Loading wall photos")
     capture = await _get_capture(proj_id, db, create=True, photos_only=True)
     photos = await _photos_for(capture, db)
     if not photos:
-        raise HTTPException(422, "Upload at least one corner photo first.")
+        raise HTTPException(422, "Upload at least one wall photo first.")
 
     loaded, raw = _load_photos(photos)
+    report(10, "Checking for an estimated scale")
+    progress = photo_progress(report, len(loaded) * 2, "Checking for an estimated scale")
     try:
         estimates, classifications = await asyncio.gather(
-            estimate_reference(loaded), classify_room(loaded))
+            estimate_reference(loaded, progress), classify_room(loaded, progress))
     except CaptureUnavailable as exc:
         raise HTTPException(503, {"message": str(exc),
                                   "fallback": "Measure a known object manually instead."})
@@ -299,6 +337,7 @@ async def estimate_calibration_reference(
         raise HTTPException(422, {"message": str(exc),
                                   "fallback": "Measure a known object manually instead."})
 
+    report(90, "Comparing scale estimates")
     sizes = {corner: image_size(data) for corner, data in raw.items()}
     candidates, warnings = estimated_candidates(estimates, sizes)
     by_type, bounds, type_warnings = room_type_candidates(classifications, sizes)
@@ -323,7 +362,7 @@ async def set_calibration(
 ):
     """Record the scale reference. Mandatory — without it photos have no size."""
     await get_owned_project(proj_id, current_user.User_ID, db)
-    capture = await _get_capture(proj_id, db, create=True, photos_only=True)
+    capture = await _get_capture(proj_id, db, create=True, photos_only=True, lock=True)
 
     try:
         length = float(body.get("length_m"))
@@ -373,13 +412,10 @@ async def upload_photo(
     current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
-    """Upload one corner photo. Quality is assessed immediately so a blurred or
-    badly lit shot is rejected while the planner is still standing there."""
+    """Upload one wall photo and report its quality."""
     await get_owned_project(proj_id, current_user.User_ID, db)
     if corner not in CORNER_ORDER:
         raise HTTPException(422, f"Corner must be one of {', '.join(CORNER_ORDER)}.")
-    capture = await _get_capture(proj_id, db, create=True, photos_only=True)
-
     data = await file.read()
     content_type = file.content_type or mimetypes.guess_type(file.filename or "")[0]
     try:
@@ -392,8 +428,9 @@ async def upload_photo(
     except ValueError as exc:
         raise HTTPException(422, f"Could not read that image: {exc}")
 
-    url = storage.save(proj_id, corner, content_type, data)
+    capture = await _get_capture(proj_id, db, create=True, photos_only=True, lock=True)
     photos = await _photos_for(capture, db)
+    url = storage.save(proj_id, corner, content_type, data)
 
     row = photos.get(corner)
     if row is None:
@@ -401,6 +438,7 @@ async def upload_photo(
                             Photo_URL=url)
         db.add(row)
     row.Photo_URL = url
+    row.Photo_UploadedAt = datetime.now(timezone.utc)
     row.Photo_Quality = quality
     row.Photo_Width = quality.get("width")
     row.Photo_Height = quality.get("height")
@@ -452,6 +490,17 @@ async def serve_media(
     return FileResponse(resolved)
 
 
+class WallReference(BaseModel):
+    axis: Literal["width", "height"]
+    length_m: float = Field(ge=0.1, le=MAX_DIMENSION_M)
+    points: list[tuple[float, float]] = Field(min_length=2, max_length=2)
+
+
+class WallMeasurement(BaseModel):
+    full_wall: bool
+    reference: WallReference | None = None
+
+
 @router.put("/projects/{proj_id}/walls/{corner}")
 async def trace_wall(
     proj_id: int,
@@ -470,7 +519,7 @@ async def trace_wall(
     await get_owned_project(proj_id, current_user.User_ID, db)
     if corner not in CORNER_ORDER:
         raise HTTPException(422, f"Corner must be one of {', '.join(CORNER_ORDER)}.")
-    capture = await _get_capture(proj_id, db, create=True, photos_only=True)
+    capture = await _get_capture(proj_id, db, create=True, photos_only=True, lock=True)
     traced = dict(capture.Capture_ManualWalls or {})
 
     polygon = body.get("polygon")
@@ -494,10 +543,42 @@ async def trace_wall(
         # would let a mislabelled trace measure a depth as a width.
         traced[corner] = {"label": CORNER_TARGETS[corner], "polygon": points,
                           "traced_at": datetime.now(timezone.utc).isoformat()}
+        if body.get("measurement") is not None:
+            try:
+                measurement = WallMeasurement.model_validate(body["measurement"])
+            except ValidationError:
+                raise HTTPException(422, "Enter a known width or height and mark its two ends on the wall.") from None
+
+            if measurement.full_wall and len(points) != 4:
+                raise HTTPException(422, "Mark the four corners of the full wall.")
+            evidence = measurement.model_dump(mode="json", exclude_none=True)
+            if measurement.reference:
+                if not measurement.full_wall:
+                    raise HTTPException(422, "Confirm both wall ends are visible before using a wall reference.")
+                if any(not 0 <= value <= 1000 for point in measurement.reference.points for value in point):
+                    raise HTTPException(422, "Mark both reference points on the wall photo.")
+                photo = (await _photos_for(capture, db)).get(corner)
+                if photo is None:
+                    raise HTTPException(422, "Upload the wall photo before adding a reference.")
+                try:
+                    size = (photo.Photo_Width, photo.Photo_Height)
+                    if not all(size):
+                        raw = storage.read(photo.Photo_URL)
+                        if raw is None:
+                            raise ValueError("Upload the wall photo again before adding a reference.")
+                        size = image_size(raw)
+                    metres = rectified_wall_length(points, size, evidence["reference"])
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from exc
+                if not MIN_DIMENSION_M <= metres <= MAX_DIMENSION_M:
+                    raise HTTPException(422, "Check the wall corners and the reference measurement.")
+                evidence["metres"] = round(float(metres), 2)
+            traced[corner]["measurement"] = evidence
 
     capture.Capture_ManualWalls = traced or None
     # The outlines changed, so any previously derived room is stale.
     clear_derived(capture)
+    capture.Capture_Status = "Pending Review"
     await db.commit()
     await db.refresh(capture)
     return _capture_response(capture, await _photos_for(capture, db))
@@ -572,19 +653,52 @@ def _traced_segmentation(capture):
             # judge whether they were square-on.
             "walls": [{"label": wall["label"], "orientation": "facing",
                        "polygon": wall["polygon"], "mask": None, "box_2d": None,
-                       "confidence": "high", "traced": True}],
+                       "confidence": "high", "traced": True,
+                       "rectified_metres": (wall.get("measurement") or {}).get("metres")}],
             "floor_visible": True, "rectangular": True,
             "obstructions": [], "warnings": [], "model": "planner-traced",
         }
     return out
 
 
+def _wall_overlays(per_corner_walls, sizes):
+    """Return compact, photo-relative outlines for the review UI."""
+    overlays = {}
+    for corner, walls in per_corner_walls.items():
+        width, height = sizes[corner]
+        overlays[corner] = [
+            {
+                "label": wall["label"],
+                "position": "center" if wall["label"] == CORNER_TARGETS[corner] else "side",
+                "source": wall["source"],
+                "points": [[round(x / width, 5), round(y / height, 5)]
+                           for x, y in wall["span"]["points"]],
+            }
+            for wall in walls
+        ]
+    return overlays
+
+
+class ManualRoomDimensions(BaseModel):
+    width: float | None = Field(default=None, ge=MIN_DIMENSION_M, le=MAX_DIMENSION_M)
+    depth: float | None = Field(default=None, ge=MIN_DIMENSION_M, le=MAX_DIMENSION_M)
+
+
 @router.post("/projects/{proj_id}/generate")
 async def generate_layout(
     proj_id: int,
+    request: Request,
+    dimensions: ManualRoomDimensions | None = None,
     current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
+    await get_owned_project(proj_id, current_user.User_ID, db)
+    manual_dimensions = dimensions.model_dump(exclude_none=True) if dimensions else {}
+    return await with_capture_progress(
+        request, lambda report: _generate_layout(proj_id, db, report, manual_dimensions))
+
+
+async def _generate_layout(proj_id, db, report, manual_dimensions):
     """Derive room dimensions from the four photos.
 
     Three steps, in the order the feasibility prototype validated: Gemini
@@ -595,17 +709,18 @@ async def generate_layout(
     Nothing is written to the project — the planner reviews the outline and can
     regenerate or discard it.
     """
-    await get_owned_project(proj_id, current_user.User_ID, db)
+    report(1, "Loading wall photos")
     capture = await _get_capture(proj_id, db, create=True, photos_only=True)
     photos = await _photos_for(capture, db)
 
     missing = [c for c in CORNER_ORDER if c not in photos]
     if missing:
-        raise HTTPException(422, f"Still missing {len(missing)} corner(s): {', '.join(missing)}.")
+        raise HTTPException(422, f"Add the missing wall photos: {_wall_names(missing)}.")
     if not capture.Capture_RefLengthM:
         raise HTTPException(422, "Set the calibration reference before generating — "
                                  "photographs alone give shape, not size.")
 
+    inputs = _generation_inputs(capture, photos)
     loaded, raw = _load_photos(photos)
 
     # --- OpenCV: measurable geometry. Runs with or without an API key.
@@ -616,9 +731,14 @@ async def generate_layout(
     # only to the estimated-scale path, so measuring a reference or tracing
     # the walls still returns real numbers. Returns early: there is nothing to
     # segment for, and skipping four model calls is what keeps a demo snappy.
-    fixed = _demo_dimensions()
+    has_wall_reference = any(
+        (wall.get("measurement") or {}).get("metres")
+        for wall in (capture.Capture_ManualWalls or {}).values()
+    )
+    fixed = _demo_dimensions() if not (manual_dimensions or has_wall_reference) else None
     if fixed and capture.Capture_RefEstimated:
         width, height = fixed
+        report(95, "Saving the walkthrough layout")
         return await _store_result(
             db, capture, photos, width, height, "Medium",
             {"analysis": analysis, "calibration": calibration_scale(
@@ -641,7 +761,7 @@ async def generate_layout(
     unusable = [c for c, r in analysis["per_corner"].items() if not r["quality"].get("usable")]
     if unusable:
         raise HTTPException(422, {
-            "message": f"Reshoot these corners before generating: {', '.join(sorted(unusable))}.",
+            "message": f"Retake the photos that did not pass the quality check: {_wall_names(unusable)}.",
             "analysis": analysis,
         })
 
@@ -651,27 +771,37 @@ async def generate_layout(
     untraced = [c for c in CORNER_ORDER if c not in segmentation]
 
     if untraced:
+        report(10, "Identifying walls and doorways")
         try:
             segmentation.update(await segment_walls(
-                {c: loaded[c] for c in untraced}))
+                {c: loaded[c] for c in untraced},
+                photo_progress(report, len(untraced), "Identifying walls and doorways")))
         except (CaptureUnavailable, CaptureFailed) as exc:
             # Unreachable model, but the manual path needs no model at all —
             # so this is a prompt to trace, not a dead end.
             raise HTTPException(503 if isinstance(exc, CaptureUnavailable) else 422, {
                 "message": (f"{exc} You can outline the walls yourself instead — "
-                            f"{len(untraced)} still to trace: {', '.join(untraced)}."),
+                            f"{len(untraced)} still to trace: {_wall_names(untraced)}."),
                 "trace_required": untraced,
                 "analysis": analysis, "calibration": calibration,
             })
 
     # --- OpenCV: each segmentation traced into a measurable polygon.
-    per_corner_walls = {
-        corner: wall_polygons(seg, image_size(raw[corner]))
-        for corner, seg in segmentation.items()
-    }
+    report(90, "Measuring the room and locating doors")
+    sizes = {corner: image_size(raw[corner]) for corner in segmentation}
+    per_corner_walls = {corner: wall_polygons(seg, sizes[corner])
+                        for corner, seg in segmentation.items()}
+    wall_overlays = _wall_overlays(per_corner_walls, sizes)
+
+    # A retake can overwrite the same URL while Gemini is working. Publish
+    # the outlines only if they still describe the current photos and scale.
+    capture = await _get_capture(proj_id, db, photos_only=True, lock=True)
+    photos = await _photos_for(capture, db)
+    if _generation_inputs(capture, photos) != inputs:
+        raise HTTPException(409, "Wall photos or scale changed during analysis. Reload the capture and try again.")
 
     # --- Arithmetic: pixel spans at the planner's scale. Deterministic.
-    estimate = estimate_room(per_corner_walls, calibration, segmentation)
+    estimate = estimate_room(per_corner_walls, calibration, segmentation, manual_dimensions)
 
     if not estimate["ok"]:
         # A dimension no facing wall could supply is not filled in with an
@@ -683,13 +813,18 @@ async def generate_layout(
                 f"these photographs. " + (estimate["warnings"][0] if estimate["warnings"] else "")
             ).strip(),
             "analysis": analysis, "calibration": calibration, "estimate": estimate,
+            "wall_overlays": wall_overlays,
         })
 
+    doors, door_review_walls = locate_doorways(
+        segmentation, per_corner_walls, sizes, estimate["width_m"], estimate["depth_m"])
+    report(95, "Saving the layout for review")
     return await _store_result(
         db, capture, photos, estimate["width_m"], estimate["depth_m"],
         _confidence(estimate["confidence"]),
         {"analysis": analysis, "calibration": calibration, "estimate": estimate,
-         "segmentation": {c: {k: v for k, v in seg.items() if k != "walls"}
+         "wall_overlays": wall_overlays, "doors": doors, "door_review_walls": door_review_walls,
+         "segmentation": {c: {k: v for k, v in seg.items() if k not in ("walls", "doorways")}
                           for c, seg in segmentation.items()}},
         reasoning=estimate["method"],
         extra={
@@ -698,6 +833,8 @@ async def generate_layout(
             "warnings": estimate["warnings"],
             "dimensions": estimate["dimensions"],
             "measurements": estimate["measurements"],
+            "doors": doors,
+            "door_review_walls": door_review_walls,
         })
 
 
@@ -713,7 +850,7 @@ async def apply_capture(
     they have looked at the outline and accepted it.
     """
     project = await get_owned_project(proj_id, current_user.User_ID, db)
-    capture = await _get_capture(proj_id, db, photos_only=True)
+    capture = await _get_capture(proj_id, db, photos_only=True, lock=True)
     if capture is None or not capture.Capture_DerivedWidth:
         raise HTTPException(422, "Generate a layout before applying it.")
 
@@ -721,24 +858,23 @@ async def apply_capture(
     height = float(capture.Capture_DerivedHeight)
     custom = dict(_parse_json(project.Proj_CustomDimensions, {}) or {})
     provenance = custom.get("capture_provenance")
-    if custom.get('floorplan') or isinstance(provenance, dict) and provenance.get("kind") == "blueprint":
+    boundary = _parse_json(custom.get("boundary"), {}) or {}
+    if (custom.get("floorplan") or boundary.get("kind") == "polygon"
+            or isinstance(provenance, dict) and provenance.get("kind") == "blueprint"):
         # Accepting a room-photo replacement must not retain the previous
         # blueprint's concave boundary or fixed obstacles at unrelated sizes.
         custom.update(boundary={"kind": "rectangular"}, columns=[], partitions=[], windows=[], doors=[])
         custom.pop('floorplan',None)
         custom.pop('format',None)
+    diagnostics = _parse_json(getattr(capture, "Capture_Diagnostics", None), {}) or {}
+    custom["doors"] = apply_doorways(custom, diagnostics.get("doors", []))
+    custom["boundary"] = {"kind": "rectangular"}
     custom["width"] = width
     custom["height"] = height
     custom["capture_provenance"] = {"kind": "photos", "capture_id": capture.Capture_ID}
-    # Give the room a compliant starting pair of doors if it has none, so the
-    # generated venue is immediately checkable rather than door-less.
-    if not custom.get("doors"):
-        custom["doors"] = [
-            {"id": "d1", "wall": "bottom", "position": round(width / 2, 2), "width": 1.2,
-             "type": "entrance", "hinge": "left", "swing": "inward"},
-            {"id": "d2", "wall": "top", "position": round(width * 0.75, 2), "width": 0.91,
-             "type": "exit", "hinge": "left", "swing": "outward"},
-        ]
+    manual_dimensions = (diagnostics.get("estimate") or {}).get("manual_dimensions")
+    if manual_dimensions:
+        custom["capture_provenance"]["manual_dimensions"] = manual_dimensions
     project.Proj_CustomDimensions = custom
     project.Proj_SafetyScore=None
     project.Proj_LastCheckedAt=None

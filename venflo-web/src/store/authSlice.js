@@ -259,6 +259,13 @@ const authSlice = createSlice({
         if (idx >= 0) state.users[idx].User_Tier = 'premium';
       }
     },
+    setUserTier(state, action) {
+      if (state.currentUser && action.payload) {
+        state.currentUser.User_Tier = action.payload;
+        const idx = state.users.findIndex((u) => u.User_ID === state.currentUser.User_ID);
+        if (idx >= 0) state.users[idx].User_Tier = action.payload;
+      }
+    },
     blockUser(state, action) {
       const idx = state.users.findIndex((u) => u.User_ID === action.payload);
       if (idx >= 0) state.users[idx].User_Status = state.users[idx].User_Status === 'blocked' ? 'active' : 'blocked';
@@ -393,7 +400,7 @@ const authSlice = createSlice({
 export const {
   login, register, logout,
   updateProfile, changePassword, updatePreferences,
-  upgradeTier,
+  upgradeTier, setUserTier,
   blockUser, flagUser, deleteUser, revokeAllSessions,
 } = authSlice.actions;
 

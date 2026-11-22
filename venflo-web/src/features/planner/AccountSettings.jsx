@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { updateProfileAsync, upgradeTierAsync } from '../../store/authSlice';
+import { Link } from 'react-router-dom';
+import { updateProfileAsync } from '../../store/authSlice';
 import PlannerAvatar, { plannerAvatars, findPlannerAvatar } from '../../components/PlannerAvatar';
+import Alert from '../../components/Alert';
+import { toast } from '../../utils/toast';
 
 const fieldClass =
   'w-full rounded-lg border border-venflo-border bg-white px-3 py-2.5 text-[13px] text-venflo-gray-900 outline-none transition-colors hover:border-venflo-blue/40 focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/30';
@@ -209,7 +212,6 @@ export default function AccountSettings() {
   const [lastName, setLastName] = useState(currentUser?.User_LastName || '');
   const [email, setEmail] = useState(currentUser?.User_Email || '');
   const [company, setCompany] = useState(currentUser?.User_Company || '');
-  const [saved, setSaved] = useState(false);
   const [avatarId, setAvatarId] = useState(findPlannerAvatar(currentUser?.User_Avatar)?.id || plannerAvatars[0].id);
   const [saving, setSaving] = useState(false);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
@@ -249,8 +251,7 @@ export default function AccountSettings() {
       setSaveError(result.payload || 'Could not save your changes.');
       return;
     }
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+    toast.success('Changes saved successfully.');
   };
 
   const openAvatarModal = () => {
@@ -263,15 +264,17 @@ export default function AccountSettings() {
   }, []);
 
   const confirmAvatar = () => {
-    if (avatarDraft !== avatarId) setSaved(false);
     setAvatarId(avatarDraft);
     setAvatarModalOpen(false);
   };
 
   return (
     <div className="space-y-5">
-      {saved && <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm font-medium text-green-800">Changes saved successfully.</div>}
-      {saveError && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm font-medium text-red-800">{saveError}</div>}
+      {saveError && (
+        <Alert variant="error" onDismiss={() => setSaveError('')} autoDismiss={6000}>
+          {saveError}
+        </Alert>
+      )}
 
       {/* Page Header */}
       <div className="flex items-center justify-between">
@@ -402,18 +405,25 @@ export default function AccountSettings() {
             </div>
 
             {isFree ? (
-              <button
-                type="button"
-                onClick={() => dispatch(upgradeTierAsync())}
+              <Link
+                to="/planner/settings/billing/checkout"
                 className="inline-flex w-full items-center justify-center gap-2 rounded-[14px] bg-venflo-accent px-[26px] py-[14px] text-[13px] font-semibold text-venflo-blue-dark shadow-[0_10px_24px_-8px_rgba(227,168,47,0.75),inset_0_1px_0_rgba(255,255,255,0.45)] transition-transform hover:-translate-y-px hover:bg-venflo-accent-light focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white min-[600px]:w-auto"
               >
                 <IconStar />
                 Upgrade to Premium
-              </button>
+              </Link>
             ) : (
-              <span className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-[12px] font-semibold text-white">
-                Premium active
-              </span>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-[12px] font-semibold text-white">
+                  Premium active
+                </span>
+                <Link
+                  to="/planner/settings/billing"
+                  className="rounded-full border border-white/20 bg-white/10 px-4 py-2 text-[12px] font-semibold text-white transition-colors hover:bg-white/20"
+                >
+                  Manage Billing
+                </Link>
+              </div>
             )}
           </div>
 

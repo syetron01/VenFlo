@@ -33,12 +33,8 @@ planner enter that dimension instead of quietly guessing it low.
 
 from statistics import median
 
-# Which wall each corner photograph is meant to frame square-on. Standing in a
-# corner and shooting diagonally leaves both visible walls oblique, and an
-# oblique wall cannot be measured (see the module docstring). Turning to face
-# one wall per corner gives a facing sample every time, and this assignment
-# covers all four walls across the four shots: two widths, two depths, each
-# wall measured once and each dimension measured twice for cross-checking.
+# Legacy photo-slot keys mapped to the wall each photo faces. The web capture
+# asks for a centered photo of each wall, giving two samples per dimension.
 CORNER_TARGETS = {
     "Front-Left": "back",     # look straight up the room
     "Front-Right": "left",    # look straight across it
@@ -85,6 +81,7 @@ def wall_measurements(per_corner_walls, scale):
             # all there is to go on.
             photo_width = wall.get("image_width")
             factor = (ref_width / photo_width) if (ref_width and photo_width) else 1.0
+            rectified_metres = wall.get("rectified_metres")
             out.append({
                 "corner": corner,
                 "label": wall["label"],
@@ -93,7 +90,8 @@ def wall_measurements(per_corner_walls, scale):
                 "is_target": wall["label"] == target,
                 "clipped": wall.get("clipped") or [],
                 "span_px": span_px,
-                "metres": round(span_px * metres_per_pixel * factor, 2),
+                "metres": rectified_metres if rectified_metres is not None else round(span_px * metres_per_pixel * factor, 2),
+                "perspective_corrected": rectified_metres is not None,
                 "source": wall.get("source"),
                 "model_confidence": wall.get("model_confidence"),
             })
@@ -125,7 +123,7 @@ def _aggregate(samples):
 _RANK = {"high": 2, "medium": 1, "low": 0}
 
 
-def estimate_room(per_corner_walls, scale, segmentation=None):
+def estimate_room(per_corner_walls, scale, segmentation=None, manual_dimensions=None):
     """Derive the room's width and depth from the segmented walls.
 
     Returns a result dict with `ok`. When ok is False, `missing` names the
@@ -136,15 +134,16 @@ def estimate_room(per_corner_walls, scale, segmentation=None):
     warnings = []
 
     trusted = [m for m in measurements
-               if m["orientation"] == "facing"
+               if (m["orientation"] == "facing" or m["perspective_corrected"])
                and m["dimension"]
                and MIN_DIMENSION_M <= m["metres"] <= MAX_DIMENSION_M]
 
     # Recorded, reported, never used to set a dimension.
-    lower_bounds = [m for m in measurements if m["orientation"] != "facing" and m["dimension"]]
+    lower_bounds = [m for m in measurements if m["orientation"] != "facing"
+                    and not m["perspective_corrected"] and m["dimension"]]
 
     out_of_range = [m for m in measurements
-                    if m["orientation"] == "facing" and m["dimension"]
+                    if (m["orientation"] == "facing" or m["perspective_corrected"]) and m["dimension"]
                     and not MIN_DIMENSION_M <= m["metres"] <= MAX_DIMENSION_M]
     for m in out_of_range:
         warnings.append(
@@ -152,10 +151,22 @@ def estimate_room(per_corner_walls, scale, segmentation=None):
             f"the {MIN_DIMENSION_M:g}–{MAX_DIMENSION_M:g} m range this feature supports "
             f"— check the calibration reference.")
 
-    dimensions = {
-        dim: _aggregate([m for m in trusted if m["dimension"] == dim])
-        for dim in ("width", "depth")
-    }
+    chosen = []
+    dimensions = {}
+    for dim in ("width", "depth"):
+        candidates = [m for m in trusted if m["dimension"] == dim]
+        samples = [m for m in candidates if m["perspective_corrected"]] or candidates
+        chosen.extend(samples)
+        dimensions[dim] = _aggregate(samples)
+
+    supplied = {}
+    for dim, metres in (manual_dimensions or {}).items():
+        if dim in dimensions and dimensions[dim] is None:
+            dimensions[dim] = {
+                "metres": metres, "samples": 0, "spread": 0,
+                "confidence": "medium", "from": [], "source": "manual",
+            }
+            supplied[dim] = metres
 
     missing = [dim for dim, agg in dimensions.items() if agg is None]
     for dim in missing:
@@ -194,9 +205,10 @@ def estimate_room(per_corner_walls, scale, segmentation=None):
 
     if segmentation:
         for corner, seg in segmentation.items():
-            warnings.extend(f"{corner}: {w}" for w in seg.get("warnings") or [])
+            photo = f"{CORNER_TARGETS[corner].capitalize()} wall photo"
+            warnings.extend(f"{photo}: {w}" for w in seg.get("warnings") or [])
             for obstruction in seg.get("obstructions") or []:
-                warnings.append(f"{corner}: {obstruction} blocked a wall from view.")
+                warnings.append(f"{photo}: {obstruction} blocked a wall from view.")
 
     rectangular = all((seg.get("rectangular", True))
                       for seg in (segmentation or {}).values())
@@ -204,6 +216,9 @@ def estimate_room(per_corner_walls, scale, segmentation=None):
     ok = not missing
     confidence = min((agg["confidence"] for agg in dimensions.values() if agg),
                      key=lambda c: _RANK[c], default="low")
+    corrected = any(m["perspective_corrected"] for m in trusted)
+    if corrected and confidence == "high":
+        confidence = "medium"
 
     # An estimated scale multiplies through every dimension equally, so no
     # amount of agreement between the walls can vouch for it: four readings
@@ -214,14 +229,21 @@ def estimate_room(per_corner_walls, scale, segmentation=None):
     # Applies whenever anything was measured, not only when every dimension
     # resolved: a partial result still reports a figure, and that figure rests
     # on the estimate just as much as a complete one would.
-    if (scale or {}).get("estimated") and any(dimensions.values()):
+    if (scale or {}).get("estimated") and any(not m["perspective_corrected"] for m in chosen):
         if confidence == "high":
             confidence = "medium"
         warnings.insert(0, (
             f"The scale came from an estimated reference "
-            f"({scale.get('ref_length_m')} m), not a measured one, so every dimension "
-            f"here carries that estimate's error. Check the room against something "
+            f"({scale.get('ref_length_m')} m), so dimensions derived from the photos "
+            f"carry that estimate's error. Check the room against something "
             f"you can measure before filing this as a compliance record."))
+
+    method = _method(measurements)
+    if corrected:
+        method += " OpenCV corrected traced walls using references marked on those walls."
+    if supplied:
+        entered = f"The planner entered the room's {' and '.join(supplied)}."
+        method = entered if len(supplied) == len(dimensions) else f"{method} {entered}"
 
     return {
         "ok": ok,
@@ -232,9 +254,10 @@ def estimate_room(per_corner_walls, scale, segmentation=None):
         "missing": missing,
         "dimensions": dimensions,
         "measurements": measurements,
+        "manual_dimensions": supplied,
         "lower_bounds": lower_bounds,
         "warnings": warnings,
-        "method": _method(measurements),
+        "method": method,
     }
 
 

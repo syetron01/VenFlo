@@ -4,6 +4,7 @@ import { updateAdminSettings, toggleMaintenanceMode, fetchPlatformHealth } from 
 import { adminApi } from '../../api/endpoints';
 import PlatformHealthPanel from './PlatformHealthPanel';
 import { Link } from 'react-router-dom';
+import { toast } from '../../utils/toast';
 
 function ToggleSwitch({ checked, onChange, disabled = false }) {
   return (
@@ -18,18 +19,12 @@ function ToggleSwitch({ checked, onChange, disabled = false }) {
 export default function AdminSettings() {
   const dispatch = useDispatch();
   const { adminSettings, platformHealth, healthStatus, healthError } = useSelector((state) => state.admin);
-  const [toast, setToast] = useState('');
   const [showRotateKeys, setShowRotateKeys] = useState(false);
-
-  const showToast = (msg) => {
-    setToast(msg);
-    setTimeout(() => setToast(''), 2800);
-  };
 
   const handleChange = (key, value) => {
     dispatch(updateAdminSettings({ [key]: value }));
     adminApi.updateSettings({ [key]: value }).catch(() => {});
-    showToast('Settings saved successfully.');
+    toast.success('Settings saved successfully.');
   };
 
   return (
@@ -40,7 +35,7 @@ export default function AdminSettings() {
           <h1 className="text-[22px] font-bold text-venflo-gray-900" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Admin Settings</h1>
           <p className="text-[13px] text-venflo-text-soft mt-0.5">Configuration Suite — system-wide preferences, engine health, and safeguards.</p>
         </div>
-        <button onClick={() => showToast('Settings saved successfully.')}
+        <button onClick={() => toast.success('Settings saved successfully.')}
           className="rounded-full bg-venflo-blue px-6 py-2.5 text-[13px] font-semibold text-white hover:bg-venflo-blue-light transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
           Save Changes
         </button>
@@ -182,17 +177,10 @@ export default function AdminSettings() {
             </div>
             <div className="p-5 border-t border-venflo-border flex justify-end gap-3">
               <button onClick={() => setShowRotateKeys(false)} className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC]">Cancel</button>
-              <button onClick={() => { setShowRotateKeys(false); showToast('Recovery keys rotated successfully.'); }}
+              <button onClick={() => { setShowRotateKeys(false); toast.success('Recovery keys rotated successfully.'); }}
                 className="px-5 py-2 bg-venflo-red text-white rounded-lg text-[12px] font-bold hover:bg-red-700">Rotate Keys</button>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* Toast */}
-      {toast && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-venflo-blue text-white px-6 py-3 rounded-lg text-[13px] font-semibold shadow-lg">
-          {toast}
         </div>
       )}
     </div>

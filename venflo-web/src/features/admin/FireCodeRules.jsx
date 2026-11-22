@@ -6,6 +6,7 @@ import { fetchNotifications } from '../../store/notificationSlice';
 import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import TablePagination, { pageSlice } from '../../components/TablePagination';
+import { toast } from '../../utils/toast';
 
 /* Safety metric categories (prototype layout) */
 const SAFETY_METRICS = [
@@ -32,7 +33,6 @@ export default function FireCodeRules() {
   const [historyPage,setHistoryPage]=useState(1);
   const [committing, setCommitting] = useState(false);
   const [commitError, setCommitError] = useState('');
-  const [toast, setToast] = useState('');
 
   /* Frcode_ID is an API integer; Object.entries gives string keys, so both
      sides have to be compared as strings or the review list is always empty
@@ -75,8 +75,7 @@ export default function FireCodeRules() {
       setShowCommitModal(false);
       const n = res.rules.length;
       const users = res.notified;
-      setToast(`${n} rule change${n === 1 ? '' : 's'} committed — ${users} user${users === 1 ? '' : 's'} notified.`);
-      setTimeout(() => setToast(''), 3600);
+      toast.success(`${n} rule change${n === 1 ? '' : 's'} committed — ${users} user${users === 1 ? '' : 's'} notified.`);
     } catch (err) {
       setCommitError(err || 'Could not commit the changes — nothing was saved.');
     } finally {
@@ -360,12 +359,6 @@ export default function FireCodeRules() {
               <button onClick={() => setShowHistoryModal(false)} className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC]">Close</button>
             </div>
           </div>
-        </div>
-      )}
-      {/* Toast */}
-      {toast && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-venflo-blue text-white px-6 py-3 rounded-lg text-[13px] font-semibold shadow-lg">
-          {toast}
         </div>
       )}
     </div>

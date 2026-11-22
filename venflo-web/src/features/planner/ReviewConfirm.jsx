@@ -179,7 +179,7 @@ function LayoutReviewConfirm() {
                 ? 'Floor plan created from your reviewed blueprint.' : 'Room dimensions came from AI venue capture.'}</span>{' '}
               {mode==='blueprint' || project?.Proj_CustomDimensions?.capture_provenance?.kind==='blueprint'
                 ? 'Structure and scale were confirmed in capture. Add event assets here or continue to the Layout Editor.'
-                : 'Four corner photos, measured against a scale reference you confirmed.'}
+                : 'Four wall photos, measured against a scale reference you confirmed.'}
             </div>
           ))}
 

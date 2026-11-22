@@ -13,6 +13,7 @@ import FlowSnapshotCanvas from '../flow/FlowSnapshotCanvas';
 import RunStatsCards from '../flow/RunStatsCards';
 import ZoneBars from '../flow/ZoneBars';
 import { crowdSeries, formatSeconds } from '../flow/heat';
+import { toast } from '../../utils/toast';
 
 function formatRunTime(iso, prefs) {
   return iso ? formatDateTime(iso, prefs) : '';
@@ -39,7 +40,6 @@ export default function FlowAnalytics() {
   const [heatmapOn, setHeatmapOn] = useState(true);
   const [tab, setTab] = useState('stats');
   const [showExport, setShowExport] = useState(false);
-  const [toast, setToast] = useState('');
   const [runLookup, setRunLookup] = useState({ projectId: null, status: 'loading' });
   const [lookupAttempt, setLookupAttempt] = useState(0);
   // Which zone's detail chart is open, set by the crowded-zone marker.
@@ -89,8 +89,7 @@ export default function FlowAnalytics() {
       });
       await reportsApi.download(report.Rprt_ID, `heat-map-run-${runId}.pdf`);
     } catch (err) {
-      setToast(err?.message || 'Could not generate the PDF report.');
-      setTimeout(() => setToast(''), 3200);
+      toast.error(err?.message || 'Could not generate the PDF report.');
     }
   };
 
@@ -105,8 +104,7 @@ export default function FlowAnalytics() {
       a.href = url; a.download = `heat-map-run-${runId}.csv`; a.click();
       URL.revokeObjectURL(url);
     } catch {
-      setToast('Export failed — is the backend running?');
-      setTimeout(() => setToast(''), 2800);
+      toast.error('Export failed — is the backend running?');
     }
   };
 
@@ -352,13 +350,6 @@ export default function FlowAnalytics() {
           )}
         </div>
       </div>
-
-      {/* Toast */}
-      {toast && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-venflo-blue text-white text-[12.5px] font-semibold px-5 py-3 rounded-xl shadow-[0_12px_28px_rgba(10,15,40,0.35)] z-50">
-          {toast}
-        </div>
-      )}
     </div>
   );
 }

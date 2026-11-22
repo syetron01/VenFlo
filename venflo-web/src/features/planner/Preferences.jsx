@@ -4,6 +4,8 @@ import { updatePreferencesAsync } from '../../store/authSlice';
 import { DATE_FORMAT_OPTIONS, TIMEZONE_OPTIONS } from '../../utils/datetime';
 import { THEMES, applyTheme } from '../../utils/theme';
 import { IconBell, IconCheck, IconLock } from '../../components/icons/Icons';
+import Alert from '../../components/Alert';
+import { toast } from '../../utils/toast';
 
 function IconGlobe({ size = 18 }) {
   return (
@@ -129,8 +131,8 @@ export default function Preferences() {
     setSaveError('');
     try {
       await dispatch(updatePreferencesAsync(localPrefs)).unwrap();
-      // TODO: send values to backend
       setSaved(true);
+      toast.success('Preferences saved.');
     } catch (err) {
       setSaveError(err || 'Could not save preferences — nothing was changed.');
     } finally {
@@ -161,9 +163,9 @@ export default function Preferences() {
       onSubmit={(event) => { event.preventDefault(); handleSave(); }}
     >
       {saveError && (
-        <div className="rounded-xl border border-[#F3C9C9] bg-venflo-red-tint p-3 text-sm font-medium text-venflo-red">
+        <Alert variant="error" onDismiss={() => setSaveError('')} autoDismiss={6000}>
           {saveError}
-        </div>
+        </Alert>
       )}
 
       {/* Page Header */}

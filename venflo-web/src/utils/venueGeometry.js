@@ -63,16 +63,17 @@ function hasValue(value) {
 
 export function resolveVenueGeometry(project, venueType) {
   const custom = asObject(project?.Proj_CustomDimensions);
-  const structure = asObject(venueType?.VenuT_StructuralData);
-  const dims = asObject(venueType?.VenuT_Dimensions);
+  const template = custom.capture_provenance?.kind === 'photos' ? null : venueType;
+  const structure = asObject(template?.VenuT_StructuralData);
+  const dims = asObject(template?.VenuT_Dimensions);
 
   const width = positive(custom.width) ?? positive(dims.width) ?? DEFAULT_WIDTH;
   const height = positive(custom.height) ?? positive(dims.height) ?? DEFAULT_HEIGHT;
-  const shape = venueType?.VenuT_Shape || 'rectangular';
+  const shape = template?.VenuT_Shape || 'rectangular';
 
   const customHasGeometry = ['width', 'height', 'doors', 'windows', 'columns', 'boundary', 'partitions', 'floorplan']
     .some((key) => hasValue(custom[key]));
-  const templateHasGeometry = Boolean(venueType) && (
+  const templateHasGeometry = Boolean(template) && (
     positive(dims.width) != null
     || positive(dims.height) != null
     || ['doors', 'windows', 'columns', 'boundary', 'partitions', 'floorplan'].some((key) => hasKey(structure, key))

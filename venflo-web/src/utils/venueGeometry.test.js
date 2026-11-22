@@ -74,6 +74,16 @@ describe('actual venue geometry',()=>{
 });
 
 describe('resolveVenueGeometry', () => {
+  it('uses detected door positions even when the project has a venue template graph', () => {
+    const doors = [{ id: 'photo-door-top-1', wall: 'top', position: 2.5, width: 1, type: 'standard' }];
+    const resolved = resolveVenueGeometry({
+      Proj_CustomDimensions: { width: 12, height: 8, doors, capture_provenance: { kind: 'photos' } },
+    }, { ...TEMPLATE, VenuT_StructuralData: { ...TEMPLATE.VenuT_StructuralData, floorplan: { walls: [] } } });
+    expect(resolved.floorplan).toBeUndefined();
+    expect(resolved.doors).toEqual(doors);
+    expect(openingSegment(resolved.doors[0], resolved)).toEqual([2, 0, 3, 0]);
+  });
+
   it("uses the template's own dimensions, openings and columns", () => {
     const resolved = resolveVenueGeometry({ Proj_CustomDimensions: null, Vntyp_ID: 4 }, TEMPLATE);
 

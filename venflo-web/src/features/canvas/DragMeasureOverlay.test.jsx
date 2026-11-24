@@ -28,4 +28,16 @@ describe('nearest aisle guides', () => {
     expect(screen.getAllByText('11.00m')).toHaveLength(2);
     expect(screen.queryByText('16.00m')).toBeNull();
   });
+
+  it('shows live W × H dimensions badge while resizing', () => {
+    const { rerender } = render(
+      <DragMeasureOverlay width={20} height={15} asset={{ id: 1, x: 2, y: 3, w: 2.4, h: 0.9, rotation: 0, resizing: true }} placements={[]} />
+    );
+    expect(screen.getByText('2.40 × 0.90 m')).toBeInTheDocument();
+
+    rerender(
+      <DragMeasureOverlay width={20} height={15} asset={{ id: 1, x: 2, y: 3, w: 2.4, h: 0.9, rotation: 0, resizing: false }} placements={[]} />
+    );
+    expect(screen.queryByText('2.40 × 0.90 m')).toBeNull();
+  });
 });

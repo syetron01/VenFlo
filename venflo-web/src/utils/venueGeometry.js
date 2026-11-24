@@ -425,3 +425,46 @@ export function nearestValidPlacement(placement, geometry, otherPlacements = [],
   return { x: round(rectX), y: round(rectY) };
 }
 
+/** Compute the tight bounding box (in metres) of the rendered floor plan geometry. */
+export function geometryBounds(geometry) {
+  const width = geometry?.width ?? 1;
+  const height = geometry?.height ?? 1;
+  const arch = geometry?.boundary?.architecture;
+  const pts = [];
+  if (arch) {
+    for (const wall of arch.walls || []) {
+      if (wall.a) pts.push(wall.a);
+      if (wall.b) pts.push(wall.b);
+    }
+    for (const space of arch.spaces || []) {
+      const rings = space.polygon?.type === 'Polygon'
+        ? space.polygon.coordinates
+        : space.polygon?.type === 'MultiPolygon'
+          ? space.polygon.coordinates.flat()
+          : [];
+      for (const ring of rings) {
+        for (const pt of ring) pts.push(pt);
+      }
+    }
+  } else if (geometry?.boundary?.kind === 'polygon' && geometry.boundary.points?.length >= 3) {
+    pts.push(...geometry.boundary.points);
+  }
+  if (pts.length === 0) return { minX: 0, minY: 0, maxX: width, maxY: height };
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of pts) {
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) {
+    return { minX: 0, minY: 0, maxX: width, maxY: height };
+  }
+  return { minX, minY, maxX, maxY };
+}
+

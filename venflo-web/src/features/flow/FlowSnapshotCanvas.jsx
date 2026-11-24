@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Stage, Layer, Group, Rect, Shape, Text, Circle } from 'react-konva';
 import BlueprintVenue from '../canvas/BlueprintVenue';
-import { resolveVenueGeometry, venueClip } from '../../utils/venueGeometry';
-import { formatSeconds, heatColor } from './heat';
+import { geometryBounds, resolveVenueGeometry, venueClip } from '../../utils/venueGeometry';
+import { heatColorRgba } from './heat';
 import AssetFootprint from '../canvas/AssetFootprint';
 
 const MemoBlueprintVenue = memo(BlueprintVenue);
@@ -54,58 +54,86 @@ export default function FlowSnapshotCanvas({
     [assets]
   );
 
-  const totalW = bpWidth + 2.6;
-  const totalH = bpHeight + 3.6;
-  const scale = Math.min(
-    Math.max((canvasSize.w - 40) / totalW, 1),
-    Math.max((canvasSize.h - 40) / totalH, 1)
-  );
-  const offsetX = (canvasSize.w - totalW * scale) / 2 + 1.2 * scale;
-  const offsetY = (canvasSize.h - totalH * scale) / 2 + 1.4 * scale;
+  const bounds = useMemo(() => geometryBounds(resolvedGeometry), [resolvedGeometry]);
 
-  const heatmapBuckets = useMemo(() => {
-    if (!heatmapOn || !heatmap?.grid?.length) return null;
-    const buckets = new Map();
-    const cellPx = heatmap.cell * scale;
-    for (let i = 0; i < heatmap.grid.length; i += 1) {
-      const v = heatmap.grid[i];
-      const color = heatColor(heatmap.max > 0 ? v / heatmap.max : 0);
-      if (!color) continue;
-      const cx = i % heatmap.gx;
-      const cy = Math.floor(i / heatmap.gx);
-      let list = buckets.get(color);
-      if (!list) {
-        list = [];
-        buckets.set(color, list);
+  const contentW = Math.max(bounds.maxX - bounds.minX, 1);
+  const contentH = Math.max(bounds.maxY - bounds.minY, 1);
+  const topPad = 52;
+  const bottomPad = 40;
+  const availW = Math.max(canvasSize.w - 64, 1);
+  const availH = Math.max(canvasSize.h - topPad - bottomPad, 1);
+  const scale = Math.min(
+    Math.max(availW / contentW, 1),
+    Math.max(availH / contentH, 1)
+  );
+  const offsetX = (canvasSize.w - contentW * scale) / 2 - bounds.minX * scale;
+  const offsetY = topPad + (availH - contentH * scale) / 2 - bounds.minY * scale;
+
+  const heatmapSurface = useMemo(() => {
+    if (!heatmapOn || !heatmap?.grid?.length || !heatmap.gx || !heatmap.gy) return null;
+    if (typeof document === 'undefined') return null;
+    const { gx, gy, grid, max, cell } = heatmap;
+    if (!(max > 0)) return null;
+
+    const sub = Math.max(2, Math.min(8, Math.floor(320 / Math.max(gx, gy, 1))));
+    const w = gx * sub;
+    const h = gy * sub;
+    const offscreen = document.createElement('canvas');
+    offscreen.width = w;
+    offscreen.height = h;
+    const offCtx = offscreen.getContext('2d');
+    if (!offCtx) return null;
+
+    const img = offCtx.createImageData(w, h);
+    const data = img.data;
+    const sample = (ix, iy) => {
+      const cx = Math.min(gx - 1, Math.max(0, ix));
+      const cy = Math.min(gy - 1, Math.max(0, iy));
+      return (grid[cy * gx + cx] || 0) / max;
+    };
+
+    for (let py = 0; py < h; py += 1) {
+      const fy = (py + 0.5) / sub - 0.5;
+      const y0 = Math.floor(fy);
+      const ty = fy - y0;
+      for (let px = 0; px < w; px += 1) {
+        const fx = (px + 0.5) / sub - 0.5;
+        const x0 = Math.floor(fx);
+        const tx = fx - x0;
+        const v00 = sample(x0, y0);
+        const v10 = sample(x0 + 1, y0);
+        const v01 = sample(x0, y0 + 1);
+        const v11 = sample(x0 + 1, y0 + 1);
+        const v = (v00 * (1 - tx) + v10 * tx) * (1 - ty)
+          + (v01 * (1 - tx) + v11 * tx) * ty;
+        const [r, g, b, a] = heatColorRgba(v);
+        const idx = (py * w + px) * 4;
+        data[idx] = r;
+        data[idx + 1] = g;
+        data[idx + 2] = b;
+        data[idx + 3] = a;
       }
-      list.push(cx * cellPx, cy * cellPx);
     }
-    return { buckets, cellPx };
+    offCtx.putImageData(img, 0, 0);
+    return { canvas: offscreen, widthPx: gx * cell * scale, heightPx: gy * cell * scale };
   }, [heatmapOn, heatmap, scale]);
 
   const drawHeatmap = useCallback((ctx) => {
-    if (!heatmapBuckets) return;
-    const { buckets, cellPx } = heatmapBuckets;
+    if (!heatmapSurface) return;
     ctx.save();
-    ctx.globalAlpha = 0.45;
-    for (const [color, coords] of buckets) {
-      ctx.fillStyle = color;
-      for (let i = 0; i < coords.length; i += 2) {
-        ctx.fillRect(coords[i], coords[i + 1], cellPx, cellPx);
-      }
-    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(heatmapSurface.canvas, 0, 0, heatmapSurface.widthPx, heatmapSurface.heightPx);
     ctx.restore();
-  }, [heatmapBuckets]);
+  }, [heatmapSurface]);
 
   return (
-    <div ref={canvasContainerRef} className="flex-1 bg-white border border-venflo-border rounded-xl relative overflow-hidden" style={{ minHeight: '640px' }}>
-      <div className="absolute inset-0" style={{
-        backgroundImage: 'linear-gradient(rgba(26,43,109,0.07) 1px, transparent 1px), linear-gradient(90deg, rgba(26,43,109,0.07) 1px, transparent 1px)',
-        backgroundSize: '24px 24px',
-      }} />
-      <div className="absolute top-4 left-1/2 -translate-x-1/2 text-[11px] font-bold text-venflo-text-soft tracking-[0.04em] flex items-center gap-1.5 whitespace-nowrap">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 2v20M4.5 6l15 12M19.5 6l-15 12" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
-        {(project?.Proj_VenueName || 'VENUE').toUpperCase()} · {preview ? 'CURRENT VENUE SNAPSHOT' : layout ? 'SAVED RUN LAYOUT' : 'CURRENT LAYOUT — RUN PLAN NOT SAVED'}
+    <div ref={canvasContainerRef} className="flex-1 min-w-0 min-h-[440px] h-full bg-white border border-venflo-border rounded-xl relative overflow-hidden">
+      <div className="absolute top-3.5 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1.5 rounded-full border border-venflo-border bg-white/90 px-3 py-1 text-[11px] font-semibold text-venflo-text shadow-xs whitespace-nowrap pointer-events-none">
+        <span className="h-2 w-2 rounded-full bg-venflo-blue" aria-hidden="true" />
+        <span>{project?.Proj_Name || project?.Proj_VenueName || 'Floor Plan'}</span>
+        <span className="text-venflo-text-soft">·</span>
+        <span className="text-venflo-text-soft">{preview ? 'Venue Preview' : 'Crowd Density Heat Map'}</span>
       </div>
 
       {canvasSize.w > 0 && (
@@ -120,6 +148,7 @@ export default function FlowSnapshotCanvas({
                 boundary={resolvedGeometry.boundary}
                 scale={scale}
                 interactive={false}
+                dimensions={false}
               />
               {/* Placed assets — read-only */}
               {(layout?.placements || placements).map((p, index) => {
@@ -132,7 +161,7 @@ export default function FlowSnapshotCanvas({
                     {/* Rotation about the asset centre — what the simulation
                         engine treated as an obstacle when the run was made. */}
                     <AssetFootprint asset={asset} width={w} height={h} muted={heatmapOn}
-                      rotation={p.rotation ?? p.AsstP_Rotation ?? 0} label={p.label || p.AsstP_Label || asset.Asset_Name || asset.name || ''} />
+                      rotation={p.rotation ?? p.AsstP_Rotation ?? 0} showLabel={false} />
                   </Group>
                 );
               })}
@@ -140,8 +169,8 @@ export default function FlowSnapshotCanvas({
           </Layer>
           <Layer>
             <Group x={offsetX} y={offsetY}>
-              {/* Heatmap overlay — single batched Shape */}
-              {heatmapBuckets && (
+              {/* Heatmap overlay — smooth thermal canvas */}
+              {heatmapSurface && (
                 <Group listening={false} clipFunc={venueClip(resolvedGeometry, scale)}>
                   <Shape listening={false} sceneFunc={drawHeatmap} />
                 </Group>
@@ -171,14 +200,6 @@ export default function FlowSnapshotCanvas({
             </Group>
           </Layer>
         </Stage>
-      )}
-
-      {/* Heatmap hint */}
-      {bottleneck && (
-        <div className="absolute bottom-3.5 left-3.5 bg-white border border-venflo-border rounded-lg shadow-[0_6px_18px_rgba(10,15,40,0.10)] px-3 py-2 text-[11px] font-semibold text-venflo-text max-w-[250px] leading-relaxed">
-          Heaviest congestion near the <b className="text-venflo-red">{bottleneck.zone}</b> zone —
-          {bottleneck.count} agents packed a single 1 m² cell at {formatSeconds((bottleneck.step || 0) * 0.1)}.
-        </div>
       )}
 
       {/* Scale bar */}

@@ -2,9 +2,11 @@ import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { fetchPlacementsAsync } from '../../store/projectSlice';
-import { fetchRunsAsync, fetchAnalyticsAsync, exportRunAsync } from '../../store/simulationSlice';
+import {
+  fetchRunsAsync, fetchAnalyticsAsync, exportRunAsync, jobStatusUpdated, ACTIVE_JOB_STATUSES,
+} from '../../store/simulationSlice';
 import PremiumGate from '../../components/PremiumGate';
-import { reportsApi } from '../../api/endpoints';
+import { reportsApi, simulationApi } from '../../api/endpoints';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import CrowdChart from '../flow/CrowdChart';
@@ -29,7 +31,8 @@ export default function FlowAnalytics() {
   const isFree = currentUser?.User_Tier === 'free';
   const { projects, placements } = useSelector((state) => state.projects);
   const { assets, venueTypes } = useSelector((state) => state.assets);
-  const { runs, analytics, status } = useSelector((state) => state.simulation);
+  const { runs, analytics, jobs, status } = useSelector((state) => state.simulation);
+  const activeJob = jobs?.[id] || null;
 
   const project = projects.find((p) => String(p.Proj_ID) === String(id));
   const projectRuns = runs[id] || EMPTY_RUNS;
@@ -61,6 +64,37 @@ export default function FlowAnalytics() {
     return () => { active = false; };
   }, [id, dispatch, lookupAttempt, hasCachedRuns]);
 
+  /* ---- If the planner navigated here while a simulation job was still
+     finishing, keep watching it and refresh the run list once persisted. ---- */
+  useEffect(() => {
+    if (!id || !activeJob?.id || !ACTIVE_JOB_STATUSES.includes(activeJob.status)) return undefined;
+    let active = true;
+    const poll = async () => {
+      try {
+        const job = await simulationApi.job(Number(id), activeJob.id);
+        if (!active) return;
+        dispatch(jobStatusUpdated({ projId: Number(id), job }));
+        if (job.status === 'completed') {
+          const refreshed = await dispatch(fetchRunsAsync(Number(id))).unwrap();
+          if (active && refreshed?.runs?.[0]?.Sim_ID != null) {
+            setRunId(refreshed.runs[0].Sim_ID);
+          }
+          return;
+        }
+        if (ACTIVE_JOB_STATUSES.includes(job.status)) {
+          timer = setTimeout(poll, 1000);
+        }
+      } catch {
+        // Ignore transient poll errors while on Heat Map
+      }
+    };
+    let timer = setTimeout(poll, 1000);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [id, activeJob?.id, activeJob?.status, dispatch]);
+
   /* ---- Auto-select the latest run ---- */
   useEffect(() => {
     if (projectRuns.length > 0 && !projectRuns.some((r) => String(r.Sim_ID) === String(runId))) {
@@ -76,6 +110,16 @@ export default function FlowAnalytics() {
       dispatch(fetchAnalyticsAsync({ runId }));
     }
   }, [runId, analytics, dispatch]);
+
+  const isStale = Boolean(runId != null && analytics[runId]?.stale);
+  useEffect(() => {
+    if (!isStale) return undefined;
+    const toastId = toast.warning(
+      'Layout changed. These results describe an older layout. Run a new simulation to update the Heat Map.',
+      { id: `flow-analytics-stale-${runId}`, duration: 6000 },
+    );
+    return () => toast.dismiss(toastId);
+  }, [isStale, runId]);
 
   const handleExportPdf = async () => {
     if (runId == null) return;
@@ -195,7 +239,6 @@ export default function FlowAnalytics() {
   return (
     <div>
       {/* ===== PAGE HEADER ===== */}
-      {a?.stale && <p role="status" className="mb-3 rounded-lg bg-amber-50 p-3 text-sm">Layout changed. These results describe an older layout. Run a new simulation to update the Heat Map.</p>}
       <div className="flex items-center justify-between mb-3.5">
         <div className="flex flex-col gap-[3px]">
           <div className="text-[11px] text-venflo-text-soft font-semibold">
@@ -274,7 +317,7 @@ export default function FlowAnalytics() {
       </div>
 
       {/* ===== BODY: canvas + side panel ===== */}
-      <div className="flex gap-3.5 items-stretch">
+      <div className="flex flex-col lg:flex-row gap-3.5 items-stretch lg:h-[calc(100vh-220px)] lg:min-h-[480px] lg:max-h-[680px]">
         <FlowSnapshotCanvas
           layout={a?.layout}
           project={project}
@@ -288,15 +331,15 @@ export default function FlowAnalytics() {
           bottleneckSelected={Boolean(selectedZone && selectedZone === bottleneck?.zone)}
         />
 
-        {/* SIDE PANEL (312px, tabbed) */}
-        <div className="w-[312px] min-w-[312px] bg-white border border-venflo-border rounded-xl flex flex-col overflow-hidden">
-          <div className="flex border-b border-venflo-border">
+        {/* SIDE PANEL (312px, tabbed, independently scrollable) */}
+        <div className="w-full lg:w-[312px] lg:min-w-[312px] lg:h-full min-h-0 bg-white border border-venflo-border rounded-xl flex flex-col overflow-hidden">
+          <div className="flex border-b border-venflo-border shrink-0">
             <button onClick={() => setTab('stats')} className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${tab === 'stats' ? 'text-venflo-blue border-venflo-blue' : 'text-venflo-text-soft border-transparent'}`}>Stats</button>
             <button onClick={() => setTab('charts')} className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${tab === 'charts' ? 'text-venflo-blue border-venflo-blue' : 'text-venflo-text-soft border-transparent'}`}>Charts</button>
           </div>
 
           {tab === 'stats' && (
-            <div className="p-4 overflow-y-auto flex-1">
+            <div className="p-4 overflow-y-auto flex-1 min-h-0">
               <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-2">Run Statistics</div>
               {status === 'loading' && !report && (
                 <div className="text-xs text-venflo-text-soft bg-venflo-bg rounded-lg p-3">Loading analytics…</div>
@@ -311,7 +354,7 @@ export default function FlowAnalytics() {
           )}
 
           {tab === 'charts' && (
-            <div className="p-4 overflow-y-auto flex-1">
+            <div className="p-4 overflow-y-auto flex-1 min-h-0">
               <div className="mb-1.5">
                 <div className="flex items-center justify-between mb-2.5">
                   <div className="text-xs font-bold text-venflo-text" title="Occupants on their feet. Seated occupants count toward the occupant load but not toward congestion.">Walking Crowd Over Time</div>

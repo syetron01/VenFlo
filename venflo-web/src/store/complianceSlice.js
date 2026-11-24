@@ -13,6 +13,7 @@ const initialState = {
   occupancyFactors: [], // hydrated by fetchOccupancyFactors (derived from live rules)
   pendingRuleChanges: null, // { ruleId, newValue, oldValue }
   checkSummary: {}, // keyed by project id — latest engine run summary
+  checkedLayout: {}, // keyed by project id — { key, at } of last completed check
   status: 'idle',
   error: null,
 };
@@ -225,6 +226,11 @@ const complianceSlice = createSlice({
   name: 'compliance',
   initialState,
   reducers: {
+    setCheckedLayout(state, action) {
+      const { projId, key, at } = action.payload;
+      state.checkedLayout ||= {};
+      state.checkedLayout[projId] = { key, at };
+    },
     // Fire Code Rules
     stageRuleChange(state, action) {
       const { ruleId, newValue } = action.payload;
@@ -384,6 +390,7 @@ const complianceSlice = createSlice({
 });
 
 export const {
+  setCheckedLayout,
   stageRuleChange, commitRuleChange, rollbackRule, discardRuleChange,
   resolveViolation, togglePinArticle, toggleGuidelineItem,
 } = complianceSlice.actions;

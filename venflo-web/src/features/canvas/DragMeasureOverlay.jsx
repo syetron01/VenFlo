@@ -209,6 +209,15 @@ export default function DragMeasureOverlay({ asset, width, height, room, placeme
         <Text width={72} height={20} align="center" verticalAlign="middle"
           text={`(${asset.x.toFixed(2)}, ${asset.y.toFixed(2)})`} fontSize={9} fill={C_ASSET} fontStyle="bold" />
       </Group>
+
+      {/* Live W × H readout while resizing an asset */}
+      {asset.resizing && Number.isFinite(asset.w) && Number.isFinite(asset.h) && (
+        <Group x={bx + bw + 6} y={by - 2}>
+          <Rect width={86} height={20} fill={C_ASSET} cornerRadius={4} opacity={0.95} />
+          <Text width={86} height={20} align="center" verticalAlign="middle"
+            text={`${asset.w.toFixed(2)} × ${asset.h.toFixed(2)} m`} fontSize={9} fill="white" fontStyle="bold" />
+        </Group>
+      )}
     </Group>
   );
 }

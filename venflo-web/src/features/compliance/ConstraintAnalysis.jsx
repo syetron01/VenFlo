@@ -12,7 +12,7 @@ import { roomFaces } from '../canvas/floorplanInteraction';
 import { CANVAS_SCALE } from '../canvas/canvasScale';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
-import { fetchRules, fetchViolations, runCheckAsync, resolveViolationAsync } from '../../store/complianceSlice';
+import { fetchRules, fetchViolations, runCheckAsync, resolveViolationAsync, setCheckedLayout } from '../../store/complianceSlice';
 import { fetchPlacementsAsync, updatePlacementAsync, updateProjectAsync, setProjectVersion, fetchProjects } from '../../store/projectSlice';
 import { canvasApi, complianceApi, reportsApi } from '../../api/endpoints';
 import AutoResolveModal from './AutoResolveModal';
@@ -33,7 +33,7 @@ export default function ConstraintAnalysis() {
   const { id } = useParams();
   const dispatch = useDispatch();
   const { projects, placements } = useSelector((state) => state.projects);
-  const { violations, fireCodeRules, checkSummary } = useSelector((state) => state.compliance);
+  const { violations, fireCodeRules, checkSummary, checkedLayout } = useSelector((state) => state.compliance);
   const { currentUser } = useSelector((state) => state.auth);
   const { venueTypes, assets } = useSelector((state) => state.assets);
   const dtPrefs = useDateTimePrefs();
@@ -80,8 +80,8 @@ export default function ConstraintAnalysis() {
   const [toolsHelpOpen, setToolsHelpOpen] = useState(false);
   const [occupantHelpOpen, setOccupantHelpOpen] = useState(false);
   const [analysisStale, setAnalysisStale] = useState(false);
-  const [lastCheckedKey, setLastCheckedKey] = useState(null);
-  const [lastCheckedAt, setLastCheckedAt] = useState(null);
+  const lastCheckedKey = checkedLayout?.[id]?.key ?? null;
+  const lastCheckedAt = checkedLayout?.[id]?.at ?? null;
   const checkStale = !checking && lastCheckedKey !== null && lastCheckedKey !== layoutKey;
   const realtimeTimerRef = useRef(null);
   useEffect(() => () => {
@@ -100,7 +100,6 @@ export default function ConstraintAnalysis() {
     setTraceReview(null);
     setEgressTrace(null);
     setFocusMode(null);
-    setLastCheckedKey(null);
     // A change to geometry, placements, occupancy, or rules invalidates an overlay.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layoutKey]);
@@ -110,7 +109,7 @@ export default function ConstraintAnalysis() {
     setTraceReview(null);
     setEgressTrace(null);
     setFocusMode(null);
-    setLastCheckedKey(null);
+    dispatch(setCheckedLayout({ projId: Number(id), key: null, at: null }));
   };
   // Occupancy classifications come from the API with their live load factors,
   // so the picker can only ever offer one the rule engine can check against.
@@ -349,13 +348,20 @@ export default function ConstraintAnalysis() {
   const offsetX = (canvasSize.w - totalW * scale) / 2 + 1.2 * scale;
   const offsetY = (canvasSize.h - totalH * scale) / 2 + 1.4 * scale;
 
-  /* ---- Load violations + placements on mount; auto-check when the auditor is on ---- */
+  /* ---- Load violations + placements on mount; skip re-checking when Redux
+     already holds a verdict for this exact layoutKey (e.g. switching tabs). ---- */
   useEffect(() => {
-    if (id) {
+    if (!id) return;
+    if (placements[id] === undefined) {
       dispatch(fetchPlacementsAsync(Number(id)));
-      if (realtimeAuditor) runCheck();
-      else dispatch(fetchViolations(Number(id)));
     }
+    const hasFreshCheck =
+      violations[id] !== undefined &&
+      checkSummary[id] !== undefined &&
+      checkedLayout?.[id]?.key === layoutKey;
+    if (hasFreshCheck) return;
+    if (realtimeAuditor) runCheck();
+    else if (violations[id] === undefined) dispatch(fetchViolations(Number(id)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
@@ -378,8 +384,7 @@ export default function ConstraintAnalysis() {
       checkInFlight.current = run;
       await run;
       if (layoutKeyRef.current === requestedKey) {
-        setLastCheckedKey(requestedKey);
-        setLastCheckedAt(new Date().toISOString());
+        dispatch(setCheckedLayout({ projId: Number(id), key: requestedKey, at: new Date().toISOString() }));
       }
     } catch {
       toast.error('Compliance check failed — is the backend running?');
@@ -421,8 +426,7 @@ export default function ConstraintAnalysis() {
       if (layoutKeyRef.current !== layoutKey) { setAnalysisStale(true); return; }
       const checkedAt = fresh ? lastCheckedAt : new Date().toISOString();
       if (!fresh && layoutKeyRef.current === layoutKey) {
-        setLastCheckedKey(layoutKey);
-        setLastCheckedAt(checkedAt);
+        dispatch(setCheckedLayout({ projId: Number(id), key: layoutKey, at: checkedAt }));
       }
       setClearanceReview({ ...summarizeClearanceResult(res.violations, res.summary, fireCodeRules), checkedAt });
       setFocusMode('clearance');
@@ -452,8 +456,7 @@ export default function ConstraintAnalysis() {
       if (layoutKeyRef.current !== layoutKey) { setAnalysisStale(true); return; }
       const checkedAt = fresh ? lastCheckedAt : new Date().toISOString();
       if (!fresh && layoutKeyRef.current === layoutKey) {
-        setLastCheckedKey(layoutKey);
-        setLastCheckedAt(checkedAt);
+        dispatch(setCheckedLayout({ projId: Number(id), key: layoutKey, at: checkedAt }));
       }
       const review = describeEgressResult(res.summary);
       setTraceReview({ ...review, checkedAt });
@@ -824,11 +827,7 @@ export default function ConstraintAnalysis() {
       {/* The plan and current findings are the primary review surface. */}
       <div className="flex flex-col xl:flex-row gap-4 items-stretch">
         {/* Plan — the main review surface. */}
-        <div ref={canvasContainerRef} className="w-full min-w-0 flex-1 bg-white border border-venflo-border rounded-xl relative overflow-hidden" style={{ minHeight: 'min(620px, 68vh)' }}>
-          <div className="absolute top-4 left-4 right-4 text-center text-[10px] sm:text-[11px] font-semibold text-venflo-text-soft tracking-[0.04em] z-20 pointer-events-none">
-            {(project.Proj_VenueName || 'VENUE').toUpperCase()} · Drag doors, windows and assets to adjust
-          </div>
-
+        <div className="w-full min-w-0 flex-1 flex flex-col gap-2.5">
           {(clearanceReview || traceReview) && (() => {
             const isClear = clearanceReview
               ? clearanceReview.status === 'clear'
@@ -837,10 +836,10 @@ export default function ConstraintAnalysis() {
               ? clearanceReview.critical > 0
               : Boolean(!traceReview?.trace || traceReview.check?.status === 'fail' || traceReview.unreachableArea > 0);
             const toneClass = isClear
-              ? 'border-emerald-300 bg-emerald-50/95 text-emerald-950'
+              ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
               : isCritical
-                ? 'border-red-300 bg-red-50/95 text-red-950'
-                : 'border-amber-300 bg-amber-50/95 text-amber-950';
+                ? 'border-red-300 bg-red-50 text-red-950'
+                : 'border-amber-300 bg-amber-50 text-amber-950';
             const dotClass = isClear ? 'bg-venflo-green' : isCritical ? 'bg-venflo-red' : 'bg-amber-500';
 
             const issueCount = clearanceReview ? clearanceReview.critical + clearanceReview.warnings : 0;
@@ -867,14 +866,16 @@ export default function ConstraintAnalysis() {
                 role="status"
                 aria-label={clearanceReview ? 'Path clearance review' : 'Egress travel review'}
                 style={{ animation: 'venfloHudDrop 260ms cubic-bezier(0.16, 1, 0.3, 1)' }}
-                className={`absolute top-10 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100%-1.5rem)] flex items-center gap-2.5 rounded-full border px-4 py-2 text-[12px] font-bold backdrop-blur-sm shadow-[0_10px_28px_rgba(24,42,84,0.16)] ${toneClass}`}
+                className={`flex items-center justify-between gap-2.5 rounded-xl border px-4 py-2 text-[12px] font-bold shadow-xs ${toneClass}`}
               >
-                <style>{`@keyframes venfloHudDrop { from { opacity: 0; transform: translateY(-8px) scale(0.96); } to { opacity: 1; transform: translateY(0) scale(1); } }`}</style>
-                <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
-                  <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${dotClass}`} />
-                  <span className={`relative inline-flex h-2.5 w-2.5 rounded-full ${dotClass}`} />
-                </span>
-                <span className="truncate">{summaryText}</span>
+                <style>{`@keyframes venfloHudDrop { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }`}</style>
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
+                    <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${dotClass}`} />
+                    <span className={`relative inline-flex h-2.5 w-2.5 rounded-full ${dotClass}`} />
+                  </span>
+                  <span className="truncate">{summaryText}</span>
+                </div>
                 <button
                   type="button"
                   onClick={() => {
@@ -882,13 +883,17 @@ export default function ConstraintAnalysis() {
                     else { setTraceReview(null); setEgressTrace(null); }
                   }}
                   aria-label={clearanceReview ? 'Close path clearance review' : 'Close egress travel review'}
-                  className="ml-1 rounded-full px-1.5 py-0.5 text-[12px] font-bold opacity-70 hover:opacity-100 hover:bg-black/5 focus-visible:outline-2 focus-visible:outline-venflo-blue"
+                  className="shrink-0 rounded-full px-1.5 py-0.5 text-[12px] font-bold opacity-70 hover:opacity-100 hover:bg-black/5 focus-visible:outline-2 focus-visible:outline-venflo-blue"
                 >
                   ×
                 </button>
               </div>
             );
           })()}
+        <div ref={canvasContainerRef} className="w-full min-w-0 flex-1 bg-white border border-venflo-border rounded-xl relative overflow-hidden" style={{ minHeight: 'min(620px, 68vh)' }}>
+          <div className="absolute top-4 left-4 right-4 text-center text-[10px] sm:text-[11px] font-semibold text-venflo-text-soft tracking-[0.04em] z-20 pointer-events-none">
+            {(project.Proj_VenueName || 'VENUE').toUpperCase()} · Drag doors, windows and assets to adjust
+          </div>
 
           {canvasSize.w > 0 && (
             <Stage width={canvasSize.w} height={canvasSize.h}
@@ -1107,6 +1112,7 @@ export default function ConstraintAnalysis() {
               </p>
             </div>
           )}
+          </div>
         </div>
 
         <aside className="w-full xl:w-[320px] xl:min-w-[320px] flex flex-col gap-3.5" aria-label="Current findings">

@@ -18,6 +18,7 @@ import AssetSprite from './AssetSprite';
 import AssetLabel from './AssetLabel';
 import AssetTransformControls from './AssetTransformControls';
 import { assetLabelPosition } from './assetTransform';
+import { snapAssetDrag } from './assetSnapping';
 import AssetThumbnail from '../../components/AssetThumbnail';
 import { preloadArtwork } from '../../utils/assetArtwork';
 import useCanvasViewport, { fitViewport, isTypingTarget } from './useCanvasViewport';
@@ -52,6 +53,9 @@ function IconPan() {
 }
 function IconGrid() {
   return <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="18" height="18" rx="1.5" stroke="currentColor" strokeWidth="1.6"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18" stroke="currentColor" strokeWidth="1.2"/></svg>;
+}
+function IconMagnet() {
+  return <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M6 4v7a6 6 0 0012 0V4M6 4h3.5v7a2.5 2.5 0 005 0V4H18M6 8h3.5M14.5 8H18" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>;
 }
 function IconThunder() {
   return <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/></svg>;
@@ -94,6 +98,7 @@ export default function LayoutEditor() {
   const selectedId = selectedIds.at(-1) ?? null;
   const setSelectedId = (value) => setSelectedIds(value == null ? [] : [value]);
   const [showGrid, setShowGrid] = useState(true);
+  const [snapEnabled, setSnapEnabled] = useState(true);
   const [showAssetNames, setShowAssetNames] = useState(true);
   const [showClearModal, setShowClearModal] = useState(false);
   const [showSaveVersion, setShowSaveVersion] = useState(false);
@@ -142,6 +147,8 @@ export default function LayoutEditor() {
   const [dragInvalidId, setDragInvalidId] = useState(null);
   const [pendingDrops,setPendingDrops]=useState([]);
   const pendingDropJobs=useRef(new Set());
+  const [lockedDimensionIds, setLockedDimensionIds] = useState(() => new Set());
+  const [lockedPositionIds, setLockedPositionIds] = useState(() => new Set());
   const draggingPaletteAssetRef = useRef(null);
   const lastDropSnapKeyRef = useRef(null);
   const blankDragImageRef = useRef(null);
@@ -289,6 +296,9 @@ export default function LayoutEditor() {
       }
     }
     stageRef.current?.setAttrs({ x: next.x, y: next.y, scaleX: next.zoom / 100, scaleY: next.zoom / 100 });
+    const transformer = dragLayerRef.current?.findOne?.('.asset-transform-controls');
+    transformer?.forceUpdate?.();
+    stageRef.current?.batchDraw?.();
     const grid = gridRef.current;
     if (grid) {
       const minor = SCALE * next.zoom / 100, major = minor * 5;
@@ -514,9 +524,31 @@ export default function LayoutEditor() {
     setInspectorOpen(true);
   };
   const placementSize = (p) => {
-    const asset = assetById.get(String(p.AsstP_AssetID));
+    const asset = assetById.get(String(p.AsstP_AssetID ?? p.Asset_ID));
     return { w: p.AsstP_Width || asset?.Asset_Dimensions?.width || 1,
       h: p.AsstP_Height || asset?.Asset_Dimensions?.height || 1 };
+  };
+  const isDimensionLocked = (p) => Boolean(p && lockedDimensionIds.has(String(p.AsstP_ID)));
+  const isPositionLocked = (p) => Boolean(p && lockedPositionIds.has(String(p.AsstP_ID)));
+  const toggleDimensionLock = (p, locked) => {
+    if (!p) return;
+    const key = String(p.AsstP_ID);
+    setLockedDimensionIds((prev) => {
+      const next = new Set(prev);
+      if (locked) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  };
+  const togglePositionLock = (p, locked) => {
+    if (!p) return;
+    const key = String(p.AsstP_ID);
+    setLockedPositionIds((prev) => {
+      const next = new Set(prev);
+      if (locked) next.add(key);
+      else next.delete(key);
+      return next;
+    });
   };
   const placementBounds = (p) => {
     const { w, h } = placementSize(p);
@@ -880,9 +912,10 @@ export default function LayoutEditor() {
     return { x: bestX, y: bestY, valid: false };
   };
   const moveSelection = (dx, dy) => {
-    if (!selection.length || historyBusyRef.current) return;
-    const delta = groupDelta(selection, dx, dy);
-    const changes = selection.map((p) => ({ placementId: p.AsstP_ID,
+    const movable = selection.filter((p) => !isPositionLocked(p));
+    if (!movable.length || historyBusyRef.current) return;
+    const delta = groupDelta(movable, dx, dy);
+    const changes = movable.map((p) => ({ placementId: p.AsstP_ID,
       before: { AsstP_X: p.AsstP_X, AsstP_Y: p.AsstP_Y },
       after: { AsstP_X: Math.round((p.AsstP_X + delta.x) * 1000) / 1000,
         AsstP_Y: Math.round((p.AsstP_Y + delta.y) * 1000) / 1000 } }));
@@ -1764,7 +1797,7 @@ export default function LayoutEditor() {
                         offsetX={wPx / 2}
                         offsetY={hPx / 2}
                         rotation={p.AsstP_Rotation || 0}
-                        draggable={!handActive && !pickMode && !venue.drawing && !historyBusy}
+                        draggable={!handActive && !pickMode && !venue.drawing && !historyBusy && !isPositionLocked(p)}
                         /* "Put a chair here" next to an existing table is an
                            ordinary request, so a point may be picked over an
                            asset — which means placed assets must not swallow
@@ -1777,25 +1810,60 @@ export default function LayoutEditor() {
                         onMouseEnter={() => { if (!handActive && !pickMode && !venue.drawing) setHoveredAssetId(p.AsstP_ID); }}
                         onMouseLeave={() => setHoveredAssetId((cur) => (cur === p.AsstP_ID ? null : cur))}
                         onDragStart={() => {
-                          const items = isSel ? selection : [p];
+                          if (isPositionLocked(p)) return;
+                          const items = (isSel ? selection : [p]).filter((item) => !isPositionLocked(item));
+                          if (!items.length) return;
                           assetSceneRef.current?.clearCache();
                           const nodes = items.flatMap((item) => [assetNodesRef.current.get(item.AsstP_ID), assetLabelNodesRef.current.get(item.AsstP_ID)]).map((node) => {
                             if (!node?.getParent || !dragLayerRef.current) return null;
                             return { node, parent: node.getParent(), index: node.zIndex() };
                           }).filter(Boolean);
                           nodes.forEach(({ node }) => node.moveTo(dragLayerRef.current));
-                          dragSessionRef.current = { placements: items.map((item) => ({ ...item })), origin: p, nodes, delta: { x: 0, y: 0 }, selectOnEnd: !isSel };
+                          const movingIds = new Set(items.map((item) => String(item.AsstP_ID)));
+                          const toSnapBox = (item) => {
+                            const size = placementSize(item);
+                            return { id: item.AsstP_ID, x: item.AsstP_X, y: item.AsstP_Y, w: size.w, h: size.h, rotation: item.AsstP_Rotation || 0 };
+                          };
+                          const movingBoxes = items.map(toSnapBox);
+                          const stationaryBoxes = projectPlacements.filter((pl) => !movingIds.has(String(pl.AsstP_ID))).map(toSnapBox);
+                          dragSessionRef.current = {
+                            placements: items.map((item) => ({ ...item })),
+                            movingBoxes,
+                            stationaryBoxes,
+                            snapState: {},
+                            origin: p,
+                            nodes,
+                            delta: { x: 0, y: 0 },
+                            selectOnEnd: !isSel,
+                          };
                         }}
                         onDragMove={(e) => {
                           const session = dragSessionRef.current;
                           if (!session) return;
-                          session.present=()=>{
                           const wM = p.AsstP_Width || asset.Asset_Dimensions?.width || 1;
                           const hM = p.AsstP_Height || asset.Asset_Dimensions?.height || 1;
                           let dx = (e.target.x() - wPx / 2) / SCALE - session.origin.AsstP_X;
                           let dy = (e.target.y() - hPx / 2) / SCALE - session.origin.AsstP_Y;
-                          if (e.evt.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
-                          const delta = groupDelta(session.placements, dx, dy, session.delta || { x: 0, y: 0 });
+                          let lockAxis = null;
+                          if (e.evt?.shiftKey) {
+                            if (Math.abs(dx) > Math.abs(dy)) { dy = 0; lockAxis = 'x'; }
+                            else { dx = 0; lockAxis = 'y'; }
+                          }
+                          const snapped = snapAssetDrag({
+                            moving: session.movingBoxes,
+                            stationary: session.stationaryBoxes,
+                            room: blueprint,
+                            rawDelta: { x: dx, y: dy },
+                            zoom: viewRef.current.zoom,
+                            scale: SCALE,
+                            gridEnabled: showGrid,
+                            snapEnabled,
+                            free: Boolean(e.evt?.altKey),
+                            lockAxis,
+                            state: session.snapState,
+                          });
+                          session.snapState = snapped.nextState;
+                          const delta = groupDelta(session.placements, snapped.dx, snapped.dy, session.delta || { x: 0, y: 0 });
                           session.delta = { x: delta.x, y: delta.y };
                           sendPlacementPreview(id, session.placements.map((item) => ({ AsstP_ID: item.AsstP_ID,
                             AsstP_X: item.AsstP_X + delta.x, AsstP_Y: item.AsstP_Y + delta.y })));
@@ -1811,15 +1879,15 @@ export default function LayoutEditor() {
                               x: item.AsstP_X + delta.x, y: item.AsstP_Y + delta.y,
                               w: size.w, h: size.h, rotation: item.AsstP_Rotation || 0 }, SCALE));
                           });
-                          interactionOverlayRef.current?.update({ measure: { id: p.AsstP_ID, x: session.origin.AsstP_X + delta.x, y: session.origin.AsstP_Y + delta.y,
-                                           w: wM, h: hM, rotation: p.AsstP_Rotation || 0 } });
-                          };
-                          if(session.frame==null)session.frame=requestAnimationFrame(()=>{session.frame=null;if(dragSessionRef.current===session)session.present();});
+                          dragLayerRef.current?.batchDraw?.();
+                          interactionOverlayRef.current?.update({
+                            measure: { id: p.AsstP_ID, x: session.origin.AsstP_X + delta.x, y: session.origin.AsstP_Y + delta.y,
+                                       w: wM, h: hM, rotation: p.AsstP_Rotation || 0 },
+                            snapGuides: delta.valid === false ? [] : snapped.guides,
+                          });
                         }}
-                        onDragEnd={(e) => {
+                        onDragEnd={() => {
                           const session = dragSessionRef.current;
-                          if(session?.frame!=null)cancelAnimationFrame(session.frame);
-                          session?.present?.();
                           interactionOverlayRef.current?.clear();
                           setDragInvalidId(null);
                           dragSessionRef.current = null;
@@ -1828,12 +1896,7 @@ export default function LayoutEditor() {
                           // Return nodes to their original stacking order before
                           // React commits the persisted placement coordinates.
                           session.nodes?.sort((a, b) => a.index - b.index).forEach(({ node, parent, index }) => { node.moveTo(parent); node.zIndex(index); });
-                          const raw = session.delta || { x: 0, y: 0 };
-                          const snap = (value) => showGrid && !e.evt.altKey ? Math.round(value * 2) / 2 : value;
-                          const delta = groupDelta(session.placements,
-                            snap(session.origin.AsstP_X + raw.x) - session.origin.AsstP_X,
-                            snap(session.origin.AsstP_Y + raw.y) - session.origin.AsstP_Y,
-                            raw);
+                          const delta = session.delta || { x: 0, y: 0 };
                           const changes = session.placements.map((item) => ({ placementId: item.AsstP_ID,
                             before: { AsstP_X: item.AsstP_X, AsstP_Y: item.AsstP_Y },
                             after: { AsstP_X: Math.round((item.AsstP_X + delta.x) * 1000) / 1000, AsstP_Y: Math.round((item.AsstP_Y + delta.y) * 1000) / 1000 } }));
@@ -1974,6 +2037,7 @@ export default function LayoutEditor() {
                   <AssetTransformControls placement={selection.length === 1 ? selection[0] : null}
                     size={selection.length === 1 ? placementSize(selection[0]) : null}
                     enabled={!handActive && !pickMode && !historyBusy}
+                    resizeEnabled={selection.length === 1 ? (!isDimensionLocked(selection[0]) && !isPositionLocked(selection[0])) : false}
                     placements={projectPlacements}
                     nodesRef={assetNodesRef} labelNodesRef={assetLabelNodesRef} sceneRef={assetSceneRef}
                     dragLayerRef={dragLayerRef} previewRef={interactionOverlayRef} viewRef={viewRef} room={blueprint} scale={SCALE}
@@ -2031,6 +2095,7 @@ export default function LayoutEditor() {
                   className={`w-8 h-8 rounded-[7px] border flex items-center justify-center cursor-pointer ${panMode ? 'bg-venflo-navy-tint text-venflo-blue border-venflo-blue' : 'bg-none border-transparent text-venflo-text hover:bg-venflo-navy-tint'}`}
                   aria-pressed={panMode} title="Hand tool (H) · Hold Space or middle-drag to pan"><IconPan /></button>
                 <button className={`w-8 h-8 rounded-[7px] border flex items-center justify-center cursor-pointer ${showGrid ? 'bg-venflo-navy-tint text-venflo-blue border-venflo-blue' : 'bg-none border-transparent text-venflo-text hover:bg-venflo-navy-tint'}`} title="Toggle grid" onClick={() => setShowGrid(!showGrid)}><IconGrid /></button>
+                <button className={`w-8 h-8 rounded-[7px] border flex items-center justify-center cursor-pointer ${snapEnabled ? 'bg-venflo-navy-tint text-venflo-blue border-venflo-blue' : 'bg-none border-transparent text-venflo-text hover:bg-venflo-navy-tint'}`} aria-label="Toggle snapping" aria-pressed={snapEnabled} title={snapEnabled ? 'Snapping on (hold Alt to bypass)' : 'Snapping off'} onClick={() => setSnapEnabled(!snapEnabled)}><IconMagnet /></button>
                 <button className="editor-tool"
                   aria-label="Asset names" aria-pressed={showAssetNames} title={showAssetNames ? 'Hide asset names' : 'Show asset names'}
                   onClick={() => setShowAssetNames(!showAssetNames)}>
@@ -2185,7 +2250,10 @@ export default function LayoutEditor() {
                   <button disabled={historyBusy} onClick={duplicateSelection} className="w-full rounded-lg border border-venflo-border p-2 font-semibold text-venflo-blue disabled:opacity-30">Duplicate selection</button>
                   <button disabled={historyBusy} onClick={deleteSelection} className="w-full rounded-lg border border-[#F3D3D3] p-2 font-semibold text-venflo-red disabled:opacity-30">Remove selection</button>
                 </div>
-              ) : selectedPlacement && selectedAsset ? (
+              ) : selectedPlacement && selectedAsset ? (() => {
+                const dimLocked = isDimensionLocked(selectedPlacement);
+                const posLocked = isPositionLocked(selectedPlacement);
+                return (
                 <div>
                   {/* Asset header */}
                   <div className="flex items-center gap-2.5 pb-3.5 border-b border-venflo-border mb-3.5">
@@ -2204,44 +2272,72 @@ export default function LayoutEditor() {
                     className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue mb-4" />
 
                   <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Dimensions</p>
+                  <label className="flex items-center gap-2 mb-2 px-2.5 py-2 rounded-lg border border-venflo-border bg-[#F8F9FC] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={dimLocked}
+                      disabled={historyBusy}
+                      onChange={(e) => toggleDimensionLock(selectedPlacement, e.target.checked)}
+                      className="w-3.5 h-3.5 rounded accent-venflo-blue cursor-pointer"
+                    />
+                    <span className="text-[12px] font-semibold text-venflo-text">Lock asset dimension</span>
+                  </label>
                   <div className="flex gap-2 mb-3.5">
                     <div className="flex-1">
                       <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Width (m)</label>
-                      <input type="number" step="0.1" value={selectedPlacement.AsstP_Width || selectedAsset.Asset_Dimensions.width}
+                      <input type="number" step="0.1" min="0.2"
+                        disabled={dimLocked}
+                        value={selectedPlacement.AsstP_Width || selectedAsset.Asset_Dimensions.width}
                         onChange={(e) => commitPlacement(selectedId, { AsstP_Width: parseFloat(e.target.value) || 0 })}
-                        className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none" />
+                        className={`w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] outline-none ${dimLocked ? 'bg-[#F3F4F8] text-venflo-text-soft cursor-not-allowed' : 'bg-white text-venflo-text'}`} />
                     </div>
                     <div className="flex-1">
                       <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Height (m)</label>
-                      <input type="number" step="0.1" value={selectedPlacement.AsstP_Height || selectedAsset.Asset_Dimensions.height}
+                      <input type="number" step="0.1" min="0.2"
+                        disabled={dimLocked}
+                        value={selectedPlacement.AsstP_Height || selectedAsset.Asset_Dimensions.height}
                         onChange={(e) => commitPlacement(selectedId, { AsstP_Height: parseFloat(e.target.value) || 0 })}
-                        className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none" />
+                        className={`w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] outline-none ${dimLocked ? 'bg-[#F3F4F8] text-venflo-text-soft cursor-not-allowed' : 'bg-white text-venflo-text'}`} />
                     </div>
                   </div>
 
                   <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Position (X, Y)</p>
+                  <label className="flex items-center gap-2 mb-2 px-2.5 py-2 rounded-lg border border-venflo-border bg-[#F8F9FC] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={posLocked}
+                      disabled={historyBusy}
+                      onChange={(e) => togglePositionLock(selectedPlacement, e.target.checked)}
+                      className="w-3.5 h-3.5 rounded accent-venflo-blue cursor-pointer"
+                    />
+                    <span className="text-[12px] font-semibold text-venflo-text">Lock asset coordinates</span>
+                  </label>
                   <div className="flex gap-2 mb-3.5">
                     <div className="flex-1">
                       <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">X (m)</label>
-                      <input type="number" step="0.1" value={selectedPlacement.AsstP_X}
+                      <input type="number" step="0.1"
+                        disabled={posLocked}
+                        value={selectedPlacement.AsstP_X}
                         onChange={(e) => {
                         const wM = selectedPlacement.AsstP_Width || selectedAsset.Asset_Dimensions.width;
                         const hM = selectedPlacement.AsstP_Height || selectedAsset.Asset_Dimensions.height;
                         const { x } = clampToRoom(parseFloat(e.target.value) || 0, selectedPlacement.AsstP_Y, wM, hM, selectedPlacement.AsstP_Rotation || 0);
                         commitPlacement(selectedId, { AsstP_X: x });
                       }}
-                        className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none" />
+                        className={`w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] outline-none ${posLocked ? 'bg-[#F3F4F8] text-venflo-text-soft cursor-not-allowed' : 'bg-white text-venflo-text'}`} />
                     </div>
                     <div className="flex-1">
                       <label className="block text-[10.5px] text-venflo-text-soft font-semibold mb-1">Y (m)</label>
-                      <input type="number" step="0.1" value={selectedPlacement.AsstP_Y}
+                      <input type="number" step="0.1"
+                        disabled={posLocked}
+                        value={selectedPlacement.AsstP_Y}
                         onChange={(e) => {
                         const wM = selectedPlacement.AsstP_Width || selectedAsset.Asset_Dimensions.width;
                         const hM = selectedPlacement.AsstP_Height || selectedAsset.Asset_Dimensions.height;
                         const { y } = clampToRoom(selectedPlacement.AsstP_X, parseFloat(e.target.value) || 0, wM, hM, selectedPlacement.AsstP_Rotation || 0);
                         commitPlacement(selectedId, { AsstP_Y: y });
                       }}
-                        className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none" />
+                        className={`w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] outline-none ${posLocked ? 'bg-[#F3F4F8] text-venflo-text-soft cursor-not-allowed' : 'bg-white text-venflo-text'}`} />
                     </div>
                   </div>
 
@@ -2270,7 +2366,8 @@ export default function LayoutEditor() {
                     Remove Asset
                   </button>
                 </div>
-              ) : (
+                );
+              })() : (
                 <div className="flex-1 flex items-center justify-center p-8 text-center text-xs text-venflo-text-soft leading-relaxed">
                   Select an asset on the canvas to view and edit its properties.
                 </div>

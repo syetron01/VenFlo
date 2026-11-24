@@ -26,8 +26,8 @@ vi.mock('./BlueprintVenue', () => ({ default: () => null }));
 vi.mock('./DragMeasureOverlay', () => ({ default: () => null }));
 vi.mock('./AssetSprite', () => ({ default: () => null }));
 vi.mock('./AssetLabel', () => ({ default: ({ visible }) => visible ? <span data-testid="asset-name">Asset name</span> : null }));
-vi.mock('./AssetTransformControls', () => ({ default: ({ placement, size, enabled, onCommit }) => enabled && placement
-  ? <button data-testid="resize-selection" onClick={() => onCommit(placement.AsstP_ID,
+vi.mock('./AssetTransformControls', () => ({ default: ({ placement, size, enabled, resizeEnabled, onCommit }) => enabled && placement
+  ? <button data-testid="resize-selection" data-resize-enabled={String(resizeEnabled)} onClick={() => onCommit(placement.AsstP_ID,
     { AsstP_X: placement.AsstP_X, AsstP_Y: placement.AsstP_Y, AsstP_Width: size.w, AsstP_Height: size.h, AsstP_Rotation: placement.AsstP_Rotation || 0 },
     { AsstP_X: placement.AsstP_X, AsstP_Y: placement.AsstP_Y, AsstP_Width: 3, AsstP_Height: 2, AsstP_Rotation: 45 })}>Resize selection</button> : null }));
 vi.mock('../../components/AssetThumbnail', () => ({ default: () => null }));
@@ -550,5 +550,64 @@ describe('editor keyboard and history', () => {
     expect(screen.getByText(/Layout Changed/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Regenerate Preview/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Apply Changes/i })).not.toBeInTheDocument();
+  });
+});
+
+describe('asset dimension and coordinate locks', () => {
+  it('locks and unlocks asset dimensions via the Lock asset dimension checkbox', async () => {
+    setup();
+    const { items } = await ready();
+
+    fireEvent.click(items[0]);
+    const dimCheckbox = screen.getByRole('checkbox', { name: /Lock asset dimension/i });
+    expect(dimCheckbox).not.toBeChecked();
+    expect(screen.getByTestId('resize-selection')).toHaveAttribute('data-resize-enabled', 'true');
+
+    const spinbuttons = screen.getAllByRole('spinbutton');
+    // Order: Width (0), Height (1), X (2), Y (3)
+    expect(spinbuttons[0]).not.toBeDisabled();
+    expect(spinbuttons[1]).not.toBeDisabled();
+
+    fireEvent.click(dimCheckbox);
+    expect(dimCheckbox).toBeChecked();
+    expect(screen.getByTestId('resize-selection')).toHaveAttribute('data-resize-enabled', 'false');
+    expect(spinbuttons[0]).toBeDisabled();
+    expect(spinbuttons[1]).toBeDisabled();
+
+    fireEvent.click(dimCheckbox);
+    expect(dimCheckbox).not.toBeChecked();
+    expect(screen.getByTestId('resize-selection')).toHaveAttribute('data-resize-enabled', 'true');
+    expect(spinbuttons[0]).not.toBeDisabled();
+    expect(spinbuttons[1]).not.toBeDisabled();
+  });
+
+  it('locks asset coordinates so X/Y inputs and arrow-key moves are disabled', async () => {
+    const store = setup();
+    const { items, canvas } = await ready();
+
+    fireEvent.click(items[0]);
+    const posCheckbox = screen.getByRole('checkbox', { name: /Lock asset coordinates/i });
+    expect(posCheckbox).not.toBeChecked();
+
+    const spinbuttons = screen.getAllByRole('spinbutton');
+    expect(spinbuttons[2]).not.toBeDisabled();
+    expect(spinbuttons[3]).not.toBeDisabled();
+
+    // Lock coordinates
+    fireEvent.click(posCheckbox);
+    expect(posCheckbox).toBeChecked();
+    expect(spinbuttons[2]).toBeDisabled();
+    expect(spinbuttons[3]).toBeDisabled();
+
+    // Arrow key should not move locked asset
+    act(() => canvas.focus());
+    fireEvent.keyDown(canvas, { key: 'ArrowRight' });
+    expect(store.getState().projects.placements[14][0].AsstP_X).toBe(1);
+
+    // Unlock and verify arrow key moves again
+    fireEvent.click(posCheckbox);
+    act(() => canvas.focus());
+    fireEvent.keyDown(canvas, { key: 'ArrowRight' });
+    expect(store.getState().projects.placements[14][0].AsstP_X).toBeCloseTo(1.1);
   });
 });

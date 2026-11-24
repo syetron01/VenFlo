@@ -4,6 +4,7 @@ import CrowdChart from './CrowdChart';
 import RunLimitations from './RunLimitations';
 import RunStatsCards from './RunStatsCards';
 import ZoneBars from './ZoneBars';
+import { heatColorRgba } from './heat';
 
 describe('CrowdChart', () => {
   it('shows an honest empty state without time-series data', () => {
@@ -104,5 +105,16 @@ describe('ZoneBars', () => {
   it('renders no zone rows when the run has no distribution', () => {
     render(<ZoneBars zoneDist={{}} agentCount={100} />);
     expect(screen.queryByText('Food Area')).toBeNull();
+  });
+});
+
+describe('heatColorRgba', () => {
+  it('returns transparent for zero density and smooth RGBA stops across the ramp', () => {
+    expect(heatColorRgba(0)).toEqual([0, 0, 0, 0]);
+    const mid = heatColorRgba(0.5);
+    expect(mid[3]).toBeGreaterThan(0);
+    const peak = heatColorRgba(1);
+    expect(peak.slice(0, 3)).toEqual([211, 59, 59]);
+    expect(peak[3]).toBeGreaterThan(mid[3]);
   });
 });

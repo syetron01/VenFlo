@@ -101,11 +101,11 @@ function ToastItem({ item }) {
       onMouseLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}
       onBlur={() => setPaused(false)}
-      className="venflo-toast-enter pointer-events-auto relative overflow-hidden rounded-xl border border-venflo-border bg-white shadow-[0_16px_36px_-8px_rgba(14,23,64,0.18),0_4px_12px_-2px_rgba(14,23,64,0.08)]"
+      className="venflo-toast-enter pointer-events-auto relative mb-3 overflow-hidden rounded-lg border border-venflo-border bg-white p-3 text-sm shadow-[0_16px_36px_-8px_rgba(14,23,64,0.18),0_4px_12px_-2px_rgba(14,23,64,0.08)]"
     >
       <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-1 ${meta.rail}`} />
 
-      <div className="flex items-start gap-3 py-3 pl-4 pr-3">
+      <div className="flex items-start gap-3 pl-1.5">
         <span className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${meta.badge}`}>
           {meta.icon}
         </span>
@@ -117,7 +117,7 @@ function ToastItem({ item }) {
             </p>
           )}
           {item.message && (
-            <p className="text-[13px] font-medium leading-snug text-venflo-gray-900">
+            <p className="font-medium leading-snug text-venflo-gray-900">
               {item.message}
             </p>
           )}
@@ -148,7 +148,7 @@ function ToastItem({ item }) {
       </div>
 
       {hasTimer && (
-        <div className="h-[2px] w-full bg-venflo-gray-100">
+        <div className="-mx-3 -mb-3 mt-2.5 h-[2px] bg-venflo-gray-100">
           <div
             key={`${item.id}-${item.createdAt}`}
             className={`venflo-toast-progress h-full w-full ${meta.bar}`}
@@ -170,7 +170,7 @@ export default function ToastViewport() {
   return (
     <div
       aria-label="Notifications"
-      className="pointer-events-none fixed top-5 left-1/2 z-[70] flex w-[min(440px,calc(100vw-2rem))] -translate-x-1/2 flex-col gap-2.5"
+      className="pointer-events-none fixed top-5 left-1/2 z-[70] flex w-[min(440px,calc(100vw-2rem))] -translate-x-1/2 flex-col"
     >
       {items.map((item) => (
         <ToastItem key={item.id} item={item} />

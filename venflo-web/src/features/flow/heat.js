@@ -8,6 +8,38 @@ export const HEAT_RAMP = [
   { t: 1.0, c: '#D33B3B' },
 ];
 
+const HEAT_RGB_STOPS = [
+  { t: 0.0, r: 34, g: 85, b: 199 },
+  { t: 0.2, r: 34, g: 85, b: 199 },
+  { t: 0.4, r: 79, g: 168, b: 232 },
+  { t: 0.6, r: 224, g: 168, b: 46 },
+  { t: 0.8, r: 232, g: 114, b: 44 },
+  { t: 1.0, r: 211, g: 59, b: 59 },
+];
+
+/** Continuous RGBA color [r, g, b, a] for smooth thermal heatmap rendering. */
+export function heatColorRgba(v) {
+  if (!(v > 0.004)) return [0, 0, 0, 0];
+  const clamped = Math.min(1, Math.max(0, v));
+  let lower = HEAT_RGB_STOPS[0];
+  let upper = HEAT_RGB_STOPS[HEAT_RGB_STOPS.length - 1];
+  for (let i = 0; i < HEAT_RGB_STOPS.length - 1; i += 1) {
+    if (clamped <= HEAT_RGB_STOPS[i + 1].t) {
+      lower = HEAT_RGB_STOPS[i];
+      upper = HEAT_RGB_STOPS[i + 1];
+      break;
+    }
+  }
+  const span = upper.t - lower.t || 1;
+  const f = (clamped - lower.t) / span;
+  const r = Math.round(lower.r + (upper.r - lower.r) * f);
+  const g = Math.round(lower.g + (upper.g - lower.g) * f);
+  const b = Math.round(lower.b + (upper.b - lower.b) * f);
+  const fade = Math.min(1, clamped / 0.12);
+  const a = Math.round(fade * (70 + clamped * 105));
+  return [r, g, b, a];
+}
+
 export function heatColor(v) {
   if (v <= 0) return null;
   for (const s of HEAT_RAMP) if (v <= s.t) return s.c;

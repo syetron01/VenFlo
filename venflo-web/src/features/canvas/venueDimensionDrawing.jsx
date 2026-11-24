@@ -226,7 +226,32 @@ export function WallDimension({ wall, graph, faces, k, openings = [] }) {
 
   // Perpendicular ticks at ends
   const tickVec = [n[0] * 3.5 * k, n[1] * 3.5 * k];
-  const wallOpenings = openings.filter((o) => o.wall_id === wall.id);
+  const wallOpenings = openings
+    .filter((o) => o.wall_id === wall.id)
+    .map((op) => ({
+      id: op.id,
+      p1: Math.max(0, op.position - op.width / 2),
+      p2: Math.min(len, op.position + op.width / 2),
+    }))
+    .filter((op) => op.p2 > op.p1)
+    .sort((x, y) => x.p1 - y.p1);
+
+  const segments = [];
+  if (wallOpenings.length > 0) {
+    let cursor = 0;
+    for (const op of wallOpenings) {
+      if (op.p1 - cursor > 0.05) {
+        segments.push({ key: `gap-${cursor.toFixed(3)}`, start: cursor, end: op.p1, kind: 'wall' });
+      }
+      if (op.p2 - op.p1 > 0.05) {
+        segments.push({ key: `op-${op.id}`, start: op.p1, end: op.p2, kind: 'opening' });
+      }
+      cursor = Math.max(cursor, op.p2);
+    }
+    if (len - cursor > 0.05) {
+      segments.push({ key: `gap-end-${cursor.toFixed(3)}`, start: cursor, end: len, kind: 'wall' });
+    }
+  }
 
   const font = 11 * k;
   const text = `${len.toFixed(2)} m`;
@@ -272,10 +297,8 @@ export function WallDimension({ wall, graph, faces, k, openings = [] }) {
 
       {/* Sub-ticks for openings on this wall */}
       {wallOpenings.map((op) => {
-        const p1 = Math.max(0, op.position - op.width / 2);
-        const p2 = Math.min(len, op.position + op.width / 2);
-        const pt1 = [aPx[0] + u[0] * p1 * SCALE + n[0] * dOffset, aPx[1] + u[1] * p1 * SCALE + n[1] * dOffset];
-        const pt2 = [aPx[0] + u[0] * p2 * SCALE + n[0] * dOffset, aPx[1] + u[1] * p2 * SCALE + n[1] * dOffset];
+        const pt1 = [aPx[0] + u[0] * op.p1 * SCALE + n[0] * dOffset, aPx[1] + u[1] * op.p1 * SCALE + n[1] * dOffset];
+        const pt2 = [aPx[0] + u[0] * op.p2 * SCALE + n[0] * dOffset, aPx[1] + u[1] * op.p2 * SCALE + n[1] * dOffset];
         return (
           <Group key={`op-ticks-${op.id}`}>
             <Line
@@ -292,9 +315,33 @@ export function WallDimension({ wall, graph, faces, k, openings = [] }) {
         );
       })}
 
+      {segments.length > 0 &&
+        segments.map((seg) => {
+          const segLen = seg.end - seg.start;
+          const midM = (seg.start + seg.end) / 2;
+          const segPx = segLen * SCALE;
+          const segFont = segPx < 28 * k ? 8.5 * k : seg.kind === 'opening' ? 10 * k : 9.5 * k;
+          const segPos = [
+            aPx[0] + u[0] * midM * SCALE + n[0] * (dOffset + 7 * k),
+            aPx[1] + u[1] * midM * SCALE + n[1] * (dOffset + 7 * k),
+          ];
+          return (
+            <DimensionValue
+              key={seg.key}
+              x={segPos[0]}
+              y={segPos[1]}
+              text={`${segLen.toFixed(2)} m`}
+              rotation={textAngle}
+              fontSize={segFont}
+              k={k}
+              variant={seg.kind === 'opening' ? 'primary' : 'secondary'}
+            />
+          );
+        })}
+
       <DimensionValue
-        x={textPos[0]}
-        y={textPos[1]}
+        x={segments.length > 0 ? midDim[0] + n[0] * 18 * k : textPos[0]}
+        y={segments.length > 0 ? midDim[1] + n[1] * 18 * k : textPos[1]}
         text={text}
         rotation={textAngle}
         fontSize={font}

@@ -1,9 +1,9 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { Transformer } from 'react-konva';
 import { assetLabelPosition, readAssetTransform, transformPlacement, validTransformBox } from './assetTransform';
 import { fitsVenue, hasAssetCollision } from '../../utils/venueGeometry';
 
-export default function AssetTransformControls({ placement, size, enabled, placements = [], nodesRef, labelNodesRef,
+export default function AssetTransformControls({ placement, size, enabled, resizeEnabled = true, placements = [], nodesRef, labelNodesRef,
   sceneRef, dragLayerRef, previewRef, viewRef, room, onCommit, onActiveChange, onInvalid, scale = 25 }) {
   const ref = useRef(null);
   const sessionRef = useRef(null);
@@ -14,18 +14,37 @@ export default function AssetTransformControls({ placement, size, enabled, place
     transformer.nodes(node ? [node] : []);
     transformer.forceUpdate();
     transformer.getLayer()?.batchDraw();
-  }, [enabled, placement, nodesRef, size?.w, size?.h]);
+  }, [enabled, placement, nodesRef, size?.w, size?.h, resizeEnabled]);
+
+  // Keep the transformer box aligned with the attached node whenever the stage
+  // pans, scrolls, or zooms (the transformer lives on dragLayer while the node
+  // lives on the asset layer).
+  useEffect(() => {
+    const transformer = ref.current;
+    const stage = transformer?.getStage?.();
+    if (!stage || !enabled || !placement) return undefined;
+    const sync = () => {
+      transformer.forceUpdate();
+      transformer.getLayer()?.batchDraw();
+    };
+    stage.on('xChange.venflo-tr yChange.venflo-tr scaleXChange.venflo-tr scaleYChange.venflo-tr', sync);
+    return () => {
+      stage.off('.venflo-tr');
+    };
+  }, [enabled, placement]);
 
   const preview = () => {
     const session = sessionRef.current;
     if (!session) return;
     const value = readAssetTransform(session.node, session.size, scale);
     labelNodesRef.current.get(session.id)?.position(assetLabelPosition(value, scale));
-    previewRef.current?.update({ measure: { id: session.id, ...value } });
+    previewRef.current?.update({ measure: { id: session.id, ...value, resizing: true } });
   };
 
   return <Transformer ref={ref} name="asset-transform-controls" visible={Boolean(enabled && placement)}
     flipEnabled={false} keepRatio={false} ignoreStroke
+    enabledAnchors={resizeEnabled ? undefined : []}
+    rotateEnabled={true}
     anchorSize={9} anchorCornerRadius={2} anchorStroke="#1A2B6D" anchorFill="white"
     borderStroke="#1A2B6D" borderStrokeWidth={1.5} rotateAnchorOffset={28}
     rotationSnaps={[0, 45, 90, 135, 180, 225, 270, 315]} rotationSnapTolerance={4}

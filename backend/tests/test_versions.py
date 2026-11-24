@@ -15,9 +15,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.versions import (  # noqa: E402
     build_snapshot,
     compose_changes,
+    custom_dimensions_from_snapshot,
     diff_snapshots,
     next_version_number,
     project_has_layout,
+    restore_version,
     status_from_violations,
     versions_to_csv,
 )
@@ -219,3 +221,156 @@ class TestCsv:
     def test_changes_with_formula_prefix_are_escaped(self):
         row = versions_to_csv([self._version(changes="=HYPERLINK(1)")]).strip().splitlines()[1]
         assert "'=HYPERLINK(1)" in row
+
+
+class TestCustomDimensionsFromSnapshot:
+    def test_rebuilds_geometry_and_preserves_underlay(self):
+        snap = build_snapshot(project(Vntyp_ID=4), inputs(), summary(), "safe")
+        existing = {"underlay": {"url": "plan.png", "opacity": 0.5}, "floorplan": {"rooms": []}}
+        custom = custom_dimensions_from_snapshot(snap, existing)
+        assert custom["width"] == 18.0
+        assert custom["height"] == 12.0
+        assert custom["doors"][0]["id"] == "d1"
+        assert custom["underlay"] == {"url": "plan.png", "opacity": 0.5}
+        # Stale floorplan from existing must not leak when snapshot has none
+        assert "floorplan" not in custom
+
+    def test_includes_floorplan_when_present_in_snapshot(self):
+        snap = build_snapshot(project(), inputs(floorplan={"rooms": [{"id": "r1"}]}), summary(), "safe")
+        custom = custom_dimensions_from_snapshot(snap)
+        assert custom["floorplan"] == {"rooms": [{"id": "r1"}]}
+
+
+class TestRestoreVersion:
+    def _fake_db(self, target_row, latest_row, valid_asset_ids=None, venue_type=None):
+        """Minimal async SQLAlchemy session double for restore_version."""
+        calls = []
+        added = []
+        valid_ids = list(valid_asset_ids or [])
+
+        class _Result:
+            def __init__(self, scalar=None, scalars_list=None):
+                self._scalar = scalar
+                self._scalars_list = scalars_list or []
+
+            def scalar_one_or_none(self):
+                return self._scalar
+
+            def scalars(self):
+                class _S:
+                    def __init__(self, items):
+                        self._items = items
+
+                    def all(self):
+                        return self._items
+                return _S(self._scalars_list)
+
+        class _FakeDB:
+            def __init__(self):
+                self.committed = False
+                self.flushed = False
+                self.added = added
+                self.calls = calls
+
+            async def execute(self, stmt):
+                calls.append(stmt)
+                idx = len(calls)
+                if idx == 1:
+                    return _Result()  # project row lock
+                if idx == 2:
+                    return _Result(scalar=target_row)  # target version lookup
+                if idx == 3:
+                    return _Result(scalar=latest_row)  # latest version lookup
+                if idx == 4 and valid_ids is not None and len(str(stmt)) > 0 and "SELECT" in str(stmt).upper():
+                    return _Result(scalars_list=valid_ids)  # valid assets check
+                return _Result()  # delete placements
+
+            async def get(self, model, pk):
+                return venue_type
+
+            def add(self, obj):
+                added.append(obj)
+
+            async def flush(self):
+                self.flushed = True
+
+            async def commit(self):
+                self.committed = True
+
+            async def refresh(self, obj):
+                return obj
+
+        return _FakeDB()
+
+    def test_restores_geometry_placements_and_creates_new_version(self, monkeypatch):
+        import asyncio
+        from app.compliance import router as compliance_router
+        from app.models import AssetPlacement, ProjectVersion
+
+        snap = build_snapshot(
+            project(Vntyp_ID=4),
+            inputs(width=22.0, height=14.0, occupancy=150, placements=[placement(1, x=3.5, y=4.5, rotation=90, asset_id=5)]),
+            summary(score=92, occ_class="A-2"),
+            "safe",
+        )
+        target_row = SimpleNamespace(ProjV_Version=2, ProjV_Snapshot=snap)
+        latest_row = SimpleNamespace(ProjV_Version=4, ProjV_Snapshot=snap)
+        proj = project(Proj_Version=4, Proj_Occupancy=80, Proj_OccupancyClass="A-1", Vntyp_ID=None)
+        db = self._fake_db(target_row, latest_row, valid_asset_ids=[5], venue_type=SimpleNamespace(Vntyp_ID=4))
+
+        applied = {}
+
+        async def fake_load(pid, _db):
+            return inputs(project=proj, width=22.0, height=14.0, occupancy=150, placements=[placement(10, x=3.5, y=4.5, rotation=90, asset_id=5)])
+
+        def fake_eval(pid, _inputs):
+            return [], {"score": 92, "occupancy_class": "A-2"}
+
+        async def fake_apply(pid, viols, summ, _db):
+            applied["score"] = summ["score"]
+
+        monkeypatch.setattr(compliance_router, "load_engine_inputs", fake_load)
+        monkeypatch.setattr(compliance_router, "evaluate_layout", fake_eval)
+        monkeypatch.setattr(compliance_router, "apply_check_state", fake_apply)
+
+        row = asyncio.run(restore_version(proj, 2, db, actor_id=9))
+
+        assert db.committed is True
+        assert db.flushed is True
+        assert proj.Proj_Version == 5
+        assert proj.Proj_Occupancy == 150
+        assert proj.Proj_OccupancyClass == "A-2"
+        assert proj.Vntyp_ID == 4
+        assert proj.Proj_CustomDimensions["width"] == 22.0
+        assert applied["score"] == 92
+        assert isinstance(row, ProjectVersion)
+        assert row.ProjV_Version == 5
+        assert row.ProjV_Changes == "Restored from v2"
+        assert row.ProjV_SafetyCompliance == 92
+        restored_placements = [o for o in db.added if isinstance(o, AssetPlacement)]
+        assert len(restored_placements) == 1
+        assert restored_placements[0].Asset_ID == 5
+        assert restored_placements[0].AsstP_X == 3.5
+        assert restored_placements[0].AsstP_Rotation == 90
+
+    def test_missing_version_raises_404(self):
+        import asyncio
+        import pytest
+        from fastapi import HTTPException
+
+        proj = project(Proj_Version=2)
+        db = self._fake_db(target_row=None, latest_row=None)
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(restore_version(proj, 99, db, actor_id=9))
+        assert exc.value.status_code == 404
+
+    def test_version_without_snapshot_raises_422(self):
+        import asyncio
+        import pytest
+        from fastapi import HTTPException
+
+        proj = project(Proj_Version=2)
+        db = self._fake_db(target_row=SimpleNamespace(ProjV_Version=1, ProjV_Snapshot=None), latest_row=None)
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(restore_version(proj, 1, db, actor_id=9))
+        assert exc.value.status_code == 422

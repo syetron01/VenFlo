@@ -43,15 +43,18 @@ export const runCheck = createAsyncThunk('compliance/runCheck', async (projId: n
   }
 });
 
-export const fetchRules = createAsyncThunk('compliance/fetchRules', async (_: void, { getState, rejectWithValue }) => {
-  const state = getState() as { compliance: ComplianceState };
-  if (state.compliance.rules.length > 0) return state.compliance.rules;
-  try {
-    return await complianceApi.listRules();
-  } catch (err) {
-    return rejectWithValue((err as Error).message);
+export const fetchRules = createAsyncThunk(
+  'compliance/fetchRules',
+  async (opts: { force?: boolean } | undefined, { getState, rejectWithValue }) => {
+    const state = getState() as { compliance: ComplianceState };
+    if (!opts?.force && state.compliance.rules.length > 0) return state.compliance.rules;
+    try {
+      return await complianceApi.listRules();
+    } catch (err) {
+      return rejectWithValue((err as Error).message);
+    }
   }
-});
+);
 
 export const resolveViolationAsync = createAsyncThunk(
   'compliance/resolveViolationAsync',

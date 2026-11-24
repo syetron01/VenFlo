@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { Link, useSearchParams } from 'react-router-dom';
 import { fetchArticles, fetchOccupancyFactors, togglePinAsync, runCheckAsync } from '../../store/complianceSlice';
+import { resolveApiUrl } from '../../api/client';
 import {
   IconBuilding, IconDoor, IconFireExtinguisher,
   IconDocument, IconUser, IconArrowRight,
@@ -530,7 +531,7 @@ function RuleRow({ article, verdict, hasProject, focused, onTogglePin }) {
               <>
                 {' '}
                 <a
-                  href={article.sourceUrl}
+                  href={resolveApiUrl(article.sourceUrl)}
                   target="_blank"
                   rel="noreferrer"
                   className="text-venflo-blue font-semibold hover:underline"

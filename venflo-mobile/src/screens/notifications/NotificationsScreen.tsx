@@ -12,6 +12,7 @@ import {
   markReadAsync,
 } from '../../store/notificationSlice';
 import { fetchProjects } from '../../store/projectSlice';
+import { fetchRules } from '../../store/complianceSlice';
 import AppText from '../../components/AppText';
 import Banner from '../../components/Banner';
 import PrimaryButton from '../../components/PrimaryButton';
@@ -54,7 +55,7 @@ const DIVIDER = '#EEF1F6';
 
 /** Maps a web route (e.g. /planner/projects/12/flow-analytics) to a mobile destination. */
 type ActionDestination =
-  | { screen: 'FloorPlanViewer' | 'ComplianceReport'; projectId: number }
+  | { screen: 'FloorPlanViewer' | 'ComplianceReport' | 'FlowAnalytics'; projectId: number }
   | { screen: 'RegulationsHome'; focusRuleId?: number };
 
 function routeForActionLink(link: string | null | undefined): ActionDestination | null {
@@ -66,11 +67,12 @@ function routeForActionLink(link: string | null | undefined): ActionDestination 
     const ruleId = Number(new URLSearchParams(regulation[1] ?? '').get('article'));
     return { screen: 'RegulationsHome', focusRuleId: Number.isFinite(ruleId) && ruleId > 0 ? ruleId : undefined };
   }
-  const match = link.match(/\/projects\/(\d+)\/(flow-analytics|compliance|editor)/);
+  const match = link.match(/\/projects\/(\d+)\/(flow-analytics|heatmap|compliance|editor)/);
   if (!match) return null;
   const projectId = Number(match[1]);
   const kind = match[2];
   if (kind === 'compliance') return { screen: 'ComplianceReport', projectId };
+  if (kind === 'flow-analytics' || kind === 'heatmap') return { screen: 'FlowAnalytics', projectId };
   return { screen: 'FloorPlanViewer', projectId };
 }
 
@@ -131,6 +133,8 @@ export default function NotificationsScreen({ navigation }: Props) {
   const [applying, setApplying] = useState(false);
   const [applyResult, setApplyResult] = useState<NotificationApplyResult | null>(null);
   const [applyError, setApplyError] = useState('');
+  const [acknowledgingId, setAcknowledgingId] = useState<number | null>(null);
+  const [ackBanner, setAckBanner] = useState<{ tone: 'success' | 'error'; message: string } | null>(null);
 
   const projects = useAppSelector((state) => state.projects.projects);
 
@@ -158,6 +162,24 @@ export default function NotificationsScreen({ navigation }: Props) {
     });
   };
 
+  const handleAcknowledge = async (item: NotificationOut) => {
+    if (acknowledgingId === item.Notif_ID) return;
+    setAcknowledgingId(item.Notif_ID);
+    setAckBanner(null);
+    try {
+      await dispatch(markReadAsync(item.Notif_ID)).unwrap();
+      dispatch(fetchRules({ force: true }));
+      setAckBanner({ tone: 'success', message: 'Regulatory update acknowledged.' });
+    } catch (err) {
+      setAckBanner({
+        tone: 'error',
+        message: typeof err === 'string' ? err : 'Could not acknowledge notification.',
+      });
+    } finally {
+      setAcknowledgingId(null);
+    }
+  };
+
   const handleApply = async () => {
     if (!applyTarget || selectedProjectIds.size === 0) return;
     setApplying(true);
@@ -168,6 +190,7 @@ export default function NotificationsScreen({ navigation }: Props) {
       ).unwrap();
       setApplyResult(result);
       dispatch(fetchProjects());
+      dispatch(fetchRules({ force: true }));
     } catch (err) {
       setApplyError(typeof err === 'string' ? err : 'Could not apply the regulatory update.');
     } finally {
@@ -250,6 +273,10 @@ export default function NotificationsScreen({ navigation }: Props) {
             </AppText>
           </TouchableOpacity>
         </View>
+
+        {ackBanner ? (
+          <Banner tone={ackBanner.tone} message={ackBanner.message} onDismiss={() => setAckBanner(null)} />
+        ) : null}
 
         <View style={{ flexDirection: 'row', gap: 10 }}>
           <View
@@ -498,11 +525,30 @@ export default function NotificationsScreen({ navigation }: Props) {
                         Apply update to projects
                       </AppText>
                     </TouchableOpacity>
-                    {!unread ? (
+                    {unread ? (
+                      <TouchableOpacity
+                        onPress={() => handleAcknowledge(item)}
+                        disabled={acknowledgingId === item.Notif_ID}
+                        accessibilityRole="button"
+                        style={{
+                          borderWidth: 1,
+                          borderColor: BORDER,
+                          backgroundColor: '#FFFFFF',
+                          borderRadius: 999,
+                          paddingVertical: 6,
+                          paddingHorizontal: 12,
+                          opacity: acknowledgingId === item.Notif_ID ? 0.55 : 1,
+                        }}
+                      >
+                        <AppText variant="body-semibold" style={{ fontSize: 12, color: TEXT_PRIMARY }}>
+                          {acknowledgingId === item.Notif_ID ? 'Acknowledging…' : 'Acknowledge'}
+                        </AppText>
+                      </TouchableOpacity>
+                    ) : (
                       <AppText variant="body-semibold" style={{ fontSize: 12, color: '#0F6B43' }}>
                         Acknowledged
                       </AppText>
-                    ) : null}
+                    )}
                   </View>
                 ) : null}
 

@@ -42,13 +42,16 @@ export const toggleArticlePin = createAsyncThunk(
   }
 );
 
-export const fetchGuidelines = createAsyncThunk('kb/fetchGuidelines', async (_: void, { rejectWithValue }) => {
-  try {
-    return await kbApi.listGuidelines();
-  } catch (err) {
-    return rejectWithValue((err as Error).message);
+export const fetchGuidelines = createAsyncThunk(
+  'kb/fetchGuidelines',
+  async (projId: number | null | undefined, { rejectWithValue }) => {
+    try {
+      return await kbApi.listGuidelines(projId);
+    } catch (err) {
+      return rejectWithValue((err as Error).message);
+    }
   }
-});
+);
 
 export const fetchOccupancyFactors = createAsyncThunk('kb/fetchOccupancyFactors', async (_: void, { rejectWithValue }) => {
   try {
@@ -60,9 +63,9 @@ export const fetchOccupancyFactors = createAsyncThunk('kb/fetchOccupancyFactors'
 
 export const toggleGuidelineItem = createAsyncThunk(
   'kb/toggleGuidelineItem',
-  async (params: { stageId: number; itemId: number }, { rejectWithValue }) => {
+  async (params: { stageId: number; itemId: number; projId?: number | null }, { rejectWithValue }) => {
     try {
-      const item = await kbApi.toggleGuidelineItem(params.stageId, params.itemId);
+      const item = await kbApi.toggleGuidelineItem(params.stageId, params.itemId, params.projId);
       return { stageId: params.stageId, item };
     } catch (err) {
       return rejectWithValue((err as Error).message);

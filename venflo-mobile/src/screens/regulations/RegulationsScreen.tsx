@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { ActivityIndicator, FlatList, ScrollView, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Linking, ScrollView, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
+import * as Sharing from 'expo-sharing';
 import Svg, { Path } from 'react-native-svg';
 import type { RegulationsStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
@@ -13,6 +14,8 @@ import {
   toggleArticlePin,
   toggleGuidelineItem,
 } from '../../store/kbSlice';
+import { kbApi } from '../../api/endpoints';
+import { resolveApiUrl } from '../../api/config';
 import AppText from '../../components/AppText';
 import Banner from '../../components/Banner';
 import EmptyState from '../../components/EmptyState';
@@ -23,6 +26,7 @@ import {
   IconCheck,
   IconChevronDown,
   IconChevronUp,
+  IconExport,
   IconFilter,
   IconRefresh,
   IconSearch,
@@ -74,13 +78,18 @@ export default function RegulationsScreen({ navigation, route }: Props) {
   const [chapterMenuOpen, setChapterMenuOpen] = useState(false);
   const [showOccupancy, setShowOccupancy] = useState(false);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [downloadingChecklist, setDownloadingChecklist] = useState(false);
+  const [checklistBanner, setChecklistBanner] = useState<{ tone: 'success' | 'error'; message: string } | null>(null);
 
   useEffect(() => {
     dispatch(fetchArticles());
-    dispatch(fetchGuidelines());
     dispatch(fetchOccupancyFactors());
     dispatch(fetchProjects());
   }, [dispatch]);
+
+  useEffect(() => {
+    dispatch(fetchGuidelines(projectId ?? null));
+  }, [dispatch, projectId]);
 
   // "See Rule" from a violation opens the matching reference article once the
   // list has loaded; clearing the param lets the same rule be opened again.
@@ -118,16 +127,80 @@ export default function RegulationsScreen({ navigation, route }: Props) {
     return `${operator} ${article.FrcA_Threshold} ${article.FrcA_ThresholdUnit ?? ''}`.trim();
   };
 
+  const openRa9514Pdf = async () => {
+    const url = resolveApiUrl('/kb/source-documents/ra-9514');
+    if (!url) return;
+    try {
+      await Linking.openURL(url);
+    } catch {
+      Alert.alert('Could not open RA 9514 PDF', 'Check your connection to the VenFlo server and try again.');
+    }
+  };
+
+  const handleDownloadChecklist = async () => {
+    if (downloadingChecklist || guidelines.length === 0) return;
+    setDownloadingChecklist(true);
+    setChecklistBanner(null);
+    try {
+      const slug = selectedProject?.Proj_Name
+        ? selectedProject.Proj_Name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+        : 'account';
+      const uri = await kbApi.downloadGuidelinesPdf(
+        projectId ?? null,
+        `venflo-compliance-checklist-${slug || 'project'}.pdf`
+      );
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(uri, {
+          mimeType: 'application/pdf',
+          dialogTitle: 'RA 9514 BFP Compliance Checklist',
+        });
+        setChecklistBanner({ tone: 'success', message: 'Compliance checklist PDF exported.' });
+      } else {
+        setChecklistBanner({ tone: 'success', message: 'Checklist PDF saved to the app cache.' });
+      }
+    } catch (err) {
+      setChecklistBanner({
+        tone: 'error',
+        message: err instanceof Error ? err.message : 'Could not download the checklist PDF.',
+      });
+    } finally {
+      setDownloadingChecklist(false);
+    }
+  };
+
   return (
     <SafeAreaView className="flex-1" style={{ backgroundColor: PAGE_BG }} edges={['top']}>
       <View style={{ paddingHorizontal: 20, paddingTop: 8, gap: 14 }}>
-        <View>
-          <AppText variant="display" className="text-[28px] leading-[32px]" style={{ color: TEXT_PRIMARY }}>
-            Regulations
-          </AppText>
-          <AppText className="mt-1 text-[14px] leading-[20px]" style={{ color: TEXT_SECONDARY }}>
-            RA 9514 references the engine enforces, and the BFP filing checklist.
-          </AppText>
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <AppText variant="display" className="text-[28px] leading-[32px]" style={{ color: TEXT_PRIMARY }}>
+              Regulations
+            </AppText>
+            <AppText className="mt-1 text-[14px] leading-[20px]" style={{ color: TEXT_SECONDARY }}>
+              RA 9514 references the engine enforces, and the BFP filing checklist.
+            </AppText>
+          </View>
+          <TouchableOpacity
+            onPress={openRa9514Pdf}
+            accessibilityRole="button"
+            style={{
+              marginTop: 4,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 6,
+              borderRadius: 999,
+              borderWidth: 1,
+              borderColor: BORDER,
+              backgroundColor: '#FFFFFF',
+              paddingVertical: 7,
+              paddingHorizontal: 11,
+            }}
+          >
+            <IconExport size={13} color={palette.blue} />
+            <AppText variant="body-semibold" style={{ fontSize: 12, color: palette.blue }}>
+              RA 9514 PDF
+            </AppText>
+          </TouchableOpacity>
         </View>
 
         <View
@@ -640,6 +713,92 @@ export default function RegulationsScreen({ navigation, route }: Props) {
             gap: 14,
             backgroundColor: PAGE_BG,
           }}
+          ListHeaderComponent={
+            <View style={{ gap: 10 }}>
+              {checklistBanner ? (
+                <Banner
+                  tone={checklistBanner.tone}
+                  message={checklistBanner.message}
+                  onDismiss={() => setChecklistBanner(null)}
+                />
+              ) : null}
+              <View
+                style={{
+                  backgroundColor: '#FFFFFF',
+                  borderRadius: 16,
+                  padding: 14,
+                  borderWidth: 1,
+                  borderColor: BORDER,
+                  gap: 10,
+                }}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <AppText variant="body-semibold" style={{ fontSize: 13.5, color: TEXT_PRIMARY }}>
+                      {selectedProject ? `Checklist for ${selectedProject.Proj_Name}` : 'Account-level checklist'}
+                    </AppText>
+                    <AppText style={{ fontSize: 11.5, color: TEXT_SECONDARY, marginTop: 2 }}>
+                      {selectedProject
+                        ? 'Progress is tracked independently per project.'
+                        : 'Create a project to track filing steps per layout.'}
+                    </AppText>
+                  </View>
+                  <TouchableOpacity
+                    onPress={handleDownloadChecklist}
+                    disabled={downloadingChecklist || guidelines.length === 0}
+                    accessibilityRole="button"
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                      backgroundColor: palette.blue,
+                      borderRadius: 999,
+                      paddingVertical: 8,
+                      paddingHorizontal: 13,
+                      opacity: downloadingChecklist || guidelines.length === 0 ? 0.5 : 1,
+                    }}
+                  >
+                    <IconExport size={13} color="#FFFFFF" />
+                    <AppText variant="body-semibold" style={{ fontSize: 12, color: '#FFFFFF' }}>
+                      {downloadingChecklist ? 'Exporting…' : 'Download PDF'}
+                    </AppText>
+                  </TouchableOpacity>
+                </View>
+
+                {projects.length > 0 ? (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                    {projects.map((p) => {
+                      const active = String(p.Proj_ID) === String(projectId ?? '');
+                      return (
+                        <TouchableOpacity
+                          key={p.Proj_ID}
+                          onPress={() => setSelectedProjectId(p.Proj_ID)}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: active }}
+                          style={{
+                            paddingVertical: 6,
+                            paddingHorizontal: 12,
+                            borderRadius: 999,
+                            backgroundColor: active ? '#EEF1FB' : PAGE_BG,
+                            borderWidth: 1,
+                            borderColor: active ? palette.blue : BORDER,
+                          }}
+                        >
+                          <AppText
+                            variant={active ? 'body-semibold' : 'body-medium'}
+                            style={{ fontSize: 12, color: active ? palette.blue : TEXT_PRIMARY }}
+                            numberOfLines={1}
+                          >
+                            {p.Proj_Name}
+                          </AppText>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                ) : null}
+              </View>
+            </View>
+          }
           ListEmptyComponent={<EmptyState title="No guidelines" body="The BFP filing checklist could not be loaded." />}
           renderItem={({ item: stage }) => {
             const done = stage.items.filter((i) => i.CmpI_Done).length;
@@ -704,7 +863,7 @@ export default function RegulationsScreen({ navigation, route }: Props) {
                   {stage.items.map((item) => (
                     <TouchableOpacity
                       key={item.CmpI_ID}
-                      onPress={() => dispatch(toggleGuidelineItem({ stageId: stage.CmpG_ID, itemId: item.CmpI_ID }))}
+                      onPress={() => dispatch(toggleGuidelineItem({ stageId: stage.CmpG_ID, itemId: item.CmpI_ID, projId: projectId ?? null }))}
                       activeOpacity={0.8}
                       accessibilityRole="checkbox"
                       accessibilityState={{ checked: item.CmpI_Done }}

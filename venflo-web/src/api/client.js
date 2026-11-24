@@ -20,6 +20,13 @@ const AUTH_MODE_KEY = 'venflo_auth_mode';
  */
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
+export function resolveApiUrl(url) {
+  if (!url) return null;
+  if (/^https?:\/\//i.test(url)) return url;
+  if (url.startsWith('/')) return `${API_BASE}${url}`;
+  return url;
+}
+
 /** Called when the server rejects our credentials, so the app can sign out. */
 let onUnauthorized = null;
 export function setUnauthorizedHandler(fn) {

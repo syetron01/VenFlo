@@ -17,7 +17,19 @@ try {
     if ($LASTEXITCODE) { throw 'Update tests failed.' }
     & '.\node_modules\.bin\expo.cmd' export --platform android --output-dir dist
     if ($LASTEXITCODE) { throw 'Android export failed.' }
-    & '.\node_modules\.bin\eas.cmd' update --channel preview --platform android --environment preview --skip-bundler --input-dir dist --message $Message --non-interactive
+    $easCmd = if (Test-Path '.\node_modules\.bin\eas.cmd') {
+        '.\node_modules\.bin\eas.cmd'
+    } elseif (Get-Command eas -ErrorAction SilentlyContinue) {
+        'eas'
+    } else {
+        'npx'
+    }
+    $easArgs = @('update', '--channel', 'preview', '--platform', 'android', '--environment', 'preview', '--skip-bundler', '--input-dir', 'dist', '--message', $Message, '--non-interactive')
+    if ($easCmd -eq 'npx') {
+        & npx --yes eas-cli @easArgs
+    } else {
+        & $easCmd @easArgs
+    }
     if ($LASTEXITCODE) { throw 'EAS Update publication failed.' }
 } finally {
     [Environment]::SetEnvironmentVariable('EXPO_PUBLIC_API_URL', $previousApi, 'Process')

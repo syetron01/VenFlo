@@ -32,17 +32,45 @@ function isDateOnly(value: DateInput): boolean {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim());
 }
 
+function safeZone(zone: string): string {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone }).format(new Date(0));
+    return zone;
+  } catch {
+    return DEFAULT_DATE_TIME_PREFS.timezone;
+  }
+}
+
 function zoneFor(value: DateInput, prefs?: Partial<UserPreferences> | null): string {
-  return isDateOnly(value) ? 'UTC' : prefs?.timezone || DEFAULT_DATE_TIME_PREFS.timezone;
+  if (isDateOnly(value)) return 'UTC';
+  return safeZone(prefs?.timezone || DEFAULT_DATE_TIME_PREFS.timezone);
+}
+
+function safeFormat(
+  date: Date,
+  options: Intl.DateTimeFormatOptions,
+  preferredZone: string
+): Intl.DateTimeFormat {
+  try {
+    return new Intl.DateTimeFormat('en-US', { ...options, timeZone: preferredZone });
+  } catch {
+    try {
+      return new Intl.DateTimeFormat('en-US', {
+        ...options,
+        timeZone: DEFAULT_DATE_TIME_PREFS.timezone,
+      });
+    } catch {
+      return new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' });
+    }
+  }
 }
 
 function dateParts(date: Date, zone: string): Record<string, string> {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    timeZone: zone,
-  }).formatToParts(date);
+  const parts = safeFormat(
+    date,
+    { year: 'numeric', month: '2-digit', day: '2-digit' },
+    zone
+  ).formatToParts(date);
   return Object.fromEntries(parts.map((p) => [p.type, p.value]));
 }
 
@@ -62,24 +90,22 @@ export function formatDate(value: DateInput, prefs?: Partial<UserPreferences> | 
 export function formatDateLong(value: DateInput, prefs?: Partial<UserPreferences> | null): string {
   const d = toDate(value);
   if (!d) return '—';
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    timeZone: zoneFor(value, prefs),
-  }).format(d);
+  return safeFormat(
+    d,
+    { month: 'short', day: 'numeric', year: 'numeric' },
+    zoneFor(value, prefs)
+  ).format(d);
 }
 
 /** Time in the chosen timezone: "3:20 PM". */
 export function formatTime(value: DateInput, prefs?: Partial<UserPreferences> | null): string {
   const d = toDate(value);
   if (!d) return '';
-  return new Intl.DateTimeFormat('en-US', {
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-    timeZone: prefs?.timezone || DEFAULT_DATE_TIME_PREFS.timezone,
-  }).format(d);
+  return safeFormat(
+    d,
+    { hour: 'numeric', minute: '2-digit', hour12: true },
+    safeZone(prefs?.timezone || DEFAULT_DATE_TIME_PREFS.timezone)
+  ).format(d);
 }
 
 /** Timestamp: "07/02/2026, 3:20 PM". */

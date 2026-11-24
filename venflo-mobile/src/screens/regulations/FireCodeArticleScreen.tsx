@@ -1,11 +1,12 @@
 import { useEffect } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { Linking, ScrollView, TouchableOpacity, View } from 'react-native';
+import { Alert, Linking, ScrollView, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import type { RegulationsStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchArticles, toggleArticlePin } from '../../store/kbSlice';
+import { resolveApiUrl } from '../../api/config';
 import AppText from '../../components/AppText';
 import EmptyState from '../../components/EmptyState';
 import SectionHeader from '../../components/SectionHeader';
@@ -170,7 +171,15 @@ export default function FireCodeArticleScreen({ route }: Props) {
           </AppText>
           {article.FrcA_SourceUrl ? (
             <TouchableOpacity
-              onPress={() => Linking.openURL(article.FrcA_SourceUrl as string)}
+              onPress={async () => {
+                const url = resolveApiUrl(article.FrcA_SourceUrl);
+                if (!url) return;
+                try {
+                  await Linking.openURL(url);
+                } catch {
+                  Alert.alert('Could not open source document', 'Check your connection to the VenFlo server and try again.');
+                }
+              }}
               className="flex-row items-center gap-1.5"
             >
               <IconExport size={13} color={palette.blue} />

@@ -106,3 +106,75 @@ def test_layout_signature_changes_with_position_and_occupancy():
     assert realtime.layout_signature(base) != realtime.layout_signature({**base, 'occupancy': 11})
     assert realtime.layout_signature(base) != realtime.layout_signature({**base,
         'placements': [{'id': 1, 'x': 2, 'y': 2, 'w': 1, 'h': 1}]})
+
+
+def test_saved_broadcast_ignores_non_layout_project_score_updates(monkeypatch):
+    import asyncio
+    from app.projects import router as projects_router
+    from app.canvas import router as canvas_router
+
+    state = SimpleNamespace(score=75.0, x=2.0)
+
+    class FakeProject:
+        Proj_ID = 14
+        Vntyp_ID = None
+        Proj_CustomDimensions = {'width': 20, 'height': 15}
+        Proj_Occupancy = 100
+        Proj_OccupancyClass = 'A-1'
+
+    class FakeRow:
+        AsstP_ID = 1
+        Asset_ID = 2
+        AsstP_Rotation = 0
+        AsstP_Width = 1.5
+        AsstP_Height = 1.5
+
+        @property
+        def AsstP_X(self):
+            return state.x
+
+        @property
+        def AsstP_Y(self):
+            return 3.0
+
+    class FakeScalars:
+        def all(self):
+            return [FakeRow()]
+
+    class FakeResult:
+        def scalars(self):
+            return FakeScalars()
+
+    class FakeSession:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        async def execute(self, *_args, **_kwargs): return FakeResult()
+
+    async def get_proj(pid, uid, db):
+        return FakeProject()
+
+    monkeypatch.setattr(realtime, 'connected_session', FakeSession)
+    monkeypatch.setattr(realtime, 'get_owned_project', get_proj)
+    monkeypatch.setattr(projects_router, '_project_to_response', lambda p: {'Proj_ID': p.Proj_ID, 'Proj_SafetyScore': state.score})
+    monkeypatch.setattr(canvas_router, '_placement_to_response', lambda r: {'AsstP_ID': r.AsstP_ID, 'AsstP_X': r.AsstP_X})
+
+    streams = realtime.ProjectStreams()
+    events = []
+
+    async def capture(project_id, event):
+        events.append(event)
+
+    monkeypatch.setattr(streams, 'broadcast', capture)
+
+    async def exercise():
+        await streams.saved(14, 7)
+        state.score = 92.0  # Compliance check score update only — NOT a layout edit
+        await streams.saved(14, 7)
+        state.x = 4.5  # Actual placement move
+        await streams.saved(14, 7)
+
+    asyncio.run(exercise())
+    assert len(events) == 3
+    assert events[0]['layout_changed'] is False
+    assert events[1]['layout_changed'] is False
+    assert events[2]['layout_changed'] is True

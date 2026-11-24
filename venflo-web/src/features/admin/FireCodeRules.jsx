@@ -7,6 +7,7 @@ import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import TablePagination, { pageSlice } from '../../components/TablePagination';
 import { toast } from '../../utils/toast';
+import { resolveApiUrl } from '../../api/client';
 
 /* Safety metric categories (prototype layout) */
 const SAFETY_METRICS = [
@@ -110,7 +111,15 @@ export default function FireCodeRules() {
             </div>
             <p className="text-[13px] text-venflo-text-soft mt-0.5">Configure occupancy, clearance, and egress thresholds enforced across every live project.</p>
           </div>
-          <div className="flex shrink-0 items-center gap-2.5">
+          <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+            <a
+              href={resolveApiUrl('/kb/source-documents/ra-9514')}
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-full border border-venflo-border bg-white px-4 py-2.5 text-[12px] font-semibold text-venflo-blue transition-colors hover:bg-venflo-blue-tint focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45"
+            >
+              RA 9514 Source PDF ↗
+            </a>
             <button onClick={() => setShowMetricsModal(true)}
               className="rounded-full bg-venflo-blue px-4 py-2.5 text-[12px] font-semibold text-white transition-colors hover:bg-venflo-blue-light focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
               Safety Metrics
@@ -143,7 +152,17 @@ export default function FireCodeRules() {
                 <div key={rule.Frcode_ID} className="flex items-center justify-between gap-3 pb-4 border-b border-venflo-border last:border-b-0 last:pb-0">
                   <div className="flex-1 min-w-0">
                     <p className="text-[13.5px] font-semibold text-venflo-gray-900">{rule.Frcode_Title}</p>
-                    <p className="text-[11px] text-venflo-text-soft mt-0.5">{rule.Frcode_Section}</p>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-venflo-text-soft">
+                      <span>{rule.Frcode_Section}</span>
+                      <a
+                        href={resolveApiUrl(rule.Frcode_SourceUrl || '/kb/source-documents/ra-9514')}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-semibold text-venflo-blue hover:underline"
+                      >
+                        View source PDF ↗
+                      </a>
+                    </div>
                   </div>
                   <div className="flex items-center gap-2 flex-shrink-0">
                     <input

@@ -7,6 +7,7 @@ import { StatusBar } from 'expo-status-bar';
 import { store } from './src/store';
 import RootNavigator from './src/navigation/RootNavigator';
 import UpdatePrompt from './src/components/UpdatePrompt';
+import ErrorBoundary from './src/components/ErrorBoundary';
 import AppUpdateProvider from './src/utils/AppUpdateProvider';
 import { useAppFonts } from './src/theme/fonts';
 import { ThemeProvider } from './src/theme/ThemeProvider';
@@ -33,7 +34,9 @@ export default function App() {
         <Provider store={store}>
           <ThemeProvider>
             <AppUpdateProvider>
-              <RootNavigator />
+              <ErrorBoundary>
+                <RootNavigator />
+              </ErrorBoundary>
               <StatusBar style="auto" />
               <UpdatePrompt />
             </AppUpdateProvider>

@@ -639,16 +639,26 @@ async def _persist_simulation(proj_id, inputs, config, result, project, db):
     await db.flush()
     await db.refresh(far)
 
-    # Persist the full payload (heatmap, timesteps, chart series) for later retrieval
+    # Persist the full payload (heatmap, timesteps, chart series) for later retrieval,
+    # and store a durable copy (minus heavy per-frame timesteps) in PostgreSQL so
+    # mobile/web never lose layout snapshots or timelines across container restarts.
     STORAGE_DIR.mkdir(parents=True, exist_ok=True)
     from app.realtime import layout_signature
-    payload = {**result, "config": config, "layout": layout_from_inputs(inputs),
-               "layout_signature": layout_signature(inputs)}
+    project_occupancy = int(project.Proj_Occupancy or 0)
+    sig = layout_signature({**inputs, "occupancy": project_occupancy})
+    payload = {
+        **result,
+        "config": config,
+        "layout": layout_from_inputs(inputs),
+        "layout_signature": sig,
+        "layout_signature_version": 2,
+    }
+    far.Far_Payload = {k: v for k, v in payload.items() if k != "timesteps"}
     await anyio.to_thread.run_sync(lambda: write_json(STORAGE_DIR / f"run_{run.Sim_ID}.json", payload))
     await db.commit()
 
     current_inputs = await _load_simulation_inputs(proj_id, db)
-    stale = payload['layout_signature'] != layout_signature(current_inputs)
+    stale = sig != layout_signature(current_inputs)
 
     return {
         "stale": stale,
@@ -824,9 +834,36 @@ async def _get_far(run_id, db, user_id):
     return far
 
 
-def _load_payload(run_id):
-    """Load the stored engine payload for a run ({} if the file is missing)."""
-    return load_run_payload(run_id)
+def _load_payload(run_id, fallback=None):
+    """Load the stored engine payload for a run (or DB fallback)."""
+    return load_run_payload(run_id, fallback=fallback)
+
+
+def _load_payload_for_far(run_id, far):
+    fallback = getattr(far, "Far_Payload", None)
+    if fallback is not None:
+        try:
+            return _load_payload(run_id, fallback)
+        except TypeError:
+            return _load_payload(run_id)
+    return _load_payload(run_id)
+
+
+def _is_run_stale(payload: dict, current_inputs: dict) -> bool:
+    """Compare stored run signature against current project layout + Proj_Occupancy."""
+    from app.realtime import layout_signature
+    stored_signature = payload.get("layout_signature")
+    if stored_signature is None:
+        return False
+    current_sig = layout_signature(current_inputs)
+    if stored_signature == current_sig:
+        return False
+    if payload.get("layout_signature_version", 1) < 2:
+        run_occ = (payload.get("metrics") or {}).get("requested_occupancy")
+        if run_occ is not None:
+            legacy_sig = layout_signature({**current_inputs, "occupancy": int(run_occ)})
+            return stored_signature != legacy_sig
+    return True
 
 
 @router.get("/runs/{run_id}/analytics")
@@ -838,14 +875,17 @@ async def get_flow_analytics(
 ):
     """FlowAnalyticsReport + heatmap + chart series (+ timesteps for replay)."""
     far = await _get_far(run_id, db, current_user.User_ID)
-    payload = await anyio.to_thread.run_sync(_load_payload, run_id)
+    payload = await anyio.to_thread.run_sync(_load_payload_for_far, run_id, far)
     metrics = payload.get("metrics", {})
     response = _far_to_response(far)
-    from app.realtime import layout_signature
-    owned_run = far._owned_run
-    current_inputs = await _load_simulation_inputs(owned_run.Proj_ID, db)
-    stored_signature = payload.get('layout_signature')
-    response['stale'] = stored_signature != layout_signature(current_inputs)
+    owned_run = getattr(far, "_owned_run", None)
+    if owned_run is None and db is not None:
+        owned_run = await get_owned_run(run_id, current_user.User_ID, db)
+    if owned_run is not None:
+        current_inputs = await _load_simulation_inputs(owned_run.Proj_ID, db)
+        response["stale"] = _is_run_stale(payload, current_inputs)
+    else:
+        response["stale"] = False
     response.update({
         # Historical DB rows may contain the old travel-time alias and area
         # placeholder. Neither is a measured RSET/ASET, even on legacy runs.
@@ -871,7 +911,7 @@ async def get_flow_analytics(
         # "default position used" caveats when a reopened run is viewed.
         "zone_sources": payload.get("zone_sources", {}),
         "zone_assets": payload.get("zone_assets", {}),
-        "bottleneck": payload.get("bottleneck"),
+        "bottleneck": payload.get("bottleneck") or getattr(far, "Far_Bottleneck", None),
         "agent_count": metrics.get("agent_count"),
         # Run-integrity fields — the UI must be able to qualify the headline
         # percentage rather than presenting it as an unconditional result.
@@ -900,8 +940,8 @@ async def get_heatmap_data(
     db: AsyncSession = Depends(get_db),
 ):
     """The heatmap grid referenced by Far_HeatmapURL."""
-    await _get_far(run_id, db, current_user.User_ID)  # 404 if the run has no report
-    payload = await anyio.to_thread.run_sync(_load_payload, run_id)
+    far = await _get_far(run_id, db, current_user.User_ID)  # 404 if the run has no report
+    payload = await anyio.to_thread.run_sync(_load_payload_for_far, run_id, far)
     if not payload.get("heatmap"):
         raise HTTPException(status_code=404, detail="Heatmap data not found for this run")
     return payload["heatmap"]
@@ -921,11 +961,11 @@ async def export_simulation(
     if format not in ("csv", "pdf"):
         raise HTTPException(status_code=400, detail="format must be 'csv' or 'pdf'")
 
-    await _get_far(run_id, db, current_user.User_ID)  # 404 if the run has no report
-    payload = _load_payload(run_id)
+    far = await _get_far(run_id, db, current_user.User_ID)  # 404 if the run has no report
+    payload = await anyio.to_thread.run_sync(_load_payload_for_far, run_id, far)
 
     if format == "pdf":
-        run = await get_owned_run(run_id, db, current_user.User_ID)
+        run = getattr(far, "_owned_run", None) or await get_owned_run(run_id, current_user.User_ID, db)
         project = await db.get(Project, run.Proj_ID)
         # A historic heatmap must never be overlaid on the current edited plan.
         layout = payload.get("layout")

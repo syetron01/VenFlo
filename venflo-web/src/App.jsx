@@ -93,6 +93,7 @@ export default function App() {
         <Route path="projects/:id/compliance" element={<ConstraintAnalysis />} />
         <Route path="projects/:id/simulation" element={<Simulation />} />
         <Route path="projects/:id/heatmap" element={<FlowAnalytics />} />
+        <Route path="projects/:id/flow-analytics" element={<FlowAnalytics />} />
         <Route path="projects/:id/reports" element={<Reports />} />
         <Route path="projects/:id/share" element={<ShareBrief />} />
         <Route path="notifications" element={<Notifications />} />

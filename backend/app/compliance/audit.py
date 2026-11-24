@@ -29,7 +29,7 @@ async def _latest_evacuation(proj_id: int, db: AsyncSession) -> dict | None:
     if not row:
         return None
     far, sim = row
-    payload = load_run_payload(sim.Sim_ID)
+    payload = load_run_payload(sim.Sim_ID, fallback=far.Far_Payload)
     return {
         "rset_seconds": None,  # Historical travel-time aliases are not full RSET.
         "phase": sim.Sim_EventPhase,

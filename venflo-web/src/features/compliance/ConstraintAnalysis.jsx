@@ -186,8 +186,10 @@ export default function ConstraintAnalysis() {
       dispatch(fetchPlacementsAsync(Number(id))),
       dispatch(fetchViolations(Number(id))),
     ]);
-    await runCheck();
-    toast.success(`Auto-resolve applied ${res.applied} change${res.applied === 1 ? '' : 's'} — score ${res.summary?.score ?? '—'}%.`, { duration: 4000 });
+    const freshCheck = await runCheck();
+    const nextScore = res.summary?.score ?? freshCheck?.summary?.score;
+    const scoreText = nextScore != null ? ` — score ${nextScore}%` : '';
+    toast.success(`Auto-resolve applied ${res.applied} change${res.applied === 1 ? '' : 's'}${scoreText}.`, { duration: 4000 });
   };
 
   const handleUndoAutoResolve = async () => {
@@ -382,10 +384,11 @@ export default function ConstraintAnalysis() {
     try {
       const run = dispatch(runCheckAsync(Number(id))).unwrap();
       checkInFlight.current = run;
-      await run;
+      const result = await run;
       if (layoutKeyRef.current === requestedKey) {
         dispatch(setCheckedLayout({ projId: Number(id), key: requestedKey, at: new Date().toISOString() }));
       }
+      return result;
     } catch {
       toast.error('Compliance check failed — is the backend running?');
     } finally {
@@ -641,13 +644,12 @@ export default function ConstraintAnalysis() {
             <button
               type="button"
               onClick={() => setShowSaveVersion(true)}
-              aria-label="Save version"
-              title="Save version"
+              aria-label="Save Version"
+              title="Save version to history"
               className="px-3.5 flex items-center justify-center bg-white/60 text-venflo-text hover:bg-white transition-colors focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-venflo-blue"
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
-                <path d="M17 21v-8H7v8M7 3v5h8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
+                <path d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2v16z" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
               </svg>
             </button>
 

@@ -17,3 +17,10 @@ export const API_BASE = process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:8000
  * deployment, so QR codes and copied links point at the shared layout there.
  */
 export const WEB_BASE = (process.env.EXPO_PUBLIC_WEB_URL || 'https://venflo.vercel.app').replace(/\/+$/, '');
+
+export function resolveApiUrl(url?: string | null): string | null {
+  if (!url) return null;
+  if (/^https?:\/\//i.test(url)) return url;
+  if (url.startsWith('/')) return `${API_BASE}${url}`;
+  return url;
+}

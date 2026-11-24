@@ -86,4 +86,12 @@ describe('ResponderBrief', () => {
     render(<ResponderBrief />);
     expect(await screen.findByText(/this link is not live/i)).toBeInTheDocument();
   });
+
+  it('strips letters from unlock passcode input', async () => {
+    shareApi.meta.mockResolvedValue({ requires_passcode: true });
+    render(<ResponderBrief />);
+    const input = await screen.findByLabelText(/passcode/i);
+    fireEvent.change(input, { target: { value: 'XY98AB76' } });
+    expect(input).toHaveValue('9876');
+  });
 });

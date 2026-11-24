@@ -32,6 +32,7 @@ FREE_TIER_LIMIT = 2
 async def list_projects(
     status_filter: str | None = Query(None, alias="status"),
     search: str | None = Query(None),
+    sort: str | None = Query(None),
     page: int = Query(1, ge=1),
     limit: int = Query(20, ge=1, le=100),
     current_user: User = Depends(get_current_user),
@@ -49,7 +50,15 @@ async def list_projects(
     count_q = select(func.count()).select_from(query.subquery())
     total = (await db.execute(count_q)).scalar() or 0
 
-    query = query.order_by(Project.Proj_UpdatedAt.desc()).offset((page - 1) * limit).limit(limit)
+    order_map = {
+        "recent": (Project.Proj_UpdatedAt.desc(),),
+        "event_soon": (Project.Proj_EventDate.asc().nullslast(), Project.Proj_UpdatedAt.desc()),
+        "event_latest": (Project.Proj_EventDate.desc().nullslast(), Project.Proj_UpdatedAt.desc()),
+        "attention": (func.coalesce(Project.Proj_SafetyScore, 70.0).asc(), Project.Proj_UpdatedAt.desc()),
+        "name": (func.lower(Project.Proj_Name).asc(), Project.Proj_UpdatedAt.desc()),
+    }
+    order_clauses = order_map.get(sort or "recent", order_map["recent"])
+    query = query.order_by(*order_clauses).offset((page - 1) * limit).limit(limit)
     result = await db.execute(query)
     projects = result.scalars().all()
 
@@ -323,6 +332,21 @@ async def create_project_version(
 
     project = await _get_owned_project(proj_id, current_user.User_ID, db)
     row = await create_version(project, db, current_user.User_ID, data.note)
+    return _version_to_response(row)
+
+
+@router.post("/{proj_id}/versions/{version_num}/restore", response_model=ProjectVersionOut, status_code=201)
+async def restore_project_version(
+    proj_id: int,
+    version_num: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Restore a previously saved version snapshot as a new current version."""
+    from app.versions import restore_version
+
+    project = await _get_owned_project(proj_id, current_user.User_ID, db)
+    row = await restore_version(project, version_num, db, current_user.User_ID)
     return _version_to_response(row)
 
 

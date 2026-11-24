@@ -561,9 +561,12 @@ export interface SimulationAnalytics extends FlowAnalyticsOut {
   unseated_count?: number | null;
   seated_static_count?: number | null;
   participant_count?: number | null;
+  reached_count?: number | null;
+  reach_denominator?: number | null;
   occupant_load?: number | null;
   aset_model?: string | null;
   phase?: string | null;
+  arrival?: Record<string, unknown> | null;
   timesteps?: Timesteps | null;
 }
 

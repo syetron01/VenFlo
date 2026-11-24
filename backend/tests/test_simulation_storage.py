@@ -25,3 +25,16 @@ def test_valid_payload_round_trips(tmp_path, monkeypatch):
     payload = {"heatmap": {"grid": [1.0, 0.0], "gx": 2, "gy": 1, "cell": 1.0, "max": 1.0}}
     (tmp_path / "run_3.json").write_text(json.dumps(payload), encoding="utf-8")
     assert storage.load_run_payload(3) == payload
+
+
+def test_missing_file_uses_db_fallback_payload(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "STORAGE_DIR", tmp_path)
+    fallback = {"layout": {"geometry": {"width": 20, "height": 15}, "placements": []}, "per_minute": [{"t": 0, "active": 5, "seated": 0}]}
+    assert storage.load_run_payload(404, fallback=fallback) == fallback
+
+
+def test_disk_file_takes_precedence_over_fallback(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "STORAGE_DIR", tmp_path)
+    disk_payload = {"heatmap": {"grid": [2.0], "gx": 1, "gy": 1, "cell": 1.0, "max": 2.0}}
+    (tmp_path / "run_5.json").write_text(json.dumps(disk_payload), encoding="utf-8")
+    assert storage.load_run_payload(5, fallback={"heatmap": None}) == disk_payload

@@ -4,12 +4,14 @@ import type { NotificationApplyResult, NotificationOut } from '../api/types';
 
 interface NotificationState {
   notifications: NotificationOut[];
+  pendingReadIds: number[];
   status: 'idle' | 'loading' | 'succeeded' | 'failed';
   error: string | null;
 }
 
 const initialState: NotificationState = {
   notifications: [],
+  pendingReadIds: [],
   status: 'idle',
   error: null,
 };
@@ -85,15 +87,29 @@ const notificationSlice = createSlice({
       })
       .addCase(fetchNotifications.fulfilled, (state, action: PayloadAction<NotificationOut[]>) => {
         state.status = 'succeeded';
-        state.notifications = action.payload;
+        const pendingSet = new Set(state.pendingReadIds);
+        state.notifications = action.payload.map((n) =>
+          pendingSet.has(n.Notif_ID) ? { ...n, Notif_ReadFlag: true } : n
+        );
       })
       .addCase(fetchNotifications.rejected, (state, action) => {
         state.status = 'failed';
         state.error = (action.payload as string) || 'Failed to load notifications';
       })
+      .addCase(markReadAsync.pending, (state, action) => {
+        if (!state.pendingReadIds.includes(action.meta.arg)) {
+          state.pendingReadIds.push(action.meta.arg);
+        }
+        state.error = null;
+      })
       .addCase(markReadAsync.fulfilled, (state, action: PayloadAction<number>) => {
+        state.pendingReadIds = state.pendingReadIds.filter((id) => id !== action.payload);
         const n = state.notifications.find((n) => n.Notif_ID === action.payload);
         if (n) n.Notif_ReadFlag = true;
+      })
+      .addCase(markReadAsync.rejected, (state, action) => {
+        state.pendingReadIds = state.pendingReadIds.filter((id) => id !== action.meta.arg);
+        state.error = (action.payload as string) || 'Could not acknowledge notification.';
       })
       .addCase(markAllReadAsync.fulfilled, (state) => {
         state.notifications.forEach((n) => {

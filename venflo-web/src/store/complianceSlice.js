@@ -10,6 +10,7 @@ const initialState = {
   violations: {},      // hydrated by fetchViolations, keyed by project id
   kbArticles: [],      // hydrated by fetchArticles
   guidelineStages: [], // hydrated by fetchGuidelines
+  guidelineProjectId: null,
   occupancyFactors: [], // hydrated by fetchOccupancyFactors (derived from live rules)
   pendingRuleChanges: null, // { ruleId, newValue, oldValue }
   checkSummary: {}, // keyed by project id — latest engine run summary
@@ -200,10 +201,10 @@ export const fetchOccupancyFactors = createAsyncThunk(
 
 export const fetchGuidelines = createAsyncThunk(
   'compliance/fetchGuidelines',
-  async (_, { rejectWithValue }) => {
+  async (projId = null, { rejectWithValue }) => {
     try {
-      const stages = await kbApi.listGuidelines();
-      return stages.map(normalizeGuidelineStage);
+      const stages = await kbApi.listGuidelines(projId);
+      return { projId: projId ?? null, stages: stages.map(normalizeGuidelineStage) };
     } catch (err) {
       return rejectWithValue(err.message);
     }
@@ -212,10 +213,10 @@ export const fetchGuidelines = createAsyncThunk(
 
 export const toggleGuidelineItemAsync = createAsyncThunk(
   'compliance/toggleGuidelineItemAsync',
-  async ({ stageId, itemId }, { rejectWithValue }) => {
+  async ({ stageId, itemId, projId = null }, { rejectWithValue }) => {
     try {
-      const item = await kbApi.toggleGuidelineItem(stageId, itemId);
-      return { stageId, itemId, done: item.CmpI_Done };
+      const item = await kbApi.toggleGuidelineItem(stageId, itemId, projId);
+      return { stageId, itemId, projId: projId ?? null, done: item.CmpI_Done };
     } catch (err) {
       return rejectWithValue(err.message);
     }
@@ -367,7 +368,8 @@ const complianceSlice = createSlice({
       })
       // fetchGuidelines
       .addCase(fetchGuidelines.fulfilled, (state, action) => {
-        state.guidelineStages = action.payload;
+        state.guidelineStages = action.payload.stages;
+        state.guidelineProjectId = action.payload.projId;
       })
       .addCase(fetchGuidelines.rejected, (state, action) => {
         state.error = action.payload || 'Failed to load compliance guidelines';

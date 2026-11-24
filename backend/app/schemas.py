@@ -385,6 +385,7 @@ class FireCodeRuleOut(BaseModel):
     Frcode_Version: int
     Frcode_IsActive: bool = True
     Frcode_UpdatedAt: Optional[datetime] = None
+    Frcode_SourceUrl: Optional[str] = None
 
     class Config:
         from_attributes = True

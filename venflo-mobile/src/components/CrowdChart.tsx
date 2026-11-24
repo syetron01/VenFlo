@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { View } from 'react-native';
 import Svg, { Line, Polyline, Text as SvgText } from 'react-native-svg';
 import AppText from './AppText';
@@ -23,7 +24,9 @@ function minutes(seconds: number): string {
 }
 
 /** Hand-rolled SVG crowd-over-time chart — same language as web's FlowAnalytics. */
-export default function CrowdChart({ points, width = W }: CrowdChartProps) {
+export default function CrowdChart({ points, width }: CrowdChartProps) {
+  const [measuredWidth, setMeasuredWidth] = useState(width ?? W);
+  const svgWidth = Math.max(240, (width ?? measuredWidth) - 24);
   const plotW = W - M.left - M.right;
   const plotH = H - M.top - M.bottom;
 
@@ -59,8 +62,13 @@ export default function CrowdChart({ points, width = W }: CrowdChartProps) {
   const xTicks = [0, tMax / 2, tMax];
 
   return (
-    <View className="rounded-xl border border-venflo-border bg-white p-3">
-      <Svg width={width} height={H} viewBox={`0 0 ${W} ${H}`}>
+    <View
+      className="rounded-xl border border-venflo-border bg-white p-3"
+      onLayout={(e) => {
+        if (width == null) setMeasuredWidth(e.nativeEvent.layout.width);
+      }}
+    >
+      <Svg width={svgWidth} height={H} viewBox={`0 0 ${W} ${H}`}>
         {gridLines.map((line) => (
           <Line key={line.label} x1={M.left} y1={line.y} x2={W - M.right} y2={line.y} stroke="#EEF0F4" strokeWidth={1} />
         ))}

@@ -1,21 +1,84 @@
 """
-Knowledge Base endpoints — Fire Code Articles, Compliance Guidelines.
+Knowledge Base endpoints — Fire Code Articles, Compliance Guidelines, Source Documents.
 Prefix: /kb
 """
 
+import io
+from pathlib import Path
+
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
-from app.models import User, FireCodeArticle, FireCodeRule, ComplianceGuideline, GuidelineItem
-from app.schemas import (
-    FireCodeArticleOut, GuidelineStageOut, GuidelineItemOut, OccupancyFactorOut,
-)
+
 from app.auth.middleware import get_current_user
+from app.kb.checklist_pdf import build_checklist_pdf
+from app.models import (
+    ComplianceGuideline,
+    FireCodeArticle,
+    FireCodeRule,
+    GuidelineItem,
+    Project,
+    ProjectGuidelineItem,
+    User,
+    UserGuidelineItem,
+)
 from app.occupancy import OCCUPANCY_CLASSES
+from app.ownership import get_owned_project
+from app.schemas import (
+    FireCodeArticleOut,
+    GuidelineItemOut,
+    GuidelineStageOut,
+    OccupancyFactorOut,
+)
 from database import get_db
 
 router = APIRouter(prefix="/kb", tags=["kb"])
+
+RA9514_SOURCE_PATH = "/kb/source-documents/ra-9514"
+_BUNDLED_RA9514 = Path(__file__).resolve().parents[2] / "reference" / "ra-9514-rirr-2019.pdf"
+_REPO_RA9514 = (
+    Path(__file__).resolve().parents[3]
+    / "manuscript"
+    / "Reference"
+    / "608192234-R-A-9514-FIRE-CODE-OF-THE-PHILIPPINES.pdf"
+)
+
+
+def _ra9514_pdf_path() -> Path | None:
+    if _BUNDLED_RA9514.exists():
+        return _BUNDLED_RA9514
+    if _REPO_RA9514.exists():
+        return _REPO_RA9514
+    return None
+
+
+def resolve_source_url(raw_url: str | None) -> str:
+    """Return the bundled RA 9514 document endpoint when external URLs are missing/dead."""
+    if not raw_url or not str(raw_url).strip():
+        return RA9514_SOURCE_PATH
+    text = str(raw_url).strip()
+    if "bfp.gov.ph/wp-content/uploads/2019/10/RA-9514-RIRR-2019.pdf" in text:
+        return RA9514_SOURCE_PATH
+    return text
+
+
+# ========================================================================
+# SOURCE DOCUMENTS
+# ========================================================================
+@router.get("/source-documents/ra-9514")
+async def get_ra9514_source_document():
+    """Serve the bundled RA 9514 statutory PDF directly so links never 404/403."""
+    path = _ra9514_pdf_path()
+    if not path:
+        raise HTTPException(status_code=404, detail="RA 9514 source document not found on server.")
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'inline; filename="RA-9514-RIRR-2019.pdf"'},
+    )
 
 
 # ========================================================================
@@ -32,11 +95,11 @@ async def list_articles(
     if search:
         q = f"%{search}%"
         query = query.where(
-            (FireCodeArticle.FrcA_Title.ilike(q)) |
-            (FireCodeArticle.FrcA_Section.ilike(q)) |
-            (FireCodeArticle.FrcA_PlainText.ilike(q)) |
-            (FireCodeArticle.FrcA_Why.ilike(q)) |
-            (FireCodeArticle.FrcA_RuleTag.ilike(q))
+            (FireCodeArticle.FrcA_Title.ilike(q))
+            | (FireCodeArticle.FrcA_Section.ilike(q))
+            | (FireCodeArticle.FrcA_PlainText.ilike(q))
+            | (FireCodeArticle.FrcA_Why.ilike(q))
+            | (FireCodeArticle.FrcA_RuleTag.ilike(q))
         )
     if chapter:
         query = query.where(FireCodeArticle.FrcA_Chapter == chapter)
@@ -100,16 +163,18 @@ async def list_occupancy_factors(
         meta = OCCUPANCY_CLASSES.get(rule.Frcode_OccupancyClass)
         if meta is None:
             continue
-        rows.append(OccupancyFactorOut(
-            code=meta["code"],
-            label=meta["label"],
-            description=meta["description"],
-            areaPerPerson=float(rule.Frcode_Value),
-            exitWidthMm=exit_width_mm,
-            section=rule.Frcode_Section,
-            complianceLevel=rule.Frcode_ComplianceLevel,
-            ruleVersion=rule.Frcode_Version,
-        ))
+        rows.append(
+            OccupancyFactorOut(
+                code=meta["code"],
+                label=meta["label"],
+                description=meta["description"],
+                areaPerPerson=float(rule.Frcode_Value),
+                exitWidthMm=exit_width_mm,
+                section=rule.Frcode_Section,
+                complianceLevel=rule.Frcode_ComplianceLevel,
+                ruleVersion=rule.Frcode_Version,
+            )
+        )
     rows.sort(key=lambda r: r.code)
     return rows
 
@@ -117,37 +182,97 @@ async def list_occupancy_factors(
 # ========================================================================
 # GUIDELINES
 # ========================================================================
-@router.get("/guidelines", response_model=list[GuidelineStageOut])
-async def list_guidelines(
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
+async def _load_guidelines(
+    db: AsyncSession,
+    current_user: User,
+    proj_id: int | None = None,
+) -> tuple[list[GuidelineStageOut], Project | None]:
+    project: Project | None = None
+    if proj_id is not None:
+        project = await get_owned_project(proj_id, current_user.User_ID, db)
+        progress_rows = await db.execute(
+            select(ProjectGuidelineItem).where(ProjectGuidelineItem.Proj_ID == proj_id)
+        )
+        done_map = {r.CmpI_ID: bool(r.PrjGI_Done) for r in progress_rows.scalars().all()}
+    else:
+        progress_rows = await db.execute(
+            select(UserGuidelineItem).where(UserGuidelineItem.User_ID == current_user.User_ID)
+        )
+        done_map = {r.CmpI_ID: bool(r.UsrGI_Done) for r in progress_rows.scalars().all()}
+
     result = await db.execute(
         select(ComplianceGuideline)
         .options(selectinload(ComplianceGuideline.items).selectinload(GuidelineItem.article))
         .order_by(ComplianceGuideline.CmpG_Order)
     )
     stages = result.scalars().all()
-    return [
-        GuidelineStageOut(
-            CmpG_ID=s.CmpG_ID,
-            CmpG_Stage=s.CmpG_Stage,
-            CmpG_Description=s.CmpG_Description,
-            # Rolled up rather than read from the column: a stored status can
-            # drift from its items, and a stage reading "Complete" over three
-            # open items is worse than no status at all.
-            CmpG_Status=_rollup_status(s.items),
-            CmpG_Order=s.CmpG_Order,
-            items=[_item_to_response(i) for i in sorted(s.items, key=lambda x: x.CmpI_Order)],
+    stage_outs: list[GuidelineStageOut] = []
+    for stage in stages:
+        ordered_items = sorted(stage.items, key=lambda x: x.CmpI_Order)
+        item_outs = [
+            _item_to_response(item, done=done_map.get(item.CmpI_ID, False))
+            for item in ordered_items
+        ]
+        stage_outs.append(
+            GuidelineStageOut(
+                CmpG_ID=stage.CmpG_ID,
+                CmpG_Stage=stage.CmpG_Stage,
+                CmpG_Description=stage.CmpG_Description,
+                CmpG_Status=_rollup_status([i.CmpI_Done for i in item_outs]),
+                CmpG_Order=stage.CmpG_Order,
+                items=item_outs,
+            )
         )
-        for s in stages
-    ]
+    return stage_outs, project
+
+
+@router.get("/guidelines", response_model=list[GuidelineStageOut])
+async def list_guidelines(
+    proj_id: int | None = Query(None),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    stages, _ = await _load_guidelines(db, current_user, proj_id)
+    return stages
+
+
+@router.get("/guidelines/export")
+async def export_guidelines_pdf(
+    proj_id: int | None = Query(None),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Download the RA 9514 BFP compliance checklist as a formatted PDF."""
+    stages, project = await _load_guidelines(db, current_user, proj_id)
+    stage_dicts = [s.model_dump() for s in stages]
+    project_meta = (
+        {
+            "name": project.Proj_Name,
+            "venue": project.Proj_VenueName,
+            "event_date": project.Proj_EventDate.isoformat() if project.Proj_EventDate else None,
+        }
+        if project is not None
+        else None
+    )
+    pdf_bytes = await anyio.to_thread.run_sync(build_checklist_pdf, stage_dicts, project_meta)
+    slug = (
+        "".join(c if (c.isalnum() or c in "-_") else "-" for c in (project.Proj_Name or "project")).strip("-")[:50]
+        if project is not None
+        else "account"
+    ) or "checklist"
+    filename = f"venflo-compliance-checklist-{slug}.pdf"
+    return StreamingResponse(
+        io.BytesIO(pdf_bytes),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.patch("/guidelines/{stage_id}/items/{item_id}", response_model=GuidelineItemOut)
 async def toggle_guideline_item(
     stage_id: int,
     item_id: int,
+    proj_id: int | None = Query(None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -164,36 +289,50 @@ async def toggle_guideline_item(
     if item.CmpG_ID != stage_id:
         raise HTTPException(status_code=404, detail="Guideline item not found in this stage")
 
-    item.CmpI_Done = not item.CmpI_Done
+    if proj_id is not None:
+        await get_owned_project(proj_id, current_user.User_ID, db)
+        existing = await db.execute(
+            select(ProjectGuidelineItem).where(
+                ProjectGuidelineItem.Proj_ID == proj_id,
+                ProjectGuidelineItem.CmpI_ID == item_id,
+            )
+        )
+        row = existing.scalar_one_or_none()
+        if row is None:
+            new_done = True
+            db.add(ProjectGuidelineItem(Proj_ID=proj_id, CmpI_ID=item_id, PrjGI_Done=True))
+        else:
+            row.PrjGI_Done = not row.PrjGI_Done
+            new_done = row.PrjGI_Done
+    else:
+        existing = await db.execute(
+            select(UserGuidelineItem).where(
+                UserGuidelineItem.User_ID == current_user.User_ID,
+                UserGuidelineItem.CmpI_ID == item_id,
+            )
+        )
+        row = existing.scalar_one_or_none()
+        if row is None:
+            new_done = True
+            db.add(UserGuidelineItem(User_ID=current_user.User_ID, CmpI_ID=item_id, UsrGI_Done=True))
+        else:
+            row.UsrGI_Done = not row.UsrGI_Done
+            new_done = row.UsrGI_Done
 
-    # Keep the stored stage status in step with its items in the same
-    # transaction, so anything reading the column directly (admin views, the
-    # audit export) sees the same answer the API rolls up.
-    stage_result = await db.execute(
-        select(ComplianceGuideline)
-        .options(selectinload(ComplianceGuideline.items))
-        .where(ComplianceGuideline.CmpG_ID == stage_id)
-    )
-    stage = stage_result.scalar_one_or_none()
-    if stage is not None:
-        stage.CmpG_Status = _rollup_status(stage.items)
-
-    # No refresh(): the session keeps attributes alive past commit
-    # (expire_on_commit=False), and refreshing would expire the eagerly loaded
-    # article relationship into a lazy load the async session cannot service.
     await db.commit()
-    return _item_to_response(item)
+    return _item_to_response(item, done=new_done)
 
 
 # ========================================================================
 # Serialisation helpers
 # ========================================================================
-def _rollup_status(items) -> str:
+def _rollup_status(done_flags) -> str:
     """todo / progress / complete, derived from the item done-flags."""
-    if not items:
+    flags = [bool(f.CmpI_Done if hasattr(f, "CmpI_Done") else f) for f in (done_flags or [])]
+    if not flags:
         return "todo"
-    done = sum(1 for i in items if i.CmpI_Done)
-    if done == len(items):
+    done = sum(1 for f in flags if f)
+    if done == len(flags):
         return "complete"
     return "progress" if done else "todo"
 
@@ -214,7 +353,7 @@ def _article_to_response(a: FireCodeArticle) -> dict:
         "FrcA_Why": a.FrcA_Why,
         "FrcA_HowChecked": a.FrcA_HowChecked,
         "FrcA_Verification": a.FrcA_Verification,
-        "FrcA_SourceUrl": a.FrcA_SourceUrl,
+        "FrcA_SourceUrl": resolve_source_url(a.FrcA_SourceUrl),
         "FrcA_Order": a.FrcA_Order,
         # Live threshold, not a number retyped into the article body.
         "FrcA_Threshold": float(rule.Frcode_Value) if rule else None,
@@ -224,12 +363,12 @@ def _article_to_response(a: FireCodeArticle) -> dict:
     }
 
 
-def _item_to_response(i: GuidelineItem) -> GuidelineItemOut:
+def _item_to_response(i: GuidelineItem, *, done: bool | None = None) -> GuidelineItemOut:
     return GuidelineItemOut(
         CmpI_ID=i.CmpI_ID,
         CmpG_ID=i.CmpG_ID,
         CmpI_Text=i.CmpI_Text,
-        CmpI_Done=i.CmpI_Done,
+        CmpI_Done=bool(i.CmpI_Done if done is None else done),
         CmpI_Order=i.CmpI_Order,
         CmpI_Detail=i.CmpI_Detail,
         CmpI_Owner=i.CmpI_Owner,

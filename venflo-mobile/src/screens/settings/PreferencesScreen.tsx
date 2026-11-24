@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, ScrollView, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, type NavigationProp } from '@react-navigation/native';
@@ -203,11 +203,6 @@ export default function PreferencesScreen() {
   const currentUser = useAppSelector((state) => state.auth.currentUser);
   const { palette, previewTheme } = useTheme();
   const insets = useSafeAreaInsets();
-
-  // The screen supplies its own app bar, so hide the native stack header.
-  useLayoutEffect(() => {
-    navigation.setOptions({ headerShown: false });
-  }, [navigation]);
 
   const stored = currentUser?.User_Preferences ?? {};
   const [theme, setTheme] = useState<ThemeName>(stored.theme ?? 'navy');

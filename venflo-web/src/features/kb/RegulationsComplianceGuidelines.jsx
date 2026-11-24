@@ -1,7 +1,10 @@
 import { useEffect, useState, useMemo, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { fetchGuidelines, toggleGuidelineItemAsync } from '../../store/complianceSlice';
+import { fetchProjects } from '../../store/projectSlice';
+import { kbApi } from '../../api/endpoints';
+import { toast } from '../../utils/toast';
 import { IconDownload, IconArrowRight, IconAward } from '../../components/icons/Icons';
 import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
@@ -40,12 +43,52 @@ const STATUS_LABEL = { complete: 'Complete', progress: 'In progress', todo: 'Not
 
 export default function RegulationsComplianceGuidelines() {
   const dispatch = useDispatch();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { guidelineStages, error } = useSelector((s) => s.compliance);
-  const { projects } = useSelector((s) => s.projects);
+  const { projects, status: projectsStatus } = useSelector((s) => s.projects);
+
+  const paramProjectId = searchParams.get('projectId');
+  const [selectedProjectId, setSelectedProjectId] = useState(() => {
+    if (paramProjectId && Number.isFinite(Number(paramProjectId))) return Number(paramProjectId);
+    return null;
+  });
 
   useEffect(() => {
-    if (guidelineStages.length === 0) dispatch(fetchGuidelines());
-  }, [dispatch, guidelineStages.length]);
+    if (projects.length === 0 && projectsStatus === 'idle') {
+      dispatch(fetchProjects());
+    }
+  }, [dispatch, projects.length, projectsStatus]);
+
+  useEffect(() => {
+    if (paramProjectId && Number.isFinite(Number(paramProjectId))) {
+      const parsed = Number(paramProjectId);
+      if (projects.some((p) => p.Proj_ID === parsed)) {
+        setSelectedProjectId(parsed);
+        return;
+      }
+    }
+    if (projects.length > 0 && (selectedProjectId == null || !projects.some((p) => p.Proj_ID === selectedProjectId))) {
+      setSelectedProjectId(projects[0].Proj_ID);
+    }
+  }, [paramProjectId, projects, selectedProjectId]);
+
+  useEffect(() => {
+    dispatch(fetchGuidelines(selectedProjectId));
+  }, [dispatch, selectedProjectId]);
+
+  const selectedProject = useMemo(
+    () => projects.find((p) => p.Proj_ID === selectedProjectId) || null,
+    [projects, selectedProjectId]
+  );
+
+  const handleSelectProject = (nextId) => {
+    const parsed = nextId ? Number(nextId) : null;
+    setSelectedProjectId(parsed);
+    const nextParams = new URLSearchParams(searchParams);
+    if (parsed != null) nextParams.set('projectId', String(parsed));
+    else nextParams.delete('projectId');
+    setSearchParams(nextParams, { replace: true });
+  };
 
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
@@ -75,11 +118,17 @@ export default function RegulationsComplianceGuidelines() {
     return [...map.entries()].sort((a, b) => b[1] - a[1]);
   }, [allItems]);
 
-  /* The nearest event on the books is the real deadline this checklist is
-     racing — not a date typed into the page. */
+  /* The selected project (or nearest upcoming event) sets the deadline. */
   const nextEvent = useMemo(() => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
+    if (selectedProject?.Proj_EventDate) {
+      const date = new Date(`${selectedProject.Proj_EventDate}T00:00:00`);
+      if (!Number.isNaN(date.getTime())) {
+        const days = Math.round((date - today) / 86400000);
+        return { project: selectedProject, date, days };
+      }
+    }
     const upcoming = projects
       .filter((p) => p.Proj_EventDate && p.Proj_Status !== 'completed')
       .map((p) => ({ project: p, date: new Date(`${p.Proj_EventDate}T00:00:00`) }))
@@ -89,7 +138,7 @@ export default function RegulationsComplianceGuidelines() {
     const { project, date } = upcoming[0];
     const days = Math.round((date - today) / 86400000);
     return { project, date, days };
-  }, [projects]);
+  }, [projects, selectedProject]);
 
   const query = search.trim().toLowerCase();
   const visibleStages = useMemo(() => guidelineStages.map((stage) => {
@@ -104,7 +153,7 @@ export default function RegulationsComplianceGuidelines() {
   }).filter((s) => s.visibleItems.length > 0), [guidelineStages, filter, query]);
 
   const handleToggle = (stageId, itemId) => {
-    dispatch(toggleGuidelineItemAsync({ stageId, itemId }));
+    dispatch(toggleGuidelineItemAsync({ stageId, itemId, projId: selectedProjectId }));
   };
 
   const isFiltered = query !== '' || filter !== 'all';
@@ -127,13 +176,36 @@ export default function RegulationsComplianceGuidelines() {
       />
 
       <div className="space-y-3.5">
-        <SearchField
-          inputRef={searchRef}
-          value={search}
-          onChange={setSearch}
-          label="Search the compliance checklist"
-          placeholder="Search steps — “extinguisher”, “FSEC”, “assembly point”"
-        />
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex-1 min-w-[240px]">
+            <SearchField
+              inputRef={searchRef}
+              value={search}
+              onChange={setSearch}
+              label="Search the compliance checklist"
+              placeholder="Search steps — “extinguisher”, “FSEC”, “assembly point”"
+            />
+          </div>
+          {projects.length > 0 && (
+            <label className="flex items-center gap-2 bg-white border border-venflo-border rounded-lg px-3 h-10">
+              <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-venflo-text-soft">
+                Project
+              </span>
+              <select
+                value={selectedProjectId ?? ''}
+                onChange={(e) => handleSelectProject(e.target.value)}
+                aria-label="Checklist project"
+                className="text-[12.5px] font-semibold text-venflo-gray-900 bg-transparent outline-none max-w-[220px]"
+              >
+                {projects.map((p) => (
+                  <option key={p.Proj_ID} value={p.Proj_ID}>
+                    {p.Proj_Name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
         {guidelineStages.length > 0 && (
           <TabStrip tabs={tabs} active={filter} onSelect={setFilter} ariaLabel="Filter steps by state" />
         )}
@@ -187,8 +259,7 @@ export default function RegulationsComplianceGuidelines() {
           <FilingPanel
             outstandingByOwner={outstandingByOwner}
             nextEvent={nextEvent}
-            stages={guidelineStages}
-            done={doneCount}
+            selectedProject={selectedProject}
             total={total}
           />
         </div>
@@ -414,31 +485,26 @@ function NextUpPanel({ nextUp, onToggle, total }) {
 }
 
 /* ───────── Right rail: filing status ───────── */
-function FilingPanel({ outstandingByOwner, nextEvent, stages, done, total }) {
+function FilingPanel({ outstandingByOwner, nextEvent, selectedProject, total }) {
   const dtPrefs = useDateTimePrefs();
-  const downloadChecklist = () => {
-    const lines = [
-      '# VenFlo — BFP Compliance Checklist',
-      '',
-      `Progress: ${done} of ${total} steps complete`,
-      '',
-    ];
-    stages.forEach((stage, i) => {
-      lines.push(`## ${i + 1}. ${stage.stage}`);
-      if (stage.description) lines.push(`_${stage.description}_`, '');
-      stage.items.forEach((item) => {
-        lines.push(`- [${item.done ? 'x' : ' '}] ${item.text}${item.owner ? ` — ${item.owner}` : ''}`);
-        if (item.detail) lines.push(`      ${item.detail}`);
-      });
-      lines.push('');
-    });
-    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'venflo-compliance-checklist.md';
-    a.click();
-    URL.revokeObjectURL(url);
+  const [downloading, setDownloading] = useState(false);
+
+  const downloadChecklist = async () => {
+    if (downloading || total === 0) return;
+    setDownloading(true);
+    try {
+      const slug = selectedProject?.Proj_Name
+        ? selectedProject.Proj_Name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+        : 'account';
+      await kbApi.downloadGuidelinesPdf(
+        selectedProject?.Proj_ID ?? null,
+        `venflo-compliance-checklist-${slug || 'project'}.pdf`
+      );
+    } catch (err) {
+      toast.error(err?.message || 'Could not download the compliance checklist PDF.');
+    } finally {
+      setDownloading(false);
+    }
   };
 
   return (
@@ -446,7 +512,9 @@ function FilingPanel({ outstandingByOwner, nextEvent, stages, done, total }) {
       <div className="px-5 py-4 border-b border-venflo-border">
         <h2 className="text-[14px] font-bold text-venflo-gray-900">Filing status</h2>
         <p className="text-[11.5px] text-venflo-text-soft mt-0.5 leading-relaxed">
-          This checklist covers your account, not a single project.
+          {selectedProject
+            ? `Checklist progress for “${selectedProject.Proj_Name}” is saved per project.`
+            : 'Create a project to track BFP filing steps separately per layout.'}
         </p>
       </div>
 
@@ -505,11 +573,11 @@ function FilingPanel({ outstandingByOwner, nextEvent, stages, done, total }) {
       <div className="border-t border-venflo-border px-5 py-4 space-y-2.5">
         <button
           onClick={downloadChecklist}
-          disabled={total === 0}
+          disabled={total === 0 || downloading}
           className="flex items-center gap-2.5 text-[12.5px] font-semibold text-venflo-blue hover:underline disabled:opacity-50 disabled:no-underline transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue rounded"
         >
           <IconDownload size={14} />
-          Download the checklist
+          {downloading ? 'Preparing checklist PDF…' : 'Download Full Checklist (PDF)'}
         </button>
         <Link
           to="/planner/regulations/fire-codes"

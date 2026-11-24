@@ -202,6 +202,23 @@ async def mark_all_read(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    unread_reg = await db.execute(
+        select(Notification).where(
+            Notification.User_ID == current_user.User_ID,
+            Notification.Notif_Type == "regulatory",
+            Notification.Notif_ReadFlag.is_(False),
+        )
+    )
+    for notif in unread_reg.scalars().all():
+        write_log(
+            db,
+            severity="info",
+            module="Fire Code Module",
+            event="Safety rule set version acknowledged",
+            source=current_user.User_ID,
+            subject=current_user.User_ID,
+            detail=notif.Notif_Title,
+        )
     await db.execute(
         update(Notification)
         .where(Notification.User_ID == current_user.User_ID)

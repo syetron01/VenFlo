@@ -125,6 +125,8 @@ interface FloorPlanCanvasProps {
   showDimensions?: boolean;
   onSelectPlacement?: (id: number) => void;
   onSelectViolation?: (id: number) => void;
+  onSelectBottleneck?: (zone: string | null) => void;
+  bottleneckSelected?: boolean;
   /** Fired when the empty room background is tapped (web closes popovers this way). */
   onPressBackground?: () => void;
 }
@@ -153,6 +155,8 @@ export default function FloorPlanCanvas({
   showDimensions = false,
   onSelectPlacement,
   onSelectViolation,
+  onSelectBottleneck,
+  bottleneckSelected = false,
   onPressBackground,
 }: FloorPlanCanvasProps) {
   const W = width * scale;
@@ -204,30 +208,6 @@ export default function FloorPlanCanvas({
     <G>
       {architecture&&<ArchitectureVenue boundary={boundary} scale={scale} background/>}
       {boundary?.walkable&&<Defs><ClipPath id={clipId}><Path d={meshPath(boundary.walkable)} scale={scale} clipRule="evenodd"/></ClipPath></Defs>}
-      <G clipPath={boundary?.walkable?`url(#${clipId})`:undefined}>
-      {/* Heatmap grid, drawn first so lines/pins sit above it */}
-      {heatmap?.grid
-        ? heatmap.grid.map((v, i) => {
-            const color = heatColor(heatmap.max > 0 ? v / heatmap.max : 0);
-            if (!color) return null;
-            const cx = i % heatmap.gx;
-            const cy = Math.floor(i / heatmap.gx);
-            return (
-              <Rect
-                key={`h${i}`}
-                x={cx * heatmap.cell * scale}
-                y={cy * heatmap.cell * scale}
-                width={heatmap.cell * scale}
-                height={heatmap.cell * scale}
-                fill={color}
-                opacity={0.45}
-              />
-            );
-          })
-        : null}
-
-      </G>
-      {architecture&&<ArchitectureVenue boundary={boundary} scale={scale}/>}
       {/* Empty-room tap target — drawn first so shapes above still win the press */}
       {onPressBackground ? (
         <Rect x={0} y={0} width={W} height={H} fill="transparent" onPress={onPressBackground} />
@@ -420,7 +400,7 @@ export default function FloorPlanCanvas({
         const h = p.h * scale;
         const selected = selectedPlacementId === p.AsstP_ID;
         return (
-          <G key={p.AsstP_ID} onPress={() => onSelectPlacement?.(p.AsstP_ID)}>
+          <G key={p.AsstP_ID} opacity={heatmap?.grid ? 0.7 : 1} onPress={() => onSelectPlacement?.(p.AsstP_ID)}>
             <G transform={`translate(${p.x * scale} ${p.y * scale})`}>
               <G transform={`rotate(${p.rotation || 0} ${w / 2} ${h / 2})`}>
                 <Rect width={w} height={h} fill="transparent" />
@@ -436,6 +416,30 @@ export default function FloorPlanCanvas({
           </G>
         );
       })}
+
+      {/* Heatmap overlay drawn ABOVE muted placements (matching web & PDF z-order) */}
+      <G clipPath={boundary?.walkable?`url(#${clipId})`:undefined}>
+        {heatmap?.grid
+          ? heatmap.grid.map((v, i) => {
+              const color = heatColor(heatmap.max > 0 ? v / heatmap.max : 0);
+              if (!color) return null;
+              const cx = i % heatmap.gx;
+              const cy = Math.floor(i / heatmap.gx);
+              return (
+                <Rect
+                  key={`h${i}`}
+                  x={cx * heatmap.cell * scale}
+                  y={cy * heatmap.cell * scale}
+                  width={heatmap.cell * scale}
+                  height={heatmap.cell * scale}
+                  fill={color}
+                  opacity={0.45}
+                />
+              );
+            })
+          : null}
+      </G>
+      {architecture&&<ArchitectureVenue boundary={boundary} scale={scale}/>}
 
       {/* Egress travel trace (fr5) — drawn above placements so the route stays visible */}
       {travelTrace && travelTrace.path.length > 1 ? (
@@ -497,9 +501,26 @@ export default function FloorPlanCanvas({
           })
         : null}
 
-      {/* Bottleneck marker (flow analytics) */}
+      {/* Bottleneck marker (flow analytics) — tappable to inspect zone timeline */}
       {bottleneck?.cell ? (
-        <G>
+        <G onPress={() => onSelectBottleneck?.(bottleneck.zone ?? null)}>
+          <Circle
+            cx={bottleneck.cell[0] * scale}
+            cy={bottleneck.cell[1] * scale}
+            r={22}
+            fill="transparent"
+          />
+          {bottleneckSelected ? (
+            <Circle
+              cx={bottleneck.cell[0] * scale}
+              cy={bottleneck.cell[1] * scale}
+              r={14}
+              fill="none"
+              stroke={colors.red}
+              strokeWidth={2}
+              opacity={0.7}
+            />
+          ) : null}
           <Circle
             cx={bottleneck.cell[0] * scale}
             cy={bottleneck.cell[1] * scale}

@@ -2294,6 +2294,14 @@ def _slug(name: str) -> str:
 # HELPERS
 # ========================================================================
 def _rule_to_response(r: FireCodeRule) -> dict:
+    from app.kb.router import RA9514_SOURCE_PATH, resolve_source_url
+
+    source_url = RA9514_SOURCE_PATH
+    articles = r.__dict__.get("articles")
+    if articles:
+        first_url = next((a.FrcA_SourceUrl for a in articles if getattr(a, "FrcA_SourceUrl", None)), None)
+        source_url = resolve_source_url(first_url)
+
     return {
         "Frcode_ID": r.Frcode_ID,
         "Frcode_Category": r.Frcode_Category,
@@ -2311,6 +2319,7 @@ def _rule_to_response(r: FireCodeRule) -> dict:
         "Frcode_Version": r.Frcode_Version,
         "Frcode_IsActive": r.Frcode_IsActive,
         "Frcode_UpdatedAt": r.Frcode_UpdatedAt.isoformat() if r.Frcode_UpdatedAt else None,
+        "Frcode_SourceUrl": source_url,
     }
 
 

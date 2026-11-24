@@ -507,6 +507,10 @@ export default function ProjectList() {
         <VersionHistoryModal
           project={viewingVersions}
           onClose={() => setViewingVersions(null)}
+          onRestored={(restored, fromNum) => {
+            setViewingVersions((prev) => (prev ? { ...prev, Proj_Version: restored.ProjV_Version } : prev));
+            toast.success(`Restored v${fromNum} as v${restored.ProjV_Version}.`);
+          }}
         />
       )}
     </div>

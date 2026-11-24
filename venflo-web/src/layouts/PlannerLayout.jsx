@@ -63,8 +63,8 @@ function IconMenu({ size = 20 }) {
 const tileIconMap = { layout: IconLayout, compliance: IconCompliance, analytics: IconAnalytics, sim: IconSim, share: IconShare };
 
 // Pages that keep the narrow workflow rail beside the main sidebar.
-const workflowPaths = ['editor', 'compliance', 'simulation', 'heatmap', 'share', 'review'];
-const railPaths = ['editor', 'compliance', 'simulation', 'heatmap', 'share'];
+const workflowPaths = ['editor', 'compliance', 'simulation', 'heatmap', 'flow-analytics', 'share', 'review'];
+const railPaths = ['editor', 'compliance', 'simulation', 'heatmap', 'flow-analytics', 'share'];
 
 const SIDEBAR_KEY = 'venflo-sidebar-collapsed';
 

@@ -34,6 +34,8 @@ type Props = NativeStackScreenProps<ProjectStackParamList, 'ShareProject'>;
 
 const PASSCODE_MIN = 4;
 const PASSCODE_MAX = 10;
+const digitsOnly = (value: string) => String(value ?? '').replace(/\D/g, '').slice(0, PASSCODE_MAX);
+const isValidNumericPasscode = (value: string) => /^\d{4,10}$/.test(value);
 
 const CARD_SHADOW: ViewStyle = {
   shadowColor: '#0E1740',
@@ -96,9 +98,10 @@ function PasscodeField({
       </AppText>
       <TextInput
         value={value}
-        onChangeText={onChangeText}
+        onChangeText={(text) => onChangeText(digitsOnly(text))}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
+        keyboardType="number-pad"
         autoCapitalize="none"
         autoCorrect={false}
         maxLength={PASSCODE_MAX}
@@ -235,17 +238,18 @@ export default function ShareProjectScreen({ route }: Props) {
     setGeneratingCode(true);
     try {
       const result = await shareApi.generatePasscode();
-      if (forExisting) setNewPasscode(result.passcode);
-      else setPasscode(result.passcode);
+      const cleaned = digitsOnly(result.passcode);
+      if (forExisting) setNewPasscode(cleaned);
+      else setPasscode(cleaned);
     } catch (err) {
       setBanner({ tone: 'error', message: err instanceof Error ? err.message : 'Could not generate a passcode. Try again.' });
     } finally { setGeneratingCode(false); }
   };
 
   const handleCreate = async () => {
-    const trimmed = passcode.trim();
-    if (trimmed && (trimmed.length < PASSCODE_MIN || trimmed.length > PASSCODE_MAX)) {
-      setBanner({ tone: 'error', message: `A passcode needs ${PASSCODE_MIN}–${PASSCODE_MAX} characters.` });
+    const trimmed = digitsOnly(passcode.trim());
+    if (trimmed && !isValidNumericPasscode(trimmed)) {
+      setBanner({ tone: 'error', message: `A passcode needs ${PASSCODE_MIN}–${PASSCODE_MAX} digits (numbers only).` });
       return;
     }
     setBusy(true);
@@ -345,9 +349,9 @@ export default function ShareProjectScreen({ route }: Props) {
   };
 
   const handleUpdatePasscode = () => {
-    const trimmed = newPasscode.trim();
-    if (trimmed.length < PASSCODE_MIN || trimmed.length > PASSCODE_MAX) {
-      setBanner({ tone: 'error', message: `A passcode needs ${PASSCODE_MIN}–${PASSCODE_MAX} characters.` });
+    const trimmed = digitsOnly(newPasscode.trim());
+    if (!isValidNumericPasscode(trimmed)) {
+      setBanner({ tone: 'error', message: `A passcode needs ${PASSCODE_MIN}–${PASSCODE_MAX} digits (numbers only).` });
       return;
     }
     return applyPasscode(trimmed);
@@ -435,10 +439,10 @@ export default function ShareProjectScreen({ route }: Props) {
           <View className={isLandscape ? 'flex-row items-end gap-3' : ''}>
             <View className="flex-1">
               <PasscodeField
-                label="New passcode (4–10 characters)"
+                label="New passcode (4–10 digits)"
                 value={newPasscode}
-                onChangeText={setNewPasscode}
-                placeholder="Type a new code"
+                onChangeText={(text) => setNewPasscode(digitsOnly(text))}
+                placeholder="Type a numeric code"
               />
             </View>
             <View className={isLandscape ? '' : 'mt-3'}>
@@ -549,9 +553,9 @@ export default function ShareProjectScreen({ route }: Props) {
                     <View className={isLandscape ? 'flex-row items-end gap-3' : ''}>
                       <View className="flex-1">
                         <PasscodeField
-                          label="Passcode (optional, 4–10 characters)"
+                          label="Passcode (optional, 4–10 digits)"
                           value={passcode}
-                          onChangeText={setPasscode}
+                          onChangeText={(text) => setPasscode(digitsOnly(text))}
                           placeholder="Leave blank for an open link"
                         />
                       </View>
@@ -567,7 +571,7 @@ export default function ShareProjectScreen({ route }: Props) {
                     </View>
 
                     <AppText tone="soft" className="my-2 text-[12px] leading-5" style={{ color: '#4B5563' }}>
-                      Generate an 8-character code or enter your own. Keep it to share with your reviewers.
+                      Generate an 8-digit code or enter your own numbers. Keep it to share with your reviewers.
                     </AppText>
 
                     <ActionButton

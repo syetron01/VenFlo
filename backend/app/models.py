@@ -334,6 +334,7 @@ class FlowAnalyticsReport(Base):
     Far_Aset                = Column("Far_Aset", Float, nullable=True, quote=False)
     Far_CrowdReachPercent   = Column("Far_CrowdReachPercent", Float, nullable=True, quote=False)
     Far_Bottleneck          = Column("Far_Bottleneck", JSONB, nullable=True, quote=False)
+    Far_Payload             = Column("Far_Payload", JSONB, nullable=True, quote=False)
 
     simulation  = relationship("SimulationRun", back_populates="flow_analytics")
     shared_links = relationship("SharedLink", back_populates="flow_report")
@@ -600,5 +601,39 @@ class PaymentTransaction(Base):
 
     user         = relationship("User")
     subscription = relationship("Subscription", back_populates="transactions")
+
+
+# ============================================================================
+# 25. PROJECT & USER GUIDELINE ITEM PROGRESS
+# ============================================================================
+class ProjectGuidelineItem(Base):
+    __tablename__ = "projectguidelineitem"
+
+    PrjGI_ID        = Column("PrjGI_ID", Integer, primary_key=True, autoincrement=True, quote=False)
+    Proj_ID         = Column("Proj_ID", Integer, ForeignKey('project.Proj_ID', ondelete="CASCADE"), nullable=False, quote=False)
+    CmpI_ID         = Column("CmpI_ID", Integer, ForeignKey('guidelineitem.CmpI_ID', ondelete="CASCADE"), nullable=False, quote=False)
+    PrjGI_Done      = Column("PrjGI_Done", Boolean, nullable=False, default=False, quote=False)
+    PrjGI_UpdatedAt = Column("PrjGI_UpdatedAt", DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), quote=False)
+
+    project = relationship("Project")
+    item    = relationship("GuidelineItem")
+
+    __table_args__ = (UniqueConstraint("Proj_ID", "CmpI_ID"),)
+
+
+class UserGuidelineItem(Base):
+    __tablename__ = "userguidelineitem"
+
+    UsrGI_ID        = Column("UsrGI_ID", Integer, primary_key=True, autoincrement=True, quote=False)
+    User_ID         = Column("User_ID", Integer, ForeignKey('User.User_ID', ondelete="CASCADE"), nullable=False, quote=False)
+    CmpI_ID         = Column("CmpI_ID", Integer, ForeignKey('guidelineitem.CmpI_ID', ondelete="CASCADE"), nullable=False, quote=False)
+    UsrGI_Done      = Column("UsrGI_Done", Boolean, nullable=False, default=False, quote=False)
+    UsrGI_UpdatedAt = Column("UsrGI_UpdatedAt", DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), quote=False)
+
+    user = relationship("User")
+    item = relationship("GuidelineItem")
+
+    __table_args__ = (UniqueConstraint("User_ID", "CmpI_ID"),)
+
 
 

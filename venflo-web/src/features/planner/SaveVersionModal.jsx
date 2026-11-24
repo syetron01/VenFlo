@@ -58,7 +58,7 @@ export default function SaveVersionModal({ projectId, projectName, onClose, onSa
            className="relative z-10 max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
-            <h2 id="save-version-title" className="text-[16px] font-bold text-venflo-text">Save version</h2>
+            <h2 id="save-version-title" className="text-[16px] font-bold text-venflo-text">Save Version</h2>
             <p className="mt-0.5 text-[12px] text-venflo-text-soft">
               {preview ? `v${preview.version} of ${projectName}` : projectName}
             </p>
@@ -68,6 +68,10 @@ export default function SaveVersionModal({ projectId, projectName, onClose, onSa
             ✕
           </button>
         </div>
+
+        <p className="mb-4 rounded-lg border border-venflo-blue/15 bg-venflo-blue-tint/40 px-3 py-2 text-[12px] leading-relaxed text-venflo-text-soft">
+          Your layout auto-saves continuously. Save a version to record this layout and compliance score in Version History so you can compare or restore it later.
+        </p>
 
         {error && (
           <p role="alert" className="mb-4 rounded-lg border border-venflo-red/25 bg-venflo-red-tint p-3 text-[12.5px] font-semibold text-venflo-red">
@@ -130,7 +134,7 @@ export default function SaveVersionModal({ projectId, projectName, onClose, onSa
         <div className="mt-6 flex flex-wrap items-center gap-2">
           <button onClick={save} disabled={!canSave}
                   className="rounded-lg bg-venflo-blue px-5 py-2.5 text-[13px] font-bold text-white hover:bg-venflo-blue-light disabled:opacity-50">
-            {busy ? 'Saving…' : 'Save version'}
+            {busy ? 'Saving…' : 'Save Version'}
           </button>
           <button onClick={onClose} disabled={busy}
                   className="rounded-lg border border-venflo-border px-4 py-2.5 text-[13px] font-semibold text-venflo-text hover:bg-venflo-gray-50 disabled:opacity-50">

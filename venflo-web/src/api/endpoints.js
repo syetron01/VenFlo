@@ -82,6 +82,9 @@ export const projectApi = {
   // is Premium-enforced server-side.
   previewVersions: (id) => apiFetch(`/projects/${id}/versions/preview`),
 
+  restoreVersion: (id, versionNum) =>
+    apiFetch(`/projects/${id}/versions/${versionNum}/restore`, { method: 'POST' }),
+
   createVersion: (id, note) =>
     apiFetch(`/projects/${id}/versions`, { method: 'POST', body: { note: note || null } }),
 
@@ -270,10 +273,18 @@ export const assistantApi = {
   // coordinate the assistant ever receives, and it comes from the planner.
   // `previous` is the last turn's parsed command, so "add two more" knows what
   // "more" means; the server keeps no session of its own.
-  chat: (projId, { message, history = [], focus = null, previous = null, screen = null, preview = false }) =>
-    apiFetch(`/assistant/projects/${projId}/chat`, {
-      method: 'POST', body: { message, history, focus, previous, screen, preview },
-    }),
+  chat: (projId, {
+    message, history = [], focus = null, previous = null, screen = null,
+    preview = false, approve, proposal_id, layout_fingerprint,
+  }) => {
+    const body = { message, history, focus, previous, screen, preview };
+    if (approve !== undefined) body.approve = approve;
+    if (proposal_id !== undefined) body.proposal_id = proposal_id;
+    if (layout_fingerprint !== undefined) body.layout_fingerprint = layout_fingerprint;
+    return apiFetch(`/assistant/projects/${projId}/chat`, {
+      method: 'POST', body,
+    });
+  },
 
   // Reverses one turn using the inverse the server handed back with it.
   undo: (projId, undo) =>
@@ -298,10 +309,20 @@ export const kbApi = {
   // so the table cannot disagree with the engine that reads them.
   listOccupancyFactors: () => apiFetch('/kb/occupancy-factors'),
 
-  listGuidelines: () => apiFetch('/kb/guidelines'),
+  listGuidelines: (projId = null) =>
+    apiFetch(projId != null ? `/kb/guidelines?proj_id=${encodeURIComponent(projId)}` : '/kb/guidelines'),
 
-  toggleGuidelineItem: (stageId, itemId) =>
-    apiFetch(`/kb/guidelines/${stageId}/items/${itemId}`, { method: 'PATCH' }),
+  toggleGuidelineItem: (stageId, itemId, projId = null) =>
+    apiFetch(
+      `/kb/guidelines/${stageId}/items/${itemId}${projId != null ? `?proj_id=${encodeURIComponent(projId)}` : ''}`,
+      { method: 'PATCH' }
+    ),
+
+  downloadGuidelinesPdf: (projId = null, fallbackName = 'venflo-compliance-checklist.pdf') =>
+    apiDownload(
+      `/kb/guidelines/export${projId != null ? `?proj_id=${encodeURIComponent(projId)}` : ''}`,
+      fallbackName
+    ),
 };
 
 // ================================================================

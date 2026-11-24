@@ -575,26 +575,45 @@ async def auto_arrange(
 
     if apply and body and body.get("placements"):
         by_id = await _lock_current_canvas(proj_id, owner_id, inputs, db)
-        placements = []
+        updated_rows = []
         for item in body["placements"]:
-            pid = item.get("AsstP_ID") or item.get("id")
+            pid = item.get("AsstP_ID") if item.get("AsstP_ID") is not None else item.get("id")
             row = by_id.get(pid)
             if row is None:
                 continue
-            row.AsstP_X = item.get("AsstP_X", item.get("x"))
-            row.AsstP_Y = item.get("AsstP_Y", item.get("y"))
+            x_val = item.get("AsstP_X", item.get("x"))
+            y_val = item.get("AsstP_Y", item.get("y"))
+            if x_val is not None:
+                row.AsstP_X = float(x_val)
+            if y_val is not None:
+                row.AsstP_Y = float(y_val)
             if "AsstP_Rotation" in item or "rotation" in item:
-                row.AsstP_Rotation = item.get("AsstP_Rotation", item.get("rotation", 0))
-            placements.append(row)
-        await _flush_placements(db, placements)
-        notes = body.get("notes") or {"moved": len(placements)}
-        scored = [
-            {"id": p.AsstP_ID, "x": float(p.AsstP_X), "y": float(p.AsstP_Y),
-             "w": float(p.AsstP_Width or 1.5), "h": float(p.AsstP_Height or 1.5),
-             "rotation": float(p.AsstP_Rotation or 0),
-             "label": p.AsstP_Label, "category": "Furniture & Seating", "name": p.AsstP_Label}
-            for p in placements
-        ]
+                rot_val = item.get("AsstP_Rotation", item.get("rotation"))
+                if rot_val is not None:
+                    row.AsstP_Rotation = int(round(float(rot_val)))
+            updated_rows.append(row)
+        await _flush_placements(db, updated_rows)
+        notes = body.get("notes") or {"moved": len(updated_rows)}
+        placements = [by_id[orig["id"]] for orig in inputs["placements"] if orig["id"] in by_id]
+        seen_ids = {p.AsstP_ID for p in placements}
+        for row in by_id.values():
+            if row.AsstP_ID not in seen_ids:
+                placements.append(row)
+        scored = []
+        for orig in inputs["placements"]:
+            row = by_id.get(orig["id"])
+            scored.append({
+                "id": orig["id"],
+                "asset_id": orig.get("asset_id"),
+                "x": float(row.AsstP_X) if row is not None else float(orig["x"]),
+                "y": float(row.AsstP_Y) if row is not None else float(orig["y"]),
+                "w": float(row.AsstP_Width) if (row is not None and row.AsstP_Width is not None) else float(orig["w"]),
+                "h": float(row.AsstP_Height) if (row is not None and row.AsstP_Height is not None) else float(orig["h"]),
+                "rotation": float(row.AsstP_Rotation or 0) if row is not None else float(orig.get("rotation") or 0),
+                "label": (row.AsstP_Label if row is not None and row.AsstP_Label else orig.get("label", "")),
+                "category": orig.get("category") or "Furniture & Seating",
+                "name": orig.get("name") or orig.get("label") or "",
+            })
     else:
         # Direct execution and legacy apply requests both run the solver.
         placements, scored, notes = await _arrange_canvas(proj_id, owner_id, inputs, db, started_at)

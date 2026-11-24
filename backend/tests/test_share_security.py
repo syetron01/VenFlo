@@ -10,6 +10,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from pydantic import ValidationError  # noqa: E402
+import pytest  # noqa: E402
+
+from app.share.router import ShareCreate, SharePasscodeUpdate  # noqa: E402
 from app.share.security import (  # noqa: E402
     generate_token,
     generate_passcode,
@@ -18,12 +22,23 @@ from app.share.security import (  # noqa: E402
 )
 
 
-def test_generated_passcodes_are_distinct_phone_friendly_and_hashable():
+def test_generated_passcodes_are_distinct_numeric_and_hashable():
     codes = {generate_passcode() for _ in range(100)}
     assert len(codes) == 100
-    assert all(len(code) == 8 and set(code) <= set('ABCDEFGHJKLMNPQRSTUVWXYZ23456789') for code in codes)
+    assert all(len(code) == 8 and set(code) <= set('0123456789') for code in codes)
     code = codes.pop()
     assert verify_passcode(code, hash_passcode(code))
+
+
+def test_share_passcode_schemas_reject_letters_and_accept_digits():
+    assert ShareCreate(passcode=None).passcode is None
+    assert ShareCreate(passcode="1234").passcode == "1234"
+    assert SharePasscodeUpdate(passcode="0987654321").passcode == "0987654321"
+    for bad in ("abcd", "12ab", "ABCD2345", "12-34"):
+        with pytest.raises(ValidationError):
+            ShareCreate(passcode=bad)
+        with pytest.raises(ValidationError):
+            SharePasscodeUpdate(passcode=bad)
 
 
 class TestTokens:

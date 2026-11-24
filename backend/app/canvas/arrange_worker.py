@@ -6,6 +6,7 @@ import pickle
 import subprocess
 import sys
 import time
+import traceback
 from contextlib import redirect_stdout, suppress
 from pathlib import Path
 from threading import Event, Lock, Timer
@@ -127,6 +128,11 @@ def _run_process(mode, project_id, inputs, started_at, generation):
         # Both ends are our own Python processes. The payload is assembled from
         # application data, never unpickled from a request or external source.
         result = _exchange(_worker, (mode, project_id, inputs, generation), remaining)
+        if isinstance(result, tuple) and len(result) == 2 and result[0] == "__worker_error__":
+            _discard_worker()
+            logger.error("Auto-Arrange %s calculation raised in worker for project %s:\n%s",
+                         mode, project_id, result[1])
+            raise HTTPException(500, "Auto-Arrange could not complete. Please try again.")
         _close_when_idle()
         return result
     except TimeoutError:
@@ -185,9 +191,13 @@ if __name__ == "__main__":
             break
         # The subprocess also exits on its own if the API dies mid-calculation.
         faulthandler.dump_traceback_later(TIME_LIMIT_SECONDS + 1, exit=True)
-        with redirect_stdout(sys.stderr):
-            result = _calculate(*request)
+        try:
+            with redirect_stdout(sys.stderr):
+                result = _calculate(*request)
+        except Exception:
+            result = ("__worker_error__", traceback.format_exc())
+        finally:
+            faulthandler.cancel_dump_traceback_later()
         pickle.dump(result, output)
         output.flush()
-        faulthandler.cancel_dump_traceback_later()
         del request, result

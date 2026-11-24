@@ -9,6 +9,8 @@ const initialState = {
   applyResults: {},
   // Ids that arrived in the most recent poll — drives the arrival animation.
   latestIds: [],
+  pendingReadIds: [],
+  acknowledgedIds: [],
   status: 'idle',
   error: null,
 };
@@ -59,12 +61,20 @@ export const reportLayoutExitAsync = createAsyncThunk(
 
 export const markReadAsync = createAsyncThunk(
   'notifications/markReadAsync',
-  async (notifId, { rejectWithValue }) => {
+  async (arg, { rejectWithValue, dispatch, getState }) => {
+    const notifId = typeof arg === 'object' && arg !== null ? arg.notifId : arg;
+    const existing = getState()?.notifications?.notifications?.find((n) => n.Notif_ID === notifId);
+    const isRegulatory = (typeof arg === 'object' && arg !== null ? arg.isRegulatory : false)
+      || existing?.Notif_Kind === 'regulatory'
+      || existing?.Notif_Type === 'regulatory';
     try {
-      await notificationApi.markRead(notifId);
-      return notifId;
+      const updated = await notificationApi.markRead(notifId);
+      if (isRegulatory || updated?.Notif_Type === 'regulatory') {
+        dispatch(fetchRules());
+      }
+      return { notifId, updated };
     } catch (err) {
-      return rejectWithValue(err.message);
+      return rejectWithValue(err.message || 'Could not acknowledge notification.');
     }
   }
 );
@@ -141,7 +151,10 @@ const notificationSlice = createSlice({
       .addCase(fetchNotifications.fulfilled, (state, action) => {
         const previous = state.notifications;
         state.status = 'succeeded';
-        state.notifications = action.payload;
+        const pendingSet = new Set(state.pendingReadIds);
+        state.notifications = action.payload.map((n) => (
+          pendingSet.has(n.Notif_ID) ? { ...n, Notif_IsRead: true, Notif_ReadFlag: true } : n
+        ));
         // Which rows are new to this session, so the list can animate only the
         // arrivals instead of replaying everything on each poll. Empty on the
         // first load: the whole list is not "new".
@@ -158,20 +171,44 @@ const notificationSlice = createSlice({
         state.status = 'failed';
         state.error = action.payload || 'Failed to load notifications';
       })
+      .addCase(markReadAsync.pending, (state, action) => {
+        const arg = action.meta.arg;
+        const notifId = typeof arg === 'object' && arg !== null ? arg.notifId : arg;
+        if (!state.pendingReadIds.includes(notifId)) state.pendingReadIds.push(notifId);
+        state.error = null;
+      })
       .addCase(markReadAsync.fulfilled, (state, action) => {
-        const n = state.notifications.find((n) => n.Notif_ID === action.payload);
-        if (n) n.Notif_IsRead = true;
+        const { notifId } = action.payload;
+        state.pendingReadIds = state.pendingReadIds.filter((id) => id !== notifId);
+        if (!state.acknowledgedIds.includes(notifId)) state.acknowledgedIds.push(notifId);
+        const n = state.notifications.find((item) => item.Notif_ID === notifId);
+        if (n) {
+          n.Notif_IsRead = true;
+          n.Notif_ReadFlag = true;
+        }
+      })
+      .addCase(markReadAsync.rejected, (state, action) => {
+        const arg = action.meta.arg;
+        const notifId = typeof arg === 'object' && arg !== null ? arg.notifId : arg;
+        state.pendingReadIds = state.pendingReadIds.filter((id) => id !== notifId);
+        state.error = action.payload || 'Could not update notification.';
       })
       .addCase(markAllReadAsync.fulfilled, (state) => {
-        state.notifications.forEach((n) => { n.Notif_IsRead = true; });
+        state.notifications.forEach((n) => {
+          n.Notif_IsRead = true;
+          n.Notif_ReadFlag = true;
+        });
       })
       .addCase(deleteNotificationAsync.fulfilled, (state, action) => {
         state.notifications = state.notifications.filter((n) => n.Notif_ID !== action.payload);
       })
       .addCase(applyRegulatoryAsync.fulfilled, (state, action) => {
         const { notifId, applied, results, new_critical: newCritical } = action.payload;
-        const n = state.notifications.find((n) => n.Notif_ID === notifId);
-        if (n) n.Notif_IsRead = true;   // applying acknowledges the update
+        const n = state.notifications.find((item) => item.Notif_ID === notifId);
+        if (n) {
+          n.Notif_IsRead = true;
+          n.Notif_ReadFlag = true;   // applying acknowledges the update
+        }
         state.applyResults[notifId] = { applied, results, newCritical };
       });
   },

@@ -32,8 +32,8 @@ def generate_token() -> str:
 
 
 def generate_passcode() -> str:
-    """Eight phone-friendly characters, sampled with the OS random source."""
-    return "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
+    """Eight numeric digits, sampled with the OS random source."""
+    return "".join(secrets.choice("0123456789") for _ in range(8))
 
 
 def hash_passcode(passcode: str) -> str:

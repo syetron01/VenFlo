@@ -48,7 +48,7 @@ const initialState: ProjectState = {
 
 export const fetchProjects = createAsyncThunk(
   'projects/fetchProjects',
-  async (params: { status?: string; search?: string } | undefined, { rejectWithValue }) => {
+  async (params: { status?: string; search?: string; sort?: string } | undefined, { rejectWithValue }) => {
     try {
       const data = await projectApi.list({ limit: 100, ...(params || {}) });
       return data.items.map(normalizeProject);

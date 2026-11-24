@@ -111,20 +111,22 @@ export default function ResponderBrief() {
             className="rb-code"
             type="text"
             inputMode="numeric"
+            pattern="[0-9]*"
             autoComplete="off"
             autoFocus
             maxLength={10}
+            placeholder="4–10 digits"
             value={passcode}
-            onChange={(e) => setPasscode(e.target.value)}
+            onChange={(e) => setPasscode(String(e.target.value ?? '').replace(/\D/g, '').slice(0, 10))}
             aria-invalid={error ? 'true' : undefined}
             aria-describedby={error ? 'rb-passcode-error' : undefined}
           />
           {error && <p className="rb-gate-error" id="rb-passcode-error" role="alert">{error}</p>}
 
-          <button type="submit" className="rb-btn" disabled={submitting || passcode.length < 4}>
+          <button type="submit" className="rb-btn" disabled={submitting || !/^\d{4,10}$/.test(passcode)}>
             {submitting ? 'Checking…' : 'Open the layout'}
           </button>
-          {passcode.length < 4 && <p className="rb-hint">The code is at least 4 characters.</p>}
+          {!/^\d{4,10}$/.test(passcode) && <p className="rb-hint">The code is 4–10 digits (numbers only).</p>}
         </form>
       </Shell>
     );

@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useState, useEffect, useRef } from 'react';
+import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { fetchPlacementsAsync } from '../../store/projectSlice';
 import {
@@ -25,6 +25,8 @@ const EMPTY_RUNS = [];
 
 export default function FlowAnalytics() {
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
+  const requestedRunId = searchParams.get('run');
   const dispatch = useDispatch();
   const { currentUser } = useSelector((state) => state.auth);
   const dtPrefs = useDateTimePrefs();
@@ -39,7 +41,13 @@ export default function FlowAnalytics() {
   const hasCachedRuns = runs[id] !== undefined;
   const hasCachedPlacements = placements[id] !== undefined;
 
-  const [runId, setRunId] = useState(() => projectRuns[0]?.Sim_ID ?? null);
+  const [runId, setRunId] = useState(() => {
+    if (requestedRunId) {
+      const match = projectRuns.find((r) => String(r.Sim_ID) === String(requestedRunId));
+      if (match) return match.Sim_ID;
+    }
+    return projectRuns[0]?.Sim_ID ?? null;
+  });
   const [heatmapOn, setHeatmapOn] = useState(true);
   const [tab, setTab] = useState('stats');
   const [showExport, setShowExport] = useState(false);
@@ -95,19 +103,38 @@ export default function FlowAnalytics() {
     };
   }, [id, activeJob?.id, activeJob?.status, dispatch]);
 
-  /* ---- Auto-select the latest run ---- */
+  /* ---- Auto-select requested ?run= or the latest run ---- */
+  const appliedQueryRunRef = useRef(null);
   useEffect(() => {
+    if (requestedRunId && appliedQueryRunRef.current !== requestedRunId) {
+      const match = projectRuns.find((r) => String(r.Sim_ID) === String(requestedRunId));
+      if (match) {
+        appliedQueryRunRef.current = requestedRunId;
+        setRunId(match.Sim_ID);
+        return;
+      }
+    }
     if (projectRuns.length > 0 && !projectRuns.some((r) => String(r.Sim_ID) === String(runId))) {
       setRunId(projectRuns[0].Sim_ID);
     } else if (projectRuns.length === 0 && runId != null) {
       setRunId(null);
     }
-  }, [projectRuns, runId]);
+  }, [projectRuns, runId, requestedRunId]);
 
-  /* ---- Fetch analytics for the selected run ---- */
+  /* ---- Fetch analytics for the selected run (reconcile stale flag with server once) ---- */
+  const verifiedStaleRef = useRef(new Set());
   useEffect(() => {
-    if (runId != null && analytics[runId] == null) {
+    if (runId == null) return;
+    const entry = analytics[runId];
+    if (entry == null) {
       dispatch(fetchAnalyticsAsync({ runId }));
+      return;
+    }
+    if (entry.stale && !verifiedStaleRef.current.has(runId)) {
+      verifiedStaleRef.current.add(runId);
+      dispatch(fetchAnalyticsAsync({ runId }));
+    } else if (entry.stale === false) {
+      verifiedStaleRef.current.delete(runId);
     }
   }, [runId, analytics, dispatch]);
 

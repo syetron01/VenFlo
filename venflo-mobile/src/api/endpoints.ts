@@ -78,10 +78,11 @@ export const authApi = {
 };
 
 export const projectApi = {
-  list: (params: { status?: string; search?: string; page?: number; limit?: number } = {}) => {
+  list: (params: { status?: string; search?: string; sort?: string; page?: number; limit?: number } = {}) => {
     const q = new URLSearchParams();
     if (params.status) q.set('status', params.status);
     if (params.search) q.set('search', params.search);
+    if (params.sort) q.set('sort', params.sort);
     if (params.page) q.set('page', String(params.page));
     if (params.limit) q.set('limit', String(params.limit));
     const qs = q.toString();
@@ -205,10 +206,20 @@ export const kbApi = {
 
   listOccupancyFactors: () => apiFetch<OccupancyFactorOut[]>('/kb/occupancy-factors'),
 
-  listGuidelines: () => apiFetch<GuidelineStageOut[]>('/kb/guidelines'),
+  listGuidelines: (projId?: number | null) =>
+    apiFetch<GuidelineStageOut[]>(projId != null ? `/kb/guidelines?proj_id=${projId}` : '/kb/guidelines'),
 
-  toggleGuidelineItem: (stageId: number, itemId: number) =>
-    apiFetch<GuidelineItemOut>(`/kb/guidelines/${stageId}/items/${itemId}`, { method: 'PATCH' }),
+  toggleGuidelineItem: (stageId: number, itemId: number, projId?: number | null) =>
+    apiFetch<GuidelineItemOut>(
+      `/kb/guidelines/${stageId}/items/${itemId}${projId != null ? `?proj_id=${projId}` : ''}`,
+      { method: 'PATCH' }
+    ),
+
+  downloadGuidelinesPdf: (projId?: number | null, filename = 'venflo-compliance-checklist.pdf') =>
+    downloadToCache(
+      `/kb/guidelines/export${projId != null ? `?proj_id=${projId}` : ''}`,
+      filename
+    ),
 };
 
 export const shareApi = {

@@ -15,8 +15,8 @@ export default function SettingsStack() {
   return (
     <Stack.Navigator screenOptions={{ headerTintColor: palette.blue }}>
       <Stack.Screen name="SettingsHome" component={SettingsHomeScreen} options={{ headerShown: false }} />
-      <Stack.Screen name="Profile" component={ProfileScreen} options={{ title: 'Profile' }} />
-      <Stack.Screen name="Preferences" component={PreferencesScreen} options={{ title: 'Preferences' }} />
+      <Stack.Screen name="Profile" component={ProfileScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="Preferences" component={PreferencesScreen} options={{ headerShown: false }} />
       <Stack.Screen name="BillingOverview" component={BillingOverviewScreen} options={{ title: 'Billing & Plan' }} />
       <Stack.Screen name="BillingCheckout" component={BillingCheckoutScreen} options={{ title: 'Purchase Premium' }} />
     </Stack.Navigator>

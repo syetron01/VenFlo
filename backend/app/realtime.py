@@ -26,7 +26,6 @@ router = APIRouter()
 def layout_signature(inputs):
     from app.simulation.flow_canvas import layout_from_inputs
     inputs = {**inputs, 'placements': sorted(inputs.get('placements', []), key=lambda p: str(p.get('id', '')))}
-    inputs = {**inputs, 'placements': sorted(inputs.get('placements', []), key=lambda p: str(p.get('id', '')))}
     layout = layout_from_inputs(inputs)
     for placement in layout.get('placements', []):
         for key in ('artwork_image', 'artwork_key', 'color', 'label', 'name'):
@@ -42,6 +41,7 @@ class ProjectStreams:
         self.clients = {}
         self.locks = {}
         self.snapshots = {}
+        self.layout_snapshots = {}
         self.sequence = 0
 
     async def broadcast(self, project_id, event):
@@ -67,12 +67,34 @@ class ProjectStreams:
                     AssetPlacement.Proj_ID == project_id).order_by(AssetPlacement.AsstP_ID))).scalars().all()
                 snapshot = {'project': _project_to_response(project),
                             'placements': [_placement_to_response(row) for row in rows]}
+                layout_only = {
+                    'venue_type_id': project.Vntyp_ID,
+                    'custom_dimensions': project.Proj_CustomDimensions,
+                    'occupancy': project.Proj_Occupancy,
+                    'occupancy_class': project.Proj_OccupancyClass,
+                    'placements': [
+                        {
+                            'id': row.AsstP_ID,
+                            'asset_id': row.Asset_ID,
+                            'x': float(row.AsstP_X),
+                            'y': float(row.AsstP_Y),
+                            'w': float(row.AsstP_Width) if row.AsstP_Width is not None else None,
+                            'h': float(row.AsstP_Height) if row.AsstP_Height is not None else None,
+                            'rotation': row.AsstP_Rotation,
+                        }
+                        for row in rows
+                    ],
+                }
             digest = json.dumps(snapshot, sort_keys=True, default=str)
+            layout_digest = json.dumps(layout_only, sort_keys=True, default=str)
             previous = self.snapshots.get(project_id)
+            previous_layout = self.layout_snapshots.get(project_id)
+            layout_changed = previous_layout is not None and previous_layout != layout_digest
             if force or previous != digest:
                 self.snapshots[project_id] = digest
+                self.layout_snapshots[project_id] = layout_digest
                 await self.broadcast(project_id, {'type': 'project.snapshot', **snapshot,
-                    'actor': actor, 'layout_changed': previous is not None and previous != digest})
+                    'actor': actor, 'layout_changed': layout_changed})
 
 
 streams = ProjectStreams()

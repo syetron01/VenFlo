@@ -135,7 +135,7 @@ async def notify_simulation_complete(db: AsyncSession, user_id: int, project_id:
         Notif_Severity="info",
         Notif_Message=f"{project_name}: {message}",
         Notif_Action="View Results",
-        Notif_ActionLink=f"/planner/projects/{project_id}/flow-analytics?run={run_id}",
+        Notif_ActionLink=f"/planner/projects/{project_id}/heatmap?run={run_id}",
         Notif_Meta={"project_id": project_id, "project_name": project_name,
                     "run_id": run_id, "scenario": scenario,
                     "population": population, "metrics": metrics},

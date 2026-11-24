@@ -13,9 +13,9 @@ import logging
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
-from app.models import Project, ProjectVersion
+from app.models import Asset, AssetPlacement, Project, ProjectVersion, VenueType
 from app.system_log import write_log
 
 logger = logging.getLogger(__name__)
@@ -312,6 +312,167 @@ async def create_version(project, db, actor_id, note=None, *, initial=False,
     write_log(db, severity="info", module="Projects", event="Project version saved",
               source=actor_id, subject=project.Owner_ID,
               detail=f"'{project.Proj_Name}' — v{next_number}: {changes}")
+    await db.commit()
+    await db.refresh(row)
+    return row
+
+
+def custom_dimensions_from_snapshot(snapshot, existing_custom=None):
+    """Build a Project.Proj_CustomDimensions payload from a frozen snapshot.
+
+    Pure helper used by `restore_version`. Preserves non-geometric editor
+    metadata (such as an uploaded underlay reference) while completely
+    replacing geometric fields so stale floorplans or openings cannot linger.
+    """
+    geom = (snapshot or {}).get("geometry") or {}
+    custom = {}
+    if isinstance(existing_custom, dict) and existing_custom.get("underlay") is not None:
+        custom["underlay"] = existing_custom["underlay"]
+    custom.update({
+        "width": float(geom["width"]),
+        "height": float(geom["height"]),
+        "doors": list(geom.get("doors") or []),
+        "windows": list(geom.get("windows") or []),
+        "columns": list(geom.get("columns") or []),
+        "partitions": list(geom.get("partitions") or []),
+        "boundary": geom.get("boundary") or {"kind": "rectangular"},
+        "geometry_source": geom.get("geometry_source", "default"),
+        "geometry_limitations": list(geom.get("geometry_limitations") or []),
+    })
+    if geom.get("floorplan") is not None:
+        custom["floorplan"] = geom["floorplan"]
+    return custom
+
+
+async def restore_version(project, version_number, db, actor_id):
+    """Restore a project's layout to a previously saved version snapshot.
+
+    Non-destructive: replaces live geometry, occupancy, and placements with the
+    target snapshot, re-evaluates compliance, and records a new version row
+    (v{N+1}) noting which version was restored. Commits in one transaction.
+    """
+    from app.compliance.router import apply_check_state, evaluate_layout, load_engine_inputs
+
+    await db.execute(
+        select(Project.Proj_ID)
+        .where(Project.Proj_ID == project.Proj_ID)
+        .with_for_update()
+    )
+
+    target = (await db.execute(
+        select(ProjectVersion)
+        .where(
+            ProjectVersion.Proj_ID == project.Proj_ID,
+            ProjectVersion.ProjV_Version == version_number,
+        )
+        .limit(1)
+    )).scalar_one_or_none()
+    if target is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Version v{version_number} was not found for this project.",
+        )
+
+    target_snapshot = _parsed(target.ProjV_Snapshot)
+    if not isinstance(target_snapshot, dict) or not isinstance(target_snapshot.get("geometry"), dict):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Version v{version_number} does not contain a restorable layout snapshot.",
+        )
+
+    geom = target_snapshot["geometry"]
+    if geom.get("width") is None or geom.get("height") is None:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Version v{version_number} does not contain valid room dimensions.",
+        )
+
+    latest = (await db.execute(
+        select(ProjectVersion)
+        .where(ProjectVersion.Proj_ID == project.Proj_ID)
+        .order_by(ProjectVersion.ProjV_Version.desc())
+        .limit(1)
+    )).scalar_one_or_none()
+
+    # Restore project-level geometry & metadata.
+    existing_custom = _parsed(project.Proj_CustomDimensions)
+    project.Proj_CustomDimensions = custom_dimensions_from_snapshot(target_snapshot, existing_custom)
+    project.Proj_Occupancy = target_snapshot.get("occupancy")
+    project.Proj_OccupancyClass = target_snapshot.get("occupancy_class")
+
+    snap_vntyp = geom.get("venue_type_id")
+    if snap_vntyp is not None:
+        vt = await db.get(VenueType, snap_vntyp)
+        project.Vntyp_ID = snap_vntyp if vt is not None else None
+    else:
+        project.Vntyp_ID = None
+
+    # Replace asset placements with those frozen in the snapshot.
+    snap_placements = list(target_snapshot.get("placements") or [])
+    requested_asset_ids = {p.get("asset_id") for p in snap_placements if p.get("asset_id") is not None}
+    valid_asset_ids = set()
+    if requested_asset_ids:
+        valid_asset_ids = set((await db.execute(
+            select(Asset.Asset_ID).where(Asset.Asset_ID.in_(requested_asset_ids))
+        )).scalars().all())
+
+    await db.execute(
+        delete(AssetPlacement).where(AssetPlacement.Proj_ID == project.Proj_ID)
+    )
+    skipped = 0
+    for p in snap_placements:
+        aid = p.get("asset_id")
+        if aid is None or aid not in valid_asset_ids:
+            skipped += 1
+            continue
+        db.add(AssetPlacement(
+            Proj_ID=project.Proj_ID,
+            Asset_ID=aid,
+            AsstP_X=float(p["x"]),
+            AsstP_Y=float(p["y"]),
+            AsstP_Rotation=int(round(float(p.get("rotation") or 0))),
+            AsstP_Width=float(p["width"]) if p.get("width") is not None else None,
+            AsstP_Height=float(p["height"]) if p.get("height") is not None else None,
+            AsstP_Label=p.get("label"),
+        ))
+
+    await db.flush()
+
+    inputs = await load_engine_inputs(project.Proj_ID, db)
+    summary, status = None, None
+    try:
+        violations, summary = evaluate_layout(project.Proj_ID, inputs)
+    except Exception:
+        logger.exception("version restore evaluation failed for project %s", project.Proj_ID)
+        violations, summary = None, None
+    if summary is not None:
+        status = status_from_violations(violations, summary)
+        await apply_check_state(project.Proj_ID, violations, summary, db)
+
+    new_snapshot = build_snapshot(project, inputs, summary, status)
+    next_number = next_version_number([latest.ProjV_Version] if latest else [])
+    changes = f"Restored from v{version_number}"
+    if skipped:
+        changes += f" · {skipped} unavailable catalog asset{'s' if skipped != 1 else ''} skipped"
+
+    row = ProjectVersion(
+        Proj_ID=project.Proj_ID,
+        ProjV_Version=next_number,
+        ProjV_SafetyCompliance=summary.get("score") if summary else None,
+        ProjV_Changes=changes,
+        ProjV_Snapshot=new_snapshot,
+    )
+    project.Proj_Version = next_number
+    db.add(row)
+    write_log(
+        db,
+        severity="info",
+        module="Projects",
+        event="Project version restored",
+        source=actor_id,
+        subject=project.Owner_ID,
+        detail=f"'{project.Proj_Name}' — restored v{version_number} as v{next_number}",
+    )
     await db.commit()
     await db.refresh(row)
     return row

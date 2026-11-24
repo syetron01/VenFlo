@@ -21,12 +21,13 @@ Security posture for the public routes:
 """
 
 import math
+import re
 import anyio
 from app.venue_geometry import structural_floor
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -63,11 +64,22 @@ router = APIRouter(prefix="/share", tags=["share"])
 # ========================================================================
 # SCHEMAS
 # ========================================================================
+def _validate_numeric_passcode(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not re.fullmatch(r"\d{4,10}", value):
+        raise ValueError("Passcode must be 4 to 10 digits (numbers only).")
+    return value
+
+
 class ShareCreate(BaseModel):
-    # 4-10 chars keeps it typeable on a phone during a site walk. Optional: an
-    # unlisted 43-character token is already a meaningful barrier, and a
-    # passcode a reviewer cannot enter is worse than none.
+    # 4-10 digits keeps it typeable on a numeric keypad during a site walk.
     passcode: str | None = Field(default=None, min_length=4, max_length=10)
+
+    @field_validator("passcode")
+    @classmethod
+    def check_numeric_passcode(cls, value: str | None) -> str | None:
+        return _validate_numeric_passcode(value)
 
 
 class ShareUnlock(BaseModel):
@@ -75,9 +87,14 @@ class ShareUnlock(BaseModel):
 
 
 class SharePasscodeUpdate(BaseModel):
-    # Same 4-10 constraint as creation. `null` removes the passcode and makes
-    # the link open again; an empty string is rejected.
+    # Same 4-10 digit constraint as creation. `null` removes the passcode and
+    # makes the link open again; an empty or non-numeric string is rejected.
     passcode: str | None = Field(default=None, min_length=4, max_length=10)
+
+    @field_validator("passcode")
+    @classmethod
+    def check_numeric_passcode(cls, value: str | None) -> str | None:
+        return _validate_numeric_passcode(value)
 
 
 class ShareOut(BaseModel):
@@ -556,7 +573,7 @@ async def _density_grid(link: SharedLink, db: AsyncSession, far: FlowAnalyticsRe
         far = result.scalar_one_or_none()
     if far is None:
         return None
-    payload = await anyio.to_thread.run_sync(load_run_payload, far.Sim_ID)
+    payload = await anyio.to_thread.run_sync(load_run_payload, far.Sim_ID, far.Far_Payload)
     heatmap = payload.get("heatmap")
     if not heatmap or len(heatmap.get("grid") or []) > MAX_DENSITY_CELLS:
         return None

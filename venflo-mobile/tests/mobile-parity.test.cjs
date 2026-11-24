@@ -152,7 +152,7 @@ test('mobile sharing generates a draft passcode and publishes it only on request
     } }) },
     '../../store/projectSlice': { fetchProject: id => id },
     '../../api/endpoints': { shareApi: {
-      list: async () => [], generatePasscode: async () => ({ passcode: 'ABCD2345' }),
+      list: async () => [], generatePasscode: async () => ({ passcode: '24681357' }),
       create: async (...args) => { calls.push(args); return { Shrlk_ID: 1, Shrlk_Token: 'tok', share_path: '/r/tok', has_passcode: true }; },
     } },
     '../../api/config': { WEB_BASE: 'https://venflo.example' },
@@ -165,15 +165,19 @@ test('mobile sharing generates a draft passcode and publishes it only on request
     '../../components/icons/Icons': { IconExport: 'IconExport', IconTrash: 'IconTrash' },
   }, { route: { params: { projectId: 7 } } });
   await settle(); share.render();
+  const passcodeField = share.find(node => node.props.label?.startsWith('Passcode ('));
+  passcodeField.props.onChangeText('ab12cd34');
+  share.render();
+  assert.equal(share.find(node => node.props.label?.startsWith('Passcode (')).props.value, '1234');
   await share.find(node => node.props.label === 'Generate random passcode').props.onPress();
   share.render();
-  assert.equal(share.find(node => node.props.label?.startsWith('Passcode (')).props.value, 'ABCD2345');
+  assert.equal(share.find(node => node.props.label?.startsWith('Passcode (')).props.value, '24681357');
   assert.equal(calls.length, 0);
   await share.find(node => node.props.label === 'Generate share link').props.onPress();
   share.render();
   assert.equal(calls[0][0], 7);
-  assert.equal(calls[0][1], 'ABCD2345');
-  assert.match(share.text(), /ABCD2345/);
+  assert.equal(calls[0][1], '24681357');
+  assert.match(share.text(), /24681357/);
   share.unmount();
 });
 
@@ -495,6 +499,7 @@ test('layout changes remove a displayed egress trace and mark the review stale',
     './ComplianceChat': { default: 'ComplianceChat' }, './AutoResolveSheet': { default: 'AutoResolveSheet' },
     './OccupancyReview': { default: 'OccupancyReview' }, './ComplianceReviews': { default: 'ComplianceReviews' },
     './FloatingFireCodeBot': { default: 'FloatingFireCodeBot' },
+    './ReferenceOverlayModal': { default: 'ReferenceOverlayModal' },
     '../../utils/datetime': { formatDateTime: () => 'today' },
     '../../utils/useDateTimePrefs': { useDateTimePrefs: () => ({}) },
     '../../utils/reportExport': {},
@@ -512,13 +517,11 @@ test('layout changes remove a displayed egress trace and mark the review stale',
 });
 
 test('a report chat citation opens its article, or the rule behind it', async () => {
-  const navigations = [];
-  const tabNav = { navigate: (...args) => navigations.push(args) };
   const state = {
     projects: { projects: [{ Proj_ID: 7, Proj_CustomDimensions: { width: 20, height: 15 } }], placements: { 7: [] }, assets: [], venueTypes: [] },
     compliance: { violationsByProject: { 7: [] }, lastCheckByProject: {}, rules: [{ Frcode_ID: 5, Frcode_Metric: 'Travel_Dist_Max' }] },
     auth: { currentUser: { User_Tier: 'premium' } },
-    kb: { articles: [], articlesStatus: 'succeeded' },
+    kb: { articles: [{ FrcA_ID: 41, FrcA_Title: 'Exit width' }], articlesStatus: 'succeeded' },
   };
   const thunk = (type) => (arg) => ({ type, arg });
   const stubs = Object.fromEntries(['ScoreBadge', 'EmptyState', 'ProjectShell', 'Banner', 'ProgressBar'].map((name) => [`../../components/${name}`, { default: name }]));
@@ -538,20 +541,32 @@ test('a report chat citation opens its article, or the rule behind it', async ()
     './ComplianceChat': { default: 'ComplianceChat' }, './AutoResolveSheet': { default: 'AutoResolveSheet' },
     './OccupancyReview': { default: 'OccupancyReview' }, './ComplianceReviews': { default: 'ComplianceReviews' },
     './FloatingFireCodeBot': { default: 'FloatingFireCodeBot' },
+    './ReferenceOverlayModal': { default: 'ReferenceOverlayModal' },
     '../../utils/datetime': { formatDateTime: () => 'today' },
     '../../utils/useDateTimePrefs': { useDateTimePrefs: () => ({}) },
     '../../utils/reportExport': {},
-  }, { route: { params: { projectId: 7 } }, navigation: { getParent: () => tabNav } });
+  }, { route: { params: { projectId: 7 } }, navigation: {} });
   const open = screen.find((node) => node.type === 'FloatingFireCodeBot').props.onOpenCitation;
   assert.equal(typeof open, 'function');
 
   open({ title: 'Exit width', article_id: 41, rule_id: 3 });
+  screen.render();
+  let modal = screen.find((node) => node.type === 'ReferenceOverlayModal');
+  assert.equal(modal.props.visible, true);
+  assert.equal(modal.props.article?.FrcA_ID, 41);
+
   open({ title: 'Travel distance', metric: 'Travel_Dist_Max' });
+  screen.render();
+  modal = screen.find((node) => node.type === 'ReferenceOverlayModal');
+  assert.equal(modal.props.visible, true);
+  assert.equal(modal.props.rule?.Frcode_ID, 5);
+
+  modal.props.onClose();
+  screen.render();
   open({ title: 'Unknown' });
-  assert.equal(JSON.stringify(navigations), JSON.stringify([
-    ['RegulationsTab', { screen: 'FireCodeArticle', params: { articleId: 41, projectId: 7 } }],
-    ['RegulationsTab', { screen: 'RegulationsHome', params: { focusRuleId: 5 } }],
-  ]));
+  screen.render();
+  modal = screen.find((node) => node.type === 'ReferenceOverlayModal');
+  assert.equal(modal.props.visible, false);
   screen.unmount();
 });
 

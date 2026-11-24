@@ -12,6 +12,7 @@ import CanvasInteractionOverlay from './CanvasInteractionOverlay';
 import AssetPlacementChat from './AssetPlacementChat';
 import layoutAiBot from '../../assets/layoutAIbot.png';
 import SaveVersionModal from '../planner/SaveVersionModal';
+import VersionHistoryModal from '../planner/VersionHistoryModal';
 import { resolveVenueGeometry, fitsVenue, nearestValidPlacement, pointInOutline, hasAssetCollision } from '../../utils/venueGeometry';
 import useVenueStructure from './useVenueStructure';
 import AssetSprite from './AssetSprite';
@@ -102,6 +103,7 @@ export default function LayoutEditor() {
   const [showAssetNames, setShowAssetNames] = useState(true);
   const [showClearModal, setShowClearModal] = useState(false);
   const [showSaveVersion, setShowSaveVersion] = useState(false);
+  const [showVersionHistory, setShowVersionHistory] = useState(false);
   const [versionToast, setVersionToast] = useState('');
   const cachedTab = getCachedEditorTab(id);
   const [rightTab, setRightTab] = useState(() => cachedTab?.rightTab || 'asset');
@@ -253,6 +255,7 @@ export default function LayoutEditor() {
   const [geometryNotice,setGeometryNotice]=useState('');
   const [selectedElement, setSelectedElement] = useState(null); // { kind: 'door'|'window', id }
   const bpTimerRef = useRef(null);
+  const pendingBlueprintRef = useRef(null);
   useEffect(() => {
     setCachedEditorTab(id, { rightTab, inspectorOpen, assetMode });
   }, [id, rightTab, inspectorOpen, assetMode]);
@@ -319,7 +322,7 @@ export default function LayoutEditor() {
   const zoom = view.zoom;
   const stagePos = { x: view.x, y: view.y };
   const handActive = panMode || spacePressed || isPanning;
-  const venueEditing=rightTab==='venue'&&!showClearModal&&!showSaveVersion&&!projectMenuOpen&&!editorLoad.blocked;
+  const venueEditing=rightTab==='venue'&&!showClearModal&&!showSaveVersion&&!showVersionHistory&&!projectMenuOpen&&!editorLoad.blocked;
   const relocateStrandedPlacements = (nextGeometry, skipIds = new Set()) => {
     const moved = [];
     for (const p of placementsRef.current) {
@@ -377,7 +380,24 @@ export default function LayoutEditor() {
       await dispatch(updateProjectAsync({projectId:Number(id),updates:{Proj_CustomDimensions:{...project.Proj_CustomDimensions,...next}}})).unwrap();
     }});
   venueControllerRef.current=venue;
-  const flushEditor=async()=>{if(!await venue.flush())return false;try{const creations=await Promise.all([...pendingDropJobs.current]);if(creations.some(action=>action.type.endsWith('/rejected')))return false;await placementSave.queue.flush();return true;}catch{return false;}};
+  const flushEditor=async()=>{
+    if(!await venue.flush())return false;
+    try{
+      if(bpTimerRef.current){
+        clearTimeout(bpTimerRef.current);
+        bpTimerRef.current=null;
+        const pendingBp=pendingBlueprintRef.current;
+        pendingBlueprintRef.current=null;
+        if(pendingBp&&project?.Proj_ID){
+          await dispatch(updateProjectAsync({projectId:Number(id),updates:{Proj_CustomDimensions:pendingBp}})).unwrap();
+        }
+      }
+      const creations=await Promise.all([...pendingDropJobs.current]);
+      if(creations.some(action=>action.type.endsWith('/rejected')))return false;
+      await placementSave.queue.flush();
+      return true;
+    }catch{return false;}
+  };
   useEffect(() => { assetSceneRef.current?.clearCache(); }, [projectPlacements, assets, hiddenLayers, selectedIds, showAssetNames]);
 
   useEffect(() => {
@@ -412,7 +432,10 @@ export default function LayoutEditor() {
 
   const persistBlueprint = (next) => {
     if (bpTimerRef.current) clearTimeout(bpTimerRef.current);
+    pendingBlueprintRef.current = next;
     bpTimerRef.current = setTimeout(() => {
+      bpTimerRef.current = null;
+      pendingBlueprintRef.current = null;
       dispatch(updateProjectAsync({ projectId: Number(id), updates: { Proj_CustomDimensions: next } }));
     }, 600);
   };
@@ -1130,6 +1153,7 @@ export default function LayoutEditor() {
         setAutoArrangeNotice({
           text: `Applied Auto-Arrange: ${autoArrangePreview.notes?.moved ?? moves.length} asset(s) adjusted with minimal movement.`,
           canUndo: moves.length > 0,
+          canVerify: true,
         });
         setAutoArrangePreview(null);
         setAutoArrangeStale(false);
@@ -1147,12 +1171,8 @@ export default function LayoutEditor() {
         // server never received, and the planner would have no way to tell
         // the improvement apart from one that is actually in force.
         setAutoArrangeError(message);
-        if (stale) {
-          setAutoArrangeStale(true);
-        } else {
-          setAutoArrangeApplied(false);
-          setAutoArrangeStale(true);
-        }
+        setAutoArrangeApplied(false);
+        setAutoArrangeStale(stale);
       }
     } finally {
       setAutoArrangeLoading(false);
@@ -1168,11 +1188,13 @@ export default function LayoutEditor() {
       const action = await dispatch(runCheckAsync(Number(id)));
       if (runCheckAsync.fulfilled.match(action)) {
         const failing = (action.payload.summary?.checks || []).filter((check) => check.status === 'fail');
+        const firstTitle = failing[0]?.title || failing[0]?.rule_title;
         setAutoArrangeNotice({
           text: failing.length
-            ? `Verified on the saved layout: ${failing.length} check${failing.length === 1 ? '' : 's'} still failing${failing[0]?.rule_title ? ` — ${failing[0].rule_title}` : ''}.`
+            ? `Verified on the saved layout: ${failing.length} check${failing.length === 1 ? '' : 's'} still failing${firstTitle ? ` — ${firstTitle}` : ''}.`
             : 'Verified on the saved layout: every clearance check passes.',
           canUndo: false,
+          canVerify: false,
         });
       } else {
         setAutoArrangeError('Could not verify the saved layout. Re-run the check from Constraint Analysis.');
@@ -1196,7 +1218,7 @@ export default function LayoutEditor() {
   useEffect(() => {
     const keydown = (event) => {
       if (editorLoad.blocked || !canvasContainerRef.current?.contains(document.activeElement) || isTypingTarget(event.target)
-        || showClearModal || showSaveVersion || projectMenuOpen || historyBusyRef.current || transformActiveRef.current) return;
+        || showClearModal || showSaveVersion || showVersionHistory || projectMenuOpen || historyBusyRef.current || transformActiveRef.current) return;
       const key = event.key.toLowerCase();
       if(venueEditing&&!['v','h','+','=','-','?','0','1','2'].includes(key))return;
       const command = event.ctrlKey || event.metaKey;
@@ -1278,6 +1300,20 @@ export default function LayoutEditor() {
     dispatch(fetchProjects());
     setShowSaveVersion(false);
     setVersionToast(`Saved v${version.ProjV_Version} to the version history.`);
+    setTimeout(() => setVersionToast(''), 3500);
+  };
+
+  const handleVersionRestored = async (restored, fromNum) => {
+    placementSave.queue.clear();
+    setSelectedId(null);
+    setSelectedElement(null);
+    dispatch(setProjectVersion({ projectId: Number(id), version: restored.ProjV_Version }));
+    await Promise.all([
+      dispatch(fetchProjects()),
+      dispatch(fetchPlacementsAsync(Number(id))),
+    ]);
+    setShowVersionHistory(false);
+    setVersionToast(`Restored v${fromNum} as v${restored.ProjV_Version}.`);
     setTimeout(() => setVersionToast(''), 3500);
   };
 
@@ -1408,7 +1444,17 @@ export default function LayoutEditor() {
               className="editor-project-trigger flex w-full items-center justify-between gap-4 rounded-xl border border-venflo-blue bg-venflo-blue px-4 py-3 text-left text-white shadow-sm hover:bg-venflo-blue-light">
               <span className="flex min-w-0 flex-col gap-[3px]">
                 <span className="truncate text-[18px] font-bold leading-tight text-white">{project.Proj_Name}</span>
-                <span className="text-[11px] font-semibold text-white/70">Layout Editor</span>
+                <span className="flex items-center gap-1.5 text-[11px] font-semibold text-white/75">
+                  <span>Layout Editor</span>
+                  <span aria-hidden="true">·</span>
+                  <span role="status" className={placementSave.error || (venue.dirty && venue.error) ? 'text-amber-200' : 'text-white/80'}>
+                    {placementSave.error || (venue.dirty && venue.error)
+                      ? 'Save failed'
+                      : placementSave.pending || (venue.dirty && venue.pending)
+                        ? 'Saving…'
+                        : 'Auto-saved'}
+                  </span>
+                </span>
               </span>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true" className={projectMenuOpen ? 'rotate-180 shrink-0' : 'shrink-0'}>
                 <path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
@@ -1416,8 +1462,9 @@ export default function LayoutEditor() {
             </button>
             {projectMenuOpen && (
               <div id="editor-project-actions" role="menu" aria-label="Project actions" className="mt-2 rounded-xl border border-venflo-border bg-white p-1.5 shadow-lg">
-                <button role="menuitem" onClick={async() => { setProjectMenuOpen(false);if(await flushEditor())setShowSaveVersion(true); }} className="editor-project-action">Save version</button>
-                <button role="menuitem" onClick={() => { setProjectMenuOpen(false); exportSnapshot(); }} className="editor-project-action">Snapshot / Export</button>
+                <button role="menuitem" onClick={async() => { setProjectMenuOpen(false);if(await flushEditor())setShowSaveVersion(true); }} className="editor-project-action">Save Version</button>
+                <button role="menuitem" onClick={async() => { setProjectMenuOpen(false);if(await flushEditor())setShowVersionHistory(true); }} className="editor-project-action">Version History</button>
+                <button role="menuitem" onClick={() => { setProjectMenuOpen(false); exportSnapshot(); }} className="editor-project-action">Export Image</button>
                 <button role="menuitem" aria-expanded={layersOpen} aria-controls="editor-layers"
                   onClick={() => { setProjectMenuOpen(false); setLayersOpen(!layersOpen); }} className="editor-project-action">Layers</button>
               </div>
@@ -1571,7 +1618,7 @@ export default function LayoutEditor() {
                         const statusAfter = unsaved ? statusBefore : (check.status || 'pass');
                         return (
                           <div key={check.rule_id} className="flex items-center justify-between text-xs py-1 px-2 rounded bg-[#F8FAFC] border border-slate-200/60">
-                            <span className="font-medium text-venflo-text truncate pr-2">{check.rule_title}</span>
+                            <span className="font-medium text-venflo-text truncate pr-2">{check.title || check.rule_title}</span>
                             {unsaved ? (
                               <span className="shrink-0 text-[11px] font-semibold text-venflo-text-soft">unchanged</span>
                             ) : (
@@ -1665,14 +1712,14 @@ export default function LayoutEditor() {
                     disabled={autoArrangeLoading}
                     className="px-3.5 py-1.5 text-xs font-semibold text-white bg-venflo-blue rounded-lg hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
                   >
-                    {autoArrangeLoading ? 'Applying...' : 'Apply Changes'}
+                    {autoArrangeLoading ? 'Applying...' : autoArrangeError ? 'Retry Apply' : 'Apply Changes'}
                   </button>
                 )}
               </div>
             </div>
           )}
 
-          {/* Auto-Arrange Toast Notice with Undo */}
+          {/* Auto-Arrange Toast Notice with Undo & Verify */}
           {autoArrangeNotice && (
             <div role="status" data-canvas-ui="" className="absolute bottom-24 left-4 right-4 z-40 flex items-center justify-between gap-3 rounded-lg border border-venflo-blue/30 bg-white p-3 text-xs text-venflo-text shadow-xl">
               <div className="flex items-center gap-2">
@@ -1680,6 +1727,16 @@ export default function LayoutEditor() {
                 <span>{autoArrangeNotice.text}</span>
               </div>
               <div className="flex items-center gap-2 shrink-0">
+                {autoArrangeNotice.canVerify && (
+                  <button
+                    type="button"
+                    onClick={handleVerifyAutoArrange}
+                    disabled={autoArrangeLoading}
+                    className="font-bold text-venflo-blue hover:underline px-2 py-1 rounded hover:bg-venflo-navy-tint disabled:opacity-50 cursor-pointer"
+                  >
+                    {autoArrangeLoading ? 'Verifying…' : 'Verify saved layout'}
+                  </button>
+                )}
                 {autoArrangeNotice.canUndo && (
                   <button
                     type="button"
@@ -2468,6 +2525,13 @@ export default function LayoutEditor() {
           projectName={project?.Proj_Name || 'this project'}
           onClose={() => setShowSaveVersion(false)}
           onSaved={handleVersionSaved}
+        />
+      )}
+      {showVersionHistory && project && (
+        <VersionHistoryModal
+          project={project}
+          onClose={() => setShowVersionHistory(false)}
+          onRestored={handleVersionRestored}
         />
       )}
       </div>

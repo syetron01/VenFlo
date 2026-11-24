@@ -20,6 +20,9 @@ import { toast } from '../../utils/toast';
  * building. Because that also kills every copy already on a wall, both
  * regenerate and revoke ask first.
  */
+const digitsOnly = (value) => String(value ?? '').replace(/\D/g, '').slice(0, 10);
+const isValidPasscode = (value) => /^\d{4,10}$/.test(value);
+
 export default function ShareBrief() {
   const { id } = useParams();
   const { projects } = useSelector((state) => state.projects);
@@ -282,19 +285,19 @@ export default function ShareBrief() {
             enabled={usePasscode}
             onToggle={setUsePasscode}
             value={passcode}
-            onChange={setPasscode}
+            onChange={(next) => setPasscode(digitsOnly(next))}
           />
 
           <button
             onClick={generate}
-            disabled={busy || (usePasscode && passcode.length < 4)}
+            disabled={busy || (usePasscode && !isValidPasscode(passcode))}
             className="mt-6 rounded-lg bg-venflo-blue px-6 py-2.5 text-[13px] font-bold text-white transition-colors hover:bg-venflo-blue-light disabled:cursor-not-allowed disabled:opacity-50"
           >
             {busy ? 'Publishing…' : 'Publish layout link'}
           </button>
-          {usePasscode && passcode.length < 4 && (
+          {usePasscode && !isValidPasscode(passcode) && (
             <p className="mt-2 text-[11.5px] text-venflo-text-soft">
-              Enter at least 4 characters, or turn the passcode off.
+              Enter 4–10 digits (numbers only), or turn the passcode off.
             </p>
           )}
         </section>
@@ -496,7 +499,7 @@ export default function ShareBrief() {
                   body="The current code stops working the moment the new one exists. Every poster already printed or posted has to be replaced."
                   action="Generate and replace"
                   busy={busy}
-                  disabled={usePasscode && passcode.length < 4}
+                  disabled={usePasscode && !isValidPasscode(passcode)}
                   onConfirm={generate}
                   onCancel={() => setConfirming(null)}
                 >
@@ -504,7 +507,7 @@ export default function ShareBrief() {
                     enabled={usePasscode}
                     onToggle={setUsePasscode}
                     value={passcode}
-                    onChange={setPasscode}
+                    onChange={(next) => setPasscode(digitsOnly(next))}
                     compact
                     note={link.has_passcode
                       ? 'The current link has a passcode. Leave this off and the new one will be open to anyone.'
@@ -521,7 +524,7 @@ export default function ShareBrief() {
                     : 'The shared layout becomes readable by anyone with the link or a printed QR code. The link itself stays valid.'}
                   action={usePasscode ? 'Update passcode' : 'Remove passcode'}
                   busy={busy}
-                  disabled={usePasscode && passcode.length < 4}
+                  disabled={usePasscode && !isValidPasscode(passcode)}
                   onConfirm={changePasscode}
                   onCancel={() => {
                     setConfirming(null);
@@ -533,12 +536,12 @@ export default function ShareBrief() {
                     enabled={usePasscode}
                     onToggle={setUsePasscode}
                     value={passcode}
-                    onChange={setPasscode}
+                    onChange={(next) => setPasscode(digitsOnly(next))}
                     compact
                     note={usePasscode && !link.has_passcode
                       ? 'Reprint the poster afterwards so its passcode notice matches.'
                       : link.has_passcode
-                        ? 'Enter a new code, or turn this off to make the link open.'
+                        ? 'Enter a new numeric code (4–10 digits), or turn this off to make the link open.'
                         : null}
                   />
                 </Confirm>
@@ -593,10 +596,11 @@ function PasscodeChoice({ enabled, onToggle, value, onChange, compact, note }) {
         <input
           type="text"
           inputMode="numeric"
+          pattern="[0-9]*"
           maxLength={10}
           value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder="4–10 characters"
+          onChange={(e) => onChange(digitsOnly(e.target.value))}
+          placeholder="4–10 digits"
           aria-label="Passcode"
           className="mt-3 ml-6 w-48 rounded-lg border border-venflo-border px-3 py-2.5 font-mono text-[13px] tracking-widest outline-none focus:ring-2 focus:ring-venflo-blue"
         />

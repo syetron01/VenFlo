@@ -171,12 +171,12 @@ export default function ShareViewerScreen({ route }: Props) {
               <FormField
                 label="Passcode"
                 value={passcode}
-                onChangeText={setPasscode}
+                onChangeText={(text) => setPasscode(String(text ?? '').replace(/\D/g, '').slice(0, 10))}
                 keyboardType="number-pad"
                 autoCapitalize="none"
                 autoCorrect={false}
                 maxLength={10}
-                placeholder="4–10 characters"
+                placeholder="4–10 digits"
               />
             </View>
             {error ? <Banner tone="error" message={error} onDismiss={() => setError('')} /> : null}
@@ -184,7 +184,7 @@ export default function ShareViewerScreen({ route }: Props) {
               <PrimaryButton
                 label={submitting ? 'Checking…' : 'Open the layout'}
                 busy={submitting}
-                disabled={passcode.trim().length < 4}
+                disabled={!/^\d{4,10}$/.test(passcode.trim())}
                 onPress={unlock}
               />
             </View>

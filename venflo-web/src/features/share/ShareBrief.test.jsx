@@ -87,4 +87,14 @@ describe('ShareBrief', () => {
 
     await waitFor(() => expect(shareApi.revoke).toHaveBeenCalledWith('5', 7));
   });
+
+  it('strips non-numeric letters from passcode input', async () => {
+    shareApi.list.mockResolvedValue([]);
+    render(<ShareBrief />);
+
+    fireEvent.click(await screen.findByRole('checkbox'));
+    const input = screen.getByLabelText('Passcode');
+    fireEvent.change(input, { target: { value: 'ab12cd34!' } });
+    expect(input).toHaveValue('1234');
+  });
 });

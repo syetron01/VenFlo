@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { FlatList, RefreshControl, ScrollView, TextInput, TouchableOpacity, View } from 'react-native';
+import { FlatList, Modal, Pressable, RefreshControl, ScrollView, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import type { ProjectStackParamList } from '../../navigation/types';
@@ -8,8 +8,9 @@ import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchProjects, type Project } from '../../store/projectSlice';
 import EmptyState from '../../components/EmptyState';
 import AppText from '../../components/AppText';
-import { IconChevronDown, IconChevronRight, IconSearch, IconUser, IconX } from '../../components/icons/Icons';
+import { IconCheck, IconChevronDown, IconChevronRight, IconSearch, IconUser, IconX } from '../../components/icons/Icons';
 import { useTheme } from '../../theme/ThemeProvider';
+import { SORT_OPTIONS, sortProjects, type SortKey } from './projectSort';
 
 type Props = NativeStackScreenProps<ProjectStackParamList, 'ProjectList'>;
 
@@ -38,21 +39,29 @@ export default function ProjectListScreen({ navigation }: Props) {
 
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState<StatusFilter>('');
+  const [sort, setSort] = useState<SortKey>('recent');
+  const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(
-    (overrides?: { status?: StatusFilter; search?: string }) => {
+    (overrides?: { status?: StatusFilter; search?: string; sort?: SortKey }) => {
       const nextStatus = overrides?.status ?? filterStatus;
       const nextSearch = overrides?.search ?? search;
+      const nextSort = overrides?.sort ?? sort;
       return dispatch(
         fetchProjects({
           status: nextStatus || undefined,
           search: nextSearch.trim() || undefined,
+          sort: nextSort,
         })
       );
     },
-    [dispatch, filterStatus, search]
+    [dispatch, filterStatus, search, sort]
   );
+
+  const sortedProjects = useMemo(() => sortProjects(projects, sort), [projects, sort]);
+  const activeSortLabel = SORT_OPTIONS.find((opt) => opt.value === sort)?.label ?? 'Recent first';
+  const hasFilters = Boolean(search.trim() || filterStatus);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -158,19 +167,25 @@ export default function ProjectListScreen({ navigation }: Props) {
 
         <View className="flex-row items-center justify-between">
           <AppText variant="body-medium" className="text-[13px]" style={{ color: TEXT_SECONDARY }}>
-            {projects.length} project{projects.length === 1 ? '' : 's'}
+            {sortedProjects.length} project{sortedProjects.length === 1 ? '' : 's'}
           </AppText>
-          <View className="flex-row items-center gap-1">
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={`Sort projects: ${activeSortLabel}`}
+            onPress={() => setSortMenuOpen(true)}
+            hitSlop={8}
+            className="flex-row items-center gap-1 py-1"
+          >
             <AppText variant="body-semibold" className="text-[13px]" style={{ color: palette.blue }}>
-              Recent first
+              {activeSortLabel}
             </AppText>
             <IconChevronDown size={14} color={palette.blue} />
-          </View>
+          </TouchableOpacity>
         </View>
       </View>
 
       <FlatList
-        data={projects}
+        data={sortedProjects}
         keyExtractor={(item) => String(item.Proj_ID)}
         contentContainerStyle={{
           paddingHorizontal: 20,
@@ -183,11 +198,11 @@ export default function ProjectListScreen({ navigation }: Props) {
         ListEmptyComponent={
           loading ? null : (
             <EmptyState
-              title={projects.length === 0 ? 'No projects yet' : 'Nothing matches these filters'}
+              title={hasFilters ? 'Nothing matches these filters' : 'No projects yet'}
               body={
-                projects.length === 0
-                  ? 'Create a project on venflo-web to draw a room and place its assets. It will show up here once it exists.'
-                  : 'Try a different search or status filter.'
+                hasFilters
+                  ? 'Try a different search or status filter.'
+                  : 'Create a project on venflo-web to draw a room and place its assets. It will show up here once it exists.'
               }
             />
           )
@@ -200,6 +215,66 @@ export default function ProjectListScreen({ navigation }: Props) {
           />
         )}
       />
+
+      <Modal
+        visible={sortMenuOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSortMenuOpen(false)}
+      >
+        <Pressable
+          onPress={() => setSortMenuOpen(false)}
+          style={{ flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)', justifyContent: 'flex-end', padding: 16 }}
+        >
+          <Pressable
+            onPress={() => {}}
+            style={{
+              backgroundColor: '#FFFFFF',
+              borderRadius: 20,
+              padding: 16,
+              gap: 4,
+              borderWidth: 1,
+              borderColor: BORDER,
+            }}
+          >
+            <AppText variant="display-semibold" style={{ fontSize: 16, color: TEXT_PRIMARY, marginBottom: 8 }}>
+              Sort projects
+            </AppText>
+            {SORT_OPTIONS.map((option) => {
+              const active = option.value === sort;
+              return (
+                <TouchableOpacity
+                  key={option.value}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => {
+                    setSort(option.value);
+                    setSortMenuOpen(false);
+                    load({ sort: option.value });
+                  }}
+                  style={{
+                    minHeight: 46,
+                    borderRadius: 12,
+                    paddingHorizontal: 12,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    backgroundColor: active ? '#EEF1FB' : 'transparent',
+                  }}
+                >
+                  <AppText
+                    variant={active ? 'body-semibold' : 'body-medium'}
+                    style={{ fontSize: 14, color: active ? palette.blue : TEXT_PRIMARY }}
+                  >
+                    {option.label}
+                  </AppText>
+                  {active ? <IconCheck size={16} color={palette.blue} /> : null}
+                </TouchableOpacity>
+              );
+            })}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </SafeAreaView>
   );
 }

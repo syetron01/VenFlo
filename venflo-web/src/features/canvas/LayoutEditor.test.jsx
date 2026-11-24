@@ -16,7 +16,8 @@ vi.mock('./useVenueStructure',async original=>{
   const {default:useVenueStructure}=await original();
   return {default:function useTestVenueStructure(args){return {...useVenueStructure(args),flush:flushVenue};}};
 });
-vi.mock('../planner/SaveVersionModal',()=>({default:()=> <div role="dialog" aria-label="Save version">Version checkpoint</div>}));
+vi.mock('../planner/SaveVersionModal',()=>({default:()=> <div role="dialog" aria-label="Save Version">Version checkpoint</div>}));
+vi.mock('../planner/VersionHistoryModal',()=>({default:()=> <div role="dialog" aria-label="Version History">Version history</div>}));
 
 vi.mock('../../api/endpoints', async (original) => ({ ...await original(), canvasApi: {
   listPlacements: vi.fn(), addPlacement: vi.fn(), updatePlacement: vi.fn(), removePlacement: vi.fn(),previewStructure:vi.fn(), autoArrange: vi.fn(),
@@ -102,8 +103,8 @@ describe('editor keyboard and history', () => {
     const store=setup(),{items,canvas}=await ready();fireEvent.click(items[0]);
     fireEvent.keyDown(canvas,{key:'ArrowRight'});fireEvent.keyDown(canvas,{key:'ArrowRight'});
     expect(store.getState().projects.placements[14][0].AsstP_X).toBeCloseTo(1.2);expect(canvasApi.updatePlacement).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button',{name:'Test Hall — Layout Editor menu'}));fireEvent.click(screen.getByRole('menuitem',{name:'Save version'}));
-    expect(await screen.findByRole('dialog',{name:'Save version'})).toBeVisible();
+    fireEvent.click(screen.getByRole('button',{name:'Test Hall — Layout Editor menu'}));fireEvent.click(screen.getByRole('menuitem',{name:'Save Version'}));
+    expect(await screen.findByRole('dialog',{name:'Save Version'})).toBeVisible();
     expect(canvasApi.updatePlacement).toHaveBeenCalledExactlyOnceWith(14,11,{AsstP_X:1.2});
   });
   it('keeps one venue drawing and asset scale across tabs and selects an opening from Asset mode',async()=>{
@@ -202,7 +203,8 @@ describe('editor keyboard and history', () => {
     expect(screen.getAllByRole('button', { name: 'Zoom out', exact: true })).toHaveLength(1);
     expect(screen.queryByText(/MAIN HALL/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Test Hall — Layout Editor menu' }));
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Save version', 'Snapshot / Export', 'Layers']);
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Save Version', 'Version History', 'Export Image', 'Layers']);
+    expect(screen.getByText('Auto-saved')).toBeVisible();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Layers' }));
     expect(screen.queryByRole('menu')).toBeNull();
     expect(document.getElementById('editor-layers')).not.toHaveAttribute('hidden');
@@ -213,15 +215,21 @@ describe('editor keyboard and history', () => {
     setup();await ready();let finish;
     flushVenue.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
     fireEvent.click(screen.getByRole('button',{name:'Test Hall — Layout Editor menu'}));
-    fireEvent.click(screen.getByRole('menuitem',{name:'Save version'}));
+    fireEvent.click(screen.getByRole('menuitem',{name:'Save Version'}));
     expect(flushVenue).toHaveBeenCalledOnce();expect(screen.queryByRole('dialog')).toBeNull();
-    await act(async()=>finish(true));expect(await screen.findByRole('dialog',{name:'Save version'})).toBeVisible();
+    await act(async()=>finish(true));expect(await screen.findByRole('dialog',{name:'Save Version'})).toBeVisible();
   });
   it('does not create a checkpoint when structural validation or saving fails',async()=>{
     setup();await ready();flushVenue.mockResolvedValueOnce(false);
     fireEvent.click(screen.getByRole('button',{name:'Test Hall — Layout Editor menu'}));
-    fireEvent.click(screen.getByRole('menuitem',{name:'Save version'}));
+    fireEvent.click(screen.getByRole('menuitem',{name:'Save Version'}));
     await waitFor(()=>expect(flushVenue).toHaveBeenCalledOnce());expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  it('opens Version History from the project menu after flushing edits',async()=>{
+    setup();await ready();
+    fireEvent.click(screen.getByRole('button',{name:'Test Hall — Layout Editor menu'}));
+    fireEvent.click(screen.getByRole('menuitem',{name:'Version History'}));
+    expect(await screen.findByRole('dialog',{name:'Version History'})).toBeVisible();
   });
 
   it('opens, switches and closes inspector content by clicking its tabs', async () => {
@@ -438,8 +446,11 @@ describe('editor keyboard and history', () => {
     expect(failed).toHaveTextContent(/Checks — not applied/);
     expect(failed).not.toHaveTextContent(/→/);
     expect(failed).not.toHaveTextContent(/pass/);
-    // And verification of what is actually stored stays reachable.
+    // And verification of what is actually stored stays reachable, without
+    // falsely showing a "Layout Changed" warning on a non-409 save error.
     expect(screen.getByRole('button', { name: /Verify saved layout/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Retry Apply/i })).toBeInTheDocument();
+    expect(failed).not.toHaveTextContent(/Layout Changed/i);
     expect(store.getState().projects.error).toMatch(/Could not write placements/);
   });
 
@@ -492,9 +503,10 @@ describe('editor keyboard and history', () => {
       body: expect.objectContaining({ layout_fingerprint: 'fp-456' }),
     }));
 
-    // Toast with Undo Auto-Arrange appears
+    // Toast with Undo Auto-Arrange and Verify saved layout appears
     const undoBtn = screen.getByRole('button', { name: /Undo Auto-Arrange/i });
     expect(undoBtn).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Verify saved layout/i })).toBeInTheDocument();
 
     // Click Undo Auto-Arrange
     await act(async () => {

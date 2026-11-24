@@ -5,6 +5,7 @@ import { markReadAsync, markAllReadAsync, deleteNotificationAsync, applyRegulato
 import { fetchProjects } from '../../store/projectSlice';
 import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
+import { toast } from '../../utils/toast';
 import { IconSearch, IconWarning, IconAlertCircle, IconInfo } from '../../components/icons/Icons';
 
 const SEVERITIES = [
@@ -76,10 +77,10 @@ function dateCutoff(range) {
 const NAMED_KINDS = new Set(['regulatory', 'critical', 'simulation']);
 
 function matchesFilters(n, { kind, cutoff, q }) {
-  if (kind === 'regulatory' || kind === 'critical' || kind === 'simulation') {
-    return n.Notif_Kind === kind;
+  if ((kind === 'regulatory' || kind === 'critical' || kind === 'simulation') && n.Notif_Kind !== kind) {
+    return false;
   }
-  if (kind === 'other') return !NAMED_KINDS.has(n.Notif_Kind);
+  if (kind === 'other' && NAMED_KINDS.has(n.Notif_Kind)) return false;
   if (cutoff != null) {
     const at = n.Notif_CreatedAt ? new Date(n.Notif_CreatedAt).getTime() : NaN;
     if (Number.isNaN(at) || at < cutoff) return false;
@@ -102,6 +103,7 @@ export default function Notifications() {
   const [openPicker, setOpenPicker] = useState(null);
   const [selected, setSelected] = useState({});
   const [applying, setApplying] = useState(null);
+  const [acknowledgingId, setAcknowledgingId] = useState(null);
   const [applyErrors, setApplyErrors] = useState({});
 
   /* Filter state lives with the page, as it does on the project register. */
@@ -178,6 +180,20 @@ export default function Notifications() {
 
   const toggleProject = (projId) => {
     setSelected((prev) => ({ ...prev, [projId]: !prev[projId] }));
+  };
+
+  const handleMarkRead = async (n) => {
+    if (acknowledgingId === n.Notif_ID) return;
+    const isReg = n.Notif_Kind === 'regulatory';
+    setAcknowledgingId(n.Notif_ID);
+    try {
+      await dispatch(markReadAsync({ notifId: n.Notif_ID, isRegulatory: isReg })).unwrap();
+      toast.success(isReg ? 'Regulatory update acknowledged.' : 'Notification marked as read.');
+    } catch (err) {
+      toast.error(err || (isReg ? 'Could not acknowledge notification.' : 'Could not mark notification as read.'));
+    } finally {
+      setAcknowledgingId(null);
+    }
   };
 
   const handleApply = async (n) => {
@@ -319,9 +335,15 @@ export default function Notifications() {
                             no-op button. A plain "Mark Read" hides for the same
                             reason — a read row is not actionable again. */}
                         {unread && (
-                          <button onClick={() => dispatch(markReadAsync(n.Notif_ID))}
-                            className={actionGhost}>
-                            {isRegulatory ? 'Acknowledge' : 'Mark Read'}
+                          <button
+                            type="button"
+                            onClick={() => handleMarkRead(n)}
+                            disabled={acknowledgingId === n.Notif_ID}
+                            className={`${actionGhost} disabled:opacity-50`}
+                          >
+                            {acknowledgingId === n.Notif_ID
+                              ? (isRegulatory ? 'Acknowledging…' : 'Marking…')
+                              : (isRegulatory ? 'Acknowledge' : 'Mark Read')}
                           </button>
                         )}
                         {isRegulatory && !unread && (

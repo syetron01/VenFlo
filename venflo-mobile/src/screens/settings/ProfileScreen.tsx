@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -124,11 +124,6 @@ export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
 
-  // The screen supplies its own app bar, so hide the native stack header.
-  useLayoutEffect(() => {
-    navigation.setOptions({ headerShown: false });
-  }, [navigation]);
-
   const [avatarId, setAvatarId] = useState(findPlannerAvatar(currentUser?.User_Avatar)?.id || plannerAvatars[0].id);
   const [firstName, setFirstName] = useState(currentUser?.User_FirstName ?? '');
   const [lastName, setLastName] = useState(currentUser?.User_LastName ?? '');
@@ -137,6 +132,15 @@ export default function ProfileScreen() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!currentUser) return;
+    setAvatarId(findPlannerAvatar(currentUser.User_Avatar)?.id || plannerAvatars[0].id);
+    setFirstName(currentUser.User_FirstName ?? '');
+    setLastName(currentUser.User_LastName ?? '');
+    setEmail(currentUser.User_Email ?? '');
+    setCompany(currentUser.User_Company ?? '');
+  }, [currentUser?.User_ID, currentUser?.User_Avatar, currentUser?.User_FirstName, currentUser?.User_LastName, currentUser?.User_Email, currentUser?.User_Company]);
 
   const isPremium = currentUser?.User_Tier === 'premium';
   const selectedAvatar = findPlannerAvatar(avatarId);
@@ -322,7 +326,7 @@ export default function ProfileScreen() {
             label="Company"
             value={company}
             onChangeText={setCompany}
-            autoComplete="organization"
+            autoComplete="off"
           />
         </View>
 

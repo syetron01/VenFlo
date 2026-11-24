@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { ActivityIndicator, Pressable, ScrollView, Switch, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, Switch, TouchableOpacity, View } from 'react-native';
 import Svg from 'react-native-svg';
 import type { ProjectStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
@@ -12,6 +12,8 @@ import AppText from '../../components/AppText';
 import Banner from '../../components/Banner';
 import Card from '../../components/Card';
 import CrowdChart from '../../components/CrowdChart';
+import ZoneCrowdChart from '../../components/ZoneCrowdChart';
+import { observedZonePeaks, zoneLabel } from '../../components/zoneSeries';
 import MetricCard from '../../components/MetricCard';
 import PremiumLock from '../../components/PremiumLock';
 import PrimaryButton from '../../components/PrimaryButton';
@@ -77,6 +79,7 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
 
   const [selectedRunId, setSelectedRunId] = useState<number | null>(() => cachedRuns?.[0]?.Sim_ID ?? null);
   const [tab, setTab] = useState<Tab>('heatmap');
+  const [selectedZone, setSelectedZone] = useState<string | null>(null);
   const [showHeatmap, setShowHeatmap] = useState(true);
   const [exportBusy, setExportBusy] = useState(false);
   const [banner, setBanner] = useState<{ tone: 'error' | 'success' | 'info'; message: string } | null>(null);
@@ -105,47 +108,38 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
     }
   }, [selectedRunId, analyticsByRun, dispatch]);
 
+  useEffect(() => {
+    setSelectedZone(null);
+  }, [selectedRunId]);
+
+  const openZone = (zone: string | null | undefined) => {
+    if (!zone) return;
+    setSelectedZone(zone);
+    setTab('chart');
+  };
+
   const selectedRun = runs.find((r) => r.Sim_ID === selectedRunId) ?? null;
 
   /* Stored distribution of the selected run — dynamic keys, so legacy runs
    * that predate the booth zone render exactly the zones they carry. */
   const zoneRows = Object.entries(selectedRun?.Sim_ZoneDistribution ?? {});
-  const zoneValues = Object.values(selectedRun?.Sim_ZoneDistribution ?? {});
-  const zoneDistributionSum = zoneValues.reduce((sum, val) => sum + (Number(val) || 0), 0);
-  const fallbackAgentCount = analytics?.agent_count
-    ?? (analytics?.Far_MaxCrowdCount && analytics.Far_MaxCrowdCount > 0 ? analytics.Far_MaxCrowdCount : null)
-    ?? (zoneDistributionSum > 0 ? zoneDistributionSum : null);
+  const observedZones = useMemo(
+    () => observedZonePeaks(analytics?.per_minute),
+    [analytics?.per_minute]
+  );
+  const maxObservedPeak = useMemo(
+    () => Math.max(1, ...observedZones.map((z) => z.peak)),
+    [observedZones]
+  );
 
-  const estimatedDuration = analytics?.last_exit_time
-    ?? analytics?.evacuation_travel_time
-    ?? (analytics?.Far_AvgTimeToZone ? Math.round(analytics.Far_AvgTimeToZone * 1.5) : 60);
+  const timelinePoints = useMemo<PerMinutePoint[]>(
+    () => analytics?.per_minute ?? [],
+    [analytics?.per_minute]
+  );
 
-  const timelinePoints = useMemo<PerMinutePoint[]>(() => {
-    if (analytics?.per_minute && analytics.per_minute.length >= 2) {
-      return analytics.per_minute;
-    }
-    if (analytics?.per_minute && analytics.per_minute.length === 1) {
-      const p = analytics.per_minute[0];
-      const duration = Math.max(p.t + 10, estimatedDuration);
-      return [p, { ...p, t: duration }];
-    }
-    const crowd = fallbackAgentCount ?? analytics?.Far_MaxCrowdCount ?? 0;
-    if (crowd > 0) {
-      const duration = estimatedDuration > 0 ? estimatedDuration : 60;
-      const reachPercent = analytics?.Far_CrowdReachPercent ?? 100;
-      const endActive = Math.round(crowd * Math.max(0, 1 - reachPercent / 100));
-      return [
-        { t: 0, active: crowd, seated: 0 },
-        { t: Math.round(duration / 2), active: Math.round((crowd + endActive) / 2), seated: 0 },
-        { t: duration, active: endActive, seated: 0 },
-      ];
-    }
-    return [];
-  }, [analytics?.per_minute, analytics?.Far_MaxCrowdCount, analytics?.Far_CrowdReachPercent, fallbackAgentCount, estimatedDuration]);
-
-  const runStatusText = analytics?.quality?.status
-    || (selectedRun?.has_analytics ? 'Verified (completed)' : 'Completed');
-  const engineText = analytics?.engine || 'JuPedSim / Flow Engine';
+  const runStatusText = analytics?.quality?.status ?? 'Unavailable';
+  const engineText = analytics?.engine ?? 'Unavailable';
+  const bottleneck = analytics?.bottleneck || analytics?.Far_Bottleneck || null;
   const travelTime = analytics?.evacuation_travel_time
     ?? (selectedRun?.Sim_EventPhase?.toLowerCase().includes('evacuation') ? (analytics?.Far_AvgTimeToZone ?? null) : null);
 
@@ -163,7 +157,6 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
   const { width: rawWidth, height: rawHeight, doors: blueprintDoors, windows: blueprintWindows } = snapshot?.geometry || blueprint;
   const venueWidth = (rawWidth && rawWidth > 0) ? rawWidth : (blueprint.width > 0 ? blueprint.width : 20);
   const venueHeight = (rawHeight && rawHeight > 0) ? rawHeight : (blueprint.height > 0 ? blueprint.height : 15);
-  const scale = containerWidth > 0 ? Math.min((containerWidth - 32) / venueWidth, 280 / venueHeight) : 14;
 
   const canvasPlacements: CanvasPlacement[] = useMemo(
     () => snapshot ? [
@@ -199,6 +192,35 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
     ],
     [placements, assets, snapshot, blueprint.columns]
   );
+
+  const bounds = useMemo(() => {
+    let minX = 0;
+    let minY = 0;
+    let maxX = venueWidth;
+    let maxY = venueHeight;
+    const pts = (snapshot?.geometry?.boundary || blueprint.boundary)?.points;
+    if (Array.isArray(pts)) {
+      for (const pt of pts) {
+        if (Array.isArray(pt) && pt.length >= 2) {
+          minX = Math.min(minX, Number(pt[0]) || 0);
+          minY = Math.min(minY, Number(pt[1]) || 0);
+          maxX = Math.max(maxX, Number(pt[0]) || 0);
+          maxY = Math.max(maxY, Number(pt[1]) || 0);
+        }
+      }
+    }
+    for (const p of canvasPlacements) {
+      minX = Math.min(minX, p.x);
+      minY = Math.min(minY, p.y);
+      maxX = Math.max(maxX, p.x + p.w);
+      maxY = Math.max(maxY, p.y + p.h);
+    }
+    return { minX, minY, maxX, maxY };
+  }, [venueWidth, venueHeight, snapshot?.geometry?.boundary, blueprint.boundary, canvasPlacements]);
+
+  const spanW = Math.max(1, bounds.maxX - bounds.minX);
+  const spanH = Math.max(1, bounds.maxY - bounds.minY);
+  const scale = containerWidth > 0 ? Math.min((containerWidth - 32) / spanW, 280 / spanH) : 14;
 
   const heatmap = showHeatmap && !analytics?.stale ? analytics?.heatmap ?? null : null;
 
@@ -323,16 +345,23 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
 
             {analytics && tab === 'heatmap' ? (
               <>
-                <View className="mt-3 flex-row items-center justify-between rounded-xl border border-venflo-border bg-white px-3.5 py-2.5">
-                  <AppText variant="body-semibold" className="text-[12.5px]">
-                    Heatmap overlay
-                  </AppText>
-                  <Switch
-                    value={showHeatmap}
-                    onValueChange={setShowHeatmap}
-                    disabled={!analytics.heatmap}
-                    trackColor={{ true: palette.blue, false: '#CDD1DC' }}
-                  />
+                <View className="mt-3 rounded-xl border border-venflo-border bg-white px-3.5 py-2.5">
+                  <View className="flex-row items-center justify-between">
+                    <AppText variant="body-semibold" className="text-[12.5px]">
+                      Heatmap overlay
+                    </AppText>
+                    <Switch
+                      value={showHeatmap && !analytics.stale}
+                      onValueChange={setShowHeatmap}
+                      disabled={!analytics.heatmap || Boolean(analytics.stale)}
+                      trackColor={{ true: palette.blue, false: '#CDD1DC' }}
+                    />
+                  </View>
+                  {analytics.stale ? (
+                    <AppText tone="soft" className="mt-1 text-[11px]">
+                      Heatmap hidden while layout is modified — run a new simulation to update.
+                    </AppText>
+                  ) : null}
                 </View>
                 <Card className="mt-3 overflow-hidden p-2">
                   <View className="mb-1.5 flex-row items-center justify-between px-1">
@@ -353,7 +382,11 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
                     onLayout={(e) => setContainerWidth(e.nativeEvent.layout.width)}
                   >
                     {containerWidth > 0 && venueWidth > 0 && venueHeight > 0 ? (
-                      <Svg width={venueWidth * scale + 20} height={venueHeight * scale + 20} viewBox={`-10 -10 ${venueWidth * scale + 20} ${venueHeight * scale + 20}`}>
+                      <Svg
+                        width={spanW * scale + 20}
+                        height={spanH * scale + 20}
+                        viewBox={`${bounds.minX * scale - 10} ${bounds.minY * scale - 10} ${spanW * scale + 20} ${spanH * scale + 20}`}
+                      >
                         <FloorPlanCanvas
                           boundary={snapshot?.geometry?.boundary || blueprint.boundary}
                           width={venueWidth}
@@ -363,7 +396,9 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
                           scale={scale}
                           placements={canvasPlacements}
                           heatmap={heatmap}
-                          bottleneck={analytics.bottleneck ?? null}
+                          bottleneck={bottleneck}
+                          bottleneckSelected={Boolean(selectedZone && bottleneck?.zone === selectedZone)}
+                          onSelectBottleneck={openZone}
                           showLabels={false}
                         />
                       </Svg>
@@ -390,14 +425,27 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
                 </View>
 
                 <Card className="mt-3 p-4">
-                  <AppText variant="body-semibold" className="text-[12.5px]">
-                    Congestion
-                  </AppText>
+                  <View className="flex-row items-center justify-between gap-2">
+                    <AppText variant="body-semibold" className="text-[12.5px]">
+                      Congestion
+                    </AppText>
+                    {bottleneck?.zone ? (
+                      <TouchableOpacity
+                        onPress={() => openZone(bottleneck.zone)}
+                        accessibilityRole="button"
+                        hitSlop={8}
+                      >
+                        <AppText variant="body-semibold" tone="blue" className="text-[11.5px]">
+                          View {zoneLabel(bottleneck.zone)} chart →
+                        </AppText>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
                   <AppText tone="soft" className="mt-1 text-[11.5px] leading-relaxed">
-                    {analytics.bottleneck
-                      ? `Peak of ${analytics.bottleneck.count} agents around (${num(analytics.bottleneck.cell[0])}, ${num(
-                          analytics.bottleneck.cell[1]
-                        )}) m${analytics.bottleneck.zone ? ` — zone: ${analytics.bottleneck.zone}` : ''}.`
+                    {bottleneck
+                      ? `Peak of ${bottleneck.count} agents around (${num(bottleneck.cell?.[0])}, ${num(
+                          bottleneck.cell?.[1]
+                        )}) m${bottleneck.zone ? ` — zone: ${zoneLabel(bottleneck.zone)} (tap marker or link for timeline)` : ''}.`
                       : 'No bottleneck recorded for this run.'}
                     {worstCell
                       ? ` Worst 1 m² cell averages ${worstCell.value.toFixed(1)} walkers at (${worstCell.x.toFixed(1)}, ${worstCell.y.toFixed(
@@ -430,22 +478,39 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
                   <MetricCard
                     label="Crowd reach"
                     value={num(analytics?.Far_CrowdReachPercent, 0, '%')}
+                    hint={
+                      analytics?.reached_count != null
+                        ? `${analytics.reached_count} of ${analytics.reach_denominator ?? analytics.participant_count ?? analytics.agent_count ?? '—'}`
+                        : undefined
+                    }
                     tone={(analytics?.Far_CrowdReachPercent ?? 0) >= 90 ? 'green' : 'amber'}
                   />
                 </View>
                 <View className="mt-3 flex-row gap-3">
-                  <MetricCard label="Max crowd" value={num(analytics?.Far_MaxCrowdCount ?? fallbackAgentCount, 0)} hint="agents at once" />
+                  <MetricCard label="Max crowd" value={num(analytics?.Far_MaxCrowdCount, 0)} hint="agents at once" />
                   <MetricCard label="Nearest exit" value={num(analytics?.Far_NearestExitDist, 1, ' m')} />
                 </View>
+
+                {analytics?.arrival ? (
+                  <>
+                    <SectionHeader title="Arrival outcome" />
+                    <Card className="p-4">
+                      <InfoRow label="Admitted" value={num(Number(analytics.arrival.admitted ?? 0), 0)} />
+                      <InfoRow label="Settled" value={num(Number(analytics.arrival.settled ?? 0), 0)} />
+                      <InfoRow label="Standing" value={num(Number(analytics.arrival.standing ?? 0), 0)} />
+                      <InfoRow label="Rejected / not admitted" value={num(Number(analytics.arrival.rejected ?? 0), 0)} last />
+                    </Card>
+                  </>
+                ) : null}
 
                 <SectionHeader title="Run integrity" />
                 <Card className="p-4">
                   <InfoRow label="Status" value={runStatusText} />
                   <InfoRow label="Engine" value={engineText} />
-                  <InfoRow label="Agents simulated" value={num(analytics?.agent_count ?? fallbackAgentCount, 0)} />
-                  <InfoRow label="Requested occupancy" value={num(analytics?.requested_occupancy ?? fallbackAgentCount, 0)} />
-                  <InfoRow label="Participants" value={num(analytics?.participant_count ?? fallbackAgentCount, 0)} />
-                  <InfoRow label="Occupant load" value={num(analytics?.occupant_load ?? fallbackAgentCount, 0)} />
+                  <InfoRow label="Agents simulated" value={num(analytics?.agent_count, 0)} />
+                  <InfoRow label="Requested occupancy" value={num(analytics?.requested_occupancy, 0)} />
+                  <InfoRow label="Participants" value={num(analytics?.participant_count, 0)} />
+                  <InfoRow label="Occupant load" value={num(analytics?.occupant_load, 0)} />
                   {analytics?.seat_capacity != null && (
                     <InfoRow label="Seat capacity" value={num(analytics.seat_capacity, 0)} />
                   )}
@@ -499,6 +564,17 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
 
             {(analytics || selectedRun) && tab === 'chart' ? (
               <>
+                {selectedZone ? (
+                  <>
+                    <SectionHeader title="Zone timeline" />
+                    <ZoneCrowdChart
+                      points={timelinePoints}
+                      zone={selectedZone}
+                      onClose={() => setSelectedZone(null)}
+                    />
+                  </>
+                ) : null}
+
                 <SectionHeader title="Crowd over time" />
                 <CrowdChart points={timelinePoints} />
                 <Card className="mt-3 p-4">
@@ -510,17 +586,18 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
 
                 <SectionHeader title="Crowd per zone" />
                 <Card className="p-4">
-                  {zoneRows.length === 0 ? (
-                    <AppText tone="soft" className="text-[11.5px] leading-relaxed">
-                      No zone distribution was recorded for this run.
-                    </AppText>
-                  ) : (
+                  {zoneRows.length > 0 ? (
                     <>
                       {zoneRows.map(([zone, share], index) => {
                         const color = zoneColors[zone] ?? ZONE_COLOR_FALLBACK;
                         const width = Math.min(100, Math.max(0, share));
                         return (
-                          <View key={zone} className={index === zoneRows.length - 1 ? '' : 'mb-3'}>
+                          <TouchableOpacity
+                            key={zone}
+                            onPress={() => setSelectedZone(zone)}
+                            accessibilityRole="button"
+                            className={index === zoneRows.length - 1 ? '' : 'mb-3'}
+                          >
                             <View className="flex-row items-center justify-between">
                               <View className="flex-row items-center gap-1.5">
                                 <View className="h-2.5 w-2.5 rounded-[3px]" style={{ backgroundColor: color }} />
@@ -535,13 +612,50 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
                             <View className="mt-1.5 h-1.5 overflow-hidden rounded bg-venflo-gray-100">
                               <View className="h-full rounded" style={{ width: `${width}%`, backgroundColor: color }} />
                             </View>
-                          </View>
+                          </TouchableOpacity>
                         );
                       })}
                       <AppText tone="soft" className="mt-1 text-[10px] leading-relaxed">
-                        Zone distribution configured for this run (crowd split at spawn).
+                        Zone distribution configured for this run (crowd split at spawn). Tap any zone to view its timeline.
                       </AppText>
                     </>
+                  ) : observedZones.length > 0 ? (
+                    <>
+                      {observedZones.map((entry, index) => {
+                        const color = zoneColors[entry.zone] ?? ZONE_COLOR_FALLBACK;
+                        const width = Math.min(100, Math.max(4, Math.round((entry.peak / maxObservedPeak) * 100)));
+                        return (
+                          <TouchableOpacity
+                            key={entry.zone}
+                            onPress={() => setSelectedZone(entry.zone)}
+                            accessibilityRole="button"
+                            className={index === observedZones.length - 1 ? '' : 'mb-3'}
+                          >
+                            <View className="flex-row items-center justify-between">
+                              <View className="flex-row items-center gap-1.5">
+                                <View className="h-2.5 w-2.5 rounded-[3px]" style={{ backgroundColor: color }} />
+                                <AppText variant="body-semibold" className="text-[11.5px]">
+                                  {ZONE_LABELS[entry.zone] ?? entry.zone}
+                                </AppText>
+                              </View>
+                              <AppText variant="body-semibold" className="text-[11.5px]">
+                                {entry.peak} peak · {entry.occupiedShare}% of run
+                              </AppText>
+                            </View>
+                            <View className="mt-1.5 h-1.5 overflow-hidden rounded bg-venflo-gray-100">
+                              <View className="h-full rounded" style={{ width: `${width}%`, backgroundColor: color }} />
+                            </View>
+                          </TouchableOpacity>
+                        );
+                      })}
+                      <AppText tone="soft" className="mt-1 text-[10px] leading-relaxed">
+                        Observed peak crowd per zone across the run. Tap a zone to inspect its timeline.
+                      </AppText>
+                    </>
+                  ) : (
+                    <AppText tone="soft" className="text-[11.5px] leading-relaxed">
+                      No per-zone occupancy data was recorded for this run.
+                    </AppText>
                   )}
                 </Card>
                 <View className="mt-3">

@@ -21,6 +21,9 @@ import { runCaveats } from '../../utils/runCaveats';
 import { setSimulationRecording, simulationDebug, startSimulationDebug, summarizeRecording } from './simulationDebug';
 import { playbackFrameCount, playbackStepAtTime } from './playbackTimeline';
 import { resizePopulation } from './populationCounts';
+import {
+  buildAssetBoxes, computeProximityTints, drawGlassyCrowd, matchFramePositions, pushOutOfAssets,
+} from './crowdRender';
 import Alert from '../../components/Alert';
 import { toast } from '../../utils/toast';
 
@@ -134,6 +137,7 @@ export default function Simulation() {
   };
   const drawnFrameRef = useRef(null);
   const crowdLayerRef = useRef(null);
+  const matchCacheRef = useRef({ key: '', targets: null });
   const stepIndexRef = useRef(stepIndex);
   if (!playing) stepIndexRef.current = stepIndex;
   const playheadRef = useRef(playheadSeconds);
@@ -141,6 +145,10 @@ export default function Simulation() {
   const assetsById = useMemo(
     () => new Map(assets.map((a) => [String(a.Asset_ID), a])),
     [assets]
+  );
+  const assetBoxes = useMemo(
+    () => buildAssetBoxes(placements[id], assetsById),
+    [placements, id, assetsById]
   );
 
   useEffect(() => {
@@ -635,17 +643,34 @@ export default function Simulation() {
       ? (playheadRef.current ?? (activeStep ? frameTimes[activeStep - 1] || 0 : 0))
       : simSeconds;
 
+    let frameAIdx = activeStep === 0 ? -1 : Math.min(activeStep - 1, frames.length - 1);
+    let frameBIdx = frameAIdx;
     let frameA = !timesteps ? [] : activeStep === 0
       ? preparedFrame
-      : (frames[Math.min(activeStep - 1, frames.length - 1)] || []);
+      : (frames[frameAIdx] || []);
     let frameB = frameA;
     let alpha = 0;
 
     if (timesteps && frames.length && frameTimes.length) {
-      if (liveSeconds <= frameTimes[0] && frameTimes[0] > 0) {
+      if (liveSeconds === 0 && activeStep === 0) {
         frameA = preparedFrame;
-        frameB = frames[0];
-        alpha = Math.min(1, Math.max(0, liveSeconds / frameTimes[0]));
+        frameB = preparedFrame;
+        alpha = 0;
+      } else if (liveSeconds <= frameTimes[0] && frameTimes[0] > 0) {
+        if (timesteps.preview_kind === 'arrival-staging') {
+          // Staged preview holds all n guests at the entrance while frames[0] only has initial arrivals.
+          frameAIdx = 0;
+          frameBIdx = 0;
+          frameA = frames[0];
+          frameB = frames[0];
+          alpha = 0;
+        } else {
+          frameAIdx = -1;
+          frameBIdx = 0;
+          frameA = preparedFrame;
+          frameB = frames[0];
+          alpha = Math.min(1, Math.max(0, liveSeconds / frameTimes[0]));
+        }
       } else {
         // Binary-search bracketing recorded frames for smooth 60 FPS interpolation.
         let lo = 0;
@@ -655,11 +680,14 @@ export default function Simulation() {
           if (frameTimes[mid] <= liveSeconds) lo = mid;
           else hi = mid - 1;
         }
+        frameAIdx = lo;
         frameA = frames[lo] || preparedFrame;
         if (lo + 1 < frames.length && frameTimes[lo + 1] > frameTimes[lo]) {
+          frameBIdx = lo + 1;
           frameB = frames[lo + 1];
           alpha = Math.min(1, Math.max(0, (liveSeconds - frameTimes[lo]) / (frameTimes[lo + 1] - frameTimes[lo])));
         } else {
+          frameBIdx = lo;
           frameB = frameA;
           alpha = 0;
         }
@@ -674,48 +702,38 @@ export default function Simulation() {
         canvasWidthPx: canvasSize.w, canvasHeightPx: canvasSize.h, scalePxPerM: scale });
     }
 
-    const atZone = [];
-    const moving = [];
-    const sharedLen = Math.min(frameA.length, frameB.length);
-    const maxStepM = 4.0;
+    const radius = Math.max(4.5, Math.min(8, 0.25 * scale));
+    const clearanceM = Math.max(0.22, radius / Math.max(scale, 1));
+    let targets = null;
+    if (alpha > 0 && frameA !== frameB && frameB.length) {
+      const matchKey = `${preparedRunId}:${frameAIdx}:${frameBIdx}`;
+      if (matchCacheRef.current.key !== matchKey) {
+        matchCacheRef.current = { key: matchKey, targets: matchFramePositions(frameA, frameB) };
+      }
+      targets = matchCacheRef.current.targets;
+    }
+
+    const pointsM = new Array(frameA.length);
+    const coordsPx = new Array(frameA.length);
     for (let i = 0; i < frameA.length; i += 2) {
       let mx = frameA[i];
       let my = frameA[i + 1];
-      if (alpha > 0 && i + 1 < sharedLen) {
-        const dx = frameB[i] - mx;
-        const dy = frameB[i + 1] - my;
-        if (dx * dx + dy * dy <= maxStepM * maxStepM) {
-          mx += dx * alpha;
-          my += dy * alpha;
-        } else if (alpha >= 0.5) {
-          mx = frameB[i];
-          my = frameB[i + 1];
-        }
+      const target = targets?.[i >> 1];
+      if (target) {
+        mx += (target[0] - mx) * alpha;
+        my += (target[1] - my) * alpha;
       }
-      const x = mx * scale;
-      const y = my * scale;
-      if (isAtZone(mx, my)) atZone.push(x, y);
-      else moving.push(x, y);
+      if (assetBoxes.length) {
+        [mx, my] = pushOutOfAssets(mx, my, clearanceM, assetBoxes);
+      }
+      pointsM[i] = mx;
+      pointsM[i + 1] = my;
+      coordsPx[i] = mx * scale;
+      coordsPx[i + 1] = my * scale;
     }
 
-    const radius = 3.5;
-    const drawBatch = (coords, color) => {
-      if (!coords.length) return;
-      ctx.beginPath();
-      for (let i = 0; i < coords.length; i += 2) {
-        const x = coords[i];
-        const y = coords[i + 1];
-        ctx.moveTo(x + radius, y);
-        ctx.arc(x, y, radius, 0, Math.PI * 2);
-      }
-      ctx.fillStyle = color;
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    };
-    drawBatch(moving, '#1E8E5A');
-    drawBatch(atZone, '#1A2B6D');
+    const tints = computeProximityTints(pointsM);
+    drawGlassyCrowd(ctx, coordsPx, radius, tints);
   };
 
   return (

@@ -182,8 +182,8 @@ export default function PlannerLayout() {
   const workflowTiles = [
     { to: id ? `/planner/projects/${id}/editor` : '/planner/projects', label: 'Layout', sub: 'Design', icon: 'layout' },
     { to: id ? `/planner/projects/${id}/compliance` : '/planner/projects', label: 'Violation\nCheck', sub: 'Verify', icon: 'compliance' },
-    { to: id ? `/planner/projects/${id}/heatmap` : '/planner/projects', label: 'Heat Map', sub: 'Analyze', icon: 'analytics' },
     { to: id ? `/planner/projects/${id}/simulation` : '/planner/projects', label: 'Simulation', sub: 'Simulate', icon: 'sim' },
+    { to: id ? `/planner/projects/${id}/heatmap` : '/planner/projects', label: 'Heat Map', sub: 'Analyze', icon: 'analytics' },
     // Final step: publish the venue's Share Layout so on-site
     // responders can reach the plan without an account.
     { to: id ? `/planner/projects/${id}/share` : '/planner/projects', label: 'Share\nLayout', sub: 'Deploy', icon: 'share' },

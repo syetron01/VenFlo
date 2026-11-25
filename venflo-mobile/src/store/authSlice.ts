@@ -37,7 +37,14 @@ export const loginUser = createAsyncThunk(
         data = await authApi.login({ idToken });
         mode = 'firebase';
       } else {
-        data = await authApi.devLogin(params.email, params.password);
+        try {
+          data = await authApi.devLogin(params.email, params.password);
+        } catch (devErr) {
+          if ((devErr as { status?: number })?.status === 404 && (devErr as Error)?.message === 'Not found.') {
+            throw new Error('Sign-in is unavailable because Firebase is not configured in this app build.');
+          }
+          throw devErr;
+        }
       }
       if (data.requires_2fa || !data.token) {
         throw new Error('Admin accounts must complete sign-in in the web app.');

@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
+  fetchNotifications,
   markReadAsync,
   markAllReadAsync,
   deleteNotificationAsync,
@@ -44,9 +45,9 @@ const SEVERITY_META = {
   },
 };
 
-const actionPrimary = 'inline-flex items-center gap-1 rounded-full bg-venflo-blue-tint px-2.5 py-1 text-[11.5px] font-semibold text-venflo-blue transition-colors hover:bg-venflo-blue/15 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45';
-const actionGhost = 'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-semibold text-[#4B5B7C] transition-colors hover:bg-venflo-blue-tint hover:text-venflo-blue focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45';
-const actionDelete = 'inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11.5px] font-semibold text-[#B42318] transition-colors hover:bg-[#FDECEC] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45';
+const actionPrimary = 'inline-flex cursor-pointer items-center gap-1 rounded-full bg-venflo-blue-tint px-2.5 py-1 text-[11.5px] font-semibold text-venflo-blue transition-colors hover:bg-venflo-blue/15 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45';
+const actionGhost = 'inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#DCE6F7] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#3B4C70] transition-colors hover:border-venflo-blue/40 hover:bg-venflo-blue-tint hover:text-venflo-blue focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 disabled:cursor-not-allowed';
+const actionDelete = 'inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-1 text-[11.5px] font-semibold text-[#B42318] transition-colors hover:bg-[#FDECEC] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45';
 
 const KINDS = [
   { value: 'all', label: 'All kinds' },
@@ -114,9 +115,10 @@ function isSameDay(iso, todayStartMs) {
 
 export default function Notifications() {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
   const { currentUser } = useSelector((state) => state.auth);
   const { notifications, applyResults, latestIds = [] } = useSelector((state) => state.notifications);
-  const { projects } = useSelector((state) => state.projects);
+  const { projects, status: projectsStatus } = useSelector((state) => state.projects);
   const dtPrefs = useDateTimePrefs();
 
   const [openPicker, setOpenPicker] = useState(null);
@@ -282,11 +284,46 @@ export default function Notifications() {
         toast.success(isReg ? 'Regulatory update acknowledged.' : 'Notification marked as read.');
       }
     } catch (err) {
-      if (!silent) {
-        toast.error(err || (isReg ? 'Could not acknowledge notification.' : 'Could not mark notification as read.'));
+      const msg = typeof err === 'string' ? err : err?.message || '';
+      if (/not found|404/i.test(msg)) {
+        toast.info('This notification is no longer available — refreshing your list.');
+        dispatch(fetchNotifications());
+      } else if (!silent) {
+        toast.error(msg || (isReg ? 'Could not acknowledge notification.' : 'Could not mark notification as read.'));
       }
     } finally {
       setAcknowledgingId(null);
+    }
+  };
+
+  const handleActionLinkClick = (e, n) => {
+    const link = n.Notif_ActionLink || '';
+    if (!link) {
+      e.preventDefault();
+      toast.info('No destination is linked to this notification.');
+      return;
+    }
+    if (link.startsWith('/admin/')) {
+      e.preventDefault();
+      if (link.includes('fire-code-rules')) {
+        navigate('/planner/regulations/fire-codes');
+      } else {
+        toast.info('That page is only available to administrators.');
+      }
+      return;
+    }
+    const projMatch = link.match(/\/projects\/(\d+)\//);
+    if (projMatch && projectsStatus === 'succeeded') {
+      const pid = projMatch[1];
+      const exists = projects.some((p) => String(p.Proj_ID) === pid);
+      if (!exists) {
+        e.preventDefault();
+        toast.error('That project could not be found — it may have been deleted.');
+        return;
+      }
+    }
+    if (!n.Notif_IsRead && n.Notif_Kind !== 'regulatory') {
+      handleMarkRead(n, { silent: true });
     }
   };
 
@@ -518,9 +555,7 @@ export default function Notifications() {
                       {n.Notif_ActionLink && (
                         <Link
                           to={n.Notif_ActionLink}
-                          onClick={() => {
-                            if (unread && !isRegulatory) handleMarkRead(n, { silent: true });
-                          }}
+                          onClick={(e) => handleActionLinkClick(e, n)}
                           className={actionPrimary}
                         >
                           {n.Notif_Action} →
@@ -544,8 +579,8 @@ export default function Notifications() {
                         </button>
                       )}
                       {isRegulatory && !unread && (
-                        <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-semibold text-[#0F6B43]">
-                          Acknowledged
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#E3F6EC] px-2.5 py-1 text-[11.5px] font-semibold text-[#0F6B43]">
+                          ✓ Acknowledged
                         </span>
                       )}
                       <button

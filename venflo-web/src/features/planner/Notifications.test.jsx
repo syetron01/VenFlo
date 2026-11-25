@@ -102,7 +102,7 @@ describe('Notifications acknowledge and filters', () => {
 
     await waitFor(() => expect(notificationApi.markRead).toHaveBeenCalledWith(11));
     await waitFor(() => expect(complianceApi.listRules).toHaveBeenCalled());
-    expect(await screen.findByText('Acknowledged')).toBeInTheDocument();
+    expect(await screen.findByText(/Acknowledged/)).toBeInTheDocument();
     expect(toast.success).toHaveBeenCalledWith('Regulatory update acknowledged.');
     expect(store.getState().notifications.notifications[0].Notif_IsRead).toBe(true);
   });

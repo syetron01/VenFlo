@@ -3,14 +3,29 @@ $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path $PSScriptRoot -Parent)
 $previousApi = [Environment]::GetEnvironmentVariable('EXPO_PUBLIC_API_URL', 'Process')
 $previousWeb = [Environment]::GetEnvironmentVariable('EXPO_PUBLIC_WEB_URL', 'Process')
-$previousDotenv = [Environment]::GetEnvironmentVariable('EXPO_NO_DOTENV', 'Process')
+$loadedDotenvKeys = @()
 try {
-    # Export with the same public endpoints as the installed preview APK.
-    # EAS Build profile env values are not automatically applied to EAS Update.
+    # Load EXPO_PUBLIC_FIREBASE_* (and any missing vars) from .env, while forcing
+    # the preview API/WEB URLs from eas.json so EAS Update matches the preview APK.
+    $dotenvPath = Join-Path (Split-Path $PSScriptRoot -Parent) '.env'
+    if (Test-Path -LiteralPath $dotenvPath) {
+        foreach ($line in Get-Content -LiteralPath $dotenvPath) {
+            if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$') {
+                $k = $Matches[1]
+                $v = $Matches[2].Trim().Trim('"').Trim("'")
+                if (-not [Environment]::GetEnvironmentVariable($k, 'Process')) {
+                    [Environment]::SetEnvironmentVariable($k, $v, 'Process')
+                    $loadedDotenvKeys += $k
+                }
+            }
+        }
+    }
     $previewEnv = (Get-Content -LiteralPath "$PSScriptRoot/../eas.json" -Raw | ConvertFrom-Json).build.preview.env
     $env:EXPO_PUBLIC_API_URL = $previewEnv.EXPO_PUBLIC_API_URL
     $env:EXPO_PUBLIC_WEB_URL = $previewEnv.EXPO_PUBLIC_WEB_URL
-    $env:EXPO_NO_DOTENV = '1'
+    if (-not $env:EXPO_PUBLIC_FIREBASE_API_KEY) {
+        throw 'EXPO_PUBLIC_FIREBASE_API_KEY is missing. Check venflo-mobile/.env before publishing.'
+    }
     & '.\node_modules\.bin\tsc.cmd' --noEmit
     if ($LASTEXITCODE) { throw 'TypeScript validation failed.' }
     & node --test tests/*.test.cjs
@@ -34,6 +49,8 @@ try {
 } finally {
     [Environment]::SetEnvironmentVariable('EXPO_PUBLIC_API_URL', $previousApi, 'Process')
     [Environment]::SetEnvironmentVariable('EXPO_PUBLIC_WEB_URL', $previousWeb, 'Process')
-    [Environment]::SetEnvironmentVariable('EXPO_NO_DOTENV', $previousDotenv, 'Process')
+    foreach ($k in $loadedDotenvKeys) {
+        [Environment]::SetEnvironmentVariable($k, $null, 'Process')
+    }
     Pop-Location
 }

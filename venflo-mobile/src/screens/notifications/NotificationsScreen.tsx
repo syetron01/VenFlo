@@ -135,7 +135,7 @@ export default function NotificationsScreen({ navigation }: Props) {
   const [applyResult, setApplyResult] = useState<NotificationApplyResult | null>(null);
   const [applyError, setApplyError] = useState('');
   const [acknowledgingId, setAcknowledgingId] = useState<number | null>(null);
-  const [ackBanner, setAckBanner] = useState<{ tone: 'success' | 'error'; message: string } | null>(null);
+  const [ackBanner, setAckBanner] = useState<{ tone: 'success' | 'error' | 'info'; message: string } | null>(null);
 
   const projects = useAppSelector((state) => state.projects.projects);
 
@@ -172,10 +172,16 @@ export default function NotificationsScreen({ navigation }: Props) {
       dispatch(fetchRules({ force: true }));
       setAckBanner({ tone: 'success', message: 'Regulatory update acknowledged.' });
     } catch (err) {
-      setAckBanner({
-        tone: 'error',
-        message: typeof err === 'string' ? err : 'Could not acknowledge notification.',
-      });
+      const msg = typeof err === 'string' ? err : '';
+      if (/not found|404/i.test(msg)) {
+        setAckBanner({ tone: 'info', message: 'This notification is no longer available — refreshing list.' });
+        dispatch(fetchNotifications());
+      } else {
+        setAckBanner({
+          tone: 'error',
+          message: msg || 'Could not acknowledge notification.',
+        });
+      }
     } finally {
       setAcknowledgingId(null);
     }
@@ -246,14 +252,25 @@ export default function NotificationsScreen({ navigation }: Props) {
   };
 
   const openNotification = (n: NotificationOut) => {
-    if (!n.Notif_ReadFlag) dispatch(markReadAsync(n.Notif_ID));
+    if (!n.Notif_ReadFlag && n.Notif_Type !== 'regulatory') dispatch(markReadAsync(n.Notif_ID));
     const dest = routeForActionLink(n.Notif_ActionLink);
-    if (!dest) return;
+    if (!dest) {
+      if (n.Notif_ActionLink?.startsWith('/admin/') && n.Notif_ActionLink.includes('fire-code-rules')) {
+        navigation.navigate('RegulationsTab', { screen: 'RegulationsHome' });
+        return;
+      }
+      setAckBanner({ tone: 'info', message: 'This notification has no linked page to open.' });
+      return;
+    }
     if (dest.screen === 'RegulationsHome') {
       navigation.navigate('RegulationsTab', {
         screen: 'RegulationsHome',
         params: dest.focusRuleId != null ? { focusRuleId: dest.focusRuleId } : undefined,
       });
+      return;
+    }
+    if (projects.length > 0 && !projects.some((p) => p.Proj_ID === dest.projectId)) {
+      setAckBanner({ tone: 'error', message: 'That project could not be found — it may have been deleted.' });
       return;
     }
     // `initial: false` keeps the project list in the stack beneath the target
@@ -524,11 +541,7 @@ export default function NotificationsScreen({ navigation }: Props) {
           const TypeIcon = visual.Icon;
 
           return (
-            <TouchableOpacity
-              onPress={() => openNotification(item)}
-              activeOpacity={0.85}
-              accessibilityRole="button"
-              accessibilityLabel={item.Notif_Title || item.Notif_Message}
+            <View
               style={{
                 marginBottom: 12,
                 borderRadius: 18,
@@ -565,37 +578,45 @@ export default function NotificationsScreen({ navigation }: Props) {
               </View>
 
               <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <AppText
-                    variant={unread ? 'body-semibold' : 'body-medium'}
-                    numberOfLines={1}
-                    style={{ flex: 1, minWidth: 0, fontSize: 15, color: TEXT_PRIMARY }}
-                  >
-                    {item.Notif_Title || 'Notification'}
-                  </AppText>
-                  {unread ? (
-                    <View
-                      accessible
-                      accessibilityLabel="Unread"
-                      style={{ width: 9, height: 9, borderRadius: 4.5, backgroundColor: palette.blue }}
-                    />
-                  ) : null}
-                </View>
-
-                <View style={{ flexDirection: 'row' }}>
-                  <View style={{ backgroundColor: visual.tagBg, paddingVertical: 3, paddingHorizontal: 10, borderRadius: 999 }}>
+                <TouchableOpacity
+                  onPress={() => openNotification(item)}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
+                  accessibilityLabel={item.Notif_Title || item.Notif_Message}
+                  style={{ gap: 6 }}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                     <AppText
-                      variant="body-bold"
-                      style={{ fontSize: 11, letterSpacing: 0.55, color: visual.tagColor, textTransform: 'uppercase' }}
+                      variant={unread ? 'body-semibold' : 'body-medium'}
+                      numberOfLines={1}
+                      style={{ flex: 1, minWidth: 0, fontSize: 15, color: TEXT_PRIMARY }}
                     >
-                      {item.Notif_Type || 'Update'}
+                      {item.Notif_Title || 'Notification'}
                     </AppText>
+                    {unread ? (
+                      <View
+                        accessible
+                        accessibilityLabel="Unread"
+                        style={{ width: 9, height: 9, borderRadius: 4.5, backgroundColor: palette.blue }}
+                      />
+                    ) : null}
                   </View>
-                </View>
 
-                <AppText style={{ fontSize: 13, lineHeight: 20, color: TEXT_SECONDARY }} numberOfLines={3}>
-                  {item.Notif_Message}
-                </AppText>
+                  <View style={{ flexDirection: 'row' }}>
+                    <View style={{ backgroundColor: visual.tagBg, paddingVertical: 3, paddingHorizontal: 10, borderRadius: 999 }}>
+                      <AppText
+                        variant="body-bold"
+                        style={{ fontSize: 11, letterSpacing: 0.55, color: visual.tagColor, textTransform: 'uppercase' }}
+                      >
+                        {item.Notif_Type || 'Update'}
+                      </AppText>
+                    </View>
+                  </View>
+
+                  <AppText style={{ fontSize: 13, lineHeight: 20, color: TEXT_SECONDARY }} numberOfLines={3}>
+                    {item.Notif_Message}
+                  </AppText>
+                </TouchableOpacity>
 
                 {item.Notif_Type === 'regulatory' ? (
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -629,7 +650,7 @@ export default function NotificationsScreen({ navigation }: Props) {
                       </TouchableOpacity>
                     ) : (
                       <AppText variant="body-semibold" style={{ fontSize: 12, color: '#0F6B43' }}>
-                        Acknowledged
+                        ✓ Acknowledged
                       </AppText>
                     )}
                   </View>
@@ -650,7 +671,7 @@ export default function NotificationsScreen({ navigation }: Props) {
                   </TouchableOpacity>
                 </View>
               </View>
-            </TouchableOpacity>
+            </View>
           );
         }}
       />

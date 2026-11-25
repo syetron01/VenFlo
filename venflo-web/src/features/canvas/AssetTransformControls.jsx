@@ -24,6 +24,7 @@ export default function AssetTransformControls({ placement, size, enabled, resiz
     const stage = transformer?.getStage?.();
     if (!stage || !enabled || !placement) return undefined;
     const sync = () => {
+      if (stage._venfloViewportSyncing) return;
       transformer.forceUpdate();
       transformer.getLayer()?.batchDraw();
     };

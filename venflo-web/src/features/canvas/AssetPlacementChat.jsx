@@ -15,6 +15,7 @@ import LayoutAssistant from '../planner/LayoutAssistant';
 export default function AssetPlacementChat({
   projectId,
   locked = false,
+  selectedPlacementId = null,
   onBeforeChange,
   currentLayoutRevision = 0,
   onAiApplied = null,
@@ -95,6 +96,7 @@ export default function AssetPlacementChat({
           projectId={projectId}
           screen="layout"
           focus={focus}
+          selectedPlacementId={selectedPlacementId}
           onClearFocus={() => dispatch(clearFocus())}
           suggestions={ctx?.suggestions || []}
           aiParsing={!!ctx?.ai_parsing}

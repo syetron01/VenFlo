@@ -90,17 +90,31 @@ export default function UploadVenue() {
 
   // --- actions -------------------------------------------------------------
 
-  const upload = async (corner, file) => {
+  const upload = async (corner, file, method) => {
     if (!file) return;
     setBusy(corner); setError(null);
     try {
-      const res = await captureApi.uploadPhoto(id, corner, file);
+      const res = method === 'Snap'
+        ? await captureApi.uploadPhoto(id, corner, file, method)
+        : await captureApi.uploadPhoto(id, corner, file);
       setCapture(res.capture);
       // A photo change invalidates whatever was measured from the old set.
       setResult(null);
       // Let the planner review all four photos and explicitly continue.
       if (res.calibration_cleared) setStep('scale');
       else setActive(nextMissingWall(res.capture.captured_corners) || corner);
+    } catch (e) {
+      setError({ message: e.message });
+    } finally { setBusy(''); }
+  };
+
+  const removePhoto = async (corner) => {
+    setBusy(corner); setError(null);
+    try {
+      const res = await captureApi.deletePhoto(id, corner);
+      setCapture(res.capture);
+      setResult(null);
+      setActive(corner);
     } catch (e) {
       setError({ message: e.message });
     } finally { setBusy(''); }
@@ -314,6 +328,8 @@ export default function UploadVenue() {
                 {step === 'photos' && (
                   <CapturePhotos capture={capture} active={active} busy={busy}
                     onPick={setActive} onUpload={upload}
+                    onDelete={removePhoto}
+                    onRefresh={refresh}
                     onContinue={() => setStep('scale')}
                     editorHref={`/planner/projects/${id}/editor`} />
                 )}

@@ -94,13 +94,17 @@ ASSET_ALIASES = (
 
 ASSET_NAMES = tuple(dict.fromkeys(name for _, name in ASSET_ALIASES))
 
-ACTIONS = ("add", "remove", "move", "clear", "rearrange", "set_room", "ask", "unknown")
+ACTIONS = (
+    "add", "remove", "move", "rotate", "resize", "rename", "duplicate", "replace",
+    "clear", "rearrange", "set_room", "edit_room", "fix_violations", "ask", "unknown",
+)
 
 WALLS = ("top", "bottom", "left", "right")
 COMPASS = {"north": "top", "south": "bottom", "east": "right", "west": "left"}
 REGIONS = ("front", "back", "centre", "left", "right")
 DOORS = ("entrance", "exit")
 LOCATION_KINDS = ("point", "near", "door", "wall", "region", "anywhere")
+ISSUES = ("blocking_exit", "blocking_entrance", "blocking_door", "violation", "outside")
 
 # Door types the Layout Editor offers (Main Entrance / Emergency Exit /
 # Standard Door). Only the first two are egress in the rule engine's eyes.
@@ -144,13 +148,37 @@ NUMBER_WORDS = {
 # have to undo.
 MAX_PER_TURN = 24
 
-_REARRANGE = r"re-?arrange|re-?generate|auto[\s-]?arrange|redo the layout|start over|from scratch|re-?do it|optimi[sz]e the layout|re-?solve|re-?plan"
+_REARRANGE = (
+    r"re-?arrange|re-?generate|auto[\s-]?arrange|redo the layout|start over|from scratch|"
+    r"re-?do it|optimi[sz]e the layout|re-?solve|re-?plan|"
+    r"(?:not\s+(?:properly\s+|correctly\s+)?placed?|improperly\s+placed?|badly\s+placed?|out\s+of\s+place)|"
+    r"(?:fix|organi[sz]e|tidy|sort\s+out|re-?layout|arrange|ayusin)\s+(?:the\s+|ang\s+)?(?:mga\s+)?(?:current\s+|existing\s+)?"
+    r"(?:assets?|furniture|items?|layout|floor\s*plan|room|mesa|upuan)|"
+    r"place\s+(?:them|these|those|the\s+current\s+assets?|everything)\s+"
+    r"(?:properly|correctly|better|nicely|for\s+(?:my|the)\s+event)"
+)
 _CLEAR = r"clear (?:the )?(?:canvas|room|floor|layout|plan|everything|all)|remove everything|delete everything|empty the room|wipe the"
-_REMOVE = r"\b(?:remove|delete|take out|take away|get rid of|drop|clear)\b"
-_MOVE = r"\b(?:move|relocate|shift|reposition|re-?place|slide|push)\b"
+_FIX_VIOLATIONS = (
+    r"\b(?:fix|resolve|auto[\s-]?resolve|auto[\s-]?fix|repair|solve)\s+"
+    r"(?:all\s+|the\s+|my\s+)?(?:fire\s+code\s+|compliance\s+|ra\s*9514\s+)?"
+    r"(?:violations?|issues?|problems?|warnings?|errors?|failures?|non-?compliance)\b"
+    r"|\bmake\s+(?:the\s+|this\s+|my\s+)?(?:layout|room|plan|venue)\s+(?:fully\s+)?compliant\b"
+    r"|\bayusin\s+(?:ang\s+)?(?:mga\s+)?(?:violation|problema|issue)\b"
+)
+_ROTATE = r"\b(?:rotate|turn|spin|flip|orient|angle|ikot|paikutin)\b"
+_RESIZE = (
+    r"\b(?:resize|scale)\b"
+    r"|\b(?:make|change|set)\s+(?:the\s+)?(?:selected\s+)?(?:[a-z0-9\s-]{1,30}?)\s+"
+    r"(?:wider|narrower|bigger|smaller|larger|longer|shorter|size\s+to)\b"
+)
+_RENAME = r"\b(?:rename|relabel|label)\b"
+_DUPLICATE = r"\b(?:duplicate|clone|copy)\b"
+_REPLACE = r"\b(?:replace|swap|switch|convert)\b.*\b(?:with|to|for|into)\b"
+_REMOVE = r"\b(?:remove|delete|take out|take away|get rid of|drop|clear|tanggalin|alisin|burahin)\b"
+_MOVE = r"\b(?:move|relocate|shift|reposition|re-?place|slide|push|nudge|align|ilipat|lipat)\b"
 _ADD = r"\b(?:add|place|put|insert|set up|include|need|want|give me|more|another|fill|" \
-       r"seat|sit|accommodate)\b"
-_QUESTION = r"^(?:how|what|why|where|when|which|who|is|are|can|could|does|do|should|will|would|am|any)\b"
+       r"seat|sit|accommodate|magdagdag|dagdag|lagay|ilagay)\b"
+_QUESTION = r"^(?:how|what|why|where|when|which|who|is|are|can|could|does|do|should|will|would|am|any|ano|bakit|paano|saan|ilan)\b"
 
 # ------------------------------------------------------------ room definition
 
@@ -296,7 +324,9 @@ def _clean(text):
 # asset lookup reads whichever noun the alias table happens to reach first.
 _LOCATION_LEAD = re.compile(
     r"\b(?:near|nearest|beside|next\s+to|by|around|close\s+to|in\s+front\s+of|behind|"
-    r"opposite|against|along|at|in|on|onto|to|towards?)\s+the\b|\b(?:here|there)\b")
+    r"opposite|against|along|at|in|on|onto|to|towards?)\s+the\b"
+    r"|\b(?:that\s+is\s+)?(?:blocking|obstructing|covering|crowding)\s+(?:the\s+)?\b"
+    r"|\b(?:here|there)\b")
 
 
 # A leading imperative is a verb, not a noun. Without stripping it, "seat the
@@ -363,7 +393,8 @@ def parse_location(text, focus=None):
         return {"kind": "point", "point": list(focus) if focus else None}
 
     m = re.search(r"\b(?:near|nearest|beside|next to|by|around|close to|in front of|"
-                  r"behind|opposite|against)\s+(?:the\s+)?([a-z0-9 ()\-]{2,32})", text)
+                  r"behind|opposite|against|blocking|obstructing|covering|crowding)\s+"
+                  r"(?:the\s+)?([a-z0-9 ()\-]{2,32})", text)
     if m:
         phrase = m.group(1)
         # A doorway beats an asset here: "by the exit" is a door, even though
@@ -391,6 +422,196 @@ def parse_location(text, focus=None):
         return {"kind": "region", "region": region}
 
     return {"kind": "anywhere"}
+
+
+def _parse_issue(text, location):
+    """Detect whether the planner is targeting an item by a compliance/spatial issue."""
+    blocking = bool(re.search(
+        r"\b(?:block(?:s|ing|ed)?|obstruct(?:s|ing|ed)?|crowding|too close to|in front of|covering)\b",
+        text,
+    ))
+    if blocking:
+        if re.search(r"\bexits?\b|\bfire exit|\begress|\blabasan", text):
+            return "blocking_exit"
+        if re.search(r"\bentrance|\bmain door|\bfront door|\bpultahan", text):
+            return "blocking_entrance"
+        if re.search(r"\bdoors?\b|\bdoorway", text) or location.get("kind") == "door":
+            door_type = location.get("door")
+            if door_type == "exit":
+                return "blocking_exit"
+            if door_type == "entrance":
+                return "blocking_entrance"
+            return "blocking_door"
+    if re.search(r"\b(?:outside|out of bounds|overlapping wall|extending outside)\b", text):
+        return "outside"
+    if re.search(r"\b(?:violat(?:ing|ion|es)?|offending|non-?compliant|flagged|failing|problem|issue)\b", text):
+        return "violation"
+    return None
+
+
+def _parse_angle(text):
+    """Extract a rotation delta in degrees from a rotate command (default +90)."""
+    m = re.search(r"(-?\d{1,3})\s*(?:deg(?:rees?)?|°)\b", text)
+    if m:
+        val = int(m.group(1))
+        if re.search(r"\b(?:counter[\s-]?clockwise|anti[\s-]?clockwise|ccw|left)\b", text) and val > 0:
+            val = -val
+        return val
+    m = re.search(r"\b(?:rotate|turn|spin|flip|angle|ikot|paikutin)\b.*?\b(-?\d{1,3})\b", text)
+    if m:
+        val = int(m.group(1))
+        if val in (45, 90, 180, 270, -45, -90, -180, -270) or 1 <= abs(val) <= 360:
+            if re.search(r"\b(?:counter[\s-]?clockwise|anti[\s-]?clockwise|ccw|left)\b", text) and val > 0:
+                val = -val
+            return val
+    if re.search(r"\bflip\b|\baround\b|\b180\b", text):
+        return 180
+    if re.search(r"\b(?:counter[\s-]?clockwise|anti[\s-]?clockwise|ccw|left)\b", text):
+        return -90
+    return 90
+
+
+def _parse_item_size(text):
+    """Extract target width x height (in metres) or relative scale for an asset resize."""
+    m = _DIMENSIONS.search(text)
+    if m:
+        w, h = float(m.group(1)), float(m.group(3))
+        if 0.2 <= w <= 30.0 and 0.2 <= h <= 30.0:
+            return round(w, 2), round(h, 2), None
+    if re.search(r"\b(?:bigger|larger|wider|longer)\b", text):
+        return None, None, 1.25
+    if re.search(r"\b(?:smaller|narrower|shorter)\b", text):
+        return None, None, 0.8
+    return None, None, None
+
+
+def _parse_rename(raw_original):
+    """Extract (target_label_or_none, new_label) from a rename/label command."""
+    # e.g. "rename Table 1 to VIP Table" or "label this Registration"
+    m = re.search(r"\b(?:rename|relabel|label)\s+(.+?)\s+(?:to|as)\s+[\"']?([^\"',.;]+)[\"']?$", raw_original, re.I)
+    if m:
+        target_part = m.group(1).strip()
+        new_label = m.group(2).strip()
+        target_label = None if re.fullmatch(r"(?:this|that|it|the\s+selected(?:\s+\w+)?)", target_part, re.I) else target_part
+        return target_label, new_label[:120]
+    m2 = re.search(r"\b(?:label|rename|relabel)\s+(?:this|that|it|the\s+selected(?:\s+\w+)?)\s+[\"']?([^\"',.;]+)[\"']?$", raw_original, re.I)
+    if m2:
+        return None, m2.group(1).strip()[:120]
+    return None, None
+
+
+def _parse_replace_assets(raw):
+    """Extract (source_asset, target_asset) from 'replace X with Y'."""
+    m = re.search(r"\b(?:replace|swap|switch|convert)\s+(.+?)\s+(?:with|to|for|into)\s+(.+)$", raw)
+    if not m:
+        return None, None
+    src = resolve_asset(_ROOM_WORD.sub(" ", m.group(1)))
+    dst = resolve_asset(_ROOM_WORD.sub(" ", m.group(2)))
+    return src, dst
+
+
+def _parse_move_offset(raw):
+    """Extract relative directional move [dx, dy] in metres, e.g. '2m left' -> [-2.0, 0.0]."""
+    m = re.search(
+        r"\b(\d+(?:\.\d+)?)\s*(?:m\b|meters?\b|metres?\b)\s*(?:to\s+the\s+)?"
+        r"(left|right|up|down|north|south|east|west|forward|back|backward)\b",
+        raw,
+    )
+    if not m:
+        m = re.search(
+            r"\b(left|right|up|down|north|south|east|west|forward|back|backward)\s+"
+            r"(?:by\s+)?(\d+(?:\.\d+)?)\s*(?:m\b|meters?\b|metres?\b)\b",
+            raw,
+        )
+        if not m:
+            return None
+        direction, dist = m.group(1), float(m.group(2))
+    else:
+        dist, direction = float(m.group(1)), m.group(2)
+
+    if not (0.1 <= dist <= 40.0):
+        return None
+    if direction in ("left", "west"):
+        return [-round(dist, 2), 0.0]
+    if direction in ("right", "east"):
+        return [round(dist, 2), 0.0]
+    if direction in ("up", "north", "back", "backward"):
+        return [0.0, -round(dist, 2)]
+    if direction in ("down", "south", "forward"):
+        return [0.0, round(dist, 2)]
+    return None
+
+
+def _parse_target_label(raw_original):
+    """Extract an explicit numbered/named asset label like 'Table 1', 'Stage 1', 'Booth 2'."""
+    m = re.search(
+        r"\b((?:round\s+|rectangular\s+|cocktail\s+)?(?:table|stage|booth|buffet|chair|sofa|desk|registration|sign|extinguisher)\s+#?\d+)\b",
+        raw_original,
+        re.I,
+    )
+    return m.group(1).replace("#", "").strip() if m else None
+
+
+def _extract_wall(raw):
+    m = re.search(r"\b(north|south|east|west|top|bottom|left|right)\b", raw)
+    if not m:
+        return None
+    w = m.group(1)
+    return COMPASS.get(w, w)
+
+
+def _parse_edit_room(raw, subject="", issue=None):
+    """Parse incremental blueprint edits: add/remove/widen doors or windows, or expand/resize room."""
+    if issue:
+        return None
+    # Expand/resize existing room with furniture inside
+    if re.search(r"\b(?:expand|enlarge|shrink|resize)\s+(?:the\s+|this\s+|my\s+)?(?:room|hall|ballroom|venue|space)\b", raw):
+        sz = _room_size(raw)
+        if sz:
+            return {"room_op": "resize_room", "width": sz[0], "height": sz[1]}
+
+    # Never treat "remove the asset blocking the exit" as editing the door itself
+    if re.search(r"\b(?:assets?|items?|furniture|blocking|obstructing|crowding|near|beside|by)\b", subject or raw):
+        if not re.search(r"\b(?:widen|narrow)\b", raw):
+            return None
+
+    # Widen / resize an existing door or exit
+    if re.search(r"\b(?:widen|narrow|resize|change\s+(?:the\s+)?width\s+of)\b", raw) and _OPENING_SUBJECT.search(raw):
+        wm = re.search(r"\b(\d+(?:\.\d+)?)\s*(?:m\b|meters?\b|metres?\b)?\b", raw)
+        door_w = float(wm.group(1)) if wm else None
+        door_type = "exit" if re.search(r"\b(?:fire\s+|emergency\s+)?exits?\b", raw) else (
+            "entrance" if re.search(r"\b(?:main\s+|front\s+)?entrances?\b", raw) else None
+        )
+        wall = _extract_wall(raw)
+        return {"room_op": "widen_door", "door_type": door_type, "wall": wall, "door_width": door_w}
+
+    # Remove a door or window
+    if re.search(_REMOVE, raw) and _OPENING_SUBJECT.search(subject or raw):
+        kind = "window" if re.search(r"\bwindows?\b", subject or raw) else "door"
+        door_type = "exit" if re.search(r"\b(?:fire\s+|emergency\s+)?exits?\b", subject or raw) else (
+            "entrance" if re.search(r"\b(?:main\s+|front\s+)?entrances?\b", subject or raw) else None
+        )
+        wall = _extract_wall(raw)
+        return {"room_op": f"remove_{kind}", "door_type": door_type, "wall": wall}
+
+    # Add a door, exit, entrance, or window
+    if re.search(_ADD, raw) and _OPENING_SUBJECT.search(subject or raw):
+        kind = "window" if re.search(r"\bwindows?\b", subject or raw) else "door"
+        door_type = "exit" if re.search(r"\b(?:fire\s+|emergency\s+)?exits?\b", subject or raw) else (
+            "entrance" if re.search(r"\b(?:main\s+|front\s+)?entrances?\b", subject or raw) else "standard"
+        )
+        wall = _extract_wall(raw)
+        cnt = _count(subject or raw) or 1
+        wm = re.search(r"\b(\d+(?:\.\d+)?)\s*(?:m\b|meters?\b|metres?\b)\s*(?:wide)?\b", raw)
+        door_w = float(wm.group(1)) if wm else None
+        return {
+            "room_op": f"add_{kind}",
+            "door_type": door_type,
+            "wall": wall,
+            "count": min(cnt, 4),
+            "door_width": door_w,
+        }
+    return None
 
 
 def parse_command(text, focus=None, previous=None):
@@ -423,23 +644,61 @@ def parse_command(text, focus=None, previous=None):
     requested = None if guests else _count(subject)
     count = min(requested, MAX_PER_TURN) if requested else None
     location = parse_location(raw, focus)
+    issue = _parse_issue(raw, location)
 
     size = _room_size(raw)
+    edit_room = None
+    if not asset:
+        edit_room = _parse_edit_room(raw, subject=subject, issue=issue)
 
-    if re.search(_REARRANGE, raw):
+    angle = None
+    item_width = item_height = item_scale = None
+    target_label = _parse_target_label(text)
+    new_label = None
+    target_asset = None
+    offset = None
+
+    if re.search(_FIX_VIOLATIONS, raw):
+        action = "fix_violations"
+    elif re.search(_REARRANGE, raw):
         action = "rearrange"
     elif re.search(_CLEAR, raw) and not asset:
         action = "clear"
+    elif edit_room and (edit_room["room_op"] == "resize_room" or not size):
+        action = "edit_room"
     elif (size or _SET_ROOM_PHRASE.search(raw)) and not asset:
         # Ahead of `_ADD`, because "the hall is 20 by 15, add two doors on the
         # south wall" is a room description with a verb in it, not a request for
         # furniture with no asset named. Behind `asset`, so "add a rectangular
         # table to the 20 by 15 room" still adds a table.
         action = "set_room"
+    elif re.search(_REPLACE, raw) and not _ROOM_WORD.search(raw):
+        action = "replace"
+        src_a, dst_a = _parse_replace_assets(raw)
+        if src_a:
+            asset = src_a
+        target_asset = dst_a
+    elif re.search(_RENAME, raw):
+        action = "rename"
+        rn_target, new_label = _parse_rename(text)
+        if rn_target:
+            target_label = rn_target
+            resolved_rn = resolve_asset(_ROOM_WORD.sub(" ", rn_target.lower()))
+            if resolved_rn and not asset:
+                asset = resolved_rn
+    elif re.search(_ROTATE, raw):
+        action = "rotate"
+        angle = _parse_angle(raw)
+    elif re.search(_DUPLICATE, raw):
+        action = "duplicate"
+    elif (re.search(_RESIZE, raw) or (_DIMENSIONS.search(raw) and re.search(r"\b(?:make|set|change)\b", raw))) and not _ROOM_WORD.search(raw):
+        action = "resize"
+        item_width, item_height, item_scale = _parse_item_size(raw)
     elif re.search(_REMOVE, raw):
         action = "remove"
     elif re.search(_MOVE, raw):
         action = "move"
+        offset = _parse_move_offset(raw)
     elif re.search(_ADD, raw):
         action = "add"
     elif re.search(_QUESTION, raw) or raw.endswith("?"):
@@ -456,7 +715,7 @@ def parse_command(text, focus=None, previous=None):
     # through to `add` with no asset, inherited the previous turn's asset below,
     # and placed tables — so an opening named with no asset named is `unknown`,
     # and the router says what it needs instead.
-    if action in ("add", "remove", "move") and not asset and _OPENING_SUBJECT.search(subject):
+    if action in ("add", "remove", "move") and not asset and not issue and _OPENING_SUBJECT.search(subject):
         action = "unknown"
 
     # "Seat the remaining 90 guests" names a headcount, not a piece of
@@ -507,11 +766,21 @@ def parse_command(text, focus=None, previous=None):
         "count_requested": requested,
         "guests": guests,
         "location": location,
+        "issue": issue,
         "width": width,
         "height": height,
         "doors": doors,
         "windows": windows,
         "question": text if action == "ask" else "",
+        "angle": angle,
+        "item_width": item_width,
+        "item_height": item_height,
+        "item_scale": item_scale,
+        "target_label": target_label,
+        "new_label": new_label,
+        "target_asset": target_asset,
+        "offset": offset,
+        "edit_room": edit_room if action == "edit_room" else None,
     }
 
 
@@ -713,25 +982,8 @@ def coerce(candidate, fallback):
             # version of what the planner described, it is a different room.
             return fallback
 
-    asset = candidate.get("asset")
-    asset = asset if asset in ASSET_NAMES else None
-    if action in ("add", "remove", "move") and not asset:
-        asset = fallback.get("asset")
-        if not asset:
-            return fallback
-
-    count = candidate.get("count")
-    try:
-        requested = max(1, int(count)) if count is not None else None
-    except (TypeError, ValueError):
-        requested = fallback.get("count_requested")
-    count = min(requested, MAX_PER_TURN) if requested else None
-
-    guests = candidate.get("guests")
-    try:
-        guests = int(guests) if guests is not None and 1 <= int(guests) <= 5000 else None
-    except (TypeError, ValueError):
-        guests = fallback.get("guests")
+    issue = candidate.get("issue")
+    issue = issue if issue in ISSUES else fallback.get("issue")
 
     loc = candidate.get("location")
     location = {"kind": "anywhere"}
@@ -751,6 +1003,68 @@ def coerce(candidate, fallback):
         elif kind == "region" and loc.get("region") in REGIONS:
             location = {"kind": "region", "region": loc["region"]}
 
+    asset = candidate.get("asset")
+    asset = asset if asset in ASSET_NAMES else None
+    if action == "add" and not asset:
+        asset = fallback.get("asset")
+        if not asset:
+            return fallback
+    elif action in ("remove", "move") and not asset:
+        asset = fallback.get("asset")
+        has_spatial_or_issue = bool(issue) or location["kind"] != "anywhere" or bool(
+            re.search(r"\b(?:this|that|it|selected)\b", str(candidate.get("question") or ""))
+        )
+        if not asset and not has_spatial_or_issue and fallback.get("action") != action:
+            return fallback
+
+    count = candidate.get("count")
+    try:
+        requested = max(1, int(count)) if count is not None else None
+    except (TypeError, ValueError):
+        requested = fallback.get("count_requested")
+    count = min(requested, MAX_PER_TURN) if requested else None
+
+    guests = candidate.get("guests")
+    try:
+        guests = int(guests) if guests is not None and 1 <= int(guests) <= 5000 else None
+    except (TypeError, ValueError):
+        guests = fallback.get("guests")
+
+    angle = candidate.get("angle")
+    try:
+        angle = int(angle) if angle is not None else fallback.get("angle")
+    except (TypeError, ValueError):
+        angle = fallback.get("angle")
+
+    item_width = candidate.get("item_width")
+    item_height = candidate.get("item_height")
+    try:
+        item_width = round(float(item_width), 2) if item_width is not None and 0.2 <= float(item_width) <= 30.0 else fallback.get("item_width")
+        item_height = round(float(item_height), 2) if item_height is not None and 0.2 <= float(item_height) <= 30.0 else fallback.get("item_height")
+    except (TypeError, ValueError):
+        item_width, item_height = fallback.get("item_width"), fallback.get("item_height")
+
+    item_scale = fallback.get("item_scale")
+    target_label = candidate.get("target_label") or fallback.get("target_label")
+    new_label = candidate.get("new_label") or fallback.get("new_label")
+    if new_label:
+        new_label = str(new_label).strip()[:120]
+
+    target_asset = candidate.get("target_asset")
+    target_asset = target_asset if target_asset in ASSET_NAMES else fallback.get("target_asset")
+
+    offset = candidate.get("offset")
+    if isinstance(offset, (list, tuple)) and len(offset) == 2:
+        try:
+            dx, dy = float(offset[0]), float(offset[1])
+            offset = [round(dx, 2), round(dy, 2)] if (-40.0 <= dx <= 40.0 and -40.0 <= dy <= 40.0) else fallback.get("offset")
+        except (TypeError, ValueError):
+            offset = fallback.get("offset")
+    else:
+        offset = fallback.get("offset")
+
+    edit_room = candidate.get("edit_room") if isinstance(candidate.get("edit_room"), dict) else fallback.get("edit_room")
+
     return {
         "action": action,
         "asset": asset,
@@ -758,9 +1072,19 @@ def coerce(candidate, fallback):
         "count_requested": requested,
         "guests": guests,
         "location": location,
+        "issue": issue,
         "width": width,
         "height": height,
         "doors": doors,
         "windows": windows,
         "question": str(candidate.get("question") or "")[:400],
+        "angle": angle,
+        "item_width": item_width,
+        "item_height": item_height,
+        "item_scale": item_scale,
+        "target_label": target_label,
+        "new_label": new_label,
+        "target_asset": target_asset,
+        "offset": offset,
+        "edit_room": edit_room if action == "edit_room" else None,
     }

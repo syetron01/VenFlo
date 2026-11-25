@@ -721,6 +721,7 @@ class AssistantChatRequest(BaseModel):
     screen: Optional[str] = None
     preview: Optional[bool] = False
     approve: Optional[bool] = None
+    selected_placement_id: Optional[int] = None
     proposal_id: Optional[str] = None
     layout_fingerprint: Optional[str] = None
 

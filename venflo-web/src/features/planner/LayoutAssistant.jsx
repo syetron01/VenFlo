@@ -111,6 +111,7 @@ function normalizeServerMessages(rawMessages = [], currentLayoutRevision = 0) {
 export default function LayoutAssistant({
   projectId,
   focus = null,
+  selectedPlacementId = null,
   onClearFocus,
   suggestions = [],
   aiParsing = false,
@@ -128,6 +129,8 @@ export default function LayoutAssistant({
   onPreview = null,
   onAiApplied = null,
   onUndoTurn = null,
+  initialPrompt = '',
+  onInitialComplete = null,
 }) {
   const dispatch = useDispatch();
   const pickMode = useSelector((s) => s.assistant?.pickMode ?? false);
@@ -234,9 +237,10 @@ export default function LayoutAssistant({
     return () => window.removeEventListener('keydown', onKey);
   }, [pickMode, dispatch]);
 
-  const handleSend = async (text, retryErrorId = null) => {
+  const handleSend = async (text, retryErrorId = null, options = {}) => {
     const message = (text ?? input).trim();
     if (!message || sending || applying || locked || inFlightRef.current) return;
+    const preview = options.preview ?? true;
 
     inFlightRef.current = true;
     const isPlanningTurn = PLANNING_KEYWORDS_RE.test(message);
@@ -267,7 +271,14 @@ export default function LayoutAssistant({
       }
 
       const res = await dispatch(assistantChatAsync({
-        projectId, message, history, focus, previous, screen, preview: true,
+        projectId,
+        message,
+        history,
+        focus,
+        previous,
+        screen,
+        preview,
+        ...(selectedPlacementId != null ? { selected_placement_id: selectedPlacementId } : {}),
       })).unwrap();
 
       if (res.changed && res.preview !== false) {
@@ -389,6 +400,20 @@ export default function LayoutAssistant({
       inputRef.current?.focus();
     }
   };
+
+  // Auto-run an initial event description passed from Create Project -> /review
+  const sentInitialRef = useRef(null);
+  useEffect(() => {
+    const trimmed = (initialPrompt || '').trim();
+    if (!trimmed || !projectId || locked) return;
+    const key = `${projectId}:${trimmed}`;
+    if (sentInitialRef.current === key || messages.length > 0) return;
+    sentInitialRef.current = key;
+    handleSend(trimmed, null, { preview: false }).finally(() => {
+      onInitialComplete?.();
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, initialPrompt, locked]);
 
   const handleApplyPreview = async (msg, retryErrorId = null) => {
     if (applying || sending || !msg?.previewData || inFlightRef.current) return;
@@ -662,6 +687,7 @@ export default function LayoutAssistant({
             const additions = m.previewData?.diff?.additions || [];
             const moves = m.previewData?.diff?.moves || [];
             const removals = m.previewData?.diff?.removals || [];
+            const updates = m.previewData?.diff?.updates || [];
             const failingChecks = m.previewData?.failingChecks || [];
             const score = m.previewData?.summary?.score;
 
@@ -703,7 +729,26 @@ export default function LayoutAssistant({
                         -{removals.length} to remove
                       </span>
                     )}
+                    {updates.length > 0 && (
+                      <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200">
+                        {updates.length} to update
+                      </span>
+                    )}
                   </div>
+
+                  {updates.length > 0 && (
+                    <ul className="text-[10.5px] text-venflo-text-soft space-y-0.5 pl-3 list-disc">
+                      {updates.slice(0, 4).map((u) => (
+                        <li key={u.id}>
+                          <span className="font-semibold text-venflo-text">{u.label || u.name}:</span>{' '}
+                          {(u.changes || []).join(', ')}
+                        </li>
+                      ))}
+                      {updates.length > 4 && (
+                        <li>+{updates.length - 4} more updated</li>
+                      )}
+                    </ul>
+                  )}
 
                   {/* Expected Compliance Impact */}
                   <div className="bg-white/90 border border-venflo-border/60 rounded-lg p-2 text-[11px] space-y-1">
@@ -928,6 +973,32 @@ export default function LayoutAssistant({
 
       {/* Composer Area */}
       <div className="border-t border-venflo-border p-3 shrink-0 bg-white">
+        {!locked && roomDefined && !sending && !applying && (
+          <div className="flex flex-wrap gap-1.5 mb-2" aria-label="Quick actions">
+            {(selectedPlacementId != null
+              ? [
+                  { label: 'Rotate 90°', prompt: 'rotate this 90 degrees' },
+                  { label: 'Duplicate', prompt: 'duplicate this' },
+                  { label: 'Move clear of exit', prompt: 'move this away from the exit' },
+                  { label: 'Delete selected', prompt: 'remove this' },
+                ]
+              : [
+                  { label: 'Organize assets', prompt: 'organize the current assets properly' },
+                  { label: 'Fix violations', prompt: 'fix all compliance violations' },
+                ]
+            ).map((chip) => (
+              <button
+                key={chip.label}
+                type="button"
+                onClick={() => handleSend(chip.prompt)}
+                className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full border border-venflo-border bg-venflo-gray-50 text-venflo-text-soft hover:text-venflo-blue hover:border-venflo-blue hover:bg-venflo-navy-tint transition-colors"
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {focus && (
           <div className="flex items-center justify-between gap-2 mb-2 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
             <span className="text-[11px] font-semibold flex items-center gap-1.5">

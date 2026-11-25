@@ -28,7 +28,6 @@ function DirectionHandle({x,y,radius,normal,rotation=false,...events}) {
 
 export default function VenueStructureScene({graph,compiled,draft,selection,hoverSelection,onSelect,onCommit,onError,onMeasure,onLive,tool,editable=true,handActive,labels,dimensions,underlay,image,opacity,cursorLine,points=[],cursor,zoom=100,preset,placement}) {
   const [live,setLive]=useState(null);
-  const [hoveredWallId,setHoveredWallId]=useState(null),[hoveredOpeningId,setHoveredOpeningId]=useState(null),[hoveredFeatureId,setHoveredFeatureId]=useState(null);
   const gesture=useRef(null),press=useRef(null),frame=useRef(null),queued=useRef(null),mounted=useRef(true),rootRef=useRef(null),controlsRef=useRef(null),validating=useRef(false);
   const baseFaces=useMemo(()=>graph?roomFaces(graph):[],[graph]);
   const shown=live?.graph||graph;
@@ -167,9 +166,24 @@ export default function VenueStructureScene({graph,compiled,draft,selection,hove
     return {onMouseDown:record,onTouchStart:record,onDragStart:begin(kind,id,extra),onDragMove:move,onDragEnd:end};
   };
   const hover=(cursor,onEnter,onLeave)=>({
-    onMouseEnter:e=>{if(!handActive&&tool==='select')e.target.getStage().container().style.cursor=cursor;onEnter?.();},
-    onMouseLeave:e=>{e.target.getStage().container().style.cursor='';onLeave?.();},
+    onMouseEnter:e=>{if(!handActive&&tool==='select')e.target.getStage().container().style.cursor=cursor;onEnter?.(e);},
+    onMouseLeave:e=>{e.target.getStage().container().style.cursor='';onLeave?.(e);},
   });
+  const hitHover=(isSel,isExtHov,widen=true)=>hover(
+    'move',
+    e=>{
+      if(isSel||isExtHov)return;
+      e.target.stroke?.('rgba(51,102,215,0.55)');
+      if(widen)e.target.strokeWidth?.(stroke*1.4);
+      e.target.getLayer?.()?.batchDraw?.();
+    },
+    e=>{
+      if(isSel||isExtHov)return;
+      e.target.stroke?.('transparent');
+      if(widen)e.target.strokeWidth?.(stroke);
+      e.target.getLayer?.()?.batchDraw?.();
+    },
+  );
   const spaceHandlers=space=>{
     const isSel=room?.id===space.id;
     return {
@@ -185,10 +199,10 @@ export default function VenueStructureScene({graph,compiled,draft,selection,hove
     {boundary&&<Group opacity={underlay?.6:1}><ArchitectureVenue boundary={boundary} width={draft.width} height={draft.height} scale={SCALE} labels={labels} dimensions={false} onSelect={!handActive&&tool==='select'?onSelect:undefined} singleClickSelect={editable} spaceHandlers={spaceHandlers} inertLabels={false} preview={Boolean(localBoundary)}/></Group>}
     <Group name="venue-edit-controls" ref={controlsRef}>
     {room&&<Line points={room.ring.flatMap(p=>p.map(n=>n*SCALE))} closed stroke={BLUE} strokeWidth={stroke} listening={false}/>}
-    {!handActive&&tool==='select'&&shown?.walls.map(w=>{const[a,b]=wallEnds(shown,w),isSel=selectedWall?.id===w.id,isHov=hoveredWallId===w.id||(hoverSelection?.kind==='wall'&&hoverSelection.id===w.id);return <Line key={w.id} name={`wall-hit-${w.id}`} points={[a.x*SCALE,a.y*SCALE,b.x*SCALE,b.y*SCALE]} stroke={isSel?BLUE:isHov?'rgba(51,102,215,0.55)':'transparent'} strokeWidth={isHov&&!isSel?stroke*1.4:stroke} hitStrokeWidth={14/(zoom/100)} onClick={handleStructureClick('wall',w.id)} onTap={handleStructureClick('wall',w.id)} onDblClick={dblSelect('wall',w.id)} onDblTap={dblSelect('wall',w.id)} draggable={!readonly&&isSel} {...(!readonly&&isSel?drag('edge',w.id):{})} {...hover('move',()=>setHoveredWallId(w.id),()=>setHoveredWallId(cur=>cur===w.id?null:cur))}/>;})}
-    {shown?.features.map(f=>{const isSel=selection?.kind==='feature'&&selection.id===f.id,isHov=hoveredFeatureId===f.id||(hoverSelection?.kind==='feature'&&hoverSelection.id===f.id);return <Line key={f.id} name={`feature-hit-${f.id}`} points={f.points.flatMap(p=>p.map(n=>n*SCALE))} closed fill="rgba(255,255,255,0.001)" stroke={isSel?BLUE:isHov?'rgba(51,102,215,0.55)':'transparent'} strokeWidth={stroke} listening={!handActive&&tool==='select'} draggable={!readonly&&isSel} onClick={handleStructureClick('feature',f.id)} onTap={handleStructureClick('feature',f.id)} onDblClick={dblSelect('feature',f.id)} onDblTap={dblSelect('feature',f.id)} {...hover('move',()=>setHoveredFeatureId(f.id),()=>setHoveredFeatureId(cur=>cur===f.id?null:cur))} onDragEnd={e=>{stop(e);const dx=e.target.x()/SCALE,dy=e.target.y()/SCALE;e.target.position({x:0,y:0});onCommit({...graph,features:graph.features.map(item=>item.id===f.id?{...item,points:item.points.map(([x,y])=>[x+dx,y+dy])}:item)});}}/>;})}
-    {!handActive&&tool==='select'&&shown?.openings.map(o=>{const w=shown.walls.find(w=>w.id===o.wall_id),[a,b]=wallEnds(shown,w),l=Math.hypot(b.x-a.x,b.y-a.y),ux=(b.x-a.x)/l,uy=(b.y-a.y)/l,isSel=opening?.id===o.id,isHov=hoveredOpeningId===o.id||(hoverSelection?.kind==='opening'&&hoverSelection.id===o.id);
-      return <Line key={o.id} name={`opening-hit-${o.id}`} points={[(a.x+ux*(o.position-o.width/2))*SCALE,(a.y+uy*(o.position-o.width/2))*SCALE,(a.x+ux*(o.position+o.width/2))*SCALE,(a.y+uy*(o.position+o.width/2))*SCALE]} stroke={isSel?BLUE:isHov?'rgba(51,102,215,0.55)':'transparent'} strokeWidth={isHov&&!isSel?stroke*1.4:stroke} hitStrokeWidth={24/(zoom/100)} onClick={handleStructureClick('opening',o.id)} onTap={handleStructureClick('opening',o.id)} onDblClick={dblSelect('opening',o.id)} onDblTap={dblSelect('opening',o.id)} draggable={!readonly&&isSel} {...(!readonly&&isSel?drag('opening',o.id,{endpoint:null}):{})} {...hover('move',()=>setHoveredOpeningId(o.id),()=>setHoveredOpeningId(cur=>cur===o.id?null:cur))}/>;
+    {!handActive&&tool==='select'&&shown?.walls.map(w=>{const[a,b]=wallEnds(shown,w),isSel=selectedWall?.id===w.id,isHov=hoverSelection?.kind==='wall'&&hoverSelection.id===w.id;return <Line key={w.id} name={`wall-hit-${w.id}`} points={[a.x*SCALE,a.y*SCALE,b.x*SCALE,b.y*SCALE]} stroke={isSel?BLUE:isHov?'rgba(51,102,215,0.55)':'transparent'} strokeWidth={isHov&&!isSel?stroke*1.4:stroke} hitStrokeWidth={14/(zoom/100)} perfectDrawEnabled={false} onClick={handleStructureClick('wall',w.id)} onTap={handleStructureClick('wall',w.id)} onDblClick={dblSelect('wall',w.id)} onDblTap={dblSelect('wall',w.id)} draggable={!readonly&&isSel} {...(!readonly&&isSel?drag('edge',w.id):{})} {...hitHover(isSel,isHov,true)}/>;})}
+    {shown?.features.map(f=>{const isSel=selection?.kind==='feature'&&selection.id===f.id,isHov=hoverSelection?.kind==='feature'&&hoverSelection.id===f.id;return <Line key={f.id} name={`feature-hit-${f.id}`} points={f.points.flatMap(p=>p.map(n=>n*SCALE))} closed fill="rgba(255,255,255,0.001)" stroke={isSel?BLUE:isHov?'rgba(51,102,215,0.55)':'transparent'} strokeWidth={stroke} perfectDrawEnabled={false} listening={!handActive&&tool==='select'} draggable={!readonly&&isSel} onClick={handleStructureClick('feature',f.id)} onTap={handleStructureClick('feature',f.id)} onDblClick={dblSelect('feature',f.id)} onDblTap={dblSelect('feature',f.id)} {...hitHover(isSel,isHov,false)} onDragEnd={e=>{stop(e);const dx=e.target.x()/SCALE,dy=e.target.y()/SCALE;e.target.position({x:0,y:0});onCommit({...graph,features:graph.features.map(item=>item.id===f.id?{...item,points:item.points.map(([x,y])=>[x+dx,y+dy])}:item)});}}/>;})}
+    {!handActive&&tool==='select'&&shown?.openings.map(o=>{const w=shown.walls.find(w=>w.id===o.wall_id),[a,b]=wallEnds(shown,w),l=Math.hypot(b.x-a.x,b.y-a.y),ux=(b.x-a.x)/l,uy=(b.y-a.y)/l,isSel=opening?.id===o.id,isHov=hoverSelection?.kind==='opening'&&hoverSelection.id===o.id;
+      return <Line key={o.id} name={`opening-hit-${o.id}`} points={[(a.x+ux*(o.position-o.width/2))*SCALE,(a.y+uy*(o.position-o.width/2))*SCALE,(a.x+ux*(o.position+o.width/2))*SCALE,(a.y+uy*(o.position+o.width/2))*SCALE]} stroke={isSel?BLUE:isHov?'rgba(51,102,215,0.55)':'transparent'} strokeWidth={isHov&&!isSel?stroke*1.4:stroke} hitStrokeWidth={24/(zoom/100)} perfectDrawEnabled={false} onClick={handleStructureClick('opening',o.id)} onTap={handleStructureClick('opening',o.id)} onDblClick={dblSelect('opening',o.id)} onDblTap={dblSelect('opening',o.id)} draggable={!readonly&&isSel} {...(!readonly&&isSel?drag('opening',o.id,{endpoint:null}):{})} {...hitHover(isSel,isHov,true)}/>;
     })}
     {!handActive&&tool==='select'&&shown?.nodes.filter(n=>selectedNodes.has(n.id)).map(n=><DirectionHandle key={n.id} name={`corner-${n.id}`} x={n.x*SCALE} y={n.y*SCALE} radius={radius} onClick={room?e=>{stop(e);}:select('node',n.id)} {...drag('corner',n.id)} {...hover('move')}/>)}
     {!handActive&&tool==='select'&&shown?.walls.filter(w=>selectedWall?.id===w.id||room?.walls.some(edge=>edge.id===w.id)).map(w=>{const[a,b]=wallEnds(shown,w),l=Math.hypot(b.x-a.x,b.y-a.y),normal=[-(b.y-a.y)/l,(b.x-a.x)/l];

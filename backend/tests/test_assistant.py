@@ -1506,3 +1506,277 @@ class TestConversationalEventAssistant:
         assert validated["seating_preference"] is None
         assert validated["unavailable_assets"] == []
 
+
+class TestContextualAndViolationResolution:
+    def test_parse_and_coerce_remove_asset_blocking_exit(self):
+        cmd = parse_command("remove the asset that is blocking the exit")
+        assert cmd["action"] == "remove"
+        assert cmd["asset"] is None
+        assert cmd["location"] == {"kind": "door", "door": "exit"}
+        assert cmd["issue"] == "blocking_exit"
+
+        coerced = coerce(
+            {
+                "action": "remove",
+                "asset": None,
+                "count": None,
+                "guests": None,
+                "location": {"kind": "door", "door": "exit"},
+                "issue": "blocking_exit",
+                "question": "",
+            },
+            cmd,
+        )
+        assert coerced["action"] == "remove"
+        assert coerced["issue"] == "blocking_exit"
+        assert coerced["location"] == {"kind": "door", "door": "exit"}
+
+    def test_plan_remove_asset_blocking_exit_picks_offending_placement(self):
+        room_inputs = inputs(
+            placements=[
+                placement(10, 5.0, 5.0, label="T1"),
+                placement(11, 14.2, 0.2, label="T2"),
+            ]
+        )
+        violations = [
+            {
+                "Vltn_Severity": "critical",
+                "Vltn_X": 15.0,
+                "Vltn_Y": 0.0,
+                "Vltn_Description": "'T2' is within 1.50 m of the emergency exit.",
+            }
+        ]
+        cmd = parse_command("remove the asset that is blocking the exit")
+        plan = executor.plan_command(cmd, room_inputs, ASSETS, violations=violations)
+        assert plan["ops"] == [{"kind": "remove_placement", "placement_id": 11}]
+        assert "T2" in plan["message"]
+        assert "blocking the exit" in plan["message"]
+
+    def test_plan_move_asset_blocking_exit_relocates_away_from_exit(self):
+        room_inputs = inputs(
+            placements=[
+                placement(21, 14.2, 0.2, label="T-Exit"),
+            ]
+        )
+        violations = [
+            {
+                "Vltn_Severity": "critical",
+                "Vltn_X": 15.0,
+                "Vltn_Y": 0.0,
+                "Vltn_Description": "'T-Exit' is blocking the emergency exit.",
+            }
+        ]
+        cmd = parse_command("move the asset blocking the exit")
+        plan = executor.plan_command(cmd, room_inputs, ASSETS, violations=violations)
+        assert len(plan["ops"]) == 1
+        assert plan["ops"][0]["kind"] == "move_placement"
+        assert plan["ops"][0]["placement_id"] == 21
+
+    def test_plan_remove_selected_placement(self):
+        room_inputs = inputs(
+            placements=[
+                placement(31, 5.0, 5.0, label="T-Selected"),
+            ]
+        )
+        cmd = parse_command("remove this")
+        plan = executor.plan_command(cmd, room_inputs, ASSETS, selected_placement_id=31)
+        assert plan["ops"] == [{"kind": "remove_placement", "placement_id": 31}]
+        assert "T-Selected" in plan["message"]
+
+    def test_plan_move_asset_blocking_exit_without_violations_uses_door_wall_position(self):
+        room_inputs = inputs(
+            placements=[
+                placement(41, 13.5, 0.3, name="Buffet Station", w=3.0, h=0.8, label="Buffet 1"),
+            ]
+        )
+        cmd = parse_command("move the asset that is blocking the exit")
+        plan = executor.plan_command(cmd, room_inputs, ASSETS, violations=None)
+        assert len(plan["ops"]) == 1
+        assert plan["ops"][0]["kind"] == "move_placement"
+        assert plan["ops"][0]["placement_id"] == 41
+
+    def test_parse_improperly_placed_assets_as_rearrange(self):
+        cmds = parse_requests("the current assets are not properly place, place them for my event")
+        assert any(c["action"] == "rearrange" for c in cmds)
+        assert all(c["action"] != "add" for c in cmds)
+
+    def test_rearrange_not_hijacked_by_gemini_broad_request(self):
+        from app.assistant.conversation import default_session_dict, interpret_and_validate_turn
+
+        turn = interpret_and_validate_turn(
+            "the current assets are not properly place, place them for my event",
+            default_session_dict(1),
+            ASSETS,
+            llm_payload={"turn_kind": "broad_request", "facts": {}},
+        )
+        assert turn["turn_kind"] == "direct_command"
+
+    def test_read_intents_does_not_downgrade_rearrange_to_add(self):
+        from app.assistant.router import _read_intents
+
+        msg = "the current assets are not properly place, place them for my event"
+        fallbacks = parse_requests(msg)
+        proposed = [
+            {"action": "add", "asset": None, "count": None, "guests": None},
+            {"action": "add", "asset": None, "count": None, "guests": None},
+        ]
+        intents, understood_by = _read_intents(msg, proposed, fallbacks)
+        assert any(s["action"] == "rearrange" for s in intents)
+        assert all(s["action"] != "add" for s in intents)
+        assert understood_by == "keywords"
+
+    def test_rearrange_existing_placements_repositions_without_wiping(self):
+        room_inputs = inputs(
+            placements=[
+                placement(10, 0.2, 0.2, name="Round Table (6-seater)", w=1.5, h=1.5, label="Table 1"),
+                placement(11, 0.3, 0.3, name="Round Table (6-seater)", w=1.5, h=1.5, label="Table 2"),
+            ]
+        )
+        cmd = parse_command("the current assets are not properly place, place them for my event")
+        plan = executor.plan_command(cmd, room_inputs, ASSETS)
+        assert plan["ops"]
+        assert all(op["kind"] == "move_placement" for op in plan["ops"])
+        assert {op["placement_id"] for op in plan["ops"]}.issubset({10, 11})
+
+    def test_rearrange_with_guests_still_resolves_whole_room(self):
+        room_inputs = inputs(
+            placements=[
+                placement(10, 2.0, 2.0, name="Round Table (6-seater)", w=1.5, h=1.5, label="Table 1"),
+            ]
+        )
+        cmd = parse_command("rearrange for 150 guests")
+        plan = executor.plan_command(cmd, room_inputs, ASSETS)
+        assert plan["ops"] == [{"kind": "rearrange", "occupancy": 150}]
+
+
+class TestPowerEditorCapabilities:
+    """Tests for Phase 1–4 Layout Editor chatbot power upgrades."""
+
+    def test_rotate_selected_and_named_asset(self):
+        room_inputs = inputs([
+            placement(1, 5.0, 5.0, name="Stage Platform (Small)", w=4.0, h=2.0, label="Stage 1"),
+        ])
+        cmd = parse_command("rotate the stage 90 degrees")
+        assert cmd["action"] == "rotate"
+        assert cmd["angle"] == 90
+        plan = executor.plan_command(cmd, room_inputs, ASSETS)
+        assert plan["ops"] == [{"kind": "rotate_placement", "placement_id": 1, "rotation": 90}]
+
+        cmd2 = parse_command("rotate this counter-clockwise")
+        plan2 = executor.plan_command(cmd2, room_inputs, ASSETS, selected_placement_id=1)
+        assert plan2["ops"] == [{"kind": "rotate_placement", "placement_id": 1, "rotation": 270}]
+
+    def test_resize_asset_explicit_and_relative(self):
+        room_inputs = inputs([
+            placement(2, 5.0, 5.0, name="Stage Platform (Small)", w=4.0, h=2.0, label="Stage 1"),
+        ])
+        cmd = parse_command("make the stage 6 by 3 meters")
+        assert cmd["action"] == "resize"
+        plan = executor.plan_command(cmd, room_inputs, ASSETS)
+        assert plan["ops"] == [{"kind": "resize_placement", "placement_id": 2, "width": 6.0, "height": 3.0}]
+
+        cmd_big = parse_command("make this bigger")
+        plan_big = executor.plan_command(cmd_big, room_inputs, ASSETS, selected_placement_id=2)
+        assert plan_big["ops"] == [{"kind": "resize_placement", "placement_id": 2, "width": 5.0, "height": 2.5}]
+
+    def test_rename_by_label_and_selection(self):
+        room_inputs = inputs([
+            placement(3, 5.0, 5.0, name="Round Table (6-seater)", w=1.5, h=1.5, label="Table 1"),
+        ])
+        cmd = parse_command("rename Table 1 to VIP Table")
+        assert cmd["action"] == "rename"
+        plan = executor.plan_command(cmd, room_inputs, ASSETS)
+        assert plan["ops"] == [{"kind": "rename_placement", "placement_id": 3, "label": "VIP Table"}]
+
+    def test_duplicate_selected_asset(self):
+        room_inputs = inputs([
+            placement(4, 5.0, 5.0, name="Round Table (6-seater)", w=1.5, h=1.5, label="Table 1"),
+        ])
+        cmd = parse_command("duplicate this 2 times")
+        assert cmd["action"] == "duplicate"
+        plan = executor.plan_command(cmd, room_inputs, ASSETS, selected_placement_id=4)
+        assert len(plan["ops"]) == 2
+        assert all(op["kind"] == "add_placement" for op in plan["ops"])
+
+    def test_replace_round_tables_with_rectangular_tables(self):
+        room_inputs = inputs([
+            placement(5, 5.0, 5.0, name="Round Table (6-seater)", w=1.5, h=1.5, label="Table 1"),
+            placement(6, 9.0, 5.0, name="Round Table (6-seater)", w=1.5, h=1.5, label="Table 2"),
+        ])
+        cmd = parse_command("replace all round tables with rectangular tables")
+        assert cmd["action"] == "replace"
+        assert cmd["asset"] == "Round Table (6-seater)"
+        assert cmd["target_asset"] == "Rectangular Table (8-seater)"
+        plan = executor.plan_command(cmd, room_inputs, ASSETS)
+        removes = [op for op in plan["ops"] if op["kind"] == "remove_placement"]
+        adds = [op for op in plan["ops"] if op["kind"] == "add_placement"]
+        assert len(removes) == 2
+        assert len(adds) == 2
+
+    def test_relative_move_offset(self):
+        room_inputs = inputs([
+            placement(7, 10.0, 7.0, name="Round Table (6-seater)", w=1.5, h=1.5, label="Table 1"),
+        ])
+        cmd = parse_command("move Table 1 2m left")
+        assert cmd["action"] == "move"
+        assert cmd["offset"] == [-2.0, 0.0]
+        plan = executor.plan_command(cmd, room_inputs, ASSETS)
+        assert len(plan["ops"]) == 1
+        assert plan["ops"][0]["kind"] == "move_placement"
+        assert plan["ops"][0]["to"][0] < 10.0
+
+    def test_edit_room_add_widen_remove_doors_and_safe_resize(self):
+        room_inputs = inputs([
+            placement(8, 17.5, 12.5, name="Round Table (6-seater)", w=1.5, h=1.5, label="Table 1"),
+        ])
+        # Add emergency exit
+        cmd_add = parse_command("add an emergency exit on the east wall")
+        assert cmd_add["action"] == "edit_room"
+        plan_add = executor.plan_command(cmd_add, room_inputs, ASSETS)
+        assert plan_add["ops"][0]["kind"] == "set_room"
+        assert any(d["wall"] == "right" and d["type"] == "exit" for d in plan_add["ops"][0]["doors"])
+
+        # Widen entrance
+        cmd_widen = parse_command("widen the main entrance to 1.8m")
+        plan_widen = executor.plan_command(cmd_widen, room_inputs, ASSETS)
+        assert any(d["type"] == "entrance" and d["width"] == 1.8 for d in plan_widen["ops"][0]["doors"])
+
+        # Expand/shrink room with furniture auto-nudge
+        cmd_resize = parse_command("resize the room to 15 by 10 meters")
+        assert cmd_resize["action"] == "edit_room"
+        plan_resize = executor.plan_command(cmd_resize, room_inputs, ASSETS)
+        assert plan_resize["ops"][0]["kind"] == "set_room"
+        assert (plan_resize["ops"][0]["width"], plan_resize["ops"][0]["height"]) == (15.0, 10.0)
+        assert any(op["kind"] == "move_placement" and op["placement_id"] == 8 for op in plan_resize["ops"])
+
+    def test_fix_violations_auto_resolves_doors_and_placements(self):
+        bad_doors = [{"id": "d1", "wall": "bottom", "position": 10.0, "width": 0.7, "type": "exit"}]
+        room_inputs = inputs(
+            placements=[
+                placement(9, 9.5, 13.8, name="Round Table (6-seater)", w=1.5, h=1.5, label="Table 1"),
+            ],
+        )
+        room_inputs["doors"] = bad_doors
+        violations = [
+            {"Vltn_Description": "Emergency exit width 0.70 m is below 0.91 m minimum."},
+            {"Vltn_Description": "Minimum of 2 exits required."},
+            {"Vltn_Description": "'Table 1' is blocking the exit clearance."},
+        ]
+        cmd = parse_command("fix all compliance violations")
+        assert cmd["action"] == "fix_violations"
+        plan = executor.plan_command(cmd, room_inputs, ASSETS, violations=violations)
+        set_room_ops = [op for op in plan["ops"] if op["kind"] == "set_room"]
+        move_ops = [op for op in plan["ops"] if op["kind"] == "move_placement"]
+        assert len(set_room_ops) == 1
+        assert len(set_room_ops[0]["doors"]) >= 2
+        assert all(d["width"] >= 0.91 for d in set_room_ops[0]["doors"])
+        assert len(move_ops) >= 1
+
+    def test_taglish_commands_parse_cleanly(self):
+        assert parse_command("ayusin ang mga mesa")["action"] == "rearrange"
+        assert parse_command("ikot ang stage 90 degrees")["action"] == "rotate"
+        assert parse_command("ilipat ang stage sa front")["action"] == "move"
+
+
+
+

@@ -1,26 +1,23 @@
-import { Fragment, memo, useCallback, useMemo, useState, useRef, useEffect } from 'react';
+import { useCallback, useMemo, useState, useRef, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
-import { Stage, Layer, Group, Circle, Line, Rect } from 'react-konva';
+import Konva from 'konva';
 import { addPlacementAsync, removePlacementAsync, autoArrangeAsync, clearCanvasAsync, fetchPlacementsAsync, fetchProjects, updateProjectAsync, updatePlacement, setProjectVersion } from '../../store/projectSlice';
 import { runCheckAsync } from '../../store/complianceSlice';
 import { sendPlacementPreview } from '../../utils/projectLive';
 import { clearFocus, setFocus, setPickMode } from '../../store/assistantSlice';
 import { reportLayoutExitAsync } from '../../store/notificationSlice';
-import BlueprintVenue from './BlueprintVenue';
-import CanvasInteractionOverlay from './CanvasInteractionOverlay';
+import EditorCanvasStage from './EditorCanvasStage';
 import AssetPlacementChat from './AssetPlacementChat';
-import layoutAiBot from '../../assets/layoutAIbot.png';
+import layoutAiBot from '../../assets/layoutAIbot.svg';
 import SaveVersionModal from '../planner/SaveVersionModal';
 import VersionHistoryModal from '../planner/VersionHistoryModal';
 import { resolveVenueGeometry, fitsVenue, nearestValidPlacement, pointInOutline, hasAssetCollision } from '../../utils/venueGeometry';
 import useVenueStructure from './useVenueStructure';
-import AssetSprite from './AssetSprite';
-import AssetLabel from './AssetLabel';
-import AssetTransformControls from './AssetTransformControls';
 import { assetLabelPosition } from './assetTransform';
-import { snapAssetDrag } from './assetSnapping';
+import { rotatedBox, snapAssetDrag } from './assetSnapping';
 import AssetThumbnail from '../../components/AssetThumbnail';
+import DraggableFloatingWidget from '../../components/DraggableFloatingWidget';
 import { preloadArtwork } from '../../utils/assetArtwork';
 import useCanvasViewport, { fitViewport, isTypingTarget } from './useCanvasViewport';
 import { getCanvasScale, CANVAS_SCALE } from './canvasScale';
@@ -31,7 +28,10 @@ import { getCachedVenueStructure, getCachedViewport, setCachedViewport, getCache
 
 const SCALE = CANVAS_SCALE;
 const EMPTY_PLACEMENTS = [];
-const MemoBlueprintVenue = memo(BlueprintVenue);
+// Cap HiDPI canvas backing-store density to cut fill-rate & memory overhead on 2x/3x screens.
+if (typeof window !== 'undefined' && Konva) {
+  Konva.pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
+}
 
 /* ---- Inline SVG icons matching HTML prototype ---- */
 function IconUndo() {
@@ -100,7 +100,7 @@ export default function LayoutEditor() {
   const setSelectedId = (value) => setSelectedIds(value == null ? [] : [value]);
   const [showGrid, setShowGrid] = useState(true);
   const [snapEnabled, setSnapEnabled] = useState(true);
-  const [showAssetNames, setShowAssetNames] = useState(true);
+  const [showAssetNames, setShowAssetNames] = useState(false);
   const [showClearModal, setShowClearModal] = useState(false);
   const [showSaveVersion, setShowSaveVersion] = useState(false);
   const [showVersionHistory, setShowVersionHistory] = useState(false);
@@ -145,7 +145,6 @@ export default function LayoutEditor() {
   const [layersOpen, setLayersOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(() => cachedTab?.inspectorOpen ?? true);
   const [showShortcuts, setShowShortcuts] = useState(false);
-  const [hoveredAssetId, setHoveredAssetId] = useState(null);
   const [dragInvalidId, setDragInvalidId] = useState(null);
   const [pendingDrops,setPendingDrops]=useState([]);
   const pendingDropJobs=useRef(new Set());
@@ -167,7 +166,10 @@ export default function LayoutEditor() {
   const transformActiveRef = useRef(false);
   const assetSceneRef = useRef(null);
   const venueLayerRef = useRef(null);
+  const assetLayerRef = useRef(null);
   const dragLayerRef = useRef(null);
+  const placementActionsRef = useRef(null);
+  const stageEventsRef = useRef(null);
   const placementCountRef = useRef(projectPlacements.length);
   placementCountRef.current = projectPlacements.length;
   const placementsRef = useRef(projectPlacements);
@@ -285,27 +287,39 @@ export default function LayoutEditor() {
   // Pan mode: while active, assets are not draggable so dragging anywhere
   // moves the canvas. The toolbar's Pan button had no handler at all.
   const [panMode, setPanMode] = useState(false);
+  const lastGridZoomRef = useRef(null);
   const presentViewport = useCallback((next, { settled }) => {
     const scene = assetSceneRef.current;
     if (scene) {
       if (settled) {
         if (scene.isCached()) scene.clearCache();
-      } else if (placementCountRef.current >= 25 && !scene.isCached()) {
+      } else if (placementCountRef.current >= 20 && !scene.isCached()) {
         // Reuse a bounded bitmap while navigating a dense layout. Release it
         // at rest so selections, artwork updates and exports stay crisp.
         const bounds = scene.getClientRect({ skipTransform: true });
-        const pixelRatio = Math.min(window.devicePixelRatio || 1, 2, 2048 / Math.max(bounds.width, bounds.height));
+        const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5, 2048 / Math.max(bounds.width, bounds.height));
         if (bounds.width > 0 && bounds.height > 0 && pixelRatio >= 0.25) scene.cache({ ...bounds, pixelRatio, offset: 2 });
       }
     }
-    stageRef.current?.setAttrs({ x: next.x, y: next.y, scaleX: next.zoom / 100, scaleY: next.zoom / 100 });
-    const transformer = dragLayerRef.current?.findOne?.('.asset-transform-controls');
-    transformer?.forceUpdate?.();
-    stageRef.current?.batchDraw?.();
+    // Pause hit-graph canvas redraws on the venue & asset layers during active pan/zoom.
+    if (venueLayerRef.current?.listening) venueLayerRef.current.listening(settled);
+    if (assetLayerRef.current?.listening) assetLayerRef.current.listening(settled);
+    const stage = stageRef.current;
+    if (stage) {
+      stage._venfloViewportSyncing = true;
+      stage.setAttrs({ x: next.x, y: next.y, scaleX: next.zoom / 100, scaleY: next.zoom / 100 });
+      stage._venfloViewportSyncing = false;
+      const transformer = dragLayerRef.current?.findOne?.('.asset-transform-controls');
+      transformer?.forceUpdate?.();
+      stage.batchDraw?.();
+    }
     const grid = gridRef.current;
     if (grid) {
-      const minor = SCALE * next.zoom / 100, major = minor * 5;
-      grid.style.backgroundSize = `${minor}px ${minor}px, ${minor}px ${minor}px, ${major}px ${major}px, ${major}px ${major}px`;
+      if (lastGridZoomRef.current !== next.zoom) {
+        lastGridZoomRef.current = next.zoom;
+        const minor = SCALE * next.zoom / 100, major = minor * 5;
+        grid.style.backgroundSize = `${minor}px ${minor}px, ${minor}px ${minor}px, ${major}px ${major}px, ${major}px ${major}px`;
+      }
       grid.style.backgroundPosition = `${next.x}px ${next.y}px`;
     }
     if (zoomLabelRef.current) zoomLabelRef.current.textContent = `${Math.round(next.zoom)}%`;
@@ -473,6 +487,19 @@ export default function LayoutEditor() {
 
   /* BlueprintVenue calls onMove({ kind, id }, position, { final }) */
   const moveElement = ({ kind, id: elId }, newPosition) => updateElement(kind, elId, { position: newPosition });
+  const moveElementRef = useRef(moveElement);
+  moveElementRef.current = moveElement;
+  const handleBlueprintMove = useCallback((el, newPosition) => moveElementRef.current(el, newPosition), []);
+  const handleBlueprintSelect = useCallback((element) => {
+    setSelectedIds([]);
+    setSelectedElement(null);
+    setRightTab('venue');
+    setInspectorOpen(true);
+    venueControllerRef.current?.setSelection({
+      kind: element.kind === 'door' || element.kind === 'window' ? 'opening' : element.kind,
+      id: element.id,
+    });
+  }, []);
 
   const handleVenueTypeChange = async(vtId) => {
     try{
@@ -509,6 +536,10 @@ export default function LayoutEditor() {
 
   const assetById = useMemo(() => new Map(assets.map((asset) => [String(asset.Asset_ID), asset])), [assets]);
   const selectedIdSet = useMemo(() => new Set(selectedIds.map(String)), [selectedIds]);
+  const autoArrangeMovedIdSet = useMemo(
+    () => new Set((autoArrangePreview?.diff?.moves || []).map((m) => String(m.id))),
+    [autoArrangePreview]
+  );
   const selectedPlacement = projectPlacements.find((p) => String(p.AsstP_ID) === String(selectedId));
   const selectedAsset = selectedPlacement ? assetById.get(String(selectedPlacement.AsstP_AssetID)) : null;
   const isSelected = (placementId) => selectedIdSet.has(String(placementId));
@@ -901,10 +932,10 @@ export default function LayoutEditor() {
   };
 
   // Clamp the common delta, preserving spacing when a group reaches a wall or obstacle.
-  const groupDelta = (placements, dx, dy, fallback = { x: 0, y: 0 }) => {
-    const movingIds = new Set(placements.map((p) => String(p.AsstP_ID)));
+  const groupDelta = (placements, dx, dy, fallback = { x: 0, y: 0 }, cache = null) => {
+    const movingIds = cache?.movingIds || new Set(placements.map((p) => String(p.AsstP_ID)));
     const allCurrent = placementsRef.current || projectPlacements;
-    const stationaryPlacements = allCurrent.filter((p) => !movingIds.has(String(p.AsstP_ID)));
+    const stationaryPlacements = cache?.stationaryPlacements || allCurrent.filter((p) => !movingIds.has(String(p.AsstP_ID)));
     const fitsAll = (tx, ty) => placements.every((p) => {
       const size = placementSize(p);
       const testPlacement = { x: p.AsstP_X + tx, y: p.AsstP_Y + ty, w: size.w, h: size.h, rotation: p.AsstP_Rotation || 0, id: p.AsstP_ID };
@@ -933,6 +964,209 @@ export default function LayoutEditor() {
       if (fitsAll(mx, my)) { bestX = mx; bestY = my; lo = mid; } else hi = mid;
     }
     return { x: bestX, y: bestY, valid: false };
+  };
+
+  const applyDragMove = (session, move) => {
+    const { placement: p, asset, wPx, hPx, targetX, targetY, shiftKey, altKey } = move;
+    const wM = p.AsstP_Width || asset.Asset_Dimensions?.width || 1;
+    const hM = p.AsstP_Height || asset.Asset_Dimensions?.height || 1;
+    let dx = (targetX - wPx / 2) / SCALE - session.origin.AsstP_X;
+    let dy = (targetY - hPx / 2) / SCALE - session.origin.AsstP_Y;
+    let lockAxis = null;
+    if (shiftKey) {
+      if (Math.abs(dx) > Math.abs(dy)) { dy = 0; lockAxis = 'x'; }
+      else { dx = 0; lockAxis = 'y'; }
+    }
+    const snapped = snapAssetDrag({
+      moving: session.movingBoxes,
+      stationary: session.stationaryBoxes,
+      stationaryPrepared: session.stationaryPrepared,
+      room: blueprint,
+      rawDelta: { x: dx, y: dy },
+      zoom: viewRef.current.zoom,
+      scale: SCALE,
+      gridEnabled: showGrid,
+      snapEnabled,
+      free: Boolean(altKey),
+      lockAxis,
+      state: session.snapState,
+    });
+    session.snapState = snapped.nextState;
+    const delta = groupDelta(session.placements, snapped.dx, snapped.dy, session.delta || { x: 0, y: 0 }, session.collisionCache);
+    session.delta = { x: delta.x, y: delta.y };
+    sendPlacementPreview(id, session.placements.map((item) => ({ AsstP_ID: item.AsstP_ID,
+      AsstP_X: item.AsstP_X + delta.x, AsstP_Y: item.AsstP_Y + delta.y })));
+    const nextInvalid = delta.valid === false ? p.AsstP_ID : null;
+    if (session.invalid !== nextInvalid) { session.invalid = nextInvalid; setDragInvalidId(nextInvalid); }
+    session.placements.forEach((item) => {
+      const size = placementSize(item);
+      assetNodesRef.current.get(item.AsstP_ID)?.position({
+        x: (item.AsstP_X + delta.x + size.w / 2) * SCALE,
+        y: (item.AsstP_Y + delta.y + size.h / 2) * SCALE,
+      });
+      assetLabelNodesRef.current.get(item.AsstP_ID)?.position(assetLabelPosition({
+        x: item.AsstP_X + delta.x, y: item.AsstP_Y + delta.y,
+        w: size.w, h: size.h, rotation: item.AsstP_Rotation || 0 }, SCALE));
+    });
+    dragLayerRef.current?.batchDraw?.();
+    interactionOverlayRef.current?.update({
+      measure: { id: p.AsstP_ID, x: session.origin.AsstP_X + delta.x, y: session.origin.AsstP_Y + delta.y,
+                 w: wM, h: hM, rotation: p.AsstP_Rotation || 0 },
+      snapGuides: delta.valid === false ? [] : snapped.guides,
+    });
+  };
+
+  placementActionsRef.current = {
+    registerNode: (placementId, node) => {
+      if (node) assetNodesRef.current.set(placementId, node);
+      else assetNodesRef.current.delete(placementId);
+    },
+    registerLabelNode: (placementId, node) => {
+      if (node) assetLabelNodesRef.current.set(placementId, node);
+      else assetLabelNodesRef.current.delete(placementId);
+    },
+    canHover: () => !handActive && !pickMode && !venue.drawing,
+    onClick: (p, e) => {
+      if (!handActive && e.evt.button === 0) {
+        venue.setSelection(null);
+        if (venueEditing) { setRightTab('properties'); }
+        selectAsset(p.AsstP_ID, e.evt.shiftKey);
+      }
+    },
+    onTap: (p) => { if (!handActive) selectAsset(p.AsstP_ID); },
+    onDblClick: (p, e) => { if (e.evt.button === 0) openAssetProperties(p.AsstP_ID); },
+    onDblTap: (p) => openAssetProperties(p.AsstP_ID),
+    onDragStart: (p, isSel) => {
+      if (isPositionLocked(p)) return;
+      const items = (isSel ? selection : [p]).filter((item) => !isPositionLocked(item));
+      if (!items.length) return;
+      assetSceneRef.current?.clearCache();
+      const nodes = items.flatMap((item) => [assetNodesRef.current.get(item.AsstP_ID), assetLabelNodesRef.current.get(item.AsstP_ID)]).map((node) => {
+        if (!node?.getParent || !dragLayerRef.current) return null;
+        return { node, parent: node.getParent(), index: node.zIndex() };
+      }).filter(Boolean);
+      nodes.forEach(({ node }) => node.moveTo(dragLayerRef.current));
+      const movingIds = new Set(items.map((item) => String(item.AsstP_ID)));
+      const stationaryPlacements = projectPlacements.filter((pl) => !movingIds.has(String(pl.AsstP_ID)));
+      const toSnapBox = (item) => {
+        const size = placementSize(item);
+        return { id: item.AsstP_ID, x: item.AsstP_X, y: item.AsstP_Y, w: size.w, h: size.h, rotation: item.AsstP_Rotation || 0 };
+      };
+      const movingBoxes = items.map(toSnapBox);
+      const stationaryBoxes = stationaryPlacements.map(toSnapBox);
+      const stationaryPrepared = stationaryBoxes.map((item) => ({ id: item.id, box: rotatedBox(item) }));
+      dragSessionRef.current = {
+        placements: items.map((item) => ({ ...item })),
+        movingBoxes,
+        stationaryBoxes,
+        stationaryPrepared,
+        collisionCache: { movingIds, stationaryPlacements },
+        snapState: {},
+        origin: p,
+        nodes,
+        delta: { x: 0, y: 0 },
+        selectOnEnd: !isSel,
+        frameId: null,
+        pendingMove: null,
+      };
+    },
+    onDragMove: (p, asset, wPx, hPx, e) => {
+      const session = dragSessionRef.current;
+      if (!session) return;
+      session.pendingMove = {
+        placement: p,
+        asset,
+        wPx,
+        hPx,
+        targetX: e.target.x(),
+        targetY: e.target.y(),
+        shiftKey: Boolean(e.evt?.shiftKey),
+        altKey: Boolean(e.evt?.altKey),
+      };
+      if (session.frameId == null) {
+        session.frameId = requestAnimationFrame(() => {
+          session.frameId = null;
+          if (dragSessionRef.current !== session || !session.pendingMove) return;
+          const move = session.pendingMove;
+          session.pendingMove = null;
+          applyDragMove(session, move);
+        });
+      }
+    },
+    onDragEnd: (p) => {
+      const session = dragSessionRef.current;
+      if (session) {
+        if (session.frameId != null) {
+          cancelAnimationFrame(session.frameId);
+          session.frameId = null;
+        }
+        if (session.pendingMove) {
+          const move = session.pendingMove;
+          session.pendingMove = null;
+          applyDragMove(session, move);
+        }
+      }
+      interactionOverlayRef.current?.clear();
+      setDragInvalidId(null);
+      dragSessionRef.current = null;
+      if (!session) return;
+      if (session.selectOnEnd) selectAsset(p.AsstP_ID);
+      // Return nodes to their original stacking order before
+      // React commits the persisted placement coordinates.
+      session.nodes?.sort((a, b) => a.index - b.index).forEach(({ node, parent, index }) => { node.moveTo(parent); node.zIndex(index); });
+      const delta = session.delta || { x: 0, y: 0 };
+      const changes = session.placements.map((item) => ({ placementId: item.AsstP_ID,
+        before: { AsstP_X: item.AsstP_X, AsstP_Y: item.AsstP_Y },
+        after: { AsstP_X: Math.round((item.AsstP_X + delta.x) * 1000) / 1000, AsstP_Y: Math.round((item.AsstP_Y + delta.y) * 1000) / 1000 } }));
+      changes.forEach((change) => {
+        const item = session.placements.find((pl) => pl.AsstP_ID === change.placementId);
+        const size = placementSize(item);
+        assetNodesRef.current.get(change.placementId)?.position({
+          x: (change.after.AsstP_X + size.w / 2) * SCALE,
+          y: (change.after.AsstP_Y + size.h / 2) * SCALE,
+        });
+        assetLabelNodesRef.current.get(change.placementId)?.position(assetLabelPosition({
+          x: change.after.AsstP_X, y: change.after.AsstP_Y,
+          w: size.w, h: size.h, rotation: item.AsstP_Rotation || 0 }, SCALE));
+        commitPlacement(change.placementId, change.after);
+      });
+      if (delta.x || delta.y) pushHistory({ type: 'update', changes });
+    },
+  };
+
+  stageEventsRef.current = {
+    onClick: (e) => {
+      if (venueEditing && !handActive) { venue.click(e); return; }
+      if (pickMode && !handActive && e.evt.button === 0) handleStagePick();
+    },
+    onTap: (e) => {
+      if (handActive) return;
+      if (venueEditing) { venue.click({ ...e, evt: { ...e.evt, button: 0 } }); return; }
+      if (pickMode) { handleStagePick(); return; }
+      if (e.target === e.target.getStage() || e.target.name()?.startsWith('room-')) {
+        setSelectedId(null);
+        setSelectedElement(null);
+        venue.setSelection(null);
+      }
+    },
+    onMouseMove: venueEditing ? venue.pointerMove : undefined,
+    onMouseDown: (e) => {
+      if (pickMode || handActive || venueEditing || e.evt.button !== 0) return;
+      if (e.target === e.target.getStage() || e.target.name()?.startsWith('room-')) {
+        const start = stageRef.current.getRelativePointerPosition();
+        marqueeRef.current = { start, previous: e.evt.shiftKey ? selectedIds : [] };
+        if (!e.evt.shiftKey) setSelectedId(null);
+        setSelectedElement(null);
+        venue.setSelection(null);
+        e.evt.preventDefault();
+      }
+    },
+    onTransformActiveChange: (active) => { transformActiveRef.current = active; },
+    onTransformInvalid: () => setGeometryNotice('The resized or rotated footprint must stay inside the venue and clear of other assets and structure.'),
+    onTransformCommit: (placementId, before, after) => {
+      pushHistory({ type: 'transform', placementId, before, after });
+      commitPlacement(placementId, after);
+    },
   };
   const moveSelection = (dx, dy) => {
     const movable = selection.filter((p) => !isPositionLocked(p));
@@ -1765,6 +1999,8 @@ export default function LayoutEditor() {
                 'linear-gradient(90deg, rgba(27,29,41,0.28) 1px, transparent 1px)',
               backgroundSize: `${SCALE * zoom / 100}px ${SCALE * zoom / 100}px, ${SCALE * zoom / 100}px ${SCALE * zoom / 100}px, ${SCALE * 5 * zoom / 100}px ${SCALE * 5 * zoom / 100}px, ${SCALE * 5 * zoom / 100}px ${SCALE * 5 * zoom / 100}px`,
               backgroundPosition: `${stagePos.x}px ${stagePos.y}px`,
+              contain: 'strict',
+              willChange: 'background-position',
             }} />
           )}
 
@@ -1777,351 +2013,57 @@ export default function LayoutEditor() {
             }}
           >
             {!editorLoad.blocked && canvasSize.w > 0 && canvasSize.h > 0 && (
-              <Stage
-                ref={stageRef}
+              <EditorCanvasStage
+                stageRef={stageRef}
+                venueLayerRef={venueLayerRef}
+                assetLayerRef={assetLayerRef}
+                assetSceneRef={assetSceneRef}
+                dragLayerRef={dragLayerRef}
+                interactionOverlayRef={interactionOverlayRef}
+                assetNodesRef={assetNodesRef}
+                assetLabelNodesRef={assetLabelNodesRef}
+                viewRef={viewRef}
+                placementActionsRef={placementActionsRef}
+                stageEventsRef={stageEventsRef}
                 width={canvasSize.w}
                 height={canvasSize.h}
-                x={stagePos.x}
-                y={stagePos.y}
-                scaleX={zoom / 100}
-                scaleY={zoom / 100}
-                onClick={(e) => {
-                  if(venueEditing&&!handActive){venue.click(e);return;}
-                  if (pickMode && !handActive && e.evt.button === 0) handleStagePick();
-                }}
-                onTap={(e) => {
-                  if (handActive) return;
-                  if(venueEditing){venue.click({...e,evt:{...e.evt,button:0}});return;}
-                  if (pickMode) { handleStagePick(); return; }
-                  if (e.target === e.target.getStage() || e.target.name()?.startsWith('room-')) { setSelectedId(null); setSelectedElement(null); venue.setSelection(null); }
-                }}
-                onMouseMove={venueEditing?venue.pointerMove:undefined}
-                onMouseDown={(e) => {
-                  if (pickMode || handActive || venueEditing || e.evt.button !== 0) return;
-                  if (e.target === e.target.getStage() || e.target.name()?.startsWith('room-')) {
-                    const start = stageRef.current.getRelativePointerPosition();
-                    marqueeRef.current = { start, previous: e.evt.shiftKey ? selectedIds : [] };
-                    if (!e.evt.shiftKey) setSelectedId(null);
-                    setSelectedElement(null);
-                    venue.setSelection(null);
-                    e.evt.preventDefault();
-                  }
-                }}
-              >
-                <Layer>
-                  {/* Architectural blueprint venue shell: walls, doors, windows, dimensions */}
-                  {!hiddenLayers.walls && (venue.compiled?venue.scene:(
-                    <MemoBlueprintVenue
-                      width={blueprint.width}
-                      height={blueprint.height}
-                      doors={blueprint.doors}
-                      windows={blueprint.windows}
-                      columns={blueprint.columns}
-                      partitions={blueprint.partitions}
-                      boundary={blueprint.boundary}
-                      scale={SCALE}
-                      /* Doors and windows stop click events reaching the stage,
-                         so they have to stand down while the picker is armed —
-                         otherwise a point chosen over a doorway selects the
-                         door instead. Structural editing is handled by the same stage
-                         when the Venue inspector is open. */
-                      interactive={!pickMode && !handActive && !irregularBoundary}
-                      selected={selectedElement}
-                      onSelect={(element) => {setSelectedId(null);setSelectedElement(null);setRightTab('venue');setInspectorOpen(true);venue.setSelection({kind:element.kind==='door'||element.kind==='window'?'opening':element.kind,id:element.id});}}
-                      onMove={moveElement}
-                    />
-                  ))}
-                </Layer>
-                <Layer>
-                  {/* Placed assets — technical drawing style: light tint fill, dark outline, dark label */}
-                  <Group ref={assetSceneRef}>
-                  {visiblePlacements.map((p) => {
-                    const asset = assetById.get(String(p.AsstP_AssetID));
-                    const wPx = (p.AsstP_Width || asset.Asset_Dimensions?.width || 1) * SCALE;
-                    const hPx = (p.AsstP_Height || asset.Asset_Dimensions?.height || 1) * SCALE;
-                    const isSel = isSelected(p.AsstP_ID);
-                    return (
-                      <Fragment key={p.AsstP_ID}>
-                      <Group
-                        ref={(node) => { if (node) assetNodesRef.current.set(p.AsstP_ID, node); else assetNodesRef.current.delete(p.AsstP_ID); }}
-                        /* Rotation is applied about the asset's CENTRE, so the
-                           group is positioned at the centre and offset back by
-                           half its size. AsstP_X/Y stay top-left in the data.
-                           Previously AsstP_Rotation was stored and edited but
-                           never rendered — the slider moved and nothing turned. */
-                        x={p.AsstP_X * SCALE + wPx / 2}
-                        y={p.AsstP_Y * SCALE + hPx / 2}
-                        offsetX={wPx / 2}
-                        offsetY={hPx / 2}
-                        rotation={p.AsstP_Rotation || 0}
-                        draggable={!handActive && !pickMode && !venue.drawing && !historyBusy && !isPositionLocked(p)}
-                        /* "Put a chair here" next to an existing table is an
-                           ordinary request, so a point may be picked over an
-                           asset — which means placed assets must not swallow
-                           the click while the picker is armed. */
-                        listening={!pickMode && !venue.drawing}
-                        onClick={(e) => { if (!handActive && e.evt.button === 0){venue.setSelection(null);if(venueEditing){setRightTab('properties');}selectAsset(p.AsstP_ID, e.evt.shiftKey);} }}
-                        onTap={() => { if (!handActive) selectAsset(p.AsstP_ID); }}
-                        onDblClick={(e) => { if (e.evt.button === 0) openAssetProperties(p.AsstP_ID); }}
-                        onDblTap={() => openAssetProperties(p.AsstP_ID)}
-                        onMouseEnter={() => { if (!handActive && !pickMode && !venue.drawing) setHoveredAssetId(p.AsstP_ID); }}
-                        onMouseLeave={() => setHoveredAssetId((cur) => (cur === p.AsstP_ID ? null : cur))}
-                        onDragStart={() => {
-                          if (isPositionLocked(p)) return;
-                          const items = (isSel ? selection : [p]).filter((item) => !isPositionLocked(item));
-                          if (!items.length) return;
-                          assetSceneRef.current?.clearCache();
-                          const nodes = items.flatMap((item) => [assetNodesRef.current.get(item.AsstP_ID), assetLabelNodesRef.current.get(item.AsstP_ID)]).map((node) => {
-                            if (!node?.getParent || !dragLayerRef.current) return null;
-                            return { node, parent: node.getParent(), index: node.zIndex() };
-                          }).filter(Boolean);
-                          nodes.forEach(({ node }) => node.moveTo(dragLayerRef.current));
-                          const movingIds = new Set(items.map((item) => String(item.AsstP_ID)));
-                          const toSnapBox = (item) => {
-                            const size = placementSize(item);
-                            return { id: item.AsstP_ID, x: item.AsstP_X, y: item.AsstP_Y, w: size.w, h: size.h, rotation: item.AsstP_Rotation || 0 };
-                          };
-                          const movingBoxes = items.map(toSnapBox);
-                          const stationaryBoxes = projectPlacements.filter((pl) => !movingIds.has(String(pl.AsstP_ID))).map(toSnapBox);
-                          dragSessionRef.current = {
-                            placements: items.map((item) => ({ ...item })),
-                            movingBoxes,
-                            stationaryBoxes,
-                            snapState: {},
-                            origin: p,
-                            nodes,
-                            delta: { x: 0, y: 0 },
-                            selectOnEnd: !isSel,
-                          };
-                        }}
-                        onDragMove={(e) => {
-                          const session = dragSessionRef.current;
-                          if (!session) return;
-                          const wM = p.AsstP_Width || asset.Asset_Dimensions?.width || 1;
-                          const hM = p.AsstP_Height || asset.Asset_Dimensions?.height || 1;
-                          let dx = (e.target.x() - wPx / 2) / SCALE - session.origin.AsstP_X;
-                          let dy = (e.target.y() - hPx / 2) / SCALE - session.origin.AsstP_Y;
-                          let lockAxis = null;
-                          if (e.evt?.shiftKey) {
-                            if (Math.abs(dx) > Math.abs(dy)) { dy = 0; lockAxis = 'x'; }
-                            else { dx = 0; lockAxis = 'y'; }
-                          }
-                          const snapped = snapAssetDrag({
-                            moving: session.movingBoxes,
-                            stationary: session.stationaryBoxes,
-                            room: blueprint,
-                            rawDelta: { x: dx, y: dy },
-                            zoom: viewRef.current.zoom,
-                            scale: SCALE,
-                            gridEnabled: showGrid,
-                            snapEnabled,
-                            free: Boolean(e.evt?.altKey),
-                            lockAxis,
-                            state: session.snapState,
-                          });
-                          session.snapState = snapped.nextState;
-                          const delta = groupDelta(session.placements, snapped.dx, snapped.dy, session.delta || { x: 0, y: 0 });
-                          session.delta = { x: delta.x, y: delta.y };
-                          sendPlacementPreview(id, session.placements.map((item) => ({ AsstP_ID: item.AsstP_ID,
-                            AsstP_X: item.AsstP_X + delta.x, AsstP_Y: item.AsstP_Y + delta.y })));
-                          const nextInvalid=delta.valid===false?p.AsstP_ID:null;
-                          if(session.invalid!==nextInvalid){session.invalid=nextInvalid;setDragInvalidId(nextInvalid);}
-                          session.placements.forEach((item) => {
-                            const size = placementSize(item);
-                            assetNodesRef.current.get(item.AsstP_ID)?.position({
-                              x: (item.AsstP_X + delta.x + size.w / 2) * SCALE,
-                              y: (item.AsstP_Y + delta.y + size.h / 2) * SCALE,
-                            });
-                            assetLabelNodesRef.current.get(item.AsstP_ID)?.position(assetLabelPosition({
-                              x: item.AsstP_X + delta.x, y: item.AsstP_Y + delta.y,
-                              w: size.w, h: size.h, rotation: item.AsstP_Rotation || 0 }, SCALE));
-                          });
-                          dragLayerRef.current?.batchDraw?.();
-                          interactionOverlayRef.current?.update({
-                            measure: { id: p.AsstP_ID, x: session.origin.AsstP_X + delta.x, y: session.origin.AsstP_Y + delta.y,
-                                       w: wM, h: hM, rotation: p.AsstP_Rotation || 0 },
-                            snapGuides: delta.valid === false ? [] : snapped.guides,
-                          });
-                        }}
-                        onDragEnd={() => {
-                          const session = dragSessionRef.current;
-                          interactionOverlayRef.current?.clear();
-                          setDragInvalidId(null);
-                          dragSessionRef.current = null;
-                          if (!session) return;
-                          if (session.selectOnEnd) selectAsset(p.AsstP_ID);
-                          // Return nodes to their original stacking order before
-                          // React commits the persisted placement coordinates.
-                          session.nodes?.sort((a, b) => a.index - b.index).forEach(({ node, parent, index }) => { node.moveTo(parent); node.zIndex(index); });
-                          const delta = session.delta || { x: 0, y: 0 };
-                          const changes = session.placements.map((item) => ({ placementId: item.AsstP_ID,
-                            before: { AsstP_X: item.AsstP_X, AsstP_Y: item.AsstP_Y },
-                            after: { AsstP_X: Math.round((item.AsstP_X + delta.x) * 1000) / 1000, AsstP_Y: Math.round((item.AsstP_Y + delta.y) * 1000) / 1000 } }));
-                          changes.forEach((change) => {
-                            const item = session.placements.find((pl) => pl.AsstP_ID === change.placementId);
-                            const size = placementSize(item);
-                            assetNodesRef.current.get(change.placementId)?.position({
-                              x: (change.after.AsstP_X + size.w / 2) * SCALE,
-                              y: (change.after.AsstP_Y + size.h / 2) * SCALE,
-                            });
-                            assetLabelNodesRef.current.get(change.placementId)?.position(assetLabelPosition({
-                              x: change.after.AsstP_X, y: change.after.AsstP_Y,
-                              w: size.w, h: size.h, rotation: item.AsstP_Rotation || 0 }, SCALE));
-                            commitPlacement(change.placementId, change.after);
-                          });
-                          if (delta.x || delta.y) pushHistory({ type: 'update', changes });
-                        }}
-                      >
-                        {(aiHighlightedIds.has(p.AsstP_ID) || autoArrangeHighlightIds.has(p.AsstP_ID)) && (
-                          <Rect
-                            x={-wPx / 2 - 4}
-                            y={-hPx / 2 - 4}
-                            width={wPx + 8}
-                            height={hPx + 8}
-                            stroke="#2563EB"
-                            strokeWidth={3}
-                            dash={[6, 3]}
-                            cornerRadius={6}
-                            listening={false}
-                          />
-                        )}
-                        {autoArrangePreview?.diff?.moves?.some((m) => String(m.id) === String(p.AsstP_ID)) && (
-                          <Rect
-                            x={-wPx / 2 - 3}
-                            y={-hPx / 2 - 3}
-                            width={wPx + 6}
-                            height={hPx + 6}
-                            stroke="#0284C7"
-                            strokeWidth={2}
-                            dash={[4, 2]}
-                            cornerRadius={4}
-                            listening={false}
-                          />
-                        )}
-                        <AssetSprite asset={asset} width={wPx} height={hPx} selected={isSel} hovered={hoveredAssetId === p.AsstP_ID} invalid={dragInvalidId === p.AsstP_ID} showLabel={false} stretchArtwork />
-                      </Group>
-                      <AssetLabel ref={(node) => { if (node) assetLabelNodesRef.current.set(p.AsstP_ID, node); else assetLabelNodesRef.current.delete(p.AsstP_ID); }}
-                        placement={p} size={{ w: wPx / SCALE, h: hPx / SCALE }} scale={SCALE}
-                        text={p.AsstP_Label || asset.Asset_Name || ''} visible={showAssetNames} />
-                      </Fragment>
-                    );
-                  })}
-                  {pendingDrops.map(item=><Group key={item.id} name="pending-placement" x={item.x*SCALE} y={item.y*SCALE} opacity={.65} listening={false}>
-                    <AssetSprite asset={item.asset} width={item.w*SCALE} height={item.h*SCALE} showLabel={false} stretchArtwork/>
-                  </Group>)}
-                  {/* AI Preview Overlay: additions, moves, removals */}
-                  {aiPreview?.diff?.additions?.map((item, idx) => {
-                    const assetDef = standardAssets.find((a) => a.Asset_ID === item.Asset_ID || a.Asset_Name === item.name) || { Asset_Name: item.name };
-                    const wPx = (item.w || 1.5) * SCALE;
-                    const hPx = (item.h || 1.5) * SCALE;
-                    return (
-                      <Group key={`ai-add-${item.id || idx}`} name="ai-preview-add" x={item.x * SCALE} y={item.y * SCALE} opacity={0.8} listening={false}>
-                        <Rect width={wPx} height={hPx} stroke="#10B981" strokeWidth={2} dash={[5, 3]} cornerRadius={4} fill="rgba(16, 185, 129, 0.15)" />
-                        <AssetSprite asset={assetDef} width={wPx} height={hPx} showLabel={false} stretchArtwork />
-                      </Group>
-                    );
-                  })}
-                  {aiPreview?.diff?.moves?.map((item, idx) => {
-                    const assetDef = standardAssets.find((a) => a.Asset_ID === item.Asset_ID || a.Asset_Name === item.name) || { Asset_Name: item.name };
-                    const wPx = (item.w || 1.5) * SCALE;
-                    const hPx = (item.h || 1.5) * SCALE;
-                    return (
-                      <Group key={`ai-move-${item.id || idx}`} name="ai-preview-move" listening={false}>
-                        <Line
-                          points={[item.from[0] * SCALE + wPx / 2, item.from[1] * SCALE + hPx / 2, item.to[0] * SCALE + wPx / 2, item.to[1] * SCALE + hPx / 2]}
-                          stroke="#0284C7" strokeWidth={2} dash={[4, 4]}
-                        />
-                        <Group x={item.to[0] * SCALE} y={item.to[1] * SCALE} opacity={0.85}>
-                          <Rect width={wPx} height={hPx} stroke="#0284C7" strokeWidth={2} dash={[5, 3]} cornerRadius={4} fill="rgba(2, 132, 199, 0.15)" />
-                          <AssetSprite asset={assetDef} width={wPx} height={hPx} showLabel={false} stretchArtwork />
-                        </Group>
-                      </Group>
-                    );
-                  })}
-                  {aiPreview?.diff?.removals?.map((item, idx) => {
-                    const existing = projectPlacements.find((p) => p.AsstP_ID === item.id);
-                    const wPx = (existing ? (existing.AsstP_Width || 1.5) : 1.5) * SCALE;
-                    const hPx = (existing ? (existing.AsstP_Height || 1.5) : 1.5) * SCALE;
-                    const xPx = (existing ? existing.AsstP_X : item.x) * SCALE;
-                    const yPx = (existing ? existing.AsstP_Y : item.y) * SCALE;
-                    return (
-                      <Group key={`ai-rem-${item.id || idx}`} name="ai-preview-rem" x={xPx} y={yPx} opacity={0.85} listening={false}>
-                        <Rect width={wPx} height={hPx} stroke="#EF4444" strokeWidth={2} cornerRadius={4} fill="rgba(239, 68, 68, 0.25)" />
-                        <Line points={[0, 0, wPx, hPx]} stroke="#EF4444" strokeWidth={2} />
-                        <Line points={[0, hPx, wPx, 0]} stroke="#EF4444" strokeWidth={2} />
-                      </Group>
-                    );
-                  })}
-                  {/* Auto-Arrange Preview Overlay: moved asset vectors and ghosts */}
-                  {autoArrangePreview?.diff?.moves?.map((item, idx) => {
-                    const existing = projectPlacements.find((p) => String(p.AsstP_ID) === String(item.id));
-                    const assetDef = assets.find((a) => String(a.Asset_ID) === String(existing?.AsstP_AssetID)) ||
-                      standardAssets.find((a) => a.Asset_ID === item.Asset_ID || a.Asset_Name === item.name) ||
-                      { Asset_Name: item.name || item.label };
-                    const wPx = (item.w || existing?.AsstP_Width || 1.5) * SCALE;
-                    const hPx = (item.h || existing?.AsstP_Height || 1.5) * SCALE;
-                    return (
-                      <Group key={`aa-move-${item.id || idx}`} name="auto-arrange-preview-move" listening={false}>
-                        <Line
-                          points={[
-                            item.from[0] * SCALE + wPx / 2,
-                            item.from[1] * SCALE + hPx / 2,
-                            item.to[0] * SCALE + wPx / 2,
-                            item.to[1] * SCALE + hPx / 2,
-                          ]}
-                          stroke="#0284C7"
-                          strokeWidth={2}
-                          dash={[4, 4]}
-                        />
-                        <Group x={item.to[0] * SCALE} y={item.to[1] * SCALE} opacity={0.85}>
-                          <Rect
-                            width={wPx}
-                            height={hPx}
-                            stroke="#0284C7"
-                            strokeWidth={2}
-                            dash={[5, 3]}
-                            cornerRadius={4}
-                            fill="rgba(2, 132, 199, 0.15)"
-                          />
-                          <AssetSprite asset={assetDef} width={wPx} height={hPx} showLabel={false} stretchArtwork />
-                        </Group>
-                      </Group>
-                    );
-                  })}
-                  </Group>
-                </Layer>
-                <Layer ref={dragLayerRef}>
-                  <AssetTransformControls placement={selection.length === 1 ? selection[0] : null}
-                    size={selection.length === 1 ? placementSize(selection[0]) : null}
-                    enabled={!handActive && !pickMode && !historyBusy}
-                    resizeEnabled={selection.length === 1 ? (!isDimensionLocked(selection[0]) && !isPositionLocked(selection[0])) : false}
-                    placements={projectPlacements}
-                    nodesRef={assetNodesRef} labelNodesRef={assetLabelNodesRef} sceneRef={assetSceneRef}
-                    dragLayerRef={dragLayerRef} previewRef={interactionOverlayRef} viewRef={viewRef} room={blueprint} scale={SCALE}
-                    onActiveChange={(active) => { transformActiveRef.current = active; }}
-                    onInvalid={()=>setGeometryNotice('The resized or rotated footprint must stay inside the venue and clear of other assets and structure.')}
-                    onCommit={(placementId, before, after) => {
-                      pushHistory({ type: 'transform', placementId, before, after });
-                      commitPlacement(placementId, after);
-                    }} />
-                </Layer>
-                <Layer listening={false}>
-                  <CanvasInteractionOverlay ref={interactionOverlayRef} width={blueprint.width} height={blueprint.height} room={blueprint} placements={measurePlacements} scale={SCALE} />
-                  {/* The spot the assistant treats as "here". Same crosshair
-                      and colour the review screen's plan draws, so the pin
-                      means the same thing on both. */}
-                  {focus && (
-                    <Group listening={false} x={focus[0] * SCALE} y={focus[1] * SCALE}>
-                      <Circle radius={13} stroke="#D9932F" strokeWidth={2} dash={[4, 3]} />
-                      <Circle radius={3} fill="#D9932F" />
-                      <Line points={[-19, 0, -16, 0]} stroke="#D9932F" strokeWidth={2} />
-                      <Line points={[16, 0, 19, 0]} stroke="#D9932F" strokeWidth={2} />
-                      <Line points={[0, -19, 0, -16]} stroke="#D9932F" strokeWidth={2} />
-                      <Line points={[0, 16, 0, 19]} stroke="#D9932F" strokeWidth={2} />
-                    </Group>
-                  )}
-                </Layer>
-              </Stage>
+                stageX={stagePos.x}
+                stageY={stagePos.y}
+                zoom={zoom}
+                scale={SCALE}
+                venueEditing={venueEditing}
+                venueCompiled={Boolean(venue.compiled)}
+                venueScene={venue.scene}
+                venueDrawing={Boolean(venue.drawing)}
+                hideWalls={Boolean(hiddenLayers.walls)}
+                blueprint={blueprint}
+                irregularBoundary={irregularBoundary}
+                pickMode={pickMode}
+                handActive={handActive}
+                historyBusy={historyBusy}
+                selectedElement={selectedElement}
+                onBlueprintSelect={handleBlueprintSelect}
+                onBlueprintMove={handleBlueprintMove}
+                visiblePlacements={visiblePlacements}
+                projectPlacements={projectPlacements}
+                measurePlacements={measurePlacements}
+                assetById={assetById}
+                assets={assets}
+                standardAssets={standardAssets}
+                selectedIdSet={selectedIdSet}
+                selection={selection}
+                lockedPositionIds={lockedPositionIds}
+                lockedDimensionIds={lockedDimensionIds}
+                dragInvalidId={dragInvalidId}
+                aiHighlightedIds={aiHighlightedIds}
+                autoArrangeHighlightIds={autoArrangeHighlightIds}
+                autoArrangeMovedIdSet={autoArrangeMovedIdSet}
+                showAssetNames={showAssetNames}
+                pendingDrops={pendingDrops}
+                aiPreview={aiPreview}
+                autoArrangePreview={autoArrangePreview}
+                focus={focus}
+              />
             )}
           </div>
 
@@ -2439,19 +2381,20 @@ export default function LayoutEditor() {
       {/* Floating AI Layout Assistant: the preview buttons live in one place
           now, so the Asset tab stays a catalogue and the assistant can keep its
           transcript while the panel is closed. */}
-      <div className="fixed bottom-5 right-5 z-50 max-w-[calc(100vw-2.5rem)]">
+      <DraggableFloatingWidget storageKey="venflo:chat-pos:layout" isOpen={assetMode === 'ai'}>
         {assetMode !== 'ai' && (
           <button
             type="button"
             onClick={() => setAssetMode('ai')}
             aria-label="Open AI Layout Assistant"
             aria-expanded={false}
-            className="block rounded-[24px] transition-transform hover:-translate-y-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue motion-reduce:transition-none"
+            className="block cursor-grab active:cursor-grabbing rounded-[24px] transition-transform hover:-translate-y-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue motion-reduce:transition-none"
           >
             <img
               src={layoutAiBot}
               alt=""
-              className="h-32 w-32 object-contain"
+              draggable={false}
+              className="h-32 w-32 object-contain select-none"
               style={{ filter: 'drop-shadow(0 14px 26px color-mix(in srgb, var(--color-venflo-blue) 38%, transparent))' }}
             />
           </button>
@@ -2464,6 +2407,7 @@ export default function LayoutEditor() {
           <AssetPlacementChat
             projectId={id}
             locked={isFree}
+            selectedPlacementId={selectedId}
             onBeforeChange={flushEditor}
             currentLayoutRevision={layoutRevision}
             onAiApplied={({ messageId, undo: aiUndo, placements: aiPlacements, diff, summary, appliedRevision }) => {
@@ -2500,7 +2444,7 @@ export default function LayoutEditor() {
             )}
           />
         </div>
-      </div>
+      </DraggableFloatingWidget>
 
       {/* ===== CLEAR CANVAS MODAL ===== */}
       {showClearModal && (

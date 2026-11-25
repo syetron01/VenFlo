@@ -919,6 +919,138 @@ def sanitize_ai_geometry(geometry, notes=None):
     return geo
 
 
+DETECTED_ASSET_DEFAULTS = {
+    "round_table": {"label": "Round Table", "width": 1.5, "height": 1.5, "keywords": ("round table", "banquet", "round")},
+    "rect_table": {"label": "Rectangular Table", "width": 2.4, "height": 0.9, "keywords": ("rectangular table", "rect table", "long table", "table")},
+    "chair": {"label": "Folding Chair", "width": 0.45, "height": 0.45, "keywords": ("folding chair", "chair", "seat")},
+    "stage": {"label": "Stage Platform", "width": 4.0, "height": 3.0, "keywords": ("stage platform", "stage", "platform", "podium")},
+    "booth": {"label": "Exhibition Booth", "width": 3.0, "height": 3.0, "keywords": ("exhibition booth", "booth", "stall")},
+    "registration": {"label": "Registration Desk", "width": 2.0, "height": 0.6, "keywords": ("registration desk", "registration", "desk", "counter")},
+    "buffet": {"label": "Buffet Station", "width": 3.0, "height": 0.8, "keywords": ("buffet station", "buffet", "catering", "food")},
+    "sofa": {"label": "VIP Lounge Sofa", "width": 2.0, "height": 0.8, "keywords": ("sofa", "lounge", "couch")},
+    "cocktail_table": {"label": "Cocktail High Table", "width": 0.8, "height": 0.8, "keywords": ("cocktail", "high table", "bistro")},
+    "exit_sign": {"label": "Emergency Exit Sign", "width": 0.3, "height": 0.2, "keywords": ("exit sign", "emergency exit")},
+    "fire_extinguisher": {"label": "Fire Extinguisher Station", "width": 0.4, "height": 0.3, "keywords": ("fire extinguisher", "extinguisher")},
+    "signage": {"label": "Directional Signage", "width": 0.3, "height": 0.1, "keywords": ("directional signage", "signage", "sign")},
+}
+
+_ASSET_KIND_MAP = {
+    "round_table": "round_table", "round table": "round_table", "circle_table": "round_table",
+    "banquet_table": "round_table", "banquet table": "round_table", "circular_table": "round_table",
+    "rect_table": "rect_table", "rectangular_table": "rect_table", "rectangular table": "rect_table",
+    "rectangle_table": "rect_table", "long_table": "rect_table", "table": "rect_table",
+    "chair": "chair", "folding_chair": "chair", "seat": "chair", "seating": "chair",
+    "stage": "stage", "stage_platform": "stage", "platform": "stage", "podium": "stage", "dais": "stage", "riser": "stage",
+    "booth": "booth", "exhibition_booth": "booth", "stall": "booth", "kiosk": "booth",
+    "registration": "registration", "registration_desk": "registration", "reception_desk": "registration", "desk": "registration", "counter": "registration",
+    "buffet": "buffet", "buffet_station": "buffet", "catering": "buffet", "bar": "buffet",
+    "sofa": "sofa", "lounge": "sofa", "vip_sofa": "sofa", "couch": "sofa",
+    "cocktail_table": "cocktail_table", "cocktail": "cocktail_table", "high_table": "cocktail_table", "bistro_table": "cocktail_table",
+    "exit_sign": "exit_sign", "emergency_exit_sign": "exit_sign",
+    "fire_extinguisher": "fire_extinguisher", "extinguisher": "fire_extinguisher",
+    "signage": "signage", "directional_signage": "signage", "sign": "signage",
+}
+
+
+def sanitize_detected_assets(raw_assets, width, height):
+    """Validate and clamp AI-detected or user-adjusted event assets in metres."""
+    if not isinstance(raw_assets, list):
+        return []
+    w_bound = max(1.0, _safe_float(width, 20.0) or 20.0)
+    h_bound = max(1.0, _safe_float(height, 15.0) or 15.0)
+    cleaned = []
+    used_ids = set()
+    counts = {}
+    for idx, item in enumerate(raw_assets[:200]):
+        if not isinstance(item, dict):
+            continue
+        raw_kind = str(item.get("kind") or item.get("type") or "").strip().lower().replace("-", "_")
+        kind = _ASSET_KIND_MAP.get(raw_kind) or _ASSET_KIND_MAP.get(raw_kind.replace("_", " "))
+        if not kind:
+            # Infer from label if kind was generic or missing
+            label_lower = str(item.get("label") or "").strip().lower()
+            for k, spec in DETECTED_ASSET_DEFAULTS.items():
+                if any(kw in label_lower for kw in spec["keywords"]):
+                    kind = k
+                    break
+        if not kind:
+            continue
+        spec = DETECTED_ASSET_DEFAULTS[kind]
+        x = _safe_float(item.get("x"))
+        y = _safe_float(item.get("y"))
+        if x is None or y is None:
+            continue
+        aw = _safe_float(item.get("width"), spec["width"])
+        ah = _safe_float(item.get("height"), spec["height"])
+        aw = round(min(max(0.2, aw or spec["width"]), min(30.0, w_bound)), 2)
+        ah = round(min(max(0.2, ah or spec["height"]), min(30.0, h_bound)), 2)
+        x = round(min(max(0.05, x), max(0.05, w_bound - 0.05)), 2)
+        y = round(min(max(0.05, y), max(0.05, h_bound - 0.05)), 2)
+        rot = int(round((_safe_float(item.get("rotation"), 0.0) or 0.0))) % 360
+        counts[kind] = counts.get(kind, 0) + 1
+        aid = str(item.get("id") or f"asset-{idx + 1}").strip()[:100]
+        if not aid or aid in used_ids:
+            aid = f"asset-{idx + 1}-{len(used_ids)}"
+        used_ids.add(aid)
+        label = str(item.get("label") or f"{spec['label']} {counts[kind]}").strip()[:120]
+        entry = {
+            "id": aid,
+            "kind": kind,
+            "label": label or f"{spec['label']} {counts[kind]}",
+            "x": x,
+            "y": y,
+            "width": aw,
+            "height": ah,
+            "rotation": rot,
+        }
+        if item.get("asset_id") is not None and not isinstance(item.get("asset_id"), bool):
+            try:
+                entry["asset_id"] = int(item["asset_id"])
+            except (TypeError, ValueError):
+                pass
+        if isinstance(item.get("asset_name"), str) and item["asset_name"].strip():
+            entry["asset_name"] = item["asset_name"].strip()[:150]
+        cleaned.append(entry)
+    return cleaned
+
+
+def match_detected_assets_to_catalog(detected_assets, catalog_assets):
+    """Attach matching catalog Asset_ID and Asset_Name to each detected asset."""
+    if not detected_assets or not catalog_assets:
+        return detected_assets
+    by_id = {a.Asset_ID: a for a in catalog_assets}
+    matched = []
+    for item in detected_assets:
+        entry = dict(item)
+        if entry.get("asset_id") in by_id:
+            cat = by_id[entry["asset_id"]]
+            entry["asset_name"] = cat.Asset_Name
+            matched.append(entry)
+            continue
+        kind = entry.get("kind", "")
+        spec = DETECTED_ASSET_DEFAULTS.get(kind, {})
+        keywords = spec.get("keywords", ())
+        candidates = [
+            a for a in catalog_assets
+            if any(kw in (a.Asset_Name or "").lower() for kw in keywords)
+        ]
+        if not candidates and kind == "rect_table":
+            candidates = [a for a in catalog_assets if "table" in (a.Asset_Name or "").lower()]
+        chosen = None
+        if candidates:
+            # Prefer closest footprint size (e.g. Stage Platform Small vs Large)
+            target_area = (entry.get("width") or 1.0) * (entry.get("height") or 1.0)
+            chosen = min(
+                candidates,
+                key=lambda a: abs((float(a.Asset_Width or 1.0) * float(a.Asset_Length or 1.0)) - target_area),
+            )
+        if chosen is not None:
+            entry["asset_id"] = chosen.Asset_ID
+            entry["asset_name"] = chosen.Asset_Name
+        matched.append(entry)
+    return matched
+
+
 def sanitize_ai_blueprint_result(result):
     """Sanitize a raw Gemini blueprint layout response before compilation."""
     if not isinstance(result, dict) or not isinstance(result.get("geometry"), dict):
@@ -927,4 +1059,7 @@ def sanitize_ai_blueprint_result(result):
     notes = out.get("notes") if isinstance(out.get("notes"), list) else []
     out["geometry"] = sanitize_ai_geometry(out["geometry"], notes=notes)
     out["notes"] = notes
+    w = out["geometry"].get("width", 20.0)
+    h = out["geometry"].get("height", 15.0)
+    out["detected_assets"] = sanitize_detected_assets(out.get("detected_assets"), w, h)
     return out

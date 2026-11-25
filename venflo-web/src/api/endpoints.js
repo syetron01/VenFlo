@@ -221,13 +221,17 @@ export const captureApi = {
 
   // apiFetch passes FormData through untouched and leaves Content-Type to the
   // browser, so multipart works without a second client.
-  uploadPhoto: (projId, corner, file) => {
+  uploadPhoto: (projId, corner, file, method) => {
     const form = new FormData();
     form.append('file', file);
+    if (method) form.append('method', method);
     return apiFetch(`/capture/projects/${projId}/photos/${corner}`, {
       method: 'POST', body: form,
     });
   },
+
+  deletePhoto: (projId, corner) =>
+    apiFetch(`/capture/projects/${projId}/photos/${corner}`, { method: 'DELETE' }),
 
   // Manual twin of segmentation: the planner traces the wall's corners when
   // the model is unreachable. Polygon is [y, x] normalised 0-1000; pass null
@@ -247,7 +251,7 @@ export const captureApi = {
 };
 
 export const blueprintApi = {
-  upload: (id, file, revision, sourceKind) => {
+  upload: (id, file, revision, sourceKind = 'auto') => {
     const body = new FormData();
     body.append('file', file); body.append('revision', String(revision)); body.append('source_kind', sourceKind);
     return apiFetch(`/capture/projects/${id}/blueprint/image`, { method: 'POST', body });
@@ -256,7 +260,7 @@ export const blueprintApi = {
   analyze: (id, revision) => apiFetch(`/capture/projects/${id}/blueprint/analyze`, { method: 'POST', body: { revision } }),
   save: (id, body) => apiFetch(`/capture/projects/${id}/blueprint/draft`, { method: 'PUT', body }),
   generate: (id, revision) => apiFetch(`/capture/projects/${id}/blueprint/generate`, { method: 'POST', body: { revision } }),
-  apply: (id, revision, approve = false, reviewConfirmed = false) => apiFetch(`/capture/projects/${id}/blueprint/apply`, { method: 'POST', body: { revision, approve, review_confirmed: reviewConfirmed } }),
+  apply: (id, revision, approve = true, reviewConfirmed = true, applyAssets = true) => apiFetch(`/capture/projects/${id}/blueprint/apply`, { method: 'POST', body: { revision, approve, review_confirmed: reviewConfirmed, apply_assets: applyAssets } }),
 };
 
 // ================================================================

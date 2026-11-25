@@ -16,6 +16,7 @@
  * All geometry is passed in meters (blueprint coordinates).
  */
 
+import { memo, useMemo } from 'react';
 import { Group, Line, Rect, Text } from 'react-konva';
 import { venueBoundarySegments } from '../../utils/venueGeometry';
 
@@ -132,14 +133,14 @@ function rotatedBounds({ x, y, w, h, rotation }) {
 
 function MLabel({ x, y, text, fill = C_LABEL, width = 56, bg = true }) {
   return (
-    <Group x={x - width / 2} y={y - 8}>
-      {bg && <Rect width={width} height={14} fill="white" opacity={0.85} cornerRadius={3} />}
-      <Text width={width} height={14} align="center" verticalAlign="middle" text={text} fontSize={9} fill={fill} fontStyle="bold" />
+    <Group x={x - width / 2} y={y - 8} listening={false}>
+      {bg && <Rect width={width} height={14} fill="white" opacity={0.85} cornerRadius={3} perfectDrawEnabled={false} listening={false} />}
+      <Text width={width} height={14} align="center" verticalAlign="middle" text={text} fontSize={9} fill={fill} fontStyle="bold" perfectDrawEnabled={false} listening={false} />
     </Group>
   );
 }
 
-export default function DragMeasureOverlay({ asset, width, height, room, placements = [], scale = 25 }) {
+function DragMeasureOverlay({ asset, width, height, room, placements = [], scale = 25 }) {
   const bb = rotatedBounds(asset);
   const bx = bb.x * scale;
   const by = bb.y * scale;
@@ -149,7 +150,7 @@ export default function DragMeasureOverlay({ asset, width, height, room, placeme
   const cy = by + bh / 2;
   const cxM = bb.x + bb.w / 2;
   const cyM = bb.y + bb.h / 2;
-  const segments = room ? venueBoundarySegments(room) : [];
+  const segments = useMemo(() => (room ? venueBoundarySegments(room) : []), [room]);
   const dLeft = segments.length ? rayClearance(bb.x, cyM, -1, 0, segments, bb.x) : bb.x;
   const dRight = segments.length ? rayClearance(bb.x + bb.w, cyM, 1, 0, segments, width - bb.x - bb.w) : width - bb.x - bb.w;
   const dTop = segments.length ? rayClearance(cxM, bb.y, 0, -1, segments, bb.y) : bb.y;
@@ -185,8 +186,8 @@ export default function DragMeasureOverlay({ asset, width, height, room, placeme
     <Group listening={false}>
       {/* Wall guide lines (dashed) + clearance labels */}
       {walls.map((w, i) => (
-        <Group key={`wall${i}`}>
-          <Line points={w.points} stroke={C_GUIDE} strokeWidth={1} dash={[4, 4]} />
+        <Group key={`wall${i}`} listening={false}>
+          <Line points={w.points} stroke={C_GUIDE} strokeWidth={1} dash={[4, 4]} perfectDrawEnabled={false} listening={false} />
           <MLabel x={w.mx} y={w.my} text={`${Math.max(0, w.value).toFixed(2)}m`} fill="#B87A14" />
         </Group>
       ))}
@@ -196,28 +197,30 @@ export default function DragMeasureOverlay({ asset, width, height, room, placeme
         const pcx = (n.p.x + n.p.w / 2) * scale;
         const pcy = (n.p.y + n.p.h / 2) * scale;
         return (
-          <Group key={`nb${i}`}>
-            <Line points={[cx, cy, pcx, pcy]} stroke={C_ASSET} strokeWidth={1} dash={[4, 4]} />
+          <Group key={`nb${i}`} listening={false}>
+            <Line points={[cx, cy, pcx, pcy]} stroke={C_ASSET} strokeWidth={1} dash={[4, 4]} perfectDrawEnabled={false} listening={false} />
             <MLabel x={(cx + pcx) / 2} y={(cy + pcy) / 2} text={`${n.gap.toFixed(2)}m`} fill={C_ASSET} />
           </Group>
         );
       })}
 
       {/* Live position badge — top-right of the dragged asset's bounding box */}
-      <Group x={bx + bw + 6} y={by - 24}>
-        <Rect width={72} height={20} fill="white" stroke={C_ASSET} strokeWidth={1} cornerRadius={4} opacity={0.95} />
+      <Group x={bx + bw + 6} y={by - 24} listening={false}>
+        <Rect width={72} height={20} fill="white" stroke={C_ASSET} strokeWidth={1} cornerRadius={4} opacity={0.95} perfectDrawEnabled={false} listening={false} />
         <Text width={72} height={20} align="center" verticalAlign="middle"
-          text={`(${asset.x.toFixed(2)}, ${asset.y.toFixed(2)})`} fontSize={9} fill={C_ASSET} fontStyle="bold" />
+          text={`(${asset.x.toFixed(2)}, ${asset.y.toFixed(2)})`} fontSize={9} fill={C_ASSET} fontStyle="bold" perfectDrawEnabled={false} listening={false} />
       </Group>
 
       {/* Live W × H readout while resizing an asset */}
       {asset.resizing && Number.isFinite(asset.w) && Number.isFinite(asset.h) && (
-        <Group x={bx + bw + 6} y={by - 2}>
-          <Rect width={86} height={20} fill={C_ASSET} cornerRadius={4} opacity={0.95} />
+        <Group x={bx + bw + 6} y={by - 2} listening={false}>
+          <Rect width={86} height={20} fill={C_ASSET} cornerRadius={4} opacity={0.95} perfectDrawEnabled={false} listening={false} />
           <Text width={86} height={20} align="center" verticalAlign="middle"
-            text={`${asset.w.toFixed(2)} × ${asset.h.toFixed(2)} m`} fontSize={9} fill="white" fontStyle="bold" />
+            text={`${asset.w.toFixed(2)} × ${asset.h.toFixed(2)} m`} fontSize={9} fill="white" fontStyle="bold" perfectDrawEnabled={false} listening={false} />
         </Group>
       )}
     </Group>
   );
 }
+
+export default memo(DragMeasureOverlay);

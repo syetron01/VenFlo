@@ -5,6 +5,7 @@ import { Stage, Layer, Group, Rect, Text, Line, Circle } from 'react-konva';
 import BlueprintVenue from '../canvas/BlueprintVenue';
 import AssetFootprint from '../canvas/AssetFootprint';
 import AssetThumbnail from '../../components/AssetThumbnail';
+import DraggableFloatingWidget from '../../components/DraggableFloatingWidget';
 import DragMeasureOverlay from '../canvas/DragMeasureOverlay';
 import VenueStructureScene from '../canvas/VenueStructureScene';
 import { Measurements } from '../canvas/venueDimensionDrawing';
@@ -892,10 +893,38 @@ export default function ConstraintAnalysis() {
               </div>
             );
           })()}
-        <div ref={canvasContainerRef} className="w-full min-w-0 flex-1 bg-white border border-venflo-border rounded-xl relative overflow-hidden" style={{ minHeight: 'min(620px, 68vh)' }}>
+        <div
+          ref={canvasContainerRef}
+          aria-busy={checking}
+          className={`w-full min-w-0 flex-1 border rounded-xl relative overflow-hidden transition-colors ${
+            checking ? 'border-venflo-blue/60 bg-venflo-navy-tint/30' : 'border-venflo-border bg-white'
+          }`}
+          style={{ minHeight: 'min(620px, 68vh)' }}
+        >
           <div className="absolute top-4 left-4 right-4 text-center text-[10px] sm:text-[11px] font-semibold text-venflo-text-soft tracking-[0.04em] z-20 pointer-events-none">
             {(project.Proj_VenueName || 'VENUE').toUpperCase()} · Drag doors, windows and assets to adjust
           </div>
+
+          {checking && (
+            <div
+              data-testid="floorplan-checking-overlay"
+              className="absolute inset-0 z-30 pointer-events-none flex items-center justify-center bg-venflo-blue/10 backdrop-blur-[1px]"
+            >
+              <style>{`@keyframes venfloScan { 0% { transform: translateY(-100%); } 100% { transform: translateY(200%); } }`}</style>
+              <div
+                aria-hidden="true"
+                style={{ animation: 'venfloScan 1.6s ease-in-out infinite' }}
+                className="absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-transparent via-venflo-blue/15 to-transparent"
+              />
+              <div className="relative flex items-center gap-2.5 rounded-full border border-venflo-blue/30 bg-white/95 px-4 py-2 text-xs font-bold text-venflo-blue shadow-[0_8px_24px_rgba(26,43,109,0.16)]">
+                <svg className="h-4 w-4 animate-spin text-venflo-blue" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+                  <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
+                </svg>
+                <span>Analyzing floor plan…</span>
+              </div>
+            </div>
+          )}
 
           {canvasSize.w > 0 && (
             <Stage width={canvasSize.w} height={canvasSize.h}
@@ -1196,7 +1225,7 @@ export default function ConstraintAnalysis() {
         </aside>
       </div>
 
-      <div className="fixed bottom-5 right-5 z-50 max-w-[calc(100vw-2.5rem)]">
+      <DraggableFloatingWidget storageKey="venflo:chat-pos:compliance" isOpen={chatOpen}>
         <ComplianceChat
           projectId={id}
           open={chatOpen}
@@ -1204,7 +1233,7 @@ export default function ConstraintAnalysis() {
           maximized={chatMax}
           onToggleMaximize={() => setChatMax((value) => !value)}
         />
-      </div>
+      </DraggableFloatingWidget>
 
       {showAutoResolve && (
         <AutoResolveModal

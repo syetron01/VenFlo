@@ -103,6 +103,13 @@ def _read_intents(message, proposed, fallbacks):
         # A model may select a valid library asset even when the planner has
         # named none. Ask what they want instead of proposing arbitrary chairs.
         return fallbacks, "keywords"
+    protected_actions = {"rearrange", "fix_violations", "rotate", "resize", "rename", "duplicate", "replace", "edit_room"}
+    if any(f["action"] in protected_actions for f in fallbacks) and not any(
+        s["action"] in protected_actions for s in intents
+    ):
+        # Never let the model downgrade a clear deterministic editor command into
+        # an asset-less `add` or `unknown`.
+        return fallbacks, "keywords"
     model_used = bool(proposed and any(
         step is not fallbacks[i] if i < len(fallbacks)
         else step.get("action") != "unknown"
@@ -178,7 +185,23 @@ def _room_defined(project, inputs=None):
     return bool(inputs and inputs.get("placements"))
 
 
-def _model_context(inputs, summary, focus, room_defined=True, screen=None):
+def _nearest_door_tag(placement, doors, width, height):
+    """Semantic proximity tag to the nearest door, without exposing coordinates."""
+    if not doors:
+        return None
+    px = placement.get("x", 0) + placement.get("w", 0) / 2
+    py = placement.get("y", 0) + placement.get("h", 0) / 2
+    best = None
+    for d in doors:
+        dx_pt, dy_pt = executor._door_center(d, width, height)
+        dist = ((dx_pt - px) ** 2 + (dy_pt - py) ** 2) ** 0.5
+        if dist <= 2.5 and (best is None or dist < best[0]):
+            best = (dist, str(d.get("type", "door")).lower())
+    return f"near_{best[1]}" if best else None
+
+
+def _model_context(inputs, summary, focus, room_defined=True, screen=None,
+                   violations=None, selected_placement_id=None):
     """The room, in the terms the intent parser is allowed to reason about.
 
     Deliberately has no coordinates in it beyond the room's own size: the model
@@ -186,8 +209,20 @@ def _model_context(inputs, summary, focus, room_defined=True, screen=None):
     picking a spot.
     """
     inventory = {}
+    placed_items = []
+    selected_asset = None
+    doors = inputs.get("doors") or []
     for p in inputs["placements"]:
         inventory[p.get("name", "Unknown")] = inventory.get(p.get("name", "Unknown"), 0) + 1
+        if len(placed_items) < 20:
+            item_info = {"label": p.get("label"), "name": p.get("name")}
+            door_tag = _nearest_door_tag(p, doors, inputs.get("width", 20.0), inputs.get("height", 15.0))
+            if door_tag:
+                item_info["proximity"] = door_tag
+            placed_items.append(item_info)
+        if selected_placement_id is not None and p.get("id") == selected_placement_id:
+            selected_asset = {"id": p.get("id"), "label": p.get("label"), "name": p.get("name")}
+
     if not room_defined:
         # Told plainly, so the model asks for the room instead of reasoning
         # about the engine's placeholder as if the planner had given it.
@@ -197,11 +232,21 @@ def _model_context(inputs, summary, focus, room_defined=True, screen=None):
                 "placed_now": inventory,
                 "planner_is_looking_at": screen,
                 "planner_clicked_a_spot": bool(focus)}
+    active_violations = [
+        {
+            "severity": v.get("Vltn_Severity"),
+            "description": str(v.get("Vltn_Description") or "")[:180],
+        }
+        for v in (violations or [])[:8]
+    ]
     return {
         "room_size_m": [round(inputs["width"], 2), round(inputs["height"], 2)],
         "planned_guests": inputs.get("occupancy") or 0,
         "placed_now": inventory,
-        "exit_walls": sorted({d.get("wall") for d in inputs["doors"]
+        "placed_items": placed_items,
+        "selected_asset": selected_asset,
+        "active_violations": active_violations,
+        "exit_walls": sorted({d.get("wall") for d in doors
                               if str(d.get("type", "")).lower() in ("entrance", "exit")}),
         # Which screen the planner is on. "Why is it slow?" is a question about
         # a run on the Simulation screen and about aisles on the editor.
@@ -256,7 +301,30 @@ def _compute_preview_diff(before_inputs, proposed_placements):
         }
         for pid, old_p in old_by_id.items() if pid not in new_by_id
     ]
-    return {"additions": additions, "moves": moves, "removals": removals}
+    updates = []
+    for p in proposed_placements:
+        pid = p["AsstP_ID"]
+        if pid not in old_by_id:
+            continue
+        old_p = old_by_id[pid]
+        changes = []
+        old_rot = int(old_p.get("rotation") or 0)
+        new_rot = int(p.get("AsstP_Rotation") or 0)
+        if old_rot != new_rot:
+            changes.append(f"rotated {old_rot}° → {new_rot}°")
+        if abs(float(old_p["w"]) - float(p["AsstP_Width"])) > 0.01 or abs(float(old_p["h"]) - float(p["AsstP_Height"])) > 0.01:
+            changes.append(f"resized to {float(p['AsstP_Width']):.2f}×{float(p['AsstP_Height']):.2f} m")
+        if (old_p.get("label") or "") != (p.get("AsstP_Label") or ""):
+            changes.append(f"renamed to {p.get('AsstP_Label')}")
+        if changes:
+            updates.append({
+                "id": pid,
+                "name": p.get("Asset_Name") or p.get("AsstP_Label") or "Asset",
+                "label": p.get("AsstP_Label"),
+                "changes": changes,
+            })
+
+    return {"additions": additions, "moves": moves, "removals": removals, "updates": updates}
 
 
 @router.get("/projects/{proj_id}/context")
@@ -317,7 +385,7 @@ async def assistant_chat(
     # the planner's venue, so nothing derived from them may be reported until a
     # `set_room` turn has replaced them with the room they actually have.
     room_defined = _room_defined(project, inputs)
-    _, summary = _evaluate(proj_id, inputs) if room_defined else (None, {})
+    violations, summary = _evaluate(proj_id, inputs) if room_defined else ([], {})
     screen = body.screen if body.screen in SCREENS else None
 
     focus = body.focus if (body.focus and len(body.focus) == 2) else None
@@ -325,7 +393,15 @@ async def assistant_chat(
     session = await conversation.load_session(proj_id, db)
     current_fp = conversation.compute_layout_fingerprint(inputs)
     history = [t.model_dump() for t in body.history]
-    model_ctx = _model_context(inputs, summary, focus, room_defined, screen)
+    model_ctx = _model_context(
+        inputs,
+        summary,
+        focus,
+        room_defined,
+        screen,
+        violations=violations,
+        selected_placement_id=body.selected_placement_id,
+    )
 
     # 1. Conversational turn interpretation (Gemini structured output + deterministic validation)
     # Run turn interpretation and intent parsing concurrently with timeout to keep latency low
@@ -373,6 +449,17 @@ async def assistant_chat(
     intents, understood_by = _read_intents(body.message, proposed, fallbacks)
     if turn_info.get("used_gemini"):
         understood_by = "gemini"
+
+    # Collapse duplicate rearrange steps (e.g. two clauses in one sentence)
+    seen_rearrange = False
+    collapsed_intents = []
+    for step in intents:
+        if step["action"] == "rearrange" and step.get("guests") is None:
+            if seen_rearrange:
+                continue
+            seen_rearrange = True
+        collapsed_intents.append(step)
+    intents = collapsed_intents or intents
 
     intents.sort(key=lambda s: 0 if s["action"] == "set_room" else 1)
     intent = intents[-1]
@@ -425,7 +512,13 @@ async def assistant_chat(
             lines, detail, undo = [], [], []
             defined = room_defined
             for step in prop_commands:
-                plan = executor.plan_command(step, inputs, assets)
+                plan = executor.plan_command(
+                    step,
+                    inputs,
+                    assets,
+                    violations=violations,
+                    selected_placement_id=body.selected_placement_id,
+                )
                 if not plan["ops"]:
                     lines.append(plan["message"])
                     continue
@@ -492,7 +585,13 @@ async def assistant_chat(
         changed = False
         defined = room_defined
         for step in prop_commands:
-            plan = executor.plan_command(step, inputs, assets)
+            plan = executor.plan_command(
+                step,
+                inputs,
+                assets,
+                violations=violations,
+                selected_placement_id=body.selected_placement_id,
+            )
             if not plan["ops"]:
                 lines.append(plan["message"])
                 continue
@@ -635,6 +734,16 @@ async def assistant_chat(
         if turn_info.get("seating_preference"):
             session["seating_preference"] = turn_info["seating_preference"]
 
+        # If the planner explicitly references "my event" / "this event" / "this project",
+        # inherit saved project metadata instead of re-asking what they already configured.
+        if re.search(r"\b(?:my|this|our)\s+(?:event|project)\b", body.message, re.I):
+            proj_ev = conversation.clean_str(getattr(project, "Proj_EventType", None))
+            if not session.get("event_type") and proj_ev and proj_ev.lower() not in ("other", "general", "custom"):
+                session["event_type"] = proj_ev.lower()
+            proj_occ = getattr(project, "Proj_Occupancy", None)
+            if session.get("attendee_count") is None and proj_occ and int(proj_occ) > 0:
+                session["attendee_count"] = int(proj_occ)
+
         pending_intent = {
             "action": "add",
             "asset": session.get("seating_preference"),
@@ -714,7 +823,13 @@ async def assistant_chat(
         changed = False
         defined = room_defined
         for step in prop_commands:
-            plan = executor.plan_command(step, inputs, assets)
+            plan = executor.plan_command(
+                step,
+                inputs,
+                assets,
+                violations=violations,
+                selected_placement_id=body.selected_placement_id,
+            )
             if not plan["ops"]:
                 lines.append(plan["message"])
                 continue
@@ -839,8 +954,8 @@ async def assistant_chat(
             # Scored fresh if an earlier step in this same message already
             # wrote: a question answered from the summary this turn started
             # with would describe a layout the planner no longer has.
-            data = executor.facts(inputs, _evaluate(proj_id, inputs)[1] if changed else summary,
-                                  simulation=sim)
+            eval_violations, eval_summary = _evaluate(proj_id, inputs) if changed else (violations, summary)
+            data = executor.facts(inputs, eval_summary, simulation=sim, violations=eval_violations)
             grounded = executor.answer_question(step.get("question") or body.message, data)
             phrased = await llm.compose_answer(step.get("question") or body.message, data)
             lines.append(phrased or grounded)
@@ -854,7 +969,13 @@ async def assistant_chat(
             continue
 
         # ------------------------------------------------------ write steps
-        plan = executor.plan_command(step, inputs, assets)
+        plan = executor.plan_command(
+            step,
+            inputs,
+            assets,
+            violations=violations,
+            selected_placement_id=body.selected_placement_id,
+        )
         if not plan["ops"]:
             if plan.get("needs") == "asset" and not step.get("asset"):
                 session["awaiting_question"] = "event_type"
@@ -876,7 +997,8 @@ async def assistant_chat(
         lines.append(_rearrange_message(notes, _evaluate(proj_id, inputs)[1]) if notes
                      else plan["message"])
 
-    joined = ("\n".join(lines) if multi else (lines[0] if lines else ""))
+    deduped = list(dict.fromkeys(l for l in lines if l))
+    joined = ("\n".join(deduped) if multi else (deduped[0] if deduped else ""))
 
     if not changed:
         return await finalize_and_reply(
@@ -990,10 +1112,27 @@ def _failing(summary):
 
 def _preview_voice(message):
     """Describe a proposal without claiming it has already changed the plan."""
-    verbs = {"placed": "place", "moved": "move", "removed": "remove",
-             "cleared": "clear"}
-    return re.sub(r"(?m)^I (placed|moved|removed|cleared)\b",
-                  lambda match: f"I can {verbs[match.group(1)]}", message)
+    verbs = {
+        "placed": "place",
+        "moved": "move",
+        "removed": "remove",
+        "cleared": "clear",
+        "rotated": "rotate",
+        "resized": "resize",
+        "renamed": "rename",
+        "duplicated": "duplicate",
+        "replaced": "replace",
+        "shifted": "shift",
+        "arranged": "arrange",
+        "prepared": "apply",
+        "added": "add",
+        "updated": "update",
+    }
+    return re.sub(
+        r"(?m)^I (" + "|".join(verbs.keys()) + r")\b",
+        lambda match: f"I can {verbs[match.group(1)]}",
+        message,
+    )
 
 
 def _score_note(before, after):
@@ -1075,7 +1214,7 @@ async def _apply(proj_id, project, ops, inputs, assets, db, commit: bool = True)
         if kind == "add_placement":
             row = AssetPlacement(
                 Proj_ID=proj_id, Asset_ID=op["asset_id"],
-                AsstP_X=op["to"][0], AsstP_Y=op["to"][1], AsstP_Rotation=0,
+                AsstP_X=op["to"][0], AsstP_Y=op["to"][1], AsstP_Rotation=int(op.get("rotation") or 0),
                 AsstP_Width=op["width"], AsstP_Height=op["height"],
                 AsstP_Label=op["label"])
             db.add(row)
@@ -1089,6 +1228,32 @@ async def _apply(proj_id, project, ops, inputs, assets, db, commit: bool = True)
             undo.append({"kind": "move_placement", "placement_id": row.AsstP_ID,
                          "to": [float(prev["x"]), float(prev["y"])]})
             row.AsstP_X, row.AsstP_Y = op["to"][0], op["to"][1]
+
+        elif kind == "rotate_placement":
+            row = await db.get(AssetPlacement, op["placement_id"])
+            if row is None or row.Proj_ID != proj_id:
+                continue
+            undo.append({"kind": "rotate_placement", "placement_id": row.AsstP_ID,
+                         "rotation": int(row.AsstP_Rotation or 0)})
+            row.AsstP_Rotation = int(op["rotation"]) % 360
+
+        elif kind == "resize_placement":
+            row = await db.get(AssetPlacement, op["placement_id"])
+            if row is None or row.Proj_ID != proj_id:
+                continue
+            undo.append({"kind": "resize_placement", "placement_id": row.AsstP_ID,
+                         "width": float(row.AsstP_Width) if row.AsstP_Width is not None else float(by_id.get(op["placement_id"], {}).get("w", 1.0)),
+                         "height": float(row.AsstP_Height) if row.AsstP_Height is not None else float(by_id.get(op["placement_id"], {}).get("h", 1.0))})
+            row.AsstP_Width = float(op["width"])
+            row.AsstP_Height = float(op["height"])
+
+        elif kind == "rename_placement":
+            row = await db.get(AssetPlacement, op["placement_id"])
+            if row is None or row.Proj_ID != proj_id:
+                continue
+            undo.append({"kind": "rename_placement", "placement_id": row.AsstP_ID,
+                         "label": row.AsstP_Label})
+            row.AsstP_Label = op["label"]
 
         elif kind == "remove_placement":
             row = await db.get(AssetPlacement, op["placement_id"])
@@ -1192,6 +1357,13 @@ async def assistant_undo(
                 continue
             if kind == "move_placement":
                 row.AsstP_X, row.AsstP_Y = act["to"][0], act["to"][1]
+            elif kind == "rotate_placement":
+                row.AsstP_Rotation = int(act["rotation"]) % 360
+            elif kind == "resize_placement":
+                row.AsstP_Width = float(act["width"])
+                row.AsstP_Height = float(act["height"])
+            elif kind == "rename_placement":
+                row.AsstP_Label = act.get("label")
             elif kind == "remove_placement":
                 await db.delete(row)
 

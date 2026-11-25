@@ -83,14 +83,23 @@ numbers the planner actually gave you; never estimate a room you were not told \
 the size of.
 
 Allowed actions:
-  add        place assets
-  remove     delete placed assets
-  move       relocate placed assets
-  clear      remove everything
-  rearrange  re-run the automatic solver over the whole room
-  set_room   the planner is describing the room itself — its size, its doors
-  ask        a question — answer nothing yourself, just classify it
-  unknown    you cannot tell what is being asked
+  add             place new assets
+  remove          delete placed assets
+  move            relocate placed assets (supports relative offset [dx, dy] in metres, e.g. "2m left" -> [-2, 0])
+  rotate          rotate placed assets (set "angle" in degrees, e.g. 90, -90, 180)
+  resize          change width/height of placed assets (set "item_width" and "item_height" in metres)
+  rename          change the label of a placed asset (set "target_label" and "new_label")
+  duplicate       clone a placed asset (set "count" for number of copies)
+  replace         swap placed assets for another library asset (set "asset" and "target_asset")
+  clear           remove everything
+  rearrange       re-organize/re-place existing assets or re-solve the layout (e.g. "rearrange", "fix the layout", "the current assets are not properly placed, place them properly")
+  set_room        define a new/empty room — its size, its doors and windows
+  edit_room       incrementally edit doors/windows or expand/resize an existing room (set "edit_room": {{"room_op": "add_door"|"add_window"|"widen_door"|"remove_door"|"remove_window"|"resize_room", ...}})
+  fix_violations  auto-fix active RA 9514 fire-code compliance violations (doors, clearances, aisles, safety gear)
+  ask             a question — answer nothing yourself, just classify it
+  unknown         you cannot tell what is being asked
+
+Note: Understand English, Filipino, and Taglish requests naturally (e.g. "ilipat ang stage sa harap", "ayusin ang mga mesa", "ikot ng 90 degrees").
 
 Allowed assets (use the exact string, or null):
 {assets}
@@ -123,6 +132,13 @@ wall and a fire exit on the north wall":
   "windows": [], "asset": null, "count": null, "guests": null,
   "location": {{"kind": "anywhere"}}, "question": ""}}
 
+Allowed issue filters (for remove/move when targeting a problem or obstruction, else null):
+  "blocking_exit"      item is blocking or crowding an emergency exit
+  "blocking_entrance"  item is blocking or crowding an entrance
+  "blocking_door"      item is blocking any door
+  "violation"          item is causing a compliance violation
+  "outside"            item extends outside the venue outline
+
 Room context:
 {context}
 
@@ -141,10 +157,18 @@ instruction, at most {max_commands}:
     "count": <integer 1-{max_count} or null>,
     "guests": <a headcount the planner stated, or null>,
     "location": {{...one of the location kinds above...}},
+    "issue": "<one of the issue filters above or null>",
     "width": <room width in metres, set_room only, else null>,
     "height": <room height in metres, set_room only, else null>,
     "doors": [...set_room only, else omitted...],
     "windows": [...set_room only, else omitted...],
+    "angle": <integer degrees for rotate, else null>,
+    "item_width": <metres for asset resize, else null>,
+    "item_height": <metres for asset resize, else null>,
+    "target_label": "<existing asset label like 'Table 1' if named, else null>",
+    "new_label": "<new label for rename, else null>",
+    "target_asset": "<exact library asset string for replace, else null>",
+    "offset": <[dx, dy] in metres for relative move, else null>,
     "question": "<the question, if action is ask, else empty string>"
   }}
 ]
@@ -166,9 +190,14 @@ Rules:
 "20 by 15 m, entrance south, exit north" is a single set_room, not three.
 - "count" is a quantity of furniture. A headcount ("150 guests") goes in \
 "guests" and leaves "count" null.
-- A generic request such as "place some assets for an event" does not name a \
+- A generic "add" request such as "place some assets for an event" does not name a \
 library item or specify enough to choose one. Return "unknown" with asset null; \
 never invent an asset name or treat the word "None" as an asset.
+- For "remove" or "move", if the planner refers to an item by location or problem \
+("remove the asset that is blocking the exit", "move whatever is near the entrance", \
+"remove this") rather than naming a furniture type, STILL return "remove" or "move" \
+with "asset": null (unless a specific type is named or uniquely identified in \
+active_violations), and set "location" and "issue" accordingly.
 - Use null for "count" when no quantity is stated — the solver will work out \
 how many are needed.
 - Use "set_room" when the planner is telling you about the venue itself — its \
@@ -269,11 +298,11 @@ the constraint solver.
 
 Allowed turn_kind values:
   greeting          a greeting such as "hello", "hi", "good morning"
-  broad_request     a vague request to add or set up assets without naming a specific asset or event
+  broad_request     a vague request to add or set up new assets without naming a specific asset or event (NOT for fixing/rearranging existing placed assets)
   provide_details   providing event details (event type, attendee count, seating preference, must-have assets)
   approve_proposal  explicitly approving or applying the current pending layout proposal
   reject_proposal   cancelling or discarding the current pending layout proposal
-  direct_command    an explicit layout command (add/remove/move/clear/rearrange/set_room)
+  direct_command    an explicit layout command (add/remove/move/clear/rearrange/set_room), including requests to fix, organize, or re-place existing/current assets
   ask_question      a question about the layout, capacity, compliance, or simulation
   unknown           cannot tell
 
@@ -282,6 +311,13 @@ Allowed library assets (use exact string or null; NEVER use "None" as a string):
 
 Known session state:
 {session}
+
+Allowed issue filters (for remove/move when targeting a problem or obstruction, else null):
+  "blocking_exit"      item is blocking or crowding an emergency exit
+  "blocking_entrance"  item is blocking or crowding an entrance
+  "blocking_door"      item is blocking any door
+  "violation"          item is causing a compliance violation
+  "outside"            item extends outside the venue outline
 
 Room context:
 {context}

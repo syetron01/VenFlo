@@ -239,12 +239,13 @@ export const autoArrangeAsync = createAsyncThunk(
 
 export const assistantChatAsync = createAsyncThunk(
   'projects/assistantChatAsync',
-  async ({ projectId, message, history, focus, previous, screen, preview = false, approve, proposal_id, layout_fingerprint }, { rejectWithValue }) => {
+  async ({ projectId, message, history, focus, previous, screen, preview = false, approve, proposal_id, layout_fingerprint, selected_placement_id }, { rejectWithValue }) => {
     try {
       const payload = { message, history, focus, previous, screen, preview };
       if (approve !== undefined) payload.approve = approve;
       if (proposal_id !== undefined) payload.proposal_id = proposal_id;
       if (layout_fingerprint !== undefined) payload.layout_fingerprint = layout_fingerprint;
+      if (selected_placement_id != null) payload.selected_placement_id = selected_placement_id;
       const res = await assistantApi.chat(projectId, payload);
       return {
         projectId,

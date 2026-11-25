@@ -31,8 +31,9 @@ furniture in it, so a checked layout cannot be moved out from under its verdict.
 import math
 import re
 
-from app.assistant.intent import (DEFAULT_DOOR_WIDTH, MAX_PER_TURN, ROOM_MAX_M,
-                                  ROOM_MIN_M, SEATING, SEATS)
+from app.assistant.intent import (DEFAULT_DOOR_WIDTH, DOOR_WIDTH_MAX, DOOR_WIDTH_MIN,
+                                  MAX_PER_TURN, ROOM_MAX_M, ROOM_MIN_M, SEATING, SEATS,
+                                  WINDOW_WIDTH_MAX, WINDOW_WIDTH_MIN, wall_length)
 from app.canvas.solver import (AISLE_SLACK, STEP, WALL_MARGIN, _against_wall,
                                _place_near, _wall_without_doors, best_grid,
                                grid_cells)
@@ -782,58 +783,284 @@ def _plan_add(intent, inputs, assets_by_name):
     return _plan(ops=ops, message=message, detail=detail)
 
 
-def _plan_remove(intent, inputs):
-    name = _clean_asset_name(intent.get("asset"))
-    if not name:
-        return _plan(needs="asset",
-                     message="Which asset would you like to remove? Name an item on the floor plan, "
-                             "or say “clear the room” to remove everything.")
-    # name already cleaned above
-    placements = _work_copy(inputs["placements"])
-    matches = [p for p in placements if p.get("name") == name]
-    if not matches:
-        return _plan(message=f"There is no {name} in this layout to remove.")
+def _door_distance(placement, door, width, height):
+    """Distance in metres from a placement's bounding box to a door's centre."""
+    px = placement.get("x", 0.0)
+    py = placement.get("y", 0.0)
+    pw = placement.get("w", 0.0)
+    ph = placement.get("h", 0.0)
+    dx_pt, dy_pt = _door_center(door, width, height)
+    cx = min(max(dx_pt, px), px + pw)
+    cy = min(max(dy_pt, py), py + ph)
+    return math.hypot(dx_pt - cx, dy_pt - cy)
 
-    point = _resolve_point(intent["location"], inputs, placements)
-    ordered = _distance_sort(matches, point)
-    count = min(intent["count"] or len(ordered), len(ordered))
+
+def _placements_from_violations(placements, violations, keywords=()):
+    """Match placements referenced by label or nearest to a matching violation."""
+    if not violations:
+        return []
+    matched = []
+    seen = set()
+    for v in violations:
+        desc = str(v.get("Vltn_Description") or "")
+        desc_l = desc.lower()
+        if keywords and not any(kw in desc_l for kw in keywords):
+            continue
+        found_by_label = False
+        for p in placements:
+            label = str(p.get("label") or "")
+            if label and (f"'{label}'" in desc or re.search(rf"\b{re.escape(label)}\b", desc)):
+                if p["id"] not in seen:
+                    seen.add(p["id"])
+                    matched.append(p)
+                found_by_label = True
+        if not found_by_label and v.get("Vltn_X") is not None and v.get("Vltn_Y") is not None and placements:
+            vx, vy = float(v["Vltn_X"]), float(v["Vltn_Y"])
+            nearest = min(
+                placements,
+                key=lambda p: math.hypot((p["x"] + p["w"] / 2) - vx, (p["y"] + p["h"] / 2) - vy),
+            )
+            dist = math.hypot((nearest["x"] + nearest["w"] / 2) - vx, (nearest["y"] + nearest["h"] / 2) - vy)
+            if dist <= 3.0 and nearest["id"] not in seen:
+                seen.add(nearest["id"])
+                matched.append(nearest)
+    return matched
+
+
+def _resolve_target_placements(intent, inputs, placements, violations=None, selected_placement_id=None):
+    """Resolve which placed item(s) a remove/move/rotate/resize/rename/duplicate/replace command refers to.
+
+    Returns `(ordered_matches, reason_phrase, error_plan_or_None)`.
+    """
+    name = _clean_asset_name(intent.get("asset"))
+    location = intent.get("location") or {"kind": "anywhere"}
+    issue = intent.get("issue")
+    target_label = (intent.get("target_label") or "").strip()
+    verb = intent.get("action") or "modify"
+
+    # 0. Explicit asset label match ("Table 1", "Stage 1", "Buffet 1")
+    if target_label and placements:
+        tl_low = target_label.lower()
+        exact = [p for p in placements if (p.get("label") or "").lower() == tl_low]
+        if exact:
+            return exact, "", None
+        partial = [p for p in placements if tl_low in (p.get("label") or "").lower()]
+        if partial:
+            return partial, "", None
+
+    if name:
+        matches = [p for p in placements if p.get("name") == name]
+        if not matches:
+            return [], "", _plan(message=f"There is no {name} in this layout to {verb}.")
+        point = _resolve_point(location, inputs, placements)
+        ordered = _distance_sort(matches, point)
+        where = " nearest that spot" if (point is not None and (intent.get("count") or len(ordered)) < len(ordered)) else ""
+        return ordered, where, None
+
+    if not placements:
+        return [], "", _plan(message="There are no assets placed on this floor plan yet.")
+
+    # 1. Explicit canvas selection ("remove this" / "move this" / "rotate this")
+    if selected_placement_id is not None and not issue and location.get("kind") == "anywhere":
+        selected = [p for p in placements if p.get("id") == selected_placement_id]
+        if selected:
+            return selected, "", None
+
+    # 2. Blocking / door-proximity targets ("blocking the exit", "near the entrance")
+    if issue in ("blocking_exit", "blocking_entrance", "blocking_door") or location.get("kind") == "door":
+        doors = inputs.get("doors") or []
+        door_kind = location.get("door")
+        if issue == "blocking_exit" or door_kind == "exit":
+            target_doors = [d for d in doors if str(d.get("type", "")).lower() == "exit"]
+            if not target_doors:
+                target_doors = [d for d in doors if str(d.get("type", "")).lower() in ("entrance", "exit")]
+            door_label = "exit"
+            v_keywords = ("exit", "egress", "clearance", "obstruct", "block")
+        elif issue == "blocking_entrance" or door_kind == "entrance":
+            target_doors = [d for d in doors if str(d.get("type", "")).lower() == "entrance"]
+            door_label = "entrance"
+            v_keywords = ("entrance", "door", "clearance", "obstruct", "block")
+        else:
+            target_doors = [d for d in doors if str(d.get("type", "")).lower() in ("entrance", "exit")]
+            door_label = "door"
+            v_keywords = ("exit", "entrance", "door", "egress", "clearance", "obstruct", "block")
+
+        width, height = inputs.get("width", 20.0), inputs.get("height", 15.0)
+        violating = _placements_from_violations(placements, violations, keywords=v_keywords)
+        if target_doors:
+            by_door = sorted(
+                placements,
+                key=lambda p: min(_door_distance(p, d, width, height) for d in target_doors),
+            )
+            if violating:
+                violating_ids = {p["id"] for p in violating}
+                ordered = [p for p in by_door if p["id"] in violating_ids]
+                return ordered, f" blocking the {door_label}", None
+            if issue in ("blocking_exit", "blocking_entrance", "blocking_door"):
+                clearance_m = float(inputs["rules"]["Exit_Clearance_Min"].Frcode_Value) if "Exit_Clearance_Min" in inputs.get("rules", {}) else 1.5
+                near_door = [
+                    p for p in by_door
+                    if min(_door_distance(p, d, width, height) for d in target_doors) <= max(clearance_m, 2.0)
+                ]
+                if not near_door:
+                    return [], "", _plan(message=f"No asset appears to be blocking the {door_label} right now.")
+                return near_door, f" blocking the {door_label}", None
+            return by_door, f" nearest the {door_label}", None
+        if violating:
+            return violating, f" blocking the {door_label}", None
+
+    # 3. Outside-bounds or general violation targets
+    if issue == "outside":
+        outside_matches = _placements_from_violations(placements, violations, keywords=("outside", "fixed structure"))
+        if outside_matches:
+            return outside_matches, " outside the venue", None
+        return [], "", _plan(message="No placed assets are flagged as outside the venue outline.")
+
+    if issue == "violation":
+        violating = _placements_from_violations(placements, violations)
+        if violating:
+            return violating, " causing a compliance violation", None
+        return [], "", _plan(message="No placed assets are currently flagged by a compliance violation.")
+
+    # 4. Spatial location without an asset name ("remove the item near the stage", "remove the one here")
+    if location.get("kind") in ("point", "near", "wall", "region"):
+        if location.get("kind") == "point" and not location.get("point"):
+            if selected_placement_id is not None:
+                selected = [p for p in placements if p.get("id") == selected_placement_id]
+                if selected:
+                    return selected, "", None
+            return [], "", _plan(needs="focus", message="Click the asset on the floor plan, or name which item you want to target.")
+        point = _resolve_point(location, inputs, placements)
+        if point is not None:
+            return _distance_sort(placements, point), " nearest that spot", None
+
+    # 5. Ambiguous — tell the user what is actually on the floor plan
+    counts = {}
+    for p in placements:
+        n = p.get("name", "Unknown")
+        counts[n] = counts.get(n, 0) + 1
+    summary_list = ", ".join(f"{c} × {n}" for n, c in sorted(counts.items()))
+    verb = intent.get("action") or "modify"
+    return [], "", _plan(
+        needs="asset",
+        message=f"Which asset would you like to {verb}? Currently placed: {summary_list}."
+        + (" Or say “clear the room” to remove everything." if verb == "remove" else ""),
+    )
+
+
+def _plan_remove(intent, inputs, violations=None, selected_placement_id=None):
+    placements = _work_copy(inputs["placements"])
+    ordered, where, err = _resolve_target_placements(
+        intent, inputs, placements, violations=violations, selected_placement_id=selected_placement_id
+    )
+    if err is not None:
+        return err
+
+    name = _clean_asset_name(intent.get("asset"))
+    if intent.get("count") is not None:
+        count = min(intent["count"], len(ordered))
+    elif name:
+        count = len(ordered)
+    else:
+        # Generic/spatial singular target ("remove the asset blocking the exit") -> 1
+        count = 1
     chosen = ordered[:count]
 
     ops = [{"kind": "remove_placement", "placement_id": p["id"]} for p in chosen]
-    where = " nearest that spot" if (point is not None and count < len(matches)) else ""
-    seats = len(chosen) * SEATS.get(name, 0)
-    message = f"I removed {count} × {name}{where}."
+    if name:
+        seats = len(chosen) * SEATS.get(name, 0)
+        message = f"I removed {count} × {name}{where}."
+    else:
+        seats = sum(SEATS.get(p.get("name", ""), 0) for p in chosen)
+        labels = ", ".join(f"{p['name']} ({p['label']})" for p in chosen)
+        message = f"I removed {labels}{where}."
     if seats:
         message += f" That is {seats} fewer seats."
     return _plan(ops=ops, message=message, detail=[p["label"] for p in chosen])
 
 
-def _plan_move(intent, inputs, assets_by_name):
-    name = _clean_asset_name(intent.get("asset"))
-    if not name:
-        return _plan(needs="asset",
-                     message="Which asset would you like to move, and where should it go?")
-    # name already cleaned above
-    item = _item(name, assets_by_name)
+def _plan_move(intent, inputs, assets_by_name, violations=None, selected_placement_id=None):
     placements = _work_copy(inputs["placements"])
-    matches = [p for p in placements if p.get("name") == name]
-    if not matches:
-        return _plan(message=f"There is no {name} in this layout to move.")
+    name = _clean_asset_name(intent.get("asset"))
+    issue = intent.get("issue")
+    dest_location = intent.get("location") or {"kind": "anywhere"}
+    offset = intent.get("offset")
+    target_label = intent.get("target_label")
+
+    if target_label:
+        matches, _, err = _resolve_target_placements(
+            intent, inputs, placements, violations=violations, selected_placement_id=selected_placement_id
+        )
+        if err is not None:
+            return err
+        name = matches[0].get("name") or "Asset"
+        item = _item(name, assets_by_name)
+    elif name:
+        item = _item(name, assets_by_name)
+        matches = [p for p in placements if p.get("name") == name]
+        if not matches:
+            return _plan(message=f"There is no {name} in this layout to move.")
+    else:
+        matches, _, err = _resolve_target_placements(
+            intent, inputs, placements, violations=violations, selected_placement_id=selected_placement_id
+        )
+        if err is not None:
+            return err
+        # If the location described *which* item to move (e.g. "move the asset blocking the exit"),
+        # the destination should be a safe compliant spot ("anywhere"), not back onto the exit!
+        if issue in ("blocking_exit", "blocking_entrance", "blocking_door") and dest_location.get("kind") == "door":
+            dest_location = {"kind": "anywhere"}
+        first = matches[0]
+        name = first.get("name") or "Asset"
+        item = _item(name, assets_by_name)
+
     if item is None:
         item = {"w": matches[0]["w"], "h": matches[0]["h"],
                 "category": matches[0]["category"], "name": name}
 
-    preferred, phrase, accept = _target(intent["location"], item, inputs, placements)
+    aisle, clearance = _thresholds(inputs["rules"])
+    width, height, doors = inputs["width"], inputs["height"], inputs["doors"]
+    limit = intent["count"] or (1 if (not _clean_asset_name(intent.get("asset")) or target_label) else MAX_PER_TURN)
+    subjects = matches[:limit]
+
+    if offset and isinstance(offset, (list, tuple)) and len(offset) == 2:
+        dx, dy = float(offset[0]), float(offset[1])
+        ops, detail, stuck = [], [], []
+        working = [dict(p) for p in placements]
+        for subject in subjects:
+            others = [p for p in working if p["id"] != subject["id"]]
+            subject_item = {**item, "w": subject["w"], "h": subject["h"]}
+            desired = (
+                max(0.0, min(width - subject["w"], subject["x"] + dx)),
+                max(0.0, min(height - subject["h"], subject["y"] + dy)),
+            )
+            spot = _place_near(desired, subject_item, others, doors, width, height, aisle,
+                               clearance, **_geometry_options(inputs))
+            if spot is None:
+                stuck.append(subject["label"])
+                continue
+            x, y = spot
+            ops.append({"kind": "move_placement", "placement_id": subject["id"], "to": [x, y]})
+            detail.append(f"{subject['label']} → ({x:.2f} m, {y:.2f} m)")
+            for p in working:
+                if p["id"] == subject["id"]:
+                    p["x"], p["y"] = x, y
+        if not ops:
+            return _plan(message=f"Nothing could shift by ({dx:+.1f} m, {dy:+.1f} m) without breaking "
+                                 f"a {aisle:.2f} m aisle or exit clearance.")
+        labels = ", ".join(s["label"] for s in subjects if s["label"] not in stuck)
+        msg = f"I shifted {labels}."
+        if stuck:
+            msg += f" {', '.join(stuck)} had no legal spot there and stayed put."
+        return _plan(ops=ops, message=msg, detail=detail)
+
+    preferred, phrase, accept = _target(dest_location, item, inputs, placements)
     if preferred is None:
         if phrase == "point-without-click":
             return _plan(needs="focus",
                          message="Click the destination on the floor plan and I will move it there.")
         return _plan(message="I could not work out where you want it moved to. Name a wall "
                              "(“the left wall”), a side of the room, or click the plan.")
-
-    aisle, clearance = _thresholds(inputs["rules"])
-    width, height, doors = inputs["width"], inputs["height"], inputs["doors"]
-    subjects = matches[:intent["count"] or MAX_PER_TURN]
 
     ops, detail, stuck = [], [], []
     working = [dict(p) for p in placements]
@@ -842,7 +1069,7 @@ def _plan_move(intent, inputs, assets_by_name):
         subject_item = {**item, "w": subject["w"], "h": subject["h"]}
         # The bound is rebuilt per subject: an acceptor closes over the item's
         # own size, and the assets being moved need not be the same size.
-        _, _, subject_accept = _target(intent["location"], subject_item, inputs, placements)
+        _, _, subject_accept = _target(dest_location, subject_item, inputs, placements)
         spot = _place_near(preferred, subject_item, others, doors, width, height, aisle,
                            clearance, accept=subject_accept, **_geometry_options(inputs))
         if spot is None:
@@ -865,6 +1092,173 @@ def _plan_move(intent, inputs, assets_by_name):
     return _plan(ops=ops, message=message, detail=detail)
 
 
+def _plan_rotate(intent, inputs, violations=None, selected_placement_id=None):
+    placements = _work_copy(inputs["placements"])
+    matches, _, err = _resolve_target_placements(
+        intent, inputs, placements, violations=violations, selected_placement_id=selected_placement_id
+    )
+    if err is not None:
+        return err
+    delta = intent.get("angle")
+    if delta is None:
+        delta = 90
+    limit = intent.get("count") or (1 if (not _clean_asset_name(intent.get("asset")) or intent.get("target_label")) else MAX_PER_TURN)
+    subjects = matches[:limit]
+    ops, detail = [], []
+    for p in subjects:
+        old_rot = int(p.get("rotation") or 0)
+        new_rot = (old_rot + int(delta)) % 360
+        ops.append({"kind": "rotate_placement", "placement_id": p["id"], "rotation": new_rot})
+        detail.append(f"{p['label']}: {old_rot}° → {new_rot}°")
+    labels = ", ".join(p["label"] for p in subjects)
+    return _plan(ops=ops, message=f"I rotated {labels} by {delta}°.", detail=detail)
+
+
+def _plan_resize(intent, inputs, violations=None, selected_placement_id=None):
+    placements = _work_copy(inputs["placements"])
+    matches, _, err = _resolve_target_placements(
+        intent, inputs, placements, violations=violations, selected_placement_id=selected_placement_id
+    )
+    if err is not None:
+        return err
+    new_w, new_h, scale = intent.get("item_width"), intent.get("item_height"), intent.get("item_scale")
+    if new_w is None and scale is None:
+        return _plan(message="Tell me the target size in metres (for example, “make the stage 6 by 3 meters”) or say bigger/smaller.")
+    room_w, room_h = inputs["width"], inputs["height"]
+    limit = intent.get("count") or (1 if (not _clean_asset_name(intent.get("asset")) or intent.get("target_label")) else MAX_PER_TURN)
+    subjects = matches[:limit]
+    ops, detail = [], []
+    for p in subjects:
+        tw = round(new_w if new_w is not None else p["w"] * scale, 2)
+        th = round(new_h if new_h is not None else p["h"] * scale, 2)
+        tw = max(0.3, min(tw, max(0.5, room_w - 0.5)))
+        th = max(0.3, min(th, max(0.5, room_h - 0.5)))
+        ops.append({"kind": "resize_placement", "placement_id": p["id"], "width": tw, "height": th})
+        detail.append(f"{p['label']}: {p['w']:.2f}×{p['h']:.2f} m → {tw:.2f}×{th:.2f} m")
+    labels = ", ".join(p["label"] for p in subjects)
+    return _plan(ops=ops, message=f"I resized {labels}.", detail=detail)
+
+
+def _plan_rename(intent, inputs, violations=None, selected_placement_id=None):
+    placements = _work_copy(inputs["placements"])
+    new_label = (intent.get("new_label") or "").strip()
+    if not new_label:
+        return _plan(message="Tell me the new label (for example, “rename Table 1 to VIP Table”).")
+    matches, _, err = _resolve_target_placements(
+        intent, inputs, placements, violations=violations, selected_placement_id=selected_placement_id
+    )
+    if err is not None:
+        return err
+    subject = matches[0]
+    ops = [{"kind": "rename_placement", "placement_id": subject["id"], "label": new_label}]
+    return _plan(
+        ops=ops,
+        message=f"I renamed {subject['label']} to “{new_label}”.",
+        detail=[f"{subject['label']} → {new_label}"],
+    )
+
+
+def _plan_duplicate(intent, inputs, assets_by_name, violations=None, selected_placement_id=None):
+    placements = _work_copy(inputs["placements"])
+    matches, _, err = _resolve_target_placements(
+        intent, inputs, placements, violations=violations, selected_placement_id=selected_placement_id
+    )
+    if err is not None:
+        return err
+    source = matches[0]
+    name = source.get("name") or "Asset"
+    item = _item(name, assets_by_name or {})
+    if item is None:
+        return _plan(message=f"I could not duplicate {source['label']} because “{name}” is not in the asset library.")
+    copy_item = {**item, "w": source["w"], "h": source["h"]}
+    count = min(intent.get("count") or 1, MAX_PER_TURN)
+    aisle, clearance = _thresholds(inputs["rules"])
+    width, height, doors = inputs["width"], inputs["height"], inputs["doors"]
+    labels = _next_labels(name, [p["label"] for p in placements], count)
+    anchor = (source["x"], source["y"])
+    ops, detail = [], []
+    working = [dict(p) for p in placements]
+    for i in range(count):
+        spot = _place_near(anchor, copy_item, working, doors, width, height, aisle,
+                           clearance, **_geometry_options(inputs))
+        if spot is None:
+            break
+        x, y = spot
+        lbl = labels[i]
+        ops.append({
+            "kind": "add_placement",
+            "asset_id": item["asset_id"],
+            "to": [x, y],
+            "width": source["w"],
+            "height": source["h"],
+            "rotation": int(source.get("rotation") or 0),
+            "label": lbl,
+        })
+        detail.append(f"{lbl} at ({x:.2f} m, {y:.2f} m)")
+        working.append({**source, "id": -(i + 1), "x": x, "y": y, "label": lbl})
+    if not ops:
+        return _plan(message=f"I could not fit a copy of {source['label']} while keeping a {aisle:.2f} m aisle and exit clearance.")
+    msg = f"I duplicated {source['label']} ({len(ops)} {'copy' if len(ops) == 1 else 'copies'})."
+    if len(ops) < count:
+        msg += f" Only {len(ops)} of {count} fit legally."
+    return _plan(ops=ops, message=msg, detail=detail)
+
+
+def _plan_replace(intent, inputs, assets_by_name, violations=None, selected_placement_id=None):
+    placements = _work_copy(inputs["placements"])
+    target_name = _clean_asset_name(intent.get("target_asset"))
+    if not target_name:
+        return _plan(needs="asset", message="Tell me which library asset you want to replace it with (for example, “replace all round tables with rectangular tables”).")
+    new_item = _item(target_name, assets_by_name or {})
+    if new_item is None:
+        return _plan(needs="asset", message=f"“{target_name}” is not in the asset library.")
+    matches, _, err = _resolve_target_placements(
+        intent, inputs, placements, violations=violations, selected_placement_id=selected_placement_id
+    )
+    if err is not None:
+        return err
+    limit = intent.get("count") or (1 if (not _clean_asset_name(intent.get("asset")) or intent.get("target_label")) else MAX_PER_TURN)
+    subjects = matches[:limit]
+    aisle, clearance = _thresholds(inputs["rules"])
+    width, height, doors = inputs["width"], inputs["height"], inputs["doors"]
+    remove_ids = {s["id"] for s in subjects}
+    working = [dict(p) for p in placements if p["id"] not in remove_ids]
+    labels = _next_labels(target_name, [p["label"] for p in working], len(subjects))
+    ops = [{"kind": "remove_placement", "placement_id": s["id"]} for s in subjects]
+    detail = []
+    placed = 0
+    for idx, subj in enumerate(subjects):
+        anchor = (subj["x"], subj["y"])
+        spot = _place_near(anchor, new_item, working, doors, width, height, aisle,
+                           clearance, **_geometry_options(inputs))
+        if spot is None:
+            continue
+        x, y = spot
+        lbl = labels[placed]
+        placed += 1
+        ops.append({
+            "kind": "add_placement",
+            "asset_id": new_item["asset_id"],
+            "to": [x, y],
+            "width": new_item["w"],
+            "height": new_item["h"],
+            "rotation": int(subj.get("rotation") or 0),
+            "label": lbl,
+        })
+        detail.append(f"{subj['label']} → {lbl} at ({x:.2f} m, {y:.2f} m)")
+        working.append({
+            "id": -(idx + 1), "name": target_name, "label": lbl,
+            "x": x, "y": y, "w": new_item["w"], "h": new_item["h"],
+            "category": new_item.get("category", "furniture"),
+        })
+    if placed == 0:
+        return _plan(message=f"I could not fit any {target_name} in place of the existing items with legal aisles, so I left the layout unchanged.")
+    msg = f"I replaced {len(subjects)} item{'s' if len(subjects) != 1 else ''} with {placed} × {target_name}."
+    if placed < len(subjects):
+        msg += f" ({len(subjects) - placed} could not fit with a {aisle:.2f} m aisle.)"
+    return _plan(ops=ops, message=msg, detail=detail)
+
+
 def _plan_clear(inputs):
     placements = inputs["placements"]
     if not placements:
@@ -875,7 +1269,129 @@ def _plan_clear(inputs):
                          f"the room if you want a new layout proposal.")
 
 
-def _plan_rearrange(intent, inputs):
+def _rearrange_existing_placements(inputs, assets_by_name):
+    """Reposition the currently placed assets cleanly without replacing them."""
+    placements = inputs["placements"]
+    aisle, clearance = _thresholds(inputs["rules"])
+    width, height, doors = inputs["width"], inputs["height"], inputs["doors"]
+    geom_opts = _geometry_options(inputs)
+
+    # Group by asset name, placing focal/large items (stages) first, then wall/service items, then seating.
+    def _priority(p):
+        n = (p.get("name") or "").lower()
+        if "stage" in n or "platform" in n or "podium" in n:
+            return (0, -(p["w"] * p["h"]), n)
+        if any(k in n for k in ("registration", "booth", "buffet", "food", "extinguisher")):
+            return (1, -(p["w"] * p["h"]), n)
+        return (2, -(p["w"] * p["h"]), n)
+
+    groups = []
+    by_name = {}
+    for p in sorted(placements, key=_priority):
+        name = p.get("name") or "Asset"
+        if name not in by_name:
+            by_name[name] = []
+            groups.append((name, by_name[name]))
+        by_name[name].append(p)
+
+    placed_so_far = []
+    ops = []
+    detail = []
+    stuck = []
+
+    for name, group in groups:
+        base_item = _item(name, assets_by_name or {})
+        sample = group[0]
+        item = {
+            "asset_id": base_item["asset_id"] if base_item else sample.get("asset_id"),
+            "name": name,
+            "w": sample["w"],
+            "h": sample["h"],
+            "type": (base_item or {}).get("type") or sample.get("type") or "furniture",
+        }
+        options = _convention_zones(name, item, inputs, placed_so_far, aisle)
+        count = len(group)
+
+        cells, pitch_x, pitch_y = [], 0.0, 0.0
+        best_accept = None
+        for zone, _phrase, zone_accept in options:
+            zx, zy, zw, zh = zone
+            anchor = (zx + (zw - item["w"]) / 2, zy + (zh - item["h"]) / 2)
+            if count == 1:
+                spot = _place_near(
+                    anchor, item, placed_so_far, doors, width, height,
+                    aisle, clearance, accept=zone_accept, **geom_opts,
+                )
+                if spot is not None:
+                    cells, pitch_x, pitch_y, best_accept = [spot], 0.0, 0.0, zone_accept
+                    break
+            else:
+                here = _batch_cells(
+                    count, zone, item, zone_accept, inputs, placed_so_far, aisle, clearance
+                )
+                if len(here[0]) > len(cells):
+                    cells, pitch_x, pitch_y = here
+                    best_accept = zone_accept
+                if len(cells) >= count:
+                    break
+
+        placed_indices = set()
+        for idx, cell in enumerate(cells):
+            if idx >= count:
+                break
+            bound = best_accept if pitch_x == 0.0 else _near_cell(cell, pitch_x, pitch_y, best_accept)
+            spot = _place_near(
+                cell, item, placed_so_far, doors, width, height,
+                aisle, clearance, accept=bound, **geom_opts,
+            )
+            if spot is None:
+                continue
+            x, y = spot
+            subj = group[idx]
+            placed_indices.add(idx)
+            placed_so_far.append({**subj, "x": x, "y": y})
+            if abs(x - subj["x"]) > 0.02 or abs(y - subj["y"]) > 0.02:
+                ops.append({"kind": "move_placement", "placement_id": subj["id"], "to": [x, y]})
+                detail.append(f"{subj['label']} -> ({x:.2f} m, {y:.2f} m)")
+
+        # Fallback anywhere in the room for any remaining items in this group
+        room_center = (max(0.0, (width - item["w"]) / 2), max(0.0, (height - item["h"]) / 2))
+        for idx, subj in enumerate(group):
+            if idx in placed_indices:
+                continue
+            subj_item = {**item, "w": subj["w"], "h": subj["h"]}
+            spot = _place_near(
+                room_center, subj_item, placed_so_far, doors, width, height,
+                aisle, clearance, **geom_opts,
+            )
+            if spot is None:
+                stuck.append(subj["label"])
+                placed_so_far.append(dict(subj))
+                continue
+            x, y = spot
+            placed_so_far.append({**subj, "x": x, "y": y})
+            if abs(x - subj["x"]) > 0.02 or abs(y - subj["y"]) > 0.02:
+                ops.append({"kind": "move_placement", "placement_id": subj["id"], "to": [x, y]})
+                detail.append(f"{subj['label']} -> ({x:.2f} m, {y:.2f} m)")
+
+    if not ops and not stuck:
+        return _plan(message="Your current assets are already in valid, non-overlapping positions.")
+    if not ops:
+        return _plan(
+            message=f"I could not find better compliant positions for {', '.join(stuck)} "
+                    f"while keeping {aisle:.2f} m aisles and exit clearances."
+        )
+    msg = f"I arranged {len(ops)} of your placed assets into compliant positions."
+    if stuck:
+        msg += f" {', '.join(stuck)} could not be moved without crowding an aisle or exit."
+    return _plan(ops=ops, message=msg, detail=detail)
+
+
+def _plan_rearrange(intent, inputs, assets_by_name=None):
+    # When existing assets are on the canvas and no new headcount was requested,
+    # reposition the planner's existing assets instead of wiping and replacing them.
+    if inputs.get("placements") and intent.get("guests") is None:
+        return _rearrange_existing_placements(inputs, assets_by_name)
     # "rearrange for 150 guests" re-solves against a new headcount; the router
     # writes it to the project so the occupant-load check measures the same
     # number the seating was generated for.
@@ -972,31 +1488,323 @@ def _plan_set_room(intent, inputs):
                          *(f"{d['type']} on {d['wall']} wall at {d['position']:g} m" for d in doors)])
 
 
+def _opening_wall_position(wall, opening_w, width, height, existing_on_wall):
+    """Pick a valid position along `wall` clear of existing openings."""
+    length = wall_length(wall, width, height)
+    lo = 0.5 + opening_w / 2
+    hi = length - 0.5 - opening_w / 2
+    if lo > hi:
+        return round(length / 2, 2)
+    candidates = [length / 2, length * 0.25, length * 0.75, length * 0.35, length * 0.65]
+    for pos in candidates:
+        pos = max(lo, min(hi, round(pos, 2)))
+        if all(abs(pos - float(e.get("position", 0))) >= (opening_w + float(e.get("width", 1.0))) / 2 + 0.5 for e in existing_on_wall):
+            return pos
+    return max(lo, min(hi, round(length / 2, 2)))
+
+
+def _plan_edit_room(intent, inputs, assets_by_name=None):
+    """Incremental blueprint edits: add/remove/widen doors or windows, or safely resize room."""
+    er = intent.get("edit_room") or {}
+    room_op = er.get("room_op")
+    if not room_op:
+        return _plan(message="Tell me what room change you want — for example, “add an emergency exit on the east wall”, “widen the entrance to 1.8m”, or “expand the hall to 25 by 18 meters”.")
+
+    width = float(inputs.get("width") or 20.0)
+    height = float(inputs.get("height") or 15.0)
+    doors = [dict(d) for d in (inputs.get("doors") or [])]
+    windows = [dict(w) for w in (inputs.get("windows") or [])]
+
+    if room_op == "resize_room":
+        nw, nh = er.get("width"), er.get("height")
+        if nw is None or nh is None:
+            return _plan(message="Tell me the new width and height in metres (for example, “expand the hall to 25 by 18 meters”).")
+        nw, nh = round(float(nw), 2), round(float(nh), 2)
+        if not (ROOM_MIN_M <= nw <= ROOM_MAX_M and ROOM_MIN_M <= nh <= ROOM_MAX_M):
+            return _plan(message=f"{nw:g} × {nh:g} m is outside the allowed range ({int(ROOM_MIN_M)}–{int(ROOM_MAX_M)} m).")
+        # Scale and clamp existing openings to stay within the new walls
+        for lst in (doors, windows):
+            for op_el in lst:
+                wname = op_el.get("wall", "bottom")
+                old_len = wall_length(wname, width, height) or 1.0
+                new_len = wall_length(wname, nw, nh)
+                el_w = float(op_el.get("width", 1.0))
+                scaled = float(op_el.get("position", old_len / 2)) * (new_len / old_len)
+                lo = 0.5 + el_w / 2
+                hi = max(lo, new_len - 0.5 - el_w / 2)
+                op_el["position"] = round(max(lo, min(hi, scaled)), 2)
+
+        ops = [{"kind": "set_room", "width": nw, "height": nh, "doors": doors, "windows": windows}]
+        detail = [f"Room resized: {width:g}×{height:g} m → {nw:g}×{nh:g} m"]
+
+        # Auto-nudge any placed assets that would fall outside the resized room
+        placements = _work_copy(inputs.get("placements") or [])
+        aisle, clearance = _thresholds(inputs["rules"])
+        out_of_bounds = [
+            p for p in placements
+            if p["x"] < 0.05 or p["y"] < 0.05 or p["x"] + p["w"] > nw - 0.05 or p["y"] + p["h"] > nh - 0.05
+        ]
+        if out_of_bounds:
+            working = [dict(p) for p in placements]
+            for subj in out_of_bounds:
+                others = [p for p in working if p["id"] != subj["id"]]
+                desired = (
+                    max(0.1, min(nw - subj["w"] - 0.1, subj["x"])),
+                    max(0.1, min(nh - subj["h"] - 0.1, subj["y"])),
+                )
+                spot = _place_near(desired, subj, others, doors, nw, nh, aisle, clearance)
+                nx, ny = spot if spot is not None else desired
+                ops.append({"kind": "move_placement", "placement_id": subj["id"], "to": [round(nx, 2), round(ny, 2)]})
+                detail.append(f"Nudged {subj['label']} inside bounds → ({nx:.2f} m, {ny:.2f} m)")
+                for p in working:
+                    if p["id"] == subj["id"]:
+                        p["x"], p["y"] = nx, ny
+
+        msg = f"I resized the room to {nw:g} × {nh:g} m."
+        if out_of_bounds:
+            msg += f" Nudged {len(out_of_bounds)} asset{'s' if len(out_of_bounds) != 1 else ''} to stay inside the walls."
+        return _plan(ops=ops, message=msg, detail=detail)
+
+    if room_op == "add_door":
+        dtype = er.get("door_type") or "exit"
+        wall = er.get("wall") or ("right" if dtype == "exit" else "bottom")
+        count = min(int(er.get("count") or 1), 4)
+        dw = er.get("door_width")
+        if dw is None:
+            dw = 1.2 if dtype == "entrance" else (0.91 if dtype == "exit" else 0.9)
+        dw = round(max(DOOR_WIDTH_MIN, min(DOOR_WIDTH_MAX, float(dw))), 2)
+        added = []
+        for i in range(count):
+            same_wall = [d for d in doors if d.get("wall") == wall]
+            pos = _opening_wall_position(wall, dw, width, height, same_wall)
+            new_door = {
+                "id": f"door-{len(doors) + 1}-{int(pos * 10)}",
+                "wall": wall,
+                "position": pos,
+                "width": dw,
+                "type": dtype,
+                "hinge": "start",
+                "swing": "outward" if dtype == "exit" else "inward",
+            }
+            doors.append(new_door)
+            added.append(new_door)
+        op = {"kind": "set_room", "width": width, "height": height, "doors": doors, "windows": windows}
+        label = "emergency exit" if dtype == "exit" else ("entrance" if dtype == "entrance" else "door")
+        return _plan(
+            ops=[op],
+            message=f"I added {len(added)} × {dw:g} m {label}{'s' if len(added) != 1 else ''} on the {wall} wall.",
+            detail=[f"{d['type']} ({d['width']:g} m) on {d['wall']} wall at {d['position']:g} m" for d in added],
+        )
+
+    if room_op == "add_window":
+        wall = er.get("wall") or "top"
+        count = min(int(er.get("count") or 1), 4)
+        ww = round(max(WINDOW_WIDTH_MIN, min(WINDOW_WIDTH_MAX, float(er.get("door_width") or 1.5))), 2)
+        added = []
+        for _ in range(count):
+            same_wall = [w for w in windows if w.get("wall") == wall] + [d for d in doors if d.get("wall") == wall]
+            pos = _opening_wall_position(wall, ww, width, height, same_wall)
+            new_win = {"id": f"win-{len(windows) + 1}-{int(pos * 10)}", "wall": wall, "position": pos, "width": ww}
+            windows.append(new_win)
+            added.append(new_win)
+        op = {"kind": "set_room", "width": width, "height": height, "doors": doors, "windows": windows}
+        return _plan(
+            ops=[op],
+            message=f"I added {len(added)} window{'s' if len(added) != 1 else ''} on the {wall} wall.",
+            detail=[f"window ({w['width']:g} m) on {w['wall']} wall at {w['position']:g} m" for w in added],
+        )
+
+    if room_op == "widen_door":
+        if not doors:
+            return _plan(message="There are no doors in this room to widen.")
+        dtype = er.get("door_type")
+        wall = er.get("wall")
+        candidates = [
+            d for d in doors
+            if (not dtype or str(d.get("type", "")).lower() == dtype)
+            and (not wall or d.get("wall") == wall)
+        ]
+        if not candidates:
+            candidates = doors
+        target = min(candidates, key=lambda d: float(d.get("width", 1.0)))
+        old_w = float(target.get("width", 0.91))
+        new_w = float(er["door_width"]) if er.get("door_width") is not None else round(old_w + 0.3, 2)
+        new_w = round(max(DOOR_WIDTH_MIN, min(DOOR_WIDTH_MAX, new_w)), 2)
+        target["width"] = new_w
+        length = wall_length(target.get("wall", "bottom"), width, height)
+        lo = 0.5 + new_w / 2
+        hi = max(lo, length - 0.5 - new_w / 2)
+        target["position"] = round(max(lo, min(hi, float(target.get("position", length / 2)))), 2)
+        op = {"kind": "set_room", "width": width, "height": height, "doors": doors, "windows": windows}
+        return _plan(
+            ops=[op],
+            message=f"I updated the {target.get('type', 'door')} on the {target.get('wall')} wall from {old_w:g} m to {new_w:g} m.",
+            detail=[f"{target.get('type', 'door')} on {target.get('wall')} wall: {old_w:g} m → {new_w:g} m"],
+        )
+
+    if room_op in ("remove_door", "remove_window"):
+        is_win = room_op == "remove_window"
+        lst = windows if is_win else doors
+        if not lst:
+            return _plan(message=f"There are no {'windows' if is_win else 'doors'} to remove.")
+        dtype = er.get("door_type")
+        wall = er.get("wall")
+        idx = next(
+            (i for i, el in enumerate(lst)
+             if (is_win or not dtype or str(el.get("type", "")).lower() == dtype)
+             and (not wall or el.get("wall") == wall)),
+            None,
+        )
+        if idx is None:
+            return _plan(message=f"I could not find a matching {'window' if is_win else 'door'} to remove.")
+        removed = lst.pop(idx)
+        op = {"kind": "set_room", "width": width, "height": height, "doors": doors, "windows": windows}
+        return _plan(
+            ops=[op],
+            message=f"I removed the {removed.get('type', 'window') if not is_win else 'window'} on the {removed.get('wall')} wall.",
+            detail=[f"Removed {removed.get('type', 'window') if not is_win else 'window'} on {removed.get('wall')} wall"],
+        )
+
+    return _plan(message="I could not determine the requested room edit.")
+
+
+def _plan_fix_violations(inputs, assets_by_name, violations=None):
+    """One-command RA 9514 compliance auto-fix: doors/exits, placements, and safety gear."""
+    violations = violations or []
+    if not violations:
+        return _plan(message="No compliance violations were found — your layout already passes all checked RA 9514 rules.")
+
+    width = float(inputs.get("width") or 20.0)
+    height = float(inputs.get("height") or 15.0)
+    doors = [dict(d) for d in (inputs.get("doors") or [])]
+    windows = [dict(w) for w in (inputs.get("windows") or [])]
+    all_desc = " ".join(
+        str(v.get("Vltn_Description") or v.get("description") or v.get("message") or "").lower()
+        for v in violations
+    )
+
+    ops = []
+    detail = []
+    actions_taken = []
+    doors_changed = False
+
+    # 1. Fix undersized exits/entrances
+    for d in doors:
+        dtype = str(d.get("type", "")).lower()
+        w = float(d.get("width", 0.91))
+        if dtype == "exit" and w < 0.91:
+            d["width"] = 0.91
+            doors_changed = True
+            detail.append(f"Widened exit on {d.get('wall')} wall: {w:g} m → 0.91 m")
+            actions_taken.append("widened undersized exit")
+        elif dtype == "entrance" and w < 0.91:
+            d["width"] = 1.2
+            doors_changed = True
+            detail.append(f"Widened entrance on {d.get('wall')} wall: {w:g} m → 1.2 m")
+            actions_taken.append("widened undersized entrance")
+
+    # 2. Add a second egress/exit if fewer than 2 exits/entrances exist or exit-count violation present
+    egress_doors = [d for d in doors if str(d.get("type", "")).lower() in ("entrance", "exit")]
+    if len(egress_doors) < 2 or ("exit" in all_desc and ("minimum" in all_desc or "at least 2" in all_desc or "two" in all_desc or "second" in all_desc)):
+        used_walls = {d.get("wall") for d in egress_doors}
+        target_wall = next((w for w in ("top", "right", "left", "bottom") if w not in used_walls), "right")
+        pos = _opening_wall_position(target_wall, 0.91, width, height, [d for d in doors if d.get("wall") == target_wall])
+        doors.append({
+            "id": f"exit-auto-{len(doors) + 1}",
+            "wall": target_wall,
+            "position": pos,
+            "width": 0.91,
+            "type": "exit",
+            "hinge": "start",
+            "swing": "outward",
+        })
+        doors_changed = True
+        detail.append(f"Added 0.91 m emergency exit on {target_wall} wall at {pos:g} m")
+        actions_taken.append("added an emergency exit")
+
+    if doors_changed:
+        ops.append({"kind": "set_room", "width": width, "height": height, "doors": doors, "windows": windows})
+
+    # 3. Reposition placed assets cleanly against the (possibly updated) doors
+    updated_inputs = {**inputs, "doors": doors, "windows": windows}
+    if updated_inputs.get("placements"):
+        rearr = _rearrange_existing_placements(updated_inputs, assets_by_name)
+        if rearr["ops"]:
+            ops.extend(rearr["ops"])
+            detail.extend(rearr["detail"])
+            actions_taken.append(f"repositioned {len(rearr['ops'])} placed asset{'s' if len(rearr['ops']) != 1 else ''}")
+
+    # 4. Add missing safety equipment if flagged
+    existing_names = {(p.get("name") or "").lower() for p in (updated_inputs.get("placements") or [])}
+    aisle, clearance = _thresholds(updated_inputs["rules"])
+    working = _work_copy(updated_inputs.get("placements") or [])
+    for op in ops:
+        if op["kind"] == "move_placement":
+            for p in working:
+                if p["id"] == op["placement_id"]:
+                    p["x"], p["y"] = op["to"][0], op["to"][1]
+
+    if "extinguisher" in all_desc and not any("extinguisher" in n for n in existing_names):
+        ext_item = _item("Fire Extinguisher", assets_by_name or {})
+        if ext_item:
+            spot = _place_near((1.0, 1.0), ext_item, working, doors, width, height, aisle, clearance, **_geometry_options(updated_inputs))
+            if spot:
+                ops.append({"kind": "add_placement", "asset_id": ext_item["asset_id"], "to": list(spot),
+                            "width": ext_item["w"], "height": ext_item["h"], "label": "Fire Extinguisher 1"})
+                detail.append(f"Added Fire Extinguisher 1 at ({spot[0]:.2f} m, {spot[1]:.2f} m)")
+                actions_taken.append("added a fire extinguisher")
+                working.append({**ext_item, "id": -99, "x": spot[0], "y": spot[1], "label": "Fire Extinguisher 1"})
+
+    if not ops:
+        return _plan(message="I checked the active violations, but the remaining items require manual adjustment or on-site verification.")
+
+    summary_str = ", ".join(dict.fromkeys(actions_taken))
+    return _plan(
+        ops=ops,
+        message=f"I prepared compliance fixes: {summary_str}.",
+        detail=detail,
+    )
+
+
 # ------------------------------------------------------------------ entry point
 
 
-def plan_command(intent, inputs, assets_by_name):
+def plan_command(intent, inputs, assets_by_name, violations=None, selected_placement_id=None):
     """Command -> operations. Pure: reads inputs, writes nothing."""
     action = intent.get("action")
     if action == "add":
         return _plan_add(intent, inputs, assets_by_name)
     if action == "remove":
-        return _plan_remove(intent, inputs)
+        return _plan_remove(intent, inputs, violations=violations, selected_placement_id=selected_placement_id)
     if action == "move":
-        return _plan_move(intent, inputs, assets_by_name)
+        return _plan_move(intent, inputs, assets_by_name, violations=violations, selected_placement_id=selected_placement_id)
+    if action == "rotate":
+        return _plan_rotate(intent, inputs, violations=violations, selected_placement_id=selected_placement_id)
+    if action == "resize":
+        return _plan_resize(intent, inputs, violations=violations, selected_placement_id=selected_placement_id)
+    if action == "rename":
+        return _plan_rename(intent, inputs, violations=violations, selected_placement_id=selected_placement_id)
+    if action == "duplicate":
+        return _plan_duplicate(intent, inputs, assets_by_name, violations=violations, selected_placement_id=selected_placement_id)
+    if action == "replace":
+        return _plan_replace(intent, inputs, assets_by_name, violations=violations, selected_placement_id=selected_placement_id)
     if action == "clear":
         return _plan_clear(inputs)
     if action == "set_room":
         return _plan_set_room(intent, inputs)
+    if action == "edit_room":
+        return _plan_edit_room(intent, inputs, assets_by_name=assets_by_name)
+    if action == "fix_violations":
+        return _plan_fix_violations(inputs, assets_by_name, violations=violations)
     if action == "rearrange":
-        return _plan_rearrange(intent, inputs)
+        return _plan_rearrange(intent, inputs, assets_by_name=assets_by_name)
     return _plan(message="")
 
 
 # ------------------------------------------------------------------ questions
 
 
-def facts(inputs, summary, simulation=None):
+def facts(inputs, summary, simulation=None, violations=None):
     """Everything the assistant is allowed to state about this project.
 
     Assembled from the loaded geometry, the rule engine's own verdict and — when
@@ -1032,6 +1840,10 @@ def facts(inputs, summary, simulation=None):
         "checks": [{"rule": c["rule_id"], "metric": c.get("metric"), "title": c["title"],
                     "status": c["status"], "detail": c["detail"]}
                    for c in summary.get("checks", [])],
+        "active_violations": [
+            {"severity": v.get("Vltn_Severity"), "description": v.get("Vltn_Description")}
+            for v in (violations or [])[:10]
+        ],
         "rules": {metric: {"value": float(r.Frcode_Value), "unit": r.Frcode_Unit,
                            "section": r.Frcode_Section, "description": r.Frcode_Description}
                   for metric, r in inputs["rules"].items()},

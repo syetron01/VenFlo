@@ -90,6 +90,7 @@ function pickBestCandidate(candidates, prevId, threshold) {
 export function snapAssetDrag({
   moving = [],
   stationary = [],
+  stationaryPrepared = null,
   room,
   rawDelta = { x: 0, y: 0 },
   zoom = 100,
@@ -108,7 +109,7 @@ export function snapAssetDrag({
   const threshold = Math.min(0.3, Math.max(0.08, 8 / pxPerMetre));
 
   const m = combinedBox(moving, rawDelta.x, rawDelta.y);
-  const others = stationary.map((item) => ({ id: item.id, box: rotatedBox(item) }));
+  const others = stationaryPrepared || stationary.map((item) => ({ id: item.id, box: rotatedBox(item) }));
 
   const xCandidates = [];
   const yCandidates = [];

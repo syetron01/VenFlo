@@ -142,10 +142,12 @@ describe('ConstraintAnalysis Findings loading state', () => {
     );
 
     expect(await screen.findByText('Updating findings…')).toBeInTheDocument();
+    expect(screen.getByTestId('floorplan-checking-overlay')).toBeInTheDocument();
     expect(screen.getByText('Aisle width below minimum')).toBeInTheDocument();
 
     resolveCheck({ violations: [], check_summary: { total: 0, passed: 0, failed: 0 } });
     await waitFor(() => expect(screen.queryByText('Updating findings…')).toBeNull());
+    expect(screen.queryByTestId('floorplan-checking-overlay')).toBeNull();
   });
 
   it('toggles the inspection tools guide, Validate Path Clearances, and Trace Egress Travel Distance HUD', async () => {

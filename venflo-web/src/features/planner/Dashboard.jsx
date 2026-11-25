@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { createProjectAsync, autoArrangeAsync } from '../../store/projectSlice';
+import { createProjectAsync } from '../../store/projectSlice';
 import { resolveVenueGeometry } from '../../utils/venueGeometry';
 
 /**
@@ -129,37 +129,6 @@ function IconUnmeasured({ size = 15 }) {
   );
 }
 
-function IconDraw({ size = 22 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="3.5" y="3.5" width="17" height="17" rx="1.5" {...stroke} />
-      <path d="M3.5 8.5h17M8.5 3.5v17" {...stroke} strokeDasharray="2 2.5" />
-      <path d="M13 13.5h4.5v4h-4.5z" {...stroke} />
-    </svg>
-  );
-}
-
-function IconSolve({ size = 22 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" {...stroke} />
-      <circle cx="8.4" cy="10" r="1.9" {...stroke} />
-      <circle cx="15.6" cy="10" r="1.9" {...stroke} />
-      <circle cx="8.4" cy="15.4" r="1.9" {...stroke} />
-      <circle cx="15.6" cy="15.4" r="1.9" {...stroke} />
-    </svg>
-  );
-}
-
-function IconCapture({ size = 22 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M4 8.5V5.5a1.5 1.5 0 0 1 1.5-1.5h3M15.5 4h3A1.5 1.5 0 0 1 20 5.5v3M20 15.5v3a1.5 1.5 0 0 1-1.5 1.5h-3M8.5 20h-3A1.5 1.5 0 0 1 4 18.5v-3" {...stroke} />
-      <circle cx="12" cy="12" r="3.2" {...stroke} />
-    </svg>
-  );
-}
-
 function IconAlert({ size = 13 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
@@ -201,6 +170,7 @@ export default function Dashboard() {
   const { venueTypes } = useSelector((state) => state.assets);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [feedTab, setFeedTab] = useState('activity');
 
   // "+ New Project" on the Projects page links here with ?new=1. It used to
   // point at /planner/projects/new, which has no route and silently bounced
@@ -343,79 +313,105 @@ export default function Dashboard() {
         )}
       </div>
 
-      {/* ===== Activity and alerts ===== */}
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
-        {/* Driven by the user's real notifications. This was previously five
-            hardcoded entries naming a teammate and projects that do not exist
-            in the database. */}
-        <section className="rounded-[20px] border border-venflo-border bg-white p-5 shadow-[0_1px_2px_rgba(15,40,100,0.05),0_8px_24px_rgba(15,40,100,0.05)]">
-          <p className="mb-2 font-['JetBrains_Mono'] text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-text-soft">
-            Recent activity
-          </p>
-          {recentActivity.map((n) => (
-            <div key={n.Notif_ID} className="flex items-start gap-3 border-b border-venflo-border py-3 last:border-b-0 last:pb-0">
-              <span className={`mt-[6px] h-2 w-2 shrink-0 rounded-full ${
-                n.Notif_Type === 'critical' ? 'bg-[#B42318]'
-                  : n.Notif_Type === 'warning' ? 'bg-[#F2A71B]' : 'bg-venflo-blue'
-              }`} aria-hidden="true" />
-              <p className="flex-1 text-[12.5px] leading-relaxed text-venflo-text-soft [&_b]:font-semibold [&_b]:text-venflo-blue-dark">
-                <b>{n.Notif_Title}</b> — {n.Notif_Message}
-              </p>
-              <span className="ml-auto shrink-0 text-[10.5px] tabular-nums text-venflo-text-soft">
-                {ago(n.Notif_CreatedAt) || ''}
+      {/* ===== Activity and alerts (unified, bounded-height tabbed card) ===== */}
+      <section className="rounded-[20px] border border-venflo-border bg-white shadow-[0_1px_2px_rgba(15,40,100,0.05),0_8px_24px_rgba(15,40,100,0.05)] overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-venflo-border px-5 py-3">
+          <div className="flex items-center gap-1.5" role="tablist" aria-label="Activity and alerts">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={feedTab === 'activity'}
+              onClick={() => setFeedTab('activity')}
+              className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[12px] font-bold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 ${
+                feedTab === 'activity'
+                  ? 'bg-venflo-blue-tint text-venflo-blue'
+                  : 'text-venflo-text-soft hover:bg-venflo-bg hover:text-venflo-text'
+              }`}
+            >
+              <span>Recent activity</span>
+              <span className="rounded-full bg-white/80 px-1.5 py-0.5 text-[10px] tabular-nums text-venflo-text-soft">
+                {recentActivity.length}
               </span>
-            </div>
-          ))}
-          {recentActivity.length === 0 && (
-            <p className="py-6 text-center text-[12.5px] text-venflo-text-soft">
-              Nothing yet. Activity appears here as you check and simulate your venues.
-            </p>
-          )}
-        </section>
-
-        {/* Previously an "AI Insight Feed" of three hardcoded cards: an invented
-            "14% flow improvement" proposal, a fabricated Hall C fire code
-            violation, and a tip pointing at a PDF export that does not exist.
-            Nothing generated any of it. */}
-        <section className="rounded-[20px] border border-venflo-border bg-white p-5 shadow-[0_1px_2px_rgba(15,40,100,0.05),0_8px_24px_rgba(15,40,100,0.05)]">
-          <div className="mb-3 flex items-center justify-between">
-            <p className="font-['JetBrains_Mono'] text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-text-soft">
-              Alerts
-            </p>
-            <Link to="/planner/notifications" className="rounded text-[11px] font-bold text-venflo-blue hover:underline focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
-              View all
-            </Link>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={feedTab === 'alerts'}
+              onClick={() => setFeedTab('alerts')}
+              className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[12px] font-bold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 ${
+                feedTab === 'alerts'
+                  ? 'bg-venflo-blue-tint text-venflo-blue'
+                  : 'text-venflo-text-soft hover:bg-venflo-bg hover:text-venflo-text'
+              }`}
+            >
+              <span>Alerts</span>
+              <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                openAlerts.length > 0
+                  ? 'bg-[#FEF3F2] text-[#B42318]'
+                  : 'bg-white/80 text-venflo-text-soft'
+              }`}>
+                {openAlerts.length}
+              </span>
+            </button>
           </div>
+          <Link to="/planner/notifications" className="rounded text-[11.5px] font-bold text-venflo-blue hover:underline focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
+            View all →
+          </Link>
+        </div>
 
-          {openAlerts.map((n) => {
-            const critical = n.Notif_Type === 'critical';
-            return (
-              <div key={n.Notif_ID}
-                   className={`mb-3 rounded-xl p-3.5 last:mb-0 ${critical ? 'bg-[#FEF3F2]' : 'bg-venflo-blue-tint'}`}>
-                <p className={`mb-1.5 flex items-center gap-2 text-[12.5px] font-bold ${critical ? 'text-[#B42318]' : 'text-venflo-blue'}`}>
-                  {critical ? <IconAlert /> : <IconInfo />}
-                  {n.Notif_Title}
-                </p>
-                <p className="mb-2.5 text-[12px] leading-relaxed text-venflo-text-soft">{n.Notif_Message}</p>
-                {n.Notif_ActionLink && (
-                  <Link to={n.Notif_ActionLink}
-                        className={`rounded text-[12px] font-bold focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 ${critical ? 'text-[#B42318]' : 'text-venflo-blue'}`}>
-                    {n.Notif_Action || 'View'} →
-                  </Link>
-                )}
-              </div>
-            );
-          })}
-
-          {openAlerts.length === 0 && (
+        <div className="max-h-[230px] overflow-y-auto px-5 py-3">
+          {feedTab === 'activity' ? (
+            recentActivity.length > 0 ? (
+              recentActivity.map((n) => (
+                <div key={n.Notif_ID} className="flex items-start gap-3 border-b border-venflo-border py-2.5 last:border-b-0 last:pb-0">
+                  <span className={`mt-[6px] h-2 w-2 shrink-0 rounded-full ${
+                    n.Notif_Type === 'critical' ? 'bg-[#B42318]'
+                      : n.Notif_Type === 'warning' ? 'bg-[#F2A71B]' : 'bg-venflo-blue'
+                  }`} aria-hidden="true" />
+                  <p className="flex-1 text-[12.5px] leading-relaxed text-venflo-text-soft [&_b]:font-semibold [&_b]:text-venflo-blue-dark">
+                    <b>{n.Notif_Title}</b> — {n.Notif_Message}
+                  </p>
+                  <span className="ml-auto shrink-0 text-[10.5px] tabular-nums text-venflo-text-soft">
+                    {ago(n.Notif_CreatedAt) || ''}
+                  </span>
+                </div>
+              ))
+            ) : (
+              <p className="py-5 text-center text-[12.5px] text-venflo-text-soft">
+                Nothing yet. Activity appears here as you check and simulate your venues.
+              </p>
+            )
+          ) : openAlerts.length > 0 ? (
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {openAlerts.map((n) => {
+                const critical = n.Notif_Type === 'critical';
+                return (
+                  <div key={n.Notif_ID}
+                       className={`rounded-xl p-3.5 ${critical ? 'bg-[#FEF3F2]' : 'bg-venflo-blue-tint'}`}>
+                    <p className={`mb-1 flex items-center gap-2 text-[12.5px] font-bold ${critical ? 'text-[#B42318]' : 'text-venflo-blue'}`}>
+                      {critical ? <IconAlert /> : <IconInfo />}
+                      {n.Notif_Title}
+                    </p>
+                    <p className="mb-2 text-[12px] leading-relaxed text-venflo-text-soft">{n.Notif_Message}</p>
+                    {n.Notif_ActionLink && (
+                      <Link to={n.Notif_ActionLink}
+                            className={`rounded text-[12px] font-bold focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 ${critical ? 'text-[#B42318]' : 'text-venflo-blue'}`}>
+                        {n.Notif_Action || 'View'} →
+                      </Link>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
             <div className="rounded-xl bg-venflo-blue-tint p-3.5">
               <p className="text-[12px] leading-relaxed text-venflo-blue">
                 No open alerts. Run a compliance check on a venue and its findings land here.
               </p>
             </div>
           )}
-        </section>
-      </div>
+        </div>
+      </section>
 
       {showCreateModal && (
         <CreateProjectModal
@@ -617,28 +613,78 @@ function VenueCard({ project, venueTypes }) {
 // `premium` mirrors the KB feature matrix: a free account sets the room up by
 // hand. The solver and the four-corner capture are Premium, and the backend
 // enforces both (402), so this only decides how the choice is presented.
+function ModeSchematic({ kind }) {
+  if (kind === 'manual') {
+    return (
+      <svg viewBox="0 0 140 72" className="h-full w-full" aria-hidden="true">
+        <rect x="18" y="10" width="104" height="52" rx="4" fill="#FFFFFF" stroke="#0F6B7A" strokeWidth="1.75" />
+        <path d="M18 28h104M18 46h104M52 10v52M88 10v52" stroke="#D7E6EA" strokeWidth="0.9" strokeDasharray="2.5 2.5" />
+        <rect x="30" y="20" width="28" height="18" rx="2.5" fill="#E6F4F6" stroke="#0F6B7A" strokeWidth="1.4" strokeDasharray="3 2" />
+        <rect x="74" y="34" width="32" height="18" rx="2.5" fill="#FFFFFF" stroke="#0F6B7A" strokeWidth="1.5" />
+        <path d="M58 29h14M68 25l4 4-4 4" stroke="#0F6B7A" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  if (kind === 'assist') {
+    return (
+      <svg viewBox="0 0 140 72" className="h-full w-full" aria-hidden="true">
+        <rect x="18" y="10" width="104" height="52" rx="4" fill="#FFFFFF" stroke="#0F6B7A" strokeWidth="1.75" />
+        <rect x="28" y="18" width="16" height="12" rx="2" fill="#0F6B7A" fillOpacity="0.16" stroke="#0F6B7A" strokeWidth="1.3" />
+        <rect x="49" y="18" width="16" height="12" rx="2" fill="#0F6B7A" fillOpacity="0.16" stroke="#0F6B7A" strokeWidth="1.3" />
+        <rect x="28" y="42" width="16" height="12" rx="2" fill="#0F6B7A" fillOpacity="0.16" stroke="#0F6B7A" strokeWidth="1.3" />
+        <rect x="49" y="42" width="16" height="12" rx="2" fill="#0F6B7A" fillOpacity="0.16" stroke="#0F6B7A" strokeWidth="1.3" />
+        <path d="M74 20v32M71 23l3-3 3 3M71 49l3 3 3-3" stroke="#0F7B58" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+        <rect x="84" y="20" width="28" height="32" rx="3" fill="#E6F4F6" stroke="#0F6B7A" strokeWidth="1.4" />
+        <path d="M98 28l1.6 3.8 3.8 1.6-3.8 1.6L98 38.8l-1.6-3.8-3.8-1.6 3.8-1.6z" fill="#0F6B7A" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 140 72" className="h-full w-full" aria-hidden="true">
+      <polygon points="26,18 112,12 104,58 20,54" fill="#FFFFFF" stroke="#9BBBC2" strokeWidth="1.3" strokeDasharray="3 2" />
+      <rect x="30" y="14" width="80" height="44" rx="2" fill="#E6F4F6" fillOpacity="0.55" stroke="#0F6B7A" strokeWidth="1.6" />
+      <path d="M26 22v-8h8M106 14h8v8M26 50v8h8M114 50v8h-8" stroke="#0F6B7A" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="70" cy="36" r="10" fill="#FFFFFF" stroke="#0F6B7A" strokeWidth="1.5" />
+      <circle cx="70" cy="36" r="4" fill="#0F6B7A" />
+    </svg>
+  );
+}
+
 const MODES = [
   {
     id: 'manual',
-    icon: <IconDraw />,
+    tag: 'Blank room',
     title: 'Custom',
-    body: 'Start from a blank room and place every asset yourself.',
+    tagline: 'Draw walls & place items yourself',
+    cta: 'Start blank',
     premium: false,
   },
   {
     id: 'assist',
-    icon: <IconSolve />,
+    tag: 'Auto-layout',
     title: 'AI-assisted',
-    body: 'Answer a few questions and the constraint solver proposes a compliant layout.',
+    tagline: 'Answer Q&A, get a compliant layout',
+    cta: 'Quick setup',
     premium: true,
   },
   {
     id: 'capture',
-    icon: <IconCapture />,
-      title: 'Captured photos',
-      body: 'Use venue photos or a blueprint image to build a reviewed, scaled floor plan.',
+    tag: 'Photo / plan',
+    title: 'Captured photos',
+    tagline: 'Turn venue photos or plans into 2D',
+    cta: 'Upload & scale',
     premium: true,
   },
+];
+
+const EVENT_KINDS = [
+  'Conference',
+  'Banquet / Gala',
+  'Workshop',
+  'Exhibition',
+  'Seminar',
+  'Wedding',
+  'Stage / Concert',
 ];
 
 function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate }) {
@@ -648,7 +694,11 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
   const [venueName, setVenueName] = useState('');
   const [eventDate, setEventDate] = useState('');
   const [guests, setGuests] = useState(100);
-  const [captureSource, setCaptureSource] = useState('photos');
+  const [eventKind, setEventKind] = useState('');
+  const [roomWidth, setRoomWidth] = useState('');
+  const [roomLength, setRoomLength] = useState('');
+  const [exitCount, setExitCount] = useState('');
+  const [eventDescription, setEventDescription] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -694,31 +744,36 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
     if (project) navigate(path.replace(':id', project.Proj_ID));
   };
 
+  const buildAssistPrompt = () => {
+    const parts = [];
+    const kindLabel = eventKind ? `${eventKind.toLowerCase()} event` : 'event';
+    parts.push(`Set up a ${kindLabel} floor plan for "${name.trim()}" with ${Number(guests)} guests`);
+    if (venueName.trim()) parts.push(`at ${venueName.trim()}`);
+    if (eventDate) parts.push(`on ${eventDate}`);
+    let sentence = parts.join(' ') + '.';
+    const hasDims = Number(roomWidth) > 0 && Number(roomLength) > 0;
+    if (hasDims || Number(exitCount) > 0) {
+      const roomBits = [];
+      if (hasDims) roomBits.push(`${Number(roomWidth)}m × ${Number(roomLength)}m room`);
+      if (Number(exitCount) > 0) roomBits.push(`${Number(exitCount)} exit${Number(exitCount) === 1 ? '' : 's'}`);
+      sentence += ` Room: ${roomBits.join(' with ')}.`;
+    }
+    if (eventDescription.trim()) {
+      sentence += ` Event details: ${eventDescription.trim()}`;
+    }
+    return sentence;
+  };
+
   const createAndSolve = async () => {
     const project = await create();
     if (!project) return;
     const review = `/planner/projects/${project.Proj_ID}/review`;
-
-    /* Without a venue type there is no room yet, so there is nothing for the
-       solver to arrange — the planner describes the room to the assistant on
-       the Review screen instead, and arranges it from there. */
-    if (!venueTypeId) {
-      navigate(review, { state: { mode: 'assist' } });
-      return;
-    }
-
-    setBusy(true);
-    try {
-      // A brand-new project has an empty canvas, so this is the one place
-      // the solver is asked to generate rather than arrange.
-      await dispatch(autoArrangeAsync({ projectId: project.Proj_ID, generate: true })).unwrap();
-      navigate(review, { state: { mode: 'assist' } });
-    } catch (err) {
-      // The project exists — say so, rather than implying nothing happened.
-      setError(`${typeof err === 'string' ? err : 'The solver failed'}. The project was created; open it and arrange it by hand.`);
-    } finally {
-      setBusy(false);
-    }
+    navigate(review, {
+      state: {
+        mode: 'assist',
+        initialPrompt: buildAssistPrompt(),
+      },
+    });
   };
 
   /* One message naming the field that is actually holding the form up — a
@@ -726,19 +781,24 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
      nothing when the name was blank. */
   const guestsOk = Number(guests) > 0;
   const nameOk = name.trim().length > 0;
+  const hasAssistDetails = Boolean(
+    eventDescription.trim() || eventKind || (Number(roomWidth) > 0 && Number(roomLength) > 0)
+  );
   const blocker = !nameOk ? 'Give the project a name to continue.'
     : !guestsOk ? 'Enter how many guests you expect.'
       : null;
-  /* Venue type is a shortcut, not a gate: a planner with a real room of their
-     own describes it to the assistant on the Review screen instead. */
-  const assistBlocker = blocker;
+  const assistBlocker = blocker || (!hasAssistDetails
+    ? 'Select an event type, enter room dimensions, or describe your event setup.'
+    : null);
 
   return (
     <div className="absolute inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => !busy && onClose()} />
 
       <div role="dialog" aria-modal="true" aria-labelledby="create-title"
-           className="relative z-10 max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-[20px] border border-venflo-border bg-white p-6 shadow-[0_24px_60px_rgba(15,40,100,0.18)]">
+           className={`relative z-10 max-h-[90vh] w-full overflow-y-auto rounded-[20px] border border-venflo-border bg-white p-6 shadow-[0_24px_60px_rgba(15,40,100,0.18)] ${
+             step === 'choose' ? 'max-w-2xl' : 'max-w-xl'
+           }`}>
         <div className="mb-1 flex items-start justify-between gap-4">
           <h2 id="create-title" className="text-[18px] font-bold text-venflo-blue-dark">Create new project</h2>
           <button onClick={onClose} disabled={busy} aria-label="Close"
@@ -758,9 +818,9 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
         {step === 'choose' && (
           <>
             <p className="mb-4 mt-1 text-[13px] text-venflo-text-soft">
-              How do you want to set up the floor plan?
+              Pick a starting point — you can edit everything afterward.
             </p>
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3.5 sm:grid-cols-3">
               {MODES.map((m, i) => {
                 const locked = isFree && m.premium;
                 return (
@@ -770,17 +830,41 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
                     onClick={() => !locked && setStep(m.id)}
                     disabled={locked}
                     title={locked ? 'Premium feature — upgrade in Account Settings' : undefined}
-                    className={`flex flex-col rounded-xl border-2 p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 ${
+                    className={`group flex flex-col overflow-hidden rounded-2xl border-2 text-left transition-all focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 ${
                       locked
-                        ? 'border-venflo-border bg-venflo-bg opacity-60 cursor-not-allowed'
-                        : 'border-venflo-border hover:border-venflo-blue hover:bg-venflo-blue-tint'
+                        ? 'cursor-not-allowed border-venflo-border bg-venflo-bg opacity-65'
+                        : 'cursor-pointer border-venflo-border bg-white hover:-translate-y-0.5 hover:border-venflo-blue hover:shadow-[0_10px_24px_rgba(15,107,122,0.12)]'
                     }`}
                   >
-                    <span className="mb-2.5 text-venflo-blue [&_svg]:h-[22px] [&_svg]:w-[22px]">{m.icon}</span>
-                    <span className="text-[13.5px] font-bold text-venflo-blue-dark">
-                      {m.title}{locked && <span className="ml-1.5 text-[10px] font-bold text-venflo-text-soft">🔒 PRO</span>}
-                    </span>
-                    <span className="mt-1 text-[11.5px] leading-snug text-venflo-text-soft">{m.body}</span>
+                    <div className="relative h-24 w-full border-b border-venflo-border/70 bg-[#F4F9FA] px-2 pt-2">
+                      <div className="flex items-center justify-between px-1.5">
+                        <span className="rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-venflo-blue-dark ring-1 ring-venflo-border/80">
+                          {m.tag}
+                        </span>
+                        {locked && (
+                          <span className="rounded-full bg-venflo-blue-dark px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-wide text-white">
+                            PRO
+                          </span>
+                        )}
+                      </div>
+                      <div className="h-[66px] w-full">
+                        <ModeSchematic kind={m.id} />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-1 flex-col justify-between p-3.5">
+                      <div>
+                        <span className="block text-[14.5px] font-bold text-venflo-blue-dark">
+                          {m.title}
+                        </span>
+                        <span className="mt-1 block text-[12px] leading-snug text-venflo-text-soft">
+                          {m.tagline}
+                        </span>
+                      </div>
+                      <span className="mt-3 inline-flex items-center gap-1 text-[11.5px] font-semibold text-venflo-blue">
+                        {locked ? 'Upgrade to unlock' : `${m.cta} →`}
+                      </span>
+                    </div>
                   </button>
                 );
               })}
@@ -830,42 +914,83 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
         {step === 'assist' && (
           <div className="mt-4 space-y-4">
             <p className="text-[13px] leading-relaxed text-venflo-text-soft">
-              The heuristic constraint solver places assets and keeps aisles, exits and clearances
-              inside the RA 9514 limits. You review and adjust everything it proposes.
+              Share your event details, room size, and layout needs. The assistant and constraint
+              solver will build your initial layout in Review &amp; Refine.
             </p>
-            <Field label="Project name" required>
-              <input ref={firstField} type="text" value={name} onChange={(e) => setName(e.target.value)}
-                     placeholder="e.g. Tech Summit 2026" className={inputClass} />
-            </Field>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Venue type"
-                     hint="Optional — pick a template for a quick start, or skip it and describe your own room to the assistant next.">
-                <select value={venueTypeId} onChange={(e) => setVenueTypeId(e.target.value)} className={inputClass}>
-                  <option value="">Skip — I&apos;ll describe the room</option>
-                  {venueTypes.map((vt) => (
-                    <option key={vt.VenuT_ID} value={vt.VenuT_ID}>{vt.VenuT_Name} ({vt.VenuT_Area} m²)</option>
-                  ))}
-                </select>
+              <Field label="Project name" required>
+                <input ref={firstField} type="text" value={name} onChange={(e) => setName(e.target.value)}
+                       placeholder="e.g. Tech Summit 2026" className={inputClass} />
               </Field>
               <Field label="Expected guests" required>
                 <input type="number" min="1" max="5000" step="10" value={guests}
                        onChange={(e) => setGuests(e.target.value)} className={inputClass} />
               </Field>
             </div>
-            <Field label="Venue name">
-              <input type="text" value={venueName} onChange={(e) => setVenueName(e.target.value)}
-                     placeholder="e.g. SMX Convention Center — Function Room 1" className={inputClass} />
+            <div>
+              <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-wide text-venflo-text-soft">
+                Event type
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {EVENT_KINDS.map((kind) => {
+                  const active = eventKind === kind;
+                  return (
+                    <button
+                      key={kind}
+                      type="button"
+                      onClick={() => setEventKind(active ? '' : kind)}
+                      className={`rounded-full border px-3 py-1 text-[12px] font-semibold transition-colors ${
+                        active
+                          ? 'border-venflo-blue bg-venflo-blue text-white'
+                          : 'border-venflo-border bg-white text-venflo-text hover:border-venflo-blue hover:bg-venflo-blue-tint'
+                      }`}
+                    >
+                      {kind}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Field label="Room width (m)">
+                <input type="number" min="3" max="200" step="0.5" value={roomWidth}
+                       onChange={(e) => setRoomWidth(e.target.value)} placeholder="e.g. 20" className={inputClass} />
+              </Field>
+              <Field label="Room length (m)">
+                <input type="number" min="3" max="200" step="0.5" value={roomLength}
+                       onChange={(e) => setRoomLength(e.target.value)} placeholder="e.g. 15" className={inputClass} />
+              </Field>
+              <Field label="Exit doors">
+                <input type="number" min="1" max="20" step="1" value={exitCount}
+                       onChange={(e) => setExitCount(e.target.value)} placeholder="e.g. 2" className={inputClass} />
+              </Field>
+            </div>
+            <Field label="Describe your event &amp; layout"
+                   hint="Include seating style, stage/podium, tables, booths, registration, AV, catering, or exit locations.">
+              <textarea
+                rows={3}
+                value={eventDescription}
+                onChange={(e) => setEventDescription(e.target.value)}
+                placeholder="e.g. 20m × 15m hall with 2 exits on opposite walls, a front stage, registration desk near the entrance, round banquet tables for 100 guests, and a buffet area on the right."
+                className={`${inputClass} resize-y`}
+              />
             </Field>
-            <Field label="Event date">
-              <input type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} className={inputClass} />
-            </Field>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Venue name">
+                <input type="text" value={venueName} onChange={(e) => setVenueName(e.target.value)}
+                       placeholder="e.g. SMX Convention Center — Hall 1" className={inputClass} />
+              </Field>
+              <Field label="Event date">
+                <input type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} className={inputClass} />
+              </Field>
+            </div>
             <Actions
               onBack={() => setStep('choose')}
               busy={busy}
               disabled={Boolean(assistBlocker)}
               hint={assistBlocker}
-              label={venueTypeId ? 'Generate the layout' : 'Describe the room to the assistant'}
-              busyLabel={venueTypeId ? 'Solving the layout…' : 'Creating…'}
+              label="Generate layout in Review"
+              busyLabel="Creating &amp; generating…"
               onSubmit={createAndSolve}
             />
           </div>

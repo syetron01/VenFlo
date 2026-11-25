@@ -90,8 +90,9 @@ function buildError(status: number, data: unknown): ApiError {
 export async function apiFetch<T = unknown>(path: string, options: FetchOptions = {}): Promise<T> {
   const { body, headers, timeoutMs, signal, ...rest } = options;
 
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
   const finalHeaders: Record<string, string> = { ...(headers as Record<string, string>) };
-  if (body !== undefined) {
+  if (body !== undefined && !isFormData) {
     finalHeaders['Content-Type'] = 'application/json';
   }
   const token = await getAuthToken();
@@ -109,7 +110,7 @@ export async function apiFetch<T = unknown>(path: string, options: FetchOptions 
       ...rest,
       signal: controller?.signal ?? signal,
       headers: finalHeaders,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: body !== undefined ? (isFormData ? (body as FormData) : JSON.stringify(body)) : undefined,
     });
   } catch (error) {
     if (controller?.signal.aborted && !signal?.aborted) throw new Error('The server did not respond in time. Please try again.');

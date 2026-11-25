@@ -32,8 +32,14 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow VenFlo to access your camera to capture venue corners.",
+          "cameraPermission": "Allow VenFlo to access your camera to capture venue walls and blueprints.",
           "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow VenFlo to select venue wall and blueprint photos from your library."
         }
       ],
       [

@@ -169,6 +169,7 @@ def _capture_response(capture, photos):
         "input_kind": getattr(capture, "Capture_InputKind", "photos") or "photos",
         "blueprint": getattr(capture, "Capture_BlueprintDraft", None),
         "capture_id": capture.Capture_ID,
+        "method": capture.Capture_Method,
         "status": capture.Capture_Status,
         "stage": _stage(capture, photos),
         "corner_order": list(CORNER_ORDER),
@@ -409,6 +410,7 @@ async def upload_photo(
     corner: str,
     file: UploadFile = File(...),
     reference: str = Form(None),
+    method: str = Form(None),
     current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
@@ -429,6 +431,8 @@ async def upload_photo(
         raise HTTPException(422, f"Could not read that image: {exc}")
 
     capture = await _get_capture(proj_id, db, create=True, photos_only=True, lock=True)
+    if method in ("Snap", "Upload"):
+        capture.Capture_Method = method
     photos = await _photos_for(capture, db)
     url = storage.save(proj_id, corner, content_type, data)
 
@@ -458,6 +462,34 @@ async def upload_photo(
 
     return {"corner": corner, "quality": quality,
             "calibration_cleared": calibration_cleared,
+            "capture": _capture_response(capture, photos)}
+
+
+@router.delete("/projects/{proj_id}/photos/{corner}")
+async def delete_photo(
+    proj_id: int,
+    corner: str,
+    current_user: User = Depends(require_premium),
+    db: AsyncSession = Depends(get_db),
+):
+    """Remove a single wall photo without resetting the entire capture session."""
+    await get_owned_project(proj_id, current_user.User_ID, db)
+    if corner not in CORNER_ORDER:
+        raise HTTPException(422, f"Corner must be one of {', '.join(CORNER_ORDER)}.")
+
+    capture = await _get_capture(proj_id, db, create=True, photos_only=True, lock=True)
+    photos = await _photos_for(capture, db)
+    row = photos.get(corner)
+    calibration_cleared = False
+    if row is not None:
+        await db.delete(row)
+        storage.delete(proj_id, corner)
+        calibration_cleared = replace_photo(capture, corner)
+        await db.commit()
+
+    capture = await _get_capture(proj_id, db)
+    photos = await _photos_for(capture, db)
+    return {"corner": corner, "calibration_cleared": calibration_cleared,
             "capture": _capture_response(capture, photos)}
 
 

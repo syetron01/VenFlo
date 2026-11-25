@@ -27,7 +27,8 @@ from sqlalchemy import select
 
 from app.assistant import executor
 from app.assistant.intent import (ASSET_ALIASES, MAX_PER_TURN, NUMBER_WORDS,
-                                  resolve_asset)
+                                  _DUPLICATE, _FIX_VIOLATIONS, _REARRANGE, _RENAME,
+                                  _REPLACE, _RESIZE, _ROTATE, resolve_asset)
 from app.models import AssistantPlanningSession
 
 logger = logging.getLogger(__name__)
@@ -624,6 +625,16 @@ def interpret_and_validate_turn(
         and not resolve_asset(lower)
     ):
         turn_kind = "provide_details"
+    elif (
+        re.search(_FIX_VIOLATIONS, lower)
+        or re.search(_REARRANGE, lower)
+        or re.search(_ROTATE, lower)
+        or re.search(_RENAME, lower)
+        or re.search(_DUPLICATE, lower)
+        or re.search(_REPLACE, lower)
+        or re.search(_RESIZE, lower)
+    ):
+        turn_kind = "direct_command"
     elif llm_kind in ("greeting", "broad_request", "provide_details", "approve_proposal", "reject_proposal"):
         turn_kind = llm_kind
     else:

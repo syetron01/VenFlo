@@ -284,12 +284,14 @@ describe('editor keyboard and history', () => {
   it('toggles placed-asset names from the toolbar', async () => {
     setup(); await ready();
     const toggle = screen.getByRole('button', { name: 'Asset names' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryAllByTestId('asset-name')).toHaveLength(0);
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getAllByTestId('asset-name')).toHaveLength(2);
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-pressed', 'false');
     expect(screen.queryAllByTestId('asset-name')).toHaveLength(0);
-    fireEvent.click(toggle);
-    expect(screen.getAllByTestId('asset-name')).toHaveLength(2);
   });
 
   it('does not show a loading screen when navigating to another section and returning to Layout Editor', async () => {

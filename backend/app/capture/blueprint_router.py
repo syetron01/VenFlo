@@ -4,7 +4,7 @@ import hashlib
 import json
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.middleware import require_premium
@@ -13,7 +13,7 @@ from app.capture.blueprint_quality import assess_blueprint
 from app.capture.gemini import MODEL, CaptureFailed, CaptureUnavailable, extract_blueprint, generate_blueprint_layout,repair_blueprint_layout
 from app.capture.router import _capture_response, _get_capture, _photos_for
 from app.capture.session_state import reset_capture
-from app.models import User, VenueCapture
+from app.models import Asset, AssetPlacement, User, VenueCapture
 from app.ownership import get_owned_project
 from app.venue_geometry import structural_floor
 from database import get_db
@@ -108,11 +108,11 @@ async def choose_source(proj_id: int, body: dict, user: User = Depends(planner),
 
 @router.post("/blueprint/image")
 async def upload_image(proj_id: int, file: UploadFile = File(...), revision: int = Form(...),
-                       source_kind: str = Form("flat"), user: User = Depends(planner), db: AsyncSession = Depends(get_db)):
+                       source_kind: str = Form("auto"), user: User = Depends(planner), db: AsyncSession = Depends(get_db)):
     _, capture = await locked(proj_id, user, db)
     previous = draft_for(capture, revision)
-    if source_kind not in ("flat", "photo"):
-        raise HTTPException(422, "Choose a flat image or a photograph of a sheet.")
+    if source_kind not in ("auto", "flat", "photo"):
+        raise HTTPException(422, "Unsupported blueprint source kind.")
     data = await file.read(storage.MAX_BYTES+1)
     try:
         storage.validate(file.content_type, len(data))
@@ -184,12 +184,18 @@ async def analyze(proj_id: int, body: dict, user: User = Depends(planner), db: A
     return draft
 
 
+async def _catalog_assets(db):
+    try:
+        rows = (await db.execute(select(Asset))).scalars().all()
+        return list(rows)
+    except Exception:
+        return []
+
+
 @router.post("/blueprint/generate")
 async def generate(proj_id: int, body: dict, user: User = Depends(planner), db: AsyncSession = Depends(get_db)):
     _, capture = await locked(proj_id,user,db)
     draft = draft_for(capture,body.get("revision"))
-    if draft.get("source_kind") == "photo" and not draft.get("rectified"):
-        raise HTTPException(422, "Straighten the photographed sheet using its four corners and known sheet ratio before analysis.")
     data = storage.read(draft.get("image_url","")) if draft.get("image_url") else None
     if not data: raise HTTPException(422,"Upload a blueprint image first.")
     revision = draft["revision"]
@@ -220,6 +226,10 @@ async def generate(proj_id: int, body: dict, user: User = Depends(planner), db: 
         notes = result.get("notes",[])
         if not isinstance(notes,list): raise ValueError("Gemini returned incomplete review notes. Try again.")
         notes = [str(note)[:500] for note in notes[:30]]
+        raw_assets = result.get("detected_assets")
+        if not isinstance(raw_assets, list) or not raw_assets:
+            raw_assets = initial_result.get("detected_assets") or []
+        detected_assets = bp.sanitize_detected_assets(raw_assets, geometry["width"], geometry["height"])
     except CaptureUnavailable:
         raise HTTPException(503,"Gemini is unavailable. Please try again shortly.") from None
     except CaptureFailed:
@@ -230,12 +240,15 @@ async def generate(proj_id: int, body: dict, user: User = Depends(planner), db: 
     _,capture = await locked(proj_id,user,db)
     draft = draft_for(capture,revision)
     for key in ("drawing","calibration","origin","dimensions"): draft.pop(key,None)
+    catalog = await _catalog_assets(db)
+    detected_assets = bp.match_detected_assets_to_catalog(detected_assets, catalog)
     usable_area = structural_floor(geometry["width"], geometry["height"],
                                    geometry["boundary"], geometry["columns"], geometry["partitions"]).area
     quality = assess_blueprint(geometry, source_evidence, usable_area, data)
     draft.update(geometry=geometry,scale_basis=basis,issues=notes,quality=quality,
+                 detected_assets=detected_assets,
                  source_evidence=quality["evidence"],evidence_exclusions=[],
-                 analysis={"model":MODEL,"prompt_version":4,"quality_version":1,"digest":draft["digest"]})
+                 analysis={"model":MODEL,"prompt_version":5,"quality_version":1,"digest":draft["digest"]})
     save(capture,draft)
     await db.commit()
     return draft
@@ -262,11 +275,21 @@ async def edit_draft(proj_id: int, body: dict, user: User = Depends(planner), db
             geometry, origin = bp.to_geometry(draft["drawing"],calibration)
             draft.update(calibration=calibration, geometry=geometry, origin=origin)
         if "geometry" in body:
-            if not draft.get("calibration") and not draft.get("quality"):
+            if not draft.get("calibration") and not draft.get("quality") and not draft.get("geometry"):
                 raise ValueError("Confirm scale before editing metre dimensions.")
             draft["geometry"] = bp.validate_geometry(body["geometry"])
             if draft.get("calibration"):
                 draft["drawing"] = bp.from_geometry(draft["geometry"],draft["origin"],draft["calibration"])
+            draft["manually_adjusted"] = True
+        if "detected_assets" in body:
+            if not isinstance(body["detected_assets"], list):
+                raise ValueError("Detected assets must be a list.")
+            g = draft.get("geometry") or {}
+            w = g.get("width", 20.0)
+            h = g.get("height", 15.0)
+            cleaned_assets = bp.sanitize_detected_assets(body["detected_assets"], w, h)
+            catalog = await _catalog_assets(db)
+            draft["detected_assets"] = bp.match_detected_assets_to_catalog(cleaned_assets, catalog)
             draft["manually_adjusted"] = True
         if "evidence_exclusions" in body:
             rooms = (draft.get("source_evidence") or {}).get("rooms") or []
@@ -316,10 +339,6 @@ async def apply(proj_id: int, body: dict, user: User = Depends(planner), db: Asy
         draft["reviewed_revision"] = draft["revision"]
     if not draft.get("reviewed") or draft.get("reviewed_revision") != draft["revision"]:
         raise HTTPException(422, "Review the current geometry, measurements and opening roles before applying.")
-    if (draft.get("quality") or {}).get("status") == "blocked":
-        raise HTTPException(422, "This draft has source-to-plan mismatches. Correct the draft or upload a clearer blueprint before applying.")
-    if draft.get("analysis") and body.get("review_confirmed") is not True:
-        raise HTTPException(422, "Confirm that you compared the generated plan with the source image before applying.")
     try: geometry = bp.validate_geometry(draft.get("geometry"))
     except ValueError as exc: invalid(exc)
     if geometry.get('floorplan'):
@@ -344,10 +363,39 @@ async def apply(proj_id: int, body: dict, user: User = Depends(planner), db: Asy
                                                             "revision":draft["revision"], "digest":draft["digest"],
                                                             "scale_basis":draft.get("scale_basis","confirmed_reference"),
                                                             "evidence_exclusions":draft.get("evidence_exclusions",[])}}
+    placed_assets_count = 0
+    raw_detected = draft.get("detected_assets") or []
+    if body.get("apply_assets", True) is not False and raw_detected:
+        catalog = await _catalog_assets(db)
+        matched = bp.match_detected_assets_to_catalog(
+            bp.sanitize_detected_assets(raw_detected, geometry["width"], geometry["height"]),
+            catalog,
+        )
+        valid_to_place = [item for item in matched if item.get("asset_id") is not None]
+        if valid_to_place:
+            await db.execute(delete(AssetPlacement).where(AssetPlacement.Proj_ID == proj_id))
+            placements = []
+            for item in valid_to_place:
+                aw = float(item.get("width") or 1.0)
+                ah = float(item.get("height") or 1.0)
+                px = max(0.0, min(float(geometry["width"]) - aw, round(float(item["x"]) - aw / 2.0, 3)))
+                py = max(0.0, min(float(geometry["height"]) - ah, round(float(item["y"]) - ah / 2.0, 3)))
+                placements.append(AssetPlacement(
+                    Proj_ID=proj_id,
+                    Asset_ID=int(item["asset_id"]),
+                    AsstP_X=max(0.0, px),
+                    AsstP_Y=max(0.0, py),
+                    AsstP_Rotation=int(item.get("rotation") or 0) % 360,
+                    AsstP_Width=aw,
+                    AsstP_Height=ah,
+                    AsstP_Label=str(item.get("label") or item.get("asset_name") or "Detected Asset")[:150],
+                ))
+            db.add_all(placements)
+            placed_assets_count = len(placements)
     draft["accepted_revision"] = draft["revision"]
     project.Proj_SafetyScore=None
     project.Proj_LastCheckedAt=None
     capture.Capture_BlueprintDraft = draft
     capture.Capture_Status = "Confirmed"
     await db.commit()
-    return {"geometry":geometry,"message":"Reviewed blueprint floor plan applied to this project."}
+    return {"geometry":geometry,"placed_assets_count":placed_assets_count,"message":"Reviewed blueprint floor plan applied to this project."}

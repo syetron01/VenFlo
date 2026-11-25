@@ -38,6 +38,7 @@ function LayoutReviewConfirm() {
   const dispatch = useDispatch();
   const location = useLocation();
   const mode = location.state?.mode || 'photos'; // 'photos' | 'assist'
+  const initialPrompt = location.state?.initialPrompt || '';
   const isAssist = mode === 'assist';
 
   const { projects, placements, solverResult } = useSelector((state) => state.projects);
@@ -61,6 +62,7 @@ function LayoutReviewConfirm() {
      a venue type has no room at all until the planner describes one to the
      assistant, and there is nothing truthful to show about it until then. */
   const [roomDefined, setRoomDefined] = useState(null);
+  const [generatingInitial, setGeneratingInitial] = useState(Boolean(initialPrompt));
   const [aiParsing, setAiParsing] = useState(false);
   const [contextError, setContextError] = useState(null);
   const [focus, setFocus] = useState(null);       // [x, y] in metres
@@ -87,6 +89,7 @@ function LayoutReviewConfirm() {
 
   /* Every chat turn hands back the layout as stored plus a fresh verdict. */
   const handleTurn = useCallback((res) => {
+    setGeneratingInitial(false);
     // A `set_room` turn is what turns "no room" into a room — and undoing one
     // turns it back — so the screen enters and leaves its empty state on the
     // same response that changed the geometry.
@@ -213,12 +216,12 @@ function LayoutReviewConfirm() {
                  is the honest version. */
               <div className="flex flex-col items-center justify-center gap-2 px-6 py-16 text-center">
                 <p className="text-[13.5px] font-semibold text-venflo-text">
-                  Describe your venue to get started
+                  {generatingInitial ? 'Generating your proposed floor plan…' : 'Describe your venue to get started'}
                 </p>
                 <p className="text-[12px] text-venflo-text-soft max-w-sm leading-relaxed">
-                  The assistant needs the room&apos;s dimensions and doors before it can place
-                  anything or run a fire-code check. Tell it in the panel on the right, or pick a
-                  venue template in the Layout Editor.
+                  {generatingInitial
+                    ? 'Applying your event details and checking RA 9514 clearances. The layout will appear here shortly.'
+                    : 'The assistant needs the room\u2019s dimensions and doors before it can place anything or run a fire-code check. Tell it in the panel on the right, or pick a venue template in the Layout Editor.'}
                 </p>
               </div>
             ) : (
@@ -257,6 +260,8 @@ function LayoutReviewConfirm() {
             suggestions={suggestions}
             aiParsing={aiParsing}
             roomDefined={!noRoom}
+            initialPrompt={initialPrompt}
+            onInitialComplete={() => setGeneratingInitial(false)}
             onTurn={handleTurn}
           />
         </div>

@@ -18,12 +18,38 @@ export function resolveArtwork(asset = {}) {
   return item ? { ...item, src: encodedSvgByKey.get(item.key) } : null;
 }
 
+function rasterizeSvgImage(img, src) {
+  // Pre-rasterize SVG data URIs into a crisp bitmap canvas so Konva blits
+  // cached pixels on every pan/zoom/drag frame instead of re-rasterizing SVG XML.
+  if (typeof document === 'undefined' || !src.startsWith('data:image/svg+xml')) return Promise.resolve(img);
+  const w = img.naturalWidth || img.width;
+  const h = img.naturalHeight || img.height;
+  if (!w || !h) return Promise.resolve(img);
+  try {
+    const scale = Math.min(3, Math.max(1, 256 / Math.max(w, h)));
+    const cw = Math.max(1, Math.round(w * scale));
+    const ch = Math.max(1, Math.round(h * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = cw;
+    canvas.height = ch;
+    const ctx = canvas.getContext?.('2d');
+    if (!ctx) return Promise.resolve(img);
+    ctx.drawImage(img, 0, 0, cw, ch);
+    if (typeof createImageBitmap === 'function') {
+      return createImageBitmap(canvas).catch(() => canvas);
+    }
+    return Promise.resolve(canvas);
+  } catch {
+    return Promise.resolve(img);
+  }
+}
+
 export function loadArtwork(src) {
   if (!src) return Promise.resolve(null);
   if (!cache.has(src)) {
     const promise = new Promise(resolve => {
       const img = new window.Image();
-      img.onload = () => resolve(img);
+      img.onload = () => rasterizeSvgImage(img, src).then(resolve);
       img.onerror = () => resolve(null);
       img.src = src;
     });

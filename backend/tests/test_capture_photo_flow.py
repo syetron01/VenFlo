@@ -200,3 +200,60 @@ def test_replaces_legacy_placeholders_but_preserves_manually_added_door():
                            "type": "entrance", "swing": "inward"}],
     }
     assert apply_doorways(custom, []) == [manual]
+
+
+def test_upload_snap_method_and_delete_photo(monkeypatch):
+    capture = SimpleNamespace(
+        Capture_ID=9, Capture_Method="Upload", Capture_Status="Pending Review",
+        Capture_RefLabel="door", Capture_RefLengthM=2.03, Capture_RefPixels=200,
+        Capture_RefImageWidth=1600, Capture_RefEstimated=False,
+        Capture_RefCorner="Back-Right", Capture_DefaultHeightUsed=2.03,
+        Capture_ManualWalls={}, Capture_DerivedWidth=10.0,
+        Capture_DerivedHeight=8.0, Capture_GeneratedPolygon=None,
+        Capture_OverallConfidence="High", Capture_Diagnostics=None,
+    )
+    saved_photos = {}
+    img = np.full((600, 800, 3), 180, dtype=np.uint8)
+    ok, buf = cv2.imencode(".jpg", img)
+    assert ok
+    jpeg_bytes = buf.tobytes()
+
+    async def fake_photos_for(_cap, _db):
+        return dict(saved_photos)
+
+    class FakeDB:
+        def add(self, row):
+            saved_photos[row.Photo_CornerLabel] = row
+
+        async def delete(self, row):
+            saved_photos.pop(row.Photo_CornerLabel, None)
+
+        async def commit(self):
+            pass
+
+    monkeypatch.setattr(routes, "get_owned_project", AsyncMock(return_value=SimpleNamespace(Proj_ID=1)))
+    monkeypatch.setattr(routes, "_get_capture", AsyncMock(return_value=capture))
+    monkeypatch.setattr(routes, "_photos_for", fake_photos_for)
+    monkeypatch.setattr(routes.storage, "save", lambda pid, c, ct, data: f"/capture/media/project-{pid}/capture/{c.lower()}.jpg")
+    monkeypatch.setattr(routes.storage, "delete", lambda pid, c: None)
+
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1)
+    app.dependency_overrides[routes.get_db] = lambda: FakeDB()
+    client = TestClient(app)
+
+    res = client.post(
+        "/capture/projects/1/photos/Back-Right",
+        files={"file": ("wall.jpg", jpeg_bytes, "image/jpeg")},
+        data={"method": "Snap"},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["capture"]["method"] == "Snap"
+    assert "Back-Right" in body["capture"]["captured_corners"]
+    assert body["calibration_cleared"] is True
+
+    deleted = client.delete("/capture/projects/1/photos/Back-Right")
+    assert deleted.status_code == 200
+    assert "Back-Right" not in deleted.json()["capture"]["captured_corners"]

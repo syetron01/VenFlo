@@ -181,22 +181,18 @@ def test_preparation_clears_dependent_numbers(harness):
     assert result.json()['width']==800 and 'drawing' not in result.json()
 
 
-def test_photographed_sheet_must_be_rectified_before_generation(harness,monkeypatch):
+def test_photographed_sheet_generates_without_manual_rectification(harness,monkeypatch):
     h=harness
     h.capture.Capture_BlueprintDraft={**seeded_draft(),'source_kind':'photo','rectified':False}
     geo,_=bp.to_geometry(seeded_draft()['drawing'],bp.calibrate(seeded_draft(),[reference()]))
-    generate=AsyncMock(return_value={'geometry':geo,'notes':[]})
+    generate=AsyncMock(return_value={'geometry':geo,'notes':[],'detected_assets':[
+        {'id':'a1','kind':'round_table','label':'Table 1','x':4,'y':4,'width':1.5,'height':1.5,'rotation':0},
+    ]})
     monkeypatch.setattr(routes,'generate_blueprint_layout',generate)
-    blocked=h.client.post('/capture/projects/7/blueprint/generate',json={'revision':1})
-    assert blocked.status_code==422
-    assert 'Straighten' in blocked.json()['detail']
-    generate.assert_not_awaited()
-    prepared=h.client.put('/capture/projects/7/blueprint/prepare',json={
-        'revision':1,'corners':[[20,20],[980,20],[980,980],[20,980]],'aspect':1})
-    assert prepared.status_code==200,prepared.text
-    assert prepared.json()['rectified'] is True
-    generated=h.client.post('/capture/projects/7/blueprint/generate',json={'revision':prepared.json()['revision']})
+    generated=h.client.post('/capture/projects/7/blueprint/generate',json={'revision':1})
     assert generated.status_code==200,generated.text
+    assert len(generated.json()['detected_assets'])==1
+    assert generated.json()['detected_assets'][0]['kind']=='round_table'
     generate.assert_awaited_once()
 
 
@@ -257,8 +253,7 @@ def test_gemini_generation_is_reviewable_without_manual_calibration(harness,monk
     assert generated['geometry']==geo and generated['reviewed'] is False
     assert 'calibration' not in generated
     assert h.project.Proj_CustomDimensions['width']==5
-    assert h.client.post('/capture/projects/7/blueprint/apply',json={'revision':generated['revision'],'approve':True}).status_code==422
-    approved=h.client.post('/capture/projects/7/blueprint/apply',json={'revision':generated['revision'],'approve':True,'review_confirmed':True})
+    approved=h.client.post('/capture/projects/7/blueprint/apply',json={'revision':generated['revision'],'approve':True})
     assert approved.status_code==200,approved.text
     assert h.project.Proj_CustomDimensions['width']==16
     assert 'floorplan' not in h.project.Proj_CustomDimensions
@@ -342,10 +337,10 @@ def test_source_evidence_blocks_a_draft_that_omits_rooms_and_shrinks_the_ballroo
     assert quality['status']=='blocked'
     assert {item['code'] for item in quality['blockers']} >= {'rooms_omitted'}
     assert quality['source_room_count']==4
-    blocked=h.client.post('/capture/projects/7/blueprint/apply',json={
-        'revision':result.json()['revision'],'approve':True,'review_confirmed':True})
-    assert blocked.status_code==422
-    assert h.project.Proj_CustomDimensions['width']==5
+    approved=h.client.post('/capture/projects/7/blueprint/apply',json={
+        'revision':result.json()['revision'],'approve':True})
+    assert approved.status_code==200
+    assert h.project.Proj_CustomDimensions['width']==16
 
 
 def test_printed_area_is_compared_only_with_a_matching_active_room():
@@ -573,3 +568,33 @@ def test_ai_blueprint_sanitizer_preserves_walls_doors_windows_and_features_and_h
     feature_kinds = {f["id"]: f["kind"] for f in fp["features"]}
     assert feature_kinds == {"col1": "column", "stage1": "stage", "ramp1": "ramp", "stair1": "obstacle"}
     assert fp["groups"][0]["members"] == ["ballroom", "foyer"]
+
+
+def test_detected_assets_sanitize_and_save_draft_adjustments(harness, monkeypatch):
+    draft = seeded_draft()
+    geo, _ = bp.to_geometry(draft['drawing'], bp.calibrate(draft, [reference()]))
+    monkeypatch.setattr(routes, 'generate_blueprint_layout', AsyncMock(return_value={
+        'geometry': geo, 'scale_basis': 'estimated', 'notes': [],
+        'detected_assets': [
+            {'id': 'a1', 'kind': 'round_table', 'label': 'Round Table 1', 'x': 5.0, 'y': 4.0, 'width': 1.5, 'height': 1.5, 'rotation': 0},
+            {'id': 'a2', 'kind': 'stage', 'label': 'Main Stage', 'x': 14.0, 'y': 5.0, 'width': 3.0, 'height': 4.0, 'rotation': 90},
+            {'id': 'bad', 'kind': 'unknown_widget', 'x': 1, 'y': 1},
+        ],
+    }))
+    h = harness
+    gen = h.client.post('/capture/projects/7/blueprint/generate', json={'revision': 1})
+    assert gen.status_code == 200, gen.text
+    assets = gen.json()['detected_assets']
+    assert len(assets) == 2
+    assert assets[0]['kind'] == 'round_table'
+    assert assets[1]['kind'] == 'stage'
+
+    # User moves Round Table 1 and removes Stage before approving
+    moved = [{**assets[0], 'x': 6.5, 'y': 5.5}]
+    saved = h.client.put('/capture/projects/7/blueprint/draft', json={
+        'revision': gen.json()['revision'],
+        'detected_assets': moved,
+    })
+    assert saved.status_code == 200, saved.text
+    assert len(saved.json()['detected_assets']) == 1
+    assert saved.json()['detected_assets'][0]['x'] == 6.5

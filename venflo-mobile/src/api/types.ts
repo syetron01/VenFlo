@@ -891,3 +891,75 @@ export interface ConfirmCheckoutResponse {
   transaction: PaymentTransactionOut;
   subscription: SubscriptionOut | null;
 }
+
+/* ------------------------------------------------------------------ */
+/* AI Venue Capture & Blueprint Capture                                */
+/* ------------------------------------------------------------------ */
+
+export type CaptureCornerKey = 'Back-Right' | 'Back-Left' | 'Front-Left' | 'Front-Right';
+export type CaptureInputKind = 'photos' | 'blueprint';
+
+export interface CaptureQuality {
+  usable?: boolean;
+  width?: number;
+  height?: number;
+  blur_variance?: number;
+  brightness?: number;
+  warnings?: string[];
+  advisories?: string[];
+}
+
+export interface CapturePhotoSlot {
+  url: string | null;
+  quality?: CaptureQuality | null;
+  uploaded_at?: string | null;
+}
+
+export interface BlueprintDraftOut {
+  revision: number;
+  image_url?: string | null;
+  prepared_image_url?: string | null;
+  status?: string | null;
+  geometry?: Record<string, unknown> | null;
+  notes?: string[];
+  warnings?: string[];
+  dimensions?: { width?: number; height?: number; estimated?: boolean } | null;
+}
+
+export interface CaptureSessionOut {
+  input_kind: CaptureInputKind;
+  blueprint?: BlueprintDraftOut | null;
+  capture_id: number;
+  method?: 'Snap' | 'Upload' | string;
+  status: string;
+  stage: 'photos' | 'calibration' | 'generate' | 'review' | 'applied' | string;
+  corner_order: CaptureCornerKey[];
+  corner_targets: Record<string, string>;
+  calibration?: {
+    label?: string | null;
+    length_m?: number | null;
+    pixels?: number | null;
+    image_width?: number | null;
+    estimated?: boolean;
+    corner?: string | null;
+    scale?: number | null;
+  } | null;
+  photos: Record<string, CapturePhotoSlot>;
+  captured_corners: CaptureCornerKey[];
+  missing_corners: CaptureCornerKey[];
+  traced_walls: Record<string, unknown>;
+  derived?: {
+    width?: number | null;
+    height?: number | null;
+    confidence?: string | null;
+    polygon?: unknown;
+  } | null;
+  diagnostics?: Record<string, unknown> | null;
+}
+
+export interface CapturePhotoUploadResponse {
+  corner: CaptureCornerKey;
+  quality?: CaptureQuality | null;
+  calibration_cleared: boolean;
+  capture: CaptureSessionOut;
+}

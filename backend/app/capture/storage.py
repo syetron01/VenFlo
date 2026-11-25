@@ -51,6 +51,15 @@ def save(proj_id, corner, content_type, data):
     return f"/capture/media/project-{_safe(proj_id)}/capture/{path.name}"
 
 
+def delete(proj_id, corner):
+    """Remove any stored photo file for a project corner."""
+    folder = ROOT / f"project-{_safe(proj_id)}" / "capture"
+    if not folder.is_dir():
+        return
+    for old in folder.glob(f"{_safe(corner)}.*"):
+        old.unlink(missing_ok=True)
+
+
 def read(url):
     """Load bytes back for a stored photo URL, or None if it has gone."""
     rel = url.split("/capture/media/", 1)[-1]

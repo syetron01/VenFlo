@@ -272,3 +272,72 @@ export const billingApi = {
       { method: 'POST', body: { immediate } }
     ),
 };
+
+function guessImageMime(uri: string, mimeType?: string | null): { name: string; type: string } {
+  const lower = (uri || '').toLowerCase();
+  if (mimeType === 'image/png' || lower.endsWith('.png')) return { name: 'capture.png', type: 'image/png' };
+  if (mimeType === 'image/webp' || lower.endsWith('.webp')) return { name: 'capture.webp', type: 'image/webp' };
+  return { name: 'capture.jpg', type: 'image/jpeg' };
+}
+
+export const captureApi = {
+  get: (projId: number) => apiFetch<import('./types').CaptureSessionOut>(`/capture/projects/${projId}`),
+
+  reset: (projId: number) =>
+    apiFetch<import('./types').CaptureSessionOut>(`/capture/projects/${projId}/session`, { method: 'POST' }),
+
+  chooseSource: (projId: number, inputKind: import('./types').CaptureInputKind, discard = false) =>
+    apiFetch<import('./types').CaptureSessionOut>(`/capture/projects/${projId}/source`, {
+      method: 'PUT',
+      body: { input_kind: inputKind, discard },
+    }),
+
+  uploadPhoto: (
+    projId: number,
+    corner: import('./types').CaptureCornerKey,
+    uri: string,
+    opts: { method?: 'Snap' | 'Upload'; mimeType?: string | null } = {}
+  ) => {
+    const fileMeta = guessImageMime(uri, opts.mimeType);
+    const form = new FormData();
+    form.append('file', { uri, name: fileMeta.name, type: fileMeta.type } as unknown as Blob);
+    if (opts.method) form.append('method', opts.method);
+    return apiFetch<import('./types').CapturePhotoUploadResponse>(
+      `/capture/projects/${projId}/photos/${encodeURIComponent(corner)}`,
+      { method: 'POST', body: form, timeoutMs: 45_000 }
+    );
+  },
+
+  deletePhoto: (projId: number, corner: import('./types').CaptureCornerKey) =>
+    apiFetch<{ corner: string; calibration_cleared: boolean; capture: import('./types').CaptureSessionOut }>(
+      `/capture/projects/${projId}/photos/${encodeURIComponent(corner)}`,
+      { method: 'DELETE' }
+    ),
+};
+
+export const blueprintApi = {
+  upload: (
+    projId: number,
+    uri: string,
+    revision: number,
+    opts: { sourceKind?: string; mimeType?: string | null } = {}
+  ) => {
+    const fileMeta = guessImageMime(uri, opts.mimeType);
+    const form = new FormData();
+    form.append('file', { uri, name: fileMeta.name, type: fileMeta.type } as unknown as Blob);
+    form.append('revision', String(revision));
+    form.append('source_kind', opts.sourceKind || 'auto');
+    return apiFetch<import('./types').BlueprintDraftOut>(`/capture/projects/${projId}/blueprint/image`, {
+      method: 'POST',
+      body: form,
+      timeoutMs: 45_000,
+    });
+  },
+
+  generate: (projId: number, revision: number) =>
+    apiFetch<import('./types').BlueprintDraftOut>(`/capture/projects/${projId}/blueprint/generate`, {
+      method: 'POST',
+      body: { revision },
+      timeoutMs: 120_000,
+    }),
+};

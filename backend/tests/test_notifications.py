@@ -131,3 +131,110 @@ class TestRegulatoryMessage:
     def test_trailing_float_noise_is_trimmed(self):
         _, message = regulatory_message([change(old=1.1000000000000001, new=2.0)])
         assert "1.1 meters" in message
+
+
+class _FakeResult:
+    def __init__(self, rows):
+        self._rows = list(rows)
+
+    def scalars(self):
+        return self
+
+    def all(self):
+        return list(self._rows)
+
+
+class _FakeSession:
+    def __init__(self, user, rows=None):
+        self._user = user
+        self.rows = list(rows or [])
+        self.deleted = []
+
+    async def get(self, _model, _pk):
+        return self._user
+
+    async def execute(self, _stmt):
+        # Return unread rows in newest-first order for service dedup queries.
+        unread = [r for r in self.rows if not r.Notif_ReadFlag]
+        unread.sort(key=lambda r: (r.Notif_ID or 0), reverse=True)
+        return _FakeResult(unread)
+
+    def add(self, obj):
+        if getattr(obj, "Notif_ID", None) is None:
+            obj.Notif_ID = len(self.rows) + 1
+        if getattr(obj, "Notif_ReadFlag", None) is None:
+            obj.Notif_ReadFlag = False
+        self.rows.append(obj)
+
+    async def delete(self, obj):
+        self.deleted.append(obj)
+        if obj in self.rows:
+            self.rows.remove(obj)
+
+
+class TestNotificationDeduplication:
+    def test_critical_layout_upserts_and_auto_resolves(self):
+        import asyncio
+        from types import SimpleNamespace
+        from app.notifications.service import notify_critical_layout
+
+        user = SimpleNamespace(User_ID=7, User_Preferences={})
+        db = _FakeSession(user)
+
+        n1 = asyncio.run(notify_critical_layout(db, 7, 42, "Hall A", [{"description": "Exit blocked"}]))
+        assert n1 is not None
+        assert len(db.rows) == 1
+        assert n1.Notif_Meta["repeat_count"] == 1
+
+        # Second exit on same project updates in place instead of duplicating.
+        n2 = asyncio.run(notify_critical_layout(
+            db, 7, 42, "Hall A", [{"description": "Exit blocked"}, {"description": "Narrow aisle"}]))
+        assert n2 is n1
+        assert len(db.rows) == 1
+        assert n2.Notif_Meta["repeat_count"] == 2
+        assert "2 critical violations" in n2.Notif_Title
+
+        # Leaving with 0 criticals auto-resolves the unread critical alert.
+        n3 = asyncio.run(notify_critical_layout(db, 7, 42, "Hall A", []))
+        assert n3 is None
+        assert n1.Notif_ReadFlag is True
+
+    def test_simulation_complete_collapses_per_project(self):
+        import asyncio
+        from types import SimpleNamespace
+        from app.notifications.service import notify_simulation_complete
+
+        user = SimpleNamespace(User_ID=7, User_Preferences={})
+        db = _FakeSession(user)
+
+        n1 = asyncio.run(notify_simulation_complete(db, 7, 10, "Expo", 101, "Evacuation", 200, {}))
+        n2 = asyncio.run(notify_simulation_complete(db, 7, 10, "Expo", 102, "Evacuation", 250, {}))
+
+        assert n2 is n1
+        assert len(db.rows) == 1
+        assert n2.Notif_ActionLink == "/planner/projects/10/heatmap?run=102"
+        assert n2.Notif_Meta["run_id"] == 102
+        assert n2.Notif_Meta["repeat_count"] == 2
+
+    def test_compact_duplicate_notifications_collapses_legacy_flood(self):
+        import asyncio
+        from types import SimpleNamespace
+        from app.models import Notification
+        from app.notifications.service import compact_duplicate_notifications
+
+        rows = [
+            Notification(
+                Notif_ID=i, User_ID=7, Notif_Title="Simulation complete",
+                Notif_Type="simulation", Notif_Severity="info",
+                Notif_Message="Expo: run done", Notif_Action="View Results",
+                Notif_ActionLink=f"/planner/projects/10/heatmap?run={i}",
+                Notif_ReadFlag=False, Notif_Meta={"project_id": 10, "run_id": i},
+            )
+            for i in range(1, 6)
+        ]
+        db = _FakeSession(SimpleNamespace(User_ID=7), rows=rows)
+        removed = asyncio.run(compact_duplicate_notifications(db, 7))
+        assert removed == 4
+        assert len(db.rows) == 1
+        assert db.rows[0].Notif_ID == 5
+        assert db.rows[0].Notif_Meta["repeat_count"] == 5

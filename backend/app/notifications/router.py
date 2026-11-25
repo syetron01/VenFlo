@@ -8,11 +8,11 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from app.models import User, Notification, Project
 from app.schemas import NotificationOut
 from app.auth.middleware import get_current_user
-from app.notifications.service import notify_critical_layout
+from app.notifications.service import compact_duplicate_notifications, notify_critical_layout
 from app.ownership import get_owned_project
 from app.system_log import write_log
 from database import get_db
@@ -24,13 +24,20 @@ router = APIRouter(prefix="/notifications", tags=["notifications"])
 
 @router.get("", response_model=list[NotificationOut])
 async def list_notifications(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    removed = await compact_duplicate_notifications(db, current_user.User_ID)
+    if removed:
+        await db.commit()
     result = await db.execute(
         select(Notification)
         .where(Notification.User_ID == current_user.User_ID)
-        .order_by(Notification.Notif_CreatedAt.desc())
+        .order_by(Notification.Notif_CreatedAt.desc(), Notification.Notif_ID.desc())
+        .offset(offset)
+        .limit(limit)
     )
     return [_notif_to_response(n) for n in result.scalars().all()]
 
@@ -226,6 +233,21 @@ async def mark_all_read(
     )
     await db.commit()
     return {"detail": "All notifications marked as read."}
+
+
+@router.delete("/read")
+async def clear_read_notifications(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    res = await db.execute(
+        delete(Notification).where(
+            Notification.User_ID == current_user.User_ID,
+            Notification.Notif_ReadFlag.is_(True),
+        )
+    )
+    await db.commit()
+    return {"deleted": res.rowcount or 0}
 
 
 @router.delete("/{notif_id}", status_code=204)

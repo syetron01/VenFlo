@@ -63,6 +63,18 @@ export const deleteNotificationAsync = createAsyncThunk(
   }
 );
 
+export const clearReadNotificationsAsync = createAsyncThunk(
+  'notifications/clearReadNotificationsAsync',
+  async (_: void, { rejectWithValue }) => {
+    try {
+      const res = await notificationApi.clearRead();
+      return res?.deleted ?? 0;
+    } catch (err) {
+      return rejectWithValue((err as Error).message);
+    }
+  }
+);
+
 /** Regulatory updates only — re-checks the selected projects against current rules. */
 export const applyRegulatoryAsync = createAsyncThunk(
   'notifications/applyRegulatoryAsync',
@@ -118,6 +130,9 @@ const notificationSlice = createSlice({
       })
       .addCase(deleteNotificationAsync.fulfilled, (state, action: PayloadAction<number>) => {
         state.notifications = state.notifications.filter((n) => n.Notif_ID !== action.payload);
+      })
+      .addCase(clearReadNotificationsAsync.fulfilled, (state) => {
+        state.notifications = state.notifications.filter((n) => !n.Notif_ReadFlag);
       })
       .addCase(applyRegulatoryAsync.fulfilled, (state, action: PayloadAction<NotificationApplyResult>) => {
         const updated = action.payload.notification;

@@ -19,6 +19,7 @@ vi.mock('../../api/endpoints', async (importOriginal) => {
     notificationApi: {
       ...actual.notificationApi,
       markRead: vi.fn(),
+      clearRead: vi.fn(),
       list: vi.fn(),
     },
     complianceApi: {
@@ -153,5 +154,61 @@ describe('Notifications acknowledge and filters', () => {
 
     expect(screen.getByText('Aisle Width Rule Update')).toBeInTheDocument();
     expect(screen.queryByText('Exit Sign Rule Update')).not.toBeInTheDocument();
+  });
+
+  it('defaults to Unread tab, switches to All, and clears read items', async () => {
+    notificationApi.clearRead.mockResolvedValue({ deleted: 1 });
+    const now = new Date().toISOString();
+
+    const { store } = renderNotifications([
+      {
+        Notif_ID: 31,
+        Notif_Title: 'Unread Sim',
+        Notif_Type: 'simulation',
+        Notif_Severity: 'info',
+        Notif_Message: 'Run 1 done',
+        Notif_ReadFlag: false,
+        Notif_CreatedAt: now,
+      },
+      {
+        Notif_ID: 32,
+        Notif_Title: 'Old Read Sim',
+        Notif_Type: 'simulation',
+        Notif_Severity: 'info',
+        Notif_Message: 'Old run done',
+        Notif_ReadFlag: true,
+        Notif_CreatedAt: now,
+      },
+    ]);
+
+    expect(screen.getByText('Unread Sim')).toBeInTheDocument();
+    expect(screen.queryByText('Old Read Sim')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /All/i }));
+    expect(screen.getByText('Old Read Sim')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Clear Read \(1\)/i }));
+    await waitFor(() => expect(notificationApi.clearRead).toHaveBeenCalled());
+    await waitFor(() => expect(store.getState().notifications.notifications).toHaveLength(1));
+  });
+
+  it('paginates long lists with Show more', () => {
+    const now = new Date().toISOString();
+    const many = Array.from({ length: 20 }, (_, i) => ({
+      Notif_ID: 100 + i,
+      Notif_Title: `Alert #${i + 1}`,
+      Notif_Type: 'simulation',
+      Notif_Severity: 'info',
+      Notif_Message: `Body ${i + 1}`,
+      Notif_ReadFlag: false,
+      Notif_CreatedAt: now,
+    }));
+
+    renderNotifications(many);
+    expect(screen.getByText('Alert #15')).toBeInTheDocument();
+    expect(screen.queryByText('Alert #16')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Show more \(5 remaining\)/i }));
+    expect(screen.getByText('Alert #20')).toBeInTheDocument();
   });
 });

@@ -6,6 +6,7 @@ import type { AppTabParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import {
   applyRegulatoryAsync,
+  clearReadNotificationsAsync,
   deleteNotificationAsync,
   fetchNotifications,
   markAllReadAsync,
@@ -198,15 +199,22 @@ export default function NotificationsScreen({ navigation }: Props) {
     }
   };
 
+  const [viewMode, setViewMode] = useState<'unread' | 'all'>('unread');
+  const [clearingRead, setClearingRead] = useState(false);
+
+  const unreadCount = notifications.filter((n) => !n.Notif_ReadFlag).length;
+  const readCount = notifications.length - unreadCount;
+
   const visible = useMemo(() => {
     const needle = search.trim().toLowerCase();
     return notifications.filter((n) => {
+      if (viewMode === 'unread' && n.Notif_ReadFlag) return false;
       if (needle && !`${n.Notif_Title || ''} ${n.Notif_Message || ''}`.toLowerCase().includes(needle)) return false;
       if (filter === 'critical' || filter === 'warning' || filter === 'info') return n.Notif_Severity === filter;
       if (filter === 'simulation' || filter === 'regulatory') return n.Notif_Type === filter;
       return true;
     });
-  }, [notifications, filter, search]);
+  }, [notifications, viewMode, filter, search]);
 
   const sections = useMemo(() => {
     const buckets: Record<string, NotificationOut[]> = { Today: [], Yesterday: [], Earlier: [] };
@@ -218,7 +226,24 @@ export default function NotificationsScreen({ navigation }: Props) {
       .map((key) => ({ title: key, data: buckets[key] }));
   }, [visible, prefs]);
 
-  const unreadCount = notifications.filter((n) => !n.Notif_ReadFlag).length;
+  const handleClearRead = async () => {
+    if (clearingRead || readCount === 0) return;
+    setClearingRead(true);
+    try {
+      const deleted = await dispatch(clearReadNotificationsAsync()).unwrap();
+      setAckBanner({
+        tone: 'success',
+        message: deleted > 0 ? `Cleared ${deleted} read notification${deleted === 1 ? '' : 's'}.` : 'Read notifications cleared.',
+      });
+    } catch (err) {
+      setAckBanner({
+        tone: 'error',
+        message: typeof err === 'string' ? err : 'Could not clear read notifications.',
+      });
+    } finally {
+      setClearingRead(false);
+    }
+  };
 
   const openNotification = (n: NotificationOut) => {
     if (!n.Notif_ReadFlag) dispatch(markReadAsync(n.Notif_ID));
@@ -248,30 +273,88 @@ export default function NotificationsScreen({ navigation }: Props) {
               {unreadCount} unread
             </AppText>
           </View>
-          <TouchableOpacity
-            onPress={() => dispatch(markAllReadAsync())}
-            disabled={unreadCount === 0}
-            accessibilityRole="button"
-            accessibilityLabel="Mark all notifications as read"
-            accessibilityState={{ disabled: unreadCount === 0 }}
-            style={{
-              minHeight: 44,
-              paddingHorizontal: 14,
-              borderRadius: 999,
-              backgroundColor: palette.blue,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-              flexShrink: 0,
-              opacity: unreadCount === 0 ? 0.4 : 1,
-            }}
-          >
-            <IconCheck size={16} color="#FFFFFF" />
-            <AppText variant="body-semibold" style={{ fontSize: 13, color: '#FFFFFF' }} numberOfLines={1}>
-              Mark all read
-            </AppText>
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            {readCount > 0 ? (
+              <TouchableOpacity
+                onPress={handleClearRead}
+                disabled={clearingRead}
+                accessibilityRole="button"
+                accessibilityLabel="Clear read notifications"
+                style={{
+                  minHeight: 40,
+                  paddingHorizontal: 12,
+                  borderRadius: 999,
+                  borderWidth: 1,
+                  borderColor: BORDER,
+                  backgroundColor: '#FFFFFF',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  opacity: clearingRead ? 0.5 : 1,
+                }}
+              >
+                <AppText variant="body-semibold" style={{ fontSize: 12, color: TEXT_SECONDARY }} numberOfLines={1}>
+                  {clearingRead ? 'Clearing…' : `Clear read (${readCount})`}
+                </AppText>
+              </TouchableOpacity>
+            ) : null}
+            <TouchableOpacity
+              onPress={() => dispatch(markAllReadAsync())}
+              disabled={unreadCount === 0}
+              accessibilityRole="button"
+              accessibilityLabel="Mark all notifications as read"
+              accessibilityState={{ disabled: unreadCount === 0 }}
+              style={{
+                minHeight: 40,
+                paddingHorizontal: 12,
+                borderRadius: 999,
+                backgroundColor: palette.blue,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 5,
+                flexShrink: 0,
+                opacity: unreadCount === 0 ? 0.4 : 1,
+              }}
+            >
+              <IconCheck size={15} color="#FFFFFF" />
+              <AppText variant="body-semibold" style={{ fontSize: 12, color: '#FFFFFF' }} numberOfLines={1}>
+                Mark all read
+              </AppText>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          {([
+            { id: 'unread', label: `Unread (${unreadCount})` },
+            { id: 'all', label: `All (${notifications.length})` },
+          ] as const).map((tab) => {
+            const active = viewMode === tab.id;
+            return (
+              <TouchableOpacity
+                key={tab.id}
+                onPress={() => setViewMode(tab.id)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                style={{
+                  paddingHorizontal: 14,
+                  paddingVertical: 8,
+                  borderRadius: 999,
+                  borderWidth: 1,
+                  borderColor: active ? palette.blue : BORDER,
+                  backgroundColor: active ? palette.blue : '#FFFFFF',
+                }}
+              >
+                <AppText
+                  variant="body-semibold"
+                  style={{ fontSize: 12.5, color: active ? '#FFFFFF' : TEXT_SECONDARY }}
+                >
+                  {tab.label}
+                </AppText>
+              </TouchableOpacity>
+            );
+          })}
         </View>
 
         {ackBanner ? (

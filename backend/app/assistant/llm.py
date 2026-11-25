@@ -37,6 +37,7 @@ a dimension or a threshold.
 import json
 import logging
 import re
+import time
 
 import httpx
 
@@ -44,6 +45,7 @@ from app.assistant.intent import (ASSET_NAMES, DOOR_WIDTH_MAX, DOOR_WIDTH_MIN,
                                   MAX_COMMANDS, MAX_PER_TURN, ROOM_MAX_M,
                                   ROOM_MIN_M)
 from app.config import settings
+from app.gemini_usage import extract_token_usage, record_gemini_usage
 
 logger = logging.getLogger(__name__)
 
@@ -342,17 +344,49 @@ Return ONLY a JSON object, no prose and no code fence:
 }}"""
 
 
-async def _call(prompt, temperature=0.0):
+async def _call(prompt, temperature=0.0, *, operation="assistant"):
     key = (settings.GEMINI_API_KEY or "").strip()
     body = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": temperature},
     }
-    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-        resp = await client.post(ENDPOINT, params={"key": key}, json=body)
+    started = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+            resp = await client.post(ENDPOINT, params={"key": key}, json=body)
+    except httpx.HTTPError:
+        await record_gemini_usage(
+            model=MODEL,
+            feature="assistant",
+            operation=operation,
+            status="error",
+            duration_ms=int((time.perf_counter() - started) * 1000),
+        )
+        raise
+    duration_ms = int((time.perf_counter() - started) * 1000)
     if resp.status_code != 200:
+        await record_gemini_usage(
+            model=MODEL,
+            feature="assistant",
+            operation=operation,
+            status="rate_limited" if resp.status_code == 429 else "error",
+            http_status=resp.status_code,
+            duration_ms=duration_ms,
+        )
         raise RuntimeError(f"Gemini returned {resp.status_code}: {resp.text[:200]}")
     payload = resp.json()
+    prompt_tokens, candidates_tokens, total_tokens = extract_token_usage(payload)
+    await record_gemini_usage(
+        model=MODEL,
+        feature="assistant",
+        operation=operation,
+        status="success",
+        http_status=resp.status_code,
+        prompt_tokens=prompt_tokens,
+        candidates_tokens=candidates_tokens,
+        total_tokens=total_tokens,
+        duration_ms=duration_ms,
+    )
     return payload["candidates"][0]["content"]["parts"][0]["text"]
 
 
@@ -399,7 +433,7 @@ async def parse_intent(message, history, context):
         door_min=DOOR_WIDTH_MIN, door_max=DOOR_WIDTH_MAX,
     )
     try:
-        return _extract_json(await _call(prompt))
+        return _extract_json(await _call(prompt, operation="parse_intent"))
     except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError,
             json.JSONDecodeError) as exc:
         # A parser outage is not an outage of the feature: the caller keeps the
@@ -421,7 +455,7 @@ async def interpret_turn(message, history, context, session_state=None, availabl
         message=json.dumps(message)[:1000],
     )
     try:
-        raw = await _call(prompt, temperature=0.0)
+        raw = await _call(prompt, temperature=0.0, operation="interpret_turn")
         cleaned = re.sub(r"^```(?:json)?|```$", "", raw.strip(), flags=re.M).strip()
         match = re.search(r"\{.*\}", cleaned, re.S)
         if not match:
@@ -441,7 +475,7 @@ async def compose_answer(question, facts):
     prompt = ANSWER_PROMPT.format(facts=json.dumps(facts, indent=2)[:6000],
                                   question=question[:500])
     try:
-        text = (await _call(prompt, temperature=0.2)).strip()
+        text = (await _call(prompt, temperature=0.2, operation="compose_answer")).strip()
     except (httpx.HTTPError, RuntimeError, KeyError, IndexError) as exc:
         logger.warning("assistant answer fell back to the rule engine text: %s", exc)
         return None
@@ -503,7 +537,7 @@ async def compose_compliance_answer(question, facts, history=None):
         question=question[:500],
     )
     try:
-        text = (await _call(prompt, temperature=0.2)).strip()
+        text = (await _call(prompt, temperature=0.2, operation="compose_compliance_answer")).strip()
     except (httpx.HTTPError, RuntimeError, KeyError, IndexError) as exc:
         logger.warning("compliance answer fell back to the rule engine text: %s", exc)
         return None

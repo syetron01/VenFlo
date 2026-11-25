@@ -342,14 +342,15 @@ export default function ConstraintAnalysis() {
     return () => { observer?.disconnect(); window.removeEventListener('resize', measure); };
   }, []);
 
-  const totalW = bpWidth + 2.6;   // left dimension margin + right pad
-  const totalH = bpHeight + 3.6;  // top swing margin + bottom dimension margins
+  const totalW = bpWidth + 2.8;   // left + right dimension margins
+  const totalH = bpHeight + 4.0;  // top swing + dimension margins + bottom dimension margins
+  const availH = Math.max(canvasSize.h - 40, 1);
   const scale = Math.min(
     Math.max((canvasSize.w - 40) / totalW, 1),
-    Math.max((canvasSize.h - 40) / totalH, 1)
+    Math.max(availH / totalH, 1)
   );
-  const offsetX = (canvasSize.w - totalW * scale) / 2 + 1.2 * scale;
-  const offsetY = (canvasSize.h - totalH * scale) / 2 + 1.4 * scale;
+  const offsetX = (canvasSize.w - totalW * scale) / 2 + 1.4 * scale;
+  const offsetY = 20 + (availH - totalH * scale) / 2 + 2.0 * scale;
 
   /* ---- Load violations + placements on mount; skip re-checking when Redux
      already holds a verdict for this exact layoutKey (e.g. switching tabs). ---- */
@@ -901,10 +902,6 @@ export default function ConstraintAnalysis() {
           }`}
           style={{ minHeight: 'min(620px, 68vh)' }}
         >
-          <div className="absolute top-4 left-4 right-4 text-center text-[10px] sm:text-[11px] font-semibold text-venflo-text-soft tracking-[0.04em] z-20 pointer-events-none">
-            {(project.Proj_VenueName || 'VENUE').toUpperCase()} · Drag doors, windows and assets to adjust
-          </div>
-
           {checking && (
             <div
               data-testid="floorplan-checking-overlay"

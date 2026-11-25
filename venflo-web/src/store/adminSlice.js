@@ -8,6 +8,8 @@ const initialState = {
   // and would silently truncate an individual account's history.
   userLogs: [],
   userLogsStatus: 'idle',
+  userGeminiUsage: null,
+  userGeminiUsageStatus: 'idle',
   logFilters: { severity: '', module: '', dateRange: '', preset: '' },
   adminSettings: {
     measurementUnits: 'metric',
@@ -18,12 +20,17 @@ const initialState = {
     constraintViolationAlerts: true,
     ipAllowlisting: false,
     alertThreshold: { severity: 'critical', count: 5, window: 'Per hour', notify: 'Email + In-app' },
+    geminiDailyRequestLimit: null,
+    geminiMonthlyTokenLimit: null,
   },
   // Admin-only platform diagnostics. A failed refresh keeps the previous
   // report so the UI can still show the last real result (marked stale).
   platformHealth: null,
   healthStatus: 'idle',   // idle | loading | succeeded | failed
   healthError: null,
+  geminiUsage: null,
+  geminiUsageStatus: 'idle', // idle | loading | succeeded | failed
+  geminiUsageError: null,
   status: 'idle',
   error: null,
 };
@@ -65,6 +72,17 @@ export const fetchUserLogs = createAsyncThunk(
       return logs.map(normalizeLog);
     } catch (err) {
       return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const fetchUserGeminiUsage = createAsyncThunk(
+  'admin/fetchUserGeminiUsage',
+  async (userId, { rejectWithValue }) => {
+    try {
+      return await adminApi.getUserGeminiUsage(userId);
+    } catch (err) {
+      return rejectWithValue(err?.message || 'Failed to load user Gemini usage.');
     }
   }
 );
@@ -113,6 +131,17 @@ export const fetchPlatformHealth = createAsyncThunk(
         return rejectWithValue('Health check timed out. The server did not respond in time.');
       }
       return rejectWithValue(err?.message || 'Platform health check failed.');
+    }
+  }
+);
+
+export const fetchGeminiUsage = createAsyncThunk(
+  'admin/fetchGeminiUsage',
+  async (_, { rejectWithValue }) => {
+    try {
+      return await adminApi.getGeminiUsage();
+    } catch (err) {
+      return rejectWithValue(err?.message || 'Failed to load Gemini API usage.');
     }
   }
 );
@@ -202,6 +231,18 @@ const adminSlice = createSlice({
         state.userLogsStatus = 'failed';
         state.error = action.payload || 'Failed to load the audit trail';
       })
+      .addCase(fetchUserGeminiUsage.pending, (state) => {
+        state.userGeminiUsageStatus = 'loading';
+        state.userGeminiUsage = null;
+      })
+      .addCase(fetchUserGeminiUsage.fulfilled, (state, action) => {
+        state.userGeminiUsageStatus = 'succeeded';
+        state.userGeminiUsage = action.payload;
+      })
+      .addCase(fetchUserGeminiUsage.rejected, (state) => {
+        state.userGeminiUsageStatus = 'failed';
+        state.userGeminiUsage = null;
+      })
       .addCase(flushLogsAsync.fulfilled, (state) => {
         state.systemLogs = [];
       })
@@ -223,6 +264,19 @@ const adminSlice = createSlice({
       .addCase(fetchPlatformHealth.rejected, (state, action) => {
         state.healthStatus = 'failed';
         state.healthError = action.payload || 'Platform health check failed.';
+      })
+      .addCase(fetchGeminiUsage.pending, (state) => {
+        state.geminiUsageStatus = 'loading';
+        state.geminiUsageError = null;
+      })
+      .addCase(fetchGeminiUsage.fulfilled, (state, action) => {
+        state.geminiUsageStatus = 'succeeded';
+        state.geminiUsage = action.payload;
+        state.geminiUsageError = null;
+      })
+      .addCase(fetchGeminiUsage.rejected, (state, action) => {
+        state.geminiUsageStatus = 'failed';
+        state.geminiUsageError = action.payload || 'Failed to load Gemini API usage.';
       });
   },
 });

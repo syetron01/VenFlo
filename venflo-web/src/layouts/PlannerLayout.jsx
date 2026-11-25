@@ -98,7 +98,11 @@ export default function PlannerLayout() {
   const { currentUser } = useSelector((state) => state.auth);
   const { notifications } = useSelector((state) => state.notifications);
   const { projects } = useSelector((state) => state.projects);
-  const unreadCount = notifications.filter((n) => !n.Notif_IsRead && n.Notif_UserID === currentUser?.User_ID).length;
+  const userUnread = notifications.filter((n) => !n.Notif_IsRead && n.Notif_UserID === currentUser?.User_ID);
+  const unreadCount = userUnread.length;
+  const hasUrgentUnread = userUnread.some(
+    (n) => n.Notif_Type === 'critical' || n.Notif_Kind === 'regulatory'
+  );
 
   const isMobile = useIsMobile();
   const isWorkflowPage = workflowPaths.some((p) => location.pathname.includes(p));
@@ -215,6 +219,7 @@ export default function PlannerLayout() {
         mobileOpen={mobileOpen}
         onCloseMobile={() => setMobileOpen(false)}
         unreadCount={unreadCount}
+        hasUrgentUnread={hasUrgentUnread}
         pulseDot={pulseDot}
         currentUser={currentUser}
         onLogout={handleLogout}

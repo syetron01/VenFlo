@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { logout, fetchUsers } from '../store/authSlice';
-import { fetchLogs, fetchAdminSettings, fetchPlatformHealth } from '../store/adminSlice';
+import { fetchLogs, fetchAdminSettings, fetchPlatformHealth, fetchGeminiUsage } from '../store/adminSlice';
 import { fetchRules } from '../store/complianceSlice';
 import AdminSidebar from './AdminSidebar';
 
@@ -61,6 +61,7 @@ export default function AdminLayout() {
     dispatch(fetchUsers());
     dispatch(fetchRules());
     dispatch(fetchPlatformHealth());
+    dispatch(fetchGeminiUsage());
   }, [dispatch]);
 
   const handleLogout = () => {

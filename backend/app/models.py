@@ -636,4 +636,25 @@ class UserGuidelineItem(Base):
     __table_args__ = (UniqueConstraint("User_ID", "CmpI_ID"),)
 
 
+# ============================================================================
+# 26. GEMINI API USAGE LOG
+# ============================================================================
+class GeminiUsageLog(Base):
+    __tablename__ = "geminiusagelog"
+
+    GemU_ID               = Column("GemU_ID", Integer, primary_key=True, autoincrement=True, quote=False)
+    User_ID               = Column("User_ID", Integer, ForeignKey('User.User_ID', ondelete="SET NULL"), nullable=True, quote=False)
+    GemU_Model            = Column("GemU_Model", String(100), nullable=False, quote=False)
+    GemU_Feature          = Column("GemU_Feature", String(50), nullable=False, quote=False)
+    GemU_Operation        = Column("GemU_Operation", String(80), nullable=False, quote=False)
+    GemU_Status           = Column("GemU_Status", String(30), nullable=False, default="success", quote=False)
+    GemU_HttpStatus       = Column("GemU_HttpStatus", Integer, nullable=True, quote=False)
+    GemU_PromptTokens     = Column("GemU_PromptTokens", Integer, nullable=False, default=0, quote=False)
+    GemU_CandidatesTokens = Column("GemU_CandidatesTokens", Integer, nullable=False, default=0, quote=False)
+    GemU_TotalTokens      = Column("GemU_TotalTokens", Integer, nullable=False, default=0, quote=False)
+    GemU_DurationMs       = Column("GemU_DurationMs", Integer, nullable=False, default=0, quote=False)
+    GemU_CreatedAt        = Column("GemU_CreatedAt", DateTime(timezone=True), server_default=func.now(), quote=False)
+
+
+
 

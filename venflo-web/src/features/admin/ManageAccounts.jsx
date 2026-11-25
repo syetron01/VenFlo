@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { fetchUsers, updateUserAsync } from '../../store/authSlice';
-import { fetchUserLogs } from '../../store/adminSlice';
+import { fetchUserLogs, fetchUserGeminiUsage } from '../../store/adminSlice';
 import { adminApi } from '../../api/endpoints';
 import { formatDate, formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
@@ -13,7 +13,7 @@ const PAGE_SIZE = 10;
 export default function ManageAccounts() {
   const dispatch = useDispatch();
   const { users, currentUser } = useSelector((state) => state.auth);
-  const { userLogs, userLogsStatus } = useSelector((state) => state.admin);
+  const { userLogs, userLogsStatus, userGeminiUsage, userGeminiUsageStatus } = useSelector((state) => state.admin);
   const dtPrefs = useDateTimePrefs();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -72,6 +72,7 @@ export default function ManageAccounts() {
   const openAudit = (u) => {
     setAuditUser(u);
     dispatch(fetchUserLogs(u.User_ID));
+    dispatch(fetchUserGeminiUsage(u.User_ID));
   };
 
   return (
@@ -309,6 +310,73 @@ export default function ManageAccounts() {
               <button onClick={() => setAuditUser(null)} className="text-venflo-text-soft">✕</button>
             </div>
             <div className="p-5 space-y-4">
+              {/* Gemini API usage consumed by this user */}
+              <div className="rounded-xl border border-venflo-border bg-venflo-gray-50/70 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-['IBM_Plex_Mono'] text-[10px] font-semibold uppercase tracking-[0.06em] text-venflo-gray-700">
+                    Gemini API Consumption
+                  </p>
+                  {userGeminiUsage?.lastCallAt && (
+                    <span className="text-[11px] text-venflo-text-soft">
+                      Last call {formatDateTime(userGeminiUsage.lastCallAt, dtPrefs)}
+                    </span>
+                  )}
+                </div>
+
+                {userGeminiUsageStatus === 'loading' ? (
+                  <p className="mt-2 text-[12px] text-venflo-text-soft">Loading Gemini usage…</p>
+                ) : userGeminiUsageStatus === 'failed' ? (
+                  <p className="mt-2 text-[12px] text-venflo-red">Could not load Gemini usage.</p>
+                ) : userGeminiUsage ? (
+                  <div className="mt-2.5 space-y-2.5">
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="rounded-lg border border-venflo-border bg-white px-2.5 py-2">
+                        <p className="text-[10.5px] text-venflo-text-soft">Today</p>
+                        <p className="mt-0.5 text-[14px] font-bold tabular-nums text-venflo-blue-dark">
+                          {Number(userGeminiUsage.today?.requests || 0).toLocaleString()} req
+                        </p>
+                        <p className="text-[10.5px] tabular-nums text-venflo-text-soft">
+                          {Number(userGeminiUsage.today?.totalTokens || 0).toLocaleString()} tok
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-venflo-border bg-white px-2.5 py-2">
+                        <p className="text-[10.5px] text-venflo-text-soft">This Month</p>
+                        <p className="mt-0.5 text-[14px] font-bold tabular-nums text-venflo-blue-dark">
+                          {Number(userGeminiUsage.month?.requests || 0).toLocaleString()} req
+                        </p>
+                        <p className="text-[10.5px] tabular-nums text-venflo-text-soft">
+                          {Number(userGeminiUsage.month?.totalTokens || 0).toLocaleString()} tok
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-venflo-border bg-white px-2.5 py-2">
+                        <p className="text-[10.5px] text-venflo-text-soft">All-Time</p>
+                        <p className="mt-0.5 text-[14px] font-bold tabular-nums text-venflo-blue-dark">
+                          {Number(userGeminiUsage.allTime?.requests || 0).toLocaleString()} req
+                        </p>
+                        <p className="text-[10.5px] tabular-nums text-venflo-text-soft">
+                          {Number(userGeminiUsage.allTime?.totalTokens || 0).toLocaleString()} tok
+                        </p>
+                      </div>
+                    </div>
+
+                    {(userGeminiUsage.byFeature || []).length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {userGeminiUsage.byFeature.map((f) => (
+                          <span
+                            key={f.feature}
+                            className="rounded-md border border-venflo-border bg-white px-2 py-0.5 text-[11px] font-medium text-venflo-gray-700"
+                          >
+                            {f.feature}: {Number(f.requests || 0).toLocaleString()} req ({Number(f.totalTokens || 0).toLocaleString()} tok)
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="mt-2 text-[12px] text-venflo-text-soft">No Gemini API usage recorded.</p>
+                )}
+              </div>
+
               {userLogsStatus === 'loading' ? (
                 <p className="py-6 text-center text-[12.5px] text-venflo-text-soft">Loading the audit trail…</p>
               ) : userLogs.length > 0 ? (

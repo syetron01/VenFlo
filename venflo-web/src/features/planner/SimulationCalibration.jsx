@@ -1,12 +1,49 @@
 const inputClass = 'w-full rounded-lg border border-venflo-border bg-white px-2.5 py-2 text-base sm:text-sm text-venflo-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue disabled:opacity-50';
 
+const CALIBRATION_PRESETS = [
+  { id: 'standard', label: 'Standard', speed: '1.3', speedStd: '0.15', personalSpace: '1' },
+  { id: 'brisk', label: 'Brisk / Dense', speed: '1.4', speedStd: '0.2', personalSpace: '0.8' },
+  { id: 'leisurely', label: 'Leisurely', speed: '1.0', speedStd: '0.25', personalSpace: '1.2' },
+];
+
 export default function SimulationCalibration({ value, onChange, walkingSpeed, onSpeedChange, disabled }) {
   const update = (key) => (event) => onChange({ ...value, [key]: event.target.value });
+  const applyPreset = (preset) => {
+    onSpeedChange({ target: { value: preset.speed } });
+    onChange({ ...value, speedStd: preset.speedStd, personalSpace: preset.personalSpace });
+  };
   return (
-    <details className="mt-5 border-t border-venflo-border pt-4 text-sm text-venflo-text">
-      <summary className="cursor-pointer font-semibold focus-visible:outline-2 focus-visible:outline-venflo-blue">Advanced calibration</summary>
-      <p className="mt-3 text-xs leading-relaxed text-venflo-text-soft">Settings are saved with the run. Replace assumptions with measured venue data as it becomes available.</p>
-      <div className="mt-4 space-y-4">
+    <details className="mt-4 border-t border-venflo-border pt-3.5 text-sm text-venflo-text">
+      <summary className="cursor-pointer text-xs font-bold tracking-[0.02em] text-venflo-text hover:text-venflo-blue focus-visible:outline-2 focus-visible:outline-venflo-blue">
+        Advanced calibration
+      </summary>
+      <p className="mt-2.5 text-xs leading-relaxed text-venflo-text-soft">Settings are saved with the run. Replace assumptions with measured venue data as it becomes available.</p>
+      <div className="mt-3">
+        <span className="mb-1.5 block text-[11px] font-semibold text-venflo-text-soft">Quick profiles</span>
+        <div className="grid grid-cols-3 gap-1.5">
+          {CALIBRATION_PRESETS.map((preset) => {
+            const active = String(walkingSpeed) === preset.speed
+              && String(value.speedStd) === preset.speedStd
+              && String(value.personalSpace) === preset.personalSpace;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                disabled={disabled}
+                onClick={() => applyPreset(preset)}
+                className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                  active
+                    ? 'border-venflo-blue bg-venflo-navy-tint text-venflo-blue'
+                    : 'border-venflo-border bg-white text-venflo-text-soft hover:bg-venflo-bg hover:text-venflo-text'
+                }`}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <div className="mt-3.5 space-y-3.5">
         <div>
           <label htmlFor="sim-speed" className="mb-1 block text-xs font-semibold">Assumed desired walking speed (m/s)</label>
           <input id="sim-speed" type="number" min="0.3" max="2.2" step="0.1" value={walkingSpeed}

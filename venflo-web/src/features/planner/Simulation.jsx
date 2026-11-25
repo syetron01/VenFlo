@@ -101,7 +101,7 @@ export default function Simulation() {
   const populationDraft = useRef(null);
   const [activityCounts, setActivityCounts] = useState({ food: 0, booth: 0, stage: 0 });
   const [departingCount, setDepartingCount] = useState('');
-  const [arrivalMinutes, setArrivalMinutes] = useState('');
+  const [arrivalMinutes, setArrivalMinutes] = useState('10');
   const [departureMinutes, setDepartureMinutes] = useState('');
   const [preMovementSeconds, setPreMovementSeconds] = useState('0');
   const [walkingSpeedMps, setWalkingSpeedMps] = useState('1.3');
@@ -854,7 +854,6 @@ export default function Simulation() {
 
           {/* Playback — one phase's recorded run, not an agenda for the day */}
           <div className="bg-white border border-venflo-border rounded-xl px-4 py-3.5">
-            {configMessage && <p id="simulation-config-message" className="mb-2.5 rounded-lg border border-venflo-border bg-venflo-bg/60 px-3 py-2 text-xs text-venflo-text-soft">{configMessage}</p>}
             {runError && (
               <div role="alert" className="mb-3 rounded-lg border border-[#F3D3D3] bg-venflo-red-tint p-3 text-xs text-venflo-red leading-relaxed">
                 <p>{runError}</p>
@@ -1026,27 +1025,99 @@ export default function Simulation() {
                   <div className="pt-2.5 border-t border-venflo-border/70">
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <label htmlFor="sim-population" className="text-[11px] font-bold text-venflo-text">People in this run</label>
-                      <span className="text-[10px] font-semibold text-venflo-text-soft">Est. {cap?.occupancy ?? '—'} · Max {cap?.max_simulated_people || 600}</span>
+                      <div className="flex items-center gap-1.5 text-[10px] font-semibold text-venflo-text-soft">
+                        {cap?.occupancy != null && peopleCount !== String(cap.occupancy) && !isFree ? (
+                          <button
+                            type="button"
+                            onClick={() => changePopulation(String(cap.occupancy))}
+                            className="text-venflo-blue hover:underline cursor-pointer"
+                          >
+                            Use est. ({cap.occupancy})
+                          </button>
+                        ) : (
+                          <span>Est. {cap?.occupancy ?? '—'}</span>
+                        )}
+                        <span>·</span>
+                        <span>Max {cap?.max_simulated_people || 600}</span>
+                      </div>
                     </div>
                     <input id="sim-population" type="number" min="1" max={cap?.max_simulated_people || 600} step="1"
                       value={peopleCount} onChange={(e) => changePopulation(e.target.value)}
                       onFocus={() => { populationDraft.current = { peopleCount, activityCounts, departingCount }; }}
                       onBlur={() => { populationDraft.current = null; }} disabled={isFree}
-                      className="w-full border border-venflo-border rounded-lg bg-white px-2.5 py-2 text-xs focus-visible:outline-2 focus-visible:outline-venflo-blue" />
+                      className="w-full border border-venflo-border rounded-lg bg-white px-2.5 py-2 text-xs font-medium focus-visible:outline-2 focus-visible:outline-venflo-blue" />
                   </div>
 
-                  {scenarioName === 'Arrival & Settling' && (
-                    <div className="pt-2.5 border-t border-venflo-border/70 space-y-1.5">
-                      <label htmlFor="sim-arrival" className="block text-[11px] font-bold text-venflo-text">Arrival period (minutes)</label>
-                      <input id="sim-arrival" type="number" min="1" max="25" step="1" value={arrivalMinutes}
-                        onChange={(e) => setArrivalMinutes(e.target.value)} disabled={isFree}
-                        className="w-full border border-venflo-border rounded-lg bg-white px-2.5 py-2 text-xs focus-visible:outline-2 focus-visible:outline-venflo-blue" />
-                      <p className="text-[10.5px] text-venflo-text-soft leading-relaxed">
-                        People enter over this window{validMinutes(arrivalMinutes) && population > 1 ? ` (last arrival near ${formatSimTime(Number(arrivalMinutes) * 60)})` : ''}.
-                      </p>
-                      {infoKeys.map((k) => <p key={k.key} className="text-[10.5px] text-venflo-text-soft">Check-in: {k.count} placed desk(s).</p>)}
-                    </div>
-                  )}
+                  {scenarioName === 'Arrival & Settling' && (() => {
+                    const checkinCount = infoKeys.reduce((sum, k) => sum + (k.count || 0), 0);
+                    const arrivalMinNum = validMinutes(arrivalMinutes) ? Number(arrivalMinutes) : null;
+                    const totalHorizonMin = arrivalMinNum != null ? Math.min(30, arrivalMinNum + 5) : null;
+                    const arrivalPct = totalHorizonMin ? Math.round((arrivalMinNum / totalHorizonMin) * 100) : 67;
+                    return (
+                      <div className="pt-2.5 border-t border-venflo-border/70 space-y-2.5">
+                        <div className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] ${
+                          checkinCount > 0
+                            ? 'border-venflo-blue/20 bg-venflo-navy-tint/60 text-venflo-text'
+                            : 'border-venflo-border bg-white text-venflo-text-soft'
+                        }`}>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${checkinCount > 0 ? 'bg-venflo-blue' : 'bg-venflo-text-soft/60'}`} />
+                            <span className="font-semibold truncate">
+                              {checkinCount > 0 ? `Check-in queue · ${checkinCount} desk${checkinCount > 1 ? 's' : ''}` : 'Direct entry · No check-in desk'}
+                            </span>
+                          </div>
+                          {checkinCount === 0 && (
+                            <Link to={`/planner/projects/${id}/editor`} className="shrink-0 text-[10.5px] font-semibold text-venflo-blue hover:underline">
+                              Add desk
+                            </Link>
+                          )}
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <label htmlFor="sim-arrival" className="block text-[11px] font-bold text-venflo-text">Arrival period (minutes)</label>
+                            <div className="flex items-center gap-1">
+                              {['5', '10', '15', '20'].map((preset) => (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  disabled={isFree}
+                                  onClick={() => setArrivalMinutes(preset)}
+                                  className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                    String(arrivalMinutes) === preset
+                                      ? 'border-venflo-blue bg-venflo-navy-tint text-venflo-blue'
+                                      : 'border-venflo-border bg-white text-venflo-text-soft hover:bg-venflo-bg hover:text-venflo-text'
+                                  }`}
+                                >
+                                  {preset}m
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <input id="sim-arrival" type="number" min="1" max="25" step="1" value={arrivalMinutes}
+                            onChange={(e) => setArrivalMinutes(e.target.value)} disabled={isFree}
+                            className="w-full border border-venflo-border rounded-lg bg-white px-2.5 py-2 text-xs font-medium focus-visible:outline-2 focus-visible:outline-venflo-blue" />
+                        </div>
+
+                        <div className="rounded-lg border border-venflo-border/80 bg-white px-2.5 py-2 space-y-1.5">
+                          <div className="flex items-center justify-between text-[10.5px]">
+                            <span className="font-semibold text-venflo-text-soft">Run timeline</span>
+                            <span className="font-bold tabular-nums text-venflo-text">
+                              {totalHorizonMin != null ? `${formatSimTime(totalHorizonMin * 60)} max` : 'Set 1–25 min'}
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full rounded-full bg-venflo-bg overflow-hidden flex">
+                            <div className="bg-venflo-blue transition-all duration-200" style={{ width: `${arrivalMinNum != null ? arrivalPct : 0}%` }} />
+                            <div className="bg-venflo-accent/70 flex-1" />
+                          </div>
+                          <div className="flex items-center justify-between text-[10px] text-venflo-text-soft">
+                            <span>{arrivalMinNum != null ? `${arrivalMinNum}m staggered entry` : 'Entry window'}</span>
+                            <span>+5m settle buffer</span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {scenarioName === 'Circulation & Activity' && (
                     <div className="pt-2.5 border-t border-venflo-border/70 space-y-2.5">
@@ -1136,21 +1207,24 @@ export default function Simulation() {
                   )}
                 </div>
 
-                <div className="rounded-xl border border-venflo-blue/15 bg-venflo-navy-tint/70 p-3 text-[10.5px] text-venflo-text-soft space-y-1">
-                  <div className="font-bold text-venflo-text">Preflight</div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span>Crowd</span>
-                    <span className="font-semibold text-venflo-text">{validPopulation ? `${population} people` : `1–${cap?.max_simulated_people || 600}`}</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span>Layout</span>
+                <div className="rounded-xl border border-venflo-blue/15 bg-venflo-navy-tint/70 p-3 text-[10.5px] text-venflo-text-soft space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-venflo-text">Preflight</span>
                     <span className={`font-semibold ${readiness?.ready === false ? 'text-amber-700' : 'text-venflo-green'}`}>
                       {readiness?.ready === false ? 'Needs attention' : 'Ready'}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <span>Speed / Limit</span>
-                    <span className="font-semibold text-venflo-text">{walkingSpeedMps} m/s · 30 min max</span>
+                    <span>Crowd</span>
+                    <span className="font-semibold text-venflo-text">{validPopulation ? `${population} people` : `1–${cap?.max_simulated_people || 600}`}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Speed / Horizon</span>
+                    <span className="font-semibold text-venflo-text">
+                      {walkingSpeedMps} m/s · {scenarioName === 'Arrival & Settling' && validMinutes(arrivalMinutes)
+                        ? formatSimTime(Math.min(30, Number(arrivalMinutes) + 5) * 60)
+                        : '30 min max'}
+                    </span>
                   </div>
                 </div>
               </>
@@ -1165,6 +1239,11 @@ export default function Simulation() {
             </fieldset>
           </div>
           <div className="shrink-0 px-4 py-3.5 border-t border-venflo-border bg-white flex flex-col gap-2">
+            {configMessage && (
+              <p id="simulation-config-message" className="rounded-lg border border-amber-200 bg-amber-50/80 px-2.5 py-2 text-[11px] leading-snug text-amber-950">
+                {configMessage}
+              </p>
+            )}
             <button type="button" onClick={handleRun}
               disabled={isFree || !currentScenario || !configValid || isRunning || layoutBlocked || checkingLayout}
               aria-describedby={[configMessage && 'simulation-config-message', readiness && 'simulation-readiness'].filter(Boolean).join(' ') || undefined}

@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     DEMO_USER_PASSWORD: str = "password123"
     GCS_BUCKET: str = "venflo-storage"
     GEMINI_API_KEY: str = ""
+    GEMINI_DAILY_REQUEST_LIMIT: int | None = None
+    GEMINI_MONTHLY_TOKEN_LIMIT: int | None = None
     OPENAI_API_KEY: str = ""
 
     # DEMO ONLY — fixed room size, as "WIDTHxDEPTH" in metres, returned by

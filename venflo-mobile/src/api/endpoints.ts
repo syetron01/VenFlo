@@ -188,6 +188,8 @@ export const notificationApi = {
 
   remove: (id: number) => apiFetch<null>(`/notifications/${id}`, { method: 'DELETE' }),
 
+  clearRead: () => apiFetch<{ deleted: number }>('/notifications/read', { method: 'DELETE' }),
+
   /** Regulatory notifications only: re-check selected projects against updated rules. */
   apply: (id: number, projectIds: number[]) =>
     apiFetch<NotificationApplyResult>(`/notifications/${id}/apply`, { method: 'POST', body: { project_ids: projectIds } }),

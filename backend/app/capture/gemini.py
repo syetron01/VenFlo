@@ -37,6 +37,7 @@ import asyncio
 import base64
 import json
 import re
+import time
 
 import httpx
 
@@ -44,6 +45,7 @@ from app.capture.measure import CORNER_TARGETS
 from app.capture.room_types import ROOM_TYPE_KEYS, ROOM_TYPES
 from app.capture.vision import downscale_for_upload
 from app.config import settings
+from app.gemini_usage import extract_token_usage, record_gemini_usage
 
 # Pinned, not "-latest": a compliance report has to be reproducible, and a
 # floating alias silently changes the room dimensions a saved audit was based
@@ -317,15 +319,36 @@ async def _generate_json(client, key, prompt, mime, data, context, max_edge=None
                              "responseMimeType": "application/json"},
     }
 
+    feature = "blueprint" if "blueprint" in str(context).lower() else "capture"
+    operation = str(context).strip().lower().replace(" ", "_") or "vision"
+    started = time.perf_counter()
+
     try:
         resp = await client.post(ENDPOINT, params={"key": key}, json=body)
     except httpx.HTTPError as exc:
+        await record_gemini_usage(
+            model=MODEL,
+            feature=feature,
+            operation=operation,
+            status="error",
+            duration_ms=int((time.perf_counter() - started) * 1000),
+        )
         raise CaptureFailed(f"Could not reach the vision service: {exc}") from exc
 
+    duration_ms = int((time.perf_counter() - started) * 1000)
+
     if resp.status_code == 400 and "API_KEY" in resp.text.upper():
+        await record_gemini_usage(
+            model=MODEL, feature=feature, operation=operation,
+            status="error", http_status=resp.status_code, duration_ms=duration_ms,
+        )
         raise CaptureUnavailable(
             "The Gemini API key was rejected. Check GEMINI_API_KEY in backend/.env.")
     if resp.status_code == 429:
+        await record_gemini_usage(
+            model=MODEL, feature=feature, operation=operation,
+            status="rate_limited", http_status=resp.status_code, duration_ms=duration_ms,
+        )
         # Quota and billing both land here. The key is fine; the project behind
         # it cannot serve the call, which is not something a retry fixes.
         raise CaptureUnavailable(
@@ -334,15 +357,37 @@ async def _generate_json(client, key, prompt, mime, data, context, max_edge=None
             f"https://ai.studio/projects, or enter the venue dimensions directly "
             f"in the Layout Editor.")
     if resp.status_code == 404:
+        await record_gemini_usage(
+            model=MODEL, feature=feature, operation=operation,
+            status="error", http_status=resp.status_code, duration_ms=duration_ms,
+        )
         raise CaptureUnavailable(
             f"Gemini no longer serves {MODEL} to this API key. Update MODEL in "
             f"backend/app/capture/gemini.py to a model the key can reach.")
     if resp.status_code != 200:
+        await record_gemini_usage(
+            model=MODEL, feature=feature, operation=operation,
+            status="error", http_status=resp.status_code, duration_ms=duration_ms,
+        )
         raise CaptureFailed(
             f"Vision service returned {resp.status_code}: {resp.text[:300]}")
 
+    payload = resp.json()
+    prompt_tokens, candidates_tokens, total_tokens = extract_token_usage(payload)
+    await record_gemini_usage(
+        model=MODEL,
+        feature=feature,
+        operation=operation,
+        status="success",
+        http_status=resp.status_code,
+        prompt_tokens=prompt_tokens,
+        candidates_tokens=candidates_tokens,
+        total_tokens=total_tokens,
+        duration_ms=duration_ms,
+    )
+
     try:
-        text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+        text = payload["candidates"][0]["content"]["parts"][0]["text"]
     except (KeyError, IndexError) as exc:
         raise CaptureFailed(f"Vision response for {context} had no content.") from exc
 

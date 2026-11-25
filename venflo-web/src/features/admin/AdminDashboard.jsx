@@ -3,8 +3,9 @@ import { useSelector, useDispatch } from 'react-redux';
 import { Link } from 'react-router-dom';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
-import { fetchPlatformHealth } from '../../store/adminSlice';
+import { fetchPlatformHealth, fetchGeminiUsage, updateAdminSettingsAsync } from '../../store/adminSlice';
 import PlatformHealthOverview from './PlatformHealthOverview';
+import GeminiUsageCard from './GeminiUsageCard';
 import { countLogsFromToday, eventsTodayLabel } from '../../utils/adminMetrics';
 
 function LivePill({ children, tone = 'green' }) {
@@ -25,7 +26,15 @@ const CARD_SHADOW = '0 1px 2px rgba(15,40,100,0.05), 0 8px 24px rgba(15,40,100,0
 
 export default function AdminDashboard() {
   const { users } = useSelector((state) => state.auth);
-  const { systemLogs, platformHealth, healthStatus, healthError } = useSelector((state) => state.admin);
+  const {
+    systemLogs,
+    platformHealth,
+    healthStatus,
+    healthError,
+    geminiUsage,
+    geminiUsageStatus,
+    geminiUsageError,
+  } = useSelector((state) => state.admin);
   const { fireCodeRules } = useSelector((state) => state.compliance);
   const dispatch = useDispatch();
   const dtPrefs = useDateTimePrefs();
@@ -80,6 +89,18 @@ export default function AdminDashboard() {
           </div>
         </div>
       </div>
+
+      {/* Gemini API Usage — consumed requests/tokens and optional remaining quota */}
+      <GeminiUsageCard
+        usage={geminiUsage}
+        status={geminiUsageStatus}
+        error={geminiUsageError}
+        onRefresh={() => dispatch(fetchGeminiUsage())}
+        onSaveLimits={async (limits) => {
+          await dispatch(updateAdminSettingsAsync(limits));
+          await dispatch(fetchGeminiUsage());
+        }}
+      />
 
       {/* Recent Critical Logs */}
       <div

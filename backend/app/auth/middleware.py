@@ -216,6 +216,8 @@ async def get_current_user(
 
     if request is not None:
         request.state.current_user = user
+    from app.gemini_usage import set_gemini_user_id
+    set_gemini_user_id(user.User_ID)
     return user
 
 

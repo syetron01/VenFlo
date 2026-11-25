@@ -11,6 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, update, delete, or_
 from app.models import User, SystemLog, FireCodeRule, FireCodeRuleVersion
 from app.auth.middleware import get_current_user, get_firebase_auth_module, require_admin
+from app.config import settings
+from app.gemini_usage import get_gemini_usage_summary, get_user_gemini_usage_summary
 from app.notifications.service import notify_regulatory_update
 from app.platform_health import run_platform_health_checks
 from app.system_log import write_log
@@ -244,6 +246,8 @@ _DEFAULT_ADMIN_SETTINGS = {
     "constraintViolationAlerts": True,
     "ipAllowlisting": False,
     "alertThreshold": {"severity": "critical", "count": 5, "window": "Per hour", "notify": "Email + In-app"},
+    "geminiDailyRequestLimit": settings.GEMINI_DAILY_REQUEST_LIMIT,
+    "geminiMonthlyTokenLimit": settings.GEMINI_MONTHLY_TOKEN_LIMIT,
 }
 
 # In-memory settings store — NOT persisted. Resets on restart and is not shared
@@ -282,6 +286,39 @@ async def platform_health(
     """
     response.headers["Cache-Control"] = "no-store"
     return await run_platform_health_checks(db)
+
+
+@router.get("/users/{user_id}/gemini-usage")
+async def user_gemini_usage(
+    user_id: int,
+    response: Response,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return Gemini API consumption for a single account (for the Audit Trail)."""
+    response.headers["Cache-Control"] = "no-store"
+    return await get_user_gemini_usage_summary(db, user_id)
+
+
+@router.get("/gemini-usage")
+async def gemini_usage(
+    response: Response,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return Gemini API consumed requests/tokens and optional remaining quota."""
+    response.headers["Cache-Control"] = "no-store"
+    daily_limit = _admin_settings_store.get("geminiDailyRequestLimit")
+    if daily_limit is None:
+        daily_limit = settings.GEMINI_DAILY_REQUEST_LIMIT
+    monthly_limit = _admin_settings_store.get("geminiMonthlyTokenLimit")
+    if monthly_limit is None:
+        monthly_limit = settings.GEMINI_MONTHLY_TOKEN_LIMIT
+    return await get_gemini_usage_summary(
+        db,
+        daily_request_limit=daily_limit,
+        monthly_token_limit=monthly_limit,
+    )
 
 
 # ========================================================================

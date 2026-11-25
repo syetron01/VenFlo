@@ -353,6 +353,8 @@ export const notificationApi = {
     }),
 
   remove: (id) => apiFetch(`/notifications/${id}`, { method: 'DELETE' }),
+
+  clearRead: () => apiFetch('/notifications/read', { method: 'DELETE' }),
 };
 
 // ================================================================
@@ -438,6 +440,10 @@ export const adminApi = {
   // slow-but-successful run is never aborted mid-probe.
   getPlatformHealth: () =>
     apiFetch('/admin/health', { signal: AbortSignal.timeout(PLATFORM_HEALTH_CLIENT_TIMEOUT_MS) }),
+
+  getGeminiUsage: () => apiFetch('/admin/gemini-usage'),
+
+  getUserGeminiUsage: (userId) => apiFetch(`/admin/users/${userId}/gemini-usage`),
 
   commitRule: (ruleId, newValue) =>
     apiFetch(`/admin/rules/${ruleId}`, { method: 'PUT', body: { new_value: newValue } }),

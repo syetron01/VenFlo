@@ -257,3 +257,55 @@ def test_upload_snap_method_and_delete_photo(monkeypatch):
     deleted = client.delete("/capture/projects/1/photos/Back-Right")
     assert deleted.status_code == 200
     assert "Back-Right" not in deleted.json()["capture"]["captured_corners"]
+
+
+def test_upload_accepts_octet_stream_and_image_jpg_alias(monkeypatch):
+    from app.capture import storage
+
+    img = np.full((600, 800, 3), 180, dtype=np.uint8)
+    ok, buf = cv2.imencode(".jpg", img)
+    assert ok
+    jpeg_bytes = buf.tobytes()
+
+    assert storage.resolve_content_type("application/octet-stream", "photo.jpg", jpeg_bytes) == "image/jpeg"
+    assert storage.resolve_content_type("image/jpg", "photo", jpeg_bytes) == "image/jpeg"
+    assert storage.resolve_content_type("application/octet-stream", "blob", jpeg_bytes) == "image/jpeg"
+
+    capture = SimpleNamespace(
+        Capture_ID=9, Capture_Method="Upload", Capture_Status="Pending Review",
+        Capture_RefLabel=None, Capture_RefLengthM=None, Capture_RefPixels=None,
+        Capture_RefImageWidth=None, Capture_RefEstimated=False,
+        Capture_RefCorner=None, Capture_DefaultHeightUsed=None,
+        Capture_ManualWalls={}, Capture_DerivedWidth=None,
+        Capture_DerivedHeight=None, Capture_GeneratedPolygon=None,
+        Capture_OverallConfidence=None, Capture_Diagnostics=None,
+    )
+    saved_photos = {}
+
+    async def fake_photos_for(_cap, _db):
+        return dict(saved_photos)
+
+    class FakeDB:
+        def add(self, row):
+            saved_photos[row.Photo_CornerLabel] = row
+
+        async def commit(self):
+            pass
+
+    monkeypatch.setattr(routes, "get_owned_project", AsyncMock(return_value=SimpleNamespace(Proj_ID=1)))
+    monkeypatch.setattr(routes, "_get_capture", AsyncMock(return_value=capture))
+    monkeypatch.setattr(routes, "_photos_for", fake_photos_for)
+    monkeypatch.setattr(routes.storage, "save", lambda pid, c, ct, data: f"/capture/media/project-{pid}/capture/{c.lower()}.jpg")
+
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1)
+    app.dependency_overrides[routes.get_db] = lambda: FakeDB()
+    client = TestClient(app)
+
+    res = client.post(
+        "/capture/projects/1/photos/Front-Left",
+        files={"file": ("wall.jpg", jpeg_bytes, "application/octet-stream")},
+    )
+    assert res.status_code == 200
+    assert "Front-Left" in res.json()["capture"]["captured_corners"]

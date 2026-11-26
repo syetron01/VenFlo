@@ -8,6 +8,7 @@ touch the database.
 
 import csv
 import io
+from datetime import datetime, timezone
 import json
 import logging
 from datetime import datetime, timezone
@@ -317,6 +318,125 @@ async def create_version(project, db, actor_id, note=None, *, initial=False,
     return row
 
 
+def _format_check_note(violations: list[dict], summary: dict) -> str:
+    score = summary.get("score")
+    score_text = f"{round(float(score))}%" if score is not None else "—"
+    count = len(violations or [])
+    findings = f"{count} finding{'s' if count != 1 else ''}" if count else "no findings"
+    return f"Compliance check ({score_text}, {findings})"
+
+
+async def ensure_initial_version(
+    project: Project,
+    db: AsyncSession,
+    commit: bool = True,
+) -> ProjectVersion:
+    """Backfill an initial v1 ProjectVersion row for legacy/unversioned projects."""
+    from app.compliance.router import load_engine_inputs
+
+    await db.execute(
+        select(Project.Proj_ID)
+        .where(Project.Proj_ID == project.Proj_ID)
+        .with_for_update()
+    )
+    existing = (await db.execute(
+        select(ProjectVersion)
+        .where(ProjectVersion.Proj_ID == project.Proj_ID)
+        .order_by(ProjectVersion.ProjV_Version.asc())
+        .limit(1)
+    )).scalar_one_or_none()
+    if existing is not None:
+        return existing
+
+    inputs = await load_engine_inputs(project.Proj_ID, db)
+    score = project.Proj_SafetyScore
+    summary = {"score": score} if score is not None else None
+    snapshot = build_snapshot(project, inputs, summary, None)
+    changes = (
+        f"Project created · Initial compliance ({round(float(score))}%)"
+        if score is not None
+        else "Project created"
+    )
+    row = ProjectVersion(
+        Proj_ID=project.Proj_ID,
+        ProjV_Version=1,
+        ProjV_SafetyCompliance=score,
+        ProjV_Changes=changes,
+        ProjV_Snapshot=snapshot,
+    )
+    project.Proj_Version = max(project.Proj_Version or 1, 1)
+    db.add(row)
+    if commit:
+        await db.commit()
+        await db.refresh(row)
+    else:
+        await db.flush()
+    return row
+
+
+async def record_compliance_version(
+    project: Project,
+    violations: list[dict],
+    summary: dict,
+    db: AsyncSession,
+) -> ProjectVersion:
+    """Ensure v1 exists and record/update version history on a compliance check."""
+    from app.compliance.router import load_engine_inputs
+
+    latest = (await db.execute(
+        select(ProjectVersion)
+        .where(ProjectVersion.Proj_ID == project.Proj_ID)
+        .order_by(ProjectVersion.ProjV_Version.desc())
+        .limit(1)
+    )).scalar_one_or_none()
+
+    inputs = await load_engine_inputs(project.Proj_ID, db)
+    status = summary.get("status")
+    snapshot = build_snapshot(project, inputs, summary, status)
+    score = summary.get("score")
+    check_note = _format_check_note(violations, summary)
+
+    if latest is None:
+        row = ProjectVersion(
+            Proj_ID=project.Proj_ID,
+            ProjV_Version=1,
+            ProjV_SafetyCompliance=score,
+            ProjV_Changes=f"Project created · {check_note}",
+            ProjV_Snapshot=snapshot,
+        )
+        project.Proj_Version = 1
+        db.add(row)
+        return row
+
+    if latest.ProjV_Version == 1 and latest.ProjV_SafetyCompliance is None:
+        latest.ProjV_SafetyCompliance = score
+        latest.ProjV_Snapshot = snapshot
+        base = (latest.ProjV_Changes or "Project created").strip()
+        latest.ProjV_Changes = f"{base} · {check_note}"
+        latest.ProjV_CreatedAt = datetime.now(timezone.utc)
+        project.Proj_Version = max(project.Proj_Version or 1, 1)
+        return latest
+
+    diffs = diff_snapshots(latest.ProjV_Snapshot, snapshot)
+    score_changed = latest.ProjV_SafetyCompliance != score
+    if diffs or score_changed:
+        next_number = next_version_number([latest.ProjV_Version])
+        row = ProjectVersion(
+            Proj_ID=project.Proj_ID,
+            ProjV_Version=next_number,
+            ProjV_SafetyCompliance=score,
+            ProjV_Changes=compose_changes(diffs, check_note),
+            ProjV_Snapshot=snapshot,
+        )
+        project.Proj_Version = next_number
+        db.add(row)
+        return row
+
+    latest.ProjV_Snapshot = snapshot
+    latest.ProjV_CreatedAt = datetime.now(timezone.utc)
+    return latest
+
+
 def custom_dimensions_from_snapshot(snapshot, existing_custom=None):
     """Build a Project.Proj_CustomDimensions payload from a frozen snapshot.
 
@@ -476,3 +596,122 @@ async def restore_version(project, version_number, db, actor_id):
     await db.commit()
     await db.refresh(row)
     return row
+
+
+def _format_check_note(violations: list[dict], summary: dict) -> str:
+    score = summary.get("score")
+    score_text = f"{round(float(score))}%" if score is not None else "—"
+    count = len(violations or [])
+    findings = f"{count} finding{'s' if count != 1 else ''}" if count else "no findings"
+    return f"Compliance check ({score_text}, {findings})"
+
+
+async def ensure_initial_version(
+    project: Project,
+    db: AsyncSession,
+    commit: bool = True,
+) -> ProjectVersion:
+    """Backfill an initial v1 ProjectVersion row for legacy/unversioned projects."""
+    from app.compliance.router import load_engine_inputs
+
+    await db.execute(
+        select(Project.Proj_ID)
+        .where(Project.Proj_ID == project.Proj_ID)
+        .with_for_update()
+    )
+    existing = (await db.execute(
+        select(ProjectVersion)
+        .where(ProjectVersion.Proj_ID == project.Proj_ID)
+        .order_by(ProjectVersion.ProjV_Version.asc())
+        .limit(1)
+    )).scalar_one_or_none()
+    if existing is not None:
+        return existing
+
+    inputs = await load_engine_inputs(project.Proj_ID, db)
+    score = project.Proj_SafetyScore
+    summary = {"score": score} if score is not None else None
+    snapshot = build_snapshot(project, inputs, summary, None)
+    changes = (
+        f"Project created · Initial compliance ({round(float(score))}%)"
+        if score is not None
+        else "Project created"
+    )
+    row = ProjectVersion(
+        Proj_ID=project.Proj_ID,
+        ProjV_Version=1,
+        ProjV_SafetyCompliance=score,
+        ProjV_Changes=changes,
+        ProjV_Snapshot=snapshot,
+    )
+    project.Proj_Version = max(project.Proj_Version or 1, 1)
+    db.add(row)
+    if commit:
+        await db.commit()
+        await db.refresh(row)
+    else:
+        await db.flush()
+    return row
+
+
+async def record_compliance_version(
+    project: Project,
+    violations: list[dict],
+    summary: dict,
+    db: AsyncSession,
+) -> ProjectVersion:
+    """Ensure v1 exists and record/update version history on a compliance check."""
+    from app.compliance.router import load_engine_inputs
+
+    latest = (await db.execute(
+        select(ProjectVersion)
+        .where(ProjectVersion.Proj_ID == project.Proj_ID)
+        .order_by(ProjectVersion.ProjV_Version.desc())
+        .limit(1)
+    )).scalar_one_or_none()
+
+    inputs = await load_engine_inputs(project.Proj_ID, db)
+    status = summary.get("status")
+    snapshot = build_snapshot(project, inputs, summary, status)
+    score = summary.get("score")
+    check_note = _format_check_note(violations, summary)
+
+    if latest is None:
+        row = ProjectVersion(
+            Proj_ID=project.Proj_ID,
+            ProjV_Version=1,
+            ProjV_SafetyCompliance=score,
+            ProjV_Changes=f"Project created · {check_note}",
+            ProjV_Snapshot=snapshot,
+        )
+        project.Proj_Version = 1
+        db.add(row)
+        return row
+
+    if latest.ProjV_Version == 1 and latest.ProjV_SafetyCompliance is None:
+        latest.ProjV_SafetyCompliance = score
+        latest.ProjV_Snapshot = snapshot
+        base = (latest.ProjV_Changes or "Project created").strip()
+        latest.ProjV_Changes = f"{base} · {check_note}"
+        latest.ProjV_CreatedAt = datetime.now(timezone.utc)
+        project.Proj_Version = max(project.Proj_Version or 1, 1)
+        return latest
+
+    diffs = diff_snapshots(latest.ProjV_Snapshot, snapshot)
+    score_changed = latest.ProjV_SafetyCompliance != score
+    if diffs or score_changed:
+        next_number = next_version_number([latest.ProjV_Version])
+        row = ProjectVersion(
+            Proj_ID=project.Proj_ID,
+            ProjV_Version=next_number,
+            ProjV_SafetyCompliance=score,
+            ProjV_Changes=compose_changes(diffs, check_note),
+            ProjV_Snapshot=snapshot,
+        )
+        project.Proj_Version = next_number
+        db.add(row)
+        return row
+
+    latest.ProjV_Snapshot = snapshot
+    latest.ProjV_CreatedAt = datetime.now(timezone.utc)
+    return latest

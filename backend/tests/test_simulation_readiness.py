@@ -113,3 +113,57 @@ def test_server_rechecks_layout_before_running_or_persisting(monkeypatch):
             current_user=SimpleNamespace(User_ID=1), db=SimpleNamespace(add=forbidden)))
     assert exc.value.status_code == 422
     assert "Fire Extinguisher Station blocks entrance d1" in exc.value.detail
+
+
+def test_critical_compliance_violations_mark_all_scenarios_unready():
+    inputs = {
+        **deepcopy(INPUTS),
+        "placements": [],
+        "critical_violations": [
+            {"id": 7, "description": "Exit aisle width below 1.2m minimum", "placement_id": 55}
+        ],
+    }
+    for readiness in scenarios(inputs).values():
+        assert readiness["ready"] is False
+        blocker = next(b for b in readiness["blockers"] if b["code"] == "critical_compliance_violations")
+        assert "1 unresolved critical compliance violation" in blocker["message"]
+        assert "Exit aisle width below 1.2m minimum" in blocker["message"]
+        assert blocker["asset_ids"] == [55]
+
+
+def test_server_blocks_run_when_unresolved_critical_violations_exist(monkeypatch):
+    inputs = {**deepcopy(INPUTS), "placements": [], "project": object()}
+
+    async def load(*args):
+        return inputs
+
+    async def owned(*args):
+        return inputs["project"]
+
+    def forbidden(*args):
+        pytest.fail("A project with unresolved critical violations must not run or persist")
+
+    class FakeScalars:
+        def all(self):
+            return [SimpleNamespace(Vltn_ID=9, Vltn_Description="Blocked fire exit clearance", Plcm_ID=88)]
+
+    class FakeResult:
+        def scalars(self):
+            return FakeScalars()
+
+    class FakeDB:
+        async def execute(self, stmt):
+            return FakeResult()
+
+        add = staticmethod(forbidden)
+
+    monkeypatch.setattr(router, "_load_simulation_inputs", load)
+    monkeypatch.setattr(router, "get_owned_project", owned)
+    monkeypatch.setattr(router, "_run_engine", forbidden)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(router.create_simulation(
+            14, SimulationCreate(Sim_EventPhase="Evacuation"),
+            current_user=SimpleNamespace(User_ID=1), db=FakeDB()))
+    assert exc.value.status_code == 422
+    assert "unresolved critical compliance violation" in exc.value.detail
+    assert "Blocked fire exit clearance" in exc.value.detail

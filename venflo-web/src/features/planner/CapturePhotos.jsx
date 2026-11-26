@@ -4,12 +4,28 @@ import { Btn, CaptureImg } from './captureUi';
 import { WALLS, wallPhotoUrl } from './captureFlow';
 import WebCameraModal from './WebCameraModal';
 
-const ACCEPTED_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const ACCEPTED_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/pjpeg', 'image/png', 'image/webp']);
+const MAX_UPLOAD_BYTES = 12 * 1024 * 1024;
 
 function isAcceptedImage(file) {
   if (!file) return false;
-  if (ACCEPTED_TYPES.has(file.type)) return true;
+  const type = (file.type || '').toLowerCase();
+  if (ACCEPTED_TYPES.has(type)) return true;
   return /\.(jpe?g|png|webp)$/i.test(file.name || '');
+}
+
+function validateImageFile(file) {
+  if (!file) return 'No file was selected.';
+  if (!isAcceptedImage(file)) {
+    return `Unsupported file "${file.name || 'image'}". Use a JPEG, PNG, or WebP photo.`;
+  }
+  if (file.size === 0) {
+    return `The selected file "${file.name || 'image'}" is empty.`;
+  }
+  if (file.size > MAX_UPLOAD_BYTES) {
+    return `Image "${file.name || 'photo'}" exceeds the 12 MB limit.`;
+  }
+  return null;
 }
 
 export default function CapturePhotos({
@@ -20,6 +36,7 @@ export default function CapturePhotos({
   onUpload,
   onDelete,
   onRefresh,
+  onError,
   onContinue,
   editorHref,
 }) {
@@ -71,8 +88,23 @@ export default function CapturePhotos({
 
   const uploadBatch = useCallback(
     async (files, method) => {
-      const valid = Array.from(files || []).filter(isAcceptedImage);
-      if (!valid.length || busy) return;
+      const list = Array.from(files || []);
+      if (!list.length || busy) return;
+      const valid = [];
+      let firstError = null;
+      for (const f of list) {
+        const err = validateImageFile(f);
+        if (err) {
+          if (!firstError) firstError = err;
+        } else {
+          valid.push(f);
+        }
+      }
+      if (!valid.length) {
+        if (firstError) onError?.(firstError);
+        return;
+      }
+      onError?.(firstError || null);
       if (valid.length === 1) {
         await uploadSingle(wall.key, valid[0], method);
         return;
@@ -88,7 +120,7 @@ export default function CapturePhotos({
         await uploadSingle(targets[i], valid[i], method);
       }
     },
-    [busy, capture?.captured_corners, uploadSingle, wall.key]
+    [busy, capture?.captured_corners, onError, uploadSingle, wall.key]
   );
 
   // Support pasting an image directly from the clipboard (Ctrl+V / Cmd+V).

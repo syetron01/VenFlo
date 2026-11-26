@@ -1,7 +1,8 @@
 import { Suspense, lazy, useEffect } from 'react';
-import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
-import { useDispatch } from 'react-redux';
+import { Routes, Route, Navigate, useNavigate, Link } from 'react-router-dom';
+import { useDispatch, useSelector } from 'react-redux';
 import { fetchProfile, logout } from './store/authSlice';
+import { fetchMaintenanceStatus } from './store/adminSlice';
 import { getToken, setTokenProvider, setUnauthorizedHandler } from './api/client';
 import { getFreshFirebaseToken } from './config/firebase';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -44,6 +45,8 @@ const AdminProfile = lazy(() => import('./features/admin/AdminProfile'));
 export default function App() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const currentUser = useSelector((state) => state.auth?.currentUser);
+  const maintenanceMode = useSelector((state) => Boolean(state.admin?.adminSettings?.maintenanceMode));
 
   // Restore session on refresh — if a token exists, fetch the user profile.
   useEffect(() => {
@@ -52,6 +55,15 @@ export default function App() {
       dispatch(fetchProfile());
     }
     return () => setTokenProvider(null);
+  }, [dispatch]);
+
+  // Poll public maintenance status on load and window focus so planner
+  // sessions see changes immediately without needing admin credentials.
+  useEffect(() => {
+    dispatch(fetchMaintenanceStatus());
+    const onFocus = () => dispatch(fetchMaintenanceStatus());
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
   }, [dispatch]);
 
   // Sign out on any 401. Previously a stale token produced per-request errors
@@ -69,6 +81,23 @@ export default function App() {
     <ErrorBoundary>
     <ThemeSync />
     <ToastViewport />
+    {maintenanceMode && (
+      <div
+        role="status"
+        className="flex flex-wrap items-center justify-center gap-2 border-b border-amber-300 bg-amber-50 px-4 py-2 text-center text-[12.5px] font-semibold text-amber-900"
+      >
+        <span>
+          {currentUser?.User_Type === 'admin'
+            ? 'Maintenance mode is active — planner access is currently blocked.'
+            : 'Scheduled maintenance is in progress. Planner access is temporarily unavailable.'}
+        </span>
+        {currentUser?.User_Type === 'admin' && (
+          <Link to="/admin/settings" className="underline hover:text-amber-950">
+            Manage in Settings
+          </Link>
+        )}
+      </div>
+    )}
     <Suspense fallback={<div className="flex min-h-[40vh] items-center justify-center text-sm text-venflo-text-soft">Loading…</div>}>
     <Routes>
       {/* Public */}

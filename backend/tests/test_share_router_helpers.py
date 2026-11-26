@@ -67,3 +67,121 @@ def test_removing_a_passcode_names_the_consequence():
 
 def test_no_op_update_says_so():
     assert passcode_change_detail(False, False).startswith("Passcode unchanged")
+
+
+def test_get_response_brief_handles_none_client_behind_proxy(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from app.share import router as share_router
+    from app.share.security import hash_passcode
+
+    link = SimpleNamespace(
+        Shrlk_ID=1,
+        Proj_ID=9,
+        Far_ID=None,
+        Shrlk_Token="tok-123",
+        Shrlk_PasscodeHash=hash_passcode("123456"),
+        Shrlk_IsActive=True,
+    )
+
+    async def fake_active(_token, _db):
+        return link
+
+    async def fake_build(_link, _db):
+        return {"venue": {"project_name": "Hall"}, "layout": {"placements": []}}
+
+    monkeypatch.setattr(share_router, "_active_link", fake_active)
+    monkeypatch.setattr(share_router, "_build_brief", fake_build)
+
+    req = SimpleNamespace(client=None, headers={})
+    res = asyncio.run(
+        share_router.get_response_brief(
+            "tok-123",
+            share_router.ShareUnlock(passcode="123456"),
+            req,
+            db=None,
+        )
+    )
+    assert res["venue"]["project_name"] == "Hall"
+
+
+def test_build_brief_handles_null_architecture_and_corrupt_report_payload(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from app.share import router as share_router
+
+    project = SimpleNamespace(
+        Proj_ID=9,
+        Proj_Name="Gala",
+        Proj_VenueName="Main Hall",
+        Proj_Occupancy=100,
+        Proj_OccupancyClass="A-2",
+        Proj_OccupancyClassConfirmed=True,
+        Proj_EventDate=None,
+        Proj_SafetyScore=88.0,
+        Proj_LastCheckedAt=None,
+    )
+    link = SimpleNamespace(Shrlk_ID=1, Proj_ID=9, Far_ID=77)
+    far = SimpleNamespace(
+        Far_ID=77,
+        Sim_ID=55,
+        Far_Payload="not-a-dict",
+        Far_Bottleneck=None,
+        Far_GeneratedAt=None,
+        Far_CrowdReachPercent=90.0,
+        Far_MaxCrowdCount=50,
+        Far_NearestExitDist=4.2,
+    )
+
+    async def fake_inputs(_pid, _db):
+        return {
+            "project": project,
+            "width": 20.0,
+            "height": 15.0,
+            "doors": [{"id": "d1", "type": "exit", "width": 1.2, "wall": "north", "x": 10, "y": 0}],
+            "windows": [],
+            "columns": [],
+            "partitions": [],
+            "boundary": {"architecture": None},
+            "placements": [],
+            "rules": {"Exit_Width_Min": {"value": 0.91}, "Occupant_Load_Factor": {"value": 1.4}},
+        }
+
+    def failing_evaluate(_pid, _inputs):
+        raise RuntimeError("transient engine failure")
+
+    class _Result:
+        def __init__(self, scalar=None, items=None):
+            self._scalar = scalar
+            self._items = items or []
+
+        def scalar_one_or_none(self):
+            return self._scalar
+
+        def scalars(self):
+            return SimpleNamespace(all=lambda: self._items)
+
+        def all(self):
+            return self._items
+
+    class _FakeDB:
+        def __init__(self):
+            self.idx = 0
+
+        async def execute(self, _stmt):
+            self.idx += 1
+            if self.idx == 1:
+                return _Result(scalar=far)  # FlowAnalyticsReport
+            if self.idx == 2:
+                return _Result(scalar=SimpleNamespace(Sim_EventPhase="Evacuation"))  # SimulationRun
+            return _Result()  # legend, artwork, violations
+
+    monkeypatch.setattr(share_router, "_load_engine_inputs", fake_inputs)
+    monkeypatch.setattr(share_router, "evaluate_layout", failing_evaluate)
+    monkeypatch.setattr(share_router, "load_run_payload", lambda *_a: (_ for _ in ()).throw(ValueError("corrupt")))
+
+    brief = asyncio.run(share_router._build_brief(link, _FakeDB()))
+    assert brief["venue"]["project_name"] == "Gala"
+    assert brief["density"] is None
+    assert brief["egress_route"] is None
+    assert brief["evacuation"]["has_simulation"] is True

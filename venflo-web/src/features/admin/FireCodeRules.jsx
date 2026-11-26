@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { rollbackRule, fetchRules } from '../../store/complianceSlice';
+import { fetchRules } from '../../store/complianceSlice';
 import { commitRulesAsync, rollbackRuleAsync } from '../../store/adminSlice';
 import { fetchNotifications } from '../../store/notificationSlice';
 import { formatDate } from '../../utils/datetime';
@@ -34,6 +34,11 @@ export default function FireCodeRules() {
   const [historyPage,setHistoryPage]=useState(1);
   const [committing, setCommitting] = useState(false);
   const [commitError, setCommitError] = useState('');
+  const [rollingBack, setRollingBack] = useState(false);
+  const [rollbackError, setRollbackError] = useState('');
+  const [selectedRollbackIds, setSelectedRollbackIds] = useState([]);
+
+  const rollbackableRules = fireCodeRules.filter((r) => (r.Frcode_Version ?? 1) > 1);
 
   /* Frcode_ID is an API integer; Object.entries gives string keys, so both
      sides have to be compared as strings or the review list is always empty
@@ -84,14 +89,53 @@ export default function FireCodeRules() {
     }
   };
 
+  const openRollbackModal = () => {
+    setRollbackError('');
+    setSelectedRollbackIds(rollbackableRules.map((r) => r.Frcode_ID));
+    setShowRollbackModal(true);
+  };
+
+  const toggleRollbackId = (ruleId) => {
+    setSelectedRollbackIds((prev) =>
+      prev.includes(ruleId) ? prev.filter((id) => id !== ruleId) : [...prev, ruleId]
+    );
+  };
+
   const handleConfirmRollback = async () => {
-    dispatch(rollbackRule({ ruleId: fireCodeRules[0]?.Frcode_ID }));
-    try {
-      await dispatch(rollbackRuleAsync(fireCodeRules[0]?.Frcode_ID)).unwrap();
-    } catch {
-      /* API offline */
+    if (rollingBack || selectedRollbackIds.length === 0) return;
+    setRollingBack(true);
+    setRollbackError('');
+    const succeeded = [];
+    const failed = [];
+    for (const ruleId of selectedRollbackIds) {
+      try {
+        await dispatch(rollbackRuleAsync(ruleId)).unwrap();
+        succeeded.push(ruleId);
+      } catch (err) {
+        const title = fireCodeRules.find((r) => r.Frcode_ID === ruleId)?.Frcode_Title || `Rule #${ruleId}`;
+        const msg = typeof err === 'string' ? err : err?.message || 'Rollback failed.';
+        failed.push(`${title}: ${msg}`);
+      }
     }
-    setShowRollbackModal(false);
+    try {
+      if (succeeded.length > 0) {
+        await dispatch(fetchRules());
+        setStagedChanges({});
+        setDrafts({});
+        toast.success(
+          `Rolled back ${succeeded.length} rule${succeeded.length === 1 ? '' : 's'} to the previous version.`
+        );
+      }
+      if (failed.length > 0) {
+        const errMsg = failed.join(' · ');
+        setRollbackError(errMsg);
+        toast.error(errMsg);
+      } else {
+        setShowRollbackModal(false);
+      }
+    } finally {
+      setRollingBack(false);
+    }
   };
 
   const formatUnit = (rule) => {
@@ -128,7 +172,7 @@ export default function FireCodeRules() {
               className="rounded-full bg-venflo-blue px-4 py-2.5 text-[12px] font-semibold text-white transition-colors hover:bg-venflo-blue-light focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
               View History
             </button>
-            <button onClick={() => setShowRollbackModal(true)}
+            <button onClick={openRollbackModal}
               className="rounded-full bg-venflo-red px-4 py-2.5 text-[12px] font-semibold text-white transition-colors hover:bg-red-700 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
               Rollback to Previous Version
             </button>
@@ -321,20 +365,64 @@ export default function FireCodeRules() {
 
       {/* Rollback modal */}
       {showRollbackModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(14,23,64,0.55)' }} onClick={() => setShowRollbackModal(false)}>
-          <div className="bg-white rounded-xl w-[480px]" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(14,23,64,0.55)' }} onClick={() => !rollingBack && setShowRollbackModal(false)}>
+          <div role="dialog" aria-modal="true" aria-label="Rollback to Previous Version" className="bg-white rounded-xl w-[500px] max-w-[95vw]" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between p-5 border-b border-venflo-border">
               <h3 className="text-[15px] font-bold text-venflo-red">Rollback to Previous Version</h3>
-              <button onClick={() => setShowRollbackModal(false)} className="text-venflo-text-soft">✕</button>
+              <button onClick={() => !rollingBack && setShowRollbackModal(false)} disabled={rollingBack} className="text-venflo-text-soft disabled:opacity-50">✕</button>
             </div>
-            <div className="p-5">
-              <div className="bg-venflo-red-tint border border-[#F3C9C9] rounded-lg p-4 text-[12.5px] text-venflo-red leading-relaxed">
-                You&apos;re about to revert from <strong>v4.2</strong> to <strong>v4.1</strong>. All parameters will be restored to their prior values and 24 live projects will be re-validated immediately. This takes effect instantly and cannot be undone.
-              </div>
+            <div className="p-5 space-y-3">
+              {rollbackableRules.length === 0 ? (
+                <div className="rounded-lg border border-venflo-border bg-[#F7F8FC] p-4 text-[12.5px] text-venflo-text-soft leading-relaxed">
+                  No rules have a previous version to roll back to yet. Commit a rule change first to create a version checkpoint.
+                </div>
+              ) : (
+                <>
+                  <div className="bg-venflo-red-tint border border-[#F3C9C9] rounded-lg p-3.5 text-[12.5px] text-venflo-red leading-relaxed">
+                    Select the rule(s) to revert to their previous committed value. This takes effect immediately across compliance checks.
+                  </div>
+                  <div className="max-h-56 overflow-y-auto divide-y divide-venflo-border rounded-lg border border-venflo-border">
+                    {rollbackableRules.map((rule) => {
+                      const checked = selectedRollbackIds.includes(rule.Frcode_ID);
+                      return (
+                        <label
+                          key={rule.Frcode_ID}
+                          className="flex cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 text-[12.5px] hover:bg-[#F7F8FC]"
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={rollingBack}
+                              onChange={() => toggleRollbackId(rule.Frcode_ID)}
+                              className="h-3.5 w-3.5 accent-venflo-red"
+                            />
+                            <span className="truncate font-semibold text-venflo-gray-900">{rule.Frcode_Title}</span>
+                          </span>
+                          <span className="shrink-0 text-[11px] font-semibold text-venflo-text-soft">
+                            v{rule.Frcode_Version} → v{rule.Frcode_Version - 1}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+              {rollbackError && (
+                <div role="alert" className="bg-venflo-red-tint border border-[#F3C9C9] rounded-lg p-3.5 text-[12px] text-venflo-red leading-relaxed">
+                  {rollbackError}
+                </div>
+              )}
             </div>
             <div className="p-5 border-t border-venflo-border flex justify-end gap-3">
-              <button onClick={() => setShowRollbackModal(false)} className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC]">Cancel</button>
-              <button onClick={handleConfirmRollback} className="px-5 py-2 bg-venflo-red text-white rounded-lg text-[12px] font-bold hover:bg-red-700">Confirm Rollback</button>
+              <button onClick={() => setShowRollbackModal(false)} disabled={rollingBack} className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC] disabled:opacity-50">Cancel</button>
+              <button
+                onClick={handleConfirmRollback}
+                disabled={rollingBack || selectedRollbackIds.length === 0}
+                className="px-5 py-2 bg-venflo-red text-white rounded-lg text-[12px] font-bold hover:bg-red-700 disabled:opacity-50"
+              >
+                {rollingBack ? 'Rolling back…' : 'Confirm Rollback'}
+              </button>
             </div>
           </div>
         </div>

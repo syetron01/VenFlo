@@ -73,10 +73,13 @@ class TokenResponse(BaseModel):
 # ---- Auth capabilities ----
 @router.get("/config")
 async def auth_config():
-    """Report which authentication modes are active on this server."""
+    """Report which authentication modes and system status flags are active."""
+    from app.admin.router import get_maintenance_mode
+
     return {
         "firebase_enabled": is_firebase_configured(),
         "dev_login_enabled": settings.ENV != "production",
+        "maintenance_mode": get_maintenance_mode(),
     }
 
 

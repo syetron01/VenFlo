@@ -1361,6 +1361,10 @@ async def _persist_check(proj_id, violations, summary, db):
     auto-resolve leaves exactly the same stored state as one checked by hand.
     """
     rows = await apply_check_state(proj_id, violations, summary, db)
+    project = await db.get(Project, proj_id)
+    if project is not None:
+        from app.versions import record_compliance_version
+        await record_compliance_version(project, violations, summary, db)
     await db.commit()
     # A row can only vanish from here if something bypassed the project lock
     # (a manual DELETE during the check). That is not a reason to 500 a check

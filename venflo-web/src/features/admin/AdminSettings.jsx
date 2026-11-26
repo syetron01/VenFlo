@@ -1,7 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { updateAdminSettings, toggleMaintenanceMode, fetchPlatformHealth } from '../../store/adminSlice';
-import { adminApi } from '../../api/endpoints';
+import { fetchAdminSettings, updateAdminSettingsAsync, fetchPlatformHealth } from '../../store/adminSlice';
 import PlatformHealthPanel from './PlatformHealthPanel';
 import { Link } from 'react-router-dom';
 import { toast } from '../../utils/toast';
@@ -20,11 +19,38 @@ export default function AdminSettings() {
   const dispatch = useDispatch();
   const { adminSettings, platformHealth, healthStatus, healthError } = useSelector((state) => state.admin);
   const [showRotateKeys, setShowRotateKeys] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
 
-  const handleChange = (key, value) => {
-    dispatch(updateAdminSettings({ [key]: value }));
-    adminApi.updateSettings({ [key]: value }).catch(() => {});
-    toast.success('Settings saved successfully.');
+  useEffect(() => {
+    dispatch(fetchAdminSettings());
+  }, [dispatch]);
+
+  const handleChange = async (key, value) => {
+    setSavingSettings(true);
+    try {
+      await dispatch(updateAdminSettingsAsync({ [key]: value })).unwrap();
+      toast.success(
+        key === 'maintenanceMode'
+          ? (value ? 'Maintenance mode enabled — planner access is now blocked.' : 'Maintenance mode disabled — planner access restored.')
+          : 'Settings saved successfully.'
+      );
+    } catch (err) {
+      toast.error(err || 'Could not save settings. Please try again.');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleSaveAll = async () => {
+    setSavingSettings(true);
+    try {
+      await dispatch(updateAdminSettingsAsync(adminSettings)).unwrap();
+      toast.success('Settings saved successfully.');
+    } catch (err) {
+      toast.error(err || 'Could not save settings. Please try again.');
+    } finally {
+      setSavingSettings(false);
+    }
   };
 
   return (
@@ -35,9 +61,9 @@ export default function AdminSettings() {
           <h1 className="text-[22px] font-bold text-venflo-gray-900" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Admin Settings</h1>
           <p className="text-[13px] text-venflo-text-soft mt-0.5">Configuration Suite — system-wide preferences, engine health, and safeguards.</p>
         </div>
-        <button onClick={() => toast.success('Settings saved successfully.')}
-          className="rounded-full bg-venflo-blue px-6 py-2.5 text-[13px] font-semibold text-white hover:bg-venflo-blue-light transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
-          Save Changes
+        <button onClick={handleSaveAll} disabled={savingSettings}
+          className="rounded-full bg-venflo-blue px-6 py-2.5 text-[13px] font-semibold text-white hover:bg-venflo-blue-light transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 disabled:opacity-50">
+          {savingSettings ? 'Saving…' : 'Save Changes'}
         </button>
       </div>
 
@@ -100,7 +126,11 @@ export default function AdminSettings() {
             <p className="text-[13px] font-semibold text-venflo-gray-900">Maintenance Mode Banner</p>
             <p className="text-[11.5px] text-venflo-text-soft">Shows a banner and blocks planner access.</p>
           </div>
-          <ToggleSwitch checked={adminSettings.maintenanceMode} onChange={() => dispatch(toggleMaintenanceMode())} />
+          <ToggleSwitch
+            checked={Boolean(adminSettings.maintenanceMode)}
+            disabled={savingSettings}
+            onChange={() => handleChange('maintenanceMode', !adminSettings.maintenanceMode)}
+          />
         </div>
         </div>
       </div>

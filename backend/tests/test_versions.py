@@ -374,3 +374,131 @@ class TestRestoreVersion:
         with pytest.raises(HTTPException) as exc:
             asyncio.run(restore_version(proj, 1, db, actor_id=9))
         assert exc.value.status_code == 422
+
+
+class TestComplianceVersionHistory:
+    def _fake_db(self, existing_rows):
+        rows = list(existing_rows)
+
+        class _Result:
+            def __init__(self, row):
+                self._row = row
+
+            def scalar_one_or_none(self):
+                return self._row
+
+        class _FakeDB:
+            def __init__(self):
+                self.added = []
+                self.committed = False
+                self.calls = 0
+
+            async def execute(self, stmt):
+                self.calls += 1
+                if "with_for_update" in str(stmt).lower() or self.calls == 1 and "projectversion" not in str(stmt).lower():
+                    return _Result(None)
+                ordered = sorted(rows, key=lambda r: r.ProjV_Version, reverse=True)
+                return _Result(ordered[0] if ordered else None)
+
+            def add(self, obj):
+                rows.append(obj)
+                self.added.append(obj)
+
+            async def flush(self):
+                pass
+
+            async def commit(self):
+                self.committed = True
+
+            async def refresh(self, obj):
+                return obj
+
+        return _FakeDB(), rows
+
+    def test_ensure_initial_version_backfills_v1_when_missing(self, monkeypatch):
+        import asyncio
+        from app.compliance import router as compliance_router
+        from app.models import ProjectVersion
+        from app.versions import ensure_initial_version
+
+        proj = project(Proj_ID=12, Proj_Version=1, Proj_SafetyScore=88.0)
+
+        async def fake_inputs(_pid, _db):
+            return {
+                "project": proj,
+                "width": 20.0,
+                "height": 15.0,
+                "doors": [],
+                "windows": [],
+                "occupancy": 100,
+                "occupancy_class": "A-2",
+                "placements": [],
+            }
+
+        monkeypatch.setattr(compliance_router, "load_engine_inputs", fake_inputs)
+        db, _ = self._fake_db([])
+        row = asyncio.run(ensure_initial_version(proj, db))
+        assert isinstance(row, ProjectVersion)
+        assert row.ProjV_Version == 1
+        assert row.ProjV_SafetyCompliance == 88.0
+        assert db.committed is True
+
+    def test_record_compliance_version_updates_v1_then_creates_v2_on_change(self, monkeypatch):
+        import asyncio
+        from app.compliance import router as compliance_router
+        from app.models import ProjectVersion
+        from app.versions import record_compliance_version
+
+        proj = project(Proj_ID=15, Proj_Version=1, Proj_SafetyScore=None)
+        v1 = ProjectVersion(
+            Proj_ID=15,
+            ProjV_Version=1,
+            ProjV_SafetyCompliance=None,
+            ProjV_Changes="Project created",
+            ProjV_Snapshot=build_snapshot(proj, {
+                "project": proj, "width": 20.0, "height": 15.0,
+                "doors": [], "windows": [], "occupancy": 100, "placements": [],
+            }, None, None),
+        )
+
+        async def fake_inputs(_pid, _db):
+            return {
+                "project": proj, "width": 20.0, "height": 15.0,
+                "doors": [], "windows": [], "occupancy": 100,
+                "occupancy_class": "A-2", "placements": [],
+            }
+
+        monkeypatch.setattr(compliance_router, "load_engine_inputs", fake_inputs)
+        db, rows = self._fake_db([v1])
+
+        # First compliance check populates v1 instead of leaving v1 unmeasured.
+        asyncio.run(record_compliance_version(
+            proj,
+            [{"Vltn_Severity": "warning"}],
+            {"score": 82.0, "status": "warning"},
+            db,
+        ))
+        assert len(rows) == 1
+        assert v1.ProjV_SafetyCompliance == 82.0
+        assert "Compliance check (82%, 1 finding)" in v1.ProjV_Changes
+
+        # Second check with identical layout and score stays idempotent.
+        asyncio.run(record_compliance_version(
+            proj,
+            [{"Vltn_Severity": "warning"}],
+            {"score": 82.0, "status": "warning"},
+            db,
+        ))
+        assert len(rows) == 1
+
+        # Third check with a new score creates v2.
+        v2 = asyncio.run(record_compliance_version(
+            proj,
+            [],
+            {"score": 100.0, "status": "safe"},
+            db,
+        ))
+        assert len(rows) == 2
+        assert v2.ProjV_Version == 2
+        assert v2.ProjV_SafetyCompliance == 100.0
+        assert proj.Proj_Version == 2

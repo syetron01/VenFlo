@@ -45,7 +45,10 @@ async def list_projects(
     if status_filter:
         query = query.where(Project.Proj_Status == status_filter)
     if search:
-        query = query.where(Project.Proj_Name.ilike(f"%{search}%"))
+        pattern = f"%{search}%"
+        query = query.where(
+            (Project.Proj_Name.ilike(pattern)) | (Project.Proj_VenueName.ilike(pattern))
+        )
 
     count_q = select(func.count()).select_from(query.subquery())
     total = (await db.execute(count_q)).scalar() or 0
@@ -262,13 +265,17 @@ async def get_project_stats(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    await _get_owned_project(proj_id, current_user.User_ID, db)
+    project = await _get_owned_project(proj_id, current_user.User_ID, db)
     result = await db.execute(
         select(ProjectVersion)
         .where(ProjectVersion.Proj_ID == proj_id)
         .order_by(ProjectVersion.ProjV_Version.asc())
     )
     versions = result.scalars().all()
+    if not versions:
+        from app.versions import ensure_initial_version
+        v1 = await ensure_initial_version(project, db)
+        versions = [v1]
     return [_version_to_response(v) for v in versions]
 
 
@@ -358,14 +365,17 @@ async def export_project_versions(
 ):
     """CSV of the version history. Premium only — the KB's historical
     analytics are a paid journey, and the mobile export is gated the same."""
-    from app.versions import versions_to_csv
+    from app.versions import ensure_initial_version, versions_to_csv
 
-    await _get_owned_project(proj_id, current_user.User_ID, db)
+    project = await _get_owned_project(proj_id, current_user.User_ID, db)
     rows = (await db.execute(
         select(ProjectVersion)
         .where(ProjectVersion.Proj_ID == proj_id)
         .order_by(ProjectVersion.ProjV_Version.asc())
     )).scalars().all()
+    if not rows:
+        v1 = await ensure_initial_version(project, db)
+        rows = [v1]
     return Response(
         content=versions_to_csv(rows),
         media_type="text/csv",

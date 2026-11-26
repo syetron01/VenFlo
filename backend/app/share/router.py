@@ -20,11 +20,14 @@ Security posture for the public routes:
   * /meta reveals only whether a passcode is needed — never the venue or plan
 """
 
+import logging
 import math
 import re
 import anyio
 from app.venue_geometry import structural_floor
 from datetime import datetime, timezone
+
+logger = logging.getLogger("share")
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
@@ -260,6 +263,27 @@ async def get_share_meta(token: str, db: AsyncSession = Depends(get_db)):
     return {"requires_passcode": link.Shrlk_PasscodeHash is not None}
 
 
+def _client_ip(request: Request) -> str:
+    """Resolve client IP safely when behind a reverse proxy or when request.client is None."""
+    headers = getattr(request, "headers", None)
+    forwarded = headers.get("x-forwarded-for") if headers else None
+    if forwarded:
+        first = str(forwarded).split(",")[0].strip()
+        if first:
+            return first
+    client = getattr(request, "client", None)
+    host = getattr(client, "host", None) if client is not None else None
+    return host or "unknown"
+
+
+def _safe_float(value, default: float | None = None) -> float | None:
+    try:
+        num = float(value)
+        return num if math.isfinite(num) else default
+    except (TypeError, ValueError):
+        return default
+
+
 @router.post("/{token}/brief")
 async def get_response_brief(
     token: str,
@@ -275,7 +299,7 @@ async def get_response_brief(
     link = await _active_link(token, db)
 
     if link.Shrlk_PasscodeHash is not None:
-        key = f"{token}:{request.client.host}"
+        key = f"{token}:{_client_ip(request)}"
         wait = throttle.retry_after(key)
         if wait is not None:
             raise HTTPException(
@@ -319,20 +343,29 @@ async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
     """
     proj_id = link.Proj_ID
     inputs = await _load_engine_inputs(proj_id, db)
-    project: Project = inputs["project"]
-    width, height = inputs["width"], inputs["height"]
-    doors = inputs["doors"]
+    project: Project | None = inputs.get("project")
+    if project is None:
+        raise HTTPException(status_code=404, detail="This link is not valid or has been revoked.")
+    width = _safe_float(inputs.get("width"), 0.0) or 0.0
+    height = _safe_float(inputs.get("height"), 0.0) or 0.0
+    doors = inputs.get("doors") or []
+    rules = inputs.get("rules") or {}
 
     # ---- exits: coordinates + code compliance per opening
-    exit_rule_val = inputs["rules"].get("Exit_Width_Min")
-    min_exit_width = float(exit_rule_val["value"]) if exit_rule_val else 0.91
+    exit_rule_val = rules.get("Exit_Width_Min")
+    min_exit_width = _safe_float(exit_rule_val.get("value") if isinstance(exit_rule_val, dict) else None, 0.91) or 0.91
 
     exits = []
     for door in doors:
+        if not isinstance(door, dict):
+            continue
         if str(door.get("type", "")).lower() not in ("entrance", "exit"):
             continue
-        cx, cy = _door_center(door, width, height)
-        door_width = float(door.get("width") or 0.0)
+        try:
+            cx, cy = _door_center(door, width, height)
+        except Exception:
+            cx, cy = 0.0, 0.0
+        door_width = _safe_float(door.get("width"), 0.0) or 0.0
         exits.append({
             "id": door.get("id"),
             "wall": door.get("wall"),
@@ -346,17 +379,30 @@ async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
         })
 
     # ---- occupant load against the code maximum
-    occupancy = int(project.Proj_Occupancy or 0)
-    floor_area = structural_floor(width, height, inputs.get("boundary"), inputs.get("columns"), inputs.get("partitions")).area
+    occupancy = int(_safe_float(project.Proj_Occupancy, 0) or 0)
+    try:
+        floor_area = float(structural_floor(
+            width, height, inputs.get("boundary"), inputs.get("columns"), inputs.get("partitions")
+        ).area)
+    except Exception:
+        logger.warning("share brief: structural_floor failed for project %s; using width*height", proj_id)
+        floor_area = max(0.0, width * height)
     load_factor = None
     occ_class = normalize_occupancy_class(project.Proj_OccupancyClass)
     confirmed = bool(getattr(project, "Proj_OccupancyClassConfirmed", False)) if occ_class else False
     if occ_class:
-        lf = inputs["rules"].get("Occupant_Load_Factor")
-        if lf:
-            load_factor = float(lf["value"])
+        lf = rules.get("Occupant_Load_Factor")
+        parsed_lf = _safe_float(lf.get("value") if isinstance(lf, dict) else None, None)
+        if parsed_lf is not None and parsed_lf > 0:
+            load_factor = parsed_lf
     max_occupancy = int(floor_area / load_factor) if (load_factor and confirmed) else None
-    active_spaces = [s for s in (inputs.get('boundary') or {}).get('architecture', {}).get('spaces', []) if s.get('active') and s.get('use') != 'outdoor']
+    boundary = inputs.get("boundary")
+    arch = boundary.get("architecture") if isinstance(boundary, dict) else None
+    raw_spaces = arch.get("spaces") if isinstance(arch, dict) else None
+    active_spaces = [
+        s for s in (raw_spaces if isinstance(raw_spaces, list) else [])
+        if isinstance(s, dict) and s.get("active") and s.get("use") != "outdoor"
+    ]
     multi_space = len(active_spaces) > 1
     if multi_space:
         max_occupancy = None
@@ -372,9 +418,15 @@ async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
     evacuation = await _evacuation_summary(link, db, far=far)
 
     # ---- live egress route, frozen density grid, read-only item counts
-    _, engine_summary = await anyio.to_thread.run_sync(evaluate_layout, proj_id, inputs)
+    try:
+        _, engine_summary = await anyio.to_thread.run_sync(evaluate_layout, proj_id, inputs)
+        if not isinstance(engine_summary, dict):
+            engine_summary = {}
+    except Exception:
+        logger.warning("share brief: evaluate_layout failed for project %s", proj_id, exc_info=True)
+        engine_summary = {}
     density = await _density_grid(link, db, far=far)
-    legend = await _legend_summary(proj_id, inputs["placements"], len(exits), db)
+    legend = await _legend_summary(proj_id, inputs.get("placements") or [], len(exits), db)
     # Artwork is served through the authorized brief, independently of engines.
     artwork_result = await db.execute(
         select(Asset).join(AssetPlacement, AssetPlacement.Asset_ID == Asset.Asset_ID)
@@ -441,7 +493,7 @@ async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
         "density": density,
         "legend": legend,
         "compliance": {
-            "safety_score": project.Proj_SafetyScore,
+            "safety_score": _safe_float(project.Proj_SafetyScore, None),
             "last_checked_at": project.Proj_LastCheckedAt.isoformat()
             if project.Proj_LastCheckedAt else None,
             "unresolved_total": len(violations),
@@ -498,9 +550,9 @@ async def _evacuation_summary(link: SharedLink, db: AsyncSession, far: FlowAnaly
         "rset_display": "Not measured",
         "phase": sim.Sim_EventPhase if sim else None,
         "simulated_at": far.Far_GeneratedAt.isoformat() if far.Far_GeneratedAt else None,
-        "crowd_reach_percent": far.Far_CrowdReachPercent,
+        "crowd_reach_percent": _safe_float(far.Far_CrowdReachPercent, None),
         "max_crowd_count": far.Far_MaxCrowdCount,
-        "avg_distance_to_exit_m": far.Far_NearestExitDist,
+        "avg_distance_to_exit_m": _safe_float(far.Far_NearestExitDist, None),
         "bottleneck": bottleneck,
         # ASET is a placeholder linear function of floor area, not a fire
         # model (see SIMULATION-ENGINE.md). It is deliberately NOT included:
@@ -543,7 +595,13 @@ def declared_seats(rules_rows: list[tuple]) -> int:
     An upper bound on the room's chair count: the simulation dedups seats that
     overlap at run time, which a read-only legend does not attempt.
     """
-    return sum(parse_behavior_rules(raw, name)["seats"] for raw, name in rules_rows)
+    total = 0
+    for raw, name in rules_rows:
+        try:
+            total += int((parse_behavior_rules(raw, name) or {}).get("seats") or 0)
+        except Exception:
+            continue
+    return total
 
 
 async def _legend_summary(proj_id: int, placements: list[dict],
@@ -573,9 +631,18 @@ async def _density_grid(link: SharedLink, db: AsyncSession, far: FlowAnalyticsRe
         far = result.scalar_one_or_none()
     if far is None:
         return None
-    payload = await anyio.to_thread.run_sync(load_run_payload, far.Sim_ID, far.Far_Payload)
+    try:
+        payload = await anyio.to_thread.run_sync(load_run_payload, far.Sim_ID, getattr(far, "Far_Payload", None))
+    except Exception:
+        logger.warning("share brief: failed loading payload for run %s", getattr(far, "Sim_ID", None), exc_info=True)
+        return None
+    if not isinstance(payload, dict):
+        return None
     heatmap = payload.get("heatmap")
-    if not heatmap or len(heatmap.get("grid") or []) > MAX_DENSITY_CELLS:
+    if not isinstance(heatmap, dict):
+        return None
+    grid = heatmap.get("grid")
+    if not isinstance(grid, (list, tuple)) or not grid or len(grid) > MAX_DENSITY_CELLS:
         return None
     return heatmap
 

@@ -2,7 +2,7 @@ import { useState, useMemo, useRef, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { Link } from 'react-router-dom';
 import {
-  deleteProjectAsync, duplicateProjectAsync, updateProjectAsync,
+  deleteProjectAsync, duplicateProjectAsync, fetchProjects, updateProjectAsync,
 } from '../../store/projectSlice';
 import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
@@ -192,6 +192,10 @@ export default function ProjectList() {
   const [editing, setEditing] = useState(null);      // project open in the edit modal
   const [viewingVersions, setViewingVersions] = useState(null); // project open in the version modal
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    dispatch(fetchProjects());
+  }, [dispatch]);
 
   const userProjects = useMemo(
     () => projects.filter((p) => p.Proj_UserID === currentUser?.User_ID),

@@ -6,6 +6,7 @@ import { fetchProjects } from '../store/projectSlice';
 import { fetchAssets, fetchVenueTypes } from '../store/assetSlice';
 import { fetchRules } from '../store/complianceSlice';
 import { fetchNotifications } from '../store/notificationSlice';
+import { fetchMaintenanceStatus } from '../store/adminSlice';
 import ProjectLive from '../components/ProjectLive';
 import { connectRules } from '../utils/rulesLive';
 import PlannerSidebar from './PlannerSidebar';
@@ -98,6 +99,7 @@ export default function PlannerLayout() {
   const { currentUser } = useSelector((state) => state.auth);
   const { notifications } = useSelector((state) => state.notifications);
   const { projects } = useSelector((state) => state.projects);
+  const maintenanceMode = useSelector((state) => Boolean(state.admin?.adminSettings?.maintenanceMode));
   const userUnread = notifications.filter((n) => !n.Notif_IsRead && n.Notif_UserID === currentUser?.User_ID);
   const unreadCount = userUnread.length;
   const hasUrgentUnread = userUnread.some(
@@ -201,6 +203,38 @@ export default function PlannerLayout() {
     }
     setCollapsed((value) => !value);
   };
+
+  if (maintenanceMode) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F7F9FC] p-6">
+        <div role="alert" className="w-full max-w-md rounded-2xl border border-amber-200 bg-white p-8 text-center shadow-sm">
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-amber-700 text-xl font-bold">
+            !
+          </div>
+          <h1 className="text-[20px] font-bold text-venflo-blue-dark">Scheduled Maintenance</h1>
+          <p className="mt-2 text-[13.5px] leading-relaxed text-venflo-text-soft">
+            VenFlo planner tools are temporarily offline while administrators complete system maintenance. Your saved layouts and compliance data remain safe.
+          </p>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => dispatch(fetchMaintenanceStatus())}
+              className="rounded-full bg-venflo-blue px-5 py-2.5 text-[13px] font-semibold text-white hover:bg-venflo-blue-light"
+            >
+              Check status
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="rounded-full border border-venflo-border bg-white px-5 py-2.5 text-[13px] font-semibold text-venflo-text hover:bg-[#F7F8FC]"
+            >
+              Sign out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="pl-shell" style={{ fontFamily: "'Inter', -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" }}>

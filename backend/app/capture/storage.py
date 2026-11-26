@@ -11,13 +11,44 @@ Photos are content-addressed by project and corner, so re-shooting a corner
 overwrites it rather than accumulating orphans.
 """
 
+import mimetypes
 import os
 import re
 from pathlib import Path
 
 ROOT = Path(os.getenv("VENFLO_MEDIA_ROOT", "media")).resolve()
 ALLOWED = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+MIME_ALIASES = {"image/jpg": "image/jpeg", "image/pjpeg": "image/jpeg"}
 MAX_BYTES = 12 * 1024 * 1024        # a phone photo; anything larger is a mistake
+
+
+def sniff_image_type(data: bytes) -> str | None:
+    """Detect JPEG/PNG/WebP from magic bytes when client MIME headers are generic."""
+    if not data:
+        return None
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def resolve_content_type(content_type: str | None, filename: str | None, data: bytes) -> str | None:
+    """Normalize MIME aliases and fall back to filename / magic bytes for generic uploads."""
+    normalized = (content_type or "").split(";")[0].strip().lower()
+    normalized = MIME_ALIASES.get(normalized, normalized)
+    if normalized in ALLOWED:
+        return normalized
+    guessed = (mimetypes.guess_type(filename or "")[0] or "").lower()
+    guessed = MIME_ALIASES.get(guessed, guessed)
+    if guessed in ALLOWED:
+        return guessed
+    sniffed = sniff_image_type(data)
+    if sniffed in ALLOWED:
+        return sniffed
+    return normalized or guessed or None
 
 _SAFE = re.compile(r"[^a-z0-9_-]+")
 

@@ -30,7 +30,7 @@ try {
     if ($LASTEXITCODE) { throw 'TypeScript validation failed.' }
     & node --test tests/*.test.cjs
     if ($LASTEXITCODE) { throw 'Update tests failed.' }
-    & '.\node_modules\.bin\expo.cmd' export --platform android --output-dir dist
+    & '.\node_modules\.bin\expo.cmd' export --platform android --output-dir dist --clear
     if ($LASTEXITCODE) { throw 'Android export failed.' }
     $easCmd = if (Test-Path '.\node_modules\.bin\eas.cmd') {
         '.\node_modules\.bin\eas.cmd'

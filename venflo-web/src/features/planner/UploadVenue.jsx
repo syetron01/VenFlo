@@ -104,7 +104,7 @@ export default function UploadVenue() {
       if (res.calibration_cleared) setStep('scale');
       else setActive(nextMissingWall(res.capture.captured_corners) || corner);
     } catch (e) {
-      setError({ message: e.message });
+      setError({ message: e?.message || 'Could not upload that photo. Please try again.' });
     } finally { setBusy(''); }
   };
 
@@ -116,7 +116,7 @@ export default function UploadVenue() {
       setResult(null);
       setActive(corner);
     } catch (e) {
-      setError({ message: e.message });
+      setError({ message: e?.message || 'Could not upload that photo. Please try again.' });
     } finally { setBusy(''); }
   };
 
@@ -330,6 +330,7 @@ export default function UploadVenue() {
                     onPick={setActive} onUpload={upload}
                     onDelete={removePhoto}
                     onRefresh={refresh}
+                    onError={(message) => setError(message ? { message } : null)}
                     onContinue={() => setStep('scale')}
                     editorHref={`/planner/projects/${id}/editor`} />
                 )}

@@ -1,5 +1,5 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
-import { adminApi } from '../api/endpoints';
+import { adminApi, authApi } from '../api/endpoints';
 
 const initialState = {
   systemLogs: [],   // hydrated by fetchLogs
@@ -93,6 +93,18 @@ export const flushLogsAsync = createAsyncThunk(
     try {
       await adminApi.flushLogs();
       return true;
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const fetchMaintenanceStatus = createAsyncThunk(
+  'admin/fetchMaintenanceStatus',
+  async (_, { rejectWithValue }) => {
+    try {
+      const cfg = await authApi.config();
+      return Boolean(cfg?.maintenance_mode);
     } catch (err) {
       return rejectWithValue(err.message);
     }
@@ -245,6 +257,9 @@ const adminSlice = createSlice({
       })
       .addCase(flushLogsAsync.fulfilled, (state) => {
         state.systemLogs = [];
+      })
+      .addCase(fetchMaintenanceStatus.fulfilled, (state, action) => {
+        state.adminSettings.maintenanceMode = Boolean(action.payload);
       })
       .addCase(fetchAdminSettings.fulfilled, (state, action) => {
         state.adminSettings = { ...state.adminSettings, ...action.payload };

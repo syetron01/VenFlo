@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useIsFocused } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { FlatList, Modal, Pressable, RefreshControl, ScrollView, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -63,12 +64,23 @@ export default function ProjectListScreen({ navigation }: Props) {
   const activeSortLabel = SORT_OPTIONS.find((opt) => opt.value === sort)?.label ?? 'Recent first';
   const hasFilters = Boolean(search.trim() || filterStatus);
 
+  const isFocused = useIsFocused();
+  const mountedRef = useRef(false);
+
   useEffect(() => {
     const timer = setTimeout(() => {
       load();
     }, 300);
     return () => clearTimeout(timer);
   }, [load]);
+
+  useEffect(() => {
+    if (!mountedRef.current) {
+      mountedRef.current = true;
+      return;
+    }
+    if (isFocused) load();
+  }, [isFocused, load]);
 
   const onRefresh = async () => {
     setRefreshing(true);

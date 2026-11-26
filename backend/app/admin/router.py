@@ -255,6 +255,10 @@ _DEFAULT_ADMIN_SETTINGS = {
 _admin_settings_store = {**_DEFAULT_ADMIN_SETTINGS}
 
 
+def get_maintenance_mode() -> bool:
+    return bool(_admin_settings_store.get("maintenanceMode", False))
+
+
 @router.get("/settings")
 async def get_admin_settings(current_user: User = Depends(require_admin)):
     return _admin_settings_store

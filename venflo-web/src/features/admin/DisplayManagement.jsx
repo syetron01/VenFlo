@@ -470,7 +470,8 @@ export default function DisplayManagement() {
               </button>
             </div>
 
-            <fieldset disabled={assetSaving} className="min-h-0 flex-1 overflow-y-auto p-5">
+            <div className="min-h-0 flex-1 overflow-y-auto">
+            <fieldset disabled={assetSaving} className="p-5">
               {assetError && <p role="alert" className="mb-4 rounded-lg border border-venflo-red/20 bg-venflo-red-tint p-3 text-[12px] font-semibold text-venflo-red">{assetError}</p>}
               <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_220px]">
                 <div className="space-y-5">
@@ -630,6 +631,7 @@ export default function DisplayManagement() {
                 </aside>
               </div>
             </fieldset>
+            </div>
 
             <div className="flex-shrink-0 border-t border-venflo-border p-5">
               {assetModal.mode === 'edit' && (

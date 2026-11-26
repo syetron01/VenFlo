@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useIsFocused } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Modal, Pressable, Switch, Text, TouchableOpacity, View } from 'react-native';
 import Svg from 'react-native-svg';
@@ -68,13 +69,16 @@ export default function FloorPlanViewerScreen({ route }: Props) {
   const [selectedPlacementId, setSelectedPlacementId] = useState<number | null>(null);
   const zoomRef = useRef<PinchZoomHandle>(null);
 
+  const isFocused = useIsFocused();
+
   useEffect(() => {
+    if (!isFocused) return;
     dispatch(fetchProject(projectId));
     dispatch(fetchPlacements(projectId));
     dispatch(fetchAssets());
     dispatch(fetchVenueTypes());
     dispatch(fetchViolations(projectId));
-  }, [dispatch, projectId]);
+  }, [dispatch, projectId, isFocused]);
 
   useEffect(() => {
     if (isPremium) dispatch(fetchRuns(projectId));

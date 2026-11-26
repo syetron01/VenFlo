@@ -7,6 +7,7 @@ import Svg, { Circle, G, Rect, Text as SvgText } from 'react-native-svg';
 import type { ProjectStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchAssets, fetchPlacements, fetchProject, fetchVenueTypes } from '../../store/projectSlice';
+import { fetchViolations } from '../../store/complianceSlice';
 import { createRun, fetchAnalytics, fetchCapabilities, fetchRuns, resumeLatestRun } from '../../store/simulationSlice';
 import { playbackFrameCount, playbackFrameTimes, playbackStepAtTime } from './playbackTimeline';
 import { resizePopulation } from './populationCounts';
@@ -274,9 +275,44 @@ export default function SimulationScreen({ route, navigation }: Props) {
     () => scenarios.map((s) => ({ value: s.name, label: SCENARIO_SHORT_LABELS[s.name] ?? s.name })),
     [scenarios]
   );
+  const violations = useAppSelector((state) => state.compliance.violationsByProject[projectId] || []);
+  const unresolvedCritical = useMemo(
+    () => violations.filter((v) => !v.Vltn_ResolvedFlag && v.Vltn_Severity === 'critical'),
+    [violations],
+  );
   const currentScenario = scenarios.find((s) => s.name === scenarioName) ?? null;
-  const readiness = currentScenario?.readiness;
-  const layoutBlocked = readiness?.ready === false;
+  const rawReadiness = currentScenario?.readiness;
+  const hasCriticalViolationBlocker = rawReadiness?.blockers.some(
+    (b) => b.code === 'critical_compliance_violations',
+  );
+  const readiness = useMemo(() => {
+    if (unresolvedCritical.length === 0 || hasCriticalViolationBlocker) {
+      return rawReadiness;
+    }
+    const count = unresolvedCritical.length;
+    const firstDesc = (unresolvedCritical[0]?.Vltn_Description || '').trim();
+    const criticalBlocker = {
+      code: 'critical_compliance_violations',
+      title: 'Critical compliance violations',
+      message: `${count} unresolved critical compliance violation${count === 1 ? '' : 's'} must be resolved before running.${firstDesc ? ` (${firstDesc})` : ''}`,
+      action: 'Open Violation Check and resolve all critical violations before starting a simulation.',
+      asset_ids: [],
+    };
+    if (!rawReadiness) {
+      return {
+        ready: false,
+        blockers: [criticalBlocker],
+        warnings: [],
+        usable_exit_count: 0,
+      };
+    }
+    return {
+      ...rawReadiness,
+      ready: false,
+      blockers: [...rawReadiness.blockers, criticalBlocker],
+    };
+  }, [rawReadiness, unresolvedCritical, hasCriticalViolationBlocker]);
+  const layoutBlocked = readiness?.ready === false || unresolvedCritical.length > 0;
   const maxSimulatedPeople = capabilities?.max_simulated_people || 600;
   const maxPeopleDigits = Math.max(3, String(maxSimulatedPeople).length);
   const layoutSubtitle = layoutBlocked
@@ -358,6 +394,7 @@ export default function SimulationScreen({ route, navigation }: Props) {
   useFocusEffect(useCallback(() => {
     dispatch(fetchProject(projectId));
     dispatch(fetchPlacements(projectId));
+    dispatch(fetchViolations(projectId));
     if (isPremium) {
       dispatch(fetchCapabilities(projectId));
       dispatch(resumeLatestRun(projectId));
@@ -947,7 +984,9 @@ export default function SimulationScreen({ route, navigation }: Props) {
                 {layoutBlocked || !configValid ? (
                   <AppText tone="red" className="mt-2 text-[10.5px] leading-snug">
                     {layoutBlocked
-                      ? 'Resolve the blocking layout issue before running this scenario.'
+                      ? unresolvedCritical.length > 0 && !rawReadiness?.blockers.some((b) => b.code !== 'critical_compliance_violations')
+                        ? 'Resolve all critical compliance violations before running this scenario.'
+                        : 'Resolve the blocking layout or compliance issue before running this scenario.'
                       : !validPopulation ? `Enter a whole number from 1 to ${capabilities?.max_simulated_people || 600} people.`
                         : !validSpeed ? 'Set a walking speed between 0.3 and 2.2 m/s.'
                           : scenarioName === 'Arrival & Settling' ? 'Enter an arrival period from 1 to 25 minutes.'

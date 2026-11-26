@@ -26,8 +26,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.middleware import get_current_user, require_premium
-from app.models import (Asset, AssetPlacement, FlowAnalyticsReport, Project,
-                        SimulationRun, User, VenueType)
+from app.models import (Asset, AssetPlacement, ComplianceViolation,
+                        FlowAnalyticsReport, Project, SimulationRun, User,
+                        VenueType)
 from app.notifications.service import notify_simulation_complete
 from app.ownership import get_owned_project, get_owned_run
 from app.schemas import SimulationCreate, SimulationRunOut
@@ -388,6 +389,24 @@ def _build_capabilities(inputs: dict) -> dict:
     ]
 
     readiness = layout_readiness(inputs, resolved, _obb_corners)
+    critical_violations = inputs.get("critical_violations") or []
+    if critical_violations:
+        count = len(critical_violations)
+        first_desc = (critical_violations[0].get("description") or "").strip()
+        msg = (
+            f"{count} unresolved critical compliance violation{'s' if count != 1 else ''} must be resolved before running."
+            + (f" ({first_desc})" if first_desc else "")
+        )
+        compliance_blocker = {
+            "code": "critical_compliance_violations",
+            "title": "Critical compliance violations",
+            "message": msg,
+            "action": "Open Violation Check and resolve all critical violations before starting a simulation.",
+            "asset_ids": [v["placement_id"] for v in critical_violations if v.get("placement_id") is not None],
+        }
+        for entry in readiness.values():
+            entry["blockers"].append(compliance_blocker)
+            entry["ready"] = False
     for scenario in scenarios:
         scenario["readiness"] = readiness[scenario["name"]]
 
@@ -421,6 +440,27 @@ def _build_capabilities(inputs: dict) -> dict:
 # ========================================================================
 # RUNS
 # ========================================================================
+async def _load_unresolved_criticals(proj_id: int, db) -> list[dict]:
+    """Return unresolved critical compliance violations for readiness/run checks."""
+    if not hasattr(db, "execute"):
+        return []
+    result = await db.execute(
+        select(ComplianceViolation).where(
+            ComplianceViolation.Proj_ID == proj_id,
+            ComplianceViolation.Vltn_ResolvedFlag == False,  # noqa: E712
+            ComplianceViolation.Vltn_Severity == "critical",
+        )
+    )
+    return [
+        {
+            "id": v.Vltn_ID,
+            "description": v.Vltn_Description,
+            "placement_id": v.Plcm_ID,
+        }
+        for v in result.scalars().all()
+    ]
+
+
 async def _prepare_simulation(
     proj_id: int,
     data: SimulationCreate,
@@ -443,6 +483,7 @@ async def _prepare_simulation(
         mult = float(data.Sim_DesiredSpeedMps) / V0
 
     inputs = await _load_simulation_inputs(proj_id, db)
+    inputs["critical_violations"] = await _load_unresolved_criticals(proj_id, db)
     project = inputs["project"]
     if any(float(point["x"]) > inputs["width"] or float(point["y"]) > inputs["height"]
            for point in data.Sim_SpawnPoints):
@@ -793,6 +834,7 @@ async def get_capabilities(
     """Scenario/activity model for the run-setup UI (premium, owner only)."""
     await get_owned_project(proj_id, current_user.User_ID, db)
     inputs = await _load_simulation_inputs(proj_id, db)
+    inputs["critical_violations"] = await _load_unresolved_criticals(proj_id, db)
     return _build_capabilities(inputs)
 
 

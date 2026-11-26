@@ -32,6 +32,7 @@ Generate is separate from apply so the planner sees the derived outline and can
 geometry. Nothing here writes Proj_CustomDimensions until apply.
 """
 
+import anyio
 import asyncio
 import json
 import logging
@@ -419,22 +420,29 @@ async def upload_photo(
     if corner not in CORNER_ORDER:
         raise HTTPException(422, f"Corner must be one of {', '.join(CORNER_ORDER)}.")
     data = await file.read()
-    content_type = file.content_type or mimetypes.guess_type(file.filename or "")[0]
+    content_type = storage.resolve_content_type(file.content_type, file.filename, data)
     try:
         storage.validate(content_type, len(data))
     except ValueError as exc:
         raise HTTPException(422, str(exc))
 
     try:
-        quality = assess_quality(data)
+        quality = await anyio.to_thread.run_sync(assess_quality, data)
     except ValueError as exc:
+        raise HTTPException(422, f"Could not read that image: {exc}")
+    except Exception as exc:
+        logger.warning("capture upload: assess_quality failed for project %s corner %s", proj_id, corner, exc_info=True)
         raise HTTPException(422, f"Could not read that image: {exc}")
 
     capture = await _get_capture(proj_id, db, create=True, photos_only=True, lock=True)
     if method in ("Snap", "Upload"):
         capture.Capture_Method = method
     photos = await _photos_for(capture, db)
-    url = storage.save(proj_id, corner, content_type, data)
+    try:
+        url = storage.save(proj_id, corner, content_type, data)
+    except OSError:
+        logger.exception("capture upload: storage.save failed for project %s corner %s", proj_id, corner)
+        raise HTTPException(500, "Could not save the uploaded photo to server storage. Please try again.")
 
     row = photos.get(corner)
     if row is None:

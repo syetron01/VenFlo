@@ -161,10 +161,10 @@ async def project_events(socket: WebSocket, project_id: int):
         for task in done:
             task.result()
     except HTTPException as exc:
-        with suppress(RuntimeError):
+        with suppress(RuntimeError, WebSocketDisconnect):
             await socket.close(code=1013 if exc.status_code == 503 else 1008)
     except (WebSocketDisconnect, asyncio.TimeoutError, ValueError):
-        with suppress(RuntimeError):
+        with suppress(RuntimeError, WebSocketDisconnect):
             await socket.close(code=1008)
     finally:
         for task in tasks:
@@ -212,6 +212,7 @@ async def rules_events(socket: WebSocket):
     """Authenticated stream of fire-code ruleset changes."""
     await socket.accept()
     queue = asyncio.Queue(maxsize=16)
+    tasks = []
     try:
         # Same handshake as the project stream: the token travels in the first
         # message, never in the URL.
@@ -241,12 +242,15 @@ async def rules_events(socket: WebSocket):
         for task in done:
             task.result()
     except HTTPException as exc:
-        with suppress(RuntimeError):
+        with suppress(RuntimeError, WebSocketDisconnect):
             await socket.close(code=1013 if exc.status_code == 503 else 1008)
     except (WebSocketDisconnect, asyncio.TimeoutError, ValueError, KeyError):
-        with suppress(RuntimeError):
+        with suppress(RuntimeError, WebSocketDisconnect):
             await socket.close(code=1008)
     finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         rules_watchers.clients.discard(queue)
 
 

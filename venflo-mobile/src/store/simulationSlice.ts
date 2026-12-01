@@ -13,6 +13,8 @@ interface SimulationState {
   runsByProject: Record<number, SimulationRunOut[]>;
   analyticsByRun: Record<number, SimulationAnalytics>;
   capabilitiesByProject: Record<number, SimulationCapabilities>;
+  capabilitiesStatusByProject: Record<number, 'loading' | 'succeeded' | 'failed'>;
+  capabilitiesErrorsByProject: Record<number, string | null>;
   status: 'idle' | 'loading' | 'succeeded' | 'failed';
   error: string | null;
   runStatusByProject: Record<number, 'loading' | 'succeeded' | 'failed'>;
@@ -29,6 +31,8 @@ const initialState: SimulationState = {
   runsByProject: {},
   analyticsByRun: {},
   capabilitiesByProject: {},
+  capabilitiesStatusByProject: {},
+  capabilitiesErrorsByProject: {},
   status: 'idle',
   error: null,
   runStatusByProject: {},
@@ -197,8 +201,22 @@ const simulationSlice = createSlice({
         state.status = 'failed';
         state.error = (action.payload as string) || 'Failed to load simulation runs';
       })
+      .addCase(fetchCapabilities.pending, (state, action) => {
+        const projId = action.meta.arg;
+        state.capabilitiesStatusByProject[projId] = 'loading';
+        state.capabilitiesErrorsByProject[projId] = null;
+      })
       .addCase(fetchCapabilities.fulfilled, (state, action) => {
-        state.capabilitiesByProject[action.payload.projId] = action.payload.capabilities;
+        const { projId, capabilities } = action.payload;
+        state.capabilitiesByProject[projId] = capabilities;
+        state.capabilitiesStatusByProject[projId] = 'succeeded';
+        state.capabilitiesErrorsByProject[projId] = null;
+      })
+      .addCase(fetchCapabilities.rejected, (state, action) => {
+        const projId = action.meta.arg;
+        state.capabilitiesStatusByProject[projId] = 'failed';
+        state.capabilitiesErrorsByProject[projId] =
+          (action.payload as string) || 'Could not load scenario options.';
       })
       .addCase(fetchAnalytics.pending, (state, action) => {
         const { runId, includeTimesteps } = analyticsRequest(action.meta.arg);

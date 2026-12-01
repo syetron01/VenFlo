@@ -10,6 +10,7 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 
 /** Project-stack routes that run in the landscape workspace. */
 export const LANDSCAPE_ROUTES = new Set([
+  'CaptureTab',
   'FloorPlanViewer',
   'ComplianceReport',
   'Simulation',

@@ -4,6 +4,7 @@ import {
   computeProximityTints,
   matchFramePositions,
   pushOutOfAssets,
+  separatePeople,
 } from './crowdRender';
 
 describe('crowdRender', () => {
@@ -16,6 +17,19 @@ describe('crowdRender', () => {
     expect(targets[0]).toBeNull();
     expect(targets[1]).toEqual([5.2, 5.1]);
     expect(targets[2]).toEqual([8.1, 8.0]);
+  });
+
+  it('tracks agents strictly by stable frame_ids even when neighbors pass within maxStepM', () => {
+    // Agent 10 exited; Agent 20 walked past Agent 10's old spot.
+    // With IDs, Agent 10 must NOT match Agent 20's new position.
+    const frameA = [2.0, 2.0, 2.5, 2.0];
+    const idsA = [10, 20];
+    const frameB = [2.1, 2.0];
+    const idsB = [20];
+    const targets = matchFramePositions(frameA, frameB, 1.6, idsA, idsB);
+
+    expect(targets[0]).toBeNull();
+    expect(targets[1]).toEqual([2.1, 2.0]);
   });
 
   it('pushes coordinates outside rotated and unrotated asset footprints', () => {
@@ -39,5 +53,17 @@ describe('crowdRender', () => {
     expect(tints[0].contact[0]).toBeCloseTo(0, 4);
     expect(tints[0].near).toHaveLength(1);
     expect(tints[0].near[0]).toBeCloseTo(Math.PI / 2, 4);
+  });
+
+  it('separates overlapping people without pushing them into assets', () => {
+    const points = [5.0, 5.0, 5.1, 5.0, 5.1, 5.0];
+    separatePeople(points, 0.5);
+
+    for (let i = 0; i < 3; i++) {
+      for (let j = i + 1; j < 3; j++) {
+        const d = Math.hypot(points[j * 2] - points[i * 2], points[j * 2 + 1] - points[i * 2 + 1]);
+        expect(d).toBeGreaterThanOrEqual(0.49);
+      }
+    }
   });
 });

@@ -196,3 +196,42 @@ def test_saved_analytics_keeps_arrival_accounting(monkeypatch):
     assert data["arrival"] == counts
     assert data["reach_denominator"] == 201
     assert data["reached_count"] == 43
+
+
+def test_holding_positions_pack_nearest_desk_and_clear_of_exits():
+    from app.simulation.arrival import DOOR_KEEP_CLEAR, door_point
+    from app.simulation.engine import holding_positions
+
+    doors = [
+        {"id": "d1", "type": "entrance", "wall": "bottom", "position": 10.0, "width": 2.0},
+        {"id": "d2", "type": "exit", "wall": "top", "position": 14.0, "width": 2.0},
+    ]
+    anchor = (10.0, 14.0)
+    spots = holding_positions(anchor, 20.0, 15.0, [], 80, doors=doors)
+    exit_pt = door_point(doors[1], 20.0, 15.0)
+
+    # Overflow holding spots must stay near the registration desk instead of jumping to y=0.5 (north wall).
+    avg_y = sum(y for _x, y in spots) / len(spots)
+    assert avg_y > 10.0
+    assert all(
+        ((x - exit_pt[0]) ** 2 + (y - exit_pt[1]) ** 2) >= DOOR_KEEP_CLEAR ** 2 - 1e-6
+        for x, y in spots
+    )
+
+
+def test_project_wall_hugging_desk_stays_at_desk():
+    from app.simulation.engine_jupedsim import _build_geometry, _project, _queue_slots
+
+    w, h = 20.0, 15.0
+    placements = [
+        {"id": "desk", "name": "Check-in desk", "x": 6.3, "y": 14.2, "w": 2.4, "h": 1.0, "rotation": 0, "seats": 0},
+    ]
+    walkable, holes = _build_geometry(w, h, placements)
+    sp = _project((7.5, 14.7), walkable, holes, w, h)
+    q_slots, _post = _queue_slots(sp, walkable, holes, w, h)
+
+    # A desk placed flush against the bottom wall must project onto the walkable floor
+    # right in front of the desk, never fall back to walkable.representative_point().
+    assert abs(sp[0] - 7.5) < 0.5
+    assert sp[1] > 13.5
+    assert abs(q_slots[0][0] - 7.5) < 0.5 and q_slots[0][1] > 13.5

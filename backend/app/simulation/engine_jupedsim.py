@@ -50,6 +50,7 @@ import math
 import jupedsim as jps
 from jupedsim.serialization import TrajectoryWriter
 from shapely.geometry import Point, box
+from shapely.ops import nearest_points
 
 from app.simulation.quality import SimulationGeometryError, qualify_result
 from app.simulation.event_config import DEFAULT_SEED, WalkingSpeeds, release_tick, run_horizon_s, validate_calibration
@@ -142,6 +143,7 @@ class _MemTrajectoryWriter(TrajectoryWriter):
         self._iters_per_tick = iters_per_tick
         self._cap = every_nth_frame * 8
         self.frames = []
+        self.frame_ids = []
         self.frame_ticks = []
         self.total_numbers = 0
         # Seated occupants are not jupedsim agents. Their fixed positions are
@@ -149,7 +151,10 @@ class _MemTrajectoryWriter(TrajectoryWriter):
         # `walking_lens[i]` marks where the walkers end in frames[i] — density
         # aggregation reads only that prefix.
         self.static = []
+        self.static_ids = []
         self.waiting = {}
+        self.waiting_ids = {}
+        self.agent_uid_by_jps_id = {}
         self.walking_lens = []
 
     def begin_writing(self, simulation):
@@ -159,20 +164,26 @@ class _MemTrajectoryWriter(TrajectoryWriter):
         if simulation.iteration_count() % self._every_nth_frame != 0:
             return
         frame = []
+        f_ids = []
         for agent in simulation.agents():
             pos = agent.position
             frame += [round(pos[0], 2), round(pos[1], 2)]
+            f_ids.append(self.agent_uid_by_jps_id.get(agent.id, agent.id))
         self.walking_lens.append(len(frame))
         frame += self.static
-        for x, y in self.waiting.values():
+        f_ids += self.static_ids
+        for key, (x, y) in self.waiting.items():
             frame += [round(x, 2), round(y, 2)]
+            f_ids.append(self.waiting_ids.get(key, f"w:{key}"))
         self.frames.append(frame)
+        self.frame_ids.append(f_ids)
         self.frame_ticks.append(simulation.iteration_count() // self._iters_per_tick)
         self.total_numbers += len(frame)
 
-    def seat(self, x, y):
+    def seat(self, x, y, uid=None):
         """An occupant sat down: from the next frame on it is a static point."""
         self.static += [round(x, 2), round(y, 2)]
+        self.static_ids.append(uid if uid is not None else f"s:{len(self.static_ids)}")
 
     def every_nth_frame(self):
         return self._every_nth_frame
@@ -206,11 +217,16 @@ def _project(pt, walkable, holes, w, h):
     Points inside OR ON a placement-hole boundary (shapely covers() accepts
     boundary points but jupedsim's navmesh rejects them) project to the
     nearest boundary point nudged 0.5 m outward — away from the hole
-    centroid; anything else clamps to the wall margins; final fallback is a
-    guaranteed-inside representative point of the walkable area.
+    centroid; if a wall-hugging placement blocks that side, snap to the
+    nearest walkable floor point and nudge strictly inside; final fallback is
+    a guaranteed-inside representative point of the walkable area.
     """
+    def _is_clear(candidate):
+        cp = Point(candidate)
+        return walkable.covers(cp) and all(hole.distance(cp) > 1e-6 for hole in holes)
+
     p = Point(pt)
-    if walkable.covers(p) and all(hole.distance(p) > 1e-6 for hole in holes):
+    if _is_clear(pt):
         return pt
     for hole in holes:
         if hole.contains(p) or hole.distance(p) <= 1e-6:
@@ -219,11 +235,24 @@ def _project(pt, walkable, holes, w, h):
             dx, dy = near.x - c.x, near.y - c.y
             d = math.hypot(dx, dy) or 1.0
             out = _clamp_room((near.x + 0.5 * dx / d, near.y + 0.5 * dy / d), w, h)
-            if walkable.covers(Point(out)) and all(hole.distance(Point(out)) > 1e-6 for hole in holes):
+            if _is_clear(out):
                 return out
     out = _clamp_room(pt, w, h)
-    if walkable.covers(Point(out)):
+    if _is_clear(out):
         return out
+    if not walkable.is_empty:
+        wn = nearest_points(walkable, p)[0]
+        if _is_clear((wn.x, wn.y)):
+            return (float(wn.x), float(wn.y))
+        dx, dy = wn.x - p.x, wn.y - p.y
+        d = math.hypot(dx, dy)
+        dirs = [(dx / d, dy / d)] if d > 1e-6 else []
+        dirs.extend([(1, 0), (-1, 0), (0, 1), (0, -1), (0.7, 0.7), (-0.7, 0.7), (0.7, -0.7), (-0.7, -0.7)])
+        for step in (0.15, 0.35, 0.6):
+            for ux, uy in dirs:
+                cand = _clamp_room((wn.x + step * ux, wn.y + step * uy), w, h)
+                if _is_clear(cand):
+                    return cand
     rep = walkable.representative_point()
     return (float(rep.x), float(rep.y))
 
@@ -487,7 +516,7 @@ def _simulate(inputs, config):
     # are unchanged — while Disperse and Evacuation keep the published defaults
     # so their results stay comparable with earlier runs.
     if scenario in ("Arrival & Settling", "Circulation & Activity"):
-        model = jps.SocialForceModel(body_force=6000, friction=12000)
+        model = jps.SocialForceModel(body_force=30000, friction=1000)
     else:
         model = jps.SocialForceModel()
     sim = jps.Simulation(
@@ -671,7 +700,7 @@ def _simulate(inputs, config):
 
             # Deterministic dispersed holding band around the primary desk
             # (builtin `holding_positions`); every attendee gets its own spot.
-            holding = holding_positions(anchors["registration"], w, h, rects, n)
+            holding = holding_positions(anchors["registration"], w, h, rects, n, doors=doors)
             queue_tails = [q["slots"][0] for q in queues]
 
             for i in range(n):
@@ -774,7 +803,7 @@ def _simulate(inputs, config):
         # "wait aside, then retry" behavior safely.
         for q in queues:
             q["spots"] = [_project(sp, walkable, holes, w, h)
-                          for sp in holding_positions(q["anchor"], w, h, rects, n)]
+                          for sp in holding_positions(q["anchor"], w, h, rects, n, doors=doors)]
 
         queue_tails = [q["slots"][0] for q in queues]
 
@@ -934,6 +963,10 @@ def _simulate(inputs, config):
                           if scenario == "Arrival & Settling" else
                           [ag.position for ag in sim.agents()] + static_seated + list(writer.waiting.values()))
     prepared_frame = [round(coordinate, 2) for pos in prepared_positions for coordinate in pos]
+    prepared_ids = (list(range(len(prepared_positions))) if scenario == "Arrival & Settling"
+                    else [writer.agent_uid_by_jps_id.get(ag.id, ag.id) for ag in sim.agents()]
+                    + list(writer.static_ids)
+                    + [writer.waiting_ids.get(k, f"w:{k}") for k in writer.waiting])
     max_crowd = 0
     per_minute = []
     seen_removed = set()
@@ -958,7 +991,7 @@ def _simulate(inputs, config):
         if seat is None or rec.get("seated"):
             return
         rec["seated"] = True
-        writer.seat(seat[0], seat[1])
+        writer.seat(seat[0], seat[1], uid=writer.agent_uid_by_jps_id.get(agent_id, agent_id))
         try:
             sim.mark_agent_for_removal(agent_id)
         except RuntimeError:
@@ -1119,6 +1152,7 @@ def _simulate(inputs, config):
                 break
             rec["wp_since"] = t
             tracker[aid] = rec
+            writer.agent_uid_by_jps_id[aid] = writer.waiting_ids.pop(index, f"w:{index}")
             writer.waiting.pop(index, None)
             pending_departures.pop(0)
 
@@ -1292,11 +1326,17 @@ def _simulate(inputs, config):
 
     sim_seconds = tick * DT
     if not writer.frames or writer.frame_ticks[-1] < tick:
-        frame = [round(coordinate, 2) for ag in sim.agents() for coordinate in ag.position]
+        agents_end = list(sim.agents())
+        frame = [round(coordinate, 2) for ag in agents_end for coordinate in ag.position]
+        f_ids = [writer.agent_uid_by_jps_id.get(ag.id, ag.id) for ag in agents_end]
         writer.walking_lens.append(len(frame))
         frame += writer.static
-        frame += [round(coordinate, 2) for pos in writer.waiting.values() for coordinate in pos]
+        f_ids += writer.static_ids
+        for key, pos in writer.waiting.items():
+            frame += [round(coordinate, 2) for coordinate in pos]
+            f_ids.append(writer.waiting_ids.get(key, f"w:{key}"))
         writer.frames.append(frame)
+        writer.frame_ids.append(f_ids)
         writer.frame_ticks.append(tick)
     if not per_minute or per_minute[-1]["t"] < sim_seconds:
         per_minute.append(_snapshot(list(sim.agents()), anchors, assets, exit_centers,
@@ -1369,10 +1409,11 @@ def _simulate(inputs, config):
     return {
         "arrival": arrival_state() if scenario == "Arrival & Settling" else None,
         "heatmap": {"grid": grid, "gx": gx, "gy": gy, "cell": CELL, "max": round(grid_max, 2)},
-        "timesteps": {"frames": writer.frames, "dt": DT,
+        "timesteps": {"frames": writer.frames, "frame_ids": writer.frame_ids, "dt": DT,
                       "stride": writer.every_nth_frame() // iters_per_tick,
                       "frame_times": [round(t * DT, 2) for t in writer.frame_ticks],
                       "prepared_frame": prepared_frame,
+                      "prepared_ids": prepared_ids,
                       "preview_kind": "arrival-staging" if scenario == "Arrival & Settling" else "initial-positions"},
         "per_minute": per_minute,
         "zone_anchors": {**anchors, "exits": [list(c) for c in exit_centers]},

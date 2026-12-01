@@ -97,7 +97,7 @@ const DEFAULT_TILT: TiltLevelState = {
   isFlat: true,
 };
 
-export function useTiltLevel(enabled: boolean): TiltLevelState {
+export function useTiltLevel(enabled: boolean, landscape = true): TiltLevelState {
   const [state, setState] = useState<TiltLevelState>(DEFAULT_TILT);
 
   useEffect(() => {
@@ -116,8 +116,10 @@ export function useTiltLevel(enabled: boolean): TiltLevelState {
         const ny = y / mag;
         const nz = z / mag;
 
-        // Roll when holding phone upright in portrait (gravity along -y)
-        const rawRoll = Math.atan2(nx, Math.abs(ny) > 0.15 ? -ny : 1) * (180 / Math.PI);
+        // Roll when holding phone in landscape (gravity along ±x) or portrait (gravity along -y)
+        const rawRoll = landscape
+          ? Math.atan2(ny, Math.abs(nx) > 0.15 ? Math.abs(nx) : 1) * (180 / Math.PI)
+          : Math.atan2(nx, Math.abs(ny) > 0.15 ? -ny : 1) * (180 / Math.PI);
         const rollDeg = Math.max(-45, Math.min(45, Math.round(rawRoll)));
         const isLevel = Math.abs(rollDeg) <= 4;
 
@@ -145,7 +147,7 @@ export function useTiltLevel(enabled: boolean): TiltLevelState {
         /* noop */
       }
     };
-  }, [enabled]);
+  }, [enabled, landscape]);
 
   return state;
 }

@@ -13,11 +13,25 @@ export default function SimulationCalibration({ value, onChange, walkingSpeed, o
     onChange({ ...value, speedStd: preset.speedStd, personalSpace: preset.personalSpace });
   };
   return (
-    <details className="mt-4 border-t border-venflo-border pt-3.5 text-sm text-venflo-text">
-      <summary className="cursor-pointer text-xs font-bold tracking-[0.02em] text-venflo-text hover:text-venflo-blue focus-visible:outline-2 focus-visible:outline-venflo-blue">
-        Advanced calibration
+    <details className="group mt-3.5 rounded-xl border border-venflo-border bg-venflo-bg/40 text-sm text-venflo-text overflow-hidden">
+      <summary className="list-none [&::-webkit-details-marker]:hidden flex items-center justify-between gap-2 px-3 py-2.5 bg-white hover:bg-venflo-navy-tint/50 cursor-pointer select-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-venflo-blue">
+        <span className="flex items-center gap-2 min-w-0">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" className="text-venflo-blue shrink-0" aria-hidden="true">
+            <path d="M4 7h16M4 17h16M9 4v6M15 14v6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          </svg>
+          <span className="text-xs font-bold text-venflo-text">Advanced calibration</span>
+        </span>
+        <span className="flex items-center gap-2 shrink-0">
+          <span className="rounded-md bg-venflo-bg px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-venflo-text-soft">
+            {walkingSpeed} m/s · {value.trialCount}×
+          </span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" className="text-venflo-text-soft transition-transform duration-150 group-open:rotate-180" aria-hidden="true">
+            <path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </span>
       </summary>
-      <p className="mt-2.5 text-xs leading-relaxed text-venflo-text-soft">Settings are saved with the run. Replace assumptions with measured venue data as it becomes available.</p>
+      <div className="px-3 pb-3 pt-2.5 border-t border-venflo-border/70">
+      <p className="text-xs leading-relaxed text-venflo-text-soft">Settings are saved with the run. Replace assumptions with measured venue data as it becomes available.</p>
       <div className="mt-3">
         <span className="mb-1.5 block text-[11px] font-semibold text-venflo-text-soft">Quick profiles</span>
         <div className="grid grid-cols-3 gap-1.5">
@@ -89,6 +103,7 @@ export default function SimulationCalibration({ value, onChange, walkingSpeed, o
             placeholder="Event/date, measured distance and time, sample size, or assumptions used." />
         </div>
         <p className="text-xs leading-relaxed text-venflo-text-soft">Check door clear widths in the floor plan and service times in asset settings. Recording observations does not establish predictive accuracy; compare a separate event or drill before making that claim.</p>
+      </div>
       </div>
     </details>
   );

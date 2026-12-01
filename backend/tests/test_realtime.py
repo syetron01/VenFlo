@@ -1,3 +1,4 @@
+import asyncio
 import pytest
 import socket
 from types import SimpleNamespace
@@ -178,3 +179,62 @@ def test_saved_broadcast_ignores_non_layout_project_score_updates(monkeypatch):
     assert events[0]['layout_changed'] is False
     assert events[1]['layout_changed'] is False
     assert events[2]['layout_changed'] is True
+
+
+def test_rules_events_handles_client_disconnect_cleanly(monkeypatch):
+    from fastapi import WebSocketDisconnect
+
+    class FakeSession:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+
+    async def authenticate(*_args, **_kwargs):
+        return SimpleNamespace(User_ID=1)
+
+    class FakeSocket:
+        def __init__(self):
+            self.calls = 0
+
+        async def accept(self): pass
+
+        async def receive_json(self):
+            self.calls += 1
+            if self.calls == 1:
+                return {'type': 'auth', 'token': 'ok'}
+            raise WebSocketDisconnect(code=1005)
+
+        async def send_json(self, _data): pass
+
+        async def close(self, code=1000):
+            raise WebSocketDisconnect(code=1006)
+
+    monkeypatch.setattr(realtime, 'connected_session', FakeSession)
+    monkeypatch.setattr(realtime, 'get_current_user', authenticate)
+    monkeypatch.setattr(realtime, 'rules_watchers', realtime.RulesWatchers())
+
+    asyncio.run(realtime.rules_events(FakeSocket()))
+    assert len(realtime.rules_watchers.clients) == 0
+
+
+def test_rules_events_suppresses_disconnect_when_closing_on_auth_error(monkeypatch):
+    from fastapi import HTTPException, WebSocketDisconnect
+
+    class FakeSession:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+
+    async def reject(*_args, **_kwargs):
+        raise HTTPException(status_code=401, detail='Expired token')
+
+    class FakeSocket:
+        async def accept(self): pass
+        async def receive_json(self): return {'type': 'auth', 'token': 'expired'}
+        async def send_json(self, _data): pass
+        async def close(self, code=1000): raise WebSocketDisconnect(code=1006)
+
+    monkeypatch.setattr(realtime, 'connected_session', FakeSession)
+    monkeypatch.setattr(realtime, 'get_current_user', reject)
+    monkeypatch.setattr(realtime, 'rules_watchers', realtime.RulesWatchers())
+
+    asyncio.run(realtime.rules_events(FakeSocket()))
+    assert len(realtime.rules_watchers.clients) == 0

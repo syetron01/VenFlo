@@ -3,13 +3,13 @@ import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import {
   ActivityIndicator,
-  FlatList,
   Image,
   Linking,
   Modal,
   Pressable,
   ScrollView,
   StyleSheet,
+  TextInput,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -19,6 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { API_BASE } from '../../api/config';
 import { getAuthToken } from '../../api/client';
 import { blueprintApi, captureApi } from '../../api/endpoints';
+import { lockLandscape } from '../../utils/orientation';
 import type {
   CaptureCornerKey,
   CaptureInputKind,
@@ -46,8 +47,9 @@ import {
 } from '../../components/icons/Icons';
 import type { AppTabParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
-import { fetchProjects } from '../../store/projectSlice';
+import { createProject, fetchProject, fetchProjects, updateProject } from '../../store/projectSlice';
 import { useTheme } from '../../theme/ThemeProvider';
+import CaptureWizardModal from './CaptureWizardModal';
 import VenueMiniMap, { CAPTURE_WALLS } from './VenueMiniMap';
 import {
   isGalleryAvailable,
@@ -68,6 +70,12 @@ const ZOOM_PRESETS: Array<{ label: string; value: number }> = [
 ];
 
 const FLASH_CYCLE: FlashMode[] = ['off', 'auto', 'on'];
+
+function buildDefaultVenueName(): string {
+  const now = new Date();
+  const label = now.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return `New Venue · ${label}`;
+}
 
 async function persistLocalPhoto(uri: string, tag: string): Promise<string> {
   if (!FileSystem.documentDirectory) return uri;
@@ -111,14 +119,13 @@ export default function CaptureScreen({ navigation }: Props) {
   const permissionRequested = useRef(false);
   const captureReadyAt = useRef(0);
 
-  // Project & backend session state
-  const defaultProject = useMemo(
-    () => projects.find((item) => item.Proj_Status === 'active') ?? projects[0] ?? null,
-    [projects]
-  );
-  const [selectedProjectId, setSelectedProjectId] = useState<number | null>(
-    defaultProject?.Proj_ID ?? null
-  );
+  // New-project lazy creation state (starts fresh; created on first photo)
+  const [draftProjectName, setDraftProjectName] = useState<string>(() => buildDefaultVenueName());
+  const [renameInput, setRenameInput] = useState<string>('');
+  const [savingName, setSavingName] = useState(false);
+  const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null);
+  const createdProjectIdRef = useRef<number | null>(null);
+  const creatingProjectRef = useRef<Promise<number> | null>(null);
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const [session, setSession] = useState<CaptureSessionOut | null>(null);
   const [loadingSession, setLoadingSession] = useState(false);
@@ -136,6 +143,7 @@ export default function CaptureScreen({ navigation }: Props) {
   const [flash, setFlash] = useState<FlashMode>('off');
   const [zoom, setZoom] = useState(0);
   const [showGrid, setShowGrid] = useState(true);
+  const [pictureSize, setPictureSize] = useState<string | undefined>(undefined);
   const [cameraReady, setCameraReady] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const [uploadingCorner, setUploadingCorner] = useState<CaptureCornerKey | null>(null);
@@ -154,26 +162,69 @@ export default function CaptureScreen({ navigation }: Props) {
   const [retryKey, setRetryKey] = useState(0);
 
   const gallerySupported = isGalleryAvailable();
+  const isLandscapeLayout = width > height;
   const tilt = useTiltLevel(
-    isFocused && Boolean(permission?.granted) && !mountError && reviewCorner == null && !completionOpen && !projectPickerOpen
+    isFocused && Boolean(permission?.granted) && !mountError && reviewCorner == null && !completionOpen && !projectPickerOpen,
+    isLandscapeLayout
   );
 
   const activeProject = useMemo(
-    () => projects.find((p) => p.Proj_ID === selectedProjectId) ?? defaultProject,
-    [projects, selectedProjectId, defaultProject]
+    () => (selectedProjectId != null ? projects.find((p) => p.Proj_ID === selectedProjectId) ?? null : null),
+    [projects, selectedProjectId]
   );
-
-  useEffect(() => {
-    if (!selectedProjectId && defaultProject) {
-      setSelectedProjectId(defaultProject.Proj_ID);
-    }
-  }, [defaultProject, selectedProjectId]);
+  const displayProjectName = activeProject?.Proj_Name ?? draftProjectName;
 
   useEffect(() => {
     if (projects.length === 0) {
       dispatch(fetchProjects({})).catch(() => {});
     }
   }, [dispatch, projects.length]);
+
+  useEffect(() => {
+    getAuthToken().then((t) => setAuthToken(t)).catch(() => {});
+  }, []);
+
+  /**
+   * Lazily creates the new project on the first photo snap/upload so opening
+   * the camera and backing out never leaves empty projects behind.
+   */
+  const ensureProjectId = useCallback(async (): Promise<number> => {
+    if (createdProjectIdRef.current != null) return createdProjectIdRef.current;
+    if (selectedProjectId != null) {
+      createdProjectIdRef.current = selectedProjectId;
+      return selectedProjectId;
+    }
+    if (creatingProjectRef.current) return creatingProjectRef.current;
+
+    const task = (async () => {
+      const name = draftProjectName.trim() || buildDefaultVenueName();
+      const created = await dispatch(
+        createProject({ Proj_Name: name, CreationMode: 'capture' })
+      ).unwrap();
+      createdProjectIdRef.current = created.Proj_ID;
+      setSelectedProjectId(created.Proj_ID);
+      return created.Proj_ID;
+    })();
+
+    creatingProjectRef.current = task;
+    try {
+      return await task;
+    } finally {
+      creatingProjectRef.current = null;
+    }
+  }, [dispatch, draftProjectName, selectedProjectId]);
+
+  const startFreshCapture = useCallback(() => {
+    createdProjectIdRef.current = null;
+    setSelectedProjectId(null);
+    setSession(null);
+    setLocalPreviews({});
+    setBlueprintLocalUri(null);
+    setFeedbackBanner(null);
+    setCaptureError('');
+    setActiveWall(CAPTURE_WALLS[0].key);
+    setDraftProjectName(buildDefaultVenueName());
+  }, []);
 
   useEffect(() => {
     if (!permission || permission.granted || permissionRequested.current || isFree) return;
@@ -201,6 +252,7 @@ export default function CaptureScreen({ navigation }: Props) {
 
   useFocusEffect(
     useCallback(() => {
+      lockLandscape();
       setCaptureError('');
       setMountError('');
       setFlashOverlay(false);
@@ -268,21 +320,18 @@ export default function CaptureScreen({ navigation }: Props) {
       method: 'Snap' | 'Upload',
       mimeType?: string | null
     ) => {
-      if (!activeProject) {
-        setCaptureError('Select or create a project first.');
-        return;
-      }
       setUploadingCorner(corner);
       setCaptureError('');
       setFeedbackBanner(null);
       setLocalPreviews((prev) => ({ ...prev, [corner]: uri }));
 
       try {
+        const projId = await ensureProjectId();
         if ((session?.input_kind || 'photos') !== 'photos') {
-          const switched = await captureApi.chooseSource(activeProject.Proj_ID, 'photos', true);
+          const switched = await captureApi.chooseSource(projId, 'photos', true);
           setSession(switched);
         }
-        const res = await captureApi.uploadPhoto(activeProject.Proj_ID, corner, uri, {
+        const res = await captureApi.uploadPhoto(projId, corner, uri, {
           method,
           mimeType,
         });
@@ -322,33 +371,30 @@ export default function CaptureScreen({ navigation }: Props) {
         setUploadingCorner(null);
       }
     },
-    [activeProject, session?.input_kind]
+    [ensureProjectId, session?.input_kind]
   );
 
   const uploadBlueprintPhoto = useCallback(
     async (uri: string, mimeType?: string | null) => {
-      if (!activeProject) {
-        setCaptureError('Select or create a project first.');
-        return;
-      }
       setBlueprintLocalUri(uri);
-      setBlueprintBusy('Uploading blueprint…');
+      setBlueprintBusy('Creating project & uploading blueprint…');
       setCaptureError('');
       setFeedbackBanner(null);
       try {
+        const projId = await ensureProjectId();
         let currentSession = session;
         if ((currentSession?.input_kind || 'photos') !== 'blueprint') {
-          currentSession = await captureApi.chooseSource(activeProject.Proj_ID, 'blueprint', true);
+          currentSession = await captureApi.chooseSource(projId, 'blueprint', true);
           setSession(currentSession);
         }
         const rev = currentSession?.blueprint?.revision ?? 0;
-        const uploaded = await blueprintApi.upload(activeProject.Proj_ID, uri, rev, {
+        const uploaded = await blueprintApi.upload(projId, uri, rev, {
           sourceKind: 'auto',
           mimeType,
         });
         setSession((prev) => (prev ? { ...prev, input_kind: 'blueprint', blueprint: uploaded } : prev));
         setBlueprintBusy('Tracing walls, doors & rooms…');
-        const generated = await blueprintApi.generate(activeProject.Proj_ID, uploaded.revision);
+        const generated = await blueprintApi.generate(projId, uploaded.revision);
         setSession((prev) => (prev ? { ...prev, input_kind: 'blueprint', blueprint: generated } : prev));
         triggerSuccessHaptic();
         setCompletionOpen(true);
@@ -359,7 +405,7 @@ export default function CaptureScreen({ navigation }: Props) {
         setBlueprintBusy('');
       }
     },
-    [activeProject, session]
+    [ensureProjectId, session]
   );
 
   const handleSnap = async () => {
@@ -374,16 +420,12 @@ export default function CaptureScreen({ navigation }: Props) {
     ) {
       return;
     }
-    if (!activeProject) {
-      setCaptureError('No project selected. Create a project first.');
-      return;
-    }
 
     setCapturing(true);
     setCaptureError('');
     triggerShutterHaptic();
     try {
-      const photo = await cameraRef.current?.takePictureAsync({ quality: 0.88, skipProcessing: false });
+      const photo = await cameraRef.current?.takePictureAsync({ quality: 0.72, skipProcessing: false });
       if (!photo?.uri) throw new Error('The camera did not return a photo.');
       setFlashOverlay(true);
       const tag = mode === 'blueprint' ? 'blueprint' : activeWall.toLowerCase();
@@ -402,7 +444,7 @@ export default function CaptureScreen({ navigation }: Props) {
   };
 
   const handlePickFromGallery = async () => {
-    if (capturing || uploadingCorner != null || Boolean(blueprintBusy) || !activeProject) return;
+    if (capturing || uploadingCorner != null || Boolean(blueprintBusy)) return;
     setCaptureError('');
     try {
       const picked = await pickGalleryPhoto();
@@ -419,7 +461,15 @@ export default function CaptureScreen({ navigation }: Props) {
   };
 
   const handleModeSwitch = async (target: CaptureInputKind, confirmed = false) => {
-    if (target === mode || !activeProject) return;
+    if (target === mode) return;
+    if (!activeProject) {
+      triggerSelectionHaptic();
+      setPendingModeSwitch(null);
+      setCaptureError('');
+      setFeedbackBanner(null);
+      setMode(target);
+      return;
+    }
     const hasExisting =
       target === 'blueprint'
         ? capturedCount > 0
@@ -490,17 +540,37 @@ export default function CaptureScreen({ navigation }: Props) {
     setRetryKey((value) => value + 1);
   };
 
-  const openFloorPlan = () => {
-    setCompletionOpen(false);
-    if (activeProject) {
-      navigation.navigate('ProjectsTab', {
-        screen: 'FloorPlanViewer',
-        params: { projectId: activeProject.Proj_ID },
-        initial: false,
-      });
-    } else {
-      navigation.navigate('ProjectsTab', { screen: 'ProjectList' });
+  const handleSaveProjectName = async () => {
+    const trimmed = renameInput.trim();
+    if (!trimmed) {
+      setProjectPickerOpen(false);
+      return;
     }
+    setDraftProjectName(trimmed);
+    if (activeProject) {
+      setSavingName(true);
+      try {
+        await dispatch(
+          updateProject({ projectId: activeProject.Proj_ID, updates: { Proj_Name: trimmed } })
+        ).unwrap();
+      } catch (err) {
+        setCaptureError(err instanceof Error ? err.message : 'Could not rename project.');
+      } finally {
+        setSavingName(false);
+      }
+    }
+    setProjectPickerOpen(false);
+  };
+
+  const handleAppliedProject = (projId: number) => {
+    setCompletionOpen(false);
+    dispatch(fetchProject(projId)).catch(() => {});
+    startFreshCapture();
+    navigation.navigate('ProjectsTab', {
+      screen: 'FloorPlanViewer',
+      params: { projectId: projId },
+      initial: false,
+    });
   };
 
   // --- Premium gate --------------------------------------------------------
@@ -619,9 +689,25 @@ export default function CaptureScreen({ navigation }: Props) {
           facing={facing}
           flash={flash}
           zoom={zoom}
+          pictureSize={pictureSize}
           onCameraReady={() => {
             setCameraReady(true);
             setMountError('');
+            cameraRef.current
+              ?.getAvailablePictureSizesAsync()
+              .then((sizes) => {
+                // Pick a ~1920px wide resolution so uploads stay fast over mobile data
+                // instead of uploading 12MP–50MP multi-megabyte photos.
+                const parsed = sizes
+                  .map((raw) => {
+                    const [w, h] = raw.split('x').map(Number);
+                    return { raw, maxDim: Math.max(w || 0, h || 0) };
+                  })
+                  .filter((s) => s.maxDim >= 1280 && s.maxDim <= 2560)
+                  .sort((a, b) => Math.abs(a.maxDim - 1920) - Math.abs(b.maxDim - 1920));
+                if (parsed[0]) setPictureSize(parsed[0].raw);
+              })
+              .catch(() => {});
           }}
           onMountError={(event) => {
             setCameraReady(false);
@@ -630,66 +716,50 @@ export default function CaptureScreen({ navigation }: Props) {
         />
       ) : null}
 
-      <View style={styles.cameraShade}>
-        <View style={{ flex: 1, paddingTop: insets.top }}>
-          {/* ---- Top HUD: Close, Project selector, Grid toggle ---- */}
-          <View className="flex-row items-center justify-between px-4 pt-2.5">
-            <Pressable
-              onPress={() => navigation.navigate('HomeTab')}
-              accessibilityRole="button"
-              accessibilityLabel="Close capture"
-              hitSlop={8}
-              className="h-10 w-10 items-center justify-center rounded-full"
-              style={{ backgroundColor: 'rgba(6, 10, 22, 0.56)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)' }}
-            >
-              <IconX size={18} color="#FFFFFF" />
-            </Pressable>
+      <View style={[styles.cameraShade, { flexDirection: 'row', paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left }]}>
+        {/* ---- Left / Main Camera Column ---- */}
+        <View style={{ flex: 1 }}>
+          {/* ---- Top HUD: Close, Project selector, Mode switcher, Grid toggle ---- */}
+          <View className="flex-row items-center justify-between gap-2 px-3 pt-2">
+            <View className="flex-row items-center gap-2" style={{ flex: 1 }}>
+              <Pressable
+                onPress={() => navigation.navigate('HomeTab')}
+                accessibilityRole="button"
+                accessibilityLabel="Close capture"
+                hitSlop={8}
+                className="h-9 w-9 items-center justify-center rounded-full"
+                style={{ backgroundColor: 'rgba(6, 10, 22, 0.56)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)' }}
+              >
+                <IconX size={17} color="#FFFFFF" />
+              </Pressable>
 
-            <Pressable
-              onPress={() => {
-                triggerSelectionHaptic();
-                setProjectPickerOpen(true);
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Select project"
-              className="mx-2 max-w-[64%] flex-row items-center gap-1.5 rounded-full px-3.5 py-2"
-              style={{ backgroundColor: 'rgba(6, 10, 22, 0.66)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)' }}
-            >
-              <AppText variant="body-semibold" numberOfLines={1} className="text-[12.5px] text-white">
-                {activeProject ? activeProject.Proj_Name : 'No project'}
-              </AppText>
-              <IconChevronDown size={11} color="rgba(255,255,255,0.75)" />
-            </Pressable>
+              <Pressable
+                onPress={() => {
+                  triggerSelectionHaptic();
+                  setRenameInput(displayProjectName);
+                  setProjectPickerOpen(true);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Rename new venue project"
+                className="max-w-[200px] flex-row items-center gap-1.5 rounded-full px-3 py-1.5"
+                style={{ backgroundColor: 'rgba(6, 10, 22, 0.66)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)' }}
+              >
+                <AppText variant="body-semibold" numberOfLines={1} className="text-[12px] text-white">
+                  {displayProjectName}
+                </AppText>
+                <IconChevronDown size={11} color="rgba(255,255,255,0.75)" />
+              </Pressable>
+            </View>
 
-            <Pressable
-              onPress={() => {
-                triggerSelectionHaptic();
-                setShowGrid((g) => !g);
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={showGrid ? 'Hide framing grid' : 'Show framing grid'}
-              hitSlop={8}
-              className="h-10 w-10 items-center justify-center rounded-full"
-              style={{
-                backgroundColor: showGrid ? 'rgba(96,165,250,0.28)' : 'rgba(6, 10, 22, 0.56)',
-                borderWidth: 1,
-                borderColor: showGrid ? 'rgba(147,197,253,0.6)' : 'rgba(255,255,255,0.16)',
-              }}
-            >
-              <IconGridLines size={17} color="#FFFFFF" />
-            </Pressable>
-          </View>
-
-          {/* ---- Mode switcher: 4 Walls vs Blueprint ---- */}
-          <View className="mt-2.5 items-center px-4">
+            {/* ---- Mode switcher: 4 Walls vs Blueprint ---- */}
             <View
-              className="flex-row rounded-full p-1"
+              className="flex-row rounded-full p-0.5"
               style={{ backgroundColor: 'rgba(6, 10, 22, 0.68)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' }}
             >
               {(
                 [
                   { id: 'photos' as const, label: '4 Walls' },
-                  { id: 'blueprint' as const, label: 'Blueprint / Sketch' },
+                  { id: 'blueprint' as const, label: 'Blueprint' },
                 ] as const
               ).map((tab) => {
                 const selected = mode === tab.id;
@@ -700,12 +770,12 @@ export default function CaptureScreen({ navigation }: Props) {
                     onPress={() => handleModeSwitch(tab.id)}
                     accessibilityRole="button"
                     accessibilityState={{ selected }}
-                    className="rounded-full px-4 py-1.5"
+                    className="rounded-full px-3 py-1"
                     style={{ backgroundColor: selected ? '#FFFFFF' : 'transparent' }}
                   >
                     <AppText
                       variant="body-semibold"
-                      className="text-[12px]"
+                      className="text-[11.5px]"
                       style={{ color: selected ? palette.blue : 'rgba(255,255,255,0.78)' }}
                     >
                       {tab.label}
@@ -714,43 +784,59 @@ export default function CaptureScreen({ navigation }: Props) {
                 );
               })}
             </View>
+
+            <Pressable
+              onPress={() => {
+                triggerSelectionHaptic();
+                setShowGrid((g) => !g);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={showGrid ? 'Hide framing grid' : 'Show framing grid'}
+              hitSlop={8}
+              className="h-9 w-9 items-center justify-center rounded-full"
+              style={{
+                backgroundColor: showGrid ? 'rgba(96,165,250,0.28)' : 'rgba(6, 10, 22, 0.56)',
+                borderWidth: 1,
+                borderColor: showGrid ? 'rgba(147,197,253,0.6)' : 'rgba(255,255,255,0.16)',
+              }}
+            >
+              <IconGridLines size={16} color="#FFFFFF" />
+            </Pressable>
           </View>
 
           {/* ---- Mode switch confirmation banner ---- */}
           {pendingModeSwitch ? (
             <View
-              className="mx-4 mt-2.5 rounded-2xl p-3"
+              className="mx-3 mt-1.5 flex-row items-center justify-between gap-2 rounded-xl px-3 py-2"
               style={{ backgroundColor: 'rgba(15, 23, 42, 0.94)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)' }}
             >
-              <AppText className="text-[12px] leading-4 text-white">
-                Switching to {pendingModeSwitch === 'blueprint' ? 'Blueprint' : '4 Walls'} will discard the current draft on this project.
+              <AppText className="flex-1 text-[11.5px] leading-4 text-white">
+                Switching to {pendingModeSwitch === 'blueprint' ? 'Blueprint' : '4 Walls'} will discard the current draft.
               </AppText>
-              <View className="mt-2.5 flex-row gap-2">
-                <Pressable
-                  onPress={() => handleModeSwitch(pendingModeSwitch, true)}
-                  className="flex-1 items-center rounded-xl bg-white py-2"
-                >
-                  <AppText variant="body-semibold" className="text-[12px]" style={{ color: palette.blue }}>
-                    Discard & switch
-                  </AppText>
-                </Pressable>
-                <Pressable
-                  onPress={() => setPendingModeSwitch(null)}
-                  className="flex-1 items-center rounded-xl py-2"
-                  style={{ backgroundColor: 'rgba(255,255,255,0.14)' }}
-                >
-                  <AppText variant="body-semibold" className="text-[12px] text-white">
-                    Cancel
-                  </AppText>
-                </Pressable>
-              </View>
+              <Pressable
+                onPress={() => handleModeSwitch(pendingModeSwitch, true)}
+                className="rounded-lg bg-white px-3 py-1.5"
+              >
+                <AppText variant="body-semibold" className="text-[11px]" style={{ color: palette.blue }}>
+                  Discard & switch
+                </AppText>
+              </Pressable>
+              <Pressable
+                onPress={() => setPendingModeSwitch(null)}
+                className="rounded-lg px-3 py-1.5"
+                style={{ backgroundColor: 'rgba(255,255,255,0.14)' }}
+              >
+                <AppText variant="body-semibold" className="text-[11px] text-white">
+                  Cancel
+                </AppText>
+              </Pressable>
             </View>
           ) : null}
 
           {/* ---- Viewfinder frame ---- */}
-          <View className="flex-1 px-4 py-3">
+          <View className="flex-1 px-3 py-1.5">
             <View
-              className="flex-1 overflow-hidden rounded-[24px]"
+              className="flex-1 overflow-hidden rounded-[20px]"
               style={{ borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)' }}
             >
               {mountError ? (
@@ -831,12 +917,12 @@ export default function CaptureScreen({ navigation }: Props) {
 
                   {/* Room orientation mini-map (4 Walls mode) */}
                   {mode === 'photos' ? (
-                    <View style={{ position: 'absolute', top: 12, right: 12 }}>
+                    <View style={{ position: 'absolute', top: 10, right: 10 }}>
                       <VenueMiniMap
                         active={activeWall}
                         captured={capturedCorners}
                         warned={warnedCorners}
-                        size={74}
+                        size={58}
                       />
                     </View>
                   ) : null}
@@ -968,256 +1054,261 @@ export default function CaptureScreen({ navigation }: Props) {
               )}
             </View>
           </View>
-        </View>
 
-        {/* ---- Bottom Control Dock ---- */}
-        <View
-          className="rounded-t-[28px] px-5 pt-3.5"
-          style={{
-            backgroundColor: 'rgba(7, 13, 31, 0.94)',
-            paddingBottom: Math.max(insets.bottom, 12) + 8,
-          }}
-        >
-          {/* Status / Error / Quality feedback banner */}
-          {captureError ? (
-            <View className="mb-2.5 flex-row items-center gap-2 rounded-xl px-3 py-2" style={{ backgroundColor: 'rgba(198,40,40,0.28)' }}>
-              <IconAlertCircle size={15} color="#FCA5A5" />
-              <AppText className="flex-1 text-[11.5px] leading-4" style={{ color: '#FECACA' }}>
-                {captureError}
-              </AppText>
-            </View>
-          ) : feedbackBanner ? (
-            <Pressable
-              onPress={() => feedbackBanner.corner && setReviewCorner(feedbackBanner.corner)}
-              className="mb-2.5 flex-row items-center justify-between gap-2 rounded-xl px-3 py-2"
-              style={{
-                backgroundColor:
-                  feedbackBanner.tone === 'ok'
-                    ? 'rgba(22, 163, 74, 0.22)'
-                    : feedbackBanner.tone === 'warn'
-                      ? 'rgba(217, 119, 6, 0.24)'
-                      : 'rgba(220, 38, 38, 0.26)',
-              }}
-            >
-              <View className="flex-1 flex-row items-center gap-2">
-                {feedbackBanner.tone === 'ok' ? (
-                  <IconCheck size={14} color="#86EFAC" />
-                ) : (
-                  <IconWarning size={14} color={feedbackBanner.tone === 'warn' ? '#FDE68A' : '#FCA5A5'} />
-                )}
-                <AppText
-                  className="flex-1 text-[11.5px] leading-4"
-                  style={{
-                    color:
-                      feedbackBanner.tone === 'ok'
-                        ? '#DCFCE7'
-                        : feedbackBanner.tone === 'warn'
-                          ? '#FEF3C7'
-                          : '#FECACA',
-                  }}
-                >
-                  {feedbackBanner.text}
+          {/* ---- Bottom Status & 4-Wall Strip ---- */}
+          <View className="px-3 pb-1.5">
+            {captureError ? (
+              <View className="mb-1.5 flex-row items-center gap-2 rounded-xl px-3 py-1.5" style={{ backgroundColor: 'rgba(198,40,40,0.34)' }}>
+                <IconAlertCircle size={14} color="#FCA5A5" />
+                <AppText numberOfLines={2} className="flex-1 text-[11px] leading-4" style={{ color: '#FECACA' }}>
+                  {captureError}
                 </AppText>
               </View>
-              {feedbackBanner.corner ? (
-                <AppText variant="body-semibold" className="text-[11px] text-white">
-                  Inspect
-                </AppText>
-              ) : null}
-            </Pressable>
-          ) : (
-            <AppText className="mb-2.5 text-center text-[11.5px]" style={{ color: 'rgba(255,255,255,0.72)' }}>
-              {loadingSession
-                ? 'Syncing project capture session…'
-                : mode === 'blueprint'
-                  ? 'Center the entire floor plan or sketch inside the dashed frame.'
-                  : allWallsCaptured
-                    ? 'All 4 walls uploaded! Tap any thumbnail to inspect or continue below.'
-                    : `Stand centered across from the ${activeWallSpec.label.toLowerCase()} with floor & ceiling visible.`}
-            </AppText>
-          )}
-
-          {/* 4-Wall interactive thumbnail strip */}
-          {mode === 'photos' ? (
-            <View className="flex-row items-center justify-between gap-2">
-              {CAPTURE_WALLS.map((w) => {
-                const isSelected = activeWall === w.key;
-                const isUploading = uploadingCorner === w.key;
-                const src = imageSourceForCorner(w.key);
-                const saved = Boolean(photosMap[w.key]);
-                const tone = qualityTone(photosMap[w.key]?.quality);
-                return (
-                  <Pressable
-                    key={w.key}
-                    disabled={isBusy}
-                    onPress={() => {
-                      triggerSelectionHaptic();
-                      if (saved || src) {
-                        setReviewCorner(w.key);
-                      } else {
-                        setActiveWall(w.key);
-                      }
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${w.label}${saved ? ', captured. Tap to review.' : ', pending. Tap to select.'}`}
-                    style={{
-                      flex: 1,
-                      height: 54,
-                      borderRadius: 12,
-                      overflow: 'hidden',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      backgroundColor: saved ? 'rgba(34,197,94,0.14)' : 'rgba(255,255,255,0.08)',
-                      borderWidth: isSelected ? 2 : 1,
-                      borderColor: isSelected
-                        ? '#60A5FA'
-                        : tone === 'bad'
-                          ? '#F87171'
-                          : tone === 'warn'
-                            ? '#FBBF24'
-                            : saved
-                              ? '#22C55E'
-                              : 'rgba(255,255,255,0.2)',
-                    }}
-                  >
-                    {src ? (
-                      <Image source={src} style={StyleSheet.absoluteFill} resizeMode="cover" />
-                    ) : null}
-                    <View
-                      style={[
-                        StyleSheet.absoluteFill,
-                        { backgroundColor: src ? 'rgba(4,9,24,0.34)' : 'transparent' },
-                      ]}
-                    />
-                    {isUploading ? (
-                      <ActivityIndicator size="small" color="#FFFFFF" />
-                    ) : (
-                      <>
-                        <AppText
-                          variant="body-semibold"
-                          className="text-[11px]"
-                          style={{ color: '#FFFFFF' }}
-                        >
-                          {w.shortLabel}
-                        </AppText>
-                        {saved ? (
-                          <View
-                            className="absolute right-1 top-1 h-4 w-4 items-center justify-center rounded-full"
-                            style={{
-                              backgroundColor:
-                                tone === 'bad' ? '#DC2626' : tone === 'warn' ? '#D97706' : '#16A34A',
-                            }}
-                          >
-                            {tone === 'bad' || tone === 'warn' ? (
-                              <IconWarning size={9} color="#FFFFFF" />
-                            ) : (
-                              <IconCheck size={9} color="#FFFFFF" />
-                            )}
-                          </View>
-                        ) : null}
-                      </>
-                    )}
-                  </Pressable>
-                );
-              })}
-            </View>
-          ) : null}
-
-          {/* Camera controls row */}
-          <View className="mt-3.5 flex-row items-center justify-between px-1">
-            <View className="flex-row items-center gap-2.5">
+            ) : feedbackBanner ? (
               <Pressable
-                onPress={cycleFlash}
-                accessibilityRole="button"
-                accessibilityLabel={`Flash: ${flash}`}
-                className="h-11 items-center justify-center rounded-full px-3"
+                onPress={() => feedbackBanner.corner && setReviewCorner(feedbackBanner.corner)}
+                className="mb-1.5 flex-row items-center justify-between gap-2 rounded-xl px-3 py-1.5"
                 style={{
-                  backgroundColor: flash !== 'off' ? 'rgba(253,230,138,0.22)' : 'rgba(255,255,255,0.09)',
+                  backgroundColor:
+                    feedbackBanner.tone === 'ok'
+                      ? 'rgba(22, 163, 74, 0.28)'
+                      : feedbackBanner.tone === 'warn'
+                        ? 'rgba(217, 119, 6, 0.28)'
+                        : 'rgba(220, 38, 38, 0.30)',
                 }}
               >
-                <View className="flex-row items-center gap-1">
-                  <IconThunder size={17} color={flash !== 'off' ? '#FDE68A' : '#FFFFFF'} />
-                  <AppText className="text-[10px] uppercase" style={{ color: flash !== 'off' ? '#FDE68A' : 'rgba(255,255,255,0.75)' }}>
-                    {flash}
+                <View className="flex-1 flex-row items-center gap-2">
+                  {feedbackBanner.tone === 'ok' ? (
+                    <IconCheck size={13} color="#86EFAC" />
+                  ) : (
+                    <IconWarning size={13} color={feedbackBanner.tone === 'warn' ? '#FDE68A' : '#FCA5A5'} />
+                  )}
+                  <AppText
+                    numberOfLines={1}
+                    className="flex-1 text-[11px] leading-4"
+                    style={{
+                      color:
+                        feedbackBanner.tone === 'ok'
+                          ? '#DCFCE7'
+                          : feedbackBanner.tone === 'warn'
+                            ? '#FEF3C7'
+                            : '#FECACA',
+                    }}
+                  >
+                    {feedbackBanner.text}
                   </AppText>
                 </View>
+                {feedbackBanner.corner ? (
+                  <AppText variant="body-semibold" className="text-[11px] text-white">
+                    Inspect
+                  </AppText>
+                ) : null}
               </Pressable>
+            ) : (
+              <AppText numberOfLines={1} className="mb-1.5 text-center text-[11px]" style={{ color: 'rgba(255,255,255,0.75)' }}>
+                {loadingSession
+                  ? 'Syncing project capture session…'
+                  : mode === 'blueprint'
+                    ? 'Center the entire floor plan or sketch inside the dashed frame.'
+                    : allWallsCaptured
+                      ? 'All 4 walls uploaded! Tap any thumbnail to inspect or Continue.'
+                      : `Stand centered across from the ${activeWallSpec.label.toLowerCase()} with floor & ceiling visible.`}
+              </AppText>
+            )}
 
+            {mode === 'photos' ? (
+              <View className="flex-row items-center justify-between gap-2">
+                {CAPTURE_WALLS.map((w) => {
+                  const isSelected = activeWall === w.key;
+                  const isUploading = uploadingCorner === w.key;
+                  const src = imageSourceForCorner(w.key);
+                  const saved = Boolean(photosMap[w.key]);
+                  const tone = qualityTone(photosMap[w.key]?.quality);
+                  return (
+                    <Pressable
+                      key={w.key}
+                      disabled={isBusy}
+                      onPress={() => {
+                        triggerSelectionHaptic();
+                        if (saved || src) {
+                          setReviewCorner(w.key);
+                        } else {
+                          setActiveWall(w.key);
+                        }
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${w.label}${saved ? ', captured. Tap to review.' : ', pending. Tap to select.'}`}
+                      style={{
+                        flex: 1,
+                        height: 44,
+                        borderRadius: 10,
+                        overflow: 'hidden',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: saved ? 'rgba(34,197,94,0.16)' : 'rgba(6,10,22,0.72)',
+                        borderWidth: isSelected ? 2 : 1,
+                        borderColor: isSelected
+                          ? '#60A5FA'
+                          : tone === 'bad'
+                            ? '#F87171'
+                            : tone === 'warn'
+                              ? '#FBBF24'
+                              : saved
+                                ? '#22C55E'
+                                : 'rgba(255,255,255,0.22)',
+                      }}
+                    >
+                      {src ? (
+                        <Image source={src} style={StyleSheet.absoluteFill} resizeMode="cover" />
+                      ) : null}
+                      <View
+                        style={[
+                          StyleSheet.absoluteFill,
+                          { backgroundColor: src ? 'rgba(4,9,24,0.34)' : 'transparent' },
+                        ]}
+                      />
+                      {isUploading ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <>
+                          <AppText
+                            variant="body-semibold"
+                            className="text-[11px]"
+                            style={{ color: '#FFFFFF' }}
+                          >
+                            {w.shortLabel}
+                          </AppText>
+                          {saved ? (
+                            <View
+                              className="absolute right-1 top-1 h-3.5 w-3.5 items-center justify-center rounded-full"
+                              style={{
+                                backgroundColor:
+                                  tone === 'bad' ? '#DC2626' : tone === 'warn' ? '#D97706' : '#16A34A',
+                              }}
+                            >
+                              {tone === 'bad' || tone === 'warn' ? (
+                                <IconWarning size={8} color="#FFFFFF" />
+                              ) : (
+                                <IconCheck size={8} color="#FFFFFF" />
+                              )}
+                            </View>
+                          ) : null}
+                        </>
+                      )}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
+          </View>
+        </View>
+
+        {/* ---- Right Landscape Control Dock ---- */}
+        <View
+          style={{
+            width: 112 + insets.right,
+            paddingRight: Math.max(insets.right, 10),
+            paddingLeft: 10,
+            paddingVertical: 14,
+            borderTopLeftRadius: 24,
+            borderBottomLeftRadius: 24,
+            backgroundColor: 'rgba(7, 13, 31, 0.94)',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
+          {/* Top: Flash */}
+          <Pressable
+            onPress={cycleFlash}
+            accessibilityRole="button"
+            accessibilityLabel={`Flash: ${flash}`}
+            className="h-9 items-center justify-center rounded-full px-3"
+            style={{
+              backgroundColor: flash !== 'off' ? 'rgba(253,230,138,0.22)' : 'rgba(255,255,255,0.09)',
+            }}
+          >
+            <View className="flex-row items-center gap-1">
+              <IconThunder size={15} color={flash !== 'off' ? '#FDE68A' : '#FFFFFF'} />
+              <AppText className="text-[10px] uppercase" style={{ color: flash !== 'off' ? '#FDE68A' : 'rgba(255,255,255,0.75)' }}>
+                {flash}
+              </AppText>
+            </View>
+          </Pressable>
+
+          {/* Center: Shutter */}
+          <Pressable
+            onPress={handleSnap}
+            disabled={isBusy || !isFocused || mountError !== ''}
+            accessibilityRole="button"
+            accessibilityLabel={mode === 'blueprint' ? 'Snap blueprint photo' : `Snap ${activeWallSpec.label}`}
+            style={({ pressed }) => ({
+              width: 70,
+              height: 70,
+              borderRadius: 35,
+              alignItems: 'center',
+              justifyContent: 'center',
+              borderWidth: 4,
+              borderColor: 'rgba(255,255,255,0.92)',
+              opacity: isBusy || mountError !== '' ? 0.45 : pressed ? 0.78 : 1,
+              transform: pressed ? [{ scale: 0.95 }] : undefined,
+            })}
+          >
+            <View
+              style={{
+                width: 54,
+                height: 54,
+                borderRadius: 27,
+                backgroundColor: '#FFFFFF',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              {capturing || uploadingCorner != null ? <ActivityIndicator color={palette.blue} /> : null}
+            </View>
+          </Pressable>
+
+          {/* Bottom: Gallery, Flip, and Continue CTA */}
+          <View className="items-center gap-2">
+            <View className="flex-row items-center gap-2">
               {gallerySupported ? (
                 <Pressable
                   onPress={handlePickFromGallery}
-                  disabled={isBusy || !activeProject}
+                  disabled={isBusy}
                   accessibilityRole="button"
                   accessibilityLabel="Choose photo from library"
-                  className="h-11 w-11 items-center justify-center rounded-full"
+                  className="h-10 w-10 items-center justify-center rounded-full"
                   style={{ backgroundColor: 'rgba(255,255,255,0.09)', opacity: isBusy ? 0.45 : 1 }}
                 >
-                  <IconUpload size={17} color="#FFFFFF" />
+                  <IconUpload size={16} color="#FFFFFF" />
                 </Pressable>
               ) : null}
-            </View>
-
-            <Pressable
-              onPress={handleSnap}
-              disabled={isBusy || !isFocused || mountError !== '' || !activeProject}
-              accessibilityRole="button"
-              accessibilityLabel={mode === 'blueprint' ? 'Snap blueprint photo' : `Snap ${activeWallSpec.label}`}
-              style={({ pressed }) => ({
-                width: 74,
-                height: 74,
-                borderRadius: 37,
-                alignItems: 'center',
-                justifyContent: 'center',
-                borderWidth: 4,
-                borderColor: 'rgba(255,255,255,0.92)',
-                opacity: isBusy || mountError !== '' || !activeProject ? 0.45 : pressed ? 0.78 : 1,
-                transform: pressed ? [{ scale: 0.95 }] : undefined,
-              })}
-            >
-              <View
-                style={{
-                  width: 56,
-                  height: 56,
-                  borderRadius: 28,
-                  backgroundColor: '#FFFFFF',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                {capturing || uploadingCorner != null ? <ActivityIndicator color={palette.blue} /> : null}
-              </View>
-            </Pressable>
-
-            <View className="flex-row items-center gap-2.5">
-              {gallerySupported ? <View className="w-11" /> : null}
               <Pressable
                 onPress={switchCamera}
                 accessibilityRole="button"
                 accessibilityLabel="Flip camera"
-                className="h-11 w-11 items-center justify-center rounded-full"
+                className="h-10 w-10 items-center justify-center rounded-full"
                 style={{ backgroundColor: 'rgba(255,255,255,0.09)' }}
               >
-                <IconRefresh size={19} color="#FFFFFF" />
+                <IconRefresh size={17} color="#FFFFFF" />
               </Pressable>
             </View>
-          </View>
 
-          {/* Primary continue CTA */}
-          {(mode === 'photos' && allWallsCaptured) || (mode === 'blueprint' && blueprintReady) ? (
-            <Pressable
-              onPress={() => {
-                triggerSuccessHaptic();
-                setCompletionOpen(true);
-              }}
-              accessibilityRole="button"
-              className="mt-3.5 h-12 w-full flex-row items-center justify-center gap-2 rounded-[14px] bg-white"
-            >
-              <IconSpark size={16} color={palette.blue} />
-              <AppText variant="body-semibold" className="text-[14.5px]" style={{ color: palette.blue }}>
-                {mode === 'blueprint' ? 'Blueprint traced — Next steps' : 'All 4 walls synced — Continue'}
-              </AppText>
-            </Pressable>
-          ) : null}
+            {(mode === 'photos' && allWallsCaptured) || (mode === 'blueprint' && blueprintReady) ? (
+              <Pressable
+                onPress={() => {
+                  triggerSuccessHaptic();
+                  setCompletionOpen(true);
+                }}
+                accessibilityRole="button"
+                className="flex-row items-center justify-center gap-1 rounded-xl bg-white px-2.5 py-2"
+              >
+                <IconSpark size={13} color={palette.blue} />
+                <AppText variant="body-semibold" className="text-[11.5px]" style={{ color: palette.blue }}>
+                  Continue
+                </AppText>
+              </Pressable>
+            ) : null}
+          </View>
         </View>
       </View>
 
@@ -1256,106 +1347,119 @@ export default function CaptureScreen({ navigation }: Props) {
               </Pressable>
             </View>
 
-            <View className="overflow-hidden rounded-2xl bg-black" style={{ height: height * 0.46 }}>
-              {reviewSource ? (
-                <Image source={reviewSource} style={{ width: '100%', height: '100%' }} resizeMode="contain" />
-              ) : null}
-            </View>
-
-            {/* Server quality checks */}
-            {reviewSlot?.quality ? (
-              <ScrollView
-                className="mt-3 max-h-28 rounded-xl p-3"
-                style={{ backgroundColor: 'rgba(255,255,255,0.08)' }}
+            <View
+              className={isLandscapeLayout ? 'flex-row gap-4' : ''}
+              style={isLandscapeLayout ? { flex: 1, maxHeight: height * 0.68 } : undefined}
+            >
+              <View
+                className="overflow-hidden rounded-2xl bg-black"
+                style={isLandscapeLayout ? { flex: 1, height: '100%' } : { height: height * 0.46 }}
               >
-                {reviewSlot.quality.warnings?.map((w, i) => (
-                  <View key={`w-${i}`} className="mb-1 flex-row items-start gap-2">
-                    <IconWarning size={14} color="#FCA5A5" />
-                    <AppText className="flex-1 text-[12px] leading-4" style={{ color: '#FECACA' }}>
-                      {w}
-                    </AppText>
-                  </View>
-                ))}
-                {reviewSlot.quality.advisories?.map((a, i) => (
-                  <View key={`a-${i}`} className="mb-1 flex-row items-start gap-2">
-                    <IconAlertCircle size={14} color="#FDE68A" />
-                    <AppText className="flex-1 text-[12px] leading-4" style={{ color: '#FEF3C7' }}>
-                      {a}
-                    </AppText>
-                  </View>
-                ))}
-                {!reviewSlot.quality.warnings?.length && !reviewSlot.quality.advisories?.length ? (
-                  <View className="flex-row items-center gap-2">
-                    <IconCheck size={14} color="#4ADE80" />
-                    <AppText className="text-[12px]" style={{ color: '#DCFCE7' }}>
-                      Sharpness & lighting passed quality checks.
-                    </AppText>
-                  </View>
+                {reviewSource ? (
+                  <Image source={reviewSource} style={{ width: '100%', height: '100%' }} resizeMode="contain" />
                 ) : null}
-              </ScrollView>
-            ) : null}
+              </View>
 
-            <View className="mt-4 flex-row gap-2.5">
-              <Pressable
-                onPress={handleRetakeFromReview}
-                accessibilityRole="button"
-                className="h-12 flex-1 items-center justify-center rounded-[14px] bg-white"
-              >
-                <AppText variant="body-semibold" className="text-[14.5px]" style={{ color: palette.blue }}>
-                  Retake
-                </AppText>
-              </Pressable>
-              {reviewCorner ? (
-                <Pressable
-                  onPress={() => handleDeletePhoto(reviewCorner)}
-                  disabled={deletingCorner != null}
-                  accessibilityRole="button"
-                  accessibilityLabel="Delete photo"
-                  className="h-12 w-12 items-center justify-center rounded-[14px]"
-                  style={{ backgroundColor: 'rgba(220,38,38,0.28)' }}
-                >
-                  {deletingCorner ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
-                  ) : (
-                    <IconTrash size={17} color="#FCA5A5" />
-                  )}
-                </Pressable>
-              ) : null}
-              <Pressable
-                onPress={() => setReviewCorner(null)}
-                accessibilityRole="button"
-                className="h-12 flex-1 items-center justify-center rounded-[14px]"
-                style={{ backgroundColor: 'rgba(255,255,255,0.14)' }}
-              >
-                <AppText variant="body-semibold" className="text-[14.5px] text-white">
-                  Keep
-                </AppText>
-              </Pressable>
+              <View style={isLandscapeLayout ? { width: 250, justifyContent: 'space-between' } : undefined}>
+                {/* Server quality checks */}
+                {reviewSlot?.quality ? (
+                  <ScrollView
+                    className={isLandscapeLayout ? 'flex-1 rounded-xl p-3' : 'mt-3 max-h-28 rounded-xl p-3'}
+                    style={{ backgroundColor: 'rgba(255,255,255,0.08)' }}
+                  >
+                    {reviewSlot.quality.warnings?.map((w, i) => (
+                      <View key={`w-${i}`} className="mb-1 flex-row items-start gap-2">
+                        <IconWarning size={14} color="#FCA5A5" />
+                        <AppText className="flex-1 text-[12px] leading-4" style={{ color: '#FECACA' }}>
+                          {w}
+                        </AppText>
+                      </View>
+                    ))}
+                    {reviewSlot.quality.advisories?.map((a, i) => (
+                      <View key={`a-${i}`} className="mb-1 flex-row items-start gap-2">
+                        <IconAlertCircle size={14} color="#FDE68A" />
+                        <AppText className="flex-1 text-[12px] leading-4" style={{ color: '#FEF3C7' }}>
+                          {a}
+                        </AppText>
+                      </View>
+                    ))}
+                    {!reviewSlot.quality.warnings?.length && !reviewSlot.quality.advisories?.length ? (
+                      <View className="flex-row items-center gap-2">
+                        <IconCheck size={14} color="#4ADE80" />
+                        <AppText className="text-[12px]" style={{ color: '#DCFCE7' }}>
+                          Sharpness & lighting passed quality checks.
+                        </AppText>
+                      </View>
+                    ) : null}
+                  </ScrollView>
+                ) : <View />}
+
+                <View className="mt-3 flex-row gap-2.5">
+                  <Pressable
+                    onPress={handleRetakeFromReview}
+                    accessibilityRole="button"
+                    className="h-11 flex-1 items-center justify-center rounded-[14px] bg-white"
+                  >
+                    <AppText variant="body-semibold" className="text-[14px]" style={{ color: palette.blue }}>
+                      Retake
+                    </AppText>
+                  </Pressable>
+                  {reviewCorner ? (
+                    <Pressable
+                      onPress={() => handleDeletePhoto(reviewCorner)}
+                      disabled={deletingCorner != null}
+                      accessibilityRole="button"
+                      accessibilityLabel="Delete photo"
+                      className="h-11 w-11 items-center justify-center rounded-[14px]"
+                      style={{ backgroundColor: 'rgba(220,38,38,0.28)' }}
+                    >
+                      {deletingCorner ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <IconTrash size={17} color="#FCA5A5" />
+                      )}
+                    </Pressable>
+                  ) : null}
+                  <Pressable
+                    onPress={() => setReviewCorner(null)}
+                    accessibilityRole="button"
+                    className="h-11 flex-1 items-center justify-center rounded-[14px]"
+                    style={{ backgroundColor: 'rgba(255,255,255,0.14)' }}
+                  >
+                    <AppText variant="body-semibold" className="text-[14px] text-white">
+                      Keep
+                    </AppText>
+                  </Pressable>
+                </View>
+              </View>
             </View>
           </View>
         </View>
       </Modal>
 
-      {/* ---- Project Picker Modal ---- */}
+      {/* ---- New Venue Name / Rename Modal ---- */}
       <Modal
         visible={projectPickerOpen}
         transparent
-        animationType="slide"
+        animationType="fade"
         onRequestClose={() => setProjectPickerOpen(false)}
       >
-        <View style={styles.sheetBackdrop}>
+        <View style={styles.reviewBackdrop}>
           <View
-            className="w-full rounded-t-[24px] px-5 pt-4"
-            style={{
-              backgroundColor: '#0F172A',
-              maxHeight: height * 0.65,
-              paddingBottom: Math.max(insets.bottom, 16) + 8,
-            }}
+            className="w-full max-w-[380px] rounded-3xl p-5"
+            style={{ backgroundColor: '#0F172A', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)' }}
           >
             <View className="mb-3 flex-row items-center justify-between">
-              <AppText variant="display-semibold" className="text-[16px] text-white">
-                Capture for project
-              </AppText>
+              <View>
+                <AppText variant="display-semibold" className="text-[16px] text-white">
+                  {activeProject ? 'Rename venue project' : 'Name your new venue'}
+                </AppText>
+                <AppText className="mt-0.5 text-[11px]" style={{ color: 'rgba(255,255,255,0.62)' }}>
+                  {activeProject
+                    ? 'Updates the new project created for this capture.'
+                    : 'Created automatically when you snap your first photo.'}
+                </AppText>
+              </View>
               <Pressable
                 onPress={() => setProjectPickerOpen(false)}
                 className="h-9 w-9 items-center justify-center rounded-full"
@@ -1364,106 +1468,70 @@ export default function CaptureScreen({ navigation }: Props) {
                 <IconX size={16} color="#FFFFFF" />
               </Pressable>
             </View>
-            <FlatList
-              data={projects}
-              keyExtractor={(item) => String(item.Proj_ID)}
-              ListEmptyComponent={
-                <AppText className="py-6 text-center text-[13px]" style={{ color: 'rgba(255,255,255,0.65)' }}>
-                  No projects found. Create a project first.
-                </AppText>
-              }
-              renderItem={({ item }) => {
-                const selected = item.Proj_ID === activeProject?.Proj_ID;
-                return (
-                  <Pressable
-                    onPress={() => {
-                      triggerSelectionHaptic();
-                      setSelectedProjectId(item.Proj_ID);
-                      setLocalPreviews({});
-                      setBlueprintLocalUri(null);
-                      setFeedbackBanner(null);
-                      setProjectPickerOpen(false);
-                      loadSession(item.Proj_ID);
-                    }}
-                    className="mb-2 flex-row items-center justify-between rounded-2xl px-4 py-3"
-                    style={{
-                      backgroundColor: selected ? 'rgba(96,165,250,0.22)' : 'rgba(255,255,255,0.06)',
-                      borderWidth: 1,
-                      borderColor: selected ? '#60A5FA' : 'rgba(255,255,255,0.1)',
-                    }}
-                  >
-                    <View className="flex-1 pr-3">
-                      <AppText variant="body-semibold" numberOfLines={1} className="text-[14px] text-white">
-                        {item.Proj_Name}
-                      </AppText>
-                      <AppText className="mt-0.5 text-[11px] capitalize" style={{ color: 'rgba(255,255,255,0.64)' }}>
-                        {item.Proj_Status || 'active'}
-                      </AppText>
-                    </View>
-                    {selected ? <IconCheck size={16} color="#60A5FA" /> : null}
-                  </Pressable>
-                );
+
+            <TextInput
+              value={renameInput}
+              onChangeText={setRenameInput}
+              placeholder="e.g. Grand Ballroom Hall A"
+              placeholderTextColor="rgba(255,255,255,0.4)"
+              autoFocus
+              returnKeyType="done"
+              onSubmitEditing={handleSaveProjectName}
+              style={{
+                height: 44,
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: 'rgba(255,255,255,0.2)',
+                backgroundColor: 'rgba(255,255,255,0.08)',
+                paddingHorizontal: 14,
+                color: '#FFFFFF',
+                fontSize: 14,
+                fontWeight: '600',
               }}
             />
+
+            <View className="mt-4 flex-row gap-2.5">
+              <Pressable
+                onPress={handleSaveProjectName}
+                disabled={savingName}
+                className="h-11 flex-1 items-center justify-center rounded-xl bg-white"
+              >
+                <AppText variant="body-semibold" className="text-[13.5px]" style={{ color: palette.blue }}>
+                  {savingName ? 'Saving…' : 'Save name'}
+                </AppText>
+              </Pressable>
+              {activeProject ? (
+                <Pressable
+                  onPress={() => {
+                    triggerSelectionHaptic();
+                    startFreshCapture();
+                    setProjectPickerOpen(false);
+                  }}
+                  className="h-11 items-center justify-center rounded-xl px-4"
+                  style={{ backgroundColor: 'rgba(255,255,255,0.12)' }}
+                >
+                  <AppText variant="body-semibold" className="text-[12.5px] text-white">
+                    New capture
+                  </AppText>
+                </Pressable>
+              ) : null}
+            </View>
           </View>
         </View>
       </Modal>
 
-      {/* ---- Synced / Completion Summary Modal ---- */}
-      <Modal
+      {/* ---- Full Mobile Calibration, Generate & Apply Wizard ---- */}
+      <CaptureWizardModal
         visible={completionOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setCompletionOpen(false)}
-      >
-        <View style={styles.reviewBackdrop}>
-          <View
-            className="w-full max-w-[360px] rounded-3xl p-6"
-            style={{ backgroundColor: '#0F172A', borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)' }}
-          >
-            <View className="h-12 w-12 items-center justify-center rounded-2xl" style={{ backgroundColor: 'rgba(34,197,94,0.2)' }}>
-              {mode === 'blueprint' ? (
-                <IconDocument size={24} color="#4ADE80" />
-              ) : (
-                <IconCheck size={24} color="#4ADE80" />
-              )}
-            </View>
-            <AppText variant="display-semibold" className="mt-4 text-[18px] text-white">
-              {mode === 'blueprint' ? 'Blueprint traced & synced' : 'All 4 walls uploaded'}
-            </AppText>
-            <AppText className="mt-2 text-[13px] leading-5" style={{ color: 'rgba(255,255,255,0.74)' }}>
-              {mode === 'blueprint'
-                ? `Your blueprint draft for "${activeProject?.Proj_Name}" is ready. Open VenFlo Web to review traced walls and apply it to the Layout Editor.`
-                : `All 4 wall photos for "${activeProject?.Proj_Name}" are saved to your account. Open VenFlo Web to confirm one scale measurement and generate the 2D floor plan.`}
-            </AppText>
-
-            <View className="mt-4 flex-row items-center gap-2 rounded-xl px-3 py-2.5" style={{ backgroundColor: 'rgba(96,165,250,0.14)' }}>
-              <IconMonitor size={16} color="#93C5FD" />
-              <AppText className="flex-1 text-[11.5px] leading-4" style={{ color: '#DBEAFE' }}>
-                Synced automatically — refresh AI Venue Capture on desktop web to continue.
-              </AppText>
-            </View>
-
-            <Pressable
-              onPress={openFloorPlan}
-              className="mt-5 h-12 items-center justify-center rounded-[14px] bg-white"
-            >
-              <AppText variant="body-semibold" className="text-[14.5px]" style={{ color: palette.blue }}>
-                Open Floor Plan Viewer
-              </AppText>
-            </Pressable>
-            <Pressable
-              onPress={() => setCompletionOpen(false)}
-              className="mt-2.5 h-11 items-center justify-center rounded-[14px]"
-              style={{ backgroundColor: 'rgba(255,255,255,0.1)' }}
-            >
-              <AppText variant="body-semibold" className="text-[13.5px] text-white">
-                Stay in camera
-              </AppText>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
+        projectId={activeProject?.Proj_ID ?? null}
+        projectName={displayProjectName}
+        mode={mode}
+        session={session}
+        imageSourceForCorner={imageSourceForCorner}
+        onSessionUpdate={setSession}
+        onApplied={handleAppliedProject}
+        onClose={() => setCompletionOpen(false)}
+      />
     </View>
   );
 }
@@ -1544,14 +1612,14 @@ const styles = StyleSheet.create({
   },
   levelContainer: {
     position: 'absolute',
-    bottom: 52,
+    bottom: 42,
     left: 0,
     right: 0,
     alignItems: 'center',
   },
   zoomBar: {
     position: 'absolute',
-    bottom: 12,
+    bottom: 8,
     left: 0,
     right: 0,
     flexDirection: 'row',

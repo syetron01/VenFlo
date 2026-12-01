@@ -145,9 +145,9 @@ export default function CapturePhotos({
   }, [busy, cameraOpen, uploadSingle, wall.key]);
 
   const chooseFile = async (event) => {
-    const files = event.target.files;
+    const files = Array.from(event.target.files || []);
     event.target.value = '';
-    if (!files?.length || busy) return;
+    if (!files.length || busy) return;
     await uploadBatch(files, 'Upload');
   };
 

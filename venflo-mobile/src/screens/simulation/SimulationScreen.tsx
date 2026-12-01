@@ -239,6 +239,8 @@ export default function SimulationScreen({ route, navigation }: Props) {
   const runs = useAppSelector((state) => state.simulation.runsByProject[projectId] || []);
   const analyticsByRun = useAppSelector((state) => state.simulation.analyticsByRun);
   const capabilities = useAppSelector((state) => state.simulation.capabilitiesByProject[projectId]);
+  const capabilitiesStatus = useAppSelector((state) => state.simulation.capabilitiesStatusByProject[projectId]);
+  const capabilitiesError = useAppSelector((state) => state.simulation.capabilitiesErrorsByProject[projectId]);
   const simStatus = useAppSelector((state) => state.simulation.createStatusByProject[projectId]);
   const simError = useAppSelector((state) => state.simulation.createErrorsByProject[projectId]);
   const job = useAppSelector((state) => state.simulation.jobsByProject[projectId]);
@@ -1033,6 +1035,19 @@ export default function SimulationScreen({ route, navigation }: Props) {
                 ) : null}
               </View>
             </>
+          ) : capabilitiesStatus === 'failed' ? (
+            <View className="gap-2.5 p-1">
+              <AppText tone="red" className="text-[12px] leading-snug">
+                {capabilitiesError || 'Could not load scenario options.'}
+              </AppText>
+              <PrimaryButton
+                label="Retry"
+                onPress={() => {
+                  dispatch(fetchCapabilities(projectId));
+                  dispatch(fetchViolations(projectId));
+                }}
+              />
+            </View>
           ) : (
             <AppText tone="soft" className="p-1 text-[12px]">Loading scenario options…</AppText>
           )}

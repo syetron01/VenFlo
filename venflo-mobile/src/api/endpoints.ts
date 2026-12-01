@@ -3,6 +3,7 @@
  * Only the subset this Core Viewing MVP calls (no capture/assistant/share/
  * admin/kb/auto-resolve/export — those belong to a later increment).
  */
+import { File } from 'expo-file-system';
 import { apiFetch, downloadToCache } from './client';
 import type {
   AssetOut,
@@ -91,7 +92,14 @@ export const projectApi = {
 
   get: (id: number) => apiFetch<ProjectOut>(`/projects/${id}`),
 
-  update: (id: number, body: Partial<Pick<ProjectOut, 'Proj_Occupancy' | 'Proj_OccupancyClass' | 'Proj_OccupancyClassConfirmed' | 'Proj_Status'>>) =>
+  create: (body: {
+    Proj_Name: string;
+    Proj_VenueName?: string | null;
+    Proj_Occupancy?: number | null;
+    CreationMode?: 'manual' | 'assist' | 'capture';
+  }) => apiFetch<ProjectOut>('/projects', { method: 'POST', body }),
+
+  update: (id: number, body: Partial<Pick<ProjectOut, 'Proj_Name' | 'Proj_Occupancy' | 'Proj_OccupancyClass' | 'Proj_OccupancyClassConfirmed' | 'Proj_Status'>>) =>
     apiFetch<ProjectOut>(`/projects/${id}`, { method: 'PUT', body }),
 
   stats: (id: number) => apiFetch<ProjectVersionOut[]>(`/projects/${id}/stats`),
@@ -282,16 +290,31 @@ function guessImageMime(uri: string, mimeType?: string | null): { name: string; 
   return { name: 'capture.jpg', type: 'image/jpeg' };
 }
 
+/**
+ * Build a FormData-compatible file part for Expo SDK 57's `expo/fetch`,
+ * which rejects RN's `{ uri, name, type }` object with
+ * "Unsupported FormDataPart implementation" and expects a `Blob` or `{ bytes() }`.
+ */
+function createImageFormPart(uri: string, mimeType?: string | null): Blob {
+  const fileMeta = guessImageMime(uri, mimeType);
+  const file = new File(uri);
+  return {
+    name: fileMeta.name,
+    type: file.type || fileMeta.type,
+    bytes: () => file.bytes(),
+  } as unknown as Blob;
+}
+
 export const captureApi = {
   get: (projId: number) => apiFetch<import('./types').CaptureSessionOut>(`/capture/projects/${projId}`),
 
   reset: (projId: number) =>
     apiFetch<import('./types').CaptureSessionOut>(`/capture/projects/${projId}/session`, { method: 'POST' }),
 
-  chooseSource: (projId: number, inputKind: import('./types').CaptureInputKind, discard = false) =>
+  chooseSource: (projId: number, kind: import('./types').CaptureInputKind, discard = false) =>
     apiFetch<import('./types').CaptureSessionOut>(`/capture/projects/${projId}/source`, {
       method: 'PUT',
-      body: { input_kind: inputKind, discard },
+      body: { kind, discard },
     }),
 
   uploadPhoto: (
@@ -300,13 +323,12 @@ export const captureApi = {
     uri: string,
     opts: { method?: 'Snap' | 'Upload'; mimeType?: string | null } = {}
   ) => {
-    const fileMeta = guessImageMime(uri, opts.mimeType);
     const form = new FormData();
-    form.append('file', { uri, name: fileMeta.name, type: fileMeta.type } as unknown as Blob);
+    form.append('file', createImageFormPart(uri, opts.mimeType));
     if (opts.method) form.append('method', opts.method);
     return apiFetch<import('./types').CapturePhotoUploadResponse>(
       `/capture/projects/${projId}/photos/${encodeURIComponent(corner)}`,
-      { method: 'POST', body: form, timeoutMs: 45_000 }
+      { method: 'POST', body: form, timeoutMs: 120_000 }
     );
   },
 
@@ -315,6 +337,46 @@ export const captureApi = {
       `/capture/projects/${projId}/photos/${encodeURIComponent(corner)}`,
       { method: 'DELETE' }
     ),
+
+  detectReference: (projId: number) =>
+    apiFetch<import('./types').CaptureCalibrationDetectResponse>(
+      `/capture/projects/${projId}/calibration/detect`,
+      { method: 'POST', timeoutMs: 120_000 }
+    ),
+
+  estimateReference: (projId: number) =>
+    apiFetch<import('./types').CaptureCalibrationDetectResponse>(
+      `/capture/projects/${projId}/calibration/estimate`,
+      { method: 'POST', timeoutMs: 120_000 }
+    ),
+
+  setCalibration: (
+    projId: number,
+    body: {
+      length_m: number;
+      pixels: number;
+      image_width?: number;
+      label?: string;
+      estimated?: boolean;
+      corner?: import('./types').CaptureCornerKey;
+    }
+  ) =>
+    apiFetch<import('./types').CaptureSessionOut>(`/capture/projects/${projId}/calibration`, {
+      method: 'PUT',
+      body,
+    }),
+
+  generate: (projId: number, dimensions?: { width?: number; depth?: number }) =>
+    apiFetch<import('./types').CaptureGenerateResponse>(`/capture/projects/${projId}/generate`, {
+      method: 'POST',
+      body: dimensions,
+      timeoutMs: 180_000,
+    }),
+
+  apply: (projId: number) =>
+    apiFetch<import('./types').CaptureApplyResponse>(`/capture/projects/${projId}/apply`, {
+      method: 'POST',
+    }),
 };
 
 export const blueprintApi = {
@@ -324,15 +386,14 @@ export const blueprintApi = {
     revision: number,
     opts: { sourceKind?: string; mimeType?: string | null } = {}
   ) => {
-    const fileMeta = guessImageMime(uri, opts.mimeType);
     const form = new FormData();
-    form.append('file', { uri, name: fileMeta.name, type: fileMeta.type } as unknown as Blob);
+    form.append('file', createImageFormPart(uri, opts.mimeType));
     form.append('revision', String(revision));
     form.append('source_kind', opts.sourceKind || 'auto');
     return apiFetch<import('./types').BlueprintDraftOut>(`/capture/projects/${projId}/blueprint/image`, {
       method: 'POST',
       body: form,
-      timeoutMs: 45_000,
+      timeoutMs: 120_000,
     });
   },
 
@@ -341,5 +402,11 @@ export const blueprintApi = {
       method: 'POST',
       body: { revision },
       timeoutMs: 120_000,
+    }),
+
+  apply: (projId: number, revision: number, approve = true, reviewConfirmed = true, applyAssets = true) =>
+    apiFetch<Record<string, unknown>>(`/capture/projects/${projId}/blueprint/apply`, {
+      method: 'POST',
+      body: { revision, approve, review_confirmed: reviewConfirmed, apply_assets: applyAssets },
     }),
 };

@@ -6,6 +6,18 @@ Three apps live in this repo:
   - venflo-web/  Vite + React frontend        (port 5173)
   - venflo-mobile/ Expo / React Native app
 
+
+RESTARTING / STOPPING THE DEV SESSION
+-------------------------------------
+VenFlo Dev.exe opens the backend and web app together in a zellij session.
+Closing the terminal only detaches it, so the servers keep running in the
+background. To stop or restart them:
+
+  - Double-click VenFlo Dev.exe while it is running, then choose
+    Attach, Restart, or Stop.
+  - Or double-click VenFlo Restart.cmd / VenFlo Stop.cmd.
+  - Or run:  dev.cmd -Restart   /   dev.cmd -Stop
+
 Prerequisites: Python 3.10-3.14, PostgreSQL 15+ with PostGIS, Node.js.
 Run each app in its OWN terminal. Do backends first, then frontends.
 

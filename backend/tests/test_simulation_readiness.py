@@ -132,10 +132,21 @@ def test_critical_compliance_violations_mark_all_scenarios_unready():
 
 
 def test_server_blocks_run_when_unresolved_critical_violations_exist(monkeypatch):
+    import app.compliance.router as compliance_router
+
     inputs = {**deepcopy(INPUTS), "placements": [], "project": object()}
 
     async def load(*args):
         return inputs
+
+    async def load_compliance(*args):
+        return {"width": 20.0, "height": 15.0}
+
+    def evaluate_live(*args):
+        return (
+            [{"Frcode_ID": 9, "Vltn_Severity": "critical", "Vltn_Description": "Blocked fire exit clearance"}],
+            {},
+        )
 
     async def owned(*args):
         return inputs["project"]
@@ -143,23 +154,25 @@ def test_server_blocks_run_when_unresolved_critical_violations_exist(monkeypatch
     def forbidden(*args):
         pytest.fail("A project with unresolved critical violations must not run or persist")
 
-    class FakeScalars:
-        def all(self):
-            return [SimpleNamespace(Vltn_ID=9, Vltn_Description="Blocked fire exit clearance", Plcm_ID=88)]
-
-    class FakeResult:
-        def scalars(self):
-            return FakeScalars()
-
     class FakeDB:
         async def execute(self, stmt):
-            return FakeResult()
+            raise AssertionError("Should not rely on persisted ComplianceViolation queries")
 
         add = staticmethod(forbidden)
 
     monkeypatch.setattr(router, "_load_simulation_inputs", load)
     monkeypatch.setattr(router, "get_owned_project", owned)
     monkeypatch.setattr(router, "_run_engine", forbidden)
+    monkeypatch.setattr(compliance_router, "load_engine_inputs", load_compliance)
+    monkeypatch.setattr(compliance_router, "evaluate_layout", evaluate_live)
+
+    caps = asyncio.run(router.get_capabilities(14, current_user=SimpleNamespace(User_ID=1), db=FakeDB()))
+    assert all(s["readiness"]["ready"] is False for s in caps["scenarios"])
+    assert any(
+        b["code"] == "critical_compliance_violations"
+        for b in caps["scenarios"][0]["readiness"]["blockers"]
+    )
+
     with pytest.raises(HTTPException) as exc:
         asyncio.run(router.create_simulation(
             14, SimulationCreate(Sim_EventPhase="Evacuation"),

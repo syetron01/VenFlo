@@ -26,9 +26,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.middleware import get_current_user, require_premium
-from app.models import (Asset, AssetPlacement, ComplianceViolation,
-                        FlowAnalyticsReport, Project, SimulationRun, User,
-                        VenueType)
+from app.models import (Asset, AssetPlacement, FlowAnalyticsReport, Project,
+                        SimulationRun, User, VenueType)
 from app.notifications.service import notify_simulation_complete
 from app.ownership import get_owned_project, get_owned_run
 from app.schemas import SimulationCreate, SimulationRunOut
@@ -441,23 +440,20 @@ def _build_capabilities(inputs: dict) -> dict:
 # RUNS
 # ========================================================================
 async def _load_unresolved_criticals(proj_id: int, db) -> list[dict]:
-    """Return unresolved critical compliance violations for readiness/run checks."""
+    """Evaluate live critical compliance violations for the current layout."""
     if not hasattr(db, "execute"):
         return []
-    result = await db.execute(
-        select(ComplianceViolation).where(
-            ComplianceViolation.Proj_ID == proj_id,
-            ComplianceViolation.Vltn_ResolvedFlag == False,  # noqa: E712
-            ComplianceViolation.Vltn_Severity == "critical",
-        )
-    )
+    from app.compliance.router import evaluate_layout, load_engine_inputs
+
+    engine_inputs = await load_engine_inputs(proj_id, db)
+    violations, _summary = await anyio.to_thread.run_sync(evaluate_layout, proj_id, engine_inputs)
     return [
         {
-            "id": v.Vltn_ID,
-            "description": v.Vltn_Description,
-            "placement_id": v.Plcm_ID,
+            "id": v.get("Frcode_ID"),
+            "description": v.get("Vltn_Description"),
         }
-        for v in result.scalars().all()
+        for v in violations
+        if v.get("Vltn_Severity") == "critical"
     ]
 
 

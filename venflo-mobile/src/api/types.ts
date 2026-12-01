@@ -963,3 +963,51 @@ export interface CapturePhotoUploadResponse {
   calibration_cleared: boolean;
   capture: CaptureSessionOut;
 }
+
+export interface CaptureCalibrationCandidate {
+  corner: CaptureCornerKey;
+  key: string;
+  label: string;
+  suggested_length_m: number;
+  axis?: 'vertical' | 'horizontal' | string;
+  pixels: number;
+  image_width: number;
+  image_height: number;
+  polygon?: number[][];
+  confidence?: string;
+  oblique?: boolean;
+  estimated?: boolean;
+  basis?: string;
+}
+
+export interface CaptureCalibrationDetectResponse {
+  candidates: CaptureCalibrationCandidate[];
+  warnings: string[];
+  estimated?: boolean;
+}
+
+export interface CaptureDoorwayOut {
+  wall?: string;
+  offset_m?: number;
+  width_m?: number;
+  [key: string]: unknown;
+}
+
+export interface CaptureGenerateResponse {
+  width: number;
+  height: number;
+  polygon: number[][];
+  confidence: string;
+  rectangular?: boolean;
+  reasoning?: string;
+  warnings?: string[];
+  doors?: CaptureDoorwayOut[];
+  capture: CaptureSessionOut;
+}
+
+export interface CaptureApplyResponse {
+  width: number;
+  height: number;
+  confidence?: string;
+  message: string;
+}

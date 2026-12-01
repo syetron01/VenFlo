@@ -638,7 +638,9 @@ export default function Simulation() {
   const drawCrowd = (ctx) => {
     const activeStep = playing ? stepIndexRef.current : stepIndex;
     const frames = timesteps?.frames || [];
+    const frameIds = timesteps?.frame_ids || [];
     const preparedFrame = timesteps?.prepared_frame || frames[0] || [];
+    const preparedIds = timesteps?.prepared_ids || frameIds[0] || null;
     const liveSeconds = playing
       ? (playheadRef.current ?? (activeStep ? frameTimes[activeStep - 1] || 0 : 0))
       : simSeconds;
@@ -648,13 +650,19 @@ export default function Simulation() {
     let frameA = !timesteps ? [] : activeStep === 0
       ? preparedFrame
       : (frames[frameAIdx] || []);
+    let idsA = !timesteps ? null : activeStep === 0
+      ? preparedIds
+      : (frameIds[frameAIdx] || null);
     let frameB = frameA;
+    let idsB = idsA;
     let alpha = 0;
 
     if (timesteps && frames.length && frameTimes.length) {
       if (liveSeconds === 0 && activeStep === 0) {
         frameA = preparedFrame;
+        idsA = preparedIds;
         frameB = preparedFrame;
+        idsB = preparedIds;
         alpha = 0;
       } else if (liveSeconds <= frameTimes[0] && frameTimes[0] > 0) {
         if (timesteps.preview_kind === 'arrival-staging') {
@@ -662,13 +670,17 @@ export default function Simulation() {
           frameAIdx = 0;
           frameBIdx = 0;
           frameA = frames[0];
+          idsA = frameIds[0] || null;
           frameB = frames[0];
+          idsB = idsA;
           alpha = 0;
         } else {
           frameAIdx = -1;
           frameBIdx = 0;
           frameA = preparedFrame;
+          idsA = preparedIds;
           frameB = frames[0];
+          idsB = frameIds[0] || null;
           alpha = Math.min(1, Math.max(0, liveSeconds / frameTimes[0]));
         }
       } else {
@@ -682,13 +694,16 @@ export default function Simulation() {
         }
         frameAIdx = lo;
         frameA = frames[lo] || preparedFrame;
+        idsA = frameIds[lo] || preparedIds;
         if (lo + 1 < frames.length && frameTimes[lo + 1] > frameTimes[lo]) {
           frameBIdx = lo + 1;
           frameB = frames[lo + 1];
+          idsB = frameIds[lo + 1] || null;
           alpha = Math.min(1, Math.max(0, (liveSeconds - frameTimes[lo]) / (frameTimes[lo + 1] - frameTimes[lo])));
         } else {
           frameBIdx = lo;
           frameB = frameA;
+          idsB = idsA;
           alpha = 0;
         }
       }
@@ -702,19 +717,18 @@ export default function Simulation() {
         canvasWidthPx: canvasSize.w, canvasHeightPx: canvasSize.h, scalePxPerM: scale });
     }
 
-    const radius = Math.max(4.5, Math.min(8, 0.25 * scale));
-    const clearanceM = Math.max(0.22, radius / Math.max(scale, 1));
+    const radius = Math.max(3.5, Math.min(7.5, 0.24 * scale));
+    const clearanceM = Math.min(0.24, radius / Math.max(scale, 1));
     let targets = null;
     if (alpha > 0 && frameA !== frameB && frameB.length) {
       const matchKey = `${preparedRunId}:${frameAIdx}:${frameBIdx}`;
       if (matchCacheRef.current.key !== matchKey) {
-        matchCacheRef.current = { key: matchKey, targets: matchFramePositions(frameA, frameB) };
+        matchCacheRef.current = { key: matchKey, targets: matchFramePositions(frameA, frameB, undefined, idsA, idsB) };
       }
       targets = matchCacheRef.current.targets;
     }
 
     const pointsM = new Array(frameA.length);
-    const coordsPx = new Array(frameA.length);
     for (let i = 0; i < frameA.length; i += 2) {
       let mx = frameA[i];
       let my = frameA[i + 1];
@@ -728,11 +742,16 @@ export default function Simulation() {
       }
       pointsM[i] = mx;
       pointsM[i + 1] = my;
-      coordsPx[i] = mx * scale;
-      coordsPx[i + 1] = my * scale;
     }
 
     const tints = computeProximityTints(pointsM);
+
+    const coordsPx = new Array(frameA.length);
+    for (let i = 0; i < pointsM.length; i += 2) {
+      coordsPx[i] = pointsM[i] * scale;
+      coordsPx[i + 1] = pointsM[i + 1] * scale;
+    }
+
     drawGlassyCrowd(ctx, coordsPx, radius, tints);
   };
 

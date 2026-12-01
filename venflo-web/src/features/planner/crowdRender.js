@@ -4,14 +4,30 @@ const NEAR_CONTACT_DIST_M = 1.05;
 
 /**
  * Pair each agent coordinate in frameA with its corresponding coordinate in frameB.
- * Prevents flickering/teleporting when agents spawn, sit, or exit and shift array indices.
+ * Uses stable agent IDs (idsA, idsB) when available so spawns, seating, or exits
+ * never cause cross-person "magnet" interpolation. Falls back to spatial matching
+ * for older recordings without frame_ids.
  */
-export function matchFramePositions(frameA, frameB, maxStepM = DEFAULT_MAX_STEP_M) {
+export function matchFramePositions(frameA, frameB, maxStepM = DEFAULT_MAX_STEP_M, idsA = null, idsB = null) {
   const countA = Math.floor((frameA?.length || 0) / 2);
   const targets = new Array(countA).fill(null);
   if (!countA || !frameB?.length) return targets;
 
   const countB = Math.floor(frameB.length / 2);
+  if (idsA && idsB && idsA.length === countA && idsB.length === countB) {
+    const indexById = new Map();
+    for (let j = 0; j < countB; j++) {
+      indexById.set(idsB[j], j);
+    }
+    for (let i = 0; i < countA; i++) {
+      const j = indexById.get(idsA[i]);
+      if (j !== undefined) {
+        targets[i] = [frameB[j * 2], frameB[j * 2 + 1]];
+      }
+    }
+    return targets;
+  }
+
   const maxStepSq = maxStepM * maxStepM;
 
   if (countA === countB) {
@@ -45,37 +61,39 @@ export function matchFramePositions(frameA, frameB, maxStepM = DEFAULT_MAX_STEP_
     list.push(j);
   }
 
-  const usedB = new Uint8Array(countB);
+  const candidates = [];
   for (let i = 0; i < countA; i++) {
     const ax = frameA[i * 2];
     const ay = frameA[i * 2 + 1];
     const cx = Math.floor(ax / maxStepM);
     const cy = Math.floor(ay / maxStepM);
 
-    let bestJ = -1;
-    let bestDistSq = maxStepSq;
     for (let oy = -1; oy <= 1; oy++) {
       for (let ox = -1; ox <= 1; ox++) {
         const list = buckets.get(`${cx + ox},${cy + oy}`);
         if (!list) continue;
         for (let k = 0; k < list.length; k++) {
           const j = list[k];
-          if (usedB[j]) continue;
           const dx = frameB[j * 2] - ax;
           const dy = frameB[j * 2 + 1] - ay;
           const dSq = dx * dx + dy * dy;
-          if (dSq <= bestDistSq) {
-            bestDistSq = dSq;
-            bestJ = j;
+          if (dSq <= maxStepSq) {
+            candidates.push({ i, j, dSq });
           }
         }
       }
     }
+  }
 
-    if (bestJ !== -1) {
-      usedB[bestJ] = 1;
-      targets[i] = [frameB[bestJ * 2], frameB[bestJ * 2 + 1]];
-    }
+  candidates.sort((a, b) => a.dSq - b.dSq);
+  const usedA = new Uint8Array(countA);
+  const usedB = new Uint8Array(countB);
+  for (let k = 0; k < candidates.length; k++) {
+    const { i, j } = candidates[k];
+    if (usedA[i] || usedB[j]) continue;
+    usedA[i] = 1;
+    usedB[j] = 1;
+    targets[i] = [frameB[j * 2], frameB[j * 2 + 1]];
   }
 
   return targets;
@@ -133,6 +151,95 @@ export function pushOutOfAssets(mx, my, clearanceM, boxes) {
     }
   }
   return [x, y];
+}
+
+/**
+ * Push overlapping agents apart (in meters) using order-independent Jacobi relaxation,
+ * then re-clamp against asset footprints so nobody is pushed into furniture.
+ */
+export function separatePeople(pointsM, minDistM, boxes = [], iterations = 4) {
+  const count = Math.floor(pointsM.length / 2);
+  if (count < 2 || minDistM <= 0) return pointsM;
+
+  const cell = minDistM;
+  const minDistSq = minDistM * minDistM;
+  const clearanceM = minDistM * 0.5;
+  const dispX = new Float64Array(count);
+  const dispY = new Float64Array(count);
+
+  for (let iter = 0; iter < iterations; iter++) {
+    dispX.fill(0);
+    dispY.fill(0);
+    const buckets = new Map();
+    for (let i = 0; i < count; i++) {
+      const x = pointsM[i * 2];
+      const y = pointsM[i * 2 + 1];
+      const key = `${Math.floor(x / cell)},${Math.floor(y / cell)}`;
+      let list = buckets.get(key);
+      if (!list) {
+        list = [];
+        buckets.set(key, list);
+      }
+      list.push(i);
+    }
+
+    let moved = false;
+    for (let i = 0; i < count; i++) {
+      const ix = i * 2;
+      const iy = ix + 1;
+      const ax = pointsM[ix];
+      const ay = pointsM[iy];
+      const cx = Math.floor(ax / cell);
+      const cy = Math.floor(ay / cell);
+
+      for (let oy = -1; oy <= 1; oy++) {
+        for (let ox = -1; ox <= 1; ox++) {
+          const list = buckets.get(`${cx + ox},${cy + oy}`);
+          if (!list) continue;
+          for (let k = 0; k < list.length; k++) {
+            const j = list[k];
+            if (j <= i) continue;
+            const jx = j * 2;
+            const jy = jx + 1;
+            let dx = pointsM[jx] - ax;
+            let dy = pointsM[jy] - ay;
+            let dSq = dx * dx + dy * dy;
+            if (dSq >= minDistSq) continue;
+
+            moved = true;
+            if (dSq < 1e-8) {
+              const angle = ((i * 2654435761) % 360) * (Math.PI / 180);
+              dx = Math.cos(angle);
+              dy = Math.sin(angle);
+              dSq = 1;
+            }
+            const d = Math.sqrt(dSq);
+            const push = (minDistM - d) * 0.35;
+            const nx = (dx / d) * push;
+            const ny = (dy / d) * push;
+            dispX[i] -= nx;
+            dispY[i] -= ny;
+            dispX[j] += nx;
+            dispY[j] += ny;
+          }
+        }
+      }
+    }
+
+    if (!moved) break;
+
+    for (let i = 0; i < count; i++) {
+      pointsM[i * 2] += dispX[i];
+      pointsM[i * 2 + 1] += dispY[i];
+      if (boxes.length) {
+        const [px, py] = pushOutOfAssets(pointsM[i * 2], pointsM[i * 2 + 1], clearanceM, boxes);
+        pointsM[i * 2] = px;
+        pointsM[i * 2 + 1] = py;
+      }
+    }
+  }
+
+  return pointsM;
 }
 
 /**

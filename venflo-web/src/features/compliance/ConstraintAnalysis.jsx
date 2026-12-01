@@ -675,18 +675,38 @@ export default function ConstraintAnalysis() {
               )}
             </button>
 
-            <div className="flex items-center gap-3 px-3.5 py-2.5">
+            <div className="flex items-center gap-3 px-3.5 py-2.5" aria-busy={checking}>
               <div className="relative w-[48px] h-[48px] shrink-0">
-                <svg width="48" height="48" viewBox="0 0 52 52" className="-rotate-90">
-                  <circle cx="26" cy="26" r="22" stroke="#E2E5EE" strokeWidth="5" fill="none" />
-                  <circle cx="26" cy="26" r="22" stroke={score >= 70 ? '#1E8E5A' : score >= 40 ? '#E0A82E' : '#D33B3B'}
-                    strokeWidth="5" fill="none" strokeLinecap="round" strokeDasharray={circumference} strokeDashoffset={offset} />
-                </svg>
-                <div className="absolute inset-0 flex items-center justify-center text-[11.5px] font-bold text-venflo-blue">{incomplete ? '—' : `${score}%`}</div>
+                {checking ? (
+                  <svg width="48" height="48" viewBox="0 0 52 52" className="animate-spin" aria-hidden="true">
+                    <circle cx="26" cy="26" r="22" stroke="#E2E5EE" strokeWidth="5" fill="none" />
+                    <circle cx="26" cy="26" r="22" stroke="#1A2B6D" strokeWidth="5" fill="none" strokeLinecap="round"
+                      strokeDasharray={`${circumference * 0.35} ${circumference}`} />
+                  </svg>
+                ) : (
+                  <svg width="48" height="48" viewBox="0 0 52 52" className="-rotate-90">
+                    <circle cx="26" cy="26" r="22" stroke="#E2E5EE" strokeWidth="5" fill="none" />
+                    <circle cx="26" cy="26" r="22" stroke={score >= 70 ? '#1E8E5A' : score >= 40 ? '#E0A82E' : '#D33B3B'}
+                      strokeWidth="5" fill="none" strokeLinecap="round" strokeDasharray={circumference} strokeDashoffset={offset} />
+                  </svg>
+                )}
+                <div className="absolute inset-0 flex items-center justify-center text-[11.5px] font-bold text-venflo-blue">
+                  {incomplete ? '—' : `${score}%`}
+                </div>
               </div>
               <div>
-                <div className="text-[10px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Safety Compliance Score</div>
-                <div className="text-[12.5px] font-bold text-venflo-text">{incomplete ? 'Assessment incomplete' : `${score}% — Overall layout & space compliance`}</div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Safety Compliance Score</span>
+                  {checking && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-venflo-navy-tint px-1.5 py-0.5 text-[9.5px] font-semibold text-venflo-blue">
+                      <span className="h-1.5 w-1.5 rounded-full bg-venflo-blue animate-pulse" aria-hidden="true" />
+                      Updating…
+                    </span>
+                  )}
+                </div>
+                <div className="text-[12.5px] font-bold text-venflo-text">
+                  {incomplete ? 'Assessment incomplete' : `${score}% — Overall layout & space compliance`}
+                </div>
               </div>
             </div>
           </div>

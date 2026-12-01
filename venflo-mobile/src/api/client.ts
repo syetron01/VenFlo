@@ -80,7 +80,16 @@ interface FetchOptions extends Omit<RequestInit, 'body'> {
 
 function buildError(status: number, data: unknown): ApiError {
   const detail = (data as { detail?: unknown } | null)?.detail;
-  const message = typeof detail === 'string' ? detail : detail ? JSON.stringify(detail) : `Request failed with status ${status}`;
+  let message: string;
+  if (typeof detail === 'string') {
+    message = detail;
+  } else if (detail && typeof detail === 'object') {
+    const obj = detail as { message?: unknown; fallback?: unknown };
+    const parts = [obj.message, obj.fallback].filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+    message = parts.length > 0 ? parts.join(' ') : JSON.stringify(detail);
+  } else {
+    message = `Request failed with status ${status}`;
+  }
   const error = new Error(message) as ApiError;
   error.status = status;
   error.data = data;

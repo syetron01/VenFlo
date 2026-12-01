@@ -62,8 +62,8 @@ from app.simulation.quality import SimulationGeometryError, qualify_result
 from app.simulation.geometry import build_walkable_geometry
 from app.simulation.event_config import DEFAULT_SEED, WalkingSpeeds, release_tick, run_horizon_s
 from app.simulation.progress import report
-from app.simulation.arrival import (STANDING_RADIUS, arrival_counts, arrival_space,
-                                    entry_positions, standing_destinations, validate_arrival_capacity)
+from app.simulation.arrival import (DOOR_KEEP_CLEAR, STANDING_RADIUS, arrival_counts, arrival_space,
+                                    door_point, entry_positions, standing_destinations, validate_arrival_capacity)
 from app.venue_geometry import opening_center, opening_inside, simulation_placements
 
 # ---------------------------------------------------------------------------
@@ -842,7 +842,7 @@ def assign_nearest(origin, anchors):
     return best_i
 
 
-def holding_positions(anchor, w, h, rects, count):
+def holding_positions(anchor, w, h, rects, count, doors=None):
     """Deterministic holding spots in a 1.5-4 m band around the queue anchor.
 
     The dispersed holding area that keeps a full line from crushing its
@@ -852,18 +852,28 @@ def holding_positions(anchor, w, h, rects, count):
     fixed angular step, so the area nearest the queue packs first; each
     candidate is projected clear of the furniture and clamped inside the room,
     and anything the projection pulls out of the band is dropped. Accepted
-    spots keep at least HOLD_MIN_SPACING from each other. When the band cannot
-    hold everyone - a small or heavily furnished room - the scan continues on
-    a fixed grid over the whole venue, so every occupant still gets a distinct
-    spot; a room too cramped even for the grid reuses the packed spots in
-    order rather than crash the run. No RNG: the list is a pure function of
-    the geometry and count.
+    spots keep at least HOLD_MIN_SPACING from each other and stay clear of
+    exit doors. When the band cannot hold everyone - a small or heavily
+    furnished room - the scan continues outward from the anchor over clear
+    floor spots, so overflow guests stay as close to the desk as possible
+    instead of walking to the opposite wall. No RNG: the list is a pure
+    function of the geometry and count.
     """
     if count <= 0:
         return []
     ax, ay = float(anchor[0]), float(anchor[1])
     spots = []
     limit2 = HOLD_MIN_SPACING ** 2
+    exit_openings = [
+        door_point(d, w, h) for d in (doors or []) if d.get("type") != "entrance"
+    ]
+    entrance_openings = [
+        door_point(d, w, h) for d in (doors or []) if d.get("type") == "entrance"
+    ]
+
+    def door_clear(x, y):
+        return (all((x - dx) ** 2 + (y - dy) ** 2 >= DOOR_KEEP_CLEAR ** 2 for dx, dy in exit_openings)
+                and all((x - dx) ** 2 + (y - dy) ** 2 >= 1.5 ** 2 for dx, dy in entrance_openings))
 
     def spaced(x, y):
         return all((x - sx) ** 2 + (y - sy) ** 2 >= limit2 for sx, sy in spots)
@@ -879,28 +889,37 @@ def holding_positions(anchor, w, h, rects, count):
             d2 = (x - ax) ** 2 + (y - ay) ** 2
             if d2 < HOLD_MIN_RADIUS ** 2 or d2 > HOLD_MAX_RADIUS ** 2:
                 continue
-            if spaced(x, y):
+            if door_clear(x, y) and spaced(x, y):
                 spots.append((x, y))
                 if len(spots) >= count:
                     break
         radius += HOLD_RING_STEP
 
-    # Grid fallback: the band is full or blocked, so the overflow holds
-    # anywhere the room is clear (still deterministic, still spaced).
-    stride = HOLD_MIN_SPACING
-    cols = int((w - 2 * WALL_MARGIN) // stride) + 1
-    rows = int((h - 2 * WALL_MARGIN) // stride) + 1
-    for row in range(rows):
-        for col in range(cols):
+    # Nearest-first grid fallback: the band is full or blocked, so the overflow
+    # packs outward from the queue anchor while keeping exits clear.
+    if len(spots) < count:
+        stride = HOLD_MIN_SPACING
+        cols = int((w - 2 * WALL_MARGIN) // stride) + 1
+        rows = int((h - 2 * WALL_MARGIN) // stride) + 1
+        candidates = []
+        for row in range(rows):
+            for col in range(cols):
+                x, y = _project_out_of_rect(
+                    (WALL_MARGIN + col * stride, WALL_MARGIN + row * stride),
+                    rects, w, h)
+                candidates.append(((x - ax) ** 2 + (y - ay) ** 2, y, x))
+        candidates.sort()
+        for _d2, y, x in candidates:
             if len(spots) >= count:
                 break
-            x, y = _project_out_of_rect(
-                (WALL_MARGIN + col * stride, WALL_MARGIN + row * stride),
-                rects, w, h)
-            if spaced(x, y):
+            if door_clear(x, y) and spaced(x, y):
                 spots.append((x, y))
-        if len(spots) >= count:
-            break
+        if len(spots) < count and (exit_openings or entrance_openings):
+            for _d2, y, x in candidates:
+                if len(spots) >= count:
+                    break
+                if spaced(x, y):
+                    spots.append((x, y))
 
     if not spots:
         spots.append(_project_out_of_rect((ax, ay), rects, w, h))
@@ -908,12 +927,13 @@ def holding_positions(anchor, w, h, rects, count):
 
 
 class _Agent:
-    __slots__ = ("x", "y", "vx", "vy", "waypoints", "wi", "sx", "sy",
+    __slots__ = ("uid", "x", "y", "vx", "vy", "waypoints", "wi", "sx", "sy",
                  "zone", "wp_since", "done", "exited", "arrived_at",
                  "q_skip_arrival", "seat", "seated", "passive", "post_wp",
                  "patience", "wp_hold", "wp_holds", "wp_arrived", "waiting_inside", "desired_speed", "strict_arrival")
 
     def __init__(self, x, y, waypoints, wp_since=0, patience=1.0, holds=None):
+        self.uid = None
         self.x, self.y = x, y
         self.vx = self.vy = 0.0
         self.desired_speed = None
@@ -1337,7 +1357,7 @@ def _simulate(inputs, config):
                                "post": (*post, None, "registration"),
                                "service": service, "zone": "registration",
                                "list": [], "head": None})
-            holding = holding_positions(anchors["registration"], w, h, rects, n)
+            holding = holding_positions(anchors["registration"], w, h, rects, n, doors=doors)
             for i in range(n):
                 destination = arrival_destination(i)
                 if destination is None:
@@ -1474,12 +1494,15 @@ def _simulate(inputs, config):
                        else (assets.get(primary) or [anchors[primary]]))
 
     # ---------------------------------------------------------------- main loop
-    for ag in agents + [ag for _, ag in pending]:
+    all_initial_agents = agents + [ag for _, ag in pending]
+    for uid, ag in enumerate(all_initial_agents):
+        ag.uid = uid
         ag.desired_speed = walking_speeds.sample()
-    prepared_frame = [coordinate for ag in agents + [ag for _, ag in pending]
+    prepared_frame = [coordinate for ag in all_initial_agents
                       for coordinate in (round(ag.x, 2), round(ag.y, 2))]
+    prepared_ids = [ag.uid for ag in all_initial_agents]
     heatmap_acc = [0.0] * (gx * gy)
-    frames, frame_numbers = [], 0
+    frames, frame_ids, frame_numbers = [], [], 0
     frame_times = []
     record_every = RECORD_STRIDE
     per_minute = []
@@ -1681,6 +1704,7 @@ def _simulate(inputs, config):
         # recorded frame for playback + heatmap accumulation
         if tick % record_every == 0:
             frame = []
+            f_ids = []
             for ag in agents:
                 if ag.exited:
                     continue
@@ -1688,6 +1712,7 @@ def _simulate(inputs, config):
                 # tables), but only WALKING occupants accumulate density: a
                 # seated crowd is an occupant load, not congestion.
                 frame += [round(ag.x, 2), round(ag.y, 2)]
+                f_ids.append(ag.uid)
                 if ag.seated:
                     continue
                 idx = int(ag.y) * gx + int(ag.x)
@@ -1696,7 +1721,9 @@ def _simulate(inputs, config):
             for _release_tick, waiting_agent in pending:
                 if getattr(waiting_agent, "waiting_inside", False):
                     frame += [round(waiting_agent.x, 2), round(waiting_agent.y, 2)]
+                    f_ids.append(waiting_agent.uid)
             frames.append(frame)
+            frame_ids.append(f_ids)
             frame_times.append(round(tick * DT, 2))
             frame_numbers += len(frame)
             if frame_numbers > RECORD_BUDGET:
@@ -1720,6 +1747,7 @@ def _simulate(inputs, config):
     if not frames or frame_times[-1] < round(sim_seconds, 2):
         frames.append([coordinate for ag in agents if not ag.exited
                        for coordinate in (round(ag.x, 2), round(ag.y, 2))])
+        frame_ids.append([ag.uid for ag in agents if not ag.exited])
         frame_times.append(round(sim_seconds, 2))
 
     # final snapshot so short runs still get a data point at the end
@@ -1776,8 +1804,9 @@ def _simulate(inputs, config):
     return {
         "arrival": arrival_state() if scenario == "Arrival & Settling" else None,
         "heatmap": {"grid": grid, "gx": gx, "gy": gy, "cell": CELL, "max": round(grid_max, 2)},
-        "timesteps": {"frames": frames, "dt": DT, "stride": record_every,
+        "timesteps": {"frames": frames, "frame_ids": frame_ids, "dt": DT, "stride": record_every,
                       "frame_times": frame_times, "prepared_frame": prepared_frame,
+                      "prepared_ids": prepared_ids,
                       "preview_kind": "arrival-staging" if scenario == "Arrival & Settling" else "initial-positions"},
         "per_minute": per_minute,
         "zone_anchors": {**anchors, "exits": [list(c) for c in exit_centers]},

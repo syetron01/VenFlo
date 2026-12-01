@@ -5,9 +5,7 @@ import { fetchGuidelines, toggleGuidelineItemAsync } from '../../store/complianc
 import { fetchProjects } from '../../store/projectSlice';
 import { kbApi } from '../../api/endpoints';
 import { toast } from '../../utils/toast';
-import { IconDownload, IconArrowRight, IconAward } from '../../components/icons/Icons';
-import { formatDate } from '../../utils/datetime';
-import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
+import { IconDownload, IconArrowRight } from '../../components/icons/Icons';
 import {
   PageHeader, SearchField, TabStrip, Sheet, SheetSkeleton,
   StatusMargin, Pill, Chevron, Empty, useSlashFocus,
@@ -105,40 +103,26 @@ export default function RegulationsComplianceGuidelines() {
   // 0/0 is not 0% — it is "nothing loaded", and the old page rendered it as NaN%.
   const progress = total === 0 ? 0 : Math.round((doneCount / total) * 100);
 
-  const nextUp = allItems.find((i) => !i.done) || null;
-
-  /* Outstanding work grouped by who owns it — what you can act on yourself
-     versus what you have to chase someone else for. */
-  const outstandingByOwner = useMemo(() => {
-    const map = new Map();
-    allItems.filter((i) => !i.done).forEach((i) => {
-      const owner = i.owner || 'Unassigned';
-      map.set(owner, (map.get(owner) || 0) + 1);
-    });
-    return [...map.entries()].sort((a, b) => b[1] - a[1]);
-  }, [allItems]);
-
-  /* The selected project (or nearest upcoming event) sets the deadline. */
-  const nextEvent = useMemo(() => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    if (selectedProject?.Proj_EventDate) {
-      const date = new Date(`${selectedProject.Proj_EventDate}T00:00:00`);
-      if (!Number.isNaN(date.getTime())) {
-        const days = Math.round((date - today) / 86400000);
-        return { project: selectedProject, date, days };
-      }
+  /* The checklist export used to sit in the filing-status card. It lives in the
+     toolbar now, next to the project it is scoped to. */
+  const [downloading, setDownloading] = useState(false);
+  const downloadChecklist = async () => {
+    if (downloading || total === 0) return;
+    setDownloading(true);
+    try {
+      const slug = selectedProject?.Proj_Name
+        ? selectedProject.Proj_Name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+        : 'account';
+      await kbApi.downloadGuidelinesPdf(
+        selectedProject?.Proj_ID ?? null,
+        `venflo-compliance-checklist-${slug || 'project'}.pdf`
+      );
+    } catch (err) {
+      toast.error(err?.message || 'Could not download the compliance checklist PDF.');
+    } finally {
+      setDownloading(false);
     }
-    const upcoming = projects
-      .filter((p) => p.Proj_EventDate && p.Proj_Status !== 'completed')
-      .map((p) => ({ project: p, date: new Date(`${p.Proj_EventDate}T00:00:00`) }))
-      .filter((e) => !Number.isNaN(e.date.getTime()) && e.date >= today)
-      .sort((a, b) => a.date - b.date);
-    if (upcoming.length === 0) return null;
-    const { project, date } = upcoming[0];
-    const days = Math.round((date - today) / 86400000);
-    return { project, date, days };
-  }, [projects, selectedProject]);
+  };
 
   const query = search.trim().toLowerCase();
   const visibleStages = useMemo(() => guidelineStages.map((stage) => {
@@ -205,64 +189,60 @@ export default function RegulationsComplianceGuidelines() {
               </select>
             </label>
           )}
+
+          <button
+            onClick={downloadChecklist}
+            disabled={total === 0 || downloading}
+            className="inline-flex items-center gap-1.5 h-10 px-3 rounded-lg border border-venflo-border bg-white text-[12px] font-semibold text-venflo-blue transition-colors hover:border-venflo-blue/40 hover:bg-venflo-blue-tint disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue"
+          >
+            <IconDownload size={13} />
+            {downloading ? 'Preparing checklist PDF…' : 'Download Full Checklist (PDF)'}
+          </button>
         </div>
         {guidelineStages.length > 0 && (
           <TabStrip tabs={tabs} active={filter} onSelect={setFilter} ariaLabel="Filter steps by state" />
         )}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-5 items-start">
-        <div className="space-y-4">
-          {guidelineStages.length === 0 && !error && <SheetSkeleton rows={4} />}
+      <div className="space-y-4">
+        {guidelineStages.length === 0 && !error && <SheetSkeleton rows={4} />}
 
-          {guidelineStages.length === 0 && error && (
-            <Empty
-              title="No checklist loaded"
-              body={error || 'Run the database migrations to seed the BFP filing checklist.'}
-            />
-          )}
-
-          {guidelineStages.length > 0 && visibleStages.length === 0 && (
-            <Empty
-              title={filter === 'open' ? 'Nothing outstanding' : 'Nothing matches that'}
-              body={
-                filter === 'open'
-                  ? 'Every step on the checklist is ticked off. Export the audit and file it.'
-                  : `No step mentions “${search}”. Try a shorter term.`
-              }
-              action={
-                isFiltered && (
-                  <button
-                    onClick={() => { setSearch(''); setFilter('all'); }}
-                    className="text-[12.5px] font-bold text-venflo-blue hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue rounded"
-                  >
-                    Show every step
-                  </button>
-                )
-              }
-            />
-          )}
-
-          {visibleStages.map((stage) => (
-            <StageSheet
-              key={stage.id}
-              stage={stage}
-              index={guidelineStages.findIndex((s) => s.id === stage.id) + 1}
-              onToggle={handleToggle}
-            />
-          ))}
-        </div>
-
-        {/* ── Right rail ── */}
-        <div className="lg:sticky lg:top-6 self-start space-y-4 lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto lg:pr-0.5">
-          <NextUpPanel nextUp={nextUp} onToggle={handleToggle} total={total} />
-          <FilingPanel
-            outstandingByOwner={outstandingByOwner}
-            nextEvent={nextEvent}
-            selectedProject={selectedProject}
-            total={total}
+        {guidelineStages.length === 0 && error && (
+          <Empty
+            title="No checklist loaded"
+            body={error || 'Run the database migrations to seed the BFP filing checklist.'}
           />
-        </div>
+        )}
+
+        {guidelineStages.length > 0 && visibleStages.length === 0 && (
+          <Empty
+            title={filter === 'open' ? 'Nothing outstanding' : 'Nothing matches that'}
+            body={
+              filter === 'open'
+                ? 'Every step on the checklist is ticked off. Export the audit and file it.'
+                : `No step mentions “${search}”. Try a shorter term.`
+            }
+            action={
+              isFiltered && (
+                <button
+                  onClick={() => { setSearch(''); setFilter('all'); }}
+                  className="text-[12.5px] font-bold text-venflo-blue hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue rounded"
+                >
+                  Show every step
+                </button>
+              )
+            }
+          />
+        )}
+
+        {visibleStages.map((stage) => (
+          <StageSheet
+            key={stage.id}
+            stage={stage}
+            index={guidelineStages.findIndex((s) => s.id === stage.id) + 1}
+            onToggle={handleToggle}
+          />
+        ))}
       </div>
     </div>
   );
@@ -441,152 +421,5 @@ function ChecklistItem({ item, onToggle }) {
         </div>
       )}
     </li>
-  );
-}
-
-/* ───────── Right rail: the one thing to do next ───────── */
-function NextUpPanel({ nextUp, onToggle, total }) {
-  if (total === 0) return null;
-
-  if (!nextUp) {
-    return (
-      <div className="bg-venflo-green-tint border border-venflo-green/30 rounded-xl p-5">
-        <p className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.16em] text-venflo-green/70">
-          Checklist clear
-        </p>
-        <h2 className="text-[15px] font-bold text-venflo-green mt-2">Ready to file</h2>
-        <p className="text-[12px] text-venflo-text-soft mt-1.5 leading-relaxed">
-          Every step is ticked off. Export the preliminary RA 9514 report from Violation Check for reference
-          prior to scheduling official BFP inspection.
-        </p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="bg-venflo-blue rounded-xl p-5 text-white">
-      <p className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.16em] text-white/55">Next up</p>
-      <h2 className="text-[15px] font-bold mt-2 leading-snug">{nextUp.text}</h2>
-      <p className="font-mono text-[10.5px] text-white/60 mt-2">
-        {nextUp.stage}
-        {nextUp.owner && ` · ${nextUp.owner}`}
-      </p>
-      {nextUp.detail && (
-        <p className="text-[11.5px] text-white/70 leading-relaxed mt-2.5">{nextUp.detail}</p>
-      )}
-      <button
-        onClick={() => onToggle(nextUp.stageId, nextUp.itemId)}
-        className="w-full bg-white text-venflo-blue text-[13px] font-bold h-10 rounded-lg hover:bg-white/90 transition-colors mt-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
-      >
-        Mark it done
-      </button>
-    </div>
-  );
-}
-
-/* ───────── Right rail: filing status ───────── */
-function FilingPanel({ outstandingByOwner, nextEvent, selectedProject, total }) {
-  const dtPrefs = useDateTimePrefs();
-  const [downloading, setDownloading] = useState(false);
-
-  const downloadChecklist = async () => {
-    if (downloading || total === 0) return;
-    setDownloading(true);
-    try {
-      const slug = selectedProject?.Proj_Name
-        ? selectedProject.Proj_Name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
-        : 'account';
-      await kbApi.downloadGuidelinesPdf(
-        selectedProject?.Proj_ID ?? null,
-        `venflo-compliance-checklist-${slug || 'project'}.pdf`
-      );
-    } catch (err) {
-      toast.error(err?.message || 'Could not download the compliance checklist PDF.');
-    } finally {
-      setDownloading(false);
-    }
-  };
-
-  return (
-    <div className="bg-white rounded-xl border border-venflo-border overflow-hidden">
-      <div className="px-5 py-4 border-b border-venflo-border">
-        <h2 className="text-[14px] font-bold text-venflo-gray-900">Filing status</h2>
-        <p className="text-[11.5px] text-venflo-text-soft mt-0.5 leading-relaxed">
-          {selectedProject
-            ? `Checklist progress for “${selectedProject.Proj_Name}” is saved per project.`
-            : 'Create a project to track BFP filing steps separately per layout.'}
-        </p>
-      </div>
-
-      <div className="px-5 py-4 space-y-4">
-        {nextEvent ? (
-          <div>
-            <p className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.16em] text-venflo-text-soft">
-              Nearest event
-            </p>
-            <p className="text-[13px] font-bold text-venflo-gray-900 mt-1.5 leading-snug">
-              {nextEvent.project.Proj_Name}
-            </p>
-            <p className="font-mono text-[10.5px] text-venflo-text-soft mt-1 tabular-nums">
-                {formatDate(nextEvent.project.Proj_EventDate, dtPrefs)}
-              {' · '}
-              <span className={nextEvent.days <= 14 ? 'text-venflo-red font-semibold' : 'font-semibold'}>
-                {nextEvent.days === 0 ? 'today' : `${nextEvent.days} day${nextEvent.days === 1 ? '' : 's'} away`}
-              </span>
-            </p>
-          </div>
-        ) : (
-          <p className="text-[11.5px] text-venflo-text-soft leading-relaxed">
-            No upcoming event dated yet. Set an event date on a project and it will show here as the deadline
-            this checklist is working toward.
-          </p>
-        )}
-
-        {outstandingByOwner.length > 0 && (
-          <div className="border-t border-venflo-border pt-4">
-            <p className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.16em] text-venflo-text-soft mb-2.5">
-              Outstanding by owner
-            </p>
-            <ul className="space-y-2">
-              {outstandingByOwner.map(([owner, count]) => (
-                <li key={owner} className="flex items-center justify-between gap-3">
-                  <span
-                    className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.1em]"
-                    style={{ color: OWNER_COLOR[owner] || '#6B7280' }}
-                  >
-                    <span
-                      className="w-[6px] h-[6px] rounded-full flex-shrink-0"
-                      style={{ backgroundColor: OWNER_COLOR[owner] || '#6B7280' }}
-                    />
-                    {owner}
-                  </span>
-                  <span className="font-mono text-[12px] font-semibold text-venflo-gray-900 tabular-nums">
-                    {count}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </div>
-
-      <div className="border-t border-venflo-border px-5 py-4 space-y-2.5">
-        <button
-          onClick={downloadChecklist}
-          disabled={total === 0 || downloading}
-          className="flex items-center gap-2.5 text-[12.5px] font-semibold text-venflo-blue hover:underline disabled:opacity-50 disabled:no-underline transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue rounded"
-        >
-          <IconDownload size={14} />
-          {downloading ? 'Preparing checklist PDF…' : 'Download Full Checklist (PDF)'}
-        </button>
-        <Link
-          to="/planner/regulations/fire-codes"
-          className="flex items-center gap-2.5 text-[12.5px] font-semibold text-venflo-blue hover:underline transition-colors"
-        >
-          <IconAward size={14} />
-          Browse the fire code references
-        </Link>
-      </div>
-    </div>
   );
 }

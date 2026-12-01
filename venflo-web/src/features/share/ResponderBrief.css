@@ -19,33 +19,37 @@
    ========================================================================== */
 
 .rb {
-  --rb-ground: #0B0F17;     /* navy-cast black: an alarm panel, not a void */
-  --rb-panel: #121826;
-  --rb-panel-2: #1A2130;
-  --rb-line: #263043;
+  --rb-ground: #F7F8FB;     /* near-white: a document, not a console */
+  --rb-panel: #FFFFFF;
+  --rb-panel-2: #FAFBFD;
+  --rb-line: #dde3ee;       /* hairline */
 
-  --rb-text: #F4F7FB;       /* 18.5:1 */
-  --rb-text-2: #A9B4C6;     /*  9.0:1 */
-  --rb-text-3: #7C8798;     /*  5.4:1 — the floor, never go quieter */
+  --rb-text: #111A2E;       /* 16.9:1 */
+  --rb-text-2: #4B5563;     /*  7.6:1 */
+  --rb-text-3: #667085;     /*  4.8:1 — the floor, never go quieter */
 
-  --rb-danger: #FF5A5A;     /*  6.7:1 */
-  --rb-safe: #3DD68C;       /*  9.7:1 */
-  --rb-warn: #FFB020;       /* 10.4:1 */
+  --rb-danger: #B42318;     /*  6.4:1 */
+  --rb-safe: #157A46;       /*  5.2:1 */
+  --rb-warn: #8A5A00;       /*  5.3:1 */
 
-  /* Overpass is a signage grotesque (Highway-Gothic lineage) for the placard
-     voice; IBM Plex Sans is the technical-documentation body; Plex Mono
-     carries every measurement. */
-  --rb-display: 'Overpass', 'Archivo', 'Inter', system-ui, sans-serif;
-  --rb-body: 'IBM Plex Sans', 'Inter', system-ui, sans-serif;
-  --rb-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --rb-accent: #0f1b4d;     /* navy */
+
+  /* Inter is the product's body face; JetBrains Mono carries every small
+     uppercase label and measurement. */
+  --rb-display: 'Inter', system-ui, sans-serif;
+  --rb-body: 'Inter', system-ui, sans-serif;
+  --rb-mono: 'JetBrains Mono', ui-monospace, monospace;
 
   /* Responsive shell: the page grows in steps (phone → tablet → desktop) and
      every rule below reads these, so one breakpoint moves the whole page. */
   --rb-page-max: 560px;
   --rb-gutter: 16px;
 
-  min-height: 100vh;
-  min-height: 100dvh;
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--rb-ground);
   color: var(--rb-text);
   font-family: var(--rb-body);
@@ -68,63 +72,101 @@
 /* --- Identification strip ------------------------------------------------- */
 
 .rb-bar {
-  position: sticky;
-  top: 0;
+  position: relative;
+  flex: none;
   z-index: 5;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  /* Content lines up with the page column on every breakpoint. */
-  padding: 11px calc(max(0px, (100% - var(--rb-page-max)) / 2) + var(--rb-gutter));
-  background: var(--rb-ground);
-  border-bottom: 1px solid var(--rb-line);
+  gap: 10px;
+  min-height: 64px;
+  /* Same horizontal padding as the content column. */
+  padding: 0 20px;
+  background: var(--color-venflo-blue-dark, #0E1740);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
 }
 
-.rb-bar-title {
-  font-family: var(--rb-mono);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--rb-text-2);
+.rb-bar-brandwrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
 }
 
-.rb-bar-cite {
+.rb-bar-logo {
+  display: block;
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+
+.rb-bar-brand {
+  font-family: var(--rb-display);
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #FFFFFF;
+}
+
+.rb-bar-tag {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
   font-family: var(--rb-mono);
   font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.rb-bar-ref {
+  margin-left: auto;
+  font-family: var(--rb-mono);
+  font-size: 11px;
   letter-spacing: 0.06em;
-  color: var(--rb-text-3);
+  color: rgba(255, 255, 255, 0.82);
   white-space: nowrap;
 }
 
-/* --- Signal stripe -------------------------------------------------------- */
-
-/* The placard's edge. One stripe in the safety state's colour, drawn once on load
-   — the only entrance animation on the page. */
-.rb-signal { height: 3px; }
-
-.rb-signal--alarm { background: var(--rb-danger); }
-.rb-signal--clear { background: var(--rb-safe); }
-.rb-signal--unknown { background: var(--rb-warn); }
-
-@media (prefers-reduced-motion: no-preference) {
-  .rb-signal {
-    transform-origin: left;
-    animation: rb-signal-in 480ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
-  }
-
-  @keyframes rb-signal-in {
-    from { transform: scaleX(0); }
-    to { transform: scaleX(1); }
-  }
+.rb-bar-pill {
+  font-family: var(--rb-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--rb-accent);
+  background: #EEF1F9;
+  border: 1px solid #D8DEEB;
+  border-radius: 999px;
+  padding: 5px 10px;
+  white-space: nowrap;
 }
 
 .rb-page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   max-width: var(--rb-page-max);
   margin: 0 auto;
   padding: 16px var(--rb-gutter) 40px;
 }
+
+/* App shell: the page itself never scrolls; only the sidebar does. */
+.rb-page--app {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 400px minmax(0, 1fr);
+}
+
+/* The split is a wrapper only; its children are the grid items. */
+.rb-page--app .rb-split { display: contents; }
 
 /* --- Shared label --------------------------------------------------------- */
 
@@ -160,7 +202,7 @@
 
 .rb-figures {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 8px;
   margin-bottom: 18px;
 }
@@ -298,24 +340,48 @@
 
 .rb-card {
   border: 1px solid var(--rb-line);
-  border-radius: 12px;
+  border-radius: 16px;
   background: var(--rb-panel);
-  padding: 14px 16px 16px;
+  padding: 16px 18px 18px;
   margin-bottom: 14px;
+  box-shadow: 0 1px 2px rgba(17, 26, 46, 0.04), 0 10px 26px -18px rgba(17, 26, 46, 0.22);
 }
 
 .rb-card > .rb-label { display: block; margin-bottom: 11px; }
 
 /* --- Floor plan ----------------------------------------------------------- */
 
-/* The violation popover anchors to the wrapper, not the clipped canvas. */
-.rb-plan-wrap { position: relative; }
+/* The wrap is a flex column so the canvas takes all space the toolbar,
+   controls, legend and hint do not. */
+.rb-plan-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+/* The plan panel is flush: no outer margin, no border radius, full height. */
+.rb-page--app .rb-plan-card {
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 14px 16px 12px;
+  display: flex;
+  flex-direction: column;
+}
 
 .rb-plan {
   width: 100%;
+  flex: 1;
+  min-height: 0;
   overflow: hidden;
   border-radius: 8px;
-  background: #0D111C;
+  /* Matches the Layout Editor's canvas (white) — no grid overlay. */
+  background: #FFFFFF;
   /* The plan owns one-finger drags; without this the page scrolls instead. */
   touch-action: none;
   cursor: grab;
@@ -324,12 +390,16 @@
 
 .rb-plan:active { cursor: grabbing; }
 
-/* View controls under the plan: fullscreen, then zoom. In fullscreen they
-   center, and a tap on the plan hides them with the rest of the chrome. */
+/* View controls float inside the plan, bottom-right, so the canvas keeps the
+   whole column. A tap on the plan hides them in fullscreen. */
 .rb-planctl {
+  position: absolute;
+  right: 12px;
+  bottom: 20px;
+  z-index: 6;
   display: flex;
   justify-content: flex-end;
-  margin-top: 9px;
+  margin-top: 0;
   transition: opacity 180ms ease, transform 180ms ease;
 }
 
@@ -346,18 +416,19 @@
 
 .rb-viewctl button {
   min-width: 44px;
-  min-height: 38px;
+  min-height: 44px;
   display: grid;
   place-items: center;
   padding: 8px 12px;
   border: 1px solid var(--rb-line);
-  border-radius: 9px;
+  border-radius: 12px;
   background: var(--rb-panel-2);
   color: var(--rb-text);
   font-family: var(--rb-body);
   font-size: 14px;
   font-weight: 700;
   cursor: pointer;
+  box-shadow: 0 6px 18px -10px rgba(17, 26, 46, 0.35);
 }
 
 .rb-viewctl button:hover { border-color: var(--rb-text-3); }
@@ -393,23 +464,12 @@
 .rb-plan-wrap:fullscreen .rb-plan-hint,
 .rb-plan-wrap:-webkit-full-screen .rb-plan-hint { display: none; }
 
-/* In fullscreen the control row leaves the flow entirely: the canvas takes
-   the whole screen and centers the room in it, while the controls float over
-   the plan's bottom edge, centered. */
+/* In fullscreen the controls keep the same bottom-right spot; a tap on the
+   plan hides them with the rest of the chrome. */
 .rb-plan-wrap:fullscreen .rb-planctl,
 .rb-plan-wrap:-webkit-full-screen .rb-planctl {
-  position: absolute;
-  left: 50%;
+  right: 14px;
   bottom: 14px;
-  z-index: 6;
-  margin-top: 0;
-  transform: translateX(-50%);
-}
-
-/* The float needs both offsets when hidden, or only one axis survives. */
-.rb-plan-wrap:fullscreen .rb-planctl[data-hidden='true'],
-.rb-plan-wrap:-webkit-full-screen .rb-planctl[data-hidden='true'] {
-  transform: translate(-50%, 6px);
 }
 
 /* The compressed legend: an "i" over the plan opening a small overlay panel,
@@ -702,5 +762,665 @@
 @media (max-width: 340px) {
   .rb-figures { gap: 6px; }
   .rb-figure { padding: 10px 6px 11px; }
-  .rb-bar-cite { display: none; }
+  .rb-bar-tag { display: none; }
+}
+
+/* The centred tag needs room either side of it; on phones it would collide
+   with the wordmark and the right-hand details, so it steps aside. */
+@media (max-width: 640px) {
+  .rb-bar-tag { display: none; }
+}
+
+/* --- Reviewer details ------------------------------------------------------
+   Deliberately below the plan and collapsed. An attendee should not be shown a
+   compliance warning they cannot act on; a reviewer opens it when they want it.
+   Hidden entirely when the engine has produced no result. */
+
+.rb-reviewer { padding: 0; }
+
+.rb-reviewer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;          /* comfortable tap target */
+  padding: 0 16px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.rb-reviewer-head::-webkit-details-marker { display: none; }
+
+.rb-reviewer-head:focus-visible {
+  outline: 2px solid var(--rb-accent, #1A2B6D);
+  outline-offset: -2px;
+  border-radius: 12px;
+}
+
+.rb-reviewer-toggle {
+  font-family: var(--rb-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--rb-text-3);
+}
+
+.rb-reviewer[open] .rb-reviewer-toggle { font-size: 0; }
+.rb-reviewer[open] .rb-reviewer-toggle::after {
+  content: 'Hide';
+  font-size: 11px;
+}
+
+.rb-reviewer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 4px 16px 18px;
+  border-top: 1px solid var(--rb-hairline, #E6E8F0);
+}
+
+.rb-reviewer-score { display: flex; flex-direction: column; gap: 8px; }
+
+.rb-reviewer-pct {
+  font-size: 30px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.rb-reviewer-line {
+  font-size: 13px;
+  color: var(--rb-text-2);
+}
+
+.rb-reviewer-block { display: flex; flex-direction: column; gap: 8px; }
+
+.rb-reviewer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--rb-text-2);
+}
+
+.rb-reviewer-list li.is-alarm { color: var(--rb-red, #C0392B); font-weight: 600; }
+
+/* --- Compliance ring ------------------------------------------------------
+   One value, one ring. Empty at 0%, filled clockwise from twelve o'clock: the
+   circle is rotated -90deg and the dash offset carries the percentage. */
+
+.rb-compliance { display: flex; flex-direction: column; gap: 14px; }
+
+.rb-ring-wrap {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  align-self: center;
+}
+
+.rb-ring {
+  display: block;
+  width: 96px;
+  height: 96px;
+  transform: rotate(-90deg);
+}
+
+.rb-ring-track {
+  fill: none;
+  stroke: #E6E8F0;
+  stroke-width: 8;
+}
+
+.rb-ring-fill {
+  fill: none;
+  stroke: #0f1b4d;
+  stroke-width: 8;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 240ms ease;
+}
+
+.rb-ring-pct {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--rb-body);
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--rb-text);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rb-ring-fill { transition: none; }
+}
+
+/* --- Labels switch (the one new control) ---------------------------------- */
+
+.rb-plan-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 0 10px;
+}
+
+.rb-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--rb-line);
+  border-radius: 999px;
+  background: var(--rb-panel);
+  color: var(--rb-text-2);
+  font-family: var(--rb-body);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.rb-switch:hover { border-color: #C7CCDA; background: var(--rb-panel-2); }
+
+.rb-switch:focus-visible {
+  outline: 2px solid #1A2B6D;
+  outline-offset: 2px;
+}
+
+.rb-switch-track {
+  position: relative;
+  width: 34px;
+  height: 20px;
+  flex: none;
+  border-radius: 999px;
+  background: #D5D9E4;
+  transition: background 140ms ease;
+}
+
+.rb-switch-knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  box-shadow: 0 1px 2px rgba(17, 26, 46, 0.28);
+  transition: transform 140ms ease;
+}
+
+.rb-switch[aria-checked='true'] .rb-switch-track { background: #1A2B6D; }
+.rb-switch[aria-checked='true'] .rb-switch-knob { transform: translateX(14px); }
+.rb-switch[aria-checked='true'] { color: var(--rb-text); }
+
+@media (prefers-reduced-motion: reduce) {
+  .rb-switch, .rb-switch-track, .rb-switch-knob { transition: none; }
+}
+
+/* --- Search ---------------------------------------------------------------
+   Indexes only the names the layout already carries. Selecting a result dims
+   every other object, so the match is found by contrast. */
+
+.rb-plan-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 0 10px;
+}
+
+.rb-find {
+  position: relative;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.rb-find-label {
+  display: block;
+  font-family: var(--rb-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--rb-text-3);
+  margin-bottom: 6px;
+}
+
+.rb-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.rb-find-icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  color: var(--rb-text-3);
+  pointer-events: none;
+}
+
+.rb-find-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px 0 36px;
+  border: 1px solid var(--rb-line);
+  border-radius: 12px;
+  background: var(--rb-panel);
+  color: var(--rb-text);
+  font-family: var(--rb-body);
+  font-size: 13px;
+}
+
+.rb-find-input::placeholder { color: var(--rb-text-3); }
+
+.rb-find-input:focus-visible {
+  outline: 2px solid #1A2B6D;
+  outline-offset: 1px;
+  border-color: transparent;
+}
+
+.rb-find-results {
+  position: absolute;
+  z-index: 20;
+  left: 0;
+  right: 0;
+  margin-top: 6px;
+  padding: 4px;
+  border: 1px solid var(--rb-line);
+  border-radius: 12px;
+  background: var(--rb-panel);
+  box-shadow: 0 12px 28px -14px rgba(17, 26, 46, 0.35);
+}
+
+.rb-find-hit {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--rb-text);
+  font-family: var(--rb-body);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rb-find-hit:hover { background: var(--rb-panel-2); }
+.rb-find-hit[aria-pressed='true'] { background: #EEF0F9; font-weight: 600; }
+
+.rb-find-hit:focus-visible,
+.rb-find-clear:focus-visible {
+  outline: 2px solid #1A2B6D;
+  outline-offset: 1px;
+}
+
+.rb-find-empty {
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--rb-text-2);
+}
+
+.rb-find-clear {
+  margin-top: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--rb-line);
+  border-radius: 999px;
+  background: var(--rb-panel);
+  color: var(--rb-text-2);
+  font-family: var(--rb-body);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rb-find-clear:hover { background: var(--rb-panel-2); }
+
+/* --- Page split: details left, plan right ----------------------------------
+   The plan is the reason the page exists, so on a desktop it gets every pixel
+   the details column does not. Below the breakpoint the two stack with the
+   plan first — a phone visitor wants the map, not the figures. */
+
+.rb-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+/* Flush to the left edge, its own padding, and the only scroll container. */
+.rb-side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  height: 100%;
+  overflow-y: auto;
+  padding: 20px;
+  border-right: 1px solid var(--rb-line);
+}
+.rb-side > .rb-card { margin-bottom: 0; }
+
+/* The plan column owns the full height; the card inside fills it. */
+.rb-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+}
+.rb-main > .rb-card { margin-bottom: 0; }
+.rb-plan-card { min-width: 0; }
+
+@media (min-width: 900px) {
+  .rb { --rb-page-max: 1240px; }
+}
+
+/* Under the breakpoint the shell is no longer fixed: the document scrolls
+   again and the sidebar sits above the plan. */
+@media (max-width: 899px) {
+  .rb {
+    height: auto;
+    min-height: 100vh;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+
+  .rb-page--app {
+    display: flex;
+    flex-direction: column;
+    overflow: visible;
+  }
+
+  .rb-side {
+    height: auto;
+    overflow: visible;
+    border-right: 0;
+    border-bottom: 1px solid var(--rb-line);
+  }
+
+  .rb-main { height: auto; }
+
+  .rb-page--app .rb-plan-card {
+    height: 68vh;
+    min-height: 360px;
+  }
+}
+
+/* The app shell keeps zero page padding at every width — the earlier
+   breakpoints add padding-top to `.rb-page`, which must not reach here. */
+.rb-page--app { padding: 0; }
+
+/* --- Know your exits & entrances -------------------------------------------
+   Written for a guest standing in the room, not for an engineer: a letter, a
+   wall, and one sentence about what to do. No widths, no percentages. */
+
+.rb-exits { display: flex; flex-direction: column; gap: 10px; }
+
+.rb-exit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rb-exit-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13.5px;
+  color: var(--rb-text);
+}
+
+.rb-exit-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--rb-safe);
+  color: #FFFFFF;
+  font-family: var(--rb-mono);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.rb-exit-badge--in { background: #1A2B6D; }
+
+.rb-exit-text { min-width: 0; }
+.rb-exit-text::first-letter { text-transform: uppercase; }
+
+.rb-exit-note {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--rb-text-2);
+}
+
+/* --- Event details ---------------------------------------------------------
+   Where / What / When / Capacity / Room size, in the order a guest asks. */
+
+.rb-details { display: flex; flex-direction: column; gap: 12px; }
+
+.rb-detail-list { display: flex; flex-direction: column; gap: 10px; }
+
+.rb-detail-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13.5px;
+}
+
+.rb-detail-row dt {
+  flex: none;
+  font-family: var(--rb-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--rb-text-3);
+}
+
+.rb-detail-row dd {
+  min-width: 0;
+  text-align: right;
+  color: var(--rb-text);
+  font-weight: 600;
+}
+
+/* Rows whose value carries a bar or a status line read better stacked. */
+.rb-detail-row--stack { flex-direction: column; align-items: stretch; gap: 6px; }
+.rb-detail-row--stack dd { text-align: left; font-weight: 600; }
+
+.rb-detail-sub { font-weight: 400; color: var(--rb-text-2); }
+
+.rb-alarm { color: var(--rb-danger); }
+
+/* --- Event card -----------------------------------------------------------
+   The one card a guest reads first: what this is, where and when, and the
+   three numbers (occupants, room, area) in a single strip. */
+
+.rb-event { display: flex; flex-direction: column; gap: 12px; }
+
+.rb-event-title {
+  font-family: var(--rb-display);
+  font-size: clamp(22px, 5.5vw, 28px);
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: var(--rb-text);
+  text-wrap: balance;
+}
+
+.rb-event-meta { display: flex; flex-direction: column; gap: 10px; }
+
+.rb-meta-row { display: flex; align-items: flex-start; gap: 10px; }
+
+.rb-meta-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 8px;
+  background: #EEF1F9;
+  color: var(--rb-accent);
+}
+
+.rb-meta-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+
+.rb-meta-body dt {
+  font-family: var(--rb-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--rb-text-3);
+}
+
+.rb-meta-body dd {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--rb-text);
+  overflow-wrap: anywhere;
+}
+
+.rb-event-badge {
+  align-self: flex-start;
+  font-family: var(--rb-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8A5A00;
+  background: #FEF3D7;
+  border: 1px solid #F3D999;
+  border-radius: 999px;
+  padding: 5px 10px;
+}
+
+.rb-event-divider { height: 1px; background: var(--rb-line); }
+
+.rb-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
+  gap: 12px;
+}
+
+.rb-stat { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+
+.rb-stat dt {
+  font-family: var(--rb-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--rb-text-3);
+}
+
+.rb-stat dd {
+  font-family: var(--rb-display);
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--rb-text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.rb-stat-unit { font-size: 12px; font-weight: 500; color: var(--rb-text-2); }
+
+/* --- Help button + legend panel --------------------------------------------
+   A "?" beside the Labels toggle opens a small panel with the legend and the
+   drag hint. The panel is always mounted and hidden with display:none, so the
+   legend text lives in the DOM even while the panel is closed. */
+
+.rb-plan-tools { position: relative; }
+
+.rb-plan-tools-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.rb-helpbtn {
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--rb-line);
+  border-radius: 999px;
+  background: var(--rb-panel);
+  color: var(--rb-text-2);
+  font-family: var(--rb-body);
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.rb-helpbtn:hover { border-color: #C7CCDA; background: var(--rb-panel-2); }
+
+.rb-helpbtn:focus-visible {
+  outline: 2px solid #1A2B6D;
+  outline-offset: 2px;
+}
+
+.rb-helpbtn[aria-expanded='true'] {
+  border-color: var(--rb-accent);
+  background: #EEF1F9;
+  color: var(--rb-accent);
+}
+
+.rb-plan-help {
+  position: absolute;
+  top: calc(100% - 2px);
+  right: 0;
+  z-index: 20;
+  width: min(300px, calc(100vw - 40px));
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--rb-line);
+  border-radius: 14px;
+  background: var(--rb-panel);
+  box-shadow: 0 16px 34px -18px rgba(17, 26, 46, 0.4);
+}
+
+.rb-plan-help[data-open='true'] { display: flex; }
+
+.rb-plan-help .rb-legend { margin-top: 0; }
+
+.rb-plan-help-hint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--rb-text-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rb-helpbtn { transition: none; }
 }

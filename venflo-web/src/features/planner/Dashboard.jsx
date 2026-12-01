@@ -1,8 +1,10 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { createProjectAsync } from '../../store/projectSlice';
 import { resolveVenueGeometry } from '../../utils/venueGeometry';
+import { canvasApi } from '../../api/endpoints';
+import LayoutPreviewSvg from '../canvas/LayoutPreviewSvg';
 
 /**
  * Planner dashboard.
@@ -25,13 +27,6 @@ const WATCH = 60;
 const band = (score) =>
   score == null ? 'unchecked' : score >= CLEAR ? 'clear' : score >= WATCH ? 'watch' : 'fail';
 
-const BAND_INK = {
-  clear: '#1E8E5A',
-  watch: '#E0A82E',
-  fail: '#D33B3B',
-  unchecked: '#9AA1B0',
-};
-
 /** Rank worst-first. An unmeasured venue outranks a passing one. */
 const risk = (p) => (p.Proj_ComplianceScore == null ? 70 : p.Proj_ComplianceScore);
 
@@ -40,25 +35,81 @@ const risk = (p) => (p.Proj_ComplianceScore == null ? 70 : p.Proj_ComplianceScor
  * otherwise its venue type's, otherwise nothing. Returns null for the
  * last-resort default room — a thumbnail of a venue nobody has measured is a
  * lie.
+ *
+ * Returns the whole resolved geometry rather than a width/height/door summary,
+ * so the preview can draw the same walls, openings, columns and partitions the
+ * editor and the compliance engine read.
  */
-function roomOf(project, venueTypes) {
+function geometryOf(project, venueTypes) {
   const vt = venueTypes.find((v) => String(v.VenuT_ID) === String(project.Proj_VenueTypeID));
   const resolved = resolveVenueGeometry(project, vt);
   if (resolved.source === 'default') return null;
-  return { width: resolved.width, height: resolved.height, doors: resolved.doors };
+  return resolved;
 }
 
-/** Endpoints of an opening described as wall + position along that wall. */
-function doorSegment(door, W, H) {
-  const half = (Number(door.width) || 1) / 2;
-  const p = Number(door.position) || 0;
-  switch (door.wall) {
-    case 'top': return [p - half, 0, p + half, 0];
-    case 'bottom': return [p - half, H, p + half, H];
-    case 'left': return [0, p - half, 0, p + half];
-    case 'right': return [W, p - half, W, p + half];
-    default: return null;
-  }
+/* Saved placements per project. This is the same endpoint the editor loads its
+   canvas from, so there is no second copy of the layout anywhere. */
+const PREVIEW_POLL_MS = 20000;
+
+function useProjectPlacements(projects) {
+  const [byProject, setByProject] = useState({});
+  const [status, setStatus] = useState('loading');
+  const idsRef = useRef([]);
+  idsRef.current = projects.map((p) => p.Proj_ID);
+  const idsKey = idsRef.current.join(',');
+
+  const load = useCallback(async () => {
+    const ids = idsRef.current;
+    if (ids.length === 0) { setByProject({}); setStatus('ready'); return; }
+    let anyFail = false;
+    const results = await Promise.all(ids.map((id) => canvasApi.listPlacements(id)
+      .then((rows) => [id, Array.isArray(rows) ? rows : []])
+      .catch(() => { anyFail = true; return [id, undefined]; })));
+    setByProject((prev) => {
+      const next = { ...prev };
+      results.forEach(([id, rows]) => {
+        // A failed project keeps whatever we already had, so the card never
+        // blanks out mid-session.
+        if (rows !== undefined) next[id] = rows;
+      });
+      return next;
+    });
+    setStatus(anyFail ? 'error' : 'ready');
+  }, []);
+
+  /* Route enter, tab focus, and a gentle poll while the page is visible. There
+     is no user-level realtime channel in this app — only per-project sockets —
+     so re-reading the list is the honest way to stay current. */
+  useEffect(() => {
+    load();
+    const onWake = () => { if (!document.hidden) load(); };
+    window.addEventListener('focus', onWake);
+    document.addEventListener('visibilitychange', onWake);
+    const timer = setInterval(() => { if (!document.hidden) load(); }, PREVIEW_POLL_MS);
+    return () => {
+      window.removeEventListener('focus', onWake);
+      document.removeEventListener('visibilitychange', onWake);
+      clearInterval(timer);
+    };
+  }, [load, idsKey]);
+
+  return { byProject, status };
+}
+
+/* Previews are expensive to draw and mostly below the fold. */
+function useInView(ref) {
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    if (seen) return undefined;
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === 'undefined') { setSeen(true); return undefined; }
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) { setSeen(true); io.disconnect(); }
+    }, { rootMargin: '240px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [ref, seen]);
+  return seen;
 }
 
 function ago(iso) {
@@ -72,6 +123,43 @@ function ago(iso) {
   const d = Math.round(s / 86400);
   if (d < 31) return `${d}d ago`;
   return `${Math.round(d / 30)}mo ago`;
+}
+
+/**
+ * A scannable issue-type line for the dashboard alert cards.
+ *
+ * Notification messages are written for the detail view: they carry project
+ * prefixes, exact meter measurements, coordinate pairs and RA 9514 citations.
+ * None of that belongs on a triage card, so it is stripped here; the UI then
+ * clamps whatever remains to two lines.
+ */
+function alertSummary(message) {
+  let s = String(message || '').trim();
+  if (!s) return '';
+
+  // Drop a leading "Project name: " label.
+  s = s.replace(/^[^:.]{1,60}:\s+/, '');
+  // Legal citations.
+  s = s
+    .replace(/\bRA\s*9514\b/gi, ' ')
+    .replace(/\bRIRR\s*20\d\d\b/gi, ' ')
+    .replace(/\bNFPA\s*\d+\b/gi, ' ')
+    .replace(/§\s*[\d.]+/g, ' ')
+    .replace(/\bSection\s*[\d.]+\b/gi, ' ');
+  // Coordinate pairs, then exact measurements (1.2m, 0.00 m, 3 ft).
+  s = s.replace(/\(\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s*\)/g, ' ');
+  s = s.replace(/\b-?\d+(?:\.\d+)?\s*(?:m|meters?|metres?|ft|feet)\b/gi, ' ');
+  // Boilerplate sentences and trailing location clauses.
+  s = s.replace(/\b(?:immediate action required|your projects have been re-validated|view heatmap and analytics|click to view details?)\b\.?/gi, ' ');
+  s = s.replace(/\b(?:between|near|at|around|beside|next to)\b[^.]+\.?\s*$/i, ' ');
+
+  s = s
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([.,;:])/g, '$1')
+    .replace(/[\s,;:—–-]+$/g, ' ')
+    .trim();
+
+  return s || String(message || '').trim();
 }
 
 /** Date-only strings are compared by their parts — parsing as UTC and reading
@@ -167,7 +255,8 @@ export default function Dashboard() {
   const { projects, status: projectStatus } = useSelector((state) => state.projects);
   const isFree = currentUser?.User_Tier === 'free';
   const { notifications } = useSelector((state) => state.notifications);
-  const { venueTypes } = useSelector((state) => state.assets);
+  const { venueTypes, assets } = useSelector((state) => state.assets);
+  const { byProject: placementMap, status: previewStatus } = useProjectPlacements(projects);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [feedTab, setFeedTab] = useState('activity');
@@ -293,7 +382,10 @@ export default function Dashboard() {
         ))}
 
         {!loading && triaged.slice(0, 3).map((p) => (
-          <VenueCard key={p.Proj_ID} project={p} venueTypes={venueTypes} />
+          <VenueCard key={p.Proj_ID} project={p} venueTypes={venueTypes}
+                     assets={assets}
+                     placements={placementMap[p.Proj_ID]}
+                     previewStatus={previewStatus} />
         ))}
 
         {!loading && triaged.length === 0 && (
@@ -368,9 +460,12 @@ export default function Dashboard() {
                     n.Notif_Type === 'critical' ? 'bg-[#B42318]'
                       : n.Notif_Type === 'warning' ? 'bg-[#F2A71B]' : 'bg-venflo-blue'
                   }`} aria-hidden="true" />
-                  <p className="flex-1 text-[12.5px] leading-relaxed text-venflo-text-soft [&_b]:font-semibold [&_b]:text-venflo-blue-dark">
-                    <b>{n.Notif_Title}</b> — {n.Notif_Message}
-                  </p>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[12.5px] font-semibold text-venflo-blue-dark">{n.Notif_Title}</p>
+                    <p className="mt-0.5 line-clamp-2 text-[12px] leading-relaxed text-venflo-text-soft">
+                      {alertSummary(n.Notif_Message)}
+                    </p>
+                  </div>
                   <span className="ml-auto shrink-0 text-[10.5px] tabular-nums text-venflo-text-soft">
                     {ago(n.Notif_CreatedAt) || ''}
                   </span>
@@ -392,11 +487,13 @@ export default function Dashboard() {
                       {critical ? <IconAlert /> : <IconInfo />}
                       {n.Notif_Title}
                     </p>
-                    <p className="mb-2 text-[12px] leading-relaxed text-venflo-text-soft">{n.Notif_Message}</p>
+                    <p className="mb-2 line-clamp-2 text-[12px] leading-relaxed text-venflo-text-soft">
+                      {alertSummary(n.Notif_Message)}
+                    </p>
                     {n.Notif_ActionLink && (
                       <Link to={n.Notif_ActionLink}
                             className={`rounded text-[12px] font-bold focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 ${critical ? 'text-[#B42318]' : 'text-venflo-blue'}`}>
-                        {n.Notif_Action || 'View'} →
+                        Review Violations →
                       </Link>
                     )}
                   </div>
@@ -486,56 +583,40 @@ function Stat({ label, icon, value, sub, tone = 'muted' }) {
 }
 
 /**
- * The room, drawn from its own geometry. Walls are poché'd and openings are
- * knocked out of the band, the way a plan is drawn — so the thumbnail says
- * something true about the venue rather than being the same stock rectangle
- * on every card.
+ * The card's preview: the room, its openings, its fixed structure and every
+ * placed item, drawn from the same saved geometry and placement rows the editor
+ * writes. Lazy-mounted off-screen, and the previous drawing is kept while a
+ * refresh is in flight so the card never flickers.
  */
-function MiniPlan({ width, height, doors, tone }) {
-  const t = Math.min(0.35, Math.min(width, height) / 26);   /* wall thickness, m */
-  const accent = BAND_INK[tone] || BAND_INK.unchecked;
-  const pad = Math.max(width, height) * 0.04;
+function VenuePreview({ geometry, placements, assets, status, venueName }) {
+  const ref = useRef(null);
+  const seen = useInView(ref);
 
   return (
-    <svg
-      viewBox={`${-pad} ${-pad} ${width + pad * 2} ${height + pad * 2}`}
-      preserveAspectRatio="xMidYMid meet"
-      className="h-full w-full"
-      role="img"
-      aria-label={`Floor plan, ${width} by ${height} metres, with ${doors.length} recorded opening${doors.length === 1 ? '' : 's'}`}
-    >
-      <path
-        fillRule="evenodd"
-        style={{ fill: 'color-mix(in srgb, var(--color-venflo-blue) 8%, #FFFFFF)' }}
-        d={`M0,0 H${width} V${height} H0 Z M${t},${t} H${width - t} V${height - t} H${t} Z`}
-      />
-      <rect x="0" y="0" width={width} height={height} fill="none"
-            stroke="#1E3A8A" strokeWidth="1.2" vectorEffect="non-scaling-stroke" />
-      <rect x={t} y={t} width={width - t * 2} height={height - t * 2} fill="none"
-            stroke="#1E3A8A" strokeOpacity="0.4" strokeWidth="0.6" vectorEffect="non-scaling-stroke" />
-
-      {doors.map((d, i) => {
-        const seg = doorSegment(d, width, height);
-        if (!seg) return null;
-        const [x1, y1, x2, y2] = seg;
-        return (
-          <g key={d.id ?? i}>
-            {/* knock the opening out of the wall band, then draw the leaf */}
-            <line x1={x1} y1={y1} x2={x2} y2={y2} style={{ stroke: 'color-mix(in srgb, var(--color-venflo-blue-tint, #EAF0FF) 45%, #FFFFFF)' }}
-                  strokeWidth="11" vectorEffect="non-scaling-stroke" />
-            <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={accent}
-                  strokeWidth="5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-          </g>
-        );
-      })}
-    </svg>
+    <>
+      <span className="absolute left-3 top-3 z-10 rounded-full border border-venflo-border bg-white px-2 py-0.5 text-[10px] font-semibold text-venflo-text-soft">
+        {geometry.width.toFixed(1)} × {geometry.height.toFixed(1)} m
+      </span>
+      <div ref={ref} className="absolute inset-x-3 bottom-3 top-9">
+        {seen ? (
+          <LayoutPreviewSvg
+            geometry={geometry}
+            placements={placements || []}
+            assets={assets}
+            status={placements === undefined ? 'loading' : status}
+            label={`Layout preview of ${venueName}`}
+          />
+        ) : (
+          <div className="h-full w-full animate-pulse rounded-md bg-venflo-blue-tint/50" aria-hidden="true" />
+        )}
+      </div>
+    </>
   );
 }
 
-function VenueCard({ project, venueTypes }) {
-  const room = roomOf(project, venueTypes);
+function VenueCard({ project, venueTypes, placements, previewStatus, assets }) {
+  const geometry = geometryOf(project, venueTypes);
   const score = project.Proj_ComplianceScore;
-  const tone = band(score);
   const checkedAt = ago(project.Proj_LastCheckedAt);
 
   return (
@@ -551,15 +632,14 @@ function VenueCard({ project, venueTypes }) {
           backgroundSize: '18px 18px',
         }}
       >
-        {room ? (
-          <>
-            <span className="absolute left-3 top-3 z-10 rounded-full border border-venflo-border bg-white px-2 py-0.5 text-[10px] font-semibold text-venflo-text-soft">
-              {room.width.toFixed(1)} × {room.height.toFixed(1)} m
-            </span>
-            <div className="absolute inset-x-4 bottom-3 top-9">
-              <MiniPlan {...room} tone={tone} />
-            </div>
-          </>
+        {geometry ? (
+          <VenuePreview
+            geometry={geometry}
+            placements={placements}
+            assets={assets}
+            status={previewStatus}
+            venueName={project.Proj_Name}
+          />
         ) : (
           <p className="grid h-full place-items-center px-4 text-center font-['JetBrains_Mono'] text-[10.5px] uppercase tracking-[0.12em] text-venflo-text-soft">
             Geometry not set
@@ -610,42 +690,43 @@ function VenueCard({ project, venueTypes }) {
 
 /* ----------------------------------------------------------------- modal */
 
-// `premium` mirrors the KB feature matrix: a free account sets the room up by
-// hand. The solver and the four-corner capture are Premium, and the backend
-// enforces both (402), so this only decides how the choice is presented.
+/* Three illustrations for the start-a-project choices. */
 function ModeSchematic({ kind }) {
   if (kind === 'manual') {
     return (
-      <svg viewBox="0 0 140 72" className="h-full w-full" aria-hidden="true">
-        <rect x="18" y="10" width="104" height="52" rx="4" fill="#FFFFFF" stroke="#0F6B7A" strokeWidth="1.75" />
-        <path d="M18 28h104M18 46h104M52 10v52M88 10v52" stroke="#D7E6EA" strokeWidth="0.9" strokeDasharray="2.5 2.5" />
-        <rect x="30" y="20" width="28" height="18" rx="2.5" fill="#E6F4F6" stroke="#0F6B7A" strokeWidth="1.4" strokeDasharray="3 2" />
-        <rect x="74" y="34" width="32" height="18" rx="2.5" fill="#FFFFFF" stroke="#0F6B7A" strokeWidth="1.5" />
-        <path d="M58 29h14M68 25l4 4-4 4" stroke="#0F6B7A" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      <svg viewBox="0 0 200 120" width="150" height="90" role="img" aria-label="Pencil sketching a custom floor plan">
+        <path d="M30 98V30h70" fill="none" stroke="#1a237e" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M100 30h40" fill="none" stroke="#1a237e" strokeWidth="3" strokeLinecap="round" strokeDasharray="2 8" />
+        <path d="M30 98h60" fill="none" stroke="#1a237e" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+        <rect x="44" y="50" width="30" height="22" rx="4" fill="#f2b632" stroke="#1a237e" strokeWidth="2" />
+        <rect x="82" y="56" width="22" height="30" rx="4" fill="#e1e4f7" stroke="#1a237e" strokeWidth="2" strokeDasharray="4 3" />
+        <g transform="translate(142 32) rotate(40)" stroke="#1a237e" strokeWidth="2" strokeLinejoin="round">
+          <rect x="-7" y="-52" width="14" height="9" rx="2" fill="#e1e4f7" />
+          <rect x="-7" y="-43" width="14" height="32" fill="#f2b632" />
+          <polygon points="-7,-11 7,-11 0,3" fill="#fff" />
+          <polygon points="-2.6,-3.5 2.6,-3.5 0,3" fill="#1a237e" />
+        </g>
       </svg>
     );
   }
   if (kind === 'assist') {
     return (
-      <svg viewBox="0 0 140 72" className="h-full w-full" aria-hidden="true">
-        <rect x="18" y="10" width="104" height="52" rx="4" fill="#FFFFFF" stroke="#0F6B7A" strokeWidth="1.75" />
-        <rect x="28" y="18" width="16" height="12" rx="2" fill="#0F6B7A" fillOpacity="0.16" stroke="#0F6B7A" strokeWidth="1.3" />
-        <rect x="49" y="18" width="16" height="12" rx="2" fill="#0F6B7A" fillOpacity="0.16" stroke="#0F6B7A" strokeWidth="1.3" />
-        <rect x="28" y="42" width="16" height="12" rx="2" fill="#0F6B7A" fillOpacity="0.16" stroke="#0F6B7A" strokeWidth="1.3" />
-        <rect x="49" y="42" width="16" height="12" rx="2" fill="#0F6B7A" fillOpacity="0.16" stroke="#0F6B7A" strokeWidth="1.3" />
-        <path d="M74 20v32M71 23l3-3 3 3M71 49l3 3 3-3" stroke="#0F7B58" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-        <rect x="84" y="20" width="28" height="32" rx="3" fill="#E6F4F6" stroke="#0F6B7A" strokeWidth="1.4" />
-        <path d="M98 28l1.6 3.8 3.8 1.6-3.8 1.6L98 38.8l-1.6-3.8-3.8-1.6 3.8-1.6z" fill="#0F6B7A" />
+      <svg viewBox="0 0 200 120" width="150" height="90" role="img" aria-label="AI logo">
+        <rect x="58" y="20" width="84" height="84" rx="22" fill="#1a237e" />
+        <text x="100" y="75" textAnchor="middle" fontFamily="Inter,system-ui,sans-serif" fontWeight="800" fontSize="36" fill="#fff">AI</text>
+        <path d="M148 14l3.6 8.8 8.8 3.6-8.8 3.6-3.6 8.8-3.6-8.8-8.8-3.6 8.8-3.6z" fill="#f2b632" stroke="#1a237e" strokeWidth="2" strokeLinejoin="round" />
+        <path d="M50 84l2.4 6.2 6.2 2.4-6.2 2.4-2.4 6.2-2.4-6.2-6.2-2.4 6.2-2.4z" fill="#1e8a5a" stroke="#1a237e" strokeWidth="2" strokeLinejoin="round" />
       </svg>
     );
   }
   return (
-    <svg viewBox="0 0 140 72" className="h-full w-full" aria-hidden="true">
-      <polygon points="26,18 112,12 104,58 20,54" fill="#FFFFFF" stroke="#9BBBC2" strokeWidth="1.3" strokeDasharray="3 2" />
-      <rect x="30" y="14" width="80" height="44" rx="2" fill="#E6F4F6" fillOpacity="0.55" stroke="#0F6B7A" strokeWidth="1.6" />
-      <path d="M26 22v-8h8M106 14h8v8M26 50v8h8M114 50v8h-8" stroke="#0F6B7A" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="70" cy="36" r="10" fill="#FFFFFF" stroke="#0F6B7A" strokeWidth="1.5" />
-      <circle cx="70" cy="36" r="4" fill="#0F6B7A" />
+    <svg viewBox="0 0 200 120" width="150" height="90" role="img" aria-label="Camera">
+      <rect x="76" y="22" width="48" height="18" rx="6" fill="#fff" stroke="#1a237e" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+      <rect x="42" y="34" width="116" height="68" rx="14" fill="#fff" stroke="#1a237e" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="100" cy="68" r="22" fill="#e1e4f7" stroke="#1a237e" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="100" cy="68" r="11" fill="#1a237e" />
+      <circle cx="95" cy="63" r="3.5" fill="#fff" />
+      <rect x="132" y="43" width="14" height="9" rx="2.5" fill="#f2b632" stroke="#1a237e" strokeWidth="2" />
     </svg>
   );
 }
@@ -653,25 +734,22 @@ function ModeSchematic({ kind }) {
 const MODES = [
   {
     id: 'manual',
-    tag: 'Blank room',
     title: 'Custom',
-    tagline: 'Draw walls & place items yourself',
+    tagline: 'Draw walls and place items yourself.',
     cta: 'Start blank',
     premium: false,
   },
   {
     id: 'assist',
-    tag: 'Auto-layout',
     title: 'AI-assisted',
-    tagline: 'Answer Q&A, get a compliant layout',
+    tagline: 'Answer a few questions and get a compliant layout.',
     cta: 'Quick setup',
     premium: true,
   },
   {
     id: 'capture',
-    tag: 'Photo / plan',
     title: 'Captured photos',
-    tagline: 'Turn venue photos or plans into 2D',
+    tagline: 'Turn venue photos or plans into 2D.',
     cta: 'Upload & scale',
     premium: true,
   },
@@ -796,14 +874,14 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
       <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => !busy && onClose()} />
 
       <div role="dialog" aria-modal="true" aria-labelledby="create-title"
-           className={`relative z-10 max-h-[90vh] w-full overflow-y-auto rounded-[20px] border border-venflo-border bg-white p-6 shadow-[0_24px_60px_rgba(15,40,100,0.18)] ${
-             step === 'choose' ? 'max-w-2xl' : 'max-w-xl'
+           className={`relative z-10 max-h-[90vh] w-full overflow-y-auto rounded-[20px] border border-[#e3e5ee] bg-white px-[22px] pb-[22px] pt-5 shadow-[0_30px_70px_rgba(15,23,68,.35)] ${
+             step === 'choose' ? 'max-w-[760px]' : 'max-w-xl'
            }`}>
-        <div className="mb-1 flex items-start justify-between gap-4">
-          <h2 id="create-title" className="text-[18px] font-bold text-venflo-blue-dark">Create new project</h2>
+        <div className="flex items-start justify-between gap-4">
+          <h2 id="create-title" className="text-[15px] font-bold text-[#111a4a]">Create new project</h2>
           <button onClick={onClose} disabled={busy} aria-label="Close"
-                  className="rounded-lg p-1 text-venflo-text-soft transition-colors hover:bg-venflo-blue-tint hover:text-venflo-blue-dark focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
-            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                  className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full border border-[#e3e5ee] bg-white text-[#3a4170] transition-colors hover:bg-[#f7f8fc] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1a237e] focus-visible:ring-offset-2">
+            <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M6 6l12 12M18 6L6 18" {...stroke} strokeWidth="1.8" />
             </svg>
           </button>
@@ -817,10 +895,10 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
 
         {step === 'choose' && (
           <>
-            <p className="mb-4 mt-1 text-[13px] text-venflo-text-soft">
-              Pick a starting point — you can edit everything afterward.
+            <p className="mt-1.5 text-[12px] text-[#4b5278]">
+              Pick a starting point. You can edit everything afterward.
             </p>
-            <div className="grid gap-3.5 sm:grid-cols-3">
+            <div className="mt-4 grid grid-cols-1 gap-3 min-[700px]:grid-cols-3">
               {MODES.map((m, i) => {
                 const locked = isFree && m.premium;
                 return (
@@ -830,39 +908,44 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
                     onClick={() => !locked && setStep(m.id)}
                     disabled={locked}
                     title={locked ? 'Premium feature — upgrade in Account Settings' : undefined}
-                    className={`group flex flex-col overflow-hidden rounded-2xl border-2 text-left transition-all focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 ${
+                    className={`group flex flex-col overflow-hidden rounded-[18px] border-[1.5px] text-left transition-all motion-reduce:transition-none focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1a237e] focus-visible:ring-offset-2 ${
                       locked
-                        ? 'cursor-not-allowed border-venflo-border bg-venflo-bg opacity-65'
-                        : 'cursor-pointer border-venflo-border bg-white hover:-translate-y-0.5 hover:border-venflo-blue hover:shadow-[0_10px_24px_rgba(15,107,122,0.12)]'
+                        ? 'cursor-not-allowed border-[#d9dbea] bg-[#f7f8fc] opacity-65'
+                        : 'cursor-pointer border-[#d9dbea] bg-white hover:border-[#1a237e] hover:shadow-[0_14px_32px_rgba(26,35,126,.18)] focus-visible:border-[#1a237e] focus-visible:shadow-[0_14px_32px_rgba(26,35,126,.18)]'
                     }`}
                   >
-                    <div className="relative h-24 w-full border-b border-venflo-border/70 bg-[#F4F9FA] px-2 pt-2">
-                      <div className="flex items-center justify-between px-1.5">
-                        <span className="rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-venflo-blue-dark ring-1 ring-venflo-border/80">
-                          {m.tag}
+                    {/* Illustration panel */}
+                    <div
+                      className="relative flex h-[96px] w-full items-center justify-center"
+                      style={{ backgroundImage: 'linear-gradient(160deg, #eef0fb, #dfe3f7)' }}
+                    >
+                      <ModeSchematic kind={m.id} />
+                      {m.id === 'assist' && (
+                        <span className="absolute left-[10px] top-[10px] rounded-full bg-[#f2b632] px-2 py-[2px] text-[10px] font-bold text-[#3b2a00]">
+                          Recommended
                         </span>
-                        {locked && (
-                          <span className="rounded-full bg-venflo-blue-dark px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-wide text-white">
-                            PRO
-                          </span>
-                        )}
-                      </div>
-                      <div className="h-[66px] w-full">
-                        <ModeSchematic kind={m.id} />
-                      </div>
+                      )}
                     </div>
 
-                    <div className="flex flex-1 flex-col justify-between p-3.5">
-                      <div>
-                        <span className="block text-[14.5px] font-bold text-venflo-blue-dark">
-                          {m.title}
+                    {/* Body */}
+                    <div className="flex flex-1 flex-col gap-1 px-4 pb-4 pt-3.5">
+                      <span className="text-[14px] font-bold text-[#111a4a]">{m.title}</span>
+                      <span className="text-[12px] leading-[1.45] text-[#4b5278]">{m.tagline}</span>
+                      <span className="mt-auto flex items-center justify-between pt-2">
+                        <span className="text-[12.5px] font-bold text-[#1a237e]">
+                          {locked ? 'Upgrade to unlock' : m.cta}
                         </span>
-                        <span className="mt-1 block text-[12px] leading-snug text-venflo-text-soft">
-                          {m.tagline}
+                        <span
+                          aria-hidden="true"
+                          className={`flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#eef0fb] text-[#1a237e] transition-colors motion-reduce:transition-none ${
+                            locked ? '' : 'group-hover:bg-[#1a237e] group-hover:text-white group-focus-visible:bg-[#1a237e] group-focus-visible:text-white'
+                          }`}
+                        >
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                            <path d="M5 12h13M12 6l6 6-6 6" stroke="currentColor" strokeWidth="2"
+                                  strokeLinecap="round" strokeLinejoin="round" />
+                          </svg>
                         </span>
-                      </div>
-                      <span className="mt-3 inline-flex items-center gap-1 text-[11.5px] font-semibold text-venflo-blue">
-                        {locked ? 'Upgrade to unlock' : `${m.cta} →`}
                       </span>
                     </div>
                   </button>

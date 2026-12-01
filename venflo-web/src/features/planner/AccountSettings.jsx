@@ -9,20 +9,6 @@ import { toast } from '../../utils/toast';
 const fieldClass =
   'w-full rounded-lg border border-venflo-border bg-white px-3 py-2.5 text-[13px] text-venflo-gray-900 outline-none transition-colors hover:border-venflo-blue/40 focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/30';
 
-const FREE_FEATURES = [
-  '2 Active Projects',
-  'Real-Time Compliance',
-  'Standard Asset Library',
-  'Fire Code KB',
-];
-
-const PREMIUM_FEATURES = [
-  { label: 'AI Venue Capture', desc: 'Generate a layout from venue photos.' },
-  { label: 'Crowd Simulation', desc: 'Test how people move and exit.' },
-  { label: 'Pro Asset Library', desc: 'Extended set of venue and safety assets.' },
-  { label: 'RA 9514 Report Export', desc: 'Download a report ready for BFP submission.' },
-];
-
 function IconPencil({ size = 14 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -44,23 +30,6 @@ function IconStar({ size = 16 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
       <path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.4L12 17.4 6.2 20.4l1.1-6.4L2.6 9.4l6.5-.9L12 2.6z" />
-    </svg>
-  );
-}
-
-function IconCheck({ size = 13 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M5 12.5l4.2 4.2L19 7" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function IconLock({ size = 12 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <rect x="4.5" y="10" width="15" height="10.5" rx="2" stroke="currentColor" strokeWidth="1.9" />
-      <path d="M8 10V7.5a4 4 0 018 0V10" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
     </svg>
   );
 }
@@ -207,6 +176,22 @@ export default function AccountSettings() {
   const usagePercent = isFree ? Math.min(100, (activeProjects / projectLimit) * 100) : 100;
   const usageLabel = isFree ? `${activeProjects} of ${projectLimit} used` : `${activeProjects} active · unlimited`;
 
+  /* Plan accents. Both plans share one card; only the tint that marks the
+     status pill and fills the usage bar changes, and both come from the
+     palette. Free reads green (or amber once the two project slots are gone,
+     the same "at capacity" signal the rest of the app uses). Premium reads
+     gold, because that is what the upgrade is. */
+  const accentGlow = isFree
+    ? 'color-mix(in srgb, var(--color-venflo-green) 12%, transparent)'
+    : 'color-mix(in srgb, var(--color-venflo-accent) 16%, transparent)';
+  const tagClass = isFree
+    ? 'bg-venflo-green/20 text-venflo-green-tint ring-venflo-green/30'
+    : 'bg-venflo-accent/20 text-venflo-accent-light ring-venflo-accent/40';
+  const atCapacity = isFree && usagePercent >= 100;
+  const barGradient = atCapacity || !isFree
+    ? 'linear-gradient(90deg, var(--color-venflo-accent) 0%, color-mix(in srgb, var(--color-venflo-accent) 55%, white) 100%)'
+    : 'linear-gradient(90deg, var(--color-venflo-green) 0%, color-mix(in srgb, var(--color-venflo-green) 55%, white) 100%)';
+
   /* Local form state */
   const [firstName, setFirstName] = useState(currentUser?.User_FirstName || '');
   const [lastName, setLastName] = useState(currentUser?.User_LastName || '');
@@ -343,13 +328,16 @@ export default function AccountSettings() {
         </div>
       </div>
 
-      {/* Plan / Tier */}
+      {/* Plan / Tier — plan name and status, description, actions, then the
+          usage readout. The feature lists are gone: this is a summary of the
+          plan you are on, not a sales page. */}
       <section
         aria-labelledby="plan-heading"
-        className="relative isolate overflow-hidden rounded-[20px] px-5 py-5 text-white min-[600px]:rounded-[24px] min-[600px]:px-9 min-[600px]:py-9"
+        className="relative isolate overflow-hidden rounded-[24px] px-5 py-6 text-white min-[600px]:px-8 min-[600px]:py-7"
         style={{
-          backgroundImage: 'radial-gradient(120% 120% at 100% 0%, rgba(227,168,47,0.14) 0%, rgba(227,168,47,0) 55%), linear-gradient(135deg, var(--color-venflo-blue) 0%, var(--color-venflo-blue-light) 45%, var(--color-venflo-blue-dark) 100%)',
-          boxShadow: '0 24px 48px -16px rgba(11,20,69,0.55)',
+          backgroundImage: `radial-gradient(120% 120% at 100% 0%, ${accentGlow} 0%, transparent 55%), linear-gradient(135deg, var(--color-venflo-blue) 0%, var(--color-venflo-blue-light) 45%, var(--color-venflo-blue-dark) 100%)`,
+          boxShadow:
+            '0 1px 2px rgba(11,20,69,0.22), 0 14px 32px -14px rgba(11,20,69,0.50), 0 40px 70px -30px rgba(11,20,69,0.60)',
         }}
       >
         <div
@@ -363,116 +351,70 @@ export default function AccountSettings() {
           }}
         />
 
-        <div className="relative">
-          <div className="flex flex-wrap items-start justify-between gap-6">
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-3">
-                <h2 id="plan-heading" className="text-[18px] font-bold tracking-[-0.02em] text-white">
-                  {isFree ? 'Free Plan' : 'Premium Plan'}
-                </h2>
-                <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[11px] font-semibold text-white/70">
-                  Current plan
-                </span>
-              </div>
-              <p className="mt-2 max-w-[52ch] text-[12.5px] text-white/70" style={{ lineHeight: 1.5 }}>
-                {isFree
-                  ? 'Plan layouts and check them against fire code. Upgrade for AI capture, crowd simulation, and BFP-ready exports.'
-                  : 'Unlimited projects, AI capture, Pro assets, simulation, BFP export, offline sync.'}
-              </p>
-
-              <div className="mt-5 max-w-[360px]">
-                <div className="flex items-center justify-between text-[12px]">
-                  <span className="text-white/70">Active projects</span>
-                  <span className="font-bold text-white">{usageLabel}</span>
-                </div>
-                <div
-                  role="progressbar"
-                  aria-label="Active project usage"
-                  aria-valuemin={0}
-                  aria-valuemax={usageMax}
-                  aria-valuenow={activeProjects}
-                  className="mt-2 h-2 w-full overflow-hidden rounded-full bg-white/15"
-                >
-                  <div
-                    className="h-full rounded-full"
-                    style={{
-                      width: `${usagePercent}%`,
-                      backgroundImage: 'linear-gradient(90deg, var(--color-venflo-green) 0%, #7ae6b6 100%)',
-                    }}
-                  />
-                </div>
-              </div>
+        <div className="relative flex flex-col gap-5 min-[720px]:flex-row min-[720px]:items-start min-[720px]:justify-between min-[720px]:gap-8">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2
+                id="plan-heading"
+                className="text-[22px] font-bold leading-none tracking-[-0.02em] text-white"
+              >
+                {isFree ? 'Free Plan' : 'Premium Plan'}
+              </h2>
+              <span
+                className={`inline-flex items-center rounded-full px-2.5 py-[3px] text-[10.5px] font-bold uppercase tracking-[0.08em] ring-1 ${tagClass}`}
+              >
+                Current plan
+              </span>
             </div>
+            <p className="mt-2 max-w-[52ch] text-[12.5px] leading-relaxed text-white/75">
+              {isFree
+                ? 'Plan layouts and check them against fire code. Upgrade for AI capture, crowd simulation, and BFP-ready exports.'
+                : 'Unlimited projects, AI capture, Pro assets, simulation, BFP export, offline sync.'}
+            </p>
+          </div>
 
+          <div className="flex flex-wrap items-center gap-2.5">
             {isFree ? (
               <Link
                 to="/planner/settings/billing/checkout"
-                className="inline-flex w-full items-center justify-center gap-2 rounded-[14px] bg-venflo-accent px-[26px] py-[14px] text-[13px] font-semibold text-venflo-blue-dark shadow-[0_10px_24px_-8px_rgba(227,168,47,0.75),inset_0_1px_0_rgba(255,255,255,0.45)] transition-transform hover:-translate-y-px hover:bg-venflo-accent-light focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white min-[600px]:w-auto"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-white px-5 py-2.5 text-[12.5px] font-bold text-venflo-blue shadow-[0_8px_20px_-8px_rgba(11,20,69,0.55)] transition-colors hover:bg-white/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white min-[480px]:w-auto"
               >
                 <IconStar />
                 Upgrade to Premium
               </Link>
             ) : (
-              <div className="flex flex-wrap items-center gap-2.5">
-                <span className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-[12px] font-semibold text-white">
+              <>
+                <span className="inline-flex items-center rounded-full border border-white/20 bg-white/10 px-3.5 py-2 text-[11.5px] font-semibold text-white">
                   Premium active
                 </span>
                 <Link
                   to="/planner/settings/billing"
-                  className="rounded-full border border-white/20 bg-white/10 px-4 py-2 text-[12px] font-semibold text-white transition-colors hover:bg-white/20"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-white px-5 py-2.5 text-[12.5px] font-bold text-venflo-blue shadow-[0_8px_20px_-8px_rgba(11,20,69,0.55)] transition-colors hover:bg-white/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white min-[480px]:w-auto"
                 >
                   Manage Billing
                 </Link>
-              </div>
+              </>
             )}
           </div>
+        </div>
 
-          <div className="mt-[30px] grid grid-cols-1 gap-10 border-t border-white/10 pt-7 min-[900px]:grid-cols-[1fr_1.6fr]">
-            <div>
-              <div className="flex items-baseline gap-2">
-                <h3 className="text-[13px] font-semibold text-white">Included</h3>
-                <span className="text-[11px] text-white/45">4 features</span>
-              </div>
-              <ul className="mt-4 space-y-2.5">
-                {FREE_FEATURES.map((feature) => (
-                  <li
-                    key={feature}
-                    className="flex items-center gap-3 rounded-[14px] border border-white/10 bg-white/5 px-3.5 py-3"
-                  >
-                    <span className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-venflo-green/20 text-venflo-green">
-                      <IconCheck />
-                    </span>
-                    <span className="text-[12px] font-medium text-white">{feature}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <div>
-              <div className="flex items-baseline gap-2">
-                <h3 className="text-[13px] font-semibold text-white">Unlock with Premium</h3>
-                <span className="text-[11px] text-white/45">4 features</span>
-              </div>
-              <ul className="mt-4 grid grid-cols-1 gap-2.5 min-[600px]:grid-cols-2">
-                {PREMIUM_FEATURES.map((feature) => (
-                  <li
-                    key={feature.label}
-                    className="rounded-[14px] border border-dashed border-white/20 px-3.5 py-3 transition-colors hover:border-venflo-accent hover:bg-venflo-accent/10"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <span className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-venflo-accent/20 text-venflo-accent">
-                        <IconLock />
-                      </span>
-                      <span className="flex flex-wrap items-center gap-1.5 text-[12px] font-semibold text-white">
-                        {feature.label}
-                        <span className="rounded-[6px] bg-venflo-accent px-1.5 py-0.5 text-[9.5px] font-bold text-venflo-blue-dark">PRO</span>
-                      </span>
-                    </div>
-                    <p className="mt-2 text-[11.5px] text-white/45">{feature.desc}</p>
-                  </li>
-                ))}
-              </ul>
-            </div>
+        <div className="relative mt-5 rounded-2xl border border-white/10 bg-white/[0.07] px-4 py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[12px]">
+            <span className="text-white/70">Active projects</span>
+            <span className="font-bold tabular-nums text-white">{usageLabel}</span>
+          </div>
+          <div
+            role="progressbar"
+            aria-label="Active project usage"
+            aria-valuemin={0}
+            aria-valuemax={usageMax}
+            aria-valuenow={activeProjects}
+            className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/15"
+          >
+            <div
+              className="h-full rounded-full reg-bar"
+              style={{ width: `${usagePercent}%`, backgroundImage: barGradient }}
+            />
           </div>
         </div>
       </section>

@@ -227,26 +227,26 @@ export default function ShareBrief() {
         </Alert>
       )}
 
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
+      <header>
+        <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-[22px] font-bold text-venflo-gray-900" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>
             Share Layout
           </h1>
-          <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-venflo-text-soft">
-            Share the floor plan of {venueName} by link or QR code. Reviewers — clients, venue
-            operators, BFP inspectors — open it without an account to see the plan, exits,
-            occupant load and compliance status.
-          </p>
+          {!loading && (
+            <span className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-bold tracking-wide ${
+              link
+                ? 'bg-venflo-green-tint text-venflo-green'
+                : 'border border-venflo-gray-300 bg-venflo-gray-50 text-venflo-text-soft'
+            }`}>
+              {link ? 'LIVE' : 'NOT PUBLISHED'}
+            </span>
+          )}
         </div>
-        {!loading && (
-          <span className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-bold tracking-wide ${
-            link
-              ? 'bg-venflo-green-tint text-venflo-green'
-              : 'border border-venflo-gray-300 bg-venflo-gray-50 text-venflo-text-soft'
-          }`}>
-            {link ? 'LIVE' : 'NOT PUBLISHED'}
-          </span>
-        )}
+        <p className="mt-2 max-w-[820px] text-[13px] leading-relaxed text-venflo-text-soft">
+          Share the floor plan of {venueName} by link or QR code. Reviewers — clients, venue
+          operators, BFP inspectors — open it without an account to see the plan, exits,
+          occupant load and compliance status.
+        </p>
       </header>
 
       {/* The shared layout only reports what the engine has actually computed. If no
@@ -302,46 +302,9 @@ export default function ShareBrief() {
           )}
         </section>
       ) : (
-        <div className="grid gap-5 md:grid-cols-[300px_minmax(0,1fr)]">
-          {/* The poster is the product of this screen, so it is the thing you
-              see first — not a bare QR the planner has to imagine on a wall. */}
-          <section className="rounded-xl border border-venflo-border bg-white p-4">
-            <h2 className="text-[11px] font-bold uppercase tracking-wider text-venflo-text-soft">
-              Entrance poster
-            </h2>
-            {posterUrl ? (
-              <img
-                src={posterUrl}
-                alt={`Printable entrance poster for ${venueName}, showing the Share Layout QR code`}
-                className="mt-2.5 w-full rounded-lg border border-venflo-border"
-              />
-            ) : (
-              <div className="mt-2.5 aspect-[1240/1754] w-full animate-pulse rounded-lg bg-venflo-gray-100" />
-            )}
-
-            <a
-              href={posterUrl || '#'}
-              download={`venflo-share-layout-poster-${id}.png`}
-              aria-disabled={!posterUrl}
-              className={`mt-3 block rounded-lg px-4 py-2.5 text-center text-[13px] font-bold text-white transition-colors ${
-                posterUrl ? 'bg-venflo-blue hover:bg-venflo-blue-light' : 'pointer-events-none bg-venflo-gray-300'
-              }`}
-            >
-              Download poster (A4 PNG)
-            </a>
-            {qrDataUrl && (
-              <a
-                href={qrDataUrl}
-                download={`venflo-share-layout-qr-${id}.png`}
-                className="mt-2 block text-center text-[12px] font-semibold text-venflo-blue hover:underline"
-              >
-                Download the QR code on its own
-              </a>
-            )}
-          </section>
-
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[1fr_340px]">
           <div className="space-y-5">
-            <section className="rounded-xl border border-venflo-border bg-white p-5">
+            <section className="rounded-[18px] border border-venflo-border bg-white px-6 py-5">
               <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                 <h2 className="text-[15px] font-bold text-venflo-gray-900">Public link</h2>
                 <p className="text-[11.5px] text-venflo-text-soft">
@@ -356,11 +319,11 @@ export default function ShareBrief() {
                   value={shareUrl}
                   aria-label="Public Share Layout link"
                   onFocus={(e) => e.target.select()}
-                  className="min-w-0 flex-1 rounded-lg border border-venflo-border bg-venflo-gray-50 px-3 py-2 font-mono text-[12px] text-venflo-gray-700 outline-none focus:ring-2 focus:ring-venflo-blue"
+                  className="h-[46px] min-w-0 flex-1 truncate rounded-lg border border-venflo-border bg-venflo-gray-50 px-3 font-mono text-[12px] text-venflo-gray-700 outline-none focus:ring-2 focus:ring-venflo-blue"
                 />
                 <button
                   onClick={copy}
-                  className="shrink-0 rounded-lg border border-venflo-border px-3.5 py-2 text-[12px] font-semibold text-venflo-text hover:bg-venflo-gray-50"
+                  className="h-[46px] shrink-0 rounded-lg bg-venflo-blue px-5 text-[12.5px] font-bold text-white transition-colors hover:bg-venflo-blue-light focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue focus-visible:ring-offset-2"
                 >
                   Copy
                 </button>
@@ -401,16 +364,16 @@ export default function ShareBrief() {
             </section>
 
             {/* What is live right now, read back from the public endpoint. */}
-            <section className="rounded-xl border border-venflo-border bg-white p-5">
+            <section className="rounded-[18px] border border-venflo-border bg-white px-6 py-5">
               <h2 className="text-[15px] font-bold text-venflo-gray-900">Live right now</h2>
               {link.has_passcode ? (
-                <p className="mt-1.5 text-[12.5px] leading-relaxed text-venflo-text-soft">
+                <p className="mt-2 text-[12.5px] leading-relaxed text-venflo-text-soft">
                   This link is passcode-protected, so its contents cannot be read back here. Open
                   the preview above and enter the passcode to check it.
                 </p>
               ) : summary ? (
                 <>
-                  <dl className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  <dl className="mt-4 grid grid-cols-2 gap-[14px] sm:grid-cols-4">
                     <Figure
                       label="Occupants"
                       value={summary.occupancy.expected ?? '—'}
@@ -440,30 +403,30 @@ export default function ShareBrief() {
                       alarm={(summary.compliance.unresolved_critical ?? 0) > 0}
                     />
                   </dl>
-                  <p className="mt-3 text-[11.5px] leading-relaxed text-venflo-text-soft">
+                  <p className="mt-4 text-[12.5px] leading-relaxed text-venflo-text-soft">
                     Compliance last verified {ago(summary.compliance.last_checked_at) || 'never'}.
                     The figures refresh whenever the compliance check re-runs — the link and every
                     printed code stay the same.
                   </p>
                 </>
               ) : (
-                <p className="mt-1.5 text-[12.5px] text-venflo-text-soft">
+                <p className="mt-2 text-[12.5px] text-venflo-text-soft">
                   Could not read the published layout back. Open the preview to check it.
                 </p>
               )}
             </section>
 
             {/* Both actions break every printed copy, so neither is one click. */}
-            <section className="rounded-xl border border-venflo-border bg-white p-5">
+            <section className="rounded-[18px] border border-venflo-border bg-white px-6 py-5">
               <h2 className="text-[15px] font-bold text-venflo-gray-900">Manage the code</h2>
 
               {confirming === null && (
                 <>
-                  <div className="mt-3 flex flex-wrap gap-2">
+                  <div className="mt-4 flex flex-wrap gap-2">
                     <button
                       onClick={() => setConfirming('regenerate')}
                       disabled={busy}
-                      className="rounded-lg border border-venflo-border px-4 py-2 text-[12px] font-semibold text-venflo-text hover:bg-venflo-gray-50 disabled:opacity-50"
+                      className="h-10 rounded-lg border border-venflo-border px-4 text-[12px] font-semibold text-venflo-text hover:bg-venflo-gray-50 disabled:opacity-50"
                     >
                       Generate a new code
                     </button>
@@ -474,19 +437,19 @@ export default function ShareBrief() {
                         setConfirming('passcode');
                       }}
                       disabled={busy}
-                      className="rounded-lg border border-venflo-border px-4 py-2 text-[12px] font-semibold text-venflo-text hover:bg-venflo-gray-50 disabled:opacity-50"
+                      className="h-10 rounded-lg border border-venflo-border px-4 text-[12px] font-semibold text-venflo-text hover:bg-venflo-gray-50 disabled:opacity-50"
                     >
                       Change passcode
                     </button>
                     <button
                       onClick={() => setConfirming('revoke')}
                       disabled={busy}
-                      className="rounded-lg border border-venflo-red/30 px-4 py-2 text-[12px] font-semibold text-venflo-red hover:bg-venflo-red-tint disabled:opacity-50"
+                      className="h-10 rounded-lg border border-venflo-red/30 px-4 text-[12px] font-semibold text-venflo-red hover:bg-venflo-red-tint disabled:opacity-50"
                     >
                       Revoke
                     </button>
                   </div>
-                  <p className="mt-2.5 text-[11.5px] leading-relaxed text-venflo-text-soft">
+                  <p className="mt-3 text-[12.5px] leading-relaxed text-venflo-text-soft">
                     Change the passcode without touching the QR code. Generate a new code if the
                     poster has left the building. Revoke to take the layout offline entirely.
                   </p>
@@ -560,6 +523,45 @@ export default function ShareBrief() {
               )}
             </section>
           </div>
+
+          {/* The poster is the product of this screen, so it keeps its own
+              column: it is what actually ends up on the wall. */}
+          <section className="rounded-[18px] border border-venflo-border bg-white px-6 py-5">
+            <h2 className="text-[12.5px] font-bold text-venflo-text-soft">
+              Entrance poster
+            </h2>
+            {posterUrl ? (
+              <div className="mt-3 rounded-xl border border-venflo-border p-2">
+                <img
+                  src={posterUrl}
+                  alt={`Printable entrance poster for ${venueName}, showing the Share Layout QR code`}
+                  className="block w-full rounded-lg"
+                />
+              </div>
+            ) : (
+              <div className="mt-3 aspect-[1240/1754] w-full animate-pulse rounded-xl border border-venflo-border bg-venflo-gray-100" />
+            )}
+
+            <a
+              href={posterUrl || '#'}
+              download={`venflo-share-layout-poster-${id}.png`}
+              aria-disabled={!posterUrl}
+              className={`mt-4 block h-11 rounded-lg px-4 py-3 text-center text-[13px] font-bold text-white transition-colors ${
+                posterUrl ? 'bg-venflo-blue hover:bg-venflo-blue-light' : 'pointer-events-none bg-venflo-gray-300'
+              }`}
+            >
+              Download poster (A4 PNG)
+            </a>
+            {qrDataUrl && (
+              <a
+                href={qrDataUrl}
+                download={`venflo-share-layout-qr-${id}.png`}
+                className="mt-3 block text-center text-[12.5px] font-semibold text-venflo-blue hover:underline"
+              >
+                Download the QR code on its own
+              </a>
+            )}
+          </section>
         </div>
       )}
 
@@ -641,12 +643,12 @@ function Confirm({ title, body, action, destructive, busy, disabled, onConfirm, 
 
 function Figure({ label, value, sub, alarm }) {
   return (
-    <div className="rounded-lg border border-venflo-border bg-venflo-gray-50 px-3 py-2.5">
-      <dt className="text-[10px] font-bold uppercase tracking-wider text-venflo-text-soft">{label}</dt>
-      <dd className={`mt-0.5 text-[19px] font-bold leading-none ${alarm ? 'text-venflo-red' : 'text-venflo-gray-900'}`}>
+    <div className="rounded-[14px] border border-venflo-border px-4 py-3.5">
+      <dt className="text-[11.5px] font-semibold text-venflo-text-soft">{label}</dt>
+      <dd className={`mt-1.5 text-[28px] font-bold leading-none tabular-nums ${alarm ? 'text-venflo-red' : 'text-venflo-gray-900'}`}>
         {value}
       </dd>
-      {sub && <dd className="mt-1 text-[10.5px] text-venflo-text-soft">{sub}</dd>}
+      {sub && <dd className="mt-1.5 text-[11.5px] text-venflo-text-soft">{sub}</dd>}
     </div>
   );
 }

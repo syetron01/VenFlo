@@ -5,24 +5,28 @@ import { fetchArticles, fetchOccupancyFactors, togglePinAsync, runCheckAsync } f
 import { resolveApiUrl } from '../../api/client';
 import {
   IconBuilding, IconDoor, IconFireExtinguisher,
-  IconDocument, IconUser, IconArrowRight,
+  IconDocument, IconUser, IconArrowRight, IconX,
 } from '../../components/icons/Icons';
 import TablePagination, { pageSlice } from '../../components/TablePagination';
 import {
   PageHeader, SearchField, TabStrip, Sheet, SheetHead, SheetSkeleton,
-  Gauge, StatusMargin, DotLabel, Pill, Chevron, Empty, useSlashFocus,
+  StatusMargin, DotLabel, Pill, Empty, useSlashFocus,
 } from './regParts';
 
 /* ─────────────────────────────────────────────────────────────
    A code library is only useful if it answers the question the
    planner actually has: "and does my room pass this?"
 
-   So the page is built as an inspection sheet rather than a feed:
-   every rule leads with the figure in force, set in the mono face
-   at a size you can scan a whole chapter by, with the engine's
-   verdict painted into the margin beside it. Rules the engine does
-   not evaluate carry a hollow plate reading "site check" — a manual
-   step must never read as covered.
+   So the page is built as an inspection sheet rather than a feed.
+   The row carries the verdict — a coloured margin stripe, the
+   citation, the obligation, and how this layout measures up. The
+   argument for the rule itself (the requirement, why it exists,
+   how it is measured, the figure in force) opens in a dialog, so
+   the shelf stays scannable and the reasoning stays one click
+   away rather than one click wide.
+
+   Rules the engine does not evaluate never borrow a verdict
+   colour: a manual step must not read as covered.
    ───────────────────────────────────────────────────────────── */
 
 const CHAPTER_ICON = {
@@ -39,31 +43,39 @@ const CHAPTER_ICON = {
 const VERIFICATION = {
   confirmed: {
     label: 'Verified',
+    // Raw values of the palette tokens (venflo-green, venflo-accent,
+    // venflo-blue, venflo-red, venflo-gray-300). They stay hex because the
+    // shared DotLabel and the provenance legend feed them to backgroundColor.
     dot: '#1E8E5A',
+    text: 'text-venflo-green',
     chip: 'bg-venflo-green-tint text-venflo-green',
     note: 'Figure confirmed against RA 9514 RIRR 2019.',
   },
   partial: {
     label: 'Partly verified',
     dot: '#E0A82E',
+    text: 'text-[#B87A14]',
     chip: 'bg-[#FDF3E0] text-[#B87A14]',
     note: 'The legal minimum and the figure VenFlo enforces differ — read the article before relying on either.',
   },
   'design-rule': {
     label: 'VenFlo design rule',
     dot: '#1A2B6D',
+    text: 'text-venflo-blue',
     chip: 'bg-venflo-blue-tint text-venflo-blue',
     note: 'RA 9514 states the requirement without fixing a number. This threshold is VenFlo’s conservative reading of it.',
   },
   unverified: {
     label: 'Pending verification',
     dot: '#D33B3B',
+    text: 'text-venflo-red',
     chip: 'bg-venflo-red-tint text-venflo-red',
     note: 'Not yet confirmed against the full RIRR text. Check it with your fire station before filing.',
   },
   reference: {
     label: 'Reference',
     dot: '#CDD1DC',
+    text: 'text-venflo-text-soft',
     chip: 'bg-venflo-bg text-venflo-text-soft',
     note: 'Background reference — no numeric threshold to enforce.',
   },
@@ -142,6 +154,9 @@ export default function RegulationsFireCode() {
 
   const project = projects.find((p) => p.Proj_ID === projectId) || null;
   const summary = projectId != null ? checkSummary[projectId] : null;
+  // Falls back to the project's stored score when the engine has not been run
+  // in this session, so the header is not empty on a fresh page load.
+  const score = summary?.score ?? project?.Proj_ComplianceScore ?? null;
 
   /* metric -> the engine's verdict on this project, for the margin on each row */
   const verdictByMetric = useMemo(() => {
@@ -197,6 +212,32 @@ export default function RegulationsFireCode() {
     setChapter('All');
   }, [focusId, kbArticles]);
 
+  /* The rule whose detail is open, plus the row that opened it so focus can
+     go back there on close. One dialog for the whole page: a modal per row
+     would mount seventeen of them. */
+  const [detail, setDetail] = useState(null);
+  const openRule = (article, trigger) => setDetail({ article, trigger });
+  const closeRule = () => setDetail(null);
+
+  /* Landing from the Compliance Guidelines checklist (?article=12) asks for
+     one specific rule, so open it rather than leaving the planner to find the
+     row on a page of seventeen. */
+  const autoOpenedRef = useRef(null);
+  useEffect(() => {
+    if (focusId == null || kbArticles.length === 0) return;
+    if (autoOpenedRef.current === focusId) return;
+    const target = kbArticles.find((a) => a.id === focusId);
+    if (!target) return;
+    autoOpenedRef.current = focusId;
+    setDetail({ article: target, trigger: null });
+  }, [focusId, kbArticles]);
+
+  /* Resolve the open article against the live list so a pin toggle or a rule
+     refresh is reflected without reopening the dialog. */
+  const detailArticle = detail
+    ? kbArticles.find((a) => a.id === detail.article.id) || detail.article
+    : null;
+
   const clearFilters = () => { setSearch(''); setChapter('All'); };
 
   const runCheck = async () => {
@@ -218,13 +259,16 @@ export default function RegulationsFireCode() {
         lede="What the code asks for, why it asks, and the figure VenFlo enforces — in plain language. Pick a
           project and each rule shows how your own layout measures up."
         aside={
-          <ProjectPicker
-            projects={projects}
-            projectId={projectId}
-            onSelect={setProjectId}
-            running={running}
-            onRun={runCheck}
-          />
+          <div className="flex flex-col sm:flex-row items-stretch gap-3">
+            <ProjectPicker
+              projects={projects}
+              projectId={projectId}
+              onSelect={setProjectId}
+              running={running}
+              onRun={runCheck}
+            />
+            <ScoreCard score={score} />
+          </div>
         }
       />
 
@@ -264,77 +308,115 @@ export default function RegulationsFireCode() {
         )}
       </div>
 
-      <div className="space-y-5">
-        <div className="space-y-4">
-          {loading && <SheetSkeleton />}
+      <div className="space-y-4">
+        {loading && <SheetSkeleton />}
 
-          {!loading && kbArticles.length === 0 && (
-            <Empty
-              title="No references loaded"
-              body={error || 'The knowledge base is empty. Run the database migrations to seed the RA 9514 reference set.'}
+        {!loading && kbArticles.length === 0 && (
+          <Empty
+            title="No references loaded"
+            body={error || 'The knowledge base is empty. Run the database migrations to seed the RA 9514 reference set.'}
+          />
+        )}
+
+        {!loading && kbArticles.length > 0 && filtered.length === 0 && (
+          <Empty
+            title="Nothing matches that"
+            body={`No rule mentions “${search || chapter}”. Try a shorter term, or open a different chapter.`}
+            action={
+              <button
+                onClick={clearFilters}
+                className="text-[12.5px] font-bold text-venflo-blue hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue rounded"
+              >
+                Show every chapter
+              </button>
+            }
+          />
+        )}
+
+        {pinned.length > 0 && (
+          <Sheet className="ring-1 ring-venflo-accent/25">
+            <SheetHead icon={IconPinSolid} title="Pinned" meta={`${pinned.length}`} tone="solid" />
+            <RuleList
+              articles={pinned}
+              verdictByMetric={verdictByMetric}
+              hasProject={!!project}
+              focusId={focusId}
+              onTogglePin={(id) => dispatch(togglePinAsync(id))}
+              onOpen={openRule}
             />
-          )}
+          </Sheet>
+        )}
 
-          {!loading && kbArticles.length > 0 && filtered.length === 0 && (
-            <Empty
-              title="Nothing matches that"
-              body={`No rule mentions “${search || chapter}”. Try a shorter term, or open a different chapter.`}
-              action={
-                <button
-                  onClick={clearFilters}
-                  className="text-[12.5px] font-bold text-venflo-blue hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue rounded"
-                >
-                  Show every chapter
-                </button>
-              }
+        {grouped.map((group) => (
+          <Sheet key={group.chapter}>
+            <SheetHead
+              icon={CHAPTER_ICON[group.chapter] || IconDocument}
+              title={group.chapter}
+              meta={`${group.articles.length} ${group.articles.length === 1 ? 'rule' : 'rules'}`}
+              tone="solid"
             />
-          )}
+            <RuleList
+              articles={group.articles}
+              verdictByMetric={verdictByMetric}
+              hasProject={!!project}
+              focusId={focusId}
+              onTogglePin={(id) => dispatch(togglePinAsync(id))}
+              onOpen={openRule}
+            />
+          </Sheet>
+        ))}
 
-          {pinned.length > 0 && (
-            <Sheet className="ring-1 ring-venflo-accent/25">
-              <SheetHead icon={IconPinSolid} title="Pinned" meta={`${pinned.length}`} />
-              <RuleList
-                articles={pinned}
-                verdictByMetric={verdictByMetric}
-                hasProject={!!project}
-                focusId={focusId}
-                onTogglePin={(id) => dispatch(togglePinAsync(id))}
-              />
-            </Sheet>
-          )}
-
-          {grouped.map((group) => (
-            <Sheet key={group.chapter}>
-              <SheetHead
-                icon={CHAPTER_ICON[group.chapter] || IconDocument}
-                title={group.chapter}
-                meta={`${group.articles.length} ${group.articles.length === 1 ? 'rule' : 'rules'}`}
-              />
-              <RuleList
-                articles={group.articles}
-                verdictByMetric={verdictByMetric}
-                hasProject={!!project}
-                focusId={focusId}
-                onTogglePin={(id) => dispatch(togglePinAsync(id))}
-              />
-            </Sheet>
-          ))}
-
-          {/* Not while the library itself is empty — a populated quick reference
-              under "No references loaded" reads as a half-broken page. */}
-          {!isFiltered && !loading && kbArticles.length > 0 && (
-            <OccupancyReference rows={occupancyFactors} />
-          )}
-        </div>
-
-        <VerdictPanel
-          projects={projects}
-          project={project}
-          summary={summary}
-          running={running}
-          onRun={runCheck}
-        />
+        {/* Not while the library itself is empty — a populated quick reference
+            under "No references loaded" reads as a half-broken page. */}
+        {!isFiltered && !loading && kbArticles.length > 0 && (
+          <OccupancyReference rows={occupancyFactors} />
+        )}
       </div>
+
+      {detailArticle && (
+        <RuleDialog
+          article={detailArticle}
+          verdict={verdictByMetric[detailArticle.metric]}
+          hasProject={!!project}
+          returnFocus={detail.trigger}
+          onClose={closeRule}
+        />
+      )}
+    </div>
+  );
+}
+
+/* The score is the one number the page exists to answer, so it sits in the
+   header beside the project it is measured against — not at the foot of a
+   column the planner has to scroll to.
+
+   Its surface carries the verdict. The thresholds are the engine's own
+   (90 / 70), so the colour here can never disagree with the pills on the
+   rows below. The level is also rendered for screen readers: colour alone
+   is not a label. */
+const SCORE_LEVELS = [
+  { floor: 90, word: 'High compliance', bg: 'bg-venflo-green-tint', text: 'text-venflo-green', ring: 'ring-venflo-green/30' },
+  { floor: 70, word: 'Moderate compliance', bg: 'bg-[#FDF3E0]', text: 'text-[#B87A14]', ring: 'ring-[#E0A82E]/40' },
+  { floor: -1, word: 'Low compliance', bg: 'bg-venflo-red-tint', text: 'text-venflo-red', ring: 'ring-venflo-red/30' },
+];
+
+function ScoreCard({ score }) {
+  if (score == null) return null;
+  const level = SCORE_LEVELS.find((l) => score >= l.floor) || SCORE_LEVELS[SCORE_LEVELS.length - 1];
+  return (
+    <div
+      className={`flex flex-col justify-center rounded-xl px-4 py-3.5 ring-1 lg:w-[148px] ${level.bg} ${level.ring}`}
+    >
+      <p className={`font-mono text-[9.5px] font-semibold uppercase tracking-[0.16em] opacity-80 ${level.text}`}>
+        Compliance score
+      </p>
+      <div className="flex items-baseline gap-1 mt-1.5">
+        <span className={`font-display text-[30px] font-bold leading-none tabular-nums ${level.text}`}>
+          {Math.round(score)}
+        </span>
+        <span className={`text-[14px] font-bold ${level.text}`}>%</span>
+      </div>
+      <span className="sr-only">{level.word}</span>
     </div>
   );
 }
@@ -392,7 +474,7 @@ function ProjectPicker({ projects, projectId, onSelect, running, onRun }) {
 }
 
 /* ───────── The ledger ───────── */
-function RuleList({ articles, verdictByMetric, hasProject, focusId, onTogglePin }) {
+function RuleList({ articles, verdictByMetric, hasProject, focusId, onTogglePin, onOpen }) {
   return (
     <div className="divide-y divide-venflo-border">
       {articles.map((a) => (
@@ -403,73 +485,62 @@ function RuleList({ articles, verdictByMetric, hasProject, focusId, onTogglePin 
           hasProject={hasProject}
           focused={a.id === focusId}
           onTogglePin={() => onTogglePin(a.id)}
+          onOpen={onOpen}
         />
       ))}
     </div>
   );
 }
 
-/* Collapsed: the figure in force, what the rule is, and where this layout
-   stands on it. Expanded: the requirement, why it exists, how it is measured. */
-function RuleRow({ article, verdict, hasProject, focused, onTogglePin }) {
-  const [open, setOpen] = useState(!!focused);
-  const ref = useRef(null);
+/* The row is the summary; the argument for the rule lives in the dialog, so
+   nothing is lost by keeping the row to one line of title, one of citation
+   and one of the engine's own measurement. */
+function RuleRow({ article, verdict, hasProject, focused, onTogglePin, onOpen }) {
+  const rowRef = useRef(null);
   const verification = VERIFICATION[article.verification] || VERIFICATION.reference;
-  const gauge = gaugeParts(article);
   const automated = !!article.metric;
   const marginStatus = automated && hasProject ? verdict?.status : null;
 
   useEffect(() => {
-    if (!focused || !ref.current) return;
-    // Reaching the same row twice (chat reply, then the same citation again)
-    // should reopen it, not scroll to a row the planner already collapsed.
-    setOpen(true);
+    if (!focused || !rowRef.current) return;
     // The CSS reduced-motion guard cannot reach a scripted scroll, so honour it here.
     const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    ref.current.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' });
+    rowRef.current.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' });
   }, [focused]);
+
+  const open = () => onOpen(article, rowRef.current);
 
   return (
     <article
-      ref={ref}
-      className={`group/row relative transition-colors ${focused ? 'bg-venflo-blue-tint/40' : 'hover:bg-[#FBFCFE]'}`}
+      ref={rowRef}
+      role="button"
+      tabIndex={0}
+      aria-haspopup="dialog"
+      aria-labelledby={`rule-row-title-${article.id}`}
+      onClick={open}
+      onKeyDown={(e) => {
+        // Only the row itself activates it: a keypress inside the actions
+        // menu must not also open the dialog behind it.
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+          e.preventDefault();
+          open();
+        }
+      }}
+      className={`group/row relative cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-venflo-blue ${
+        focused ? 'bg-venflo-blue-tint/40' : 'hover:bg-[#FBFCFE]'
+      }`}
     >
       <StatusMargin status={marginStatus} />
-      <div className="flex">
-        <Gauge {...gauge} />
 
-        <div className="flex-1 min-w-0 px-3.5 sm:px-4 py-3">
-          <div className="flex items-start justify-between gap-2.5">
-            <button
-              onClick={() => setOpen(!open)}
-              aria-expanded={open}
-              className="min-w-0 text-left group focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue rounded"
-            >
-              <h3 className="text-[14.5px] font-bold text-venflo-gray-900 leading-snug group-hover:text-venflo-blue transition-colors">
-                {article.title}
-              </h3>
-            </button>
-
-            <div className="flex items-center gap-2 flex-shrink-0">
-              <VerdictTag automated={automated} verdict={verdict} hasProject={hasProject} />
-              <button
-                onClick={onTogglePin}
-                aria-pressed={article.isPinned}
-                aria-label={article.isPinned ? `Unpin ${article.title}` : `Pin ${article.title}`}
-                /* Quiet until you reach for it — but hover is not a thing on
-                   touch, so below `sm` it stays put. */
-                className={`p-1 -m-0.5 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue transition-opacity ${
-                  article.isPinned
-                    ? 'text-venflo-accent'
-                    : 'text-venflo-gray-300 hover:text-venflo-accent opacity-0 max-sm:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100'
-                }`}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill={article.isPinned ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8">
-                  <path d="M12 2L3 7v6c0 5 4 8.5 9 9 5-.5 9-4 9-9V7l-9-5z" />
-                </svg>
-              </button>
-            </div>
-          </div>
+      <div className="flex items-start gap-2.5 px-3.5 sm:px-4 py-3">
+        <div className="flex-1 min-w-0">
+          <h3
+            id={`rule-row-title-${article.id}`}
+            className="text-[14.5px] font-bold text-venflo-gray-900 leading-snug group-hover/row:text-venflo-blue transition-colors"
+          >
+            {article.title}
+          </h3>
 
           {/* Citation line: everything quoted, set in the mono face */}
           <div className="flex items-center gap-x-3 gap-y-1 mt-1.5 flex-wrap">
@@ -489,43 +560,230 @@ function RuleRow({ article, verdict, hasProject, focused, onTogglePin }) {
           {verdict?.detail && hasProject && automated && (
             <p className="text-[11.5px] text-venflo-text-soft mt-1.5 leading-snug">{verdict.detail}</p>
           )}
+        </div>
 
-          <button
-            onClick={() => setOpen(!open)}
-            aria-expanded={open}
-            className="inline-flex items-center gap-1 text-[11.5px] font-bold text-venflo-blue hover:underline mt-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue rounded"
-          >
-            {open ? 'Show less' : 'Read the rule'}
-            <Chevron open={open} size={12} />
-          </button>
+        {/* Verdict, then the row's own action — never the other way round:
+            the status pill is the answer, the pin is machinery. */}
+        <div className="flex items-center gap-1.5 flex-shrink-0 pt-0.5">
+          <VerdictTag automated={automated} verdict={verdict} hasProject={hasProject} />
+          <PinButton article={article} onTogglePin={onTogglePin} />
         </div>
       </div>
+    </article>
+  );
+}
 
-      {open && (
-        <div className="border-t border-venflo-border bg-[#FAFBFD] px-3.5 sm:pl-[104px] sm:pr-5 py-4 space-y-3.5">
-          <p className="text-[12.5px] text-venflo-text leading-relaxed max-w-[70ch]">{article.plainText}</p>
+/* ───────── Row actions ─────────
+   The pin is the only thing a row can do, so it is the button — no menu to
+   open, no second click. Stops propagation so pinning never opens the dialog
+   behind it. Pinned lights up in the theme colour; unpinned stays a ghost. */
+function PinButton({ article, onTogglePin }) {
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        // The row opens the dialog; pinning must not do both.
+        e.stopPropagation();
+        onTogglePin();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') e.stopPropagation();
+      }}
+      aria-pressed={article.isPinned}
+      aria-label={article.isPinned ? `Unpin ${article.title}` : `Pin ${article.title}`}
+      className={`flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue ${
+        article.isPinned
+          ? 'bg-venflo-blue-tint text-venflo-blue ring-1 ring-venflo-blue/25'
+          : 'text-venflo-gray-300 hover:bg-venflo-navy-tint hover:text-venflo-blue'
+      }`}
+    >
+      <svg
+        width="16"
+        height="16"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={article.isPinned ? 2.1 : 1.7}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M12 17v5" />
+        <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+      </svg>
+    </button>
+  );
+}
+
+/* ───────── The rule itself ─────────
+   The same argument the inline expansion used to carry, in one place the page
+   can focus-manage. Required sits next to measured so the comparison the
+   planner came for is a glance, not mental arithmetic. */
+function RuleDialog({ article, verdict, hasProject, returnFocus, onClose }) {
+  const dialogRef = useRef(null);
+  const verification = VERIFICATION[article.verification] || VERIFICATION.reference;
+  const gauge = gaugeParts(article);
+  const automated = !!article.metric;
+
+  const required = gauge.state === 'figure'
+    ? `${gauge.operator}${gauge.value}${gauge.unit ? ` ${gauge.unit}` : ''}`
+    : null;
+  const measured = automated && hasProject ? (verdict?.detail || null) : null;
+
+  useEffect(() => { dialogRef.current?.focus(); }, []);
+
+  /* Scroll lock: the dialog is short, but the library behind it is long and
+     scrolling it out from under the modal loses the planner's place. */
+  useEffect(() => {
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = previous; };
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  /* Focus belongs back on the row that opened this, not at the top of the page. */
+  useEffect(() => () => { returnFocus?.focus?.(); }, [returnFocus]);
+
+  /* Tab stays inside the dialog. The page behind it is still rendered, so a
+     focus ring that wanders back there leaves the planner driving a form they
+     cannot see. The dialog itself carries tabIndex -1 and is excluded here. */
+  useEffect(() => {
+    const node = dialogRef.current;
+    if (!node) return undefined;
+    const onTab = (e) => {
+      if (e.key !== 'Tab') return;
+      const focusable = node.querySelectorAll(
+        'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    node.addEventListener('keydown', onTab);
+    return () => node.removeEventListener('keydown', onTab);
+  }, []);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center sm:p-6">
+      {/* Navy-tinted scrim derived from the theme's darkest brand value, so it
+          follows the accent theme instead of being a fixed black. */}
+      <div
+        className="absolute inset-0 backdrop-blur-[3px]"
+        style={{ backgroundColor: 'color-mix(in srgb, var(--color-venflo-blue-dark) 55%, transparent)' }}
+        onClick={onClose}
+        aria-hidden="true"
+      />
+
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={`rule-dialog-title-${article.id}`}
+        tabIndex={-1}
+        className="relative z-10 flex w-[calc(100vw-24px)] max-w-[720px] flex-col overflow-hidden rounded-lg bg-white outline-none"
+        style={{
+          maxHeight: '90vh',
+          boxShadow:
+            '0 2px 6px color-mix(in srgb, var(--color-venflo-blue-dark) 12%, transparent), 0 28px 72px color-mix(in srgb, var(--color-venflo-blue-dark) 38%, transparent)',
+        }}
+      >
+        {/* ── Header — fixed. Title first, metadata beneath it, verdict and
+            close parked at the top-right so the reading order is
+            name → citation → verdict. ── */}
+        <div className="flex shrink-0 items-start border-b border-venflo-border px-6 pb-4 pt-6">
+          <div className="min-w-0 flex-1">
+            <h2
+              id={`rule-dialog-title-${article.id}`}
+              className="text-[16px] font-bold leading-snug text-venflo-blue"
+            >
+              {article.title}
+            </h2>
+
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <span className="font-mono text-[10.5px] text-venflo-text-soft">{article.section}</span>
+
+              <span
+                className={`rounded-sm px-2 py-[2px] text-[10.5px] font-bold uppercase tracking-[0.08em] ${
+                  article.compliance === 'mandatory'
+                    ? 'bg-venflo-red-tint text-venflo-red'
+                    : 'bg-venflo-navy-tint text-venflo-blue'
+                }`}
+              >
+                {article.compliance}
+              </span>
+
+              <span
+                className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${verification.text}`}
+                title={verification.note}
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: verification.dot }}
+                />
+                {verification.label}
+              </span>
+            </div>
+          </div>
+
+          <div className="ml-4 flex shrink-0 items-center gap-2">
+            <DialogStatus automated={automated} verdict={verdict} hasProject={hasProject} />
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-venflo-gray-100 text-venflo-gray-700 transition-colors hover:bg-venflo-gray-200 hover:text-venflo-blue focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue focus-visible:ring-offset-2"
+            >
+              <IconX size={16} />
+            </button>
+          </div>
+        </div>
+
+        {/* ── Body — the only scrolling region. ── */}
+        <div
+          className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5 [scrollbar-color:var(--color-venflo-gray-300)_transparent] [scrollbar-width:thin] [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-venflo-gray-300 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar]:w-2"
+        >
+          {(required || measured) && (
+            <div className="grid grid-cols-1 gap-4 rounded-md border border-venflo-border px-4 py-3 sm:grid-cols-2">
+              {required && <Measure label="Required" value={required} mono />}
+              {measured && <Measure label="Measured" value={measured} />}
+            </div>
+          )}
+
+          <p className="text-[12.5px] leading-relaxed text-venflo-text">{article.plainText}</p>
 
           {article.why && <Detail label="Why it exists">{article.why}</Detail>}
           {article.howChecked && (
-            <Detail label={automated ? 'How VenFlo measures it' : 'Not automated in v1'}>
+            <Detail label={automated ? 'How VenFlo measures it' : 'Not automated in v1'} variant="callout">
               {article.howChecked}
             </Detail>
           )}
 
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-0.5">
-            {article.ruleTag && (
-              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-venflo-text-soft bg-white border border-venflo-border rounded px-1.5 py-0.5">
-                {article.ruleTag}
-              </span>
-            )}
+          <div className="flex flex-wrap items-center gap-3">
+            {article.ruleTag && <SegmentedTag value={article.ruleTag} />}
             {article.ruleVersion != null && (
-              <span className="font-mono text-[10px] text-venflo-text-soft tabular-nums">
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-venflo-text-soft tabular-nums">
                 rule v{article.ruleVersion}
               </span>
             )}
           </div>
+        </div>
 
-          <p className="text-[11px] text-venflo-text-soft leading-relaxed border-t border-venflo-border pt-3">
+        {/* ── Footer — fixed provenance band. ── */}
+        <div className="shrink-0 border-t border-venflo-border bg-venflo-bg px-6 py-4">
+          <p className="text-[11px] leading-relaxed text-venflo-text-soft">
             {verification.note}
             {article.sourceUrl && (
               <>
@@ -534,7 +792,7 @@ function RuleRow({ article, verdict, hasProject, focused, onTogglePin }) {
                   href={resolveApiUrl(article.sourceUrl)}
                   target="_blank"
                   rel="noreferrer"
-                  className="text-venflo-blue font-semibold hover:underline"
+                  className="rounded font-semibold text-venflo-blue underline underline-offset-2 decoration-venflo-blue/40 transition-colors hover:decoration-venflo-blue focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue focus-visible:ring-offset-2"
                 >
                   Open the source document &rarr;
                 </a>
@@ -542,23 +800,112 @@ function RuleRow({ article, verdict, hasProject, focused, onTogglePin }) {
             )}
           </p>
         </div>
-      )}
-    </article>
-  );
-}
-
-function Detail({ label, children }) {
-  return (
-    <div>
-      <p className="font-mono text-[9.5px] font-semibold text-venflo-text-soft tracking-[0.16em] uppercase mb-1.5">
-        {label}
-      </p>
-      <p className="text-[12.5px] text-venflo-text-soft leading-relaxed max-w-[70ch]">{children}</p>
+      </div>
     </div>
   );
 }
 
-/* Four honest states, never a green tick the layout did not earn. */
+/* The header verdict. Same geometry as the spec — 11px bold, .06em, 5px 12px,
+   fully rounded — in the palette the rule pills already use, so the header can
+   never drift from the rows. The neutral states get a real plate: they used to
+   be grey-on-white and effectively invisible. */
+const STATUS_BASE = 'inline-flex items-center whitespace-nowrap rounded-full px-3 py-[5px] text-[11px] font-bold uppercase tracking-[0.06em]';
+const STATUS_NEUTRAL = `${STATUS_BASE} bg-venflo-navy-tint text-venflo-gray-700`;
+
+function DialogStatus({ automated, verdict, hasProject }) {
+  if (!automated) {
+    return (
+      <span className={STATUS_NEUTRAL} title="VenFlo does not evaluate this rule — verify it on site.">
+        manual
+      </span>
+    );
+  }
+  if (!hasProject) return null;
+  if (!verdict) return <span className={STATUS_NEUTRAL}>not checked</span>;
+
+  const tone = {
+    pass: 'bg-venflo-green-tint text-venflo-green',
+    warn: 'bg-[#FDF3E0] text-[#B87A14]',
+    fail: 'bg-venflo-red-tint text-venflo-red',
+  }[verdict.status] || 'bg-[#FDF3E0] text-[#B87A14]';
+
+  const meta = VERDICT[verdict.status] || VERDICT.warn;
+  return <span className={`${STATUS_BASE} ${tone}`} title={verdict.detail}>{meta.label}</span>;
+}
+
+/* The rule's headline value as a segmented readout. Split on the separators
+   already in the string and on the trailing unit word, so "2 / 3 / 4 Exits"
+   becomes 2 | 3 | 4 | Exits without a character being added or lost. */
+function SegmentedTag({ value }) {
+  const parts = String(value).split(/\s+\/\s+/).filter(Boolean);
+  const tail = (parts.pop() || '').trim().split(/\s+/).filter(Boolean);
+  const unit = tail.length > 1 ? tail.pop() : '';
+  const cells = [...parts];
+  if (tail.length) cells.push(tail.join(' '));
+
+  return (
+    <span className="inline-flex overflow-hidden rounded-md border border-venflo-gray-300 font-mono text-[11px] font-semibold uppercase text-venflo-blue">
+      {cells.map((cell, i) => (
+        <span key={`${cell}-${i}`} className={`px-3 py-2 ${i > 0 ? 'border-l border-venflo-gray-300' : ''}`}>
+          {cell}
+        </span>
+      ))}
+      {unit && (
+        <span className="border-l border-venflo-gray-300 bg-venflo-navy-tint px-3 py-2">{unit}</span>
+      )}
+    </span>
+  );
+}
+
+function Measure({ label, value, mono = false }) {
+  return (
+    <div className="min-w-0">
+      <p className="mb-1.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.16em] text-venflo-text-soft">
+        {label}
+      </p>
+      <p
+        className={`break-words text-[12.5px] leading-relaxed ${
+          mono ? 'font-mono font-semibold text-venflo-blue tabular-nums' : 'text-venflo-text'
+        }`}
+      >
+        {value}
+      </p>
+    </div>
+  );
+}
+
+/* Two section treatments, because the two sections do different jobs:
+   "Why it exists" is narrative and gets a margin bar; "How VenFlo measures
+   it" is method and gets a tinted card so the eye can find it while scanning. */
+function Detail({ label, children, variant = 'accent' }) {
+  if (variant === 'callout') {
+    return (
+      <div className="rounded-md bg-venflo-navy-tint px-4 py-3.5">
+        <p className="mb-1.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.16em] text-venflo-blue">
+          {label}
+        </p>
+        <p className="text-[12.5px] leading-relaxed text-venflo-text">{children}</p>
+      </div>
+    );
+  }
+  return (
+    <div className="flex gap-3">
+      <span
+        aria-hidden="true"
+        className="w-1 shrink-0 self-stretch rounded-full bg-venflo-gray-300"
+      />
+      <div className="min-w-0">
+        <p className="mb-1.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.16em] text-venflo-text-soft">
+          {label}
+        </p>
+        <p className="text-[12.5px] leading-relaxed text-venflo-text-soft">{children}</p>
+      </div>
+    </div>
+  );
+}
+
+/* Four honest states, never a green tick the layout did not earn.
+   Rows only: the dialog renders its own pill geometry via DialogStatus. */
 function VerdictTag({ automated, verdict, hasProject }) {
   if (!automated) {
     return (
@@ -643,100 +990,6 @@ function OccupancyReference({ rows }) {
       </div>
     </Sheet>
   );
-}
-
-/* ───────── Right rail: this layout's verdict ───────── */
-function VerdictPanel({ projects, project, summary, running, onRun }) {
-  if (projects.length === 0) return null;
-
-  const score = summary?.score ?? project?.Proj_ComplianceScore ?? null;
-  const checks = summary?.checks || [];
-  const failing = checks.filter((c) => c.status === 'fail').length;
-  const warning = checks.filter((c) => c.status === 'warn').length;
-  const passing = checks.length - failing - warning;
-
-  if (score == null) return null;
-
-  const scoreColor = score >= 90 ? '#1E8E5A' : score >= 70 ? '#E0A82E' : '#D33B3B';
-
-  return (
-    <div className="bg-white rounded-xl border border-venflo-border overflow-hidden">
-      <div className="px-5 pt-4 pb-4 border-b border-venflo-border">
-        <p className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.16em] text-venflo-text-soft">
-          Compliance score
-        </p>
-        <div className="flex items-baseline gap-1.5 mt-1.5">
-          <span
-            className="font-display text-[34px] font-bold leading-none tabular-nums"
-            style={{ color: scoreColor }}
-          >
-            {Math.round(score)}
-          </span>
-          <span className="text-[15px] font-bold" style={{ color: scoreColor }}>%</span>
-        </div>
-        <div className="w-full bg-venflo-gray-100 rounded-full h-1.5 overflow-hidden mt-3"
-          role="progressbar" aria-valuenow={Math.round(score)} aria-valuemin={0} aria-valuemax={100}
-          aria-label="Compliance score">
-          <div className="h-1.5 rounded-full reg-bar" style={{ width: `${Math.max(0, Math.min(100, score))}%`, backgroundColor: scoreColor }} />
-        </div>
-
-        {checks.length > 0 ? (
-          <div className="flex items-center gap-3.5 mt-3 font-mono text-[10.5px] tabular-nums">
-            <Tally count={passing} label="passing" color="#1E8E5A" />
-            <Tally count={warning} label="warning" color="#E0A82E" />
-            <Tally count={failing} label="failing" color="#D33B3B" />
-          </div>
-        ) : (
-          <p className="text-[11px] text-venflo-text-soft mt-2.5 leading-snug">
-            From the last saved check. Run it again for the per-rule breakdown.
-          </p>
-        )}
-      </div>
-
-      {checks.length > 0 && (
-        <ul className="divide-y divide-venflo-border">
-          {[...checks].sort((a, b) => rank(a.status) - rank(b.status)).map((c) => (
-            <li key={c.rule_id} className="relative px-5 py-2.5 pl-[18px]">
-              <StatusMargin status={c.status} />
-              <p className="text-[12px] font-semibold text-venflo-gray-900 leading-tight">{c.title}</p>
-              <p className="text-[11px] text-venflo-text-soft leading-snug mt-0.5">{c.detail}</p>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <div className="px-5 py-4 border-t border-venflo-border space-y-2.5">
-        <button
-          onClick={onRun}
-          disabled={running}
-          className="w-full bg-venflo-blue text-white text-[12.5px] font-bold h-9 rounded-lg hover:bg-venflo-blue-light disabled:opacity-60 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue focus-visible:ring-offset-1"
-        >
-          {running ? 'Checking…' : 'Run check'}
-        </button>
-        {project && (
-          <Link
-            to={`/planner/projects/${project.Proj_ID}/compliance`}
-            className="flex items-center justify-center gap-1.5 text-[12px] font-semibold text-venflo-blue hover:underline"
-          >
-            Open Violation Check <IconArrowRight size={12} />
-          </Link>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function Tally({ count, label, color }) {
-  return (
-    <span className="inline-flex items-center gap-1.5" style={{ color: count > 0 ? color : '#CDD1DC' }}>
-      <span className="font-semibold">{count}</span>
-      <span className="text-venflo-text-soft">{label}</span>
-    </span>
-  );
-}
-
-function rank(status) {
-  return status === 'fail' ? 0 : status === 'warn' ? 1 : 2;
 }
 
 /* ───────── Provenance details ─────────

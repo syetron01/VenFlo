@@ -396,6 +396,34 @@ summary::marker { content: ''; }
   }
 }
 
+/* ── Checkout flow motion ──
+   One duration and one easing for the whole Purchase Premium flow, declared
+   once here so the component's transitions and these keyframes cannot drift
+   apart. Only opacity and transform are animated. The global reduced-motion
+   block above already collapses all of it to ~0ms. */
+:root {
+  --vf-dur: 220ms;
+  --vf-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes vf-step-in {
+  from { opacity: 0; transform: translate3d(0, 8px, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes vf-fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes vf-pop-in {
+  0%   { opacity: 0; transform: scale(0.4); }
+  70%  { opacity: 1; transform: scale(1.12); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+.vf-step-in { animation: vf-step-in var(--vf-dur) var(--vf-ease) both; }
+.vf-fade-in { animation: vf-fade-in var(--vf-dur) var(--vf-ease) both; }
+.vf-pop-in  { animation: vf-pop-in var(--vf-dur) var(--vf-ease) both; }
+
 /* Konva.js transparent canvas */
 .konvajs-content {
   background: transparent !important;

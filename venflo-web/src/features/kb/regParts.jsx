@@ -145,13 +145,33 @@ export function Sheet({ children, className = '' }) {
   );
 }
 
-export function SheetHead({ icon: Icon, title, meta, right }) {
+/* `tone="solid"` fills the bar with the primary navy instead of the hairline
+   tint — used for the pinned shelf, which is a marker laid over the chapter
+   sheets rather than a chapter itself. Default rendering is unchanged. */
+export function SheetHead({ icon: Icon, title, meta, right, tone = 'default' }) {
+  const solid = tone === 'solid';
   return (
-    <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-venflo-border bg-[#FAFBFD]">
+    <div
+      className={`flex items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b ${
+        solid ? 'border-venflo-blue bg-venflo-blue' : 'border-venflo-border bg-[#FAFBFD]'
+      }`}
+    >
       <div className="flex items-center gap-2.5 min-w-0">
-        {Icon && <Icon size={14} className="text-venflo-blue flex-shrink-0" />}
-        <h2 className="text-[12.5px] font-bold text-venflo-gray-900 truncate">{title}</h2>
-        {meta && <span className="font-mono text-[10.5px] text-venflo-text-soft tabular-nums flex-shrink-0">{meta}</span>}
+        {Icon && (
+          <Icon size={14} className={`flex-shrink-0 ${solid ? 'text-white' : 'text-venflo-blue'}`} />
+        )}
+        <h2 className={`text-[12.5px] font-bold truncate ${solid ? 'text-white' : 'text-venflo-gray-900'}`}>
+          {title}
+        </h2>
+        {meta && (
+          <span
+            className={`font-mono text-[10.5px] tabular-nums flex-shrink-0 ${
+              solid ? 'text-white/60' : 'text-venflo-text-soft'
+            }`}
+          >
+            {meta}
+          </span>
+        )}
       </div>
       {right}
     </div>
@@ -285,12 +305,9 @@ export function SheetSkeleton({ rows = 5 }) {
       <div className="h-10 border-b border-venflo-border bg-[#FAFBFD]" />
       <div className="divide-y divide-venflo-border">
         {Array.from({ length: rows }, (_, i) => (
-          <div key={i} className="flex">
-            <div className="w-[74px] sm:w-[88px] border-r border-venflo-border bg-[#FAFBFD]" />
-            <div className="flex-1 px-4 py-4 space-y-2">
-              <div className="h-3 bg-venflo-gray-100 rounded reg-pulse" style={{ width: `${52 + ((i * 13) % 30)}%` }} />
-              <div className="h-2.5 bg-venflo-gray-100 rounded reg-pulse w-1/3" />
-            </div>
+          <div key={i} className="px-4 py-4 space-y-2">
+            <div className="h-3 bg-venflo-gray-100 rounded reg-pulse" style={{ width: `${52 + ((i * 13) % 30)}%` }} />
+            <div className="h-2.5 bg-venflo-gray-100 rounded reg-pulse w-1/3" />
           </div>
         ))}
       </div>

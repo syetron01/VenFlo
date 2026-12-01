@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -47,7 +47,6 @@ const SEVERITY_META = {
 
 const actionPrimary = 'inline-flex cursor-pointer items-center gap-1 rounded-full bg-venflo-blue-tint px-2.5 py-1 text-[11.5px] font-semibold text-venflo-blue transition-colors hover:bg-venflo-blue/15 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45';
 const actionGhost = 'inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#DCE6F7] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#3B4C70] transition-colors hover:border-venflo-blue/40 hover:bg-venflo-blue-tint hover:text-venflo-blue focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 disabled:cursor-not-allowed';
-const actionDelete = 'inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-1 text-[11.5px] font-semibold text-[#B42318] transition-colors hover:bg-[#FDECEC] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45';
 
 const KINDS = [
   { value: 'all', label: 'All kinds' },
@@ -113,6 +112,17 @@ function isSameDay(iso, todayStartMs) {
   return !Number.isNaN(ts) && ts >= todayStartMs;
 }
 
+/** Vertical kebab: the per-row actions trigger. */
+function IconDots({ size = 18 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <circle cx="12" cy="5" r="1.8" />
+      <circle cx="12" cy="12" r="1.8" />
+      <circle cx="12" cy="19" r="1.8" />
+    </svg>
+  );
+}
+
 export default function Notifications() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -122,6 +132,7 @@ export default function Notifications() {
   const dtPrefs = useDateTimePrefs();
 
   const [openPicker, setOpenPicker] = useState(null);
+  const [openMenu, setOpenMenu] = useState(null);
   const [selected, setSelected] = useState({});
   const [applying, setApplying] = useState(null);
   const [acknowledgingId, setAcknowledgingId] = useState(null);
@@ -138,6 +149,21 @@ export default function Notifications() {
   const [dateRange, setDateRange] = useState('all');
   const [search, setSearch] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
+
+  // Dismiss the per-row actions menu on an outside click or Escape.
+  useEffect(() => {
+    if (!openMenu) return undefined;
+    const onDown = (e) => {
+      if (!e.target.closest?.('[data-notif-menu]')) setOpenMenu(null);
+    };
+    const onKey = (e) => { if (e.key === 'Escape') setOpenMenu(null); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [openMenu]);
 
   const userNotifs = useMemo(
     () => notifications.filter((n) => n.Notif_UserID === currentUser?.User_ID),
@@ -296,15 +322,13 @@ export default function Notifications() {
     }
   };
 
-  const handleActionLinkClick = (e, n) => {
+  const viewNotification = (n) => {
     const link = n.Notif_ActionLink || '';
     if (!link) {
-      e.preventDefault();
       toast.info('No destination is linked to this notification.');
       return;
     }
     if (link.startsWith('/admin/')) {
-      e.preventDefault();
       if (link.includes('fire-code-rules')) {
         navigate('/planner/regulations/fire-codes');
       } else {
@@ -317,13 +341,26 @@ export default function Notifications() {
       const pid = projMatch[1];
       const exists = projects.some((p) => String(p.Proj_ID) === pid);
       if (!exists) {
-        e.preventDefault();
         toast.error('That project could not be found — it may have been deleted.');
         return;
       }
     }
     if (!n.Notif_IsRead && n.Notif_Kind !== 'regulatory') {
       handleMarkRead(n, { silent: true });
+    }
+    navigate(link);
+  };
+
+  // The whole row opens the notification; clicks on its own controls do not.
+  const handleRowClick = (e, n) => {
+    if (e.target.closest?.('a, button, input, select, textarea, label, [data-no-row-nav]')) return;
+    viewNotification(n);
+  };
+  const handleRowKeyDown = (e, n) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      viewNotification(n);
     }
   };
 
@@ -484,7 +521,7 @@ export default function Notifications() {
             <span className="font-normal opacity-70">({section.items.length})</span>
           </h2>
 
-          <div className="divide-y divide-[#E8EFFA] overflow-hidden rounded-2xl border border-[#DCE6F7] bg-white">
+          <div className="divide-y divide-[#E8EFFA] rounded-2xl border border-[#DCE6F7] bg-white">
             {section.items.map((n) => {
               const result = applyResults[n.Notif_ID];
               const isRegulatory = n.Notif_Kind === 'regulatory';
@@ -503,9 +540,13 @@ export default function Notifications() {
                 <div
                   key={n.Notif_ID}
                   data-new={isNew ? 'true' : undefined}
-                  className={`notification-card relative flex items-start gap-3 px-4 py-3 transition-colors ${
-                    unread ? 'bg-venflo-blue-tint/30' : 'bg-white hover:bg-[#FAFBFD]'
-                  }`}
+                  role="button"
+                  tabIndex={0}
+                  onClick={(e) => handleRowClick(e, n)}
+                  onKeyDown={(e) => handleRowKeyDown(e, n)}
+                  className={`notification-card relative flex items-start gap-3 px-4 py-3 transition-colors first:rounded-t-2xl last:rounded-b-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-venflo-blue/45 ${
+                    unread ? 'bg-venflo-blue-tint/30 hover:bg-venflo-blue-tint/50' : 'bg-white hover:bg-[#FAFBFD]'
+                  } ${n.Notif_ActionLink ? 'cursor-pointer' : ''}`}
                 >
                   {unread && (
                     <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-1 ${itemMeta.bar}`} />
@@ -551,49 +592,30 @@ export default function Notifications() {
                       )}
                     </p>
 
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                      {n.Notif_ActionLink && (
-                        <Link
-                          to={n.Notif_ActionLink}
-                          onClick={(e) => handleActionLinkClick(e, n)}
-                          className={actionPrimary}
-                        >
-                          {n.Notif_Action} →
-                        </Link>
-                      )}
-                      {isRegulatory && (
+                    {isRegulatory && (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
                         <button type="button" onClick={() => togglePicker(n)} className={actionPrimary}>
                           {openPicker === n.Notif_ID ? 'Close' : 'Apply to Projects…'}
                         </button>
-                      )}
-                      {unread && (
-                        <button
-                          type="button"
-                          onClick={() => handleMarkRead(n)}
-                          disabled={acknowledgingId === n.Notif_ID}
-                          className={`${actionGhost} disabled:opacity-50`}
-                        >
-                          {acknowledgingId === n.Notif_ID
-                            ? (isRegulatory ? 'Acknowledging…' : 'Marking…')
-                            : (isRegulatory ? 'Acknowledge' : 'Mark Read')}
-                        </button>
-                      )}
-                      {isRegulatory && !unread && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[#E3F6EC] px-2.5 py-1 text-[11.5px] font-semibold text-[#0F6B43]">
-                          ✓ Acknowledged
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => dispatch(deleteNotificationAsync(n.Notif_ID))}
-                        className={actionDelete}
-                      >
-                        Delete
-                      </button>
-                    </div>
+                        {unread ? (
+                          <button
+                            type="button"
+                            onClick={() => handleMarkRead(n)}
+                            disabled={acknowledgingId === n.Notif_ID}
+                            className={`${actionGhost} disabled:opacity-50`}
+                          >
+                            {acknowledgingId === n.Notif_ID ? 'Acknowledging…' : 'Acknowledge'}
+                          </button>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#E3F6EC] px-2.5 py-1 text-[11.5px] font-semibold text-[#0F6B43]">
+                            ✓ Acknowledged
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                     {result && (
-                      <div className="mt-2 rounded-xl border border-[#B7E5CC] bg-[#E3F6EC] p-2.5 text-[11.5px]">
+                      <div data-no-row-nav className="mt-2 rounded-xl border border-[#B7E5CC] bg-[#E3F6EC] p-2.5 text-[11.5px]">
                         <p className="font-bold text-[#0F6B43]">
                           Applied to {result.applied} project{result.applied === 1 ? '' : 's'}
                           {result.newCritical > 0
@@ -619,7 +641,7 @@ export default function Notifications() {
                     )}
 
                     {isRegulatory && openPicker === n.Notif_ID && (
-                      <div className="mt-2 rounded-xl border border-[#DCE6F7] bg-venflo-blue-tint/40 p-3">
+                      <div data-no-row-nav className="mt-2 rounded-xl border border-[#DCE6F7] bg-venflo-blue-tint/40 p-3">
                         {projectList.length === 0 ? (
                           <p className="text-xs text-[#4B5B7C]">No projects to apply this update to.</p>
                         ) : (
@@ -674,6 +696,58 @@ export default function Notifications() {
                   >
                     {formatRelativeTime(n.Notif_CreatedAt, dtPrefs)}
                   </span>
+
+                  <div className="relative shrink-0" data-notif-menu>
+                    <button
+                      type="button"
+                      aria-label="More actions"
+                      aria-haspopup="menu"
+                      aria-expanded={openMenu === n.Notif_ID}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOpenMenu((id) => (id === n.Notif_ID ? null : n.Notif_ID));
+                      }}
+                      className="flex h-8 w-8 items-center justify-center rounded-full text-[#4B5B7C] transition-colors hover:bg-[#EEF3FB] hover:text-venflo-blue focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45"
+                    >
+                      <IconDots />
+                    </button>
+                    {openMenu === n.Notif_ID && (
+                      <div
+                        role="menu"
+                        aria-label="Notification actions"
+                        data-no-row-nav
+                        className="absolute right-0 top-full z-30 mt-1 w-40 overflow-hidden rounded-xl border border-[#DCE6F7] bg-white py-1 shadow-[0_12px_30px_rgba(15,40,100,0.16)]"
+                      >
+                        {unread && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={acknowledgingId === n.Notif_ID}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOpenMenu(null);
+                              handleMarkRead(n);
+                            }}
+                            className="block w-full px-3 py-2 text-left text-[12px] font-semibold text-[#3B4C70] hover:bg-[#F4F7FC] disabled:opacity-50"
+                          >
+                            Mark as read
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOpenMenu(null);
+                            dispatch(deleteNotificationAsync(n.Notif_ID));
+                          }}
+                          className="block w-full px-3 py-2 text-left text-[12px] font-semibold text-[#B42318] hover:bg-[#FDECEC]"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               );
             })}

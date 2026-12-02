@@ -4,9 +4,13 @@ import { canvasApi } from '../../api/endpoints';
 import { CANVAS_SCALE } from '../canvas/canvasScale';
 import useCanvasViewport, { fitViewport, isTypingTarget } from '../canvas/useCanvasViewport';
 import useVenueStructure from '../canvas/useVenueStructure';
+import { VenueTourPrompt } from '../canvas/VenueTour';
 
 const START_WIDTH = 20;
 const START_HEIGHT = 15;
+
+// One hit area, one icon scale, one motion for every floating-canvas control.
+const TOOLBAR_BUTTON = 'flex h-9 w-9 items-center justify-center rounded-full text-venflo-text transition-[background-color,color,transform] duration-150 hover:bg-venflo-navy-tint hover:text-venflo-blue active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:text-venflo-text disabled:active:scale-100';
 
 function initialGeometry(venueType) {
   const dimensions = venueType?.VenuT_Dimensions || {};
@@ -50,6 +54,7 @@ export default function AdminVenueTemplateCanvasEditor({ venueType = null, onCan
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(initialName);
   const [handMode, setHandMode] = useState(false);
+  const [gridVisible, setGridVisible] = useState(true);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const dialogRef = useRef(null);
   const containerRef = useRef(null);
@@ -195,7 +200,7 @@ export default function AdminVenueTemplateCanvasEditor({ venueType = null, onCan
         <span id="admin-venue-title" className="sr-only">{isEdit ? 'Edit venue type' : 'Create venue type'}</span>
         <input type="text" value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Convention Hall" aria-hidden="true" tabIndex={-1} className="sr-only" />
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-2">
-          <div className="min-w-0 w-full sm:w-auto sm:max-w-[400px]">
+          <div className="min-w-0 w-full sm:w-auto sm:max-w-[400px]" data-tour="venue-name">
             <div className="group flex items-center gap-2">
               <button type="button" onClick={close} aria-label="Back to display management" title="Back to display management" className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg text-venflo-text-soft transition-colors hover:bg-venflo-navy-tint hover:text-venflo-blue focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue">
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M15 6l-6 6 6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
@@ -226,7 +231,7 @@ export default function AdminVenueTemplateCanvasEditor({ venueType = null, onCan
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <div className="relative">
+            <div className="relative" data-tour="venue-capacity">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-venflo-text-soft"><circle cx="9" cy="8" r="2.5" stroke="currentColor" strokeWidth="1.6"/><path d="M4 19c0-2.8 2.2-5 5-5s5 2.2 5 5M16 7.5a2 2 0 0 1 0 4M17 19c0-2-.7-3.7-1.8-4.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>
               <input
                 type="number"
@@ -244,7 +249,7 @@ export default function AdminVenueTemplateCanvasEditor({ venueType = null, onCan
           </div>
         </div>
 
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2" data-tour="venue-header-actions">
           <span className={`flex items-center gap-1.5 text-[11.5px] font-semibold ${changed ? 'text-venflo-accent' : 'text-venflo-green'}`}>
             <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${changed ? 'bg-venflo-accent' : 'bg-venflo-green'}`} />
             {changed ? 'Unsaved changes' : 'All changes saved'}
@@ -256,25 +261,62 @@ export default function AdminVenueTemplateCanvasEditor({ venueType = null, onCan
 
       {(saveError || !capacityValid) && <div role="alert" className="shrink-0 border-b border-red-200 bg-red-50 px-5 py-2 text-sm text-red-700">{saveError || 'Maximum capacity must be a positive whole number.'}</div>}
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <div className="relative min-h-[340px] min-w-0 flex-1 overflow-hidden" ref={containerRef} tabIndex={0} aria-label="Venue template canvas" onPointerDownCapture={view.onPointerDownCapture}
+        <div className="relative min-h-[340px] min-w-0 flex-1 overflow-hidden" ref={containerRef} tabIndex={0} aria-label="Venue template canvas" data-tour="venue-canvas" onPointerDownCapture={view.onPointerDownCapture}
           onDragOver={(event) => { if (event.dataTransfer.types.includes('application/venflo-room')) event.preventDefault(); }} onDrop={dropRoom}
-          style={{ backgroundColor: '#F5F7FA', backgroundImage: 'linear-gradient(#DDE4EB 1px, transparent 1px), linear-gradient(90deg, #DDE4EB 1px, transparent 1px)', backgroundSize: `${grid}px ${grid}px`, backgroundPosition: `${view.view.x}px ${view.view.y}px`, cursor: view.isPanning ? 'grabbing' : handActive ? 'grab' : venue.drawing ? 'crosshair' : 'default' }}>
+          style={{ backgroundColor: '#F5F7FA', ...(gridVisible ? { backgroundImage: 'linear-gradient(#DDE4EB 1px, transparent 1px), linear-gradient(90deg, #DDE4EB 1px, transparent 1px)', backgroundSize: `${grid}px ${grid}px`, backgroundPosition: `${view.view.x}px ${view.view.y}px` } : {}), cursor: view.isPanning ? 'grabbing' : handActive ? 'grab' : venue.drawing ? 'crosshair' : 'default' }}>
           {size.w > 0 && size.h > 0 && <Stage ref={stageRef} width={size.w} height={size.h} x={view.view.x} y={view.view.y} scaleX={zoom / 100} scaleY={zoom / 100}
             onClick={venue.click} onTap={(event) => venue.click({ ...event, evt: { ...event.evt, button: 0 } })} onMouseMove={venue.pointerMove}>
             <Layer>{venue.scene}</Layer>
           </Stage>}
           {!venue.compiled && <div role="status" className="absolute left-5 top-5 rounded-lg border border-venflo-border bg-white px-3 py-2 text-sm shadow-sm">{venue.error || 'Preparing venue canvas…'}</div>}
-          <div data-canvas-ui className="absolute bottom-5 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-venflo-border bg-white p-1.5 shadow-lg">
-            <button type="button" onClick={() => setHandMode(false)} aria-pressed={!handMode} className={`rounded-lg px-3 py-2 text-xs font-semibold ${!handMode ? 'bg-venflo-navy-tint text-venflo-blue' : ''}`}>Select</button>
-            <button type="button" onClick={() => setHandMode(true)} aria-pressed={handMode} className={`rounded-lg px-3 py-2 text-xs font-semibold ${handMode ? 'bg-venflo-navy-tint text-venflo-blue' : ''}`}>Pan</button>
-            <span className="mx-1 h-6 w-px bg-venflo-border" />
-            <button type="button" onClick={venue.undo} disabled={!venue.canUndo} className="rounded-lg px-2.5 py-2 text-xs disabled:opacity-40" aria-label="Undo venue edit">Undo</button>
-            <button type="button" onClick={venue.redo} disabled={!venue.canRedo} className="rounded-lg px-2.5 py-2 text-xs disabled:opacity-40" aria-label="Redo venue edit">Redo</button>
-            <span className="mx-1 h-6 w-px bg-venflo-border" />
-            <button type="button" onClick={() => view.zoomAt(zoom / 1.2)} className="rounded-lg px-2.5 py-2 text-xs" aria-label="Zoom out">−</button>
-            <span className="w-12 text-center text-xs font-semibold">{Math.round(zoom)}%</span>
-            <button type="button" onClick={() => view.zoomAt(zoom * 1.2)} className="rounded-lg px-2.5 py-2 text-xs" aria-label="Zoom in">+</button>
-            <button type="button" onClick={fit} className="rounded-lg px-2.5 py-2 text-xs font-semibold">Fit</button>
+          {venue.overlays}
+          <div className="absolute bottom-6 left-1/2 flex -translate-x-1/2 flex-col items-end gap-2">
+            {venue.tour?.prompt&&<VenueTourPrompt onStart={venue.tour.start} onDismiss={venue.tour.dismissPrompt} />}
+            <div data-canvas-ui data-tour="venue-toolbar" className="flex items-center gap-1 rounded-full border border-venflo-blue bg-white px-1.5 py-1 shadow-lg">
+            <div className="flex items-center">
+              <button type="button" onClick={venue.undo} disabled={!venue.canUndo} title="Undo (Ctrl/Cmd+Z)" aria-label="Undo venue edit" className={TOOLBAR_BUTTON}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 7L4 12l5 5M4 12h11a5 5 0 010 10h-1" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
+              </button>
+              <button type="button" onClick={venue.redo} disabled={!venue.canRedo} title="Redo (Ctrl/Cmd+Shift+Z)" aria-label="Redo venue edit" className={TOOLBAR_BUTTON}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M15 7l5 5-5 5M20 12H9a5 5 0 000 10h1" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
+              </button>
+            </div>
+            <span aria-hidden="true" className="mx-0.5 h-6 w-px bg-venflo-border" />
+            <div className="flex items-center">
+              <button type="button" onClick={() => view.zoomAt(zoom / 1.2)} title="Zoom out" aria-label="Zoom out" className={TOOLBAR_BUTTON}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="1.6"/><path d="M21 21l-4.3-4.3M8 11h6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>
+              </button>
+              <span className="w-11 text-center text-[11.5px] font-medium tabular-nums text-venflo-text-soft">{Math.round(zoom)}%</span>
+              <button type="button" onClick={() => view.zoomAt(zoom * 1.2)} title="Zoom in" aria-label="Zoom in" className={TOOLBAR_BUTTON}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="1.6"/><path d="M21 21l-4.3-4.3M11 8v6M8 11h6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>
+              </button>
+            </div>
+            <span aria-hidden="true" className="mx-0.5 h-6 w-px bg-venflo-border" />
+            <div className="relative flex items-center rounded-full bg-venflo-bg p-0.5">
+              <span aria-hidden="true" className={`pointer-events-none absolute bottom-0.5 left-0.5 top-0.5 w-9 rounded-full bg-venflo-blue-tint ring-1 ring-venflo-blue transition-[transform,opacity] duration-200 ease-out ${handMode ? 'translate-x-full' : 'translate-x-0'} ${handMode || venue.tool === 'select' ? 'opacity-100' : 'opacity-0'}`} />
+              <button type="button" onClick={() => { setHandMode(false); venue.chooseTool('select'); }} aria-pressed={!handMode && venue.tool === 'select'} title="Select" aria-label="Select tool"
+                className={`relative flex h-9 w-9 items-center justify-center rounded-full transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue ${!handMode && venue.tool === 'select' ? 'text-venflo-blue' : 'text-venflo-text hover:bg-venflo-navy-tint hover:text-venflo-blue'}`}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 4l12 7-5 1.7L10.4 18z" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
+              </button>
+              <button type="button" onClick={() => setHandMode(true)} aria-pressed={handMode} title="Pan" aria-label="Pan tool"
+                className={`relative flex h-9 w-9 items-center justify-center rounded-full transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue ${handMode ? 'text-venflo-blue' : 'text-venflo-text hover:bg-venflo-navy-tint hover:text-venflo-blue'}`}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v18M3 12h18M6 6l-3 3 3 3M18 6l3 3-3 3M6 18l-3-3 3-3M18 18l3-3-3-3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/></svg>
+              </button>
+            </div>
+            <span aria-hidden="true" className="mx-0.5 h-6 w-px bg-venflo-border" />
+            <button type="button" onClick={() => setGridVisible(value => !value)} aria-pressed={gridVisible} title="Grid" aria-label="Toggle grid"
+              className={`${TOOLBAR_BUTTON} ${gridVisible ? 'bg-venflo-blue-tint text-venflo-blue ring-1 ring-venflo-blue' : ''}`}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="1.5" stroke="currentColor" strokeWidth="1.6"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18" stroke="currentColor" strokeWidth="1.2"/></svg>
+            </button>
+            <span aria-hidden="true" className="mx-0.5 h-6 w-px bg-venflo-border" />
+            <button type="button" onClick={fit} title="Fit" aria-label="Fit venue to view" className={TOOLBAR_BUTTON}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
+            </button>
+            <span aria-hidden="true" className="mx-0.5 h-6 w-px bg-venflo-border" />
+            <button type="button" onClick={venue.tour?.start} data-tour-entry="" title="Take a tour" aria-label="Take a tour" className={TOOLBAR_BUTTON}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.6"/><path d="M9.7 9.4a2.4 2.4 0 1 1 3.4 2.2c-.7.3-1 .8-1 1.6M12 16.6h.01" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>
+            </button>
+            </div>
           </div>
         </div>
         <aside className="flex min-h-0 w-full shrink-0 flex-col border-t border-venflo-border bg-white lg:w-[340px] lg:border-l lg:border-t-0" aria-label="Venue structure inspector">
@@ -282,6 +324,7 @@ export default function AdminVenueTemplateCanvasEditor({ venueType = null, onCan
         </aside>
       </div>
 
+      {venue.tour?.node}
       {confirmLeave && <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/45 p-4" role="presentation">
         <div role="alertdialog" aria-modal="true" aria-labelledby="unsaved-venue-title" className="w-full max-w-sm rounded-xl bg-white p-5 shadow-xl">
           <h3 id="unsaved-venue-title" className="text-base font-bold">Discard unsaved changes?</h3>

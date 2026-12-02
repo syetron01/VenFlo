@@ -120,6 +120,7 @@ export default function GeminiUsageCard({
   error,
   onRefresh,
   onSaveLimits,
+  tourId = null,
 }) {
   const dtPrefs = useDateTimePrefs();
   const [editingLimits, setEditingLimits] = useState(false);
@@ -160,7 +161,7 @@ export default function GeminiUsageCard({
   };
 
   return (
-    <section aria-label="Gemini API Usage" className="space-y-3">
+    <section aria-label="Gemini API Usage" className="space-y-3" data-tour={tourId || undefined}>
       {/* Unframed section header — matches PlatformHealthOverview */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>

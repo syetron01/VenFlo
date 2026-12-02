@@ -12,7 +12,7 @@ import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import AdminVenueTemplateCanvasEditor from './AdminVenueTemplateCanvasEditor';
 import AssetBehaviorEditor from './AssetBehaviorEditor';
-import { IconSearch } from '../../components/icons/Icons';
+import { IconSearch, IconChevronDown } from '../../components/icons/Icons';
 import { readBehavior } from '../../utils/assetBehavior';
 import { canvasApi } from '../../api/endpoints';
 import Alert from '../../components/Alert';
@@ -65,6 +65,10 @@ export default function DisplayManagement() {
   const artworkInputRef = useRef(null);
   const assetDialogRef = useRef(null);
   const assetNameRef = useRef(null);
+  const assetScrollRef = useRef(null);
+  // Edge fades are only shown when the body actually has more content to reveal
+  // in that direction, so the dialog never dims its own first or last row.
+  const [assetScrollEdges, setAssetScrollEdges] = useState({ top: false, bottom: false });
   const [behaviorChanged, setBehaviorChanged] = useState(false);
   const assetSaving = assetMutationStatus === 'saving';
   const assetOriginal = assetModal?.mode === 'edit' ? assetModal.asset : null;
@@ -96,6 +100,13 @@ export default function DisplayManagement() {
     if (assetDirty && !window.confirm('Discard unsaved changes to this asset?')) return;
     setAssetModal(null);
   }, [assetSaving, uploadingArtwork, assetDirty]);
+  const syncAssetScrollEdges = useCallback(() => {
+    const el = assetScrollRef.current;
+    if (!el) return;
+    const top = el.scrollTop > 0;
+    const bottom = Math.ceil(el.scrollTop + el.clientHeight) < el.scrollHeight;
+    setAssetScrollEdges((prev) => (prev.top === top && prev.bottom === bottom ? prev : { top, bottom }));
+  }, []);
   const trapAssetFocus = (event) => {
     if (event.key !== 'Tab' || !assetDialogRef.current) return;
     const items = [...assetDialogRef.current.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]')];
@@ -104,6 +115,22 @@ export default function DisplayManagement() {
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
   };
+  useEffect(() => {
+    if (!assetModal) return undefined;
+    const el = assetScrollRef.current;
+    if (!el) return undefined;
+    syncAssetScrollEdges();
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncAssetScrollEdges) : null;
+    if (observer) {
+      observer.observe(el);
+      if (el.firstElementChild) observer.observe(el.firstElementChild);
+    }
+    window.addEventListener('resize', syncAssetScrollEdges);
+    return () => {
+      if (observer) observer.disconnect();
+      window.removeEventListener('resize', syncAssetScrollEdges);
+    };
+  }, [assetModal, syncAssetScrollEdges]);
   useEffect(() => {
     if (!assetModal) return undefined;
     const timer = window.setTimeout(() => assetNameRef.current?.focus(), 0);
@@ -452,7 +479,7 @@ export default function DisplayManagement() {
 
       {/* ============ Asset Create/Edit modal ============ */}
       {assetModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(14,23,64,0.55)' }} onClick={closeAssetModal}>
+        <div className="vf-backdrop-in fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6" style={{ background: 'rgba(14,23,64,0.55)' }} onClick={closeAssetModal}>
           <div
             ref={assetDialogRef}
             role="dialog"
@@ -460,192 +487,211 @@ export default function DisplayManagement() {
             aria-labelledby="asset-modal-title"
             onKeyDown={trapAssetFocus}
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[90vh] w-full max-w-[600px] flex-col overflow-hidden rounded-xl bg-white shadow-xl"
+            className="vf-modal-in flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-white shadow-xl"
           >
-            <div className="flex flex-shrink-0 items-center justify-between border-b border-venflo-border p-5">
-              <h3 id="asset-modal-title" className="text-[16px] font-bold text-venflo-gray-900">{assetModal.mode === 'create' ? 'Create asset' : 'Edit asset'}</h3>
+            <div className="flex flex-shrink-0 items-center justify-between gap-4 border-b border-venflo-border px-6 py-5 sm:px-8">
+              <h3 id="asset-modal-title" className="text-[17px] font-bold text-venflo-gray-900">{assetModal.mode === 'create' ? 'Create asset' : 'Edit asset'}</h3>
               <button type="button" disabled={assetSaving || uploadingArtwork} onClick={closeAssetModal} aria-label="Close asset dialog"
-                className="rounded-lg p-1.5 text-venflo-text-soft transition-colors hover:bg-venflo-navy-tint hover:text-venflo-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue">
+                className="rounded-lg p-2 text-venflo-text-soft transition-colors hover:bg-venflo-navy-tint hover:text-venflo-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
               </button>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto">
-            <fieldset disabled={assetSaving} className="p-5">
-              {assetError && <p role="alert" className="mb-4 rounded-lg border border-venflo-red/20 bg-venflo-red-tint p-3 text-[12px] font-semibold text-venflo-red">{assetError}</p>}
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_220px]">
-                <div className="space-y-5">
-                  <section className="space-y-3">
-                    <h4 className="text-[12px] font-bold text-venflo-gray-900">Basic info</h4>
-                    <div>
-                      <label htmlFor="asset-name" className="mb-1.5 block text-[12px] font-semibold text-venflo-gray-700">Asset name</label>
-                      <input ref={assetNameRef} id="asset-name" aria-label="Asset Name" type="text" maxLength={150} placeholder="e.g. Cocktail Table" value={assetForm.Asset_Name}
-                        onChange={(e) => setAssetForm({ ...assetForm, Asset_Name: e.target.value })}
-                        aria-invalid={!assetForm.Asset_Name.trim()}
-                        className="h-10 w-full rounded-lg border border-venflo-border px-3 text-[13px] outline-none transition-colors focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/20" />
-                      {!assetForm.Asset_Name.trim() && <p className="mt-1 text-[12px] text-venflo-red">Enter an asset name.</p>}
-                    </div>
-                    <div>
-                      <label htmlFor="asset-category" className="mb-1.5 block text-[12px] font-semibold text-venflo-gray-700">Category</label>
-                      <select id="asset-category" value={assetForm.Asset_Category} onChange={(e) => setAssetForm({ ...assetForm, Asset_Category: e.target.value })}
-                        className="h-10 w-full rounded-lg border border-venflo-border px-3 text-[13px] outline-none focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/20">
-                        <option>Furniture & Seating</option>
-                        <option>Structures</option>
-                        <option>Signage & Safety</option>
-                      </select>
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label htmlFor="asset-width" className="mb-1.5 block text-[12px] font-semibold text-venflo-gray-700">Width</label>
-                        <div className="relative">
-                          <input id="asset-width" aria-label="Width (m)" type="number" step="0.1" min="0.1" value={assetForm.Asset_Dimensions.width}
-                            onChange={(e) => setAssetForm({ ...assetForm, Asset_Dimensions: { ...assetForm.Asset_Dimensions, width: parseFloat(e.target.value) || 0 } })}
-                            aria-invalid={!(assetForm.Asset_Dimensions.width > 0)}
-                            className="h-10 w-full rounded-lg border border-venflo-border px-3 pr-8 text-[13px] outline-none transition-colors focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/20" />
-                          <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-venflo-text-soft">m</span>
+            <div ref={assetScrollRef} onScroll={syncAssetScrollEdges} className="asset-modal-scroll min-h-0 flex-auto overflow-y-auto overflow-x-hidden px-6 sm:px-8">
+              {assetScrollEdges.top && <div className="asset-modal-fade-top" aria-hidden="true" />}
+              <fieldset disabled={assetSaving} className="pb-8 pt-6">
+                  {assetError && <p role="alert" className="mb-6 rounded-lg border border-venflo-red/20 bg-venflo-red-tint px-4 py-3 text-[12px] font-semibold text-venflo-red">{assetError}</p>}
+                  <div className="grid grid-cols-1 gap-x-10 gap-y-8 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+                    <div className="divide-y divide-venflo-border">
+                      <section className="vf-section-in pb-8">
+                        <h4 className="mb-5 text-[13px] font-bold text-venflo-gray-900">Basic info</h4>
+                        <div className="space-y-5">
+                          <div>
+                            <label htmlFor="asset-name" className="mb-2 block text-[12px] font-semibold text-venflo-gray-700">Asset name</label>
+                            <input ref={assetNameRef} id="asset-name" aria-label="Asset Name" type="text" maxLength={150} placeholder="e.g. Cocktail Table" value={assetForm.Asset_Name}
+                              onChange={(e) => setAssetForm({ ...assetForm, Asset_Name: e.target.value })}
+                              aria-invalid={!assetForm.Asset_Name.trim()}
+                              className="h-11 w-full rounded-lg border border-venflo-border bg-white px-3.5 text-[13px] text-venflo-gray-900 outline-none transition-[border-color,box-shadow] duration-150 focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/20" />
+                            {!assetForm.Asset_Name.trim() && <p className="mt-1.5 text-[12px] text-venflo-red">Enter an asset name.</p>}
+                          </div>
+                          <div>
+                            <label htmlFor="asset-category" className="mb-2 block text-[12px] font-semibold text-venflo-gray-700">Category</label>
+                            <div className="relative">
+                              <select id="asset-category" value={assetForm.Asset_Category} onChange={(e) => setAssetForm({ ...assetForm, Asset_Category: e.target.value })}
+                                className="h-11 w-full appearance-none rounded-lg border border-venflo-border bg-white pl-3.5 pr-10 text-[13px] text-venflo-gray-900 outline-none transition-[border-color,box-shadow] duration-150 focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/20">
+                                <option>Furniture & Seating</option>
+                                <option>Structures</option>
+                                <option>Signage & Safety</option>
+                              </select>
+                              <IconChevronDown size={10} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-venflo-text-soft" />
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-4">
+                            <div>
+                              <label htmlFor="asset-width" className="mb-2 block text-[12px] font-semibold text-venflo-gray-700">Width</label>
+                              <div className="relative">
+                                <input id="asset-width" aria-label="Width (m)" type="number" step="0.1" min="0.1" value={assetForm.Asset_Dimensions.width}
+                                  onChange={(e) => setAssetForm({ ...assetForm, Asset_Dimensions: { ...assetForm.Asset_Dimensions, width: parseFloat(e.target.value) || 0 } })}
+                                  aria-invalid={!(assetForm.Asset_Dimensions.width > 0)}
+                                  className="h-11 w-full rounded-lg border border-venflo-border bg-white px-3.5 pr-9 text-[13px] text-venflo-gray-900 outline-none transition-[border-color,box-shadow] duration-150 focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/20" />
+                                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-venflo-text-soft">m</span>
+                              </div>
+                              {!(assetForm.Asset_Dimensions.width > 0) && <p className="mt-1.5 text-[12px] text-venflo-red">Width must be greater than 0.</p>}
+                            </div>
+                            <div>
+                              <label htmlFor="asset-depth" className="mb-2 block text-[12px] font-semibold text-venflo-gray-700">Depth</label>
+                              <div className="relative">
+                                <input id="asset-depth" aria-label="Depth (m)" type="number" step="0.1" min="0.1" value={assetForm.Asset_Dimensions.height}
+                                  onChange={(e) => setAssetForm({ ...assetForm, Asset_Dimensions: { ...assetForm.Asset_Dimensions, height: parseFloat(e.target.value) || 0 } })}
+                                  aria-invalid={!(assetForm.Asset_Dimensions.height > 0)}
+                                  className="h-11 w-full rounded-lg border border-venflo-border bg-white px-3.5 pr-9 text-[13px] text-venflo-gray-900 outline-none transition-[border-color,box-shadow] duration-150 focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/20" />
+                                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-venflo-text-soft">m</span>
+                              </div>
+                              {!(assetForm.Asset_Dimensions.height > 0) && <p className="mt-1.5 text-[12px] text-venflo-red">Depth must be greater than 0.</p>}
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between gap-4 rounded-xl bg-venflo-blue-tint/60 px-4 py-3.5">
+                            <div className="min-w-0">
+                              <p className="flex flex-wrap items-center gap-2 text-[12.5px] font-semibold text-venflo-gray-900">
+                                Pro asset
+                                <span title="Only Premium planners can place Pro assets." className="rounded-full bg-venflo-accent-light px-2 py-0.5 text-[10px] font-bold text-venflo-accent">PRO</span>
+                              </p>
+                              <p className="mt-1 text-[12px] text-venflo-text-soft">Restrict this asset to Premium plans.</p>
+                            </div>
+                            <input type="checkbox" checked={assetForm.Asset_IsPro} aria-label="Pro Asset (premium only)"
+                              onChange={(e) => setAssetForm({ ...assetForm, Asset_IsPro: e.target.checked })}
+                              className="h-4 w-4 shrink-0 accent-venflo-blue" />
+                          </div>
                         </div>
-                        {!(assetForm.Asset_Dimensions.width > 0) && <p className="mt-1 text-[12px] text-venflo-red">Width must be greater than 0.</p>}
-                      </div>
-                      <div>
-                        <label htmlFor="asset-depth" className="mb-1.5 block text-[12px] font-semibold text-venflo-gray-700">Depth</label>
-                        <div className="relative">
-                          <input id="asset-depth" aria-label="Depth (m)" type="number" step="0.1" min="0.1" value={assetForm.Asset_Dimensions.height}
-                            onChange={(e) => setAssetForm({ ...assetForm, Asset_Dimensions: { ...assetForm.Asset_Dimensions, height: parseFloat(e.target.value) || 0 } })}
-                            aria-invalid={!(assetForm.Asset_Dimensions.height > 0)}
-                            className="h-10 w-full rounded-lg border border-venflo-border px-3 pr-8 text-[13px] outline-none transition-colors focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/20" />
-                          <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-venflo-text-soft">m</span>
-                        </div>
-                        {!(assetForm.Asset_Dimensions.height > 0) && <p className="mt-1 text-[12px] text-venflo-red">Depth must be greater than 0.</p>}
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 rounded-lg border border-venflo-border p-3">
-                      <div>
-                        <p className="flex items-center gap-2 text-[12.5px] font-semibold text-venflo-gray-900">
-                          Pro asset
-                          <span title="Only Premium planners can place Pro assets." className="rounded-full bg-venflo-accent-light px-2 py-0.5 text-[10px] font-bold text-venflo-accent">PRO</span>
-                        </p>
-                        <p className="mt-0.5 text-[12px] text-venflo-text-soft">Restrict this asset to Premium plans.</p>
-                      </div>
-                      <input type="checkbox" checked={assetForm.Asset_IsPro} aria-label="Pro Asset (premium only)"
-                        onChange={(e) => setAssetForm({ ...assetForm, Asset_IsPro: e.target.checked })}
-                        className="h-4 w-4 accent-venflo-blue" />
-                    </div>
-                  </section>
+                      </section>
 
-                  <section className="space-y-3 rounded-xl border border-venflo-border p-4">
-                    <h4 className="text-[12px] font-bold text-venflo-gray-900">Appearance</h4>
-                    <div className="flex items-center gap-2">
-                      <input type="color" aria-label="Asset color" value={assetForm.Asset_Color}
-                        onChange={(e) => setAssetForm({ ...assetForm, Asset_Color: e.target.value })}
-                        className="h-10 w-12 cursor-pointer rounded-lg border border-venflo-border bg-white p-1" />
-                      <input type="text" aria-label="Hex color" value={assetForm.Asset_Color}
-                        onChange={(e) => setAssetForm({ ...assetForm, Asset_Color: e.target.value })}
-                        className="h-10 w-28 rounded-lg border border-venflo-border px-3 font-mono text-[12px] uppercase outline-none focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/20" />
-                      <span className="text-[12px] text-venflo-text-soft">Choose or enter a color.</span>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {['#888888', '#3366D7', '#1E8E5A', '#D33B3B', '#E0A82E', '#1A2B6D'].map((color) => (
-                        <button key={color} type="button" aria-label={`Use color ${color}`} title={color}
-                          onClick={() => setAssetForm({ ...assetForm, Asset_Color: color })}
-                          className={`h-7 w-7 rounded-full border-2 ${assetForm.Asset_Color.toLowerCase() === color.toLowerCase() ? 'border-venflo-blue' : 'border-white'} shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue`}
-                          style={{ backgroundColor: color }} />
-                      ))}
-                    </div>
-                  </section>
-
-                  <details open className="rounded-xl border border-venflo-border p-4">
-                    <summary className="cursor-pointer text-[12px] font-bold text-venflo-gray-900">Artwork</summary>
-                    <div className="mt-3 space-y-3">
-                      <div>
-                        <label htmlFor="asset-artwork" className="mb-1.5 block text-[12px] font-semibold text-venflo-gray-700">Artwork preset</label>
-                        <select id="asset-artwork" aria-label="Artwork" value={assetForm.Asset_ArtworkKey || ''} disabled={uploadingArtwork || assetSaving}
-                          onChange={e => { setArtworkFileName(''); setAssetForm({ ...assetForm, Asset_ArtworkKey: e.target.value || null, Asset_ArtworkImage: null }); }}
-                          className="h-10 w-full rounded-lg border border-venflo-border px-3 text-[13px]">
-                          <option value="">{assetForm.Asset_ArtworkImage ? 'Custom artwork' : 'Automatic'}</option>
-                          {ARTWORK_CATALOG.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}
-                        </select>
-                      </div>
-                      <div
-                        aria-busy={uploadingArtwork}
-                        onClick={() => artworkInputRef.current?.click()}
-                        onDragOver={(event) => event.preventDefault()}
-                        onDrop={(event) => {
-                          event.preventDefault();
-                          if (event.dataTransfer.files?.length) uploadArtwork({ target: { files: event.dataTransfer.files, value: '' } });
-                        }}
-                        className="cursor-pointer rounded-xl border border-dashed border-venflo-border bg-[#FBFBFD] p-4 transition-colors hover:border-venflo-blue/50 focus-within:border-venflo-blue"
-                      >
+                      <section className="vf-section-in py-8" style={{ animationDelay: '40ms' }}>
+                        <h4 className="mb-5 text-[13px] font-bold text-venflo-gray-900">Appearance</h4>
                         <div className="flex flex-wrap items-center gap-3">
-                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-venflo-blue-tint text-venflo-blue" aria-hidden="true">
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-                              <path d="M12 16V4m-4 4 4-4 4 4M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" />
-                            </svg>
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <p className="text-[12px] font-semibold text-venflo-gray-900">Upload custom artwork</p>
-                            <p id="asset-artwork-file-status" role="status" className="mt-0.5 break-all text-[12px] text-venflo-text-soft">
+                          <input type="color" aria-label="Asset color" value={assetForm.Asset_Color}
+                            onChange={(e) => setAssetForm({ ...assetForm, Asset_Color: e.target.value })}
+                            className="h-11 w-14 shrink-0 cursor-pointer rounded-lg border border-venflo-border bg-white p-1" />
+                          <input type="text" aria-label="Hex color" value={assetForm.Asset_Color}
+                            onChange={(e) => setAssetForm({ ...assetForm, Asset_Color: e.target.value })}
+                            className="h-11 w-32 shrink-0 rounded-lg border border-venflo-border bg-white px-3.5 font-mono text-[12px] uppercase text-venflo-gray-900 outline-none transition-[border-color,box-shadow] duration-150 focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/20" />
+                          <span className="text-[12px] text-venflo-text-soft">Choose or enter a color.</span>
+                        </div>
+                        <div className="mt-5 flex flex-wrap items-center gap-3">
+                          {['#888888', '#3366D7', '#1E8E5A', '#D33B3B', '#E0A82E', '#1A2B6D'].map((color) => (
+                            <button key={color} type="button" aria-label={`Use color ${color}`} title={color}
+                              onClick={() => setAssetForm({ ...assetForm, Asset_Color: color })}
+                              className={`h-8 w-8 shrink-0 rounded-full border-2 border-white shadow-sm transition-shadow duration-150 focus-visible:outline-none ${assetForm.Asset_Color.toLowerCase() === color.toLowerCase() ? 'ring-2 ring-venflo-blue ring-offset-2 ring-offset-white' : 'hover:ring-2 hover:ring-venflo-border hover:ring-offset-2 hover:ring-offset-white'}`}
+                              style={{ backgroundColor: color }} />
+                          ))}
+                        </div>
+                      </section>
+
+                      <details open className="vf-section-in py-8" style={{ animationDelay: '80ms' }}>
+                        <summary className="cursor-pointer text-[13px] font-bold text-venflo-gray-900">Artwork</summary>
+                        <div className="mt-5 space-y-5">
+                          <div>
+                            <label htmlFor="asset-artwork" className="mb-2 block text-[12px] font-semibold text-venflo-gray-700">Artwork preset</label>
+                            <div className="relative">
+                              <select id="asset-artwork" aria-label="Artwork" value={assetForm.Asset_ArtworkKey || ''} disabled={uploadingArtwork || assetSaving}
+                                onChange={e => { setArtworkFileName(''); setAssetForm({ ...assetForm, Asset_ArtworkKey: e.target.value || null, Asset_ArtworkImage: null }); }}
+                                className="h-11 w-full appearance-none rounded-lg border border-venflo-border bg-white pl-3.5 pr-10 text-[13px] text-venflo-gray-900 outline-none transition-[border-color,box-shadow] duration-150 focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/20">
+                                <option value="">{assetForm.Asset_ArtworkImage ? 'Custom artwork' : 'Automatic'}</option>
+                                {ARTWORK_CATALOG.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}
+                              </select>
+                              <IconChevronDown size={10} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-venflo-text-soft" />
+                            </div>
+                          </div>
+                          <div
+                            aria-busy={uploadingArtwork}
+                            onClick={() => artworkInputRef.current?.click()}
+                            onDragOver={(event) => event.preventDefault()}
+                            onDrop={(event) => {
+                              event.preventDefault();
+                              if (event.dataTransfer.files?.length) uploadArtwork({ target: { files: event.dataTransfer.files, value: '' } });
+                            }}
+                            className="cursor-pointer rounded-xl border border-dashed border-venflo-border bg-venflo-gray-50 px-5 py-5 transition-colors hover:border-venflo-blue/50 focus-within:border-venflo-blue"
+                          >
+                            <div className="flex items-center gap-3">
+                              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-venflo-blue-tint text-venflo-blue" aria-hidden="true">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="M12 16V4m-4 4 4-4 4 4M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" />
+                                </svg>
+                              </span>
+                              <p className="min-w-0 flex-1 text-[12.5px] font-semibold text-venflo-gray-900">Upload custom artwork</p>
+                              <button type="button" onClick={(event) => { event.stopPropagation(); artworkInputRef.current?.click(); }} disabled={uploadingArtwork || assetSaving}
+                                className="shrink-0 rounded-lg border border-venflo-blue bg-white px-3.5 py-2 text-[12px] font-semibold text-venflo-blue transition-colors hover:bg-venflo-blue-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue disabled:cursor-wait disabled:opacity-50">
+                                {uploadingArtwork ? 'Preparing…' : assetForm.Asset_ArtworkImage ? 'Replace file' : 'Choose file'}
+                              </button>
+                              <input ref={artworkInputRef} id="asset-artwork-upload" aria-label="Upload custom artwork" type="file" accept=".svg,image/svg+xml,image/png,image/jpeg,image/webp" className="hidden"
+                                onChange={uploadArtwork} disabled={uploadingArtwork || assetSaving} />
+                              {assetForm.Asset_ArtworkImage && <button type="button" disabled={uploadingArtwork || assetSaving} className="shrink-0 text-[12px] font-semibold text-venflo-red"
+                                onClick={(event) => { event.stopPropagation(); setArtworkFileName(''); setAssetForm({ ...assetForm, Asset_ArtworkImage: null }); }}>Remove</button>}
+                            </div>
+                            <p id="asset-artwork-file-status" role="status" className="mt-2 truncate text-[12px] text-venflo-text-soft">
                               {uploadingArtwork ? 'Preparing your file…' : artworkFileName || (assetForm.Asset_ArtworkImage
                                 ? assetForm.Asset_ArtworkImage.startsWith('data:image/svg+xml;') ? 'Saved SVG artwork' : 'Saved custom artwork'
                                 : 'No file selected')}
                             </p>
+                            <p id="asset-artwork-upload-help" className="mt-1 text-[12px] text-venflo-text-soft">SVG up to 1 MB; PNG, JPEG, or WebP up to 8 MB.</p>
                           </div>
-                          <button type="button" onClick={(event) => { event.stopPropagation(); artworkInputRef.current?.click(); }} disabled={uploadingArtwork || assetSaving}
-                            className="shrink-0 rounded-lg border border-venflo-blue bg-white px-3.5 py-2 text-[12px] font-semibold text-venflo-blue transition-colors hover:bg-venflo-blue-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue disabled:cursor-wait disabled:opacity-50">
-                            {uploadingArtwork ? 'Preparing…' : assetForm.Asset_ArtworkImage ? 'Replace file' : 'Choose file'}
-                          </button>
-                          <input ref={artworkInputRef} id="asset-artwork-upload" aria-label="Upload custom artwork" type="file" accept=".svg,image/svg+xml,image/png,image/jpeg,image/webp" className="hidden"
-                            onChange={uploadArtwork} disabled={uploadingArtwork || assetSaving} />
-                          {assetForm.Asset_ArtworkImage && <button type="button" disabled={uploadingArtwork || assetSaving} className="text-[12px] font-semibold text-venflo-red"
-                            onClick={(event) => { event.stopPropagation(); setArtworkFileName(''); setAssetForm({ ...assetForm, Asset_ArtworkImage: null }); }}>Remove</button>}
                         </div>
-                        <p id="asset-artwork-upload-help" className="mt-3 text-[12px] text-venflo-text-soft">SVG up to 1 MB; PNG, JPEG, or WebP up to 8 MB.</p>
+                      </details>
+
+                      <details className="group vf-section-in pt-8" style={{ animationDelay: '120ms' }}>
+                        <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-[13px] font-bold text-venflo-gray-900">
+                          <span>Simulation behavior</span>
+                          <span className="flex min-w-0 items-center gap-2 text-[12px] font-normal text-venflo-text-soft">
+                            <span className="truncate">{behaviorSummary}</span>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" className="shrink-0 transition-transform duration-150 group-open:rotate-180" aria-hidden="true">
+                              <path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                            </svg>
+                          </span>
+                        </summary>
+                        <div className="mt-5">
+                          <AssetBehaviorEditor value={assetForm.Asset_BehaviorRules} onChange={value => {
+                            setBehaviorChanged(true);
+                            setAssetForm(form => ({ ...form, Asset_BehaviorRules: value }));
+                          }} />
+                        </div>
+                      </details>
+                    </div>
+
+                    <aside className="asset-preview-sticky order-first self-start space-y-4 md:order-none">
+                      <div className="rounded-xl border border-venflo-border bg-white p-5">
+                        <h4 className="text-[13px] font-bold text-venflo-gray-900">Live preview</h4>
+                        <div className="mt-4 flex min-h-40 items-center justify-center rounded-lg bg-venflo-bg p-5">
+                          <AssetThumbnail asset={assetForm} style={{
+                            width: Math.max(1, 110 * assetForm.Asset_Dimensions.width / Math.max(assetForm.Asset_Dimensions.width, assetForm.Asset_Dimensions.height, 0.01)),
+                            height: Math.max(1, 110 * assetForm.Asset_Dimensions.height / Math.max(assetForm.Asset_Dimensions.width, assetForm.Asset_Dimensions.height, 0.01)),
+                            border: '1px dashed #A4B2C2',
+                          }} />
+                        </div>
+                        <div className="mt-4 flex items-center justify-center gap-2 text-[12px] text-venflo-text-soft">
+                          <span className="h-4 w-4 rounded border border-venflo-border" style={{ backgroundColor: assetForm.Asset_Color }} aria-hidden="true" />
+                          {assetForm.Asset_Color}
+                        </div>
+                        <p className="mt-1 text-center text-[12px] text-venflo-text-soft">{assetForm.Asset_Dimensions.width} m × {assetForm.Asset_Dimensions.height} m footprint</p>
                       </div>
-                    </div>
-                  </details>
 
-                  <details className="rounded-xl border border-venflo-border p-4">
-                    <summary className="cursor-pointer text-[12px] font-bold text-venflo-gray-900">Simulation behavior <span className="ml-1 font-normal text-venflo-text-soft">{behaviorSummary}</span></summary>
-                    <div className="mt-3">
-                      <AssetBehaviorEditor value={assetForm.Asset_BehaviorRules} onChange={value => {
-                        setBehaviorChanged(true);
-                        setAssetForm(form => ({ ...form, Asset_BehaviorRules: value }));
-                      }} />
-                    </div>
-                  </details>
-                </div>
-
-                <aside className="order-first self-start rounded-xl border border-venflo-border bg-white p-4 lg:order-none lg:sticky lg:top-0">
-                  <h4 className="mb-3 text-[12px] font-bold text-venflo-gray-900">Live preview</h4>
-                  <div className="flex min-h-[130px] items-center justify-center rounded-lg bg-[#F4F7FA] p-3">
-                    <AssetThumbnail asset={assetForm} style={{
-                      width: Math.max(1, 110 * assetForm.Asset_Dimensions.width / Math.max(assetForm.Asset_Dimensions.width, assetForm.Asset_Dimensions.height, 0.01)),
-                      height: Math.max(1, 110 * assetForm.Asset_Dimensions.height / Math.max(assetForm.Asset_Dimensions.width, assetForm.Asset_Dimensions.height, 0.01)),
-                      border: '1px dashed #A4B2C2',
-                    }} />
+                      {assetModal.mode === 'edit' && (
+                        <div className="flex items-start gap-2 rounded-xl border border-venflo-blue/20 bg-venflo-blue-tint p-4 text-[12px] leading-relaxed text-venflo-blue">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" className="mt-0.5 flex-shrink-0" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.7"/><path d="M12 11v5M12 8h.01" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/></svg>
+                          <span>Changes affect future simulations in every project where this asset is placed. Saved simulation runs retain their original inputs.</span>
+                        </div>
+                      )}
+                    </aside>
                   </div>
-                  <div className="mt-3 flex items-center gap-2 text-[12px] text-venflo-text-soft">
-                    <span className="h-4 w-4 rounded border border-venflo-border" style={{ backgroundColor: assetForm.Asset_Color }} aria-hidden="true" />
-                    {assetForm.Asset_Color}
-                  </div>
-                  <p className="mt-2 text-[12px] text-venflo-text-soft">{assetForm.Asset_Dimensions.width} m × {assetForm.Asset_Dimensions.height} m footprint</p>
-                </aside>
-              </div>
-            </fieldset>
+                </fieldset>
+              {assetScrollEdges.bottom && <div className="asset-modal-fade-bottom" aria-hidden="true" />}
             </div>
 
-            <div className="flex-shrink-0 border-t border-venflo-border p-5">
-              {assetModal.mode === 'edit' && (
-                <div className="mb-3 flex items-start gap-2 rounded-lg border border-venflo-blue/20 bg-venflo-blue-tint p-3 text-[12px] leading-relaxed text-venflo-blue">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" className="mt-0.5 flex-shrink-0" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.7"/><path d="M12 11v5M12 8h.01" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/></svg>
-                  <span>Changes affect future simulations in every project where this asset is placed. Saved simulation runs retain their original inputs.</span>
-                </div>
-              )}
-              <div className="flex justify-end gap-3">
-                <button type="button" disabled={assetSaving || uploadingArtwork} onClick={closeAssetModal} className="h-10 rounded-lg border border-venflo-border px-4 text-[12.5px] font-semibold text-venflo-text transition-colors hover:bg-[#F7F8FC] disabled:opacity-50">Cancel</button>
-                <button type="button" onClick={saveAsset} disabled={assetSaving || uploadingArtwork || !assetFormValid || !assetDirty} className="h-10 rounded-lg bg-venflo-blue px-5 text-[12.5px] font-bold text-white transition-colors hover:bg-venflo-blue-light disabled:cursor-not-allowed disabled:opacity-50">
-                  {assetSaving ? 'Saving…' : assetModal.mode === 'create' ? 'Create Asset' : 'Save Changes'}
-                </button>
-              </div>
+            <div className="flex flex-shrink-0 items-center justify-end gap-3 border-t border-venflo-border bg-white px-6 py-4 sm:px-8">
+              <button type="button" disabled={assetSaving || uploadingArtwork} onClick={closeAssetModal}
+                className="h-10 rounded-lg border border-venflo-border px-4 text-[12.5px] font-semibold text-venflo-text transition-colors hover:bg-venflo-gray-50 active:bg-venflo-gray-100 disabled:opacity-50">Cancel</button>
+              <button type="button" onClick={saveAsset} disabled={assetSaving || uploadingArtwork || !assetFormValid || !assetDirty}
+                className="h-10 rounded-lg bg-venflo-blue px-5 text-[12.5px] font-bold text-white transition-colors hover:bg-venflo-blue-light active:bg-venflo-blue-dark disabled:cursor-not-allowed disabled:opacity-50">
+                {assetSaving ? 'Saving…' : assetModal.mode === 'create' ? 'Create Asset' : 'Save Changes'}
+              </button>
             </div>
           </div>
         </div>

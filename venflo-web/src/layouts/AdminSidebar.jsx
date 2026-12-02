@@ -99,6 +99,7 @@ export default function AdminSidebar({
                   title={collapsed ? item.label : undefined}
                   aria-label={item.label}
                   data-testid={`admin-sidebar-${item.to.split('/').pop()}`}
+                  data-tour={`admin-nav-${item.to.split('/').pop()}`}
                 >
                   <span className="pl-item-icon"><Icon size={20} /></span>
                   <span className="pl-item-label">{item.label}</span>
@@ -115,6 +116,7 @@ export default function AdminSidebar({
           className="pl-user text-left"
           onClick={onProfile}
           aria-label="Open admin profile"
+          data-tour="admin-profile"
         >
           <span className="pl-avatar" style={{ color: '#FFFFFF', fontSize: 12, fontWeight: 700 }}>
             {initials}

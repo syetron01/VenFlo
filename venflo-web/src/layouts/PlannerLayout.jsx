@@ -10,6 +10,7 @@ import { fetchMaintenanceStatus } from '../store/adminSlice';
 import ProjectLive from '../components/ProjectLive';
 import { connectRules } from '../utils/rulesLive';
 import PlannerSidebar from './PlannerSidebar';
+import SystemTour from '../features/onboarding/SystemTour';
 import './PlannerShell.css';
 
 /* ---------- Workflow rail (project sub-steps) ---------- */
@@ -339,6 +340,7 @@ export default function PlannerLayout() {
           <Outlet />
         </main>
       </div>
+      <SystemTour role="planner" />
     </div>
   );
 }

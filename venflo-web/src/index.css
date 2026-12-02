@@ -478,3 +478,205 @@ summary::marker { content: ''; }
   animation-timing-function: linear;
   animation-fill-mode: forwards;
 }
+
+/* ── Asset editor dialog (Display Management) ──
+   The dialog is laid out for scanning: a fade-and-scale entrance, a light
+   stagger for its sections, a slim scrollbar, and soft fades at the scroll
+   edges so content never hard-clips against the header or the footer. */
+@keyframes vf-modal-in {
+  from { opacity: 0; transform: scale(0.98); }
+  to   { opacity: 1; transform: scale(1); }
+}
+.vf-modal-in { animation: vf-modal-in 200ms var(--vf-ease) both; }
+
+@keyframes vf-backdrop-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+.vf-backdrop-in { animation: vf-backdrop-in 160ms ease both; }
+
+@keyframes vf-section-in {
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.vf-section-in { animation: vf-section-in 260ms var(--vf-ease) both; }
+
+.asset-modal-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-venflo-gray-300) transparent;
+}
+.asset-modal-scroll::-webkit-scrollbar { width: 0.5rem; height: 0.5rem; }
+.asset-modal-scroll::-webkit-scrollbar-track { background: transparent; }
+.asset-modal-scroll::-webkit-scrollbar-thumb {
+  border: 0.15rem solid transparent;
+  border-radius: var(--radius-sm);
+  background-clip: content-box;
+  background-color: var(--color-venflo-gray-300);
+}
+.asset-modal-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: var(--color-venflo-text-soft);
+}
+
+.asset-modal-fade-top,
+.asset-modal-fade-bottom {
+  position: sticky;
+  z-index: 10;
+  pointer-events: none;
+}
+.asset-modal-fade-top {
+  top: 0;
+  height: 1.25rem;
+  margin-bottom: -1.25rem;
+  background: linear-gradient(to bottom, white, transparent);
+}
+.asset-modal-fade-bottom {
+  bottom: 0;
+  height: 1.5rem;
+  margin-top: -1.5rem;
+  background: linear-gradient(to top, white, transparent);
+}
+
+/* ── Venue structure panel (admin template editor + Layout Editor Venue tab) ──
+   One scrolling body between a fixed header and the canvas, slim scrollbar,
+   edge fades, a sliding tab highlight, and the canvas-level notice layer. */
+.venue-panel-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-venflo-gray-300) transparent;
+}
+.venue-panel-scroll::-webkit-scrollbar { width: 0.5rem; height: 0.5rem; }
+.venue-panel-scroll::-webkit-scrollbar-track { background: transparent; }
+.venue-panel-scroll::-webkit-scrollbar-thumb {
+  border: 0.15rem solid transparent;
+  border-radius: var(--radius-sm);
+  background-clip: content-box;
+  background-color: var(--color-venflo-gray-300);
+}
+.venue-panel-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: var(--color-venflo-text-soft);
+}
+
+.venue-panel-fade-top,
+.venue-panel-fade-bottom {
+  position: sticky;
+  z-index: 10;
+  pointer-events: none;
+}
+.venue-panel-fade-top {
+  top: 0;
+  height: 1rem;
+  margin-bottom: -1rem;
+  background: linear-gradient(to bottom, white, transparent);
+}
+.venue-panel-fade-bottom {
+  bottom: 0;
+  height: 1.25rem;
+  margin-top: -1.25rem;
+  background: linear-gradient(to top, white, transparent);
+}
+
+@keyframes venue-tab-in {
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.venue-tab-panel { display: none; }
+.venue-tab-panel[data-active='true'] {
+  display: block;
+  animation: venue-tab-in 200ms var(--vf-ease) both;
+}
+
+@keyframes venue-section-in {
+  from { opacity: 0; transform: translate3d(0, 4px, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.venue-section { animation: venue-section-in 240ms var(--vf-ease) both; }
+.venue-section:nth-child(2) { animation-delay: 30ms; }
+.venue-section:nth-child(3) { animation-delay: 60ms; }
+.venue-section:nth-child(4) { animation-delay: 90ms; }
+.venue-section:nth-child(5) { animation-delay: 120ms; }
+
+@keyframes venue-tool-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-venflo-blue) 30%, transparent); }
+  50%      { box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-venflo-blue) 10%, transparent); }
+}
+.venue-tool-armed { animation: venue-tool-pulse 2.2s ease-in-out infinite; }
+
+@keyframes venue-toast-in {
+  from { opacity: 0; transform: translate3d(0, -0.5rem, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.venue-toast { animation: venue-toast-in 220ms var(--vf-ease) both; }
+
+@keyframes venue-hint-in {
+  from { opacity: 0; transform: translate3d(0, 0.5rem, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.venue-hint { animation: venue-hint-in 180ms var(--vf-ease) both; }
+
+/* ── Guided tour overlay ── */
+@keyframes venue-tour-backdrop-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+.venue-tour-backdrop { animation: venue-tour-backdrop-in 180ms ease both; }
+
+@keyframes venue-tour-card-in {
+  from { opacity: 0; transform: translate3d(0, 0.5rem, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+.venue-tour-card {
+  animation: venue-tour-card-in 200ms var(--vf-ease) both;
+  transition: top 260ms var(--vf-ease), left 260ms var(--vf-ease);
+}
+.venue-tour-content { animation: venue-tour-card-in 180ms var(--vf-ease) both; }
+
+@keyframes venue-tour-spot-in {
+  from { opacity: 0; transform: scale(0.97); }
+  to   { opacity: 1; transform: scale(1); }
+}
+.venue-tour-spot {
+  animation: venue-tour-spot-in 220ms var(--vf-ease) both;
+  transition: top 280ms var(--vf-ease), left 280ms var(--vf-ease), width 280ms var(--vf-ease), height 280ms var(--vf-ease);
+}
+
+/* A light ring plus soft glow so the cutout reads clearly, including over the
+   dark navy sidebar. The pulse is collapsed by the global reduced-motion rule. */
+@keyframes venue-tour-ring-pulse {
+  0%, 100% {
+    box-shadow:
+      0 0 0 2px rgba(255, 255, 255, 0.95),
+      0 0 0 6px rgba(255, 255, 255, 0.18),
+      0 0 18px rgba(255, 255, 255, 0.25);
+  }
+  50% {
+    box-shadow:
+      0 0 0 2px #ffffff,
+      0 0 0 10px rgba(255, 255, 255, 0.10),
+      0 0 28px rgba(255, 255, 255, 0.35);
+  }
+}
+.venue-tour-ring {
+  pointer-events: none;
+  animation: venue-tour-ring-pulse 2.2s ease-in-out infinite;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.95), 0 0 0 6px rgba(255, 255, 255, 0.18), 0 0 18px rgba(255, 255, 255, 0.25);
+}
+
+/* Sits just above the canvas toolbar, which publishes its own height. */
+.venue-overlay-hint {
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(var(--editor-toolbar-height, 3rem) + 2.5rem);
+  display: flex;
+  justify-content: center;
+  padding-inline: 1rem;
+}
+
+/* The preview column pins to the top of the scroll area so it stays visible
+   while the form scrolls. It collapses back to a static block (preview above
+   the form) on narrow viewports, where the layout is a single column. */
+.asset-preview-sticky { position: static; }
+@media (min-width: 48rem) {
+  .asset-preview-sticky {
+    position: sticky;
+    top: 1.5rem;
+  }
+}

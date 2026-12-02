@@ -50,6 +50,7 @@ export default function AdminDashboard() {
     <div className="space-y-6">
       {/* Platform health — the primary dashboard surface. */}
       <PlatformHealthOverview
+        tourId="admin-platform-health"
         report={platformHealth}
         status={healthStatus}
         error={healthError}
@@ -60,6 +61,7 @@ export default function AdminDashboard() {
       <div
         className="grid grid-cols-1 divide-y divide-venflo-gray-100 overflow-hidden rounded-[20px] border border-venflo-border bg-white md:grid-cols-3 md:divide-x md:divide-y-0"
         style={{ boxShadow: CARD_SHADOW }}
+        data-tour="admin-stats"
       >
         <div className="flex flex-col items-center justify-center px-5 py-6 text-center">
           <p className="font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.06em] text-venflo-gray-700">
@@ -92,6 +94,7 @@ export default function AdminDashboard() {
 
       {/* Gemini API Usage — consumed requests/tokens and optional remaining quota */}
       <GeminiUsageCard
+        tourId="admin-gemini"
         usage={geminiUsage}
         status={geminiUsageStatus}
         error={geminiUsageError}
@@ -106,6 +109,7 @@ export default function AdminDashboard() {
       <div
         className="overflow-hidden rounded-[20px] border border-venflo-border bg-white"
         style={{ boxShadow: CARD_SHADOW }}
+        data-tour="admin-recent-logs"
       >
         <div className="flex items-center justify-between px-6 py-4">
           <div>

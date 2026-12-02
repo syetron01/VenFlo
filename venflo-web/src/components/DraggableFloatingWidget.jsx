@@ -42,6 +42,7 @@ export default function DraggableFloatingWidget({
   storageKey = null,
   isOpen = false,
   className = '',
+  tourId = null,
 }) {
   const containerRef = useRef(null);
   const [offset, setOffset] = useState(() => loadSavedOffset(storageKey));
@@ -166,6 +167,7 @@ export default function DraggableFloatingWidget({
   return (
     <div
       ref={containerRef}
+      data-tour={tourId || undefined}
       onPointerDown={handlePointerDown}
       onClickCapture={handleClickCapture}
       className={`fixed bottom-5 right-5 z-50 max-w-[calc(100vw-2.5rem)] ${

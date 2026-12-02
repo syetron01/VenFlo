@@ -309,7 +309,7 @@ export default function Dashboard() {
     <div className="pb-10">
       {/* ===== Header: who you are, what needs you, and the way in ===== */}
       <header className="mb-6 flex flex-col items-start justify-between gap-4 min-[640px]:flex-row">
-        <div className="min-w-0">
+        <div className="min-w-0" data-tour="dashboard-greeting">
           <h1 className="text-[24px] font-extrabold leading-tight text-venflo-blue-dark">
             {greeting()}
             {currentUser?.User_FirstName ? `, ${currentUser.User_FirstName}` : ''}.
@@ -333,6 +333,7 @@ export default function Dashboard() {
 
         <button
           onClick={() => setShowCreateModal(true)}
+          data-tour="dashboard-create"
           className="inline-flex shrink-0 items-center gap-2 rounded-full bg-venflo-blue px-[18px] py-[11px] text-[13px] font-semibold text-white shadow-[0_8px_20px_color-mix(in_srgb,var(--color-venflo-blue)_30%,transparent)] transition-colors hover:bg-venflo-blue-light focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45"
         >
           Create new project
@@ -346,7 +347,7 @@ export default function Dashboard() {
       <p className="mb-3 font-['JetBrains_Mono'] text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-gray-700">
         Overview
       </p>
-      <div className="mb-7 grid grid-cols-1 gap-4 min-[640px]:grid-cols-2 min-[980px]:grid-cols-3">
+      <div className="mb-7 grid grid-cols-1 gap-4 min-[640px]:grid-cols-2 min-[980px]:grid-cols-3" data-tour="dashboard-overview">
         <Stat label="Active venues" icon={<IconVenues />} value={active.length}
               sub={`${userProjects.length} in total`} />
         <Stat
@@ -371,12 +372,13 @@ export default function Dashboard() {
           Venues · needing attention first
         </p>
         <Link to="/planner/projects"
+              data-tour="dashboard-view-all"
               className="rounded-full border-[1.5px] border-venflo-blue/30 bg-white px-3.5 py-2 text-xs font-semibold text-venflo-blue transition-colors hover:bg-venflo-blue-tint focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
           View all
         </Link>
       </div>
 
-      <div className="mb-7 grid grid-cols-1 gap-4 min-[640px]:grid-cols-2 min-[980px]:grid-cols-3">
+      <div className="mb-7 grid grid-cols-1 gap-4 min-[640px]:grid-cols-2 min-[980px]:grid-cols-3" data-tour="dashboard-venues">
         {loading && [0, 1, 2].map((i) => (
           <div key={i} className="h-[290px] animate-pulse rounded-[20px] border border-venflo-border bg-white" />
         ))}
@@ -406,7 +408,7 @@ export default function Dashboard() {
       </div>
 
       {/* ===== Activity and alerts (unified, bounded-height tabbed card) ===== */}
-      <section className="rounded-[20px] border border-venflo-border bg-white shadow-[0_1px_2px_rgba(15,40,100,0.05),0_8px_24px_rgba(15,40,100,0.05)] overflow-hidden">
+      <section className="rounded-[20px] border border-venflo-border bg-white shadow-[0_1px_2px_rgba(15,40,100,0.05),0_8px_24px_rgba(15,40,100,0.05)] overflow-hidden" data-tour="dashboard-activity">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-venflo-border px-5 py-3">
           <div className="flex items-center gap-1.5" role="tablist" aria-label="Activity and alerts">
             <button

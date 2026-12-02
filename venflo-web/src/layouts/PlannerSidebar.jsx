@@ -163,8 +163,10 @@ export default function PlannerSidebar({
 }) {
   const { pathname } = useLocation();
   const [openTrees, setOpenTrees] = useState(() => ({
-    regulations: pathname.startsWith('/planner/regulations'),
-    settings: pathname.startsWith('/planner/settings'),
+    // Both submenus start open so their destinations are visible on first load;
+    // the user can still collapse them.
+    regulations: true,
+    settings: true,
   }));
   const [flyout, setFlyout] = useState(null);
   const parentRefs = useRef({});
@@ -274,6 +276,7 @@ export default function PlannerSidebar({
                     title={collapsed ? item.label : undefined}
                     data-flyout-parent={collapsed ? '' : undefined}
                     data-testid={`sidebar-${item.key}`}
+                    data-tour={`planner-nav-${item.key}`}
                   >
                     <span className="pl-item-icon"><Icon /></span>
                     <span className="pl-item-label">{item.label}</span>
@@ -295,6 +298,7 @@ export default function PlannerSidebar({
                               className={({ isActive }) => `pl-subitem${isActive ? ' is-active' : ''}`}
                               onClick={handleNavigate}
                               data-testid={`sidebar-${item.key}-${sub.to.split('/').pop()}`}
+                              data-tour={`planner-nav-${item.key}-${sub.to.split('/').pop()}`}
                             >
                               {sub.label}
                             </NavLink>
@@ -317,6 +321,7 @@ export default function PlannerSidebar({
                   title={collapsed ? item.label : undefined}
                   onClick={handleNavigate}
                   data-testid={`sidebar-${item.key}`}
+                  data-tour={`planner-nav-${item.key}`}
                 >
                   <span className="pl-item-icon">
                     <Icon />
@@ -341,7 +346,7 @@ export default function PlannerSidebar({
 
       {/* ---------- Bottom-pinned profile + logout ---------- */}
       <div className="pl-footer">
-        <div className="pl-user">
+        <div className="pl-user" data-tour="planner-profile">
           <div className="pl-avatar">
             <PlannerAvatar avatarId={currentUser?.User_Avatar} size={34} />
           </div>

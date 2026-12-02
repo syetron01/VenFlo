@@ -84,7 +84,7 @@ function SkeletonCard() {
  * real backend probe. Loading, failure, failed-refresh, and stale states are
  * explicit; a failed refresh is never presented as a current healthy result.
  */
-export default function PlatformHealthOverview({ report, status, error, onRefresh }) {
+export default function PlatformHealthOverview({ report, status, error, onRefresh, tourId = null }) {
   const dtPrefs = useDateTimePrefs();
   const [now, setNow] = useState(() => Date.now());
 
@@ -124,7 +124,7 @@ export default function PlatformHealthOverview({ report, status, error, onRefres
   }
 
   return (
-    <section className="space-y-3" aria-live="polite">
+    <section className="space-y-3" aria-live="polite" data-tour={tourId || undefined}>
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
           <h2 className="text-[20px] font-bold text-venflo-blue-dark" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Platform Health</h2>

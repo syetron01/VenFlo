@@ -14,6 +14,8 @@ import { CANVAS_SCALE } from '../canvas/canvasScale';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import { fetchRules, fetchViolations, runCheckAsync, resolveViolationAsync, setCheckedLayout } from '../../store/complianceSlice';
+import { TourButton } from '../../components/GuidedTour';
+import { VIOLATION_TOUR_STEPS } from '../planner/screenTours';
 import { fetchPlacementsAsync, updatePlacementAsync, updateProjectAsync, setProjectVersion, fetchProjects } from '../../store/projectSlice';
 import { canvasApi, complianceApi, reportsApi } from '../../api/endpoints';
 import AutoResolveModal from './AutoResolveModal';
@@ -531,12 +533,15 @@ export default function ConstraintAnalysis() {
     <div>
       {/* ===== PAGE HEADER ===== */}
       <div className="mb-5">
-        <div className="flex flex-col gap-[3px]">
-          <div className="text-[11px] text-venflo-text-soft font-semibold">
-            Project List / <b className="text-venflo-blue">{project.Proj_Name}</b>
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex flex-col gap-[3px]">
+            <div className="text-[11px] text-venflo-text-soft font-semibold">
+              Project List / <b className="text-venflo-blue">{project.Proj_Name}</b>
+            </div>
+            <h1 className="text-[24px] font-bold tracking-tight text-venflo-text">Violation Check</h1>
+            <p className="text-[12px] text-venflo-text-soft">Review the plan, configure occupancy inputs, and run compliance checks.</p>
           </div>
-          <h1 className="text-[24px] font-bold tracking-tight text-venflo-text">Violation Check</h1>
-          <p className="text-[12px] text-venflo-text-soft">Review the plan, configure occupancy inputs, and run compliance checks.</p>
+          <TourButton steps={VIOLATION_TOUR_STEPS} />
         </div>
       </div>
 
@@ -560,11 +565,11 @@ export default function ConstraintAnalysis() {
       )}
 
       {/* ===== SETTINGS & ACTIONS BAR ===== */}
-      <div className="mb-3.5 rounded-xl border border-venflo-border bg-white p-4 space-y-3.5">
+      <div className="mb-3.5 rounded-xl border border-venflo-border bg-white p-4 space-y-3.5" data-tour="compliance-inputs">
         {/* Top row: Occupancy parameters + Safety Compliance Score */}
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="flex flex-wrap items-start gap-4 sm:gap-5 min-w-0 flex-1">
-            <div className="flex flex-col gap-1.5 min-w-[230px] flex-1 sm:flex-initial">
+            <div className="flex flex-col gap-1.5 min-w-[230px] flex-1 sm:flex-initial" data-tour="compliance-class">
               <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Occupancy Classification</label>
               <div className="flex items-center gap-2">
                 <select
@@ -617,7 +622,7 @@ export default function ConstraintAnalysis() {
               </div>
             </div>
 
-            <div className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-1.5" data-tour="compliance-occupancy">
               <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Expected Occupancy</label>
               <input
                 type="number" min="1" step="10"
@@ -642,11 +647,12 @@ export default function ConstraintAnalysis() {
           </div>
 
           {/* 3-section table-style bar: Save Version | Export PDF | Safety Compliance Score */}
-          <div className="flex items-stretch rounded-xl border border-venflo-border bg-venflo-bg/60 overflow-hidden divide-x divide-venflo-border lg:shrink-0">
+          <div className="flex items-stretch rounded-xl border border-venflo-border bg-venflo-bg/60 overflow-hidden divide-x divide-venflo-border lg:shrink-0" data-tour="compliance-actions">
             <button
               type="button"
               onClick={() => setShowSaveVersion(true)}
               aria-label="Save Version"
+              data-tour="compliance-save"
               title="Save version to history"
               className="px-3.5 flex items-center justify-center bg-white/60 text-venflo-text hover:bg-white transition-colors focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-venflo-blue"
             >
@@ -659,6 +665,7 @@ export default function ConstraintAnalysis() {
               type="button"
               onClick={handleExportAudit}
               disabled={exporting || isFree}
+              data-tour="compliance-export"
               aria-label="Export preliminary RA 9514 report (PDF)"
               title={isFree ? 'Premium feature — upgrade in Account Settings' : exporting ? 'Generating…' : 'Export preliminary RA 9514 report (PDF)'}
               className="px-3.5 flex items-center justify-center bg-white/60 text-venflo-text hover:bg-white transition-colors disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-venflo-blue"
@@ -715,7 +722,7 @@ export default function ConstraintAnalysis() {
         {/* Bottom action bar: Inspection tools + Auditor toggle + Primary check/actions */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-venflo-border pt-3">
           <div className="flex flex-wrap items-center gap-2">
-            <button onClick={runClearanceValidation} disabled={checking}
+            <button onClick={runClearanceValidation} disabled={checking} data-tour="compliance-clearances"
               title="Highlights tight aisles, blocked doorways, and exit clearances on the plan."
               className={`bg-white border rounded-lg px-3 py-2 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60 transition-colors focus-visible:outline-2 focus-visible:outline-venflo-blue ${
                 focusMode === 'clearance'
@@ -725,7 +732,7 @@ export default function ConstraintAnalysis() {
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 12h6l2-4 4 8 2-4h4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
               {checking ? 'Checking…' : 'Validate Path Clearances'}
             </button>
-            <button onClick={runEgressTrace} disabled={checking}
+            <button onClick={runEgressTrace} disabled={checking} data-tour="compliance-egress"
               title="Draws the walking path from the farthest spot in the room to the nearest exit."
               className={`bg-white border rounded-lg px-3 py-2 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60 transition-colors focus-visible:outline-2 focus-visible:outline-venflo-blue ${
                 traceReview
@@ -771,7 +778,7 @@ export default function ConstraintAnalysis() {
 
             <div className="hidden sm:block h-5 w-px bg-venflo-border mx-1" aria-hidden="true" />
 
-            <label className="flex items-center gap-2 rounded-lg border border-venflo-border bg-venflo-bg/50 px-2.5 py-1.5 cursor-pointer select-none">
+            <label className="flex items-center gap-2 rounded-lg border border-venflo-border bg-venflo-bg/50 px-2.5 py-1.5 cursor-pointer select-none" data-tour="compliance-auditor">
               <span className="relative w-[34px] h-[19px] flex-shrink-0">
                 <input
                   type="checkbox"
@@ -818,6 +825,7 @@ export default function ConstraintAnalysis() {
                 type="button"
                 onClick={() => setShowAutoResolve(true)}
                 disabled={checking || isFree}
+                data-tour="compliance-autoresolve"
                 title={isFree ? 'Premium feature — upgrade in Account Settings' : 'Automatically resolve layout violations'}
                 className="rounded-lg border border-venflo-border bg-white px-3 py-2 text-xs font-semibold text-venflo-text hover:bg-[#F7F8FC] disabled:opacity-60 transition-colors focus-visible:outline-2 focus-visible:outline-venflo-blue"
               >
@@ -827,7 +835,7 @@ export default function ConstraintAnalysis() {
           </div>
 
           <div className="flex items-center gap-2 ml-auto">
-            <button type="button" onClick={runCheck} disabled={checking}
+            <button type="button" onClick={runCheck} disabled={checking} data-tour="compliance-run"
               className={`rounded-lg px-4 py-2 text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue ${
                 realtimeAuditor
                   ? 'border border-venflo-border bg-white text-venflo-text hover:bg-venflo-bg'
@@ -917,6 +925,7 @@ export default function ConstraintAnalysis() {
         <div
           ref={canvasContainerRef}
           aria-busy={checking}
+          data-tour="compliance-canvas"
           className={`w-full min-w-0 flex-1 border rounded-xl relative overflow-hidden transition-colors ${
             checking ? 'border-venflo-blue/60 bg-venflo-navy-tint/30' : 'border-venflo-border bg-white'
           }`}
@@ -1163,7 +1172,7 @@ export default function ConstraintAnalysis() {
           </div>
         </div>
 
-        <aside className="w-full xl:w-[320px] xl:min-w-[320px] flex flex-col gap-3.5" aria-label="Current findings">
+        <aside className="w-full xl:w-[320px] xl:min-w-[320px] flex flex-col gap-3.5" aria-label="Current findings" data-tour="compliance-findings">
           <div className="bg-white border border-venflo-border rounded-xl p-4 sm:p-5">
             <div className="mb-4 flex items-start justify-between gap-3">
               <div>

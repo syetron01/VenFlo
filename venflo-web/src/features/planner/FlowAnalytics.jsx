@@ -12,6 +12,8 @@ import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import CrowdChart from '../flow/CrowdChart';
 import ZoneCrowdChart from '../flow/ZoneCrowdChart';
 import FlowSnapshotCanvas from '../flow/FlowSnapshotCanvas';
+import { TourButton } from '../../components/GuidedTour';
+import { HEATMAP_TOUR_STEPS } from './screenTours';
 import RunStatsCards from '../flow/RunStatsCards';
 import ZoneBars from '../flow/ZoneBars';
 import { crowdSeries, formatSeconds } from '../flow/heat';
@@ -274,8 +276,9 @@ export default function FlowAnalytics() {
           <div className="text-[19px] font-bold text-venflo-text">Heat Map</div>
         </div>
         <div className="flex items-center gap-2.5">
+          <TourButton steps={HEATMAP_TOUR_STEPS} activeTab={tab} onRequestTab={setTab} />
           {/* Export dropdown */}
-          <div className="relative">
+          <div className="relative" data-tour="heatmap-export">
             <button onClick={() => setShowExport(!showExport)} className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC]">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M12 3v12M7 10l5 5 5-5M4 20h16" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
               Export
@@ -297,7 +300,7 @@ export default function FlowAnalytics() {
               </div>
             )}
           </div>
-          <Link to={`/planner/projects/${id}/simulation`} className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-venflo-blue-light">
+          <Link to={`/planner/projects/${id}/simulation`} data-tour="heatmap-back" className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-venflo-blue-light">
             Back to Simulation
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M10 6H2M6 2L2 6l4 4" stroke="white" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
           </Link>
@@ -305,9 +308,9 @@ export default function FlowAnalytics() {
       </div>
 
       {/* ===== TOOLBAR ===== */}
-      <div className="bg-white border border-venflo-border rounded-xl px-3.5 py-2.5 flex items-center justify-between mb-3.5 flex-wrap gap-3.5">
+      <div className="bg-white border border-venflo-border rounded-xl px-3.5 py-2.5 flex items-center justify-between mb-3.5 flex-wrap gap-3.5" data-tour="heatmap-toolbar">
         <div className="flex items-center gap-4 flex-wrap">
-          <div className="flex flex-col gap-[5px]">
+          <div className="flex flex-col gap-[5px]" data-tour="heatmap-run">
             <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Simulation Run</label>
             <select
               value={String(runId ?? '')}
@@ -323,7 +326,7 @@ export default function FlowAnalytics() {
             </select>
           </div>
           <div className="flex items-center gap-2.5">
-            <label className="relative w-[38px] h-[21px] flex-shrink-0 cursor-pointer">
+            <label className="relative w-[38px] h-[21px] flex-shrink-0 cursor-pointer" data-tour="heatmap-overlay">
               <input type="checkbox" checked={heatmapOn} onChange={(e) => setHeatmapOn(e.target.checked)} className="sr-only" />
               <span className={`absolute inset-0 rounded-[20px] transition-colors ${heatmapOn ? 'bg-venflo-blue' : 'bg-[#CBD0DE]'}`}>
                 <span className={`absolute w-[15px] h-[15px] bg-white rounded-full top-[3px] transition-transform ${heatmapOn ? 'left-[20px]' : 'left-[3px]'}`} />
@@ -346,6 +349,7 @@ export default function FlowAnalytics() {
       {/* ===== BODY: canvas + side panel ===== */}
       <div className="flex flex-col lg:flex-row gap-3.5 items-stretch lg:h-[calc(100vh-220px)] lg:min-h-[480px] lg:max-h-[680px]">
         <FlowSnapshotCanvas
+          tourId="heatmap-canvas"
           layout={a?.layout}
           project={project}
           venueTypes={venueTypes}
@@ -359,10 +363,10 @@ export default function FlowAnalytics() {
         />
 
         {/* SIDE PANEL (312px, tabbed, independently scrollable) */}
-        <div className="w-full lg:w-[312px] lg:min-w-[312px] lg:h-full min-h-0 bg-white border border-venflo-border rounded-xl flex flex-col overflow-hidden">
+        <div className="w-full lg:w-[312px] lg:min-w-[312px] lg:h-full min-h-0 bg-white border border-venflo-border rounded-xl flex flex-col overflow-hidden" data-tour="heatmap-panel">
           <div className="flex border-b border-venflo-border shrink-0">
-            <button onClick={() => setTab('stats')} className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${tab === 'stats' ? 'text-venflo-blue border-venflo-blue' : 'text-venflo-text-soft border-transparent'}`}>Stats</button>
-            <button onClick={() => setTab('charts')} className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${tab === 'charts' ? 'text-venflo-blue border-venflo-blue' : 'text-venflo-text-soft border-transparent'}`}>Charts</button>
+            <button onClick={() => setTab('stats')} data-tour="heatmap-stats-tab" className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${tab === 'stats' ? 'text-venflo-blue border-venflo-blue' : 'text-venflo-text-soft border-transparent'}`}>Stats</button>
+            <button onClick={() => setTab('charts')} data-tour="heatmap-charts-tab" className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${tab === 'charts' ? 'text-venflo-blue border-venflo-blue' : 'text-venflo-text-soft border-transparent'}`}>Charts</button>
           </div>
 
           {tab === 'stats' && (

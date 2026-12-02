@@ -18,6 +18,8 @@ import { assetLabelPosition } from './assetTransform';
 import { rotatedBox, snapAssetDrag } from './assetSnapping';
 import AssetThumbnail from '../../components/AssetThumbnail';
 import DraggableFloatingWidget from '../../components/DraggableFloatingWidget';
+import { TourButton } from '../../components/GuidedTour';
+import { LAYOUT_EDITOR_TOUR_STEPS } from '../planner/screenTours';
 import { preloadArtwork } from '../../utils/assetArtwork';
 import useCanvasViewport, { fitViewport, isTypingTarget } from './useCanvasViewport';
 import { getCanvasScale, CANVAS_SCALE } from './canvasScale';
@@ -379,6 +381,8 @@ export default function LayoutEditor() {
     }
     relocateStrandedPlacements(nextGeometry, transformedIds);
   };
+  const requestTourTab = useCallback((tab) => { setRightTab(tab); setInspectorOpen(true); }, []);
+  const handleTourStep = useCallback((step) => { setProjectMenuOpen(step?.id === 'project'); }, []);
   const venue=useVenueStructure({projectId:Number(id),geometry:blueprint,active:venueEditing,enabled:Boolean(project)&&!editorLoad.blocked,stageRef,viewRef,handActive:handActive||pickMode,
     onReady:next=>{
       setBlueprint(next);
@@ -388,6 +392,7 @@ export default function LayoutEditor() {
     onToolChange:()=>{setPanMode(false);if(canvasSizeRef.current.w<700)setInspectorOpen(false);},
     onSelect:entity=>{setSelectedId(null);setSelectedElement(null);setRightTab('venue');if(entity?.dblClick||entity?.kind==='opening'||canvasSizeRef.current.w>=700)setInspectorOpen(true);},
     onRoomTransform:handleRoomTransform,
+    tourEntry:'header',
     onSave:async next=>{
       if(bpTimerRef.current)clearTimeout(bpTimerRef.current);
       if(activeProjectRef.current===Number(id)){setBlueprint(next);relocateStrandedPlacements(next);}
@@ -1624,6 +1629,7 @@ export default function LayoutEditor() {
         <div
           ref={canvasContainerRef}
           role="region" aria-label="Layout canvas" aria-describedby="canvas-shortcuts-hint" tabIndex={0}
+          data-tour="venue-canvas"
           className="flex-1 min-w-0 bg-white border border-venflo-border rounded-xl relative overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue"
           style={{ touchAction: 'none' }}
           onPointerDownCapture={onPointerDownCapture}
@@ -1744,7 +1750,7 @@ export default function LayoutEditor() {
           {geometryNotice&&<div role="status" data-canvas-ui="" className="absolute bottom-24 left-4 right-4 z-30 flex items-start justify-between gap-3 rounded-lg border border-venflo-border bg-white p-3 text-xs leading-relaxed text-venflo-text shadow-lg">
             <p>{geometryNotice}</p><button type="button" onClick={()=>setGeometryNotice('')} className="font-semibold text-venflo-blue">Dismiss</button>
           </div>}
-          {venue.error&&rightTab==='venue'&&<div role="alert" data-canvas-ui="" className="absolute bottom-24 left-4 right-4 z-30 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-white p-3 text-xs text-red-700 shadow-lg"><span>Venue changes need attention: {venue.error}</span><button type="button" onClick={()=>setInspectorOpen(true)} className="shrink-0 font-semibold text-venflo-blue">Review Venue</button></div>}
+          {venue.overlays}
 
           {/* Auto-Arrange Result Panel */}
           {autoArrangePreview && (
@@ -2072,7 +2078,7 @@ export default function LayoutEditor() {
             <span ref={scaleLabelRef} className="whitespace-nowrap">{scaleBar.metres} m</span>
           </div>
           {/* ===== TOOLBAR ===== */}
-          <div ref={toolbarRef} data-canvas-ui="" role="toolbar" aria-label="Canvas tools" className="editor-toolbar">
+          <div ref={toolbarRef} data-canvas-ui="" data-tour="venue-toolbar" role="toolbar" aria-label="Canvas tools" className="editor-toolbar">
             <div className="editor-toolbar-tools">
               <div className="flex items-center gap-1 px-2.5 border-r border-venflo-border">
                 <button onClick={venueEditing?venue.undo:undo} disabled={venueEditing?!venue.canUndo:history.length === 0 || historyBusy}
@@ -2121,7 +2127,13 @@ export default function LayoutEditor() {
               <IconTrash /><span className="sr-only">Clear Canvas / Reset</span>
             </button>
             <button className="editor-tool" title="Fit to screen (Shift+1)" onClick={fitRoom}><IconFit /></button>
-            <button className="editor-tool" title="Canvas shortcuts (?)" aria-expanded={showShortcuts} aria-controls="canvas-shortcuts" onClick={() => setShowShortcuts(!showShortcuts)}>?</button>
+            <button className="editor-tool" title="Canvas shortcuts (?)" aria-label="Canvas shortcuts" aria-expanded={showShortcuts} aria-controls="canvas-shortcuts" onClick={() => setShowShortcuts(!showShortcuts)}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <rect x="3" y="6" width="18" height="12" rx="2" stroke="currentColor" strokeWidth="1.6" />
+                <path d="M7 10h.01M10.5 10h.01M14 10h.01M17.5 10h.01M8 14h8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+              </svg>
+            </button>
+            <TourButton steps={LAYOUT_EDITOR_TOUR_STEPS} title="Take a tour" className="editor-tool" activeTab={rightTab} onRequestTab={requestTourTab} onStepChange={handleTourStep} />
           </div>
 
           <span id="canvas-shortcuts-hint" className="sr-only">Space-drag or middle-drag to pan. Scroll to pan. Control or Command and scroll to zoom. Press question mark for keyboard shortcuts.</span>
@@ -2146,7 +2158,7 @@ export default function LayoutEditor() {
         </div>
 
         {/* Floating inspector: keep the three tabs visible when closed. */}
-        <div id="editor-inspector" data-open={inspectorOpen} data-canvas-ui="" className="editor-inspector bg-white border border-venflo-blue rounded-xl flex flex-col overflow-hidden">
+        <div id="editor-inspector" data-open={inspectorOpen} data-canvas-ui="" data-tour="layout-inspector" className="editor-inspector bg-white border border-venflo-blue rounded-xl flex flex-col overflow-hidden">
           <div className="flex items-stretch border-b border-venflo-blue bg-venflo-blue">
             <button
               type="button"
@@ -2168,15 +2180,15 @@ export default function LayoutEditor() {
                 <path d="M15 6l-6 6 6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </button>
-            <button onClick={() => toggleInspector('venue')} aria-expanded={inspectorOpen && rightTab === 'venue'} aria-controls="editor-inspector-content"
+            <button onClick={() => toggleInspector('venue')} aria-expanded={inspectorOpen && rightTab === 'venue'} aria-controls="editor-inspector-content" data-tour="layout-tab-venue"
               className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${inspectorOpen && rightTab === 'venue' ? 'text-white border-white' : 'text-white/70 border-transparent hover:text-white'}`}>
               Venue
             </button>
-            <button onClick={() => toggleInspector('asset')} aria-expanded={inspectorOpen && rightTab === 'asset'} aria-controls="editor-inspector-content"
+            <button onClick={() => toggleInspector('asset')} aria-expanded={inspectorOpen && rightTab === 'asset'} aria-controls="editor-inspector-content" data-tour="layout-tab-asset"
               className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${inspectorOpen && rightTab === 'asset' ? 'text-white border-white' : 'text-white/70 border-transparent hover:text-white'}`}>
               Asset
             </button>
-            <button onClick={() => toggleInspector('properties')} aria-expanded={inspectorOpen && rightTab === 'properties'} aria-controls="editor-inspector-content"
+            <button onClick={() => toggleInspector('properties')} aria-expanded={inspectorOpen && rightTab === 'properties'} aria-controls="editor-inspector-content" data-tour="layout-tab-properties"
               className={`flex-1 text-center py-[13px] text-[12.5px] font-bold cursor-pointer border-b-2 transition-colors ${inspectorOpen && rightTab === 'properties' ? 'text-white border-white' : 'text-white/70 border-transparent hover:text-white'}`}>
               Properties
             </button>
@@ -2185,7 +2197,6 @@ export default function LayoutEditor() {
           <div id="editor-inspector-content" hidden={!inspectorOpen} inert={!inspectorOpen} className={inspectorOpen ? "flex flex-1 flex-col min-h-0" : "hidden"}>
           {/* VENUE TAB */}
           {rightTab==='venue'&&<>
-            {resolvedGeometry.limitations.length>0&&<div className="mx-4 mt-3 text-xs text-venflo-text-soft">{resolvedGeometry.limitations.map(line=><p key={line}>{line}</p>)}</div>}
             {venue.panel}
           </>}
 
@@ -2381,7 +2392,7 @@ export default function LayoutEditor() {
       {/* Floating AI Layout Assistant: the preview buttons live in one place
           now, so the Asset tab stays a catalogue and the assistant can keep its
           transcript while the panel is closed. */}
-      <DraggableFloatingWidget storageKey="venflo:chat-pos:layout" isOpen={assetMode === 'ai'}>
+      <DraggableFloatingWidget storageKey="venflo:chat-pos:layout" isOpen={assetMode === 'ai'} tourId="layout-assistant">
         {assetMode !== 'ai' && (
           <button
             type="button"
@@ -2479,6 +2490,7 @@ export default function LayoutEditor() {
         />
       )}
       </div>
+      {venue.tour?.node}
       {editorLoad.blocked&&<EditorLoadingScreen projectName={project.Proj_Name} phase={editorLoad.phase} error={editorLoad.error} onRetry={editorLoad.retry}/>}
     </div>
   );

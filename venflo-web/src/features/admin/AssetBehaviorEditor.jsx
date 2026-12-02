@@ -1,6 +1,9 @@
 import { readBehavior } from '../../utils/assetBehavior';
+import { IconChevronDown } from '../../components/icons/Icons';
 
 const INPUT = 'w-full px-3 py-2 border border-venflo-border rounded-lg text-[13px] outline-none focus:ring-2 focus:ring-venflo-blue';
+const SELECT = `${INPUT} appearance-none pr-9`;
+const SELECT_CHEVRON = 'pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-venflo-text-soft';
 
 export default function AssetBehaviorEditor({ value, onChange }) {
   const rules = readBehavior(value);
@@ -28,24 +31,30 @@ export default function AssetBehaviorEditor({ value, onChange }) {
   return (
     <div className="border border-venflo-border rounded-lg p-4 space-y-3">
       <label htmlFor="asset-behavior" className="block text-[11px] font-bold text-venflo-text-soft uppercase tracking-wider">Simulation behavior</label>
-      <select id="asset-behavior" className={INPUT} value={known ? role : 'existing'} onChange={event => changeRole(event.target.value)}>
-        <option value="barrier">Obstacle only</option>
-        <option value="seating">Seating</option>
-        <option value="queue">Service queue</option>
-        <option value="dwell">Exhibition / browsing</option>
-        <option value="attract">Stage / gathering</option>
-        <option value="">Legacy automatic (from name)</option>
-        {!known && <option value="existing">Keep existing behavior</option>}
-      </select>
+      <div className="relative">
+        <select id="asset-behavior" className={SELECT} value={known ? role : 'existing'} onChange={event => changeRole(event.target.value)}>
+          <option value="barrier">Obstacle only</option>
+          <option value="seating">Seating</option>
+          <option value="queue">Service queue</option>
+          <option value="dwell">Exhibition / browsing</option>
+          <option value="attract">Stage / gathering</option>
+          <option value="">Legacy automatic (from name)</option>
+          {!known && <option value="existing">Keep existing behavior</option>}
+        </select>
+        <IconChevronDown size={10} className={SELECT_CHEVRON} />
+      </div>
       {role === 'seating' && <div className="grid grid-cols-2 gap-4">
         {numberField('Seats per asset', 'seats', 1, 1, 40)}
         {numberField('Seat offset (m)', 'seat_radius', 0.55, 0.2, 2, 0.05)}
       </div>}
       {role === 'queue' && <div className="grid grid-cols-2 gap-4">
         <label className="block text-[12px] font-semibold text-venflo-text-soft">Queue area
-          <select aria-label="Queue area" className={`${INPUT} mt-1.5`} value={rules.zone || 'registration'} onChange={event => update({ zone: event.target.value })}>
-            <option value="registration">Registration</option><option value="food">Food service</option>
-          </select>
+          <div className="relative mt-1.5">
+            <select aria-label="Queue area" className={SELECT} value={rules.zone || 'registration'} onChange={event => update({ zone: event.target.value })}>
+              <option value="registration">Registration</option><option value="food">Food service</option>
+            </select>
+            <IconChevronDown size={10} className={SELECT_CHEVRON} />
+          </div>
         </label>
         {numberField('Service time (seconds)', 'service_s', rules.zone === 'food' ? 12 : 10, 1, 120)}
       </div>}

@@ -76,14 +76,15 @@ export default function BlueprintDraftEditor({ projectId, sourceDraft, onSaved, 
       </div>
     </div>
     {saveError && <p role="alert" className="border-b border-venflo-red/25 bg-venflo-red-tint px-4 py-2 text-sm text-venflo-red">{saveError}</p>}
-    <div className="grid lg:grid-cols-[minmax(0,1fr)_320px]">
-      <div ref={wrapRef} className="min-w-0 bg-[#F5F7FA]">
+      <div className="grid lg:grid-cols-[minmax(0,1fr)_320px]">
+      <div ref={wrapRef} className="relative min-w-0 bg-[#F5F7FA]">
         {size.width > 0 && <Stage ref={stageRef} width={size.width} height={size.height}
           onClick={controller.click} onTap={controller.click} onMouseMove={controller.pointerMove} onTouchMove={controller.pointerMove}>
           <Layer><Group x={x} y={y} scaleX={zoom / 100} scaleY={zoom / 100}>{controller.scene}</Group></Layer>
         </Stage>}
+        {controller.overlays}
       </div>
-      <div className="h-[570px] overflow-y-auto border-t border-venflo-border lg:border-l lg:border-t-0">{controller.panel}</div>
+      <div className="flex h-[570px] flex-col overflow-hidden border-t border-venflo-border lg:border-l lg:border-t-0">{controller.panel}</div>
     </div>
   </section>;
 }

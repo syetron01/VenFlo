@@ -6,6 +6,8 @@ import { shareApi } from '../../api/endpoints';
 import { renderEntrancePoster } from './poster';
 import Alert from '../../components/Alert';
 import { toast } from '../../utils/toast';
+import { TourButton } from '../../components/GuidedTour';
+import { SHARE_TOUR_STEPS } from '../planner/screenTours';
 
 /**
  * Share Layout — planner side.
@@ -241,6 +243,7 @@ export default function ShareBrief() {
               {link ? 'LIVE' : 'NOT PUBLISHED'}
             </span>
           )}
+          <TourButton steps={SHARE_TOUR_STEPS} />
         </div>
         <p className="mt-2 max-w-[820px] text-[13px] leading-relaxed text-venflo-text-soft">
           Share the floor plan of {venueName} by link or QR code. Reviewers — clients, venue
@@ -274,7 +277,7 @@ export default function ShareBrief() {
           <div className="mt-6 h-9 w-48 animate-pulse rounded bg-venflo-gray-100" />
         </div>
       ) : !link ? (
-        <section className="rounded-xl border border-venflo-border bg-white p-6">
+        <section className="rounded-xl border border-venflo-border bg-white p-6" data-tour="share-publish">
           <h2 className="text-[15px] font-bold text-venflo-gray-900">Publish the share layout</h2>
           <p className="mt-1 max-w-xl text-[13px] leading-relaxed text-venflo-text-soft">
             Publishing creates one public link and the printable poster that carries it. Nobody can
@@ -290,6 +293,7 @@ export default function ShareBrief() {
 
           <button
             onClick={generate}
+            data-tour="share-publish-btn"
             disabled={busy || (usePasscode && !isValidPasscode(passcode))}
             className="mt-6 rounded-lg bg-venflo-blue px-6 py-2.5 text-[13px] font-bold text-white transition-colors hover:bg-venflo-blue-light disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -304,7 +308,7 @@ export default function ShareBrief() {
       ) : (
         <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[1fr_340px]">
           <div className="space-y-5">
-            <section className="rounded-[18px] border border-venflo-border bg-white px-6 py-5">
+            <section className="rounded-[18px] border border-venflo-border bg-white px-6 py-5" data-tour="share-link">
               <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                 <h2 className="text-[15px] font-bold text-venflo-gray-900">Public link</h2>
                 <p className="text-[11.5px] text-venflo-text-soft">
@@ -323,6 +327,7 @@ export default function ShareBrief() {
                 />
                 <button
                   onClick={copy}
+                  data-tour="share-copy"
                   className="h-[46px] shrink-0 rounded-lg bg-venflo-blue px-5 text-[12.5px] font-bold text-white transition-colors hover:bg-venflo-blue-light focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue focus-visible:ring-offset-2"
                 >
                   Copy
@@ -357,6 +362,7 @@ export default function ShareBrief() {
                 href={shareUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                data-tour="share-preview"
                 className="mt-3 inline-block text-[12.5px] font-semibold text-venflo-blue hover:underline"
               >
                 Open what viewers see ↗
@@ -417,7 +423,7 @@ export default function ShareBrief() {
             </section>
 
             {/* Both actions break every printed copy, so neither is one click. */}
-            <section className="rounded-[18px] border border-venflo-border bg-white px-6 py-5">
+            <section className="rounded-[18px] border border-venflo-border bg-white px-6 py-5" data-tour="share-code">
               <h2 className="text-[15px] font-bold text-venflo-gray-900">Manage the code</h2>
 
               {confirming === null && (
@@ -426,6 +432,7 @@ export default function ShareBrief() {
                     <button
                       onClick={() => setConfirming('regenerate')}
                       disabled={busy}
+                      data-tour="share-regenerate"
                       className="h-10 rounded-lg border border-venflo-border px-4 text-[12px] font-semibold text-venflo-text hover:bg-venflo-gray-50 disabled:opacity-50"
                     >
                       Generate a new code
@@ -437,6 +444,7 @@ export default function ShareBrief() {
                         setConfirming('passcode');
                       }}
                       disabled={busy}
+                      data-tour="share-passcode"
                       className="h-10 rounded-lg border border-venflo-border px-4 text-[12px] font-semibold text-venflo-text hover:bg-venflo-gray-50 disabled:opacity-50"
                     >
                       Change passcode
@@ -444,6 +452,7 @@ export default function ShareBrief() {
                     <button
                       onClick={() => setConfirming('revoke')}
                       disabled={busy}
+                      data-tour="share-revoke"
                       className="h-10 rounded-lg border border-venflo-red/30 px-4 text-[12px] font-semibold text-venflo-red hover:bg-venflo-red-tint disabled:opacity-50"
                     >
                       Revoke
@@ -546,6 +555,7 @@ export default function ShareBrief() {
               href={posterUrl || '#'}
               download={`venflo-share-layout-poster-${id}.png`}
               aria-disabled={!posterUrl}
+              data-tour="share-poster"
               className={`mt-4 block h-11 rounded-lg px-4 py-3 text-center text-[13px] font-bold text-white transition-colors ${
                 posterUrl ? 'bg-venflo-blue hover:bg-venflo-blue-light' : 'pointer-events-none bg-venflo-gray-300'
               }`}
@@ -556,6 +566,7 @@ export default function ShareBrief() {
               <a
                 href={qrDataUrl}
                 download={`venflo-share-layout-qr-${id}.png`}
+                data-tour="share-qr"
                 className="mt-3 block text-center text-[12.5px] font-semibold text-venflo-blue hover:underline"
               >
                 Download the QR code on its own

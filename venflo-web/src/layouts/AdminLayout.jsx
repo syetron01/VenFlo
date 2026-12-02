@@ -5,6 +5,7 @@ import { logout, fetchUsers } from '../store/authSlice';
 import { fetchLogs, fetchAdminSettings, fetchPlatformHealth, fetchGeminiUsage } from '../store/adminSlice';
 import { fetchRules } from '../store/complianceSlice';
 import AdminSidebar from './AdminSidebar';
+import SystemTour from '../features/onboarding/SystemTour';
 
 const SIDEBAR_KEY = 'venflo-admin-sidebar-collapsed';
 
@@ -117,6 +118,7 @@ export default function AdminLayout() {
           <Outlet />
         </main>
       </div>
+      <SystemTour role="admin" />
     </div>
   );
 }

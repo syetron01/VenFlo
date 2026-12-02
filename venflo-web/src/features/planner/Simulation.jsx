@@ -19,6 +19,8 @@ import { fetchNotifications } from '../../store/notificationSlice';
 import { geometryBounds, resolveVenueGeometry } from '../../utils/venueGeometry';
 import { runCaveats } from '../../utils/runCaveats';
 import { setSimulationRecording, simulationDebug, startSimulationDebug, summarizeRecording } from './simulationDebug';
+import { TourButton } from '../../components/GuidedTour';
+import { SIMULATION_TOUR_STEPS } from './screenTours';
 import { playbackFrameCount, playbackStepAtTime } from './playbackTimeline';
 import { resizePopulation } from './populationCounts';
 import {
@@ -766,7 +768,8 @@ export default function Simulation() {
           <div className="text-[19px] font-bold text-venflo-text">Simulation</div>
         </div>
         <div className="flex items-center gap-2.5">
-          <Link to={`/planner/projects/${id}/heatmap`} className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-venflo-blue-light">
+          <TourButton steps={SIMULATION_TOUR_STEPS} />
+          <Link to={`/planner/projects/${id}/heatmap`} data-tour="simulation-next" className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-venflo-blue-light">
             Continue to Heat Map
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2 6h8M6 2l4 4-4 4" stroke="white" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
           </Link>
@@ -774,9 +777,9 @@ export default function Simulation() {
       </div>
 
       {/* ===== EVENT BAR ===== */}
-      <div className="bg-white border border-venflo-border rounded-xl px-4 py-2.5 flex items-center justify-between mb-3.5 flex-wrap gap-3.5">
+      <div className="bg-white border border-venflo-border rounded-xl px-4 py-2.5 flex items-center justify-between mb-3.5 flex-wrap gap-3.5" data-tour="simulation-toolbar">
         <div className="flex items-center gap-3.5 flex-wrap min-w-0">
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5" data-tour="simulation-scenario">
             <label htmlFor="sim-scenario-select" className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase shrink-0">Scenario</label>
             <select id="sim-scenario-select" value={scenarioName || ''} onChange={(e) => applyScenario(e.target.value)} disabled={scenarios.length === 0 || isRunning} className="border border-venflo-border rounded-lg px-2.5 py-1.5 text-[12.5px] font-semibold text-venflo-text bg-white min-w-[210px] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-venflo-blue">
               {scenarios.length === 0 && <option value="">{isFree ? 'Premium scenarios' : 'Loading scenarios…'}</option>}
@@ -812,7 +815,7 @@ export default function Simulation() {
         {/* FLOOR PANEL (flex-1) */}
         <div className="flex-1 flex flex-col gap-3.5 min-w-0">
           {/* Canvas */}
-          <div ref={canvasContainerRef} aria-label="Simulation canvas" aria-busy={isRunning} className="bg-white border border-venflo-border rounded-xl relative overflow-hidden flex-1" style={{ minHeight: '540px' }}>
+          <div ref={canvasContainerRef} aria-label="Simulation canvas" data-tour="simulation-canvas" aria-busy={isRunning} className="bg-white border border-venflo-border rounded-xl relative overflow-hidden flex-1" style={{ minHeight: '540px' }}>
             <div className="absolute inset-0" style={{
               backgroundImage: 'linear-gradient(rgba(26,43,109,0.07) 1px, transparent 1px), linear-gradient(90deg, rgba(26,43,109,0.07) 1px, transparent 1px)',
               backgroundSize: '24px 24px',
@@ -890,7 +893,7 @@ export default function Simulation() {
           </div>
 
           {/* Playback — one phase's recorded run, not an agenda for the day */}
-          <div className="bg-white border border-venflo-border rounded-xl px-4 py-3.5">
+          <div className="bg-white border border-venflo-border rounded-xl px-4 py-3.5" data-tour="simulation-playback">
             {runError && (
               <div role="alert" className="mb-3 rounded-lg border border-[#F3D3D3] bg-venflo-red-tint p-3 text-xs text-venflo-red leading-relaxed">
                 <p>{runError}</p>
@@ -986,7 +989,7 @@ export default function Simulation() {
             </div>
 
             {/* Transport controls & Playback Rate in one clean bar */}
-            <div className="mt-3 pt-3 border-t border-venflo-border flex flex-wrap items-center justify-between gap-3">
+            <div className="mt-3 pt-3 border-t border-venflo-border flex flex-wrap items-center justify-between gap-3" data-tour="simulation-transport">
               <div className="flex items-center gap-2">
                 <button disabled={!run || isRunning} onClick={() => { simulationDebug('playback.reset', { runId: preparedRunId, from: stepIndex }); setPlaying(false); setStepIndex(0); setPlayheadSeconds(null); }} className="w-9 h-9 rounded-lg border border-venflo-border bg-white flex items-center justify-center cursor-pointer text-venflo-text hover:bg-[#F7F8FC] disabled:opacity-40 disabled:cursor-not-allowed" title="Reset">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M4 12a8 8 0 118 8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/><path d="M4 6v6h6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
@@ -1033,7 +1036,7 @@ export default function Simulation() {
         </div>
 
         {/* RIGHT: EVENT CONFIG PANEL (340px, sticky so scrolling to Playback never leaves an empty column) */}
-        <div className="w-full xl:w-[340px] xl:min-w-[340px] xl:sticky xl:top-4 xl:max-h-[calc(100vh-32px)] bg-white border border-venflo-border rounded-xl flex flex-col overflow-hidden">
+        <div className="w-full xl:w-[340px] xl:min-w-[340px] xl:sticky xl:top-4 xl:max-h-[calc(100vh-32px)] bg-white border border-venflo-border rounded-xl flex flex-col overflow-hidden" data-tour="simulation-setup">
           <div className="px-4 py-3 border-b border-venflo-border flex items-center justify-between gap-2 shrink-0">
             <div className="text-[13px] font-bold text-venflo-text truncate">Event Config</div>
             {currentScenario && (
@@ -1059,7 +1062,7 @@ export default function Simulation() {
                 <div className="rounded-xl border border-venflo-border bg-venflo-bg/50 p-3 space-y-3">
                   <p className="text-[11px] text-venflo-text-soft leading-relaxed">{currentScenario.note}</p>
 
-                  <div className="pt-2.5 border-t border-venflo-border/70">
+                  <div className="pt-2.5 border-t border-venflo-border/70" data-tour="simulation-population">
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <label htmlFor="sim-population" className="text-[11px] font-bold text-venflo-text">People in this run</label>
                       <div className="flex items-center gap-1.5 text-[10px] font-semibold text-venflo-text-soft">
@@ -1281,7 +1284,7 @@ export default function Simulation() {
                 {configMessage}
               </p>
             )}
-            <button type="button" onClick={handleRun}
+            <button type="button" onClick={handleRun} data-tour="simulation-run"
               disabled={isFree || !currentScenario || !configValid || isRunning || layoutBlocked || checkingLayout}
               aria-describedby={[configMessage && 'simulation-config-message', readiness && 'simulation-readiness'].filter(Boolean).join(' ') || undefined}
               className="w-full rounded-xl bg-venflo-blue border border-venflo-blue py-3 text-[13px] font-bold text-white flex items-center justify-center gap-2 shadow-sm hover:bg-venflo-blue-light cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue transition-colors">
@@ -1292,7 +1295,7 @@ export default function Simulation() {
               )}
               {isFree ? 'Run Simulation (Premium)' : isRunning ? 'Preparing simulation…' : 'Run Simulation'}
             </button>
-            <button disabled={isRunning || !run} onClick={clearCrowd} className="w-full bg-venflo-red-tint border border-[#F3D3D3] rounded-lg py-2 text-[12px] font-bold text-venflo-red cursor-pointer flex items-center justify-center gap-[7px] hover:bg-[#FADEDE] disabled:opacity-40 disabled:cursor-not-allowed">
+            <button disabled={isRunning || !run} onClick={clearCrowd} data-tour="simulation-clear" className="w-full bg-venflo-red-tint border border-[#F3D3D3] rounded-lg py-2 text-[12px] font-bold text-venflo-red cursor-pointer flex items-center justify-center gap-[7px] hover:bg-[#FADEDE] disabled:opacity-40 disabled:cursor-not-allowed">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
               Clear Active Crowd
             </button>

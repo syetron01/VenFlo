@@ -17,6 +17,7 @@ export default function FlowSnapshotCanvas({
   heatmapOn = true,
   layout = null,
   preview = false,
+  tourId = null,
   // Opening the bottleneck's zone detail. The marker is the affordance, so it
   // has to be clickable — it rendered with `listening={false}` and a click did
   // nothing at all.
@@ -128,7 +129,7 @@ export default function FlowSnapshotCanvas({
   }, [heatmapSurface]);
 
   return (
-    <div ref={canvasContainerRef} className="flex-1 min-w-0 min-h-[440px] h-full bg-white border border-venflo-border rounded-xl relative overflow-hidden">
+    <div ref={canvasContainerRef} data-tour={tourId || undefined} className="flex-1 min-w-0 min-h-[440px] h-full bg-white border border-venflo-border rounded-xl relative overflow-hidden">
       <div className="absolute top-3.5 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1.5 rounded-full border border-venflo-border bg-white/90 px-3 py-1 text-[11px] font-semibold text-venflo-text shadow-xs whitespace-nowrap pointer-events-none">
         <span className="h-2 w-2 rounded-full bg-venflo-blue" aria-hidden="true" />
         <span>{project?.Proj_Name || project?.Proj_VenueName || 'Floor Plan'}</span>

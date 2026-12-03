@@ -346,10 +346,22 @@ def _subject(text):
     return _VERB_LEAD.sub("", head.strip()).strip()
 
 
-def resolve_asset(text):
-    """Library asset name a phrase refers to, or None."""
+def resolve_asset(text, assets_by_name=None):
+    """Library asset name a phrase refers to, or None.
+
+    Matches live `assets_by_name` keys (exact case-insensitive, then longest
+    word-bounded substring) before falling back to hardcoded `ASSET_ALIASES`.
+    """
+    lower = (text or "").strip().lower()
+    if assets_by_name and lower:
+        for name in assets_by_name:
+            if name and name.lower() == lower:
+                return name
+        for name in sorted(assets_by_name, key=lambda n: len(n or ""), reverse=True):
+            if name and re.search(rf"(?<!\w){re.escape(name.lower())}(?!\w)", lower):
+                return name
     for pattern, name in ASSET_ALIASES:
-        if re.search(pattern, text):
+        if re.search(pattern, lower):
             return name
     return None
 
@@ -382,7 +394,7 @@ def _guests(text):
     return None
 
 
-def parse_location(text, focus=None):
+def parse_location(text, focus=None, assets_by_name=None):
     """Where the planner pointed, in the grammar's terms.
 
     A bare "here" with nothing selected on the plan yields a point with no
@@ -402,7 +414,7 @@ def parse_location(text, focus=None):
         for pattern, door in DOOR_ALIASES:
             if re.search(pattern, phrase):
                 return {"kind": "door", "door": door}
-        target = resolve_asset(phrase)
+        target = resolve_asset(phrase, assets_by_name=assets_by_name)
         if target:
             return {"kind": "near", "target": target}
 
@@ -500,13 +512,13 @@ def _parse_rename(raw_original):
     return None, None
 
 
-def _parse_replace_assets(raw):
+def _parse_replace_assets(raw, assets_by_name=None):
     """Extract (source_asset, target_asset) from 'replace X with Y'."""
     m = re.search(r"\b(?:replace|swap|switch|convert)\s+(.+?)\s+(?:with|to|for|into)\s+(.+)$", raw)
     if not m:
         return None, None
-    src = resolve_asset(_ROOM_WORD.sub(" ", m.group(1)))
-    dst = resolve_asset(_ROOM_WORD.sub(" ", m.group(2)))
+    src = resolve_asset(_ROOM_WORD.sub(" ", m.group(1)), assets_by_name=assets_by_name)
+    dst = resolve_asset(_ROOM_WORD.sub(" ", m.group(2)), assets_by_name=assets_by_name)
     return src, dst
 
 
@@ -614,7 +626,7 @@ def _parse_edit_room(raw, subject="", issue=None):
     return None
 
 
-def parse_command(text, focus=None, previous=None):
+def parse_command(text, focus=None, previous=None, assets_by_name=None):
     """Deterministic parse. Always returns a command in the grammar.
 
     `focus` is the point the planner clicked on the plan, if any. `previous` is
@@ -637,13 +649,16 @@ def parse_command(text, focus=None, previous=None):
     # None of the venue nouns is a library asset, so removing them before the
     # lookup is safe — "add a rectangular table" and "add exhibition booths"
     # name no venue and are untouched.
-    asset = resolve_asset(_ROOM_WORD.sub(" ", _SET_ROOM_PHRASE.sub(" ", subject)))
+    asset = resolve_asset(
+        _ROOM_WORD.sub(" ", _SET_ROOM_PHRASE.sub(" ", subject)),
+        assets_by_name=assets_by_name,
+    )
     guests = _guests(raw)
     # A stated headcount is not a quantity of furniture: "seat 150 guests" asks
     # for as many tables as that needs, not for 150 tables.
     requested = None if guests else _count(subject)
     count = min(requested, MAX_PER_TURN) if requested else None
-    location = parse_location(raw, focus)
+    location = parse_location(raw, focus, assets_by_name=assets_by_name)
     issue = _parse_issue(raw, location)
 
     size = _room_size(raw)
@@ -674,7 +689,7 @@ def parse_command(text, focus=None, previous=None):
         action = "set_room"
     elif re.search(_REPLACE, raw) and not _ROOM_WORD.search(raw):
         action = "replace"
-        src_a, dst_a = _parse_replace_assets(raw)
+        src_a, dst_a = _parse_replace_assets(raw, assets_by_name=assets_by_name)
         if src_a:
             asset = src_a
         target_asset = dst_a
@@ -683,7 +698,7 @@ def parse_command(text, focus=None, previous=None):
         rn_target, new_label = _parse_rename(text)
         if rn_target:
             target_label = rn_target
-            resolved_rn = resolve_asset(_ROOM_WORD.sub(" ", rn_target.lower()))
+            resolved_rn = resolve_asset(_ROOM_WORD.sub(" ", rn_target.lower()), assets_by_name=assets_by_name)
             if resolved_rn and not asset:
                 asset = resolved_rn
     elif re.search(_ROTATE, raw):
@@ -805,7 +820,7 @@ def split_requests(text):
     return [p for p in (c.strip(" .") for c in _CLAUSE_SPLIT.split(text or "")) if p]
 
 
-def parse_requests(text, focus=None, previous=None):
+def parse_requests(text, focus=None, previous=None, assets_by_name=None):
     """Deterministic parse of every instruction in one message.
 
     Always returns a non-empty list, so a caller can treat one request and six
@@ -822,11 +837,11 @@ def parse_requests(text, focus=None, previous=None):
     raw = (text or "").strip()
     clauses = split_requests(raw)
     if len(clauses) < 2:
-        return [parse_command(raw, focus=focus, previous=previous)]
+        return [parse_command(raw, focus=focus, previous=previous, assets_by_name=assets_by_name)]
 
     groups, buf = [], clauses[0]
     for clause in clauses[1:]:
-        probe = parse_command(clause, focus=focus)
+        probe = parse_command(clause, focus=focus, assets_by_name=assets_by_name)
         # No action and no subject: this qualifies the previous clause rather
         # than asking for anything of its own.
         if probe["action"] == "unknown" and not probe["asset"]:
@@ -838,7 +853,7 @@ def parse_requests(text, focus=None, previous=None):
 
     out, prev = [], previous
     for group in groups[:MAX_COMMANDS]:
-        cmd = parse_command(group, focus=focus, previous=prev)
+        cmd = parse_command(group, focus=focus, previous=prev, assets_by_name=assets_by_name)
         # "Add 4 tables and 2 chairs" — the second clause names a subject but
         # no verb, because the verb was written once for both. Inheriting the
         # action is confined to compound messages: a standalone "2 chairs"

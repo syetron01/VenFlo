@@ -445,7 +445,7 @@ async def assistant_chat(
         body.message, session, assets, llm_payload=llm_turn
     )
 
-    fallbacks = parse_requests(body.message, focus=focus, previous=body.previous)
+    fallbacks = parse_requests(body.message, focus=focus, previous=body.previous, assets_by_name=assets)
     intents, understood_by = _read_intents(body.message, proposed, fallbacks)
     if turn_info.get("used_gemini"):
         understood_by = "gemini"

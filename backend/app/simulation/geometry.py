@@ -117,6 +117,40 @@ def exit_stage_regions(door, w, h, walkable, agent_radius=0.25):
     return regions, bool(intervals) or not regions
 
 
+def body_clear_exit_connectivity(walkable, exit_regions, agent_radius=0.25, min_area=0.05):
+    """Verify every body-clear walkable component can reach at least one usable exit.
+
+    Eroding `walkable` by `agent_radius` pinches off gaps narrower than the
+    agent body diameter (`2 * agent_radius`), catching trapped interior pockets
+    and split room components that un-eroded `walkable.buffer(0)` misses.
+    """
+    if not exit_regions:
+        return {"connected": False, "reason": "no_usable_exits", "trapped_count": 0, "location": None}
+    eroded = walkable.buffer(-agent_radius)
+    if eroded.is_empty:
+        return {"connected": False, "reason": "no_body_clear_space", "trapped_count": 1, "location": None}
+    components = [
+        part for part in getattr(eroded, "geoms", [eroded])
+        if part.geom_type == "Polygon" and not part.is_empty and part.area >= min_area
+    ]
+    if not components:
+        return {"connected": False, "reason": "no_body_clear_space", "trapped_count": 1, "location": None}
+
+    exits_union = unary_union(exit_regions)
+    reachable = [c for c in components if c.buffer(1e-6).intersects(exits_union)]
+    trapped = [c for c in components if not c.buffer(1e-6).intersects(exits_union)]
+    if not reachable or trapped:
+        target = max(trapped or components, key=lambda c: c.area)
+        pt = target.representative_point()
+        return {
+            "connected": False,
+            "reason": "trapped_area" if reachable else "no_reachable_exit",
+            "trapped_count": len(trapped) if reachable else len(components),
+            "location": {"x": round(float(pt.x), 2), "y": round(float(pt.y), 2)},
+        }
+    return {"connected": True, "reason": None, "trapped_count": 0, "location": None}
+
+
 def _edge_region(door, near, far, trim):
     x0, y0, x1, y1 = door["segment"]
     length = math.hypot(x1 - x0, y1 - y0)

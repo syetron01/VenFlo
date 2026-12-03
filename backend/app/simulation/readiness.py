@@ -2,7 +2,8 @@
 
 from shapely.geometry import Polygon
 
-from app.simulation.geometry import (build_walkable_geometry, door_approach,
+from app.simulation.geometry import (body_clear_exit_connectivity,
+                                     build_walkable_geometry, door_approach,
                                      exit_stage_regions)
 from app.simulation.quality import SimulationGeometryError
 from app.venue_geometry import simulation_placements, placement_polygon, enrich_opening, opening_center
@@ -22,11 +23,15 @@ def layout_readiness(inputs, resolved, corners):
     try:
         walkable, _ = build_walkable_geometry(w, h, placements, corners, inputs.get("boundary"))
         door_states = []
+        usable_regions = []
         for door in doors:
             regions, obstructed = exit_stage_regions(door, w, h, walkable)
             approach = door_approach(door, w, h)
             affected = [p for p in placements if placement_polygon(p).intersection(approach).area > 1e-10]
             door_states.append((door, bool(regions), obstructed, affected))
+            if regions:
+                usable_regions.extend(regions)
+        connectivity = body_clear_exit_connectivity(walkable, usable_regions) if usable_regions else None
     except SimulationGeometryError as exc:
         issue = {"code": "invalid_walkable_area", "title": "The walkable area needs attention",
                  "message": str(exc), "action": "Review the obstacles and leave a connected walkable area.",
@@ -68,6 +73,24 @@ def layout_readiness(inputs, resolved, corners):
                 "location": dict(zip(("x", "y"), opening_center(door, w, h))),
             }
             (blockers if (not available and (is_entrance or not usable)) else warnings).append(issue)
+        if connectivity is not None and not connectivity["connected"]:
+            connectivity_issue = {
+                "code": "trapped_walkable_area",
+                "title": "Blocked crowd route to exit",
+                "message": (
+                    "Narrow obstacle gaps (< 0.50 m) or enclosed obstacles trap part of the layout "
+                    "without a body-clear route to a usable exit."
+                    if connectivity["reason"] == "trapped_area"
+                    else "Obstacles block all body-clear routes to the usable exits."
+                    if connectivity["reason"] == "no_reachable_exit"
+                    else "The layout does not leave enough body-clear walkable space (>= 0.50 m wide) for agents."
+                ),
+                "action": "Widen passages between obstacles to at least 0.50 m so attendees can reach an exit.",
+                "asset_ids": [],
+            }
+            if connectivity["location"] is not None:
+                connectivity_issue["location"] = connectivity["location"]
+            blockers.append(connectivity_issue)
         result[scenario] = {"ready": not blockers, "blockers": blockers,
                             "warnings": warnings, "usable_exit_count": usable}
     return result

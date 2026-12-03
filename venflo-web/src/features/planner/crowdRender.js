@@ -307,73 +307,12 @@ export function computeProximityTints(pointsM, contactDistM = CONTACT_DIST_M, ne
 }
 
 /**
- * Render glassy green orbs with directional blue (near contact) and light-red (contact) edge glows.
+ * Render simple static green circles for each person.
  */
-export function drawGlassyCrowd(ctx, coordsPx, radiusPx, tints) {
+export function drawGlassyCrowd(ctx, coordsPx, radiusPx) {
   const count = Math.floor(coordsPx.length / 2);
   if (!count) return;
 
-  // 1. Base glassy green orb for every person
-  for (let i = 0; i < count; i++) {
-    const x = coordsPx[i * 2];
-    const y = coordsPx[i * 2 + 1];
-    const grad = ctx.createRadialGradient(
-      x - radiusPx * 0.3,
-      y - radiusPx * 0.3,
-      radiusPx * 0.08,
-      x,
-      y,
-      radiusPx
-    );
-    grad.addColorStop(0, 'rgba(167, 243, 208, 0.95)');
-    grad.addColorStop(0.55, 'rgba(16, 185, 129, 0.78)');
-    grad.addColorStop(1, 'rgba(5, 150, 105, 0.88)');
-
-    ctx.beginPath();
-    ctx.arc(x, y, radiusPx, 0, Math.PI * 2);
-    ctx.fillStyle = grad;
-    ctx.fill();
-
-    const tint = tints?.[i];
-    if (tint) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(x, y, radiusPx, 0, Math.PI * 2);
-      ctx.clip();
-
-      if (tint.near) {
-        for (let k = 0; k < tint.near.length; k++) {
-          const theta = tint.near[k];
-          const gx = x + Math.cos(theta) * radiusPx * 0.6;
-          const gy = y + Math.sin(theta) * radiusPx * 0.6;
-          const nGrad = ctx.createRadialGradient(gx, gy, 0, gx, gy, radiusPx * 0.95);
-          nGrad.addColorStop(0, 'rgba(59, 130, 246, 0.95)');
-          nGrad.addColorStop(0.65, 'rgba(59, 130, 246, 0.45)');
-          nGrad.addColorStop(1, 'rgba(59, 130, 246, 0)');
-          ctx.fillStyle = nGrad;
-          ctx.fillRect(x - radiusPx, y - radiusPx, radiusPx * 2, radiusPx * 2);
-        }
-      }
-
-      if (tint.contact) {
-        for (let k = 0; k < tint.contact.length; k++) {
-          const theta = tint.contact[k];
-          const gx = x + Math.cos(theta) * radiusPx * 0.6;
-          const gy = y + Math.sin(theta) * radiusPx * 0.6;
-          const cGrad = ctx.createRadialGradient(gx, gy, 0, gx, gy, radiusPx * 0.95);
-          cGrad.addColorStop(0, 'rgba(252, 165, 165, 0.98)');
-          cGrad.addColorStop(0.65, 'rgba(248, 113, 113, 0.55)');
-          cGrad.addColorStop(1, 'rgba(252, 165, 165, 0)');
-          ctx.fillStyle = cGrad;
-          ctx.fillRect(x - radiusPx, y - radiusPx, radiusPx * 2, radiusPx * 2);
-        }
-      }
-
-      ctx.restore();
-    }
-  }
-
-  // 2. Crisp white glassy rim + subtle top-left specular sheen
   ctx.beginPath();
   for (let i = 0; i < count; i++) {
     const x = coordsPx[i * 2];
@@ -381,19 +320,9 @@ export function drawGlassyCrowd(ctx, coordsPx, radiusPx, tints) {
     ctx.moveTo(x + radiusPx, y);
     ctx.arc(x, y, radiusPx, 0, Math.PI * 2);
   }
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.fillStyle = '#10b981';
+  ctx.fill();
+  ctx.strokeStyle = '#047857';
   ctx.lineWidth = 1;
   ctx.stroke();
-
-  ctx.beginPath();
-  const hlOffset = radiusPx * 0.34;
-  const hlRadius = Math.max(1, radiusPx * 0.24);
-  for (let i = 0; i < count; i++) {
-    const x = coordsPx[i * 2] - hlOffset;
-    const y = coordsPx[i * 2 + 1] - hlOffset;
-    ctx.moveTo(x + hlRadius, y);
-    ctx.arc(x, y, hlRadius, 0, Math.PI * 2);
-  }
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-  ctx.fill();
 }

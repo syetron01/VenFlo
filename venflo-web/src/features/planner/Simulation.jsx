@@ -24,7 +24,7 @@ import { SIMULATION_TOUR_STEPS } from './screenTours';
 import { playbackFrameCount, playbackStepAtTime } from './playbackTimeline';
 import { resizePopulation } from './populationCounts';
 import {
-  buildAssetBoxes, computeProximityTints, drawGlassyCrowd, matchFramePositions, pushOutOfAssets,
+  buildAssetBoxes, drawGlassyCrowd, matchFramePositions, pushOutOfAssets, separatePeople,
 } from './crowdRender';
 import Alert from '../../components/Alert';
 import { toast } from '../../utils/toast';
@@ -746,7 +746,8 @@ export default function Simulation() {
       pointsM[i + 1] = my;
     }
 
-    const tints = computeProximityTints(pointsM);
+    const minDistM = (radius * 2) / Math.max(scale, 1);
+    separatePeople(pointsM, minDistM, assetBoxes, 4);
 
     const coordsPx = new Array(frameA.length);
     for (let i = 0; i < pointsM.length; i += 2) {
@@ -754,7 +755,7 @@ export default function Simulation() {
       coordsPx[i + 1] = pointsM[i + 1] * scale;
     }
 
-    drawGlassyCrowd(ctx, coordsPx, radius, tints);
+    drawGlassyCrowd(ctx, coordsPx, radius);
   };
 
   return (

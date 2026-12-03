@@ -180,3 +180,41 @@ def test_server_blocks_run_when_unresolved_critical_violations_exist(monkeypatch
     assert exc.value.status_code == 422
     assert "unresolved critical compliance violation" in exc.value.detail
     assert "Blocked fire exit clearance" in exc.value.detail
+
+
+def test_narrow_gap_trapped_pocket_blocks_evacuation_even_when_doors_are_clear():
+    # Two barriers across x=10..11 leave only a 0.30m gap (< 0.50m body diameter)
+    # between y=7.0 and y=7.3, so walkable.buffer(0) is one Polygon and both doors
+    # are clear, but the left half (x < 10) has no body-clear route to either exit.
+    inputs = {
+        **deepcopy(INPUTS),
+        "doors": [
+            {"id": "d1", "type": "entrance", "wall": "bottom", "position": 15, "width": 1.2},
+            {"id": "d2", "type": "exit", "wall": "top", "position": 15, "width": 1.2},
+        ],
+        "placements": [
+            {"id": 201, "x": 10.0, "y": 0.0, "w": 1.0, "h": 7.0, "rotation": 0},
+            {"id": 202, "x": 10.0, "y": 7.3, "w": 1.0, "h": 7.7, "rotation": 0},
+        ],
+    }
+    evac = scenarios(inputs)["Evacuation"]
+    assert evac["ready"] is False
+    assert any(b["code"] == "trapped_walkable_area" for b in evac["blockers"])
+
+
+def test_body_clear_passage_allows_evacuation():
+    # Widening the gap to 0.70m (>= 0.50m body diameter) keeps both sides connected.
+    inputs = {
+        **deepcopy(INPUTS),
+        "doors": [
+            {"id": "d1", "type": "entrance", "wall": "bottom", "position": 15, "width": 1.2},
+            {"id": "d2", "type": "exit", "wall": "top", "position": 15, "width": 1.2},
+        ],
+        "placements": [
+            {"id": 201, "x": 10.0, "y": 0.0, "w": 1.0, "h": 7.0, "rotation": 0},
+            {"id": 202, "x": 10.0, "y": 7.7, "w": 1.0, "h": 7.3, "rotation": 0},
+        ],
+    }
+    evac = scenarios(inputs)["Evacuation"]
+    assert evac["ready"] is True
+    assert evac["blockers"] == []

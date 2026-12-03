@@ -134,7 +134,7 @@ def clean_library_asset(val, assets_by_name: dict) -> str | None:
     for k in assets_by_name:
         if k and k.lower() == cleaned.lower():
             return k
-    resolved = resolve_asset(cleaned.lower())
+    resolved = resolve_asset(cleaned.lower(), assets_by_name=assets_by_name)
     if resolved and resolved in assets_by_name:
         return resolved
     return None
@@ -424,7 +424,7 @@ def _extract_event_type_and_noun(text: str) -> tuple[str | None, str | None]:
     return event_type, explicit_noun or default_noun
 
 
-def _extract_attendee_count(text: str, session: dict) -> int | None:
+def _extract_attendee_count(text: str, session: dict, assets_by_name: dict | None = None) -> int | None:
     """Extract an attendee headcount from the planner's message.
 
     Handles both explicit headcounts ("12 officials", "for 20 guests") and
@@ -462,7 +462,7 @@ def _extract_attendee_count(text: str, session: dict) -> int | None:
     m = re.search(r"\b(?:for|seat|seating|accommodate|expecting|around|about)\s+(\d{1,4})\b", lower)
     if m:
         n = int(m.group(1))
-        if 1 <= n <= 5000 and not resolve_asset(lower):
+        if 1 <= n <= 5000 and not resolve_asset(lower, assets_by_name=assets_by_name):
             return n
 
     # 2. Contextual bare number reply when awaiting attendee_count (e.g. "12." or "twelve")
@@ -470,7 +470,7 @@ def _extract_attendee_count(text: str, session: dict) -> int | None:
     has_event = bool(session.get("event_type"))
     if awaiting == "attendee_count" or (has_event and session.get("attendee_count") is None):
         # Ensure the user isn't naming a specific furniture count like "add 4 tables"
-        if not resolve_asset(lower):
+        if not resolve_asset(lower, assets_by_name=assets_by_name):
             m_bare = re.match(
                 r"^\s*(?:around|about|roughly|maybe|there\s+are|we\s+have|it'?s|for)?\s*"
                 r"(\d{1,4})(?:\s*(?:officials?|guests?|people|attendees?|seats?|of\s+them|of\s+us))?[!.?\s]*$",
@@ -497,9 +497,20 @@ def _detect_unavailable_assets(text: str, assets_by_name: dict) -> list[str]:
     lower = raw.lower()
     unavailable = []
 
+    # Strip live library asset names first (longest-first, word-bounded) so
+    # an existing library asset like "Round Table (8 seater)" does not trigger
+    # a false-positive miss against hardcoded ASSET_ALIASES (e.g. "8-seater").
+    remaining = lower
+    for name in sorted((assets_by_name or {}), key=lambda n: len(n or ""), reverse=True):
+        if not name:
+            continue
+        pattern = rf"(?<!\w){re.escape(name.lower())}(?!\w)"
+        if re.search(pattern, remaining):
+            remaining = re.sub(pattern, " ", remaining)
+
     # 1. Check if an alias matched a canonical asset name that is missing from `assets_by_name`
     for pattern, canonical in ASSET_ALIASES:
-        if re.search(pattern, lower):
+        if re.search(pattern, remaining):
             # Ignore generic words if they are part of a venue/event phrase
             if canonical not in (assets_by_name or {}):
                 unavailable.append(canonical)
@@ -547,7 +558,7 @@ def interpret_and_validate_turn(
     lower = raw.lower()
 
     det_event_type, det_noun = _extract_event_type_and_noun(raw)
-    det_count = _extract_attendee_count(raw, session)
+    det_count = _extract_attendee_count(raw, session, assets_by_name=assets_by_name)
     det_seating = _extract_seating_preference(raw, assets_by_name)
     det_unavailable = _detect_unavailable_assets(raw, assets_by_name)
 
@@ -568,7 +579,7 @@ def interpret_and_validate_turn(
         facts = llm_payload.get("facts")
         if isinstance(facts, dict):
             ev = clean_str(facts.get("event_type"))
-            if ev and len(ev) <= 60 and not resolve_asset(ev):
+            if ev and len(ev) <= 60 and not resolve_asset(ev, assets_by_name=assets_by_name):
                 llm_event_type = ev.lower()
                 used_gemini = True
             noun = clean_str(facts.get("attendee_noun"))
@@ -622,7 +633,7 @@ def interpret_and_validate_turn(
             session.get("awaiting_question") in ("attendee_count", "event_type")
             or session.get("event_type")
         )
-        and not resolve_asset(lower)
+        and not resolve_asset(lower, assets_by_name=assets_by_name)
     ):
         turn_kind = "provide_details"
     elif (

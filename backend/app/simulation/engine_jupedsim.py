@@ -516,7 +516,7 @@ def _simulate(inputs, config):
     # are unchanged — while Disperse and Evacuation keep the published defaults
     # so their results stay comparable with earlier runs.
     if scenario in ("Arrival & Settling", "Circulation & Activity"):
-        model = jps.SocialForceModel(body_force=30000, friction=1000)
+        model = jps.SocialForceModel(body_force=60000, friction=2000)
     else:
         model = jps.SocialForceModel()
     sim = jps.Simulation(

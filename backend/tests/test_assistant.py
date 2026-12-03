@@ -1777,6 +1777,23 @@ class TestPowerEditorCapabilities:
         assert parse_command("ikot ang stage 90 degrees")["action"] == "rotate"
         assert parse_command("ilipat ang stage sa front")["action"] == "move"
 
+    def test_live_library_asset_matches_before_hardcoded_aliases(self):
+        from app.assistant.conversation import _detect_unavailable_assets
+        from app.assistant.intent import parse_requests, resolve_asset
+
+        live_assets = {"Round Table (8 seater)": object()}
+        prompt = 'add 1 "Round Table (8 seater)"'
+
+        assert resolve_asset(prompt, assets_by_name=live_assets) == "Round Table (8 seater)"
+        cmds = parse_requests(prompt, assets_by_name=live_assets)
+        assert len(cmds) == 1
+        assert cmds[0]["action"] == "add"
+        assert cmds[0]["asset"] == "Round Table (8 seater)"
+        assert cmds[0]["count"] == 1
+        assert _detect_unavailable_assets(prompt, live_assets) == []
+        # An unavailable noun in the same message is still detected.
+        assert _detect_unavailable_assets('add 1 "Round Table (8 seater)" and 1 projector', live_assets) == ["projector"]
+
 
 
 

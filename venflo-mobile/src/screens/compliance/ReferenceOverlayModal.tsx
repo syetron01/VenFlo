@@ -102,7 +102,8 @@ export default function ReferenceOverlayModal({
 
           {/* Body */}
           <ScrollView
-            className="flex-1 mt-3"
+            className="mt-3"
+            style={{ flexGrow: 0, flexShrink: 1 }}
             contentContainerStyle={{ gap: 12, paddingBottom: 4 }}
             showsVerticalScrollIndicator
             keyboardShouldPersistTaps="handled"

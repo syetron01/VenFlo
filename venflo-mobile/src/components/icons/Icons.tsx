@@ -3,8 +3,10 @@
  * layout rail, canvas toolbar, and assistant glyphs) to react-native-svg.
  * Path data is copied verbatim; `currentColor` becomes the `color` prop.
  */
-import type { StyleProp, ViewStyle } from 'react-native';
+import { Image, type ImageStyle, type StyleProp, type ViewStyle } from 'react-native';
 import Svg, { Circle, Path, Polygon, Rect } from 'react-native-svg';
+
+const brandLogoAsset = require('../../../assets/logo.png');
 
 export interface IconProps {
   size?: number;
@@ -18,12 +20,14 @@ const DEFAULT_COLOR = '#1B1D29';
 /* Brand + shield family                                               */
 /* ------------------------------------------------------------------ */
 
-export function BrandLogo({ size = 24, color = DEFAULT_COLOR, style }: IconProps) {
+export function BrandLogo({ size = 24, style }: IconProps) {
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={style}>
-      <Circle cx={12} cy={12} r={10} stroke={color} strokeWidth={2} />
-      <Polygon points="12,3 14,10 21,10 15,15 17,22 12,17 7,22 9,15 3,10 10,10" fill={color} />
-    </Svg>
+    <Image
+      source={brandLogoAsset}
+      resizeMode="contain"
+      accessibilityElementsHidden
+      style={[{ width: size, height: size }, style as StyleProp<ImageStyle>]}
+    />
   );
 }
 

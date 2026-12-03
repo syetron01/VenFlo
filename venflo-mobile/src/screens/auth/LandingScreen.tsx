@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Image, KeyboardAvoidingView, Platform, ScrollView, TextInput, TouchableOpacity, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -16,8 +16,10 @@ import {
   IconDocument,
   IconGrid,
   IconLayout,
+  IconMenu,
   IconShieldCheck,
   IconUpload,
+  IconX,
 } from '../../components/icons/Icons';
 import { useTheme } from '../../theme/ThemeProvider';
 
@@ -117,6 +119,13 @@ const CONTACT_POINTS = [
   'We will follow up with the right next step.',
 ];
 const EVENT_TYPES = ['Conference', 'Trade exhibition', 'Corporate event', 'Other indoor event'];
+const NAV_LINKS = [
+  { key: 'home', label: 'Home' },
+  { key: 'challenges', label: 'Challenges' },
+  { key: 'how-it-works', label: 'How It Works' },
+  { key: 'pricing', label: 'Pricing' },
+  { key: 'contact', label: 'Contact' },
+] as const;
 
 function Eyebrow({ children, color }: { children: string; color?: string }) {
   return (
@@ -134,12 +143,140 @@ export default function LandingScreen({ navigation }: Props) {
   const { palette } = useTheme();
   const [eventType, setEventType] = useState('');
   const [submitted, setSubmitted] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const scrollRef = useRef<ScrollView>(null);
+  const lightContentYRef = useRef(0);
+  const sectionYRef = useRef<Record<string, number>>({});
+
+  const scrollToSection = (key: string) => {
+    setMenuOpen(false);
+    if (key === 'home') {
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+      return;
+    }
+    const localY = sectionYRef.current[key];
+    if (localY != null) {
+      scrollRef.current?.scrollTo({
+        y: Math.max(0, lightContentYRef.current + localY - 12),
+        animated: true,
+      });
+    }
+  };
 
   return (
     <View className="flex-1 bg-venflo-bg">
       <StatusBar style="light" />
       <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      {/* ---------- Sticky Top Navbar ---------- */}
+      <View
+        style={{
+          backgroundColor: palette.blueDark,
+          paddingTop: insets.top + 8,
+          borderBottomWidth: 1,
+          borderBottomColor: 'rgba(255, 255, 255, 0.1)',
+          zIndex: 20,
+        }}
+      >
+        <View className="flex-row items-center justify-between px-5 pb-3">
+          <TouchableOpacity
+            onPress={() => scrollToSection('home')}
+            accessibilityRole="button"
+            accessibilityLabel="VenFlo home"
+            className="flex-row items-center gap-2.5"
+          >
+            <View className="h-9 w-9 items-center justify-center rounded-[10px] bg-white/10">
+              <BrandLogo size={19} color="#FFFFFF" />
+            </View>
+            <AppText variant="display" className="text-[19px] tracking-[0.02em] text-white">
+              VenFlo
+            </AppText>
+          </TouchableOpacity>
+
+          <View className="flex-row items-center gap-2">
+            <TouchableOpacity
+              onPress={() => {
+                setMenuOpen(false);
+                navigation.navigate('Login');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Get Started"
+              className="flex-row items-center gap-1.5 rounded-full px-3.5 py-2"
+              style={{ backgroundColor: palette.blueTint }}
+            >
+              <AppText variant="body-bold" className="text-[11.5px]" style={{ color: palette.blueDark }}>
+                Get Started
+              </AppText>
+              <IconArrowRight size={13} color={palette.blueDark} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => setMenuOpen((prev) => !prev)}
+              accessibilityRole="button"
+              accessibilityLabel={menuOpen ? 'Close menu' : 'Open menu'}
+              accessibilityState={{ expanded: menuOpen }}
+              className="h-9 w-9 items-center justify-center rounded-[10px] border border-white/15 bg-white/5"
+            >
+              {menuOpen ? <IconX size={17} color="#FFFFFF" /> : <IconMenu size={17} color="#FFFFFF" />}
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {menuOpen ? (
+          <View
+            className="border-t border-white/10 px-5 pb-4 pt-2.5"
+            style={{ backgroundColor: palette.blueDark }}
+          >
+            <View className="gap-1">
+              {NAV_LINKS.map((item) => (
+                <TouchableOpacity
+                  key={item.key}
+                  onPress={() => scrollToSection(item.key)}
+                  accessibilityRole="button"
+                  accessibilityLabel={item.label}
+                  className="rounded-lg px-2.5 py-2.5"
+                >
+                  <AppText variant="body-semibold" className="text-[13.5px] text-white/90">
+                    {item.label}
+                  </AppText>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <View className="mt-3 flex-row gap-2.5 border-t border-white/10 pt-3">
+              <TouchableOpacity
+                onPress={() => {
+                  setMenuOpen(false);
+                  navigation.navigate('Login');
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Sign in"
+                className="flex-1 items-center rounded-full border border-white/25 py-2.5"
+              >
+                <AppText variant="body-semibold" className="text-[12.5px] text-white">
+                  Sign in
+                </AppText>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  setMenuOpen(false);
+                  navigation.navigate('Register');
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Create an account"
+                className="flex-1 items-center rounded-full py-2.5"
+                style={{ backgroundColor: palette.blueTint }}
+              >
+                <AppText variant="body-bold" className="text-[12.5px]" style={{ color: palette.blueDark }}>
+                  Create account
+                </AppText>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : null}
+      </View>
+
       <ScrollView
+        ref={scrollRef}
         className="flex-1"
         contentContainerStyle={{ paddingBottom: 40, backgroundColor: '#F5F6FA' }}
         style={{ backgroundColor: palette.blueDark }}
@@ -149,7 +286,7 @@ export default function LandingScreen({ navigation }: Props) {
         {/* ---------- Hero ---------- */}
         <View
           className="overflow-hidden px-6 pb-12"
-          style={{ backgroundColor: palette.blueDark, paddingTop: insets.top + 18 }}
+          style={{ backgroundColor: palette.blueDark, paddingTop: 18 }}
         >
           <View
             pointerEvents="none"
@@ -166,26 +303,7 @@ export default function LandingScreen({ navigation }: Props) {
             }}
           />
 
-          <View className="flex-row items-center justify-between">
-            <View className="flex-row items-center gap-2.5">
-              <View className="h-9 w-9 items-center justify-center rounded-[10px] bg-white/10">
-                <BrandLogo size={19} color="#FFFFFF" />
-              </View>
-              <AppText variant="display" className="text-[19px] tracking-[0.02em] text-white">
-                VenFlo
-              </AppText>
-            </View>
-            <TouchableOpacity
-              onPress={() => navigation.navigate('Login')}
-              accessibilityRole="button"
-              accessibilityLabel="Sign in"
-              className="rounded-full border border-white/15 bg-white/5 px-3.5 py-2"
-            >
-              <AppText className="text-[11px] font-semibold text-white/80">Sign in</AppText>
-            </TouchableOpacity>
-          </View>
-
-          <View className="mt-10 flex-row items-center gap-2 self-start rounded-full border border-white/15 bg-white/5 px-3 py-1.5">
+          <View className="mt-2 flex-row items-center gap-2 self-start rounded-full border border-white/15 bg-white/5 px-3 py-1.5">
             <View className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: palette.blueTint }} />
             <AppText className="text-[9px] font-semibold uppercase tracking-[0.12em] text-white/70">
               Built for event planners and venue teams
@@ -235,7 +353,12 @@ export default function LandingScreen({ navigation }: Props) {
         </View>
 
         {/* ---------- Light content ---------- */}
-        <View className="rounded-t-[32px] bg-venflo-bg px-5 pb-12 pt-7">
+        <View
+          className="rounded-t-[32px] bg-venflo-bg px-5 pb-12 pt-7"
+          onLayout={(event) => {
+            lightContentYRef.current = event.nativeEvent.layout.y;
+          }}
+        >
           {/* Why VenFlo */}
           <View>
             <Eyebrow color={palette.blue}>Why VenFlo</Eyebrow>
@@ -319,7 +442,12 @@ export default function LandingScreen({ navigation }: Props) {
           </View>
 
           {/* Planning challenges */}
-          <View className="mt-8">
+          <View
+            className="mt-8"
+            onLayout={(event) => {
+              sectionYRef.current.challenges = event.nativeEvent.layout.y;
+            }}
+          >
             <Eyebrow color={palette.blue}>The planning reality</Eyebrow>
             <AppText variant="display" className="mt-2 text-[23px] leading-[28px] text-venflo-blue-dark">
               Every Event Comes with Planning Challenges.
@@ -418,7 +546,12 @@ export default function LandingScreen({ navigation }: Props) {
           </View>
 
           {/* How it works */}
-          <View className="mt-8">
+          <View
+            className="mt-8"
+            onLayout={(event) => {
+              sectionYRef.current['how-it-works'] = event.nativeEvent.layout.y;
+            }}
+          >
             <Eyebrow color={palette.blue}>How it works</Eyebrow>
             <AppText variant="display" className="mt-2 text-[23px] leading-[28px] text-venflo-blue-dark">
               From Venue to Event-Ready in a Few Steps.
@@ -487,7 +620,12 @@ export default function LandingScreen({ navigation }: Props) {
           </View>
 
           {/* Pricing */}
-          <View className="mt-8">
+          <View
+            className="mt-8"
+            onLayout={(event) => {
+              sectionYRef.current.pricing = event.nativeEvent.layout.y;
+            }}
+          >
             <Eyebrow color={palette.blue}>Pricing</Eyebrow>
             <AppText variant="display" className="mt-2 text-[23px] leading-[28px] text-venflo-blue-dark">
               Plans That Grow with Your Events.
@@ -588,7 +726,12 @@ export default function LandingScreen({ navigation }: Props) {
           </View>
 
           {/* Contact */}
-          <View className="mt-8">
+          <View
+            className="mt-8"
+            onLayout={(event) => {
+              sectionYRef.current.contact = event.nativeEvent.layout.y;
+            }}
+          >
             <Eyebrow color={palette.blue}>Contact</Eyebrow>
             <AppText variant="display" className="mt-2 text-[23px] leading-[28px] text-venflo-blue-dark">
               Let's Plan Something Better.
@@ -708,8 +851,15 @@ export default function LandingScreen({ navigation }: Props) {
             <View className="mt-5 flex-row flex-wrap gap-x-10 gap-y-5">
               <View>
                 <AppText className="text-[9px] font-semibold uppercase tracking-[0.12em] text-white/40">Product</AppText>
-                {['Challenges', 'How It Works', 'Contact', 'Pricing'].map((label) => (
-                  <AppText key={label} className="mt-1.5 text-[11px] text-white/70">{label}</AppText>
+                {[
+                  { key: 'challenges', label: 'Challenges' },
+                  { key: 'how-it-works', label: 'How It Works' },
+                  { key: 'pricing', label: 'Pricing' },
+                  { key: 'contact', label: 'Contact' },
+                ].map((item) => (
+                  <TouchableOpacity key={item.key} onPress={() => scrollToSection(item.key)} accessibilityRole="button">
+                    <AppText className="mt-1.5 text-[11px] text-white/70">{item.label}</AppText>
+                  </TouchableOpacity>
                 ))}
               </View>
               <View>

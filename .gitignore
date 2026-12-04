@@ -22,6 +22,7 @@ __pycache__/
 
 # Runtime simulation payloads + generated validation artifacts
 backend/storage/
+backend/logs/
 # Uploaded venue-capture photos. Keyed by project ID, so a dump from one
 # database is meaningless against another; re-capture rather than copy.
 backend/media/

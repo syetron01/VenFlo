@@ -115,6 +115,11 @@ test('mobile client refreshes Firebase ID token only when auth mode is firebase'
     'expo-file-system': { File: class {}, Paths: { cache: '' } },
     'expo/fetch': { fetch: async () => ({}) },
     './config': { API_BASE: 'http://localhost:8000' },
+    '../utils/debugLog': {
+      logDebug: () => {},
+      logErrorAndShip: () => {},
+      registerDebugTokenReader: () => {},
+    },
   });
 
   client.setTokenProvider(async () => 'fresh-mobile-fb-token');

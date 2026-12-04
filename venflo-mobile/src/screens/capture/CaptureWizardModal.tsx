@@ -32,6 +32,7 @@ import {
   IconX,
 } from '../../components/icons/Icons';
 import { useTheme } from '../../theme/ThemeProvider';
+import { logDebug, shipDebugLogs } from '../../utils/debugLog';
 import { triggerSelectionHaptic, triggerSuccessHaptic, triggerWarningHaptic } from './captureNative';
 
 const WALL_TABS: { key: CaptureCornerKey; shortLabel: string }[] = [
@@ -118,6 +119,22 @@ export default function CaptureWizardModal({
 
   // Generated floor plan preview state
   const [generated, setGenerated] = useState<CaptureGenerateResponse | null>(null);
+  const [logStatus, setLogStatus] = useState<'idle' | 'sending' | 'sent' | 'err'>('idle');
+
+  const handleSendLogs = async () => {
+    if (logStatus === 'sending') return;
+    triggerSelectionHaptic();
+    setLogStatus('sending');
+    logDebug('info', 'wizard.manualLogSend', 'User tapped Send Logs in wizard', {
+      projectId,
+      step,
+      calibrateMode,
+      activeCorner,
+    });
+    const res = await shipDebugLogs('manual');
+    setLogStatus(res.ok ? 'sent' : 'err');
+    setTimeout(() => setLogStatus('idle'), 2400);
+  };
 
   const activeCandidate = candidates[candidateIdx] ?? null;
   const activeCorner: CaptureCornerKey =
@@ -368,16 +385,44 @@ export default function CaptureWizardModal({
               </View>
             </View>
 
-            <Pressable
-              onPress={onClose}
-              accessibilityRole="button"
-              accessibilityLabel="Close wizard"
-              hitSlop={8}
-              className="h-8 w-8 items-center justify-center rounded-full"
-              style={{ backgroundColor: 'rgba(255,255,255,0.1)' }}
-            >
-              <IconX size={16} color="#FFFFFF" />
-            </Pressable>
+            <View className="flex-row items-center gap-2">
+              <Pressable
+                onPress={handleSendLogs}
+                disabled={logStatus === 'sending'}
+                accessibilityRole="button"
+                accessibilityLabel="Send diagnostic logs to laptop"
+                className="h-8 items-center justify-center rounded-full px-2.5"
+                style={{
+                  backgroundColor:
+                    logStatus === 'sent'
+                      ? 'rgba(22,163,74,0.34)'
+                      : logStatus === 'err'
+                        ? 'rgba(220,38,38,0.34)'
+                        : 'rgba(255,255,255,0.1)',
+                }}
+              >
+                <AppText variant="body-semibold" className="text-[10.5px] text-white">
+                  {logStatus === 'sending'
+                    ? 'Sending…'
+                    : logStatus === 'sent'
+                      ? 'Logs sent'
+                      : logStatus === 'err'
+                        ? 'Log failed'
+                        : 'Send Logs'}
+                </AppText>
+              </Pressable>
+
+              <Pressable
+                onPress={onClose}
+                accessibilityRole="button"
+                accessibilityLabel="Close wizard"
+                hitSlop={8}
+                className="h-8 w-8 items-center justify-center rounded-full"
+                style={{ backgroundColor: 'rgba(255,255,255,0.1)' }}
+              >
+                <IconX size={16} color="#FFFFFF" />
+              </Pressable>
+            </View>
           </View>
 
           {/* Body */}

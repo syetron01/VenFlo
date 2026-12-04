@@ -3,6 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import QRCode from 'qrcode';
 import { shareApi } from '../../api/endpoints';
+import { isOfflineError, OFFLINE_MESSAGE } from '../../api/client';
 import { renderEntrancePoster } from './poster';
 import Alert from '../../components/Alert';
 import { toast } from '../../utils/toast';
@@ -102,7 +103,7 @@ export default function ShareBrief() {
           ]);
         }
       } catch (err) {
-        if (!cancelled) setError(err.message || 'Could not load sharing status.');
+        if (!cancelled) setError(isOfflineError(err) ? OFFLINE_MESSAGE : (err.message || 'Could not load sharing status.'));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -148,7 +149,7 @@ export default function ShareBrief() {
         ? 'New code generated. Reprint the poster — the previous code no longer works.'
         : 'Share Layout published. Print the poster and post it at the entrance.');
     } catch (err) {
-      setError(err.message || 'Could not generate the link.');
+      setError(isOfflineError(err) ? OFFLINE_MESSAGE : (err.message || 'Could not generate the link.'));
     } finally {
       setBusy(false);
     }
@@ -170,7 +171,7 @@ export default function ShareBrief() {
       setPasscode('');
       showToast('Link revoked. Any printed code is now dead — take the poster down.');
     } catch (err) {
-      setError(err.message || 'Could not revoke the link.');
+      setError(isOfflineError(err) ? OFFLINE_MESSAGE : (err.message || 'Could not revoke the link.'));
     } finally {
       setBusy(false);
     }
@@ -202,7 +203,7 @@ export default function ShareBrief() {
         ? 'Passcode changed. The QR code is unchanged — the old passcode no longer works.'
         : 'Passcode removed. The link is now open to anyone with the URL — the QR code still works.');
     } catch (err) {
-      setError(err.message || 'Could not update the passcode.');
+      setError(isOfflineError(err) ? OFFLINE_MESSAGE : (err.message || 'Could not update the passcode.'));
     } finally {
       setBusy(false);
     }

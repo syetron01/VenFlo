@@ -13,6 +13,7 @@ import { File, Paths } from 'expo-file-system';
 import { fetch as expoFetch } from 'expo/fetch';
 import { API_BASE } from './config';
 import type { ApiError } from './types';
+import { logDebug, logErrorAndShip, registerDebugTokenReader } from '../utils/debugLog';
 
 const TOKEN_KEY = 'venflo_token';
 const AUTH_MODE_KEY = 'venflo_auth_mode';
@@ -49,6 +50,8 @@ export async function getAuthToken(): Promise<string | null> {
   }
   return stored;
 }
+
+registerDebugTokenReader(getAuthToken);
 
 export async function setToken(token: string, mode: 'firebase' | 'session' = 'session'): Promise<void> {
   await Promise.all([
@@ -113,6 +116,8 @@ export async function apiFetch<T = unknown>(path: string, options: FetchOptions 
   const abort = () => controller?.abort();
   if (controller && signal) signal.addEventListener('abort', abort, { once: true });
   const timer = controller ? setTimeout(abort, timeoutMs) : null;
+  const method = (rest.method || 'GET').toUpperCase();
+  const startedAt = Date.now();
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
@@ -122,16 +127,25 @@ export async function apiFetch<T = unknown>(path: string, options: FetchOptions 
       body: body !== undefined ? (isFormData ? (body as FormData) : JSON.stringify(body)) : undefined,
     });
   } catch (error) {
-    if (controller?.signal.aborted && !signal?.aborted) throw new Error('The server did not respond in time. Please try again.');
-    throw error;
+    const durationMs = Date.now() - startedAt;
+    const finalError =
+      controller?.signal.aborted && !signal?.aborted
+        ? new Error('The server did not respond in time. Please try again.')
+        : error;
+    if (!path.startsWith('/capture/client-logs')) {
+      logErrorAndShip('apiFetch.network', finalError, { method, path, durationMs });
+    }
+    throw finalError;
   } finally {
     if (timer) clearTimeout(timer);
     if (controller && signal) signal.removeEventListener('abort', abort);
   }
 
+  const durationMs = Date.now() - startedAt;
   handleUnauthorized(response.status, path);
 
   if (response.status === 204) {
+    logDebug('info', 'apiFetch', `${method} ${path} -> 204`, { durationMs });
     return null as T;
   }
 
@@ -143,9 +157,14 @@ export async function apiFetch<T = unknown>(path: string, options: FetchOptions 
   }
 
   if (!response.ok) {
-    throw buildError(response.status, data);
+    const apiErr = buildError(response.status, data);
+    if (!path.startsWith('/capture/client-logs')) {
+      logErrorAndShip('apiFetch.http', apiErr, { method, path, status: response.status, durationMs });
+    }
+    throw apiErr;
   }
 
+  logDebug('info', 'apiFetch', `${method} ${path} -> ${response.status}`, { durationMs });
   return data as T;
 }
 

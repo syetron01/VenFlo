@@ -284,6 +284,7 @@ export default function LayoutEditor() {
     const original=placementsRef.current.find(p=>String(p.AsstP_ID)===String(placementId));
     if(!original||Object.keys(updates).every(key=>Object.is(original[key],updates[key])))return;
     placementSave.queue.enqueue(placementId,updates,{...original,AsstP_Rotation:original.AsstP_Rotation??0});
+    placementsRef.current=placementsRef.current.map(p=>String(p.AsstP_ID)===String(placementId)?{...p,...updates}:p);
     dispatch(updatePlacement({projectId:Number(id),placementId,updates}));
   };
   // Pan mode: while active, assets are not draggable so dragging anywhere
@@ -357,28 +358,112 @@ export default function LayoutEditor() {
       setGeometryNotice(`Moved ${moved.length} asset${moved.length > 1 ? 's' : ''} inside the updated room boundary.`);
     }
   };
+  const transformPlacementPose = (p, size, transform) => {
+    const { dx = 0, dy = 0, angle = 0, pivot = [0, 0] } = transform;
+    const rad = (angle * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const cx = p.AsstP_X + size.w / 2;
+    const cy = p.AsstP_Y + size.h / 2;
+    const ncx = pivot[0] + (cx - pivot[0]) * cos - (cy - pivot[1]) * sin + dx;
+    const ncy = pivot[1] + (cx - pivot[0]) * sin + (cy - pivot[1]) * cos + dy;
+    const nx = Math.round((ncx - size.w / 2) * 1000) / 1000;
+    const ny = Math.round((ncy - size.h / 2) * 1000) / 1000;
+    const nrot = Math.round((((p.AsstP_Rotation || 0) + angle) % 360 + 360) % 360 * 10) / 10;
+    return { nx, ny, ncx, ncy, nrot };
+  };
+
+  const roomDragPreviewRef = useRef(null);
+  const handleRoomDragPreview = useCallback((transform) => {
+    if (!transform?.ring?.length) {
+      const state = roomDragPreviewRef.current;
+      if (state && !state.committed) {
+        for (const item of state.items) {
+          assetNodesRef.current.get(item.id)?.setAttrs({
+            x: item.cx * SCALE,
+            y: item.cy * SCALE,
+            rotation: item.rotation,
+          });
+          assetLabelNodesRef.current.get(item.id)?.position(
+            assetLabelPosition({ x: item.x, y: item.y, w: item.size.w, h: item.size.h, rotation: item.rotation }, SCALE)
+          );
+        }
+        assetLayerRef.current?.batchDraw?.();
+      }
+      roomDragPreviewRef.current = null;
+      return;
+    }
+
+    if (!roomDragPreviewRef.current) {
+      const items = [];
+      for (const p of placementsRef.current) {
+        const size = placementSize(p);
+        const cx = p.AsstP_X + size.w / 2;
+        const cy = p.AsstP_Y + size.h / 2;
+        if (!pointInOutline([cx, cy], transform.ring)) continue;
+        items.push({
+          id: p.AsstP_ID,
+          p,
+          size,
+          cx,
+          cy,
+          x: p.AsstP_X,
+          y: p.AsstP_Y,
+          rotation: p.AsstP_Rotation || 0,
+        });
+      }
+      roomDragPreviewRef.current = { items, committed: false };
+    }
+
+    for (const item of roomDragPreviewRef.current.items) {
+      const { nx, ny, ncx, ncy, nrot } = transformPlacementPose(item.p, item.size, transform);
+      assetNodesRef.current.get(item.id)?.setAttrs({
+        x: ncx * SCALE,
+        y: ncy * SCALE,
+        rotation: nrot,
+      });
+      assetLabelNodesRef.current.get(item.id)?.position(
+        assetLabelPosition({ x: nx, y: ny, w: item.size.w, h: item.size.h, rotation: nrot }, SCALE)
+      );
+    }
+    assetLayerRef.current?.batchDraw?.();
+  }, []);
+
   const handleRoomTransform = (transform, nextGeometry) => {
     if (!transform?.ring?.length) return;
-    const { ring, dx = 0, dy = 0, angle = 0, pivot = [0, 0] } = transform;
-    const rad = (angle * Math.PI) / 180;
-    const cos = Math.cos(rad), sin = Math.sin(rad);
+    if (roomDragPreviewRef.current) roomDragPreviewRef.current.committed = true;
+    const { ring } = transform;
     const transformedIds = new Set();
-    for (const p of placementsRef.current) {
+    const staged = [];
+    const working = placementsRef.current.map((p) => {
       const size = placementSize(p);
       const cx = p.AsstP_X + size.w / 2, cy = p.AsstP_Y + size.h / 2;
-      if (!pointInOutline([cx, cy], ring)) continue;
-      const ncx = pivot[0] + (cx - pivot[0]) * cos - (cy - pivot[1]) * sin + dx;
-      const ncy = pivot[1] + (cx - pivot[0]) * sin + (cy - pivot[1]) * cos + dy;
-      const nx = Math.round((ncx - size.w / 2) * 1000) / 1000;
-      const ny = Math.round((ncy - size.h / 2) * 1000) / 1000;
-      const nrot = Math.round((((p.AsstP_Rotation || 0) + angle) % 360 + 360) % 360 * 10) / 10;
+      if (!pointInOutline([cx, cy], ring)) return p;
+      const { nx, ny, nrot } = transformPlacementPose(p, size, transform);
+      transformedIds.add(String(p.AsstP_ID));
+      const updated = { ...p, AsstP_X: nx, AsstP_Y: ny, AsstP_Rotation: nrot };
+      staged.push({ p, updated, size, nx, ny, nrot });
+      return updated;
+    });
+
+    for (const entry of staged) {
+      const { p, size, nx, ny, nrot } = entry;
       const finalPos = fitsVenue({ x: nx, y: ny, w: size.w, h: size.h, rotation: nrot }, nextGeometry)
         ? { x: nx, y: ny }
-        : nearestValidPlacement({ x: nx, y: ny, w: size.w, h: size.h, rotation: nrot }, nextGeometry, placementsRef.current, new Set([String(p.AsstP_ID)]), placementSize);
-      transformedIds.add(String(p.AsstP_ID));
-      const updates = { AsstP_X: finalPos.x, AsstP_Y: finalPos.y, AsstP_Rotation: nrot };
-      queuePlacementChange(p.AsstP_ID,updates);
+        : nearestValidPlacement({ x: nx, y: ny, w: size.w, h: size.h, rotation: nrot }, nextGeometry, working, new Set([String(p.AsstP_ID)]), placementSize);
+      entry.updated.AsstP_X = finalPos.x;
+      entry.updated.AsstP_Y = finalPos.y;
+      assetNodesRef.current.get(p.AsstP_ID)?.setAttrs({
+        x: (finalPos.x + size.w / 2) * SCALE,
+        y: (finalPos.y + size.h / 2) * SCALE,
+        rotation: nrot,
+      });
+      assetLabelNodesRef.current.get(p.AsstP_ID)?.position(
+        assetLabelPosition({ x: finalPos.x, y: finalPos.y, w: size.w, h: size.h, rotation: nrot }, SCALE)
+      );
+      queuePlacementChange(p.AsstP_ID, { AsstP_X: finalPos.x, AsstP_Y: finalPos.y, AsstP_Rotation: nrot });
     }
+    assetLayerRef.current?.batchDraw?.();
     relocateStrandedPlacements(nextGeometry, transformedIds);
   };
   const requestTourTab = useCallback((tab) => { setRightTab(tab); setInspectorOpen(true); }, []);
@@ -392,6 +477,7 @@ export default function LayoutEditor() {
     onToolChange:()=>{setPanMode(false);if(canvasSizeRef.current.w<700)setInspectorOpen(false);},
     onSelect:entity=>{setSelectedId(null);setSelectedElement(null);setRightTab('venue');if(entity?.dblClick||entity?.kind==='opening'||canvasSizeRef.current.w>=700)setInspectorOpen(true);},
     onRoomTransform:handleRoomTransform,
+    onRoomDragPreview:handleRoomDragPreview,
     tourEntry:'header',
     onSave:async next=>{
       if(bpTimerRef.current)clearTimeout(bpTimerRef.current);

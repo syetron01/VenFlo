@@ -1,5 +1,6 @@
 import{useEffect,useMemo,useRef,useState}from'react';
 import{canvasApi}from'../../api/endpoints';
+import{subscribeNetworkStatus}from'../../api/client';
 import{createPlacementAutosave}from'./placementAutosave';
 
 export default function usePlacementAutosave(projectId,beforeWrite){
@@ -11,5 +12,6 @@ export default function usePlacementAutosave(projectId,beforeWrite){
     onChange:next=>{if(mounted.current&&activeProject.current===projectId)setStatus(old=>old.pending===next.pending&&old.error===next.error?old:next);},
   }),[projectId]);
   useEffect(()=>{mounted.current=true;setStatus({pending:queue.pending,error:null});return()=>{mounted.current=false;queue.flush().catch(()=>{});};},[queue]);
+  useEffect(()=>subscribeNetworkStatus((offline)=>{if(!offline&&queue.pending){queue.flush().catch(()=>{});}}),[queue]);
   return {queue,...status};
 }

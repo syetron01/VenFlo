@@ -47,8 +47,9 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.middleware import require_premium
+from app.auth.middleware import get_current_user, require_premium
 from app.capture import storage
+from app.capture.field_log import write_field_log
 from app.capture.doorways import apply_doorways, locate_doorways
 from app.capture.gemini import (CORNER_ORDER, CaptureFailed, CaptureUnavailable,
                                 classify_room, detect_references, estimate_reference,
@@ -467,6 +468,18 @@ async def upload_photo(
     await db.commit()
     capture = await _get_capture(proj_id, db)
     photos = await _photos_for(capture, db)
+
+    write_field_log("server_upload_photo", {
+        "proj_id": proj_id,
+        "user_id": current_user.User_ID,
+        "corner": corner,
+        "bytes": len(data),
+        "content_type": content_type,
+        "width": quality.get("width"),
+        "height": quality.get("height"),
+        "usable": quality.get("usable"),
+        "warnings": quality.get("warnings"),
+    })
 
     return {"corner": corner, "quality": quality,
             "calibration_cleared": calibration_cleared,
@@ -922,6 +935,40 @@ async def apply_capture(
     capture.Capture_Status = "Confirmed"
     await db.commit()
 
+    write_field_log("server_apply_capture", {
+        "proj_id": proj_id,
+        "user_id": current_user.User_ID,
+        "width": width,
+        "height": height,
+        "confidence": capture.Capture_OverallConfidence,
+    })
+
     return {"width": width, "height": height,
             "confidence": capture.Capture_OverallConfidence,
             "message": f"Venue set to {width} m x {height} m from the capture."}
+
+
+class ClientLogPayload(BaseModel):
+    trigger: Literal["auto_error", "manual"] = "manual"
+    context: dict = Field(default_factory=dict)
+    entries: list[dict] = Field(default_factory=list)
+
+
+@router.post("/client-logs")
+async def ingest_client_logs(
+    body: ClientLogPayload,
+    current_user: User = Depends(get_current_user),
+):
+    """Receive mobile capture diagnostic logs wirelessly and save to backend/logs/mobile-field.jsonl."""
+    entries = body.entries[-200:]
+    write_field_log(
+        "mobile_client",
+        {
+            "user_id": current_user.User_ID,
+            "trigger": body.trigger,
+            "context": body.context,
+            "entry_count": len(entries),
+            "entries": entries,
+        },
+    )
+    return {"saved": len(entries)}

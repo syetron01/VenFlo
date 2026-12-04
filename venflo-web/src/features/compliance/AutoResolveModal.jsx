@@ -244,9 +244,20 @@ export default function AutoResolveModal({ projectId, onClose, onApplied }) {
                     {plan.max_achievable_score}% is the most auto-resolve can reach here.
                   </div>
                   <div className="text-[11.5px] text-[#8A6413] mt-0.5 leading-relaxed">
-                    Even with every change applied,{' '}
-                    {plan.remaining_rules.map((r) => RULE_LABEL[r] || r).join(', ')}{' '}
-                    would still fail. That needs a bigger room or a different venue.
+                    {plan.remaining_rules?.length > 0 ? (
+                      <>
+                        Even with every change applied,{' '}
+                        {plan.remaining_rules.map((r) => RULE_LABEL[r] || r).join(', ')}{' '}
+                        would still have an active finding. Review those in the layout or venue structure.
+                      </>
+                    ) : (
+                      'Some venue or structural findings cannot be adjusted automatically and require manual review.'
+                    )}
+                    {plan.unplaceable?.length > 0 && (
+                      <div className="mt-1">
+                        Could not find a valid spot for: {plan.unplaceable.join(', ')}.
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

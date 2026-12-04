@@ -7,6 +7,7 @@ import {
 } from '../../store/simulationSlice';
 import PremiumGate from '../../components/PremiumGate';
 import { reportsApi, simulationApi } from '../../api/endpoints';
+import { isOfflineError, OFFLINE_MESSAGE } from '../../api/client';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import CrowdChart from '../flow/CrowdChart';
@@ -162,7 +163,7 @@ export default function FlowAnalytics() {
       });
       await reportsApi.download(report.Rprt_ID, `heat-map-run-${runId}.pdf`);
     } catch (err) {
-      toast.error(err?.message || 'Could not generate the PDF report.');
+      toast.error(isOfflineError(err) || err === OFFLINE_MESSAGE ? OFFLINE_MESSAGE : (err?.message || 'Could not generate the PDF report.'));
     }
   };
 
@@ -176,8 +177,8 @@ export default function FlowAnalytics() {
       const a = document.createElement('a');
       a.href = url; a.download = `heat-map-run-${runId}.csv`; a.click();
       URL.revokeObjectURL(url);
-    } catch {
-      toast.error('Export failed — is the backend running?');
+    } catch (err) {
+      toast.error(isOfflineError(err) || err === OFFLINE_MESSAGE ? OFFLINE_MESSAGE : 'Export failed — is the backend running?');
     }
   };
 

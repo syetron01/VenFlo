@@ -15,6 +15,7 @@ import {
   createRunAsync, fetchCapabilitiesAsync, cancelRunAsync, jobStatusUpdated, ACTIVE_JOB_STATUSES,
 } from '../../store/simulationSlice';
 import { simulationApi } from '../../api/endpoints';
+import { isOfflineError, OFFLINE_MESSAGE } from '../../api/client';
 import { fetchNotifications } from '../../store/notificationSlice';
 import { geometryBounds, resolveVenueGeometry } from '../../utils/venueGeometry';
 import { runCaveats } from '../../utils/runCaveats';
@@ -534,10 +535,11 @@ export default function Simulation() {
       if (err?.name === 'AbortError') return;
       // Redux's rejectWithValue unwraps the API's detail as a string. Keep
       // validation/layout errors visible until the planner can act on them.
-      setRunError(typeof err === 'string' ? err : err?.message || 'Simulation failed. Please try again.');
+      const offline = isOfflineError(err) || err === OFFLINE_MESSAGE;
+      setRunError(offline ? OFFLINE_MESSAGE : (typeof err === 'string' ? err : err?.message || 'Simulation failed. Please try again.'));
       simulationDebug('run.failed', { error: typeof err === 'string' ? err : {
         name: err?.name, message: err?.message, stack: err?.stack } }, 'error');
-      dispatch(fetchCapabilitiesAsync(Number(id)));
+      if (!offline) dispatch(fetchCapabilitiesAsync(Number(id)));
     } finally {
       if (watcherRef.current === watcher) {
         runningRef.current = false;

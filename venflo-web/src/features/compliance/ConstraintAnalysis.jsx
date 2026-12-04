@@ -18,6 +18,7 @@ import { TourButton } from '../../components/GuidedTour';
 import { VIOLATION_TOUR_STEPS } from '../planner/screenTours';
 import { fetchPlacementsAsync, updatePlacementAsync, updateProjectAsync, setProjectVersion, fetchProjects } from '../../store/projectSlice';
 import { canvasApi, complianceApi, reportsApi } from '../../api/endpoints';
+import { isOfflineError, OFFLINE_MESSAGE } from '../../api/client';
 import AutoResolveModal from './AutoResolveModal';
 import SaveVersionModal from '../planner/SaveVersionModal';
 import ComplianceChat from './ComplianceChat';
@@ -31,6 +32,63 @@ const OCCUPANCY_OPTION_LABELS = {
   'A-1': 'Concentrated assembly, no fixed seats',
   'A-2': 'Less concentrated assembly',
 };
+
+export function computeVenueBounds({ floorplan, boundary, bpWidth, bpHeight, placedAssets = [], assets = [] }) {
+  const pts = [];
+  if (floorplan?.nodes?.length) {
+    for (const n of floorplan.nodes) {
+      if (Number.isFinite(n?.x) && Number.isFinite(n?.y)) pts.push([n.x, n.y]);
+    }
+  } else if (boundary?.walkable?.coordinates) {
+    const coords = boundary.walkable.type === 'MultiPolygon'
+      ? boundary.walkable.coordinates.flat(2)
+      : boundary.walkable.coordinates.flat(1);
+    for (const pt of coords) {
+      if (Array.isArray(pt) && Number.isFinite(pt[0]) && Number.isFinite(pt[1])) pts.push([pt[0], pt[1]]);
+    }
+  } else if (boundary?.kind === 'polygon' && boundary?.points?.length) {
+    for (const pt of boundary.points) {
+      if (Array.isArray(pt) && Number.isFinite(pt[0]) && Number.isFinite(pt[1])) pts.push([pt[0], pt[1]]);
+    }
+  }
+
+  if (pts.length < 2) {
+    return { minX: 0, minY: 0, width: bpWidth, height: bpHeight };
+  }
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of pts) {
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+
+  for (const p of placedAssets) {
+    if (!Number.isFinite(p?.AsstP_X) || !Number.isFinite(p?.AsstP_Y)) continue;
+    const asset = assets.find((a) => String(a.Asset_ID) === String(p.AsstP_AssetID));
+    const w = p.AsstP_Width || asset?.Asset_Dimensions?.width || 1;
+    const h = p.AsstP_Height || asset?.Asset_Dimensions?.height || 1;
+    minX = Math.min(minX, p.AsstP_X);
+    minY = Math.min(minY, p.AsstP_Y);
+    maxX = Math.max(maxX, p.AsstP_X + w);
+    maxY = Math.max(maxY, p.AsstP_Y + h);
+  }
+
+  if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) {
+    return { minX: 0, minY: 0, width: bpWidth, height: bpHeight };
+  }
+
+  return {
+    minX,
+    minY,
+    width: Math.max(maxX - minX, 1),
+    height: Math.max(maxY - minY, 1),
+  };
+}
 
 export default function ConstraintAnalysis() {
   const { id } = useParams();
@@ -344,15 +402,28 @@ export default function ConstraintAnalysis() {
     return () => { observer?.disconnect(); window.removeEventListener('resize', measure); };
   }, []);
 
-  const totalW = bpWidth + 2.8;   // left + right dimension margins
-  const totalH = bpHeight + 4.0;  // top swing + dimension margins + bottom dimension margins
+  const venueBounds = useMemo(
+    () =>
+      computeVenueBounds({
+        floorplan: reviewStructure?.floorplan || resolvedGeometry.floorplan,
+        boundary: resolvedGeometry.boundary,
+        bpWidth,
+        bpHeight,
+        placedAssets,
+        assets,
+      }),
+    [reviewStructure?.floorplan, resolvedGeometry.floorplan, resolvedGeometry.boundary, bpWidth, bpHeight, placedAssets, assets]
+  );
+
+  const totalW = venueBounds.width + 2.8;   // left + right dimension margins
+  const totalH = venueBounds.height + 4.0;  // top swing + dimension margins + bottom dimension margins
   const availH = Math.max(canvasSize.h - 40, 1);
   const scale = Math.min(
     Math.max((canvasSize.w - 40) / totalW, 1),
     Math.max(availH / totalH, 1)
   );
-  const offsetX = (canvasSize.w - totalW * scale) / 2 + 1.4 * scale;
-  const offsetY = 20 + (availH - totalH * scale) / 2 + 2.0 * scale;
+  const offsetX = (canvasSize.w - totalW * scale) / 2 + (1.4 - venueBounds.minX) * scale;
+  const offsetY = 20 + (availH - totalH * scale) / 2 + (2.0 - venueBounds.minY) * scale;
 
   /* ---- Load violations + placements on mount; skip re-checking when Redux
      already holds a verdict for this exact layoutKey (e.g. switching tabs). ---- */
@@ -393,8 +464,8 @@ export default function ConstraintAnalysis() {
         dispatch(setCheckedLayout({ projId: Number(id), key: requestedKey, at: new Date().toISOString() }));
       }
       return result;
-    } catch {
-      toast.error('Compliance check failed — is the backend running?');
+    } catch (err) {
+      toast.error(isOfflineError(err) || err === OFFLINE_MESSAGE ? OFFLINE_MESSAGE : 'Compliance check failed — is the backend running?');
     } finally {
       checkInFlight.current = null;
       setChecking(false);
@@ -437,11 +508,11 @@ export default function ConstraintAnalysis() {
       }
       setClearanceReview({ ...summarizeClearanceResult(res.violations, res.summary, fireCodeRules), checkedAt });
       setFocusMode('clearance');
-    } catch {
+    } catch (err) {
       // Leaving the button looking untouched hides that the last validation
       // produced nothing; say so until the next attempt.
       setAnalysisStale(true);
-      toast.error('Validation failed — is the backend running?');
+      toast.error(isOfflineError(err) || err === OFFLINE_MESSAGE ? OFFLINE_MESSAGE : 'Validation failed — is the backend running?');
     } finally {
       setChecking(false);
     }
@@ -468,8 +539,8 @@ export default function ConstraintAnalysis() {
       const review = describeEgressResult(res.summary);
       setTraceReview({ ...review, checkedAt });
       setEgressTrace(review.trace);
-    } catch {
-      toast.error('Trace failed — is the backend running?');
+    } catch (err) {
+      toast.error(isOfflineError(err) || err === OFFLINE_MESSAGE ? OFFLINE_MESSAGE : 'Trace failed — is the backend running?');
     } finally {
       setChecking(false);
     }
@@ -480,8 +551,8 @@ export default function ConstraintAnalysis() {
       await dispatch(resolveViolationAsync(violationId)).unwrap();
       setOpenPin(null);
       invalidateReview();
-    } catch {
-      toast.error('Could not resolve violation.');
+    } catch (err) {
+      toast.error(isOfflineError(err) || err === OFFLINE_MESSAGE ? OFFLINE_MESSAGE : 'Could not resolve violation.');
     }
   };
 
@@ -500,7 +571,7 @@ export default function ConstraintAnalysis() {
       await reportsApi.download(report.Rprt_ID, `Preliminary-RA9514-Report-${id}.pdf`);
       toast.success('Preliminary RA 9514 report downloaded.');
     } catch (err) {
-      toast.error(err.message || 'Could not generate the audit.');
+      toast.error(isOfflineError(err) || err === OFFLINE_MESSAGE ? OFFLINE_MESSAGE : (err?.message || 'Could not generate the audit.'));
     } finally {
       setExporting(false);
     }
@@ -1089,8 +1160,14 @@ export default function ConstraintAnalysis() {
           {activeViolations.map((v) => {
             const isClearanceRule = clearanceIds.has(String(v.CmpV_FrcodeID));
             const dimmed = focusMode === 'clearance' && !isClearanceRule;
+            const pinX = offsetX + v.CmpV_X * scale;
+            const pinY = offsetY + v.CmpV_Y * scale;
+            const popLeft = canvasSize.w > 0
+              ? Math.max(12 - pinX, Math.min(-100, canvasSize.w - 248 - pinX))
+              : -100;
+            const placeAbove = canvasSize.h > 0 && pinY > canvasSize.h * 0.55;
             return v.CmpV_X != null && v.CmpV_Y != null && (
-              <div key={v.CmpV_ID} data-violation-pin className={`absolute transition-opacity ${openPin === v.CmpV_ID ? 'z-40' : 'z-30'} ${dimmed ? 'opacity-25' : ''}`} style={{ left: offsetX + v.CmpV_X * scale, top: offsetY + v.CmpV_Y * scale }}>
+              <div key={v.CmpV_ID} data-violation-pin className={`absolute transition-opacity ${openPin === v.CmpV_ID ? 'z-40' : 'z-30'} ${dimmed ? 'opacity-25' : ''}`} style={{ left: pinX, top: pinY }}>
                 <button type="button" className="block w-[26px] h-[26px] -ml-[13px] -mt-[26px] cursor-pointer"
                   aria-label={openPin === v.CmpV_ID ? 'Hide violation details' : 'Show violation details'}
                   aria-expanded={openPin === v.CmpV_ID}
@@ -1101,7 +1178,12 @@ export default function ConstraintAnalysis() {
                   </svg>
                 </button>
                 {openPin === v.CmpV_ID && (
-                  <div role="region" aria-label="Violation details" className="absolute w-[236px] bg-white border border-venflo-border rounded-lg shadow-[0_12px_28px_rgba(10,15,40,0.18)] p-3 z-10" style={{ left: '-100px', top: '-40px' }}>
+                  <div
+                    role="region"
+                    aria-label="Violation details"
+                    className="absolute w-[236px] bg-white border border-venflo-border rounded-lg shadow-[0_12px_28px_rgba(10,15,40,0.18)] p-3 z-10"
+                    style={{ left: popLeft, ...(placeAbove ? { bottom: 32 } : { top: 8 }) }}
+                  >
                     <div className="mb-[5px] flex items-start justify-between gap-2">
                       <div className={`text-xs font-bold flex items-center gap-1.5 ${v.CmpV_Severity === 'critical' ? 'text-venflo-red' : 'text-[#9A6B00]'}`}>
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 3l9 16H3l9-16z" stroke={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} strokeWidth="1.8" strokeLinejoin="round" /><path d="M12 10v4" stroke={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} strokeWidth="1.8" strokeLinecap="round" /><circle cx="12" cy="17" r="0.9" fill={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} /></svg>

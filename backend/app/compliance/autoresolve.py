@@ -760,7 +760,7 @@ def _free_run_on_wall(wall, doors, w, h):
     return best
 
 
-def _plan_venue_changes(checks, inputs, summary, aisle_min):
+def _plan_venue_changes(checks, inputs, summary, aisle_min, allow_door_edits=True):
     """Building-model edits that clear the remaining violations.
 
     Each carries `asserts` — the claim about the real venue that applying it
@@ -773,7 +773,7 @@ def _plan_venue_changes(checks, inputs, summary, aisle_min):
     actions = []
 
     # ---- fr1: widen any egress door below the minimum clear width
-    if "fr1" in failing:
+    if allow_door_edits and "fr1" in failing:
         rule = rules.get("Exit_Width_Min")
         req = float(rule.Frcode_Value) if rule else 0.91
         for d in doors:
@@ -797,8 +797,8 @@ def _plan_venue_changes(checks, inputs, summary, aisle_min):
             })
 
     # ---- d1 / fr5: add an egress door
-    needs_exit = "d1" in failing or (
-        "fr5" in failing and "unreachable" not in failing["fr5"]["detail"])
+    needs_exit = allow_door_edits and ("d1" in failing or (
+        "fr5" in failing and "unreachable" not in failing["fr5"]["detail"]))
     if needs_exit:
         exit_rule = rules.get("Exit_Width_Min")
         dwidth = float(exit_rule.Frcode_Value) if exit_rule else 0.91
@@ -833,7 +833,7 @@ def _plan_venue_changes(checks, inputs, summary, aisle_min):
             })
 
     # ---- d2: slide an exit further from its nearest neighbour
-    if "d2" in failing and not needs_exit:
+    if allow_door_edits and "d2" in failing and not needs_exit:
         egress = [d for d in doors
                   if str(d.get("type", "")).lower() in ("entrance", "exit")]
         if len(egress) >= 2:
@@ -975,11 +975,10 @@ def plan_resolution(inputs, checks, summary):
 
 def plan_venue_and_event(inputs, checks, summary):
     """Venue/event actions for whatever the layout pass could not settle."""
-    if (inputs.get("boundary") or {}).get("kind") == "polygon":
-        # The legacy door-add/widen planner addresses four named walls. Do not
-        # silently put a proposed opening on an imaginary bounding-box wall.
-        return []
+    # The legacy door-add/widen planner addresses four named walls, so skip
+    # door edits on polygon floorplans, but still offer event-tier occupancy.
+    allow_door_edits = (inputs.get("boundary") or {}).get("kind") != "polygon"
     rules = inputs["rules"]
     aisle_rule = rules.get("Aisle_Width_Min")
     aisle_min = float(aisle_rule.Frcode_Value) if aisle_rule else 1.12
-    return _plan_venue_changes(checks, inputs, summary, aisle_min)
+    return _plan_venue_changes(checks, inputs, summary, aisle_min, allow_door_edits=allow_door_edits)

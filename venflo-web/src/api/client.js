@@ -10,6 +10,84 @@
 const TOKEN_KEY = 'venflo_token';
 const AUTH_MODE_KEY = 'venflo_auth_mode';
 
+export const OFFLINE_MESSAGE = 'No internet connection. Please check your network and try again.';
+
+const networkListeners = new Set();
+let networkOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+function setNetworkOffline(next) {
+  if (networkOffline === next) return;
+  networkOffline = next;
+  networkListeners.forEach((listener) => {
+    try {
+      listener(networkOffline);
+    } catch {
+      /* ignore listener errors */
+    }
+  });
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('offline', () => setNetworkOffline(true));
+  window.addEventListener('online', () => setNetworkOffline(false));
+}
+
+export function getIsOffline() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  return networkOffline;
+}
+
+export function subscribeNetworkStatus(listener) {
+  networkListeners.add(listener);
+  return () => networkListeners.delete(listener);
+}
+
+export function isOfflineError(error) {
+  return Boolean(error?.isOffline || error?.code === 'OFFLINE');
+}
+
+function createOfflineError(cause) {
+  const error = new Error(OFFLINE_MESSAGE);
+  error.isOffline = true;
+  error.code = 'OFFLINE';
+  error.status = 0;
+  if (cause) error.cause = cause;
+  return error;
+}
+
+async function performFetch(url, init) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    setNetworkOffline(true);
+    throw createOfflineError();
+  }
+  try {
+    const response = await fetch(url, init);
+    setNetworkOffline(false);
+    return response;
+  } catch (error) {
+    if (error?.name === 'AbortError' || error?.name === 'TimeoutError') {
+      throw error;
+    }
+    setNetworkOffline(true);
+    throw createOfflineError(error);
+  }
+}
+
+export async function probeConnectivity() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    setNetworkOffline(true);
+    return false;
+  }
+  try {
+    await fetch(`${API_BASE}/auth/config`, { method: 'GET', cache: 'no-store' });
+    setNetworkOffline(false);
+    return true;
+  } catch {
+    setNetworkOffline(true);
+    return false;
+  }
+}
+
 /**
  * API base URL.
  *
@@ -114,7 +192,7 @@ export async function apiFetch(path, options = {}) {
     finalHeaders['Authorization'] = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await performFetch(`${API_BASE}${path}`, {
     ...rest,
     headers: finalHeaders,
     body: body !== undefined ? (body instanceof FormData ? body : JSON.stringify(body)) : undefined,
@@ -157,7 +235,7 @@ export async function apiFetchRaw(path, options = {}) {
     finalHeaders['Authorization'] = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await performFetch(`${API_BASE}${path}`, {
     ...rest,
     headers: finalHeaders,
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -188,7 +266,7 @@ export async function apiFetchProgress(path, onProgress, body) {
   const token = await getAuthToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await performFetch(`${API_BASE}${path}`, {
     headers, method: 'POST', body: body === undefined ? undefined : JSON.stringify(body),
   });
   handleUnauthorized(response.status, path);
@@ -237,7 +315,7 @@ export async function apiDownload(path, fallbackName = 'download') {
   const token = await getAuthToken();
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
-  const response = await fetch(`${API_BASE}${path}`, { headers });
+  const response = await performFetch(`${API_BASE}${path}`, { headers });
   handleUnauthorized(response.status, path);
 
   if (!response.ok) {
@@ -286,7 +364,7 @@ export async function apiObjectUrl(path) {
   const token = await getAuthToken();
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
-  const response = await fetch(`${API_BASE}${path}`, { headers });
+  const response = await performFetch(`${API_BASE}${path}`, { headers });
   handleUnauthorized(response.status, path);
   if (!response.ok) {
     const error = new Error(`Could not load ${path}`);

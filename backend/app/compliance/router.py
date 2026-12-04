@@ -16,6 +16,8 @@ import re
 from datetime import datetime, timezone
 
 import anyio
+import numpy as np
+import shapely
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -333,6 +335,16 @@ def _distance_field(w, h, sources, rects, obbs=(), cell=TRAVEL_CELL, floor=None)
     gy = max(1, int(math.ceil(h / cell)))
     dist = [math.inf] * (gx * gy)
     blocked = [False] * (gx * gy)
+    floor_covered = None
+    if floor is not None:
+        xs = np.arange(gx, dtype=np.float64) * cell
+        ys = np.arange(gy, dtype=np.float64) * cell
+        bx0 = np.tile(xs, gy) + 1e-7
+        by0 = np.repeat(ys, gx) + 1e-7
+        bx1 = bx0 + (cell - 2e-7)
+        by1 = by0 + (cell - 2e-7)
+        shapely.prepare(floor)
+        floor_covered = shapely.covers(floor, shapely.box(bx0, by0, bx1, by1))
     heap = []
     for j in range(gy):
         cy = (j + 0.5) * cell
@@ -341,7 +353,7 @@ def _distance_field(w, h, sources, rects, obbs=(), cell=TRAVEL_CELL, floor=None)
             cx = (i + 0.5) * cell
             x0, x1 = i * cell, (i + 1) * cell
             idx = j * gx + i
-            if floor is not None and not floor.covers(box(x0 + 1e-7, y0 + 1e-7, x1 - 1e-7, y1 - 1e-7)):
+            if floor_covered is not None and not floor_covered[idx]:
                 blocked[idx] = True
                 continue
             # Block on cell/rect *overlap*, not on the centre point being inside.
@@ -709,6 +721,21 @@ def evaluate_layout(proj_id, inputs):
     return _evaluate(proj_id, inputs)
 
 
+def _area_diagonal(floor, w: float, h: float) -> float:
+    """Overall diagonal of the served floor polygon (fallback to W x H)."""
+    if floor is not None and not floor.is_empty:
+        hull = floor.convex_hull
+        if hull.geom_type == "Polygon":
+            coords = list(hull.exterior.coords)
+            if len(coords) >= 2:
+                return max(
+                    math.hypot(x1 - x2, y1 - y2)
+                    for i, (x1, y1) in enumerate(coords)
+                    for x2, y2 in coords[i + 1:]
+                )
+    return math.hypot(w, h)
+
+
 def _evaluate(proj_id, inputs):
     """Score a layout. Pure — takes loaded inputs, touches no database.
 
@@ -736,7 +763,6 @@ def _evaluate(proj_id, inputs):
 
     violations = []  # dicts to insert
     checks = []      # summary entries
-    diagonal = math.hypot(W, H)
     exit_doors = [d for d in doors if d.get("type") in ("entrance", "exit")]
     # Solid obstructions a person has to walk around (fr5, fr6 path finding).
     # Axis-aligned placements keep the rect fast path; turned ones are measured
@@ -753,6 +779,7 @@ def _evaluate(proj_id, inputs):
     # goes around them exactly like a table, so travel and coverage paths bend.
     floor = structural_floor(W, H, inputs.get("boundary"), inputs.get("columns"), inputs.get("partitions"))
     physical_area = floor.area
+    diagonal = _area_diagonal(floor, W, H)
 
     def emit(rule, severity, x, y, description, frcode_id=None):
         violations.append({
@@ -1105,10 +1132,16 @@ def _evaluate(proj_id, inputs):
                     blocking_rects, obbs=blocking_obbs, floor=floor)
                 for e in extinguishers:
                     ex, ey = e["x"] + e["w"] / 2, e["y"] + e["h"] / 2
-                    i, j = int(ex // acs), int(ey // acs)
-                    reachable = (0 <= i < agx and 0 <= j < agy
-                                 and not access_blk[j * agx + i]
-                                 and access_dist[j * agx + i] != math.inf)
+                    i0 = max(0, int((e["x"] - acs) // acs))
+                    i1 = min(agx - 1, int((e["x"] + e["w"] + acs) // acs))
+                    j0 = max(0, int((e["y"] - acs) // acs))
+                    j1 = min(agy - 1, int((e["y"] + e["h"] + acs) // acs))
+                    reachable = any(
+                        not access_blk[nj * agx + ni]
+                        and access_dist[nj * agx + ni] != math.inf
+                        for nj in range(j0, j1 + 1)
+                        for ni in range(i0, i1 + 1)
+                    )
                     if reachable:
                         continue
                     fails += 1
@@ -2116,7 +2149,7 @@ async def _build_resolution(proj_id, db, include=None):
         "resolved_rules": sorted(
             fails_before - {c["rule_id"] for c in after["checks"] if c["status"] == "fail"}),
         "remaining_rules": sorted(
-            {c["rule_id"] for c in full["checks"] if c["status"] == "fail"}),
+            {c["rule_id"] for c in full["checks"] if c["status"] in ("fail", "warn")}),
     }
     return plan, inputs, selected
 

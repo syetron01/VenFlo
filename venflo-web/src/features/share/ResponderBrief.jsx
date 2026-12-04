@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Stage, Layer, Group, Rect, Line, Circle, Text as KText } from 'react-konva';
 import { shareApi } from '../../api/endpoints';
+import { isOfflineError, OFFLINE_MESSAGE } from '../../api/client';
+import OfflineBanner from '../../components/OfflineBanner';
 import logoUrl from '../../assets/logo.png';
 import { formatDateTime } from '../../utils/datetime';
 import { clampScale, clampView, fitScale, panBy, planViewportHeight, zoomAround } from './planView';
@@ -40,10 +42,15 @@ export default function ResponderBrief() {
   const [passcode, setPasscode] = useState('');
   const [brief, setBrief] = useState(null);
   const [error, setError] = useState('');
+  const [offlineError, setOfflineError] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
+    setPhase('loading');
+    setError('');
+    setOfflineError(false);
     (async () => {
       try {
         const meta = await shareApi.meta(token);
@@ -58,12 +65,14 @@ export default function ResponderBrief() {
         }
       } catch (err) {
         if (cancelled) return;
-        setError(err.message || 'This link is not valid.');
+        const offline = isOfflineError(err);
+        setOfflineError(offline);
+        setError(offline ? OFFLINE_MESSAGE : (err.message || 'This link is not valid.'));
         setPhase('error');
       }
     })();
     return () => { cancelled = true; };
-  }, [token]);
+  }, [token, reloadNonce]);
 
   const unlock = async (e) => {
     e.preventDefault();
@@ -74,7 +83,7 @@ export default function ResponderBrief() {
       setBrief(data);
       setPhase('ready');
     } catch (err) {
-      setError(err.message || 'Incorrect passcode.');
+      setError(isOfflineError(err) ? OFFLINE_MESSAGE : (err.message || 'Incorrect passcode.'));
     } finally {
       setSubmitting(false);
     }
@@ -87,12 +96,23 @@ export default function ResponderBrief() {
       <Shell>
         <div className="rb-gate">
           <MarkBlocked className="rb-gate-mark" />
-          <h1>This link is not live</h1>
+          <h1>{offlineError ? 'Connection lost' : 'This link is not live'}</h1>
           <p>{error}</p>
-          <p className="rb-hint" style={{ textAlign: 'left', marginTop: 16 }}>
-            The venue may have replaced the code with a newer one. Ask the event organiser or venue
-            staff for the current poster.
-          </p>
+          {offlineError ? (
+            <button
+              type="button"
+              onClick={() => setReloadNonce((n) => n + 1)}
+              className="rb-gate-btn"
+              style={{ marginTop: 16 }}
+            >
+              Try again
+            </button>
+          ) : (
+            <p className="rb-hint" style={{ textAlign: 'left', marginTop: 16 }}>
+              The venue may have replaced the code with a newer one. Ask the event organiser or venue
+              staff for the current poster.
+            </p>
+          )}
         </div>
       </Shell>
     );
@@ -150,7 +170,10 @@ function Shell({ children, variant }) {
         <span className="rb-bar-ref">RA 9514</span>
         <span className="rb-bar-pill">View only</span>
       </div>
-      <div className={`rb-page${variant === 'app' ? ' rb-page--app' : ''}`}>{children}</div>
+      <div className={`rb-page${variant === 'app' ? ' rb-page--app' : ''}`}>
+        <OfflineBanner className="mb-3" />
+        {children}
+      </div>
     </div>
   );
 }

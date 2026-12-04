@@ -34,9 +34,9 @@ function PanelSection({label,children,tourId}){
 
 // One editing controller for the existing Layout Editor canvas and Venue tab.
 // Native Konva dragging and imperative previews do not compile per pointer frame.
-export default function useVenueStructure({projectId,geometry,onSave,onReady,onRoomTransform,active,enabled=active,stageRef,viewRef,handActive,onSelect,onToolChange,previewRequest,autoSave=true,cacheEnabled=true,structuralOnly=false,initialUnderlay=false,tourEnabled=true,tourEntry='none'}) {
-  const sequence=useRef(0),sourceRef=useRef(geometry),projectRef=useRef(projectId),dirtyRef=useRef(false),onSaveRef=useRef(onSave),onSelectRef=useRef(onSelect),onRoomTransformRef=useRef(onRoomTransform),saveQueue=useRef(Promise.resolve()),normalized=useRef('');
-  onSaveRef.current=onSave;onSelectRef.current=onSelect;onRoomTransformRef.current=onRoomTransform;sourceRef.current=geometry;
+export default function useVenueStructure({projectId,geometry,onSave,onReady,onRoomTransform,onRoomDragPreview,active,enabled=active,stageRef,viewRef,handActive,onSelect,onToolChange,previewRequest,autoSave=true,cacheEnabled=true,structuralOnly=false,initialUnderlay=false,tourEnabled=true,tourEntry='none'}) {
+  const sequence=useRef(0),sourceRef=useRef(geometry),projectRef=useRef(projectId),dirtyRef=useRef(false),onSaveRef=useRef(onSave),onSelectRef=useRef(onSelect),onRoomTransformRef=useRef(onRoomTransform),onRoomDragPreviewRef=useRef(onRoomDragPreview),saveQueue=useRef(Promise.resolve()),normalized=useRef('');
+  onSaveRef.current=onSave;onSelectRef.current=onSelect;onRoomTransformRef.current=onRoomTransform;onRoomDragPreviewRef.current=onRoomDragPreview;sourceRef.current=geometry;
   const previewRef=useRef(previewRequest||canvasApi.previewStructure);previewRef.current=previewRequest||canvasApi.previewStructure;
   const onReadyRef=useRef(onReady);onReadyRef.current=onReady;
   const cachedVenue = cacheEnabled?getCachedVenueStructure(projectId):null;
@@ -338,7 +338,7 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,onR
   });
   const scene=<VenueStructureScene graph={graph} compiled={compiled} draft={draft} selection={selection} hoverSelection={hoverElement} onSelect={selectEntity}
     onLive={autoSave ? geometry=>sendProjectPreview(projectId,geometry) : undefined}
-    onCommit={commitGesture} onError={setError} onMeasure={metric=>{if(areaRef.current&&metric)areaRef.current.textContent=`${metric.approx?'≈ ':''}${metric.area.toFixed(2)} m² usable floor. Shared corners move with connected walls.`;}}
+    onCommit={commitGesture} onRoomDragPreview={onRoomDragPreviewRef.current} onError={setError} onMeasure={metric=>{if(areaRef.current&&metric)areaRef.current.textContent=`${metric.approx?'≈ ':''}${metric.area.toFixed(2)} m² usable floor. Shared corners move with connected walls.`;}}
     tool={tool} editable={active||Boolean(selection)} handActive={handActive} labels={labels} dimensions={dimensions} underlay={underlay} image={image} opacity={opacity} cursorLine={cursorLine} points={points} cursor={cursor} zoom={viewRef.current.zoom} preset={preset} placement={placement}/>;
   const commitElementRename=(kind,id,value)=>{
     if(!value.trim()){setRenamingElement(null);return;}

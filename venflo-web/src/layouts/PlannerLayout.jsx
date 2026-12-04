@@ -8,6 +8,7 @@ import { fetchRules } from '../store/complianceSlice';
 import { fetchNotifications } from '../store/notificationSlice';
 import { fetchMaintenanceStatus } from '../store/adminSlice';
 import ProjectLive from '../components/ProjectLive';
+import OfflineBanner from '../components/OfflineBanner';
 import { connectRules } from '../utils/rulesLive';
 import PlannerSidebar from './PlannerSidebar';
 import SystemTour from '../features/onboarding/SystemTour';
@@ -337,6 +338,13 @@ export default function PlannerLayout() {
               transition: 'margin-left 200ms ease',
             }}>
           {!isWorkflowPage && <ProjectLive projectId={id} editing={isEditorPage} />}
+          <OfflineBanner
+            className={
+              isEditorPage
+                ? 'fixed top-3 left-1/2 z-50 w-[min(92vw,580px)] -translate-x-1/2 shadow-lg'
+                : 'mb-4'
+            }
+          />
           <Outlet />
         </main>
       </div>

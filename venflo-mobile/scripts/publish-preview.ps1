@@ -1,10 +1,17 @@
-param([string]$Message = 'Fix OTA compatibility and update checks')
+param(
+    [string]$Message = 'Fix OTA compatibility and update checks',
+    [switch]$Fast
+)
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path $PSScriptRoot -Parent)
 $previousApi = [Environment]::GetEnvironmentVariable('EXPO_PUBLIC_API_URL', 'Process')
 $previousWeb = [Environment]::GetEnvironmentVariable('EXPO_PUBLIC_WEB_URL', 'Process')
+$previousSkipFingerprint = [Environment]::GetEnvironmentVariable('EAS_SKIP_AUTO_FINGERPRINT', 'Process')
 $loadedDotenvKeys = @()
 try {
+    if ($Fast) {
+        $env:EAS_SKIP_AUTO_FINGERPRINT = '1'
+    }
     # Load EXPO_PUBLIC_FIREBASE_* (and any missing vars) from .env, while forcing
     # the preview API/WEB URLs from eas.json so EAS Update matches the preview APK.
     $dotenvPath = Join-Path (Split-Path $PSScriptRoot -Parent) '.env'
@@ -49,6 +56,7 @@ try {
 } finally {
     [Environment]::SetEnvironmentVariable('EXPO_PUBLIC_API_URL', $previousApi, 'Process')
     [Environment]::SetEnvironmentVariable('EXPO_PUBLIC_WEB_URL', $previousWeb, 'Process')
+    [Environment]::SetEnvironmentVariable('EAS_SKIP_AUTO_FINGERPRINT', $previousSkipFingerprint, 'Process')
     foreach ($k in $loadedDotenvKeys) {
         [Environment]::SetEnvironmentVariable($k, $null, 'Process')
     }

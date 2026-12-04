@@ -468,3 +468,82 @@ class TestEngineRotation:
         bench = _placement(1, 10, 13, 3, 0.5, rotation=90, label="Bench")
         assert self._clearance_violations(bench)
 
+
+def test_exit_separation_uses_actual_floor_diagonal_not_outer_canvas():
+    """A 20x15m enclosed room inside a 40x30m canvas has a 25m diagonal, not 50m."""
+    base = engine_inputs([], {})
+    base["width"] = 40.0
+    base["height"] = 30.0
+    base["boundary"] = {
+        "kind": "polygon",
+        "points": [[0, 0], [20, 0], [20, 15], [0, 15]],
+        "walkable": {
+            "type": "Polygon",
+            "coordinates": [[[0, 0], [20, 0], [20, 15], [0, 15], [0, 0]]],
+        },
+    }
+    base["doors"] = [
+        {
+            "id": "d1",
+            "type": "entrance",
+            "width": 1.2,
+            "segment": [8.4, 15.0, 9.6, 15.0],
+            "normal": [0.0, -1.0],
+            "wall_id": "south",
+        },
+        {
+            "id": "d2",
+            "type": "exit",
+            "width": 1.2,
+            "segment": [13.97, 0.0, 15.17, 0.0],
+            "normal": [0.0, 1.0],
+            "wall_id": "north",
+        },
+    ]
+    violations, summary = _evaluate(1, base)
+    d2_check = next(c for c in summary["checks"] if c["rule_id"] == "d2")
+    assert d2_check["status"] == "pass"
+    assert not any("Best-separated exits" in v["Vltn_Description"] for v in violations)
+
+
+def test_wall_mounted_extinguisher_in_offset_room_is_reachable():
+    """A fire extinguisher flush against a non-grid-aligned wall still has open floor beside it."""
+    base = engine_inputs(
+        [
+            {
+                "id": 10,
+                "x": 5.3,
+                "y": 17.35,
+                "w": 0.4,
+                "h": 0.3,
+                "rotation": 0,
+                "label": "Fire Extinguisher Station",
+                "name": "Fire Extinguisher Station",
+                "category": "Signage & Safety",
+            }
+        ],
+        {"Fire_Extinguisher_Travel_Max": _Rule(22.7, rid=9, section="RA 9514 Test")},
+    )
+    base["width"] = 30.0
+    base["height"] = 25.0
+    base["boundary"] = {
+        "kind": "polygon",
+        "points": [[3.1, 2.7], [23.1, 2.7], [23.1, 17.7], [3.1, 17.7]],
+        "walkable": {
+            "type": "Polygon",
+            "coordinates": [[[3.1, 2.7], [23.1, 2.7], [23.1, 17.7], [3.1, 17.7], [3.1, 2.7]]],
+        },
+    }
+    base["doors"] = [
+        {
+            "id": "d1",
+            "type": "entrance",
+            "width": 1.2,
+            "segment": [12.0, 17.7, 13.2, 17.7],
+            "normal": [0.0, -1.0],
+            "wall_id": "south",
+        },
+    ]
+    violations, _ = _evaluate(1, base)
+    assert not any("has no walkable route to it" in v["Vltn_Description"] for v in violations)
+

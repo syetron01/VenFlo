@@ -20,6 +20,7 @@ import { API_BASE } from '../../api/config';
 import { getAuthToken } from '../../api/client';
 import { blueprintApi, captureApi } from '../../api/endpoints';
 import { lockLandscape } from '../../utils/orientation';
+import { logDebug, logErrorAndShip, setDebugContext, shipDebugLogs } from '../../utils/debugLog';
 import type {
   CaptureCornerKey,
   CaptureInputKind,
@@ -160,6 +161,7 @@ export default function CaptureScreen({ navigation }: Props) {
   const [completionOpen, setCompletionOpen] = useState(false);
   const [pendingModeSwitch, setPendingModeSwitch] = useState<CaptureInputKind | null>(null);
   const [retryKey, setRetryKey] = useState(0);
+  const [logShipStatus, setLogShipStatus] = useState<'idle' | 'sending' | 'sent' | 'err'>('idle');
 
   const gallerySupported = isGalleryAvailable();
   const isLandscapeLayout = width > height;
@@ -183,6 +185,27 @@ export default function CaptureScreen({ navigation }: Props) {
   useEffect(() => {
     getAuthToken().then((t) => setAuthToken(t)).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    setDebugContext({
+      screen: 'CaptureScreen',
+      projectId: selectedProjectId,
+      projectName: displayProjectName,
+      mode,
+      activeWall,
+      pictureSize: pictureSize ?? null,
+    });
+  }, [selectedProjectId, displayProjectName, mode, activeWall, pictureSize]);
+
+  const handleManualSendLogs = useCallback(async () => {
+    if (logShipStatus === 'sending') return;
+    triggerSelectionHaptic();
+    setLogShipStatus('sending');
+    logDebug('info', 'capture.manualLogSend', 'User tapped Send Logs');
+    const res = await shipDebugLogs('manual');
+    setLogShipStatus(res.ok ? 'sent' : 'err');
+    setTimeout(() => setLogShipStatus('idle'), 2400);
+  }, [logShipStatus]);
 
   /**
    * Lazily creates the new project on the first photo snap/upload so opening
@@ -427,6 +450,13 @@ export default function CaptureScreen({ navigation }: Props) {
     try {
       const photo = await cameraRef.current?.takePictureAsync({ quality: 0.72, skipProcessing: false });
       if (!photo?.uri) throw new Error('The camera did not return a photo.');
+      logDebug('info', 'capture.snap', 'Photo captured', {
+        mode,
+        wall: activeWall,
+        width: photo.width,
+        height: photo.height,
+        pictureSize: pictureSize ?? null,
+      });
       setFlashOverlay(true);
       const tag = mode === 'blueprint' ? 'blueprint' : activeWall.toLowerCase();
       const storedUri = await persistLocalPhoto(photo.uri, tag);
@@ -439,6 +469,7 @@ export default function CaptureScreen({ navigation }: Props) {
       }
     } catch (err) {
       setCapturing(false);
+      logErrorAndShip('capture.snap', err, { mode, wall: activeWall });
       setCaptureError(err instanceof Error ? err.message : 'Could not capture photo. Please try again.');
     }
   };
@@ -711,7 +742,9 @@ export default function CaptureScreen({ navigation }: Props) {
           }}
           onMountError={(event) => {
             setCameraReady(false);
-            setMountError(event.message || 'The camera could not be started.');
+            const msg = event.message || 'The camera could not be started.';
+            logErrorAndShip('capture.mountError', msg);
+            setMountError(msg);
           }}
         />
       ) : null}
@@ -785,23 +818,58 @@ export default function CaptureScreen({ navigation }: Props) {
               })}
             </View>
 
-            <Pressable
-              onPress={() => {
-                triggerSelectionHaptic();
-                setShowGrid((g) => !g);
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={showGrid ? 'Hide framing grid' : 'Show framing grid'}
-              hitSlop={8}
-              className="h-9 w-9 items-center justify-center rounded-full"
-              style={{
-                backgroundColor: showGrid ? 'rgba(96,165,250,0.28)' : 'rgba(6, 10, 22, 0.56)',
-                borderWidth: 1,
-                borderColor: showGrid ? 'rgba(147,197,253,0.6)' : 'rgba(255,255,255,0.16)',
-              }}
-            >
-              <IconGridLines size={16} color="#FFFFFF" />
-            </Pressable>
+            <View className="flex-row items-center gap-1.5">
+              <Pressable
+                onPress={handleManualSendLogs}
+                disabled={logShipStatus === 'sending'}
+                accessibilityRole="button"
+                accessibilityLabel="Send diagnostic logs to laptop"
+                className="h-9 flex-row items-center gap-1 rounded-full px-2.5"
+                style={{
+                  backgroundColor:
+                    logShipStatus === 'sent'
+                      ? 'rgba(22,163,74,0.34)'
+                      : logShipStatus === 'err'
+                        ? 'rgba(220,38,38,0.34)'
+                        : 'rgba(6, 10, 22, 0.56)',
+                  borderWidth: 1,
+                  borderColor:
+                    logShipStatus === 'sent'
+                      ? 'rgba(74,222,128,0.65)'
+                      : logShipStatus === 'err'
+                        ? 'rgba(248,113,113,0.65)'
+                        : 'rgba(255,255,255,0.16)',
+                }}
+              >
+                <AppText variant="body-semibold" className="text-[10.5px] text-white">
+                  {logShipStatus === 'sending'
+                    ? 'Sending…'
+                    : logShipStatus === 'sent'
+                      ? 'Logs sent'
+                      : logShipStatus === 'err'
+                        ? 'Log failed'
+                        : 'Send Logs'}
+                </AppText>
+              </Pressable>
+
+              <Pressable
+                onPress={() => {
+                  triggerSelectionHaptic();
+                  setShowGrid((g) => !g);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={showGrid ? 'Hide framing grid' : 'Show framing grid'}
+                hitSlop={8}
+                className="h-9 w-9 items-center justify-center rounded-full"
+                style={{
+                  backgroundColor: showGrid ? 'rgba(96,165,250,0.28)' : 'rgba(6, 10, 22, 0.56)',
+                  borderWidth: 1,
+                  borderColor: showGrid ? 'rgba(147,197,253,0.6)' : 'rgba(255,255,255,0.16)',
+                }}
+              >
+                <IconGridLines size={16} color="#FFFFFF" />
+              </Pressable>
+            </View>
           </View>
 
           {/* ---- Mode switch confirmation banner ---- */}

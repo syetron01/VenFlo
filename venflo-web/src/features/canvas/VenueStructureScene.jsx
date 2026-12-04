@@ -26,7 +26,7 @@ function DirectionHandle({x,y,radius,normal,rotation=false,...events}) {
   </Group>;
 }
 
-export default function VenueStructureScene({graph,compiled,draft,selection,hoverSelection,onSelect,onCommit,onError,onMeasure,onLive,tool,editable=true,handActive,labels,dimensions,underlay,image,opacity,cursorLine,points=[],cursor,zoom=100,preset,placement}) {
+export default function VenueStructureScene({graph,compiled,draft,selection,hoverSelection,onSelect,onCommit,onRoomDragPreview,onError,onMeasure,onLive,tool,editable=true,handActive,labels,dimensions,underlay,image,opacity,cursorLine,points=[],cursor,zoom=100,preset,placement}) {
   const [live,setLive]=useState(null);
   const gesture=useRef(null),press=useRef(null),frame=useRef(null),queued=useRef(null),mounted=useRef(true),rootRef=useRef(null),controlsRef=useRef(null),validating=useRef(false);
   const baseFaces=useMemo(()=>graph?roomFaces(graph):[],[graph]);
@@ -54,6 +54,7 @@ export default function VenueStructureScene({graph,compiled,draft,selection,hove
     if(frame.current!==null)cancelAnimationFrame(frame.current);frame.current=null;queued.current=null;
     const g=gesture.current;gesture.current=null;press.current=null;
     g?.native?.destroy();
+    onRoomDragPreview?.(null);
     if(g?.target){g.target.stopDrag();g.target.position(g.originalPosition);}
     if(mounted.current)setLive(null);
   };
@@ -142,7 +143,7 @@ export default function VenueStructureScene({graph,compiled,draft,selection,hove
           const next=calculate(queued.current);
           if(next?.graph)onLive({...compiled,boundary:{...compiled?.boundary,...previewBoundary(next.graph,roomFaces(next.graph),compiled)}});
         }
-        if(g.native){const next=calculate(queued.current,true);g.native.update({...next.roomTransform,guides:next.guides});}
+        if(g.native){const next=calculate(queued.current,true);g.native.update({...next.roomTransform,guides:next.guides});onRoomDragPreview?.(next.roomTransform);}
         else setLive(calculate(queued.current));
       }catch(error){setLive(null);onError?.(error.message||String(error));}
     });
@@ -159,7 +160,7 @@ export default function VenueStructureScene({graph,compiled,draft,selection,hove
       validating.current=true;
       await onCommit(next.graph,next.roomTransform);
     }catch(error){onError?.(error.message||String(error));}
-    finally{validating.current=false;g.native?.destroy();e.target.position(g.originalPosition);if(!gesture.current||gesture.current===g){gesture.current=null;press.current=null;if(mounted.current)setLive(null);}}
+    finally{validating.current=false;g.native?.destroy();onRoomDragPreview?.(null);e.target.position(g.originalPosition);if(!gesture.current||gesture.current===g){gesture.current=null;press.current=null;if(mounted.current)setLive(null);}}
   };
   const drag=(kind,id,extra)=>{
     const record=e=>{stop(e);if(!readonly)press.current={kind,id,point:world(e),position:(e.currentTarget||e.target).position()};};

@@ -42,6 +42,7 @@ function EditorCanvasStage({
   irregularBoundary,
   pickMode,
   handActive,
+  rulerMode,
   historyBusy,
   selectedElement,
   onBlueprintSelect,
@@ -101,7 +102,7 @@ function EditorCanvasStage({
       scaleY={zoom / 100}
       onClick={handleClick}
       onTap={handleTap}
-      onMouseMove={venueEditing ? handleMouseMove : undefined}
+      onMouseMove={venueEditing || rulerMode ? handleMouseMove : undefined}
       onMouseDown={handleMouseDown}
     >
       <Layer ref={venueLayerRef}>

@@ -122,7 +122,7 @@ describe('editor keyboard and history', () => {
     expect(screen.getAllByTestId('asset').map(n=>[n.dataset.x,n.dataset.y])).toEqual(assets);
     expect(document.querySelector('[data-path]')).toBeTruthy();
     fireEvent.click(screen.getByTestId('opening-hit-test-window'),{detail:2});
-    expect(screen.getByLabelText('Clear width (m)')).toHaveValue(2);
+    expect(screen.getByLabelText(/^Width/)).toHaveValue(2);
     expect(document.getElementById('editor-inspector-content')).not.toHaveAttribute('hidden');
     expect(screen.getByRole('button',{name:'Venue',exact:true})).toHaveAttribute('aria-expanded','true');
   });

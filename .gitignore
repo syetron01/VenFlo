@@ -42,9 +42,6 @@ skills-lock.json
 # Local git worktrees (task isolation)
 .worktrees/
 
-# Locally built Start menu launcher (tools/venflo-launcher/build.ps1)
-/VenFlo Dev.exe
-/tools/venflo-launcher/VenFloDev.ico
 
 tmp/
 output/

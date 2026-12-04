@@ -267,16 +267,6 @@ cd D:\Development\VenFlo\backend
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-### Restart or stop the whole dev environment
-
-The `VenFlo Dev.exe` launcher (and the Start menu shortcut) runs the backend and web app together in a zellij session. Closing the terminal only detaches that session; the servers keep running in the background.
-
-- Double-click `VenFlo Dev.exe` while the session is running and choose **Attach**, **Restart**, or **Stop**.
-- Or double-click `VenFlo Restart.cmd` / `VenFlo Stop.cmd` in the repository root.
-- From a terminal: `.\dev.cmd -Restart` or `.\dev.cmd -Stop`.
-
-**Restart** deletes the zellij session, frees ports 8000 and 5173 (only for processes owned by this repository), and starts a clean session. **Stop** does the same cleanup without restarting.
-
 ### Stop a single development server
 
 Focus its terminal and press **Ctrl+C**.

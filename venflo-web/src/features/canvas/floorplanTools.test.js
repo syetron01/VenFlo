@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { addWall,splitWall,joinWall,snapPoint,transformPlan,removeEntity,addRoomPreset,moveNodes } from './floorplanTools';
+import { addWall,addArcWall,arcPoints,interiorArcNodeSet,reshapeArc,splitWall,joinWall,snapPoint,transformPlan,removeEntity,addRoomPreset,moveNodes } from './floorplanTools';
 const graph=()=>({nodes:[{id:'a',x:0,y:0},{id:'b',x:10,y:0}],walls:[{id:'wall',start:'a',end:'b',thickness:.2,kind:'fixed',state:'deployed'}],openings:[{id:'door',wall_id:'wall',position:7,width:1.2,hinge:'left'}],spaces:[{id:'room',seed:[5,3]}],features:[],groups:[],dimensions:[]});
 it('splits and joins without changing the physical opening position',()=>{
   const split=splitWall(graph(),'wall',4);expect(split.walls).toHaveLength(2);
@@ -25,4 +25,25 @@ it('deleting a wall also removes its attached openings and remains reversible fr
 it('adds room presets using the same shared graph and keeps opening positions attached after resizing',()=>{
   const g=addRoomPreset(graph(),'l',[10,0],6,4);expect(g.walls).toHaveLength(7);expect(g.walls[1].start).toBe('b');
   const moved=moveNodes(graph(),{b:{x:20,y:0}});expect(moved.openings[0].position).toBe(14);expect(moved.openings[0].width).toBe(1.2);
+});
+it('creates curved arc walls from three points and falls back to straight when collinear',()=>{
+  const pts=arcPoints([0,0],[10,0],[5,-3]);
+  expect(pts.length).toBeGreaterThan(4);
+  expect(pts[0]).toEqual([0,0]);
+  expect(pts.at(-1)).toEqual([10,0]);
+  expect(pts.some(([,y])=>y<-2)).toBe(true);
+  expect(arcPoints([0,0],[10,0],[5,0])).toEqual([[0,0],[10,0]]);
+  const curved=addArcWall({nodes:[],walls:[],openings:[],spaces:[],features:[],groups:[],dimensions:[]},[0,0],[10,0],[5,-3]);
+  expect(curved.walls.length).toBe(pts.length-1);
+  const arcId=curved.walls[0].arc_id;
+  expect(arcId).toBeTruthy();
+  expect(curved.walls.every(w=>w.arc_id===arcId)).toBe(true);
+  const interior=interiorArcNodeSet(curved);
+  expect(interior.size).toBe(curved.nodes.length-2);
+  const bent=reshapeArc(curved,arcId,[5,-4]);
+  expect(bent.walls).toHaveLength(curved.walls.length);
+  expect(bent.nodes.some((n,i)=>Math.abs(n.y-curved.nodes[i].y)>0.1)).toBe(true);
+  const cleared=removeEntity(curved,{kind:'arc',id:arcId});
+  expect(cleared.walls).toEqual([]);
+  expect(cleared.nodes).toEqual([]);
 });

@@ -110,9 +110,9 @@ def normalize_graph(source, width, height):
             continue
         alignment=entry.get('alignment','center')
         if alignment not in ('center','outside'):raise ValueError('Wall alignment must be center or outside.')
-        wall={'id':entry['id'],'start':a,'end':b,'thickness':thickness,'kind':kind,'state':state,'alignment':alignment,**locks}
+        arc_id=entry.get('arc_id')
+        wall={'id':entry['id'],'start':a,'end':b,'thickness':thickness,'kind':kind,'state':state,'alignment':alignment,**({'arc_id':ident(arc_id,'Arc')} if arc_id else {}),**locks}
         walls.append(wall);pairs[pair]=wall;wall_alias[entry['id']]=(wall['id'],False)
-    if not walls: raise ValueError("Draw a closed outer wall loop first.")
     by_wall={w['id']:w for w in walls}
     openings=[]
     for entry in records(source.get('openings',[]),'opening',2000):
@@ -260,6 +260,20 @@ def compile_floorplan(source, width, height):
     width,height=finite(width),finite(height)
     if not .1<=width<=500 or not .1<=height<=500:raise ValueError("Overall dimensions must be 0.1–500 metres.")
     graph=normalize_graph(source,width,height);nodes={n['id']:(n['x'],n['y']) for n in graph['nodes']}
+    if not graph['walls']:
+        if graph['spaces']:
+            raise ValueError(f"Space {graph['spaces'][0]['name']} needs its label point inside one enclosed room.")
+        if graph['groups']:
+            raise ValueError("A space group references a missing room.")
+        if source.get('target_space_id'):
+            raise ValueError("Placement target references a missing space or group.")
+        empty=Polygon()
+        architecture={'walls':[],'openings':[],'spaces':[],'features':graph['features'],'groups':[],'floor_color':graph['floor_color'],
+                      'dimensions':graph['dimensions'],'adjacency':[],'notes':['Draw a room or outer wall loop to create floor space.']}
+        boundary={'kind':'polygon','points':[],'footprint':mesh(empty),'walkable':mesh(empty),'placement':mesh(empty),'architecture':architecture}
+        boundary['revision']=hashlib.sha256(json.dumps({'width':width,'height':height,'graph':{k:v for k,v in graph.items() if k!='reference'}},sort_keys=True,separators=(',',':')).encode()).hexdigest()
+        return {'format':3,'width':width,'height':height,'floorplan':graph,'boundary':boundary,'doors':[],'windows':[],
+                'columns':[],'partitions':[],'spaces':[]}
     lines=[LineString([nodes[w['start']],nodes[w['end']]]) for w in graph['walls']]
     faces=sorted(polygonize(unary_union(lines)),key=lambda p:(round(p.bounds[1],4),round(p.bounds[0],4),-p.area))
     if not faces:raise ValueError("Close the outer wall loop to create floor space.")

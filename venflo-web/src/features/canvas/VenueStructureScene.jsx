@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Group, Line, Circle, Path, Text, Image as CanvasImage } from 'react-konva';
 import ArchitectureVenue from './ArchitectureVenue';
-import { wallEnds, roomPresetPoints } from './floorplanTools';
+import { wallEnds, roomPresetPoints, arcPoints, arcChain, interiorArcNodeSet, reshapeArc } from './floorplanTools';
 import { CANVAS_SCALE } from './canvasScale';
 import { roomFaces, ringBounds, cornerAngle, wallMove, prepareRoomTransform, transformRoom, snapRoomTranslation, editOpening, validateGesture, previewBoundary, applyNodeMove } from './floorplanInteraction';
 import { snapCornerNode, assertWallLocks } from './structuralSnapping';
@@ -26,7 +26,7 @@ function DirectionHandle({x,y,radius,normal,rotation=false,...events}) {
   </Group>;
 }
 
-export default function VenueStructureScene({graph,compiled,draft,selection,hoverSelection,onSelect,onCommit,onRoomDragPreview,onError,onMeasure,onLive,tool,editable=true,handActive,labels,dimensions,underlay,image,opacity,cursorLine,points=[],cursor,zoom=100,preset,placement}) {
+function VenueStructureScene({graph,compiled,draft,selection,hoverSelection,onSelect,onCommit,onRoomDragPreview,onError,onMeasure,onLive,tool,editable=true,handActive,labels,dimensions,underlay,image,opacity,cursorLine,points=[],cursor,zoom=100,preset,placement}) {
   const [live,setLive]=useState(null);
   const gesture=useRef(null),press=useRef(null),frame=useRef(null),queued=useRef(null),mounted=useRef(true),rootRef=useRef(null),controlsRef=useRef(null),validating=useRef(false);
   const baseFaces=useMemo(()=>graph?roomFaces(graph):[],[graph]);
@@ -91,8 +91,8 @@ export default function VenueStructureScene({graph,compiled,draft,selection,hove
       gesture.current.locked=graph.walls.filter(w=>f.walls.some(edge=>edge.id===w.id)&&w.position_locked).map(w=>({line:w.locked_line||wallEnds(graph,w).map(n=>[n.x,n.y]),points:wallEnds(graph,w).map(n=>[n.x,n.y])}));
     }
     const context=selection?.kind==='space'&&baseFaces.find(face=>face.id===selection.id);
-    if(context&&(kind==='corner'&&context.nodeIds.includes(id)||kind==='edge'&&context.walls.some(w=>w.id===id)))onSelect(selection);
-    else onSelect({kind:kind==='room'||kind==='rotate'?'space':kind==='corner'?'node':kind==='edge'?'wall':'opening',id});
+    if(context&&(kind==='corner'&&context.nodeIds.includes(id)||kind==='edge'&&context.walls.some(w=>w.id===id)||kind==='arc'&&context.walls.some(w=>w.arc_id===id)))onSelect(selection);
+    else onSelect({kind:kind==='room'||kind==='rotate'?'space':kind==='corner'?'node':kind==='edge'?'wall':kind==='arc'?'arc':'opening',id});
     if(kind==='room'||kind==='rotate'){
       e.target.position(gesture.current.originalPosition);
       gesture.current.native=createRigidDragPreview(rootRef.current,controlsRef.current,f,baseFaces,graph,SCALE);
@@ -108,6 +108,7 @@ export default function VenueStructureScene({graph,compiled,draft,selection,hove
       snapPoint=snap.changes[g.id];next=applyNodeMove(g.base,snap.changes,compiled);
     }
     else if(g.kind==='edge')next=applyNodeMove(g.base,wallMove(g.base,g.base.walls.find(w=>w.id===g.id),delta,{tolerance,free}),compiled);
+    else if(g.kind==='arc')next=reshapeArc(g.base,g.id,p);
     else if(g.kind==='room'){
       const snap=snapRoomTranslation(g.prepared.graph,g.prepared.nodeIds,delta,tolerance,free);guides=snap.guides;if(!poseOnly)next=transformRoom(g.prepared,snap);
       roomTransform={kind:'room',roomId:g.id,ring:g.ring,dx:snap.dx,dy:snap.dy,angle:0,pivot:g.pivot};
@@ -133,7 +134,7 @@ export default function VenueStructureScene({graph,compiled,draft,selection,hove
   const move=e=>{
     stop(e);if(!gesture.current)return;
     queued.current=e;
-    if(['room','edge','opening'].includes(gesture.current.kind))e.target.position(gesture.current.originalPosition);
+    if(['room','edge','opening','arc'].includes(gesture.current.kind))e.target.position(gesture.current.originalPosition);
     if(frame.current===null)frame.current=requestAnimationFrame(()=>{
       frame.current=null;if(!mounted.current||!gesture.current)return;
       try{
@@ -200,15 +201,16 @@ export default function VenueStructureScene({graph,compiled,draft,selection,hove
     {boundary&&<Group opacity={underlay?.6:1}><ArchitectureVenue boundary={boundary} width={draft.width} height={draft.height} scale={SCALE} labels={labels} dimensions={false} onSelect={!handActive&&tool==='select'?onSelect:undefined} singleClickSelect={editable} spaceHandlers={spaceHandlers} inertLabels={false} preview={Boolean(localBoundary)}/></Group>}
     <Group name="venue-edit-controls" ref={controlsRef}>
     {room&&<Line points={room.ring.flatMap(p=>p.map(n=>n*SCALE))} closed stroke={BLUE} strokeWidth={stroke} listening={false}/>}
-    {!handActive&&tool==='select'&&shown?.walls.map(w=>{const[a,b]=wallEnds(shown,w),isSel=selectedWall?.id===w.id,isHov=hoverSelection?.kind==='wall'&&hoverSelection.id===w.id;return <Line key={w.id} name={`wall-hit-${w.id}`} points={[a.x*SCALE,a.y*SCALE,b.x*SCALE,b.y*SCALE]} stroke={isSel?BLUE:isHov?'rgba(51,102,215,0.55)':'transparent'} strokeWidth={isHov&&!isSel?stroke*1.4:stroke} hitStrokeWidth={14/(zoom/100)} perfectDrawEnabled={false} onClick={handleStructureClick('wall',w.id)} onTap={handleStructureClick('wall',w.id)} onDblClick={dblSelect('wall',w.id)} onDblTap={dblSelect('wall',w.id)} draggable={!readonly&&isSel} {...(!readonly&&isSel?drag('edge',w.id):{})} {...hitHover(isSel,isHov,true)}/>;})}
+    {!handActive&&tool==='select'&&shown?.walls.map(w=>{const[a,b]=wallEnds(shown,w),kind=w.arc_id?'arc':'wall',targetId=w.arc_id||w.id,isSel=(selection?.kind==='arc'&&w.arc_id===selection.id)||selectedWall?.id===w.id,isHov=(hoverSelection?.kind==='arc'&&w.arc_id===hoverSelection.id)||(hoverSelection?.kind==='wall'&&hoverSelection.id===w.id);return <Line key={w.id} name={`wall-hit-${w.id}`} points={[a.x*SCALE,a.y*SCALE,b.x*SCALE,b.y*SCALE]} stroke={isSel?BLUE:isHov?'rgba(51,102,215,0.55)':'transparent'} strokeWidth={isHov&&!isSel?stroke*1.4:stroke} hitStrokeWidth={14/(zoom/100)} perfectDrawEnabled={false} onClick={handleStructureClick(kind,targetId)} onTap={handleStructureClick(kind,targetId)} onDblClick={dblSelect(kind,targetId)} onDblTap={dblSelect(kind,targetId)} draggable={!readonly&&isSel&&!w.arc_id} {...(!readonly&&isSel&&!w.arc_id?drag('edge',w.id):{})} {...hitHover(isSel,isHov,true)}/>;})}
     {shown?.features.map(f=>{const isSel=selection?.kind==='feature'&&selection.id===f.id,isHov=hoverSelection?.kind==='feature'&&hoverSelection.id===f.id;return <Line key={f.id} name={`feature-hit-${f.id}`} points={f.points.flatMap(p=>p.map(n=>n*SCALE))} closed fill="rgba(255,255,255,0.001)" stroke={isSel?BLUE:isHov?'rgba(51,102,215,0.55)':'transparent'} strokeWidth={stroke} perfectDrawEnabled={false} listening={!handActive&&tool==='select'} draggable={!readonly&&isSel} onClick={handleStructureClick('feature',f.id)} onTap={handleStructureClick('feature',f.id)} onDblClick={dblSelect('feature',f.id)} onDblTap={dblSelect('feature',f.id)} {...hitHover(isSel,isHov,false)} onDragEnd={e=>{stop(e);const dx=e.target.x()/SCALE,dy=e.target.y()/SCALE;e.target.position({x:0,y:0});onCommit({...graph,features:graph.features.map(item=>item.id===f.id?{...item,points:item.points.map(([x,y])=>[x+dx,y+dy])}:item)});}}/>;})}
     {!handActive&&tool==='select'&&shown?.openings.map(o=>{const w=shown.walls.find(w=>w.id===o.wall_id),[a,b]=wallEnds(shown,w),l=Math.hypot(b.x-a.x,b.y-a.y),ux=(b.x-a.x)/l,uy=(b.y-a.y)/l,isSel=opening?.id===o.id,isHov=hoverSelection?.kind==='opening'&&hoverSelection.id===o.id;
       return <Line key={o.id} name={`opening-hit-${o.id}`} points={[(a.x+ux*(o.position-o.width/2))*SCALE,(a.y+uy*(o.position-o.width/2))*SCALE,(a.x+ux*(o.position+o.width/2))*SCALE,(a.y+uy*(o.position+o.width/2))*SCALE]} stroke={isSel?BLUE:isHov?'rgba(51,102,215,0.55)':'transparent'} strokeWidth={isHov&&!isSel?stroke*1.4:stroke} hitStrokeWidth={24/(zoom/100)} perfectDrawEnabled={false} onClick={handleStructureClick('opening',o.id)} onTap={handleStructureClick('opening',o.id)} onDblClick={dblSelect('opening',o.id)} onDblTap={dblSelect('opening',o.id)} draggable={!readonly&&isSel} {...(!readonly&&isSel?drag('opening',o.id,{endpoint:null}):{})} {...hitHover(isSel,isHov,true)}/>;
     })}
-    {!handActive&&tool==='select'&&shown?.nodes.filter(n=>selectedNodes.has(n.id)).map(n=><DirectionHandle key={n.id} name={`corner-${n.id}`} x={n.x*SCALE} y={n.y*SCALE} radius={radius} onClick={room?e=>{stop(e);}:select('node',n.id)} {...drag('corner',n.id)} {...hover('move')}/>)}
-    {!handActive&&tool==='select'&&shown?.walls.filter(w=>selectedWall?.id===w.id||room?.walls.some(edge=>edge.id===w.id)).map(w=>{const[a,b]=wallEnds(shown,w),l=Math.hypot(b.x-a.x,b.y-a.y),normal=[-(b.y-a.y)/l,(b.x-a.x)/l];
+    {!handActive&&tool==='select'&&(()=>{const skipArc=interiorArcNodeSet(shown);return shown?.nodes.filter(n=>selectedNodes.has(n.id)&&!skipArc.has(n.id)).map(n=><DirectionHandle key={n.id} name={`corner-${n.id}`} x={n.x*SCALE} y={n.y*SCALE} radius={radius} onClick={room?e=>{stop(e);}:select('node',n.id)} {...drag('corner',n.id)} {...hover('move')}/>);})()}
+    {!handActive&&tool==='select'&&shown?.walls.filter(w=>!w.arc_id&&(selectedWall?.id===w.id||room?.walls.some(edge=>edge.id===w.id))).map(w=>{const[a,b]=wallEnds(shown,w),l=Math.hypot(b.x-a.x,b.y-a.y),normal=[-(b.y-a.y)/l,(b.x-a.x)/l];
       return <DirectionHandle key={`edge-${w.id}`} name={`edge-${w.id}`} x={(a.x+b.x)/2*SCALE} y={(a.y+b.y)/2*SCALE} radius={radius} normal={normal} {...drag('edge',w.id)} {...hover(Math.abs(normal[0])>.7?'ew-resize':'ns-resize')}/>;
     })}
+    {!handActive&&tool==='select'&&(()=>{const arcIds=selection?.kind==='arc'?[selection.id]:room?[...new Set(room.walls.map(w=>w.arc_id).filter(Boolean))]:[];return arcIds.map(arcId=>{const chain=arcChain(shown,arcId);if(!chain)return null;const a=chain.pts[0],b=chain.pts[chain.pts.length-1],mid=chain.pts[Math.floor(chain.pts.length/2)],cl=Math.hypot(b[0]-a[0],b[1]-a[1])||1,normal=[-(b[1]-a[1])/cl,(b[0]-a[0])/cl];return <DirectionHandle key={`arc-${arcId}`} name={`arc-${arcId}`} x={mid[0]*SCALE} y={mid[1]*SCALE} radius={radius} normal={normal} {...drag('arc',arcId)} {...hover(Math.abs(normal[0])>.7?'ew-resize':'ns-resize')}/>;});})()}
     {!handActive&&tool==='select'&&room&&(()=>{const b=ringBounds(room.ring),x=(b.x+b.w/2)*SCALE,y=(b.y+b.h)*SCALE+54/(zoom/100);return <Group>
       <Line points={[x,(b.y+b.h/2)*SCALE,x,y]} stroke={BLUE} strokeWidth={stroke*.7} dash={[4/(zoom/100),4/(zoom/100)]} listening={false}/>
       <DirectionHandle name={`rotate-${room.id}`} x={x} y={y} radius={radius*1.2} rotation {...drag('rotate',room.id)} {...hover('grab')}/>
@@ -226,8 +228,10 @@ export default function VenueStructureScene({graph,compiled,draft,selection,hove
     <Group name="venue-edit-controls">
     {live?.guides?.map((g,i)=><Line key={`${g.axis}-${i}`} points={g.points?g.points.flatMap(p=>p.map(n=>n*SCALE)):g.axis==='x'?[g.value*SCALE,-500*SCALE,g.value*SCALE,500*SCALE]:[-500*SCALE,g.value*SCALE,500*SCALE,g.value*SCALE]} stroke={BLUE} strokeWidth={stroke*.65} dash={[5/(zoom/100),5/(zoom/100)]} listening={false}/>)}
     {live?.snapLabel&&live.snapPoint&&<DimensionBadge x={live.snapPoint.x*SCALE+20/(zoom/100)} y={live.snapPoint.y*SCALE-20/(zoom/100)} text={live.snapLabel} fontSize={11/(zoom/100)} k={1/(zoom/100)} variant="accent"/>}
-    {points.length>0&&<Line ref={cursorLine} points={[...points,...(cursor.current?[cursor.current]:[])].flatMap(p=>p.map(n=>n*SCALE))} stroke={BLUE} strokeWidth={stroke} dash={[6,4]} listening={false}/>}
+    {points.length>0&&<Line ref={cursorLine} points={(tool==='arc'&&points.length===2&&cursor.current?arcPoints(points[0],points[1],cursor.current):[...points,...(cursor.current?[cursor.current]:[])]).flatMap(p=>p.map(n=>n*SCALE))} stroke={BLUE} strokeWidth={stroke} dash={[6,4]} listening={false}/>}
     {tool.startsWith('room-')&&placement&&validPreset&&<Line points={roomPresetPoints(tool.slice(5),placement[0],placement[1],preset.width,preset.height).flatMap(p=>p.map(n=>n*SCALE))} closed fill="rgba(51,102,215,.06)" stroke={BLUE} strokeWidth={stroke} dash={[6,4]} listening={false}/>}
     </Group>
   </Group>;
 }
+
+export default memo(VenueStructureScene);

@@ -124,11 +124,17 @@ export const canvasApi = {
   addPlacement: (projId, data) =>
     apiFetch(`/canvas/projects/${projId}/placements`, { method: 'POST', body: data }),
 
+  addPlacementsBatch: (projId, placements) =>
+    apiFetch(`/canvas/projects/${projId}/placements/batch`, { method: 'POST', body: { placements } }),
+
   updatePlacement: (projId, placementId, data) =>
     apiFetch(`/canvas/projects/${projId}/placements/${placementId}`, { method: 'PUT', body: data }),
 
   removePlacement: (projId, placementId) =>
     apiFetch(`/canvas/projects/${projId}/placements/${placementId}`, { method: 'DELETE' }),
+
+  removePlacementsBatch: (projId, placementIds) =>
+    apiFetch(`/canvas/projects/${projId}/placements/batch-delete`, { method: 'POST', body: { placement_ids: placementIds } }),
 
   clearPlacements: (projId) => apiFetch(`/canvas/projects/${projId}/placements`, { method: 'DELETE' }),
 

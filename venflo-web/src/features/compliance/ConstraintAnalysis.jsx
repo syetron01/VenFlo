@@ -23,7 +23,7 @@ import AutoResolveModal from './AutoResolveModal';
 import SaveVersionModal from '../planner/SaveVersionModal';
 import ComplianceChat from './ComplianceChat';
 import { clearanceRuleIds, summarizeClearanceResult, describeEgressResult } from './complianceReview';
-import { hasAssetCollision, placementsOverlap, resolveVenueGeometry } from '../../utils/venueGeometry';
+import { fitsVenue, hasAssetCollision, placementsOverlap, resolveVenueGeometry } from '../../utils/venueGeometry';
 import { toast } from '../../utils/toast';
 
 /* Only the two assembly classifications VenFlo enforces, shown in plain
@@ -223,6 +223,10 @@ export default function ConstraintAnalysis() {
   };
 
   const confirmOccupancyClass = async () => {
+    if (!occClass) {
+      toast.warning('Select an occupancy classification first.');
+      return;
+    }
     try {
       await dispatch(updateProjectAsync({
         projectId: Number(id),
@@ -365,10 +369,17 @@ export default function ConstraintAnalysis() {
       h: placement.AsstP_Height || asset?.Asset_Dimensions?.height || 1 };
   };
 
-  /* Move a placed asset by mouse: reject collisions, update, re-validate */
+  /* Move a placed asset by mouse: reject wall/boundary or asset collisions, update, re-validate */
   const movePlacement = async (placementId, x, y) => {
     const original = placedAssets.find((placement) => String(placement.AsstP_ID) === String(placementId));
     if (!original) return false;
+    const size = placementSize(original);
+    const rot = original.AsstP_Rotation || 0;
+    const activeGeometry = reviewStructure || resolvedGeometry;
+    if (!fitsVenue({ x, y, w: size.w, h: size.h, rotation: rot }, activeGeometry)) {
+      toast.warning('The asset overlaps a wall, fixed feature, or sits outside usable indoor space.');
+      return false;
+    }
     const candidate = { ...original, AsstP_X: x, AsstP_Y: y };
     if (hasAssetCollision(candidate, placedAssets, new Set([String(placementId)]), 1e-4, placementSize)) {
       toast.warning('That footprint overlaps another asset. Choose a clear position.');
@@ -378,8 +389,8 @@ export default function ConstraintAnalysis() {
       await dispatch(updatePlacementAsync({ projectId: Number(id), placementId, updates: { AsstP_X: x, AsstP_Y: y } })).unwrap();
       if (realtimeAuditor) scheduleRealtimeCheck();
       return true;
-    } catch {
-      toast.error('Could not move the asset. Check that it stays inside usable venue space.');
+    } catch (err) {
+      toast.error(err?.message || 'Could not move the asset. Check that it stays inside usable venue space.');
       return false;
     }
   };
@@ -617,7 +628,7 @@ export default function ConstraintAnalysis() {
       </div>
 
       {/* ===== LEGACY CONFIRMATION BANNER ===== */}
-      {project?.Proj_OccupancyClassConfirmed === false && (
+      {project?.Proj_OccupancyClassConfirmed === false && Boolean(occClass) && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 mb-3.5 flex items-center justify-between gap-3 text-[12.5px] text-amber-900">
           <div className="flex items-center gap-2">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" className="shrink-0 text-amber-600">
@@ -632,6 +643,14 @@ export default function ConstraintAnalysis() {
           >
             Confirm Occupancy Classification
           </button>
+        </div>
+      )}
+      {project && !occClass && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 mb-3.5 flex items-center gap-2 text-[12.5px] text-amber-900">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" className="shrink-0 text-amber-600">
+            <path d="M12 9v4M12 17h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+          </svg>
+          <span>Occupancy classification is not set — select an occupancy classification below to complete the safety compliance assessment.</span>
         </div>
       )}
 
@@ -785,6 +804,22 @@ export default function ConstraintAnalysis() {
                 <div className="text-[12.5px] font-bold text-venflo-text">
                   {incomplete ? 'Assessment incomplete' : `${score}% — Overall layout & space compliance`}
                 </div>
+                {summary?.space_syntax && (
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5" data-testid="space-syntax-pills">
+                    <span
+                      title="Space Syntax Isovist: percentage of walkable floor space with an unobstructed line of sight to an exit door."
+                      className="inline-flex items-center gap-1 rounded-full bg-[#F4F6FB] border border-venflo-border px-2 py-0.5 text-[10px] font-semibold text-venflo-text-soft"
+                    >
+                      Exit sightline <strong className="text-venflo-text">{summary.space_syntax.exit_visibility_pct}%</strong>
+                    </span>
+                    <span
+                      title="Space Syntax Integration: topological connectivity of walkable space relative to exits (higher = fewer hidden dead-end pockets)."
+                      className="inline-flex items-center gap-1 rounded-full bg-[#F4F6FB] border border-venflo-border px-2 py-0.5 text-[10px] font-semibold text-venflo-text-soft"
+                    >
+                      Integration <strong className="text-venflo-text">{Math.round((summary.space_syntax.mean_integration ?? 0) * 100)}%</strong>
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
           </div>

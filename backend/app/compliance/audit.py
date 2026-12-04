@@ -56,6 +56,7 @@ def summarize_audit_meta(project, summary, findings) -> dict:
         "unverified": unverified,
         "geometry_source": summary.get("geometry_source"),
         "geometry_limitations": summary.get("geometry_limitations"),
+        "space_syntax": summary.get("space_syntax"),
     }
 
 
@@ -197,6 +198,7 @@ def assemble_audit_data(project, inputs, violations, summary=None, evacuation=No
             "occupancy_class_label": occ_label,
             "occupancy_class_confirmed": summary.get("occupancy_class_confirmed", False),
             "checks": summary.get("checks", []),
+            "space_syntax": summary.get("space_syntax"),
         },
         "checks": summary.get("checks", []),
         "violations": findings,

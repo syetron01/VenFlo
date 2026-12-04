@@ -112,7 +112,9 @@ describe('recorded structural gestures',()=>{
     graph.openings.push({id:'door',wall_id:graph.walls[0].id,position:2,width:1});
     const result=removeRoom(graph,graph.spaces[0].id);
     expect(result.spaces).toHaveLength(1);expect(result.walls).toHaveLength(4);expect(result.openings).toEqual([]);
-    expect(roomFaces(result)).toHaveLength(1);expect(()=>removeRoom(result,result.spaces[0].id)).toThrow(/at least one/);
+    expect(roomFaces(result)).toHaveLength(1);
+    const cleared=removeRoom(result,result.spaces[0].id);
+    expect(cleared.spaces).toEqual([]);expect(cleared.walls).toEqual([]);expect(cleared.nodes).toEqual([]);expect(roomFaces(cleared)).toHaveLength(0);
   });
   it('closes wall corners with join patches in previewBoundary',()=>{
     const graph=square(),faces=roomFaces(graph),boundary=previewBoundary(graph,faces);

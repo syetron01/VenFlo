@@ -4,15 +4,19 @@ Prefix: /canvas
 """
 
 import copy
+import hashlib
+import json
 import logging
 import math
 import uuid
+from collections import OrderedDict
 from time import monotonic
 import anyio
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Body
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, delete as sa_delete
 from app.models import User, Asset, VenueType, AssetPlacement, Project
 from app.schemas import (
     AssetOut, AssetCreate, AssetUpdate, AssetArtworkFields,
@@ -378,25 +382,145 @@ async def update_placement(
     return _placement_to_response(placement)
 
 
-async def _validate_architectural_placement(project,candidate,db):
-    from app.venue_types import resolve_geometry,_as_dict
-    from app.venue_geometry import room_polygon,placement_polygon
-    custom=_as_dict(project.Proj_CustomDimensions)
-    if not custom.get('floorplan'):return
-    geometry=resolve_geometry(project,None)
-    asset=await db.get(Asset,candidate.get('Asset_ID'))
-    if asset is None:raise HTTPException(404,'Asset not found')
-    # Asset_Dimensions is a web-store convenience, not an ORM column. Explicit
-    # placement sizes override the catalog's physical width and length.
-    footprint_data={'x':candidate.get('AsstP_X',0),'y':candidate.get('AsstP_Y',0),
-        'w':candidate.get('AsstP_Width') if candidate.get('AsstP_Width') is not None else asset.Asset_Width,
-        'h':candidate.get('AsstP_Height') if candidate.get('AsstP_Height') is not None else asset.Asset_Length,
-        'rotation':candidate.get('AsstP_Rotation') or 0}
-    if any(not isinstance(value,(int,float)) or not math.isfinite(value) for value in footprint_data.values()) or footprint_data['w']<=0 or footprint_data['h']<=0:
-        raise HTTPException(422,'Asset position and dimensions must be finite, with positive width and length.')
-    footprint=placement_polygon(footprint_data)
-    if not room_polygon(geometry['width'],geometry['height'],geometry['boundary']).buffer(1e-7).covers(footprint):
-        raise HTTPException(422,'The asset overlaps a wall, fixed feature or excluded floor. Place it inside usable indoor space.')
+class PlacementBatchCreate(BaseModel):
+    placements: list[PlacementCreate]
+
+
+class PlacementBatchDelete(BaseModel):
+    placement_ids: list[int]
+
+
+_ROOM_POLY_CACHE: OrderedDict[tuple[int, str], object] = OrderedDict()
+_ROOM_POLY_CACHE_MAX = 64
+
+
+def _get_buffered_room_polygon(proj_id: int, custom: dict, geometry: dict):
+    from app.venue_geometry import room_polygon
+    digest = hashlib.sha256(
+        json.dumps(custom, sort_keys=True, default=str).encode("utf-8")
+    ).hexdigest()
+    key = (proj_id, digest)
+    cached = _ROOM_POLY_CACHE.get(key)
+    if cached is not None:
+        _ROOM_POLY_CACHE.move_to_end(key)
+        return cached
+    poly = room_polygon(geometry["width"], geometry["height"], geometry["boundary"]).buffer(1e-7)
+    _ROOM_POLY_CACHE[key] = poly
+    if len(_ROOM_POLY_CACHE) > _ROOM_POLY_CACHE_MAX:
+        _ROOM_POLY_CACHE.popitem(last=False)
+    return poly
+
+
+def _validate_footprints_sync(proj_id: int, custom: dict, project_stub, footprints: list[dict]):
+    from app.venue_types import resolve_geometry
+    from app.venue_geometry import placement_polygon
+    geometry = resolve_geometry(project_stub, None)
+    room_poly = _get_buffered_room_polygon(proj_id, custom, geometry)
+    for footprint_data in footprints:
+        footprint = placement_polygon(footprint_data)
+        if not room_poly.covers(footprint):
+            raise HTTPException(
+                422,
+                "The asset overlaps a wall, fixed feature or excluded floor. Place it inside usable indoor space.",
+            )
+
+
+async def _validate_architectural_placements(project, candidates: list[dict], db: AsyncSession):
+    from app.venue_types import _as_dict
+    custom = _as_dict(project.Proj_CustomDimensions)
+    if not custom.get("floorplan") or not candidates:
+        return
+    asset_ids = {c.get("Asset_ID") for c in candidates if c.get("Asset_ID") is not None}
+    assets_by_id: dict[int, Asset] = {}
+    if len(asset_ids) == 1:
+        only_id = next(iter(asset_ids))
+        asset = await db.get(Asset, only_id)
+        if asset is not None:
+            assets_by_id[only_id] = asset
+    elif asset_ids:
+        res = await db.execute(select(Asset).where(Asset.Asset_ID.in_(asset_ids)))
+        for asset in res.scalars().all():
+            assets_by_id[asset.Asset_ID] = asset
+
+    footprints = []
+    for candidate in candidates:
+        asset = assets_by_id.get(candidate.get("Asset_ID"))
+        if asset is None:
+            raise HTTPException(404, "Asset not found")
+        footprint_data = {
+            "x": candidate.get("AsstP_X", 0),
+            "y": candidate.get("AsstP_Y", 0),
+            "w": candidate.get("AsstP_Width") if candidate.get("AsstP_Width") is not None else asset.Asset_Width,
+            "h": candidate.get("AsstP_Height") if candidate.get("AsstP_Height") is not None else asset.Asset_Length,
+            "rotation": candidate.get("AsstP_Rotation") or 0,
+        }
+        if (
+            any(not isinstance(value, (int, float)) or not math.isfinite(value) for value in footprint_data.values())
+            or footprint_data["w"] <= 0
+            or footprint_data["h"] <= 0
+        ):
+            raise HTTPException(422, "Asset position and dimensions must be finite, with positive width and length.")
+        footprints.append(footprint_data)
+
+    await anyio.to_thread.run_sync(
+        _validate_footprints_sync, project.Proj_ID, custom, project, footprints
+    )
+
+
+async def _validate_architectural_placement(project, candidate, db):
+    await _validate_architectural_placements(project, [candidate], db)
+
+
+@router.post("/projects/{proj_id}/placements/batch", response_model=list[PlacementOut], status_code=201)
+async def add_placements_batch(
+    proj_id: int,
+    body: PlacementBatchCreate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    project = await get_owned_project(proj_id, current_user.User_ID, db)
+    if not body.placements:
+        return []
+    await _validate_architectural_placements(
+        project, [item.model_dump() for item in body.placements], db
+    )
+    created = [
+        AssetPlacement(
+            Proj_ID=proj_id,
+            Asset_ID=data.Asset_ID,
+            AsstP_X=data.AsstP_X,
+            AsstP_Y=data.AsstP_Y,
+            AsstP_Rotation=data.AsstP_Rotation,
+            AsstP_Width=data.AsstP_Width,
+            AsstP_Height=data.AsstP_Height,
+            AsstP_Label=data.AsstP_Label,
+        )
+        for data in body.placements
+    ]
+    db.add_all(created)
+    await db.commit()
+    for placement in created:
+        await db.refresh(placement)
+    return [_placement_to_response(p) for p in created]
+
+
+@router.post("/projects/{proj_id}/placements/batch-delete", status_code=204)
+async def remove_placements_batch(
+    proj_id: int,
+    body: PlacementBatchDelete,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await get_owned_project(proj_id, current_user.User_ID, db)
+    if not body.placement_ids:
+        return
+    await db.execute(
+        sa_delete(AssetPlacement).where(
+            AssetPlacement.Proj_ID == proj_id,
+            AssetPlacement.AsstP_ID.in_(body.placement_ids),
+        )
+    )
+    await db.commit()
 
 
 @router.delete("/projects/{proj_id}/placements/{placement_id}", status_code=204)

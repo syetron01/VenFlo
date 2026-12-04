@@ -288,3 +288,21 @@ def test_repeated_junction_splits_keep_unique_ids_and_remain_reloadable():
     ids=[wall['id'] for wall in result['floorplan']['walls']]
     assert len(ids)==len(set(ids))
     assert compile_floorplan(result['floorplan'],20,10)==result
+
+
+def test_empty_floorplan_compiles_for_cleared_canvas_while_unclosed_walls_fail():
+    result=compile_floorplan({'nodes':[],'walls':[],'openings':[],'spaces':[],'features':[],'groups':[],'dimensions':[]},20,15)
+    assert result['floorplan']['walls']==[]
+    assert result['spaces']==[]
+    assert result['boundary']['points']==[]
+    with pytest.raises(ValueError,match='Close the outer wall loop'):
+        compile_floorplan({'nodes':[{'id':'a','x':0,'y':0},{'id':'b','x':5,'y':0}],'walls':[{'id':'w1','start':'a','end':'b','thickness':.2}],'openings':[],'spaces':[]},20,15)
+
+
+def test_arc_id_is_preserved_across_compile_floorplan():
+    graph={'nodes':[{'id':'n0','x':0,'y':4},{'id':'n1','x':5,'y':2},{'id':'n2','x':10,'y':4}],
+           'walls':[{'id':'a1','start':'n0','end':'n1','thickness':.2,'arc_id':'arc-1'},{'id':'a2','start':'n1','end':'n2','thickness':.2,'arc_id':'arc-1'},{'id':'w3','start':'n2','end':'n0','thickness':.2}],
+           'openings':[],'spaces':[],'features':[],'groups':[],'dimensions':[]}
+    result=compile_floorplan(graph,20,15)
+    arcs=[w for w in result['floorplan']['walls'] if w.get('arc_id')=='arc-1']
+    assert len(arcs)==2

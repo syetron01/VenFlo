@@ -178,5 +178,36 @@ describe('venueDimensionDrawing', () => {
       const labels20 = screen.getAllByText('20.00 m');
       expect(labels20.length).toBeGreaterThanOrEqual(2);
     });
+
+    it('renders one degree label instead of per-segment lengths for an arc wall', () => {
+      const arcGraph = {
+        nodes: [
+          { id: 'n0', x: 0, y: 5 },
+          { id: 'n1', x: 1.464, y: 1.464 },
+          { id: 'n2', x: 5, y: 0 },
+          { id: 'n3', x: 8.536, y: 1.464 },
+          { id: 'n4', x: 10, y: 5 },
+        ],
+        walls: [
+          { id: 'a0', start: 'n0', end: 'n1', thickness: 0.2, arc_id: 'arc-1' },
+          { id: 'a1', start: 'n1', end: 'n2', thickness: 0.2, arc_id: 'arc-1' },
+          { id: 'a2', start: 'n2', end: 'n3', thickness: 0.2, arc_id: 'arc-1' },
+          { id: 'a3', start: 'n3', end: 'n4', thickness: 0.2, arc_id: 'arc-1' },
+        ],
+        openings: [],
+        spaces: [],
+        dimensions: [],
+      };
+      render(
+        <Measurements
+          graph={arcGraph}
+          faces={[]}
+          selection={{ kind: 'arc', id: 'arc-1' }}
+          zoom={100}
+        />
+      );
+      expect(screen.getByText('180.0°')).toBeInTheDocument();
+      expect(screen.queryByText('3.83 m')).toBeNull();
+    });
   });
 });

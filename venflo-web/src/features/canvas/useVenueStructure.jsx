@@ -8,14 +8,14 @@ import VenueTour from './VenueTour';
 import { isTypingTarget } from './useCanvasViewport';
 import { useMediaUrl } from '../planner/captureUi';
 import { pointInMesh } from '../../utils/venueGeometry';
-import { clone, uid, wallEnds, projectToWall, snapPoint, addWall, removeEntity, splitWall, joinWall, transformPlan, addRoomPreset, moveNodes } from './floorplanTools';
+import { clone, uid, wallEnds, projectToWall, snapPoint, addWall, addArcWall, arcPoints, removeEntity, splitWall, joinWall, transformPlan, addRoomPreset, moveNodes } from './floorplanTools';
 import { roomFaces, prepareRoomTransform, transformRoom, removeRoom, nudgeOpening } from './floorplanInteraction';
 import { CANVAS_SCALE } from './canvasScale';
 import { assertWallLocks } from './structuralSnapping';
 import { getCachedVenueStructure, setCachedVenueStructure } from './editorCache';
 
 const SCALE=CANVAS_SCALE;
-const tools=[['select','Select'],['wall','Wall'],['door','Door'],['double-door','Double door'],['window','Window'],['passage','Passage'],['space','Room'],['column','Column'],['obstacle','Obstacle'],['stage','Stage'],['ramp','Ramp'],['dimension','Measure']];
+const tools=[['select','Select'],['wall','Wall'],['arc','Arc'],['door','Door'],['double-door','Double door'],['window','Window'],['passage','Passage'],['column','Column'],['obstacle','Obstacle'],['stage','Stage'],['ramp','Ramp'],['dimension','Measure']];
 const errorSelection=(graph,id)=>{
   if(!id||!graph)return null;
   for(const [kind,list] of Object.entries({node:'nodes',wall:'walls',opening:'openings',space:'spaces',feature:'features'})){
@@ -113,6 +113,7 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,onR
   },[setPanelTab]);
   const [elementSearch,setElementSearch]=useState('');
   const [elementCollapsed,setElementCollapsed]=useState({rooms:false,walls:false,openings:false,features:false});
+  const [advancedOpen,setAdvancedOpen]=useState(false);
   const [renamingElement,setRenamingElement]=useState(null);
   const [hoverElement,setHoverElement]=useState(null);
   const saveTimer=useRef(null),pendingSave=useRef(null);
@@ -163,7 +164,7 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,onR
     saveTimer.current=setTimeout(()=>flushSave().catch(e=>setError(e?.message||String(e))),1000);
   },[flushSave]);
   useEffect(()=>{
-    if(!draft||!enabled&&!dirtyRef.current)return;
+    if(!draft||(!enabled&&!dirtyRef.current)||points.length>0)return;
     const fingerprint=JSON.stringify(draft);if(fingerprint===normalized.current)return;
     const revision=++sequence.current;setPending(true);
     const timer=setTimeout(()=>previewRef.current(projectId,draft).then(async result=>{
@@ -174,7 +175,7 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,onR
       if(dirtyRef.current&&autoSave)saveResult(result,revision);
     }).catch(e=>{if(revision===sequence.current){setError(e?.message||String(e));const found=errorSelection(draft.floorplan,e?.data?.error_node_id);if(found)setSelection(found);setPending(false);}}),180);
     return()=>clearTimeout(timer);
-  },[draft,projectId,enabled,saveResult,autoSave]);
+  },[draft,projectId,enabled,saveResult,autoSave,points.length]);
   useEffect(()=>()=>{
     sequence.current++;
     if(saveTimer.current!==null)clearTimeout(saveTimer.current);
@@ -226,9 +227,12 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,onR
     setSelection(next);onSelectRef.current?.(next);
   };
   const pointer=(event,snap=true)=>{
-    const p=stageRef.current?.getPointerPosition();if(!p)return[0,0];const v=viewRef.current;
-    const point=[(p.x-v.x)/(v.zoom/100*SCALE),(p.y-v.y)/(v.zoom/100*SCALE)].map(n=>Math.max(0,Math.min(500,n)));
-    return snap?snapPoint(graph,point,{tolerance:8/(v.zoom/100*SCALE),origin:points.at(-1),orthogonal:tool==='wall'&&(event?.evt?.shiftKey?!ortho:ortho)}):point;
+    const stage=stageRef.current,rel=stage?.getRelativePointerPosition?.();
+    const point=rel?[rel.x/SCALE,rel.y/SCALE].map(n=>Math.max(0,Math.min(500,n))):(()=>{
+      const p=stage?.getPointerPosition?.();if(!p)return[0,0];const v=viewRef.current;
+      return [(p.x-v.x)/(v.zoom/100*SCALE),(p.y-v.y)/(v.zoom/100*SCALE)].map(n=>Math.max(0,Math.min(500,n)));
+    })();
+    return snap?snapPoint(graph,point,{tolerance:8/(viewRef.current.zoom/100*SCALE),origin:points.at(-1),orthogonal:tool==='wall'&&(event?.evt?.shiftKey?!ortho:ortho)}):point;
   };
   const finish=()=>{
     if(['obstacle','stage','ramp'].includes(tool)&&points.length>=3){edit(g=>g.features.push({id:uid('feature'),name:tool,kind:tool,points:clone(points),walkable:false,height:0}));}
@@ -253,6 +257,14 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,onR
       if(points.length){const next=addWall(graph,points.at(-1),p);if(next!==graph)commit({...draft,floorplan:next});}
       setPoints([p]);return;
     }
+    if(tool==='arc'){
+      if(points.length===0){setPoints([p]);return;}
+      if(points.length===1){if(Math.hypot(p[0]-points[0][0],p[1]-points[0][1])>=.1)setPoints([points[0],p]);return;}
+      const rawCurve=pointer(event,false);
+      const next=addArcWall(graph,points[0],points[1],rawCurve);
+      if(next!==graph)commit({...draft,floorplan:next});
+      setPoints([]);cursor.current=null;return;
+    }
     if(['obstacle','stage','ramp'].includes(tool)){if(points.length>=128){setError('Finish this footprint before adding more corners (128 maximum).');return;}setPoints(old=>[...old,p]);return;}
     if(tool==='dimension'){
       if(!points.length){setPoints([p]);return;}
@@ -265,10 +277,6 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,onR
       const width=Math.min(tool==='window'||tool==='double-door'?1.5:.9,nearest.length-.1),position=Math.max(width/2+.02,Math.min(nearest.length-width/2-.02,nearest.position)),id=uid('opening');
       const next=clone(graph);next.openings.push({id,wall_id:nearest.wall.id,position,width,height:tool==='window'?1.2:2,kind:tool==='double-door'?'door':tool,type:'standard',style:tool==='double-door'?'double':'single',hinge:'left',swing:'inward',usable:true});
       commitGesture(next).then(ok=>{if(ok){setSelection({kind:'opening',id});setTool('select');}});return;
-    }
-    if(tool==='space'){
-      const found=compiled?.boundary.architecture.spaces.find(s=>pointInMesh(p,s.polygon));
-      if(found){selectEntity({kind:'space',id:found.id});setTool('select');}else setError('Close the surrounding walls first, then click inside the room.');return;
     }
     if(tool==='column'){
       const id=uid('feature');edit(g=>g.features.push({id,name:'Column',kind:'column',walkable:false,height:0,points:Array.from({length:48},(_,i)=>[p[0]+.3*Math.cos(i*Math.PI/24),p[1]+.3*Math.sin(i*Math.PI/24)])}));setSelection({kind:'feature',id});setTool('select');
@@ -285,15 +293,16 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,onR
     if(found)setSelection(found);
     return Boolean(found);
   };
-  const selected=selection?.kind==='dimension'?graph?.dimensions[selection.id]:graph?.[selectedList]?.find(x=>x.id===selection?.id);
+  const arcWalls=selection?.kind==='arc'?(graph?.walls.filter(w=>w.arc_id===selection.id)||[]):[];
+  const selected=selection?.kind==='dimension'?graph?.dimensions[selection.id]:selection?.kind==='arc'?arcWalls[0]:graph?.[selectedList]?.find(x=>x.id===selection?.id);
   const wall=selection?.kind==='wall'?selected:null,ends=wall?wallEnds(graph,wall):null;
   const openingView=selection?.kind==='opening'?compiled?.boundary.architecture.openings.find(o=>o.id===selected?.id):null;
-  const updateSelected=changes=>patch(selectedList,selected.id,changes);
+  const updateSelected=changes=>selection?.kind==='arc'?edit(g=>{g.walls.forEach(w=>{if(w.arc_id===selection.id)Object.assign(w,changes);});}):patch(selectedList,selected.id,changes);
   const setWallVector=(length,angle)=>{const r=angle*Math.PI/180;patch('nodes',wall.end,{x:ends[0].x+length*Math.cos(r),y:ends[0].y+length*Math.sin(r)});};
   const featureBounds=selected?.points?{x:Math.min(...selected.points.map(p=>p[0])),y:Math.min(...selected.points.map(p=>p[1])),w:Math.max(...selected.points.map(p=>p[0]))-Math.min(...selected.points.map(p=>p[0])),h:Math.max(...selected.points.map(p=>p[1]))-Math.min(...selected.points.map(p=>p[1]))}:null;
   const resizeFeature=changes=>{const b=featureBounds,n={...b,...changes};updateSelected({points:selected.points.map(([x,y])=>[n.x+(x-b.x)*n.w/b.w,n.y+(y-b.y)*n.h/b.h])});};
   const selectedRoom=selection?.kind==='space'?compiled?.boundary.architecture.spaces.find(s=>s.id===selection.id):null;
-  const ring=selectedRoom?.polygon?.coordinates?.[0]||[];
+  const ring=selectedRoom?.polygon?.coordinates?.[0]||(selection?.kind==='space'&&graph?roomFaces(graph).find(f=>f.id===selection.id)?.ring:null)||[];
   const roomBounds=ring.length?{x:Math.min(...ring.map(p=>p[0])),y:Math.min(...ring.map(p=>p[1])),w:Math.max(...ring.map(p=>p[0]))-Math.min(...ring.map(p=>p[0])),h:Math.max(...ring.map(p=>p[1]))-Math.min(...ring.map(p=>p[1]))}:null;
   const resizeRoom=changes=>{
     if(!roomBounds)return;const box={...roomBounds,...changes},moves={};
@@ -318,7 +327,7 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,onR
     }catch(e){setError(e?.message||String(e));}
   };
 
-  const pointerMove=e=>{if(tool.startsWith('room-')){const p=pointer(e);if(placementFrame.current===null)placementFrame.current=requestAnimationFrame(()=>{placementFrame.current=null;setPlacement(p);});}else if(points.length){cursor.current=pointer(e);cursorLine.current?.points([...points,cursor.current].flatMap(([x,y])=>[x*SCALE,y*SCALE]));cursorLine.current?.getLayer()?.batchDraw();}};
+  const pointerMove=e=>{if(tool.startsWith('room-')){const p=pointer(e);if(placementFrame.current===null)placementFrame.current=requestAnimationFrame(()=>{placementFrame.current=null;setPlacement(p);});}else if(points.length){cursor.current=pointer(e,tool!=='arc'||points.length<2);const previewPts=tool==='arc'&&points.length===2?arcPoints(points[0],points[1],cursor.current):[...points,cursor.current];cursorLine.current?.points(previewPts.flatMap(([x,y])=>[x*SCALE,y*SCALE]));cursorLine.current?.getLayer()?.batchDraw();}};
   useEffect(()=>()=>{if(placementFrame.current!==null)cancelAnimationFrame(placementFrame.current);},[]);
   useEffect(()=>{
     if(!active)return;
@@ -336,10 +345,59 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,onR
       }
     };window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);
   });
-  const scene=<VenueStructureScene graph={graph} compiled={compiled} draft={draft} selection={selection} hoverSelection={hoverElement} onSelect={selectEntity}
-    onLive={autoSave ? geometry=>sendProjectPreview(projectId,geometry) : undefined}
-    onCommit={commitGesture} onRoomDragPreview={onRoomDragPreviewRef.current} onError={setError} onMeasure={metric=>{if(areaRef.current&&metric)areaRef.current.textContent=`${metric.approx?'≈ ':''}${metric.area.toFixed(2)} m² usable floor. Shared corners move with connected walls.`;}}
-    tool={tool} editable={active||Boolean(selection)} handActive={handActive} labels={labels} dimensions={dimensions} underlay={underlay} image={image} opacity={opacity} cursorLine={cursorLine} points={points} cursor={cursor} zoom={viewRef.current.zoom} preset={preset} placement={placement}/>;
+  const sceneCallbacksRef = useRef({});
+  sceneCallbacksRef.current = {
+    onSelect: selectEntity,
+    onLive: autoSave ? (geometry) => sendProjectPreview(projectId, geometry) : undefined,
+    onCommit: commitGesture,
+    onRoomDragPreview: onRoomDragPreviewRef.current,
+    onMeasure: (metric) => {
+      if (areaRef.current && metric) {
+        areaRef.current.textContent = `${metric.approx ? '≈ ' : ''}${metric.area.toFixed(2)} m² usable floor. Shared corners move with connected walls.`;
+      }
+    },
+  };
+  const handleSceneSelect = useCallback((...args) => sceneCallbacksRef.current.onSelect?.(...args), []);
+  const handleSceneLive = useCallback((...args) => sceneCallbacksRef.current.onLive?.(...args), []);
+  const handleSceneCommit = useCallback((...args) => sceneCallbacksRef.current.onCommit?.(...args), []);
+  const handleSceneRoomDragPreview = useCallback((...args) => sceneCallbacksRef.current.onRoomDragPreview?.(...args), []);
+  const handleSceneMeasure = useCallback((...args) => sceneCallbacksRef.current.onMeasure?.(...args), []);
+  const sceneZoom = viewRef.current.zoom;
+  const sceneEditable = active || Boolean(selection);
+  const scene = useMemo(() => (
+    <VenueStructureScene
+      graph={graph}
+      compiled={compiled}
+      draft={draft}
+      selection={selection}
+      hoverSelection={hoverElement}
+      onSelect={handleSceneSelect}
+      onLive={autoSave ? handleSceneLive : undefined}
+      onCommit={handleSceneCommit}
+      onRoomDragPreview={onRoomDragPreview ? handleSceneRoomDragPreview : undefined}
+      onError={setError}
+      onMeasure={handleSceneMeasure}
+      tool={tool}
+      editable={sceneEditable}
+      handActive={handActive}
+      labels={labels}
+      dimensions={dimensions}
+      underlay={underlay}
+      image={image}
+      opacity={opacity}
+      cursorLine={cursorLine}
+      points={points}
+      cursor={cursor}
+      zoom={sceneZoom}
+      preset={preset}
+      placement={placement}
+    />
+  ), [
+    graph, compiled, draft, selection, hoverElement, autoSave, onRoomDragPreview,
+    handleSceneSelect, handleSceneLive, handleSceneCommit, handleSceneRoomDragPreview, handleSceneMeasure,
+    tool, sceneEditable, handActive, labels, dimensions, underlay, image, opacity,
+    cursorLine, points, cursor, sceneZoom, preset, placement,
+  ]);
   const commitElementRename=(kind,id,value)=>{
     if(!value.trim()){setRenamingElement(null);return;}
     const list={space:'spaces',wall:'walls',opening:'openings',feature:'features'}[kind];
@@ -363,12 +421,25 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,onR
   };
   const elementQuery=elementSearch.trim().toLowerCase();
   const elementSpaces=(graph?.spaces||[]).filter(space=>!elementQuery||(space.name||'').toLowerCase().includes(elementQuery));
-  const elementWalls=(graph?.walls||[]).filter((wall,index)=>!elementQuery||`${wall.name||''} wall ${index+1} divider`.toLowerCase().includes(elementQuery));
+  const elementWalls=[];const seenArcs=new Set();
+  (graph?.walls||[]).forEach((wall,index)=>{
+    if(wall.arc_id){
+      if(seenArcs.has(wall.arc_id))return;
+      seenArcs.add(wall.arc_id);
+      const segs=(graph?.walls||[]).filter(w=>w.arc_id===wall.arc_id);
+      const total=segs.reduce((sum,w)=>{const[a,b]=wallEnds(graph,w);return sum+(a&&b?Math.hypot(b.x-a.x,b.y-a.y):0);},0);
+      const name=wall.name||`Arc ${seenArcs.size}`;
+      if(!elementQuery||`${name} arc curve wall`.toLowerCase().includes(elementQuery))elementWalls.push({kind:'arc',id:wall.arc_id,wall,name,length:total});
+      return;
+    }
+    if(!elementQuery||`${wall.name||''} wall ${index+1} divider`.toLowerCase().includes(elementQuery))elementWalls.push({kind:'wall',id:wall.id,wall,name:wall.name||`${wall.kind==='movable'?'Divider':'Wall'} ${index+1}`,length:null});
+  });
   const elementOpenings=(graph?.openings||[]).filter((opening,index)=>!elementQuery||`${opening.name||''} ${opening.kind} ${opening.type||''} ${index+1}`.toLowerCase().includes(elementQuery));
   const elementFeatures=(graph?.features||[]).filter(feature=>!elementQuery||`${feature.name||''} ${feature.kind}`.toLowerCase().includes(elementQuery));
-  const tabIndex={draw:0,elements:1,plan:2,groups:3}[panelTab]||0;
+  const tabIndex={draw:0,elements:1,plan:2}[panelTab]||0;
   const toolGlyph=id=>({select:<path d="M6 4l12 7-5 1.7L10.4 18z" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>,
     wall:<path d="M4 17h16M6 17V8M18 17V8M6 8h12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>,
+    arc:<><path d="M5 18C5 9 19 9 19 18" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/><circle cx="5" cy="18" r="1.5" fill="currentColor"/><circle cx="19" cy="18" r="1.5" fill="currentColor"/></>,
     space:<path d="M4 5h16v14H4z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/>,
     column:<><circle cx="12" cy="9" r="2.6" stroke="currentColor" strokeWidth="1.6"/><path d="M11 12v6M9 19h6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></>,
     door:<path d="M6 20V5h11v15M9 20V9h5v11" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>,
@@ -412,9 +483,14 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,onR
     <span className="flex h-5 items-center justify-center" aria-hidden="true">{glyph(id,18)}</span>
     <span className="w-full text-center">{label}</span>
   </button>;
-  const hint=!active?'':tool.startsWith('room-')?'Click the canvas to place the room beside an existing room, or inside the venue.'
-    :points.length?'Click the next point. Enter finishes; Esc cancels.'
-      :tool!=='select'?(['wall','obstacle','ramp'].includes(tool)?'Click points on the canvas. Enter finishes; Esc cancels.':'Click the canvas to place it. Esc cancels.'):'';
+  const Kbd=({children})=><kbd className="mx-0.5 inline-flex items-center rounded border border-amber-300/45 bg-amber-300/20 px-1.5 py-0.5 font-mono text-[11px] font-bold leading-none text-amber-200">{children}</kbd>;
+  const hint=!active?null:tool.startsWith('room-')?<>Click the canvas to place the room beside an existing room, or inside the venue. <Kbd>Esc</Kbd> cancels.</>
+    :tool==='arc'?(points.length===0?<>Click the start point of the curved wall. <Kbd>Esc</Kbd> cancels.</>:points.length===1?<>Click the end point of the curved wall. <Kbd>Esc</Kbd> cancels.</>:<>Move to curve the wall, then click to place. <Kbd>Esc</Kbd> cancels.</>)
+    :points.length?<>Click the next point. <Kbd>Enter</Kbd> finishes · <Kbd>Esc</Kbd> cancels.</>
+      :tool!=='select'?(['wall','obstacle','ramp'].includes(tool)?<>Click points on the canvas. <Kbd>Enter</Kbd> finishes · <Kbd>Esc</Kbd> cancels.</>:<>Click the canvas to place it. <Kbd>Esc</Kbd> cancels.</>)
+        :selection?(['space','node','opening','feature'].includes(selection.kind)?<>Drag to edit · <Kbd>Arrows</Kbd> nudge (<Kbd>Shift</Kbd> = 1 m) · <Kbd>Delete</Kbd> removes · <Kbd>Esc</Kbd> deselects.</>
+          :selection.kind==='wall'?<>Drag wall to edit · <Kbd>Delete</Kbd> removes · <Kbd>Esc</Kbd> deselects.</>
+            :<><Kbd>Delete</Kbd> removes · <Kbd>Esc</Kbd> deselects.</>):null;
   const overlays=<div className="pointer-events-none absolute inset-0 z-40">
     <div className="absolute inset-x-0 top-4 flex flex-col items-center gap-2 px-4">
       {notices.map(notice=><div key={notice.id} role={notice.variant==='error'?'alert':'status'}
@@ -433,18 +509,18 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,onR
         </button>
       </div>)}
     </div>
-    {hint&&<div className="venue-overlay-hint" aria-live="polite"><p className="venue-hint pointer-events-none rounded-full border border-venflo-border bg-white/95 px-3.5 py-1.5 text-center text-[11.5px] font-medium text-venflo-text-soft shadow-md">{hint}</p></div>}
+    {hint&&<div className="venue-overlay-hint" aria-live="polite"><p className="venue-hint pointer-events-none flex flex-wrap items-center justify-center gap-1 rounded-full border border-venflo-blue/40 bg-[#1B2B44]/95 px-4 py-2 text-center text-[12px] font-medium text-white shadow-xl backdrop-blur-sm">{hint}</p></div>}
   </div>;
   const tour={open:tourOpen,prompt:tourPrompt,start:startTour,finish:finishTour,dismissPrompt:dismissTourPrompt,
     node:tourOpen?<VenueTour activeTab={panelTab} onRequestTab={setPanelTab} onFinish={finishTour}/>:null};
   const panel=<div className="flex flex-1 min-h-0 flex-col bg-white">
     <div className="shrink-0 border-b border-venflo-border px-4 pb-3 pt-3.5">
       <div role="tablist" aria-label="Venue structure sections" className="relative rounded-lg bg-venflo-bg p-1">
-        <div aria-hidden="true" className="pointer-events-none absolute inset-1 grid grid-cols-4">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-1 grid grid-cols-3">
           <span className="col-start-1 row-start-1 rounded-md bg-white shadow-sm transition-transform duration-200 ease-out" style={{transform:`translateX(${tabIndex*100}%)`}} />
         </div>
-        <div className="relative grid grid-cols-4">
-          {[['draw','Draw'],['elements','Elements'],['plan','Plan'],['groups','Groups']].map(([key,label])=><button key={key} type="button" role="tab" aria-selected={panelTab===key} data-tour={`venue-tab-${key}`} onClick={()=>setPanelTab(key)}
+        <div className="relative grid grid-cols-3">
+          {[['draw','Draw'],['elements','Elements'],['plan','Plan']].map(([key,label])=><button key={key} type="button" role="tab" aria-selected={panelTab===key} data-tour={`venue-tab-${key}`} onClick={()=>setPanelTab(key)}
             className={`rounded-md px-1 py-1.5 text-[11px] font-semibold transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue ${panelTab===key?'text-venflo-blue':'text-venflo-text-soft hover:text-venflo-text'}`}>{label}</button>)}
         </div>
       </div>
@@ -460,36 +536,38 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,onR
             </button>)}
           </div>
           <div className="grid grid-cols-2 gap-2">
-            <Field label="Width" unit="m" value={preset.width} min={1} onChange={width=>setPreset(p=>({...p,width}))} />
-            <Field label="Depth" unit="m" value={preset.height} min={1} onChange={height=>setPreset(p=>({...p,height}))} />
+            <Field label="Room width" unit="m" value={preset.width} min={1} onChange={width=>setPreset(p=>({...p,width}))} />
+            <Field label="Room length" unit="m" value={preset.height} min={1} onChange={height=>setPreset(p=>({...p,height}))} />
           </div>
           <p className="text-[11px] leading-relaxed text-venflo-text-soft">Drag a room onto the canvas, or choose a shape and click to place it.</p>
         </PanelSection>
-        <PanelSection label="Structure" tourId="venue-tools-structure"><div className="grid grid-cols-4 gap-2" role="toolbar" aria-label="Structure tools">{tools.filter(([id])=>['wall','space','column'].includes(id)).map(([id,label])=>toolTile(id,label))}</div></PanelSection>
+        <PanelSection label="Structure" tourId="venue-tools-structure"><div className="grid grid-cols-4 gap-2" role="toolbar" aria-label="Structure tools">{tools.filter(([id])=>['wall','arc','column'].includes(id)).map(([id,label])=>toolTile(id,label))}</div></PanelSection>
         <PanelSection label="Openings" tourId="venue-tools-openings"><div className="grid grid-cols-4 gap-2" role="toolbar" aria-label="Openings tools">{tools.filter(([id])=>['door','double-door','window','passage'].includes(id)).map(([id,label])=>toolTile(id,label))}</div></PanelSection>
-        <PanelSection label="Other" tourId="venue-tools-other"><div className="grid grid-cols-4 gap-2" role="toolbar" aria-label="Other tools">{tools.filter(([id])=>['obstacle','stage','ramp','dimension'].includes(id)&&(!structuralOnly||id!=='stage')).map(([id,label])=>toolTile(id,label))}</div></PanelSection>
       </div>
       <div data-active={panelTab==='elements'} className="venue-tab-panel">
-        {selection&&<div className="sticky top-0 z-20 -mx-4 -mt-4 mb-3 flex items-center justify-between gap-2 border-b border-venflo-border bg-white/95 px-4 py-2.5 backdrop-blur">
-          <strong className="min-w-0 truncate text-[12px] capitalize text-venflo-text">Selected {selection.kind==='space'?'room':selection.kind}</strong>
-          <button type="button" onClick={()=>setSelection(null)} className="shrink-0 text-[12px] font-semibold text-venflo-blue transition-colors hover:text-venflo-blue-light">Deselect</button>
-        </div>}
         <div className="space-y-4">
-          {selected&&selection?.kind==='node'&&<PanelSection label="Geometry"><Field label="X (m)" value={selected.x} onChange={x=>updateSelected({x})} /><Field label="Y (m)" value={selected.y} onChange={y=>updateSelected({y})} /><p className="text-[11px] leading-relaxed text-venflo-text-soft">Moving this junction moves every connected wall. Arrow keys nudge by 0.1 m; Shift by 1 m.</p></PanelSection>}
-          {wall&&<><PanelSection label="Geometry"><Field label="Length (m)" disabled={Boolean(wall.length_locked)} value={Number(Math.hypot(ends[1].x-ends[0].x,ends[1].y-ends[0].y).toFixed(3))} onChange={l=>setWallVector(l,Math.atan2(ends[1].y-ends[0].y,ends[1].x-ends[0].x)*180/Math.PI)} /><Field label="Angle (°)" disabled={Boolean(wall.position_locked)} value={Number((Math.atan2(ends[1].y-ends[0].y,ends[1].x-ends[0].x)*180/Math.PI).toFixed(2))} onChange={a=>setWallVector(Math.hypot(ends[1].x-ends[0].x,ends[1].y-ends[0].y),a)} /><Field label="Thickness (m)" value={wall.thickness} onChange={thickness=>updateSelected({thickness})} step={.05} /></PanelSection>
+          {selection&&(selected||selection?.kind==='dimension')&&<div className="space-y-4 rounded-xl border border-venflo-blue/30 bg-venflo-blue-tint/50 p-3.5 shadow-sm ring-1 ring-venflo-blue/10">
+          {selected&&selection?.kind==='node'&&<PanelSection label="Size & position"><Field label="X" unit="m" value={Number(selected.x.toFixed(2))} onChange={x=>updateSelected({x})} /><Field label="Y" unit="m" value={Number(selected.y.toFixed(2))} onChange={y=>updateSelected({y})} /><p className="text-[11px] leading-relaxed text-venflo-text-soft">Moving this junction moves every connected wall. Arrow keys nudge by 0.1 m; Shift by 1 m.</p></PanelSection>}
+          {selected&&selection?.kind==='arc'&&<><PanelSection label="Size & position"><Field label="Thickness (m)" value={selected.thickness} onChange={thickness=>updateSelected({thickness})} step={.05} /><p className="text-[11px] leading-relaxed text-venflo-text-soft">{arcWalls.length} connected segments forming one curved wall.</p></PanelSection>
+            <PanelSection label="Options"><Field label="Wall type" value={selected.kind} onChange={kind=>updateSelected({kind,state:'deployed'})}><option value="fixed">Fixed wall</option><option value="movable">Movable divider</option></Field>{selected.kind==='movable'&&<Field label="Divider state" value={selected.state} onChange={state=>updateSelected({state})}><option value="deployed">Deployed</option><option value="retracted">Retracted</option></Field>}</PanelSection></>}
+          {wall&&<><PanelSection label="Size & position"><Field label="Length (m)" disabled={Boolean(wall.length_locked)} value={Number(Math.hypot(ends[1].x-ends[0].x,ends[1].y-ends[0].y).toFixed(3))} onChange={l=>setWallVector(l,Math.atan2(ends[1].y-ends[0].y,ends[1].x-ends[0].x)*180/Math.PI)} /><Field label="Angle (°)" disabled={Boolean(wall.position_locked)} value={Number((Math.atan2(ends[1].y-ends[0].y,ends[1].x-ends[0].x)*180/Math.PI).toFixed(2))} onChange={a=>setWallVector(Math.hypot(ends[1].x-ends[0].x,ends[1].y-ends[0].y),a)} /><Field label="Thickness (m)" value={wall.thickness} onChange={thickness=>updateSelected({thickness})} step={.05} /></PanelSection>
             <PanelSection label="Options"><Toggle label="Lock wall length" value={wall.length_locked} onChange={length_locked=>updateSelected({length_locked,locked_length:length_locked?Math.hypot(ends[1].x-ends[0].x,ends[1].y-ends[0].y):undefined})} /><Toggle label="Lock wall position" value={wall.position_locked} onChange={position_locked=>updateSelected({position_locked,locked_line:position_locked?ends.map(n=>[n.x,n.y]):undefined})} /><p className="text-[11px] leading-relaxed text-venflo-text-soft">Length lock keeps the span fixed. Position lock keeps the wall on its current line; corners can slide along it.</p><Field label="Wall type" value={wall.kind} onChange={kind=>updateSelected({kind,state:'deployed'})}><option value="fixed">Fixed wall</option><option value="movable">Movable divider</option></Field>{wall.kind==='movable'&&<Field label="Divider state" value={wall.state} onChange={state=>updateSelected({state})}><option value="deployed">Deployed</option><option value="retracted">Retracted</option></Field>}<p className="text-[11px] leading-relaxed text-venflo-text-soft">{wall.alignment==='outside'?'Interior face reference (converted legacy wall).':'Wall measurements reference the centreline.'}</p></PanelSection>
             <PanelSection label="Actions"><div className="flex flex-wrap gap-2"><Button onClick={()=>{try{commit({...draft,floorplan:splitWall(graph,wall.id)});}catch(e){setError(e?.message||String(e));}}}>Add corner at midpoint</Button><Button onClick={()=>{try{commit({...draft,floorplan:joinWall(graph,wall.id)});}catch(e){setError(e?.message||String(e));}}}>Join collinear</Button><Button onClick={()=>edit(g=>{const old=wallEnds(g,wall),offset=.5,newA={...old[0],id:uid('node'),y:old[0].y+offset},newB={...old[1],id:uid('node'),y:old[1].y+offset};g.nodes.push(newA,newB);g.walls.push({...wall,id:uid('wall'),start:newA.id,end:newB.id,length_locked:false,position_locked:false});})}>Duplicate</Button></div></PanelSection></>}
-          {selected&&selection?.kind==='opening'&&<><PanelSection label="Geometry"><Field label="Clear width (m)" value={selected.width} onChange={width=>updateSelected({width})} /><Field label="Opening height (m)" value={selected.height??(selected.kind==='window'?1.2:2)} min={.1} onChange={height=>updateSelected({height})} /><Field label="Centre along wall (m)" value={selected.position} onChange={position=>updateSelected({position})} /></PanelSection>
+          {selected&&selection?.kind==='opening'&&<><PanelSection label="Size & position"><div className="grid grid-cols-2 gap-2"><Field label="Width" unit="m" value={Number(Number(selected.width).toFixed(2))} onChange={width=>updateSelected({width})} /><Field label="Position on wall" unit="m" value={Number(Number(selected.position).toFixed(2))} onChange={position=>updateSelected({position})} /></div><p className="text-[11px] leading-relaxed text-venflo-text-soft">Position is measured from the wall’s start to the center.</p></PanelSection>
             <PanelSection label="Behavior"><Field label="Opening" value={selected.kind} onChange={kind=>updateSelected({kind})}>{['door','window','passage'].map(x=><option key={x}>{x}</option>)}</Field><Field label="Operating role" value={selected.type} onChange={type=>updateSelected({type})}>{['standard','entrance','exit'].map(x=><option key={x}>{x}</option>)}</Field>{selected.kind==='door'&&<><Field label="Door style" value={selected.style} onChange={style=>updateSelected({style})}>{['single','double','sliding'].map(x=><option key={x}>{x}</option>)}</Field><Field label="Hinge" value={selected.hinge} onChange={hinge=>updateSelected({hinge})}>{['left','right'].map(x=><option key={x}>{x}</option>)}</Field><Field label="Swing" value={selected.swing} onChange={swing=>updateSelected({swing})}>{['inward','outward'].map(x=><option key={x}>{x}</option>)}</Field></>}</PanelSection>
             <PanelSection label="Options"><Toggle label="Available during event" value={selected.usable} onChange={usable=>updateSelected({usable})} /><p className="text-[11px] leading-relaxed text-venflo-text-soft">{openingView?.external?'Exterior discharge opening.':'Internal connection; this never counts as a final exit.'}</p></PanelSection></>}
-          {selected&&selection?.kind==='space'&&<><PanelSection label="Geometry"><div className="grid grid-cols-2 gap-2"><Field label="Room width (m)" value={Number(roomBounds.w.toFixed(3))} onChange={w=>resizeRoom({w})} /><Field label="Room depth (m)" value={Number(roomBounds.h.toFixed(3))} onChange={h=>resizeRoom({h})} /></div><p ref={areaRef} className="text-[11px] leading-relaxed text-venflo-text-soft">{selectedRoom.area.toFixed(2)} m² usable floor. Shared corners move with connected walls.</p></PanelSection>
+          {selected&&selection?.kind==='space'&&<><PanelSection label="Size & position">{roomBounds&&<div className="grid grid-cols-2 gap-2"><Field label="Room width (m)" value={Number(roomBounds.w.toFixed(3))} onChange={w=>resizeRoom({w})} /><Field label="Room depth (m)" value={Number(roomBounds.h.toFixed(3))} onChange={h=>resizeRoom({h})} /></div>}<p ref={areaRef} className="text-[11px] leading-relaxed text-venflo-text-soft">{selectedRoom?.area!=null?`${selectedRoom.area.toFixed(2)} m² usable floor.`:'Calculating usable floor…'} Shared corners move with connected walls.</p></PanelSection>
             <PanelSection label="Behavior"><Field label="Original room name" type="text" value={selected.name} onChange={name=>updateSelected({name})} /><Field label="Use" value={selected.use} onChange={use=>updateSelected({use,active:!['support','outdoor'].includes(use)})}>{['event','foyer','corridor','support','outdoor'].map(x=><option key={x}>{x}</option>)}</Field></PanelSection>
             <PanelSection label="Options"><Toggle label="Include in event floor" value={selected.active} onChange={active=>updateSelected({active})} /><p className="text-[11px] leading-relaxed text-venflo-text-soft">Outdoor spaces remain drawing context. Support rooms are excluded by default.</p></PanelSection></>}
-          {selected&&selection?.kind==='feature'&&<><PanelSection label="Geometry"><Field label="Name" type="text" value={selected.name} onChange={name=>updateSelected({name})} /><Field label="Feature type" value={selected.kind} onChange={kind=>updateSelected({kind,walkable:kind==='ramp'?selected.walkable:false})}>{[['column','Column'],['pier','Wall pier'],['obstacle','Obstacle / stairs'],['stage','Stage'],['ramp','Ramp']].map(([val,lbl])=><option key={val} value={val}>{lbl}</option>)}</Field>{['x','y','w','h'].map(k=><Field key={k} label={`${{x:'X',y:'Y',w:'Width',h:'Height'}[k]} (m)`} value={Number(featureBounds[k].toFixed(3))} onChange={value=>resizeFeature({[k]:value})} />)}<Field label="Elevation metadata (m)" value={selected.height} onChange={height=>updateSelected({height})} /></PanelSection>
-            <PanelSection label="Options">{['stage','ramp'].includes(selected.kind)&&<><Toggle label="Verified usable at this level" value={selected.walkable} onChange={walkable=>updateSelected({walkable})} /><p className="text-[11px] leading-relaxed text-venflo-text-soft">Enable only for verified 2D access. Height and ramp symbols do not certify accessibility.</p></>}</PanelSection>
-            <PanelSection label="Actions"><Button onClick={()=>edit(g=>g.features.push({...clone(selected),id:uid('feature'),points:selected.points.map(([x,y])=>[x+1,y])}))}>Duplicate feature</Button></PanelSection></>}
+          {selected&&selection?.kind==='feature'&&<><PanelSection label="Size & position"><Field label="Name" type="text" value={selected.name} onChange={name=>updateSelected({name})} /><Field label="Type" value={selected.kind} onChange={kind=>updateSelected({kind,walkable:kind==='ramp'?selected.walkable:false})}>{[['column','Column'],['pier','Wall pier'],['obstacle','Obstacle / stairs'],['stage','Stage'],['ramp','Ramp']].map(([val,lbl])=><option key={val} value={val}>{lbl}</option>)}</Field><div className="grid grid-cols-2 gap-2"><Field label="Width" unit="m" value={Number(featureBounds.w.toFixed(2))} onChange={w=>resizeFeature({w})} /><Field label="Length" unit="m" value={Number(featureBounds.h.toFixed(2))} onChange={h=>resizeFeature({h})} /></div><div className="grid grid-cols-2 gap-2"><Field label="X" unit="m" value={Number(featureBounds.x.toFixed(2))} onChange={x=>resizeFeature({x})} /><Field label="Y" unit="m" value={Number(featureBounds.y.toFixed(2))} onChange={y=>resizeFeature({y})} /></div></PanelSection>
+            <PanelSection label="Options">{['stage','ramp'].includes(selected.kind)&&<><Toggle label="Verified usable at this level" value={selected.walkable} onChange={walkable=>updateSelected({walkable})} /><p className="text-[11px] leading-relaxed text-venflo-text-soft">Enable only for verified 2D access. Ramp symbols do not certify accessibility.</p></>}</PanelSection>
+            <PanelSection label="Actions"><Button onClick={()=>edit(g=>g.features.push({...clone(selected),id:uid('feature'),points:selected.points.map(([x,y])=>[x+1,y])}))}>Duplicate</Button></PanelSection></>}
           {selected&&selection?.kind==='dimension'&&<PanelSection label="Source"><Field label="Source dimension text / units" type="text" value={selected.text} onChange={text=>edit(g=>g.dimensions[selection.id].text=text)} /><Field label="Basis" value={selected.basis} onChange={basis=>edit(g=>g.dimensions[selection.id].basis=basis)}>{['drawing','estimated','edited'].map(x=><option key={x}>{x}</option>)}</Field></PanelSection>}
-          {selection&&<div className="border-t border-venflo-border pt-3"><button type="button" onClick={deleteSelected} className="w-full rounded-lg border border-venflo-red/30 px-2.5 py-2 text-xs font-semibold text-venflo-red transition-colors hover:bg-venflo-red-tint">Delete {selection.kind==='space'?'room':selection.kind}</button></div>}
+          <div className="flex items-center gap-2 border-t border-venflo-blue/15 pt-3">
+            <button type="button" onClick={()=>deleteSelected()} className="flex-1 rounded-lg border border-venflo-red/30 bg-white px-2.5 py-2 text-xs font-semibold text-venflo-red transition-colors hover:bg-venflo-red-tint">Delete {selection.kind==='space'?'room':selection.kind}</button>
+            <button type="button" onClick={()=>setSelection(null)} className="rounded-lg border border-venflo-border bg-white px-3 py-2 text-xs font-semibold text-venflo-text-soft transition-colors hover:bg-venflo-bg hover:text-venflo-text">Deselect</button>
+          </div>
+          </div>}
           <div className="relative">
             <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-venflo-text-soft" aria-hidden="true">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="1.6"/><path d="M21 21l-4.3-4.3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>
@@ -516,14 +594,14 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,onR
             <section className="venue-section">
               {listHeader('walls','Walls & partitions',elementWalls.length,!elementCollapsed.walls)}
               {collapseBody(!elementCollapsed.walls,<div className="mt-1 space-y-0.5">
-                {elementWalls.map((wall,index)=>{const selected=selection?.kind==='wall'&&selection.id===wall.id;const[a,b]=wallEnds(graph,wall);const length=a&&b?Math.hypot(b.x-a.x,b.y-a.y):null;const wallName=wall.name||`${wall.kind==='movable'?'Divider':'Wall'} ${index+1}`;return <div key={wall.id} role="button" tabIndex={0} data-element-row onClick={()=>selectEntity({kind:'wall',id:wall.id})} onDoubleClick={()=>setRenamingElement({kind:'wall',id:wall.id,value:wallName})} onKeyDown={elementRowKeyDown} onMouseEnter={()=>setHoverElement({kind:'wall',id:wall.id})} onMouseLeave={()=>setHoverElement(null)} className={`group flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-venflo-blue ${selected?'bg-venflo-blue-tint':'hover:bg-venflo-bg'}`}>
-                  {rowIcon('wall',selected)}
-                  <span className={`min-w-0 flex-1 truncate text-[12px] text-venflo-text ${selected?'font-semibold':'font-medium'}`}>{renamingElement?.kind==='wall'&&renamingElement.id===wall.id?<input autoFocus value={renamingElement.value} onClick={e=>e.stopPropagation()} onChange={e=>setRenamingElement(r=>({...r,value:e.target.value}))} onBlur={e=>commitElementRename('wall',wall.id,e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur();}if(e.key==='Escape')setRenamingElement(null);}} className="w-full rounded border border-venflo-blue px-1 py-0.5 text-[12px]" />:wallName}</span>
+                {elementWalls.map(item=>{const wall=item.wall;const selected=selection?.kind===item.kind&&selection.id===item.id;const[a,b]=wallEnds(graph,wall);const length=item.length??(a&&b?Math.hypot(b.x-a.x,b.y-a.y):null);const wallName=item.name;return <div key={`${item.kind}-${item.id}`} role="button" tabIndex={0} data-element-row onClick={()=>selectEntity({kind:item.kind,id:item.id})} onDoubleClick={()=>item.kind==='wall'&&setRenamingElement({kind:'wall',id:wall.id,value:wallName})} onKeyDown={elementRowKeyDown} onMouseEnter={()=>setHoverElement({kind:item.kind,id:item.id})} onMouseLeave={()=>setHoverElement(null)} className={`group flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-venflo-blue ${selected?'bg-venflo-blue-tint':'hover:bg-venflo-bg'}`}>
+                  {rowIcon(item.kind,selected)}
+                  <span className={`min-w-0 flex-1 truncate text-[12px] text-venflo-text ${selected?'font-semibold':'font-medium'}`}>{item.kind==='wall'&&renamingElement?.kind==='wall'&&renamingElement.id===wall.id?<input autoFocus value={renamingElement.value} onClick={e=>e.stopPropagation()} onChange={e=>setRenamingElement(r=>({...r,value:e.target.value}))} onBlur={e=>commitElementRename('wall',wall.id,e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur();}if(e.key==='Escape')setRenamingElement(null);}} className="w-full rounded border border-venflo-blue px-1 py-0.5 text-[12px]" />:wallName}</span>
                   <span className="w-14 shrink-0 text-right text-[11px] tabular-nums text-venflo-text-soft">{length!=null?`${length.toFixed(1)} m`:'—'}</span>
                   <span className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-                    {actionButton(wall.length_locked?'locked':'unlocked',wall.length_locked?`Unlock ${wallName}`:`Lock ${wallName}`,()=>patch('walls',wall.id,{length_locked:!wall.length_locked,locked_length:!wall.length_locked?(length??undefined):undefined}),wall.length_locked?'bg-venflo-blue-tint text-venflo-blue hover:bg-venflo-navy-tint':'text-venflo-text-soft hover:bg-venflo-navy-tint hover:text-venflo-blue')}
-                    {actionButton('rename','Rename '+wallName,()=>setRenamingElement({kind:'wall',id:wall.id,value:wallName}),'text-venflo-text-soft hover:bg-venflo-navy-tint hover:text-venflo-blue')}
-                    {actionButton('trash','Delete '+wallName,()=>deleteElementRow('wall',wall.id),'text-venflo-text-soft hover:bg-venflo-red-tint hover:text-venflo-red')}
+                    {item.kind==='wall'&&actionButton(wall.length_locked?'locked':'unlocked',wall.length_locked?`Unlock ${wallName}`:`Lock ${wallName}`,()=>patch('walls',wall.id,{length_locked:!wall.length_locked,locked_length:!wall.length_locked?(length??undefined):undefined}),wall.length_locked?'bg-venflo-blue-tint text-venflo-blue hover:bg-venflo-navy-tint':'text-venflo-text-soft hover:bg-venflo-navy-tint hover:text-venflo-blue')}
+                    {item.kind==='wall'&&actionButton('rename','Rename '+wallName,()=>setRenamingElement({kind:'wall',id:wall.id,value:wallName}),'text-venflo-text-soft hover:bg-venflo-navy-tint hover:text-venflo-blue')}
+                    {actionButton('trash','Delete '+wallName,()=>deleteElementRow(item.kind,item.id),'text-venflo-text-soft hover:bg-venflo-red-tint hover:text-venflo-red')}
                   </span>
                 </div>;})}
                 {elementWalls.length===0&&emptyRow('No walls or partitions match.')}
@@ -544,7 +622,7 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,onR
               </div>)}
             </section>
             <section className="venue-section">
-              {listHeader('features','Features',elementFeatures.length,!elementCollapsed.features)}
+              {listHeader('features','Columns & fixtures',elementFeatures.length,!elementCollapsed.features)}
               {collapseBody(!elementCollapsed.features,<div className="mt-1 space-y-0.5">
                 {elementFeatures.map(feature=>{const selected=selection?.kind==='feature'&&selection.id===feature.id;return <div key={feature.id} role="button" tabIndex={0} data-element-row onClick={()=>selectEntity({kind:'feature',id:feature.id})} onKeyDown={elementRowKeyDown} onMouseEnter={()=>setHoverElement({kind:'feature',id:feature.id})} onMouseLeave={()=>setHoverElement(null)} className={`group flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-venflo-blue ${selected?'bg-venflo-blue-tint':'hover:bg-venflo-bg'}`}>
                   {rowIcon('feature',selected)}
@@ -554,7 +632,7 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,onR
                     {actionButton('trash','Delete '+(feature.name||feature.kind),()=>deleteElementRow('feature',feature.id),'text-venflo-text-soft hover:bg-venflo-red-tint hover:text-venflo-red')}
                   </span>
                 </div>;})}
-                {elementFeatures.length===0&&emptyRow('No features match.')}
+                {elementFeatures.length===0&&emptyRow('No columns or fixtures match.')}
               </div>)}
             </section>
           </div>
@@ -562,60 +640,71 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,onR
       </div>
       <div data-active={panelTab==='plan'} className="venue-tab-panel space-y-4">
         <PanelSection label="Plan settings">
-          <div className="grid grid-cols-[auto_minmax(0,1fr)] items-end gap-2">
-            <label className="block">
-              <span className="mb-1 block text-[11.5px] font-medium text-venflo-text-soft">Floor color</span>
-              <input type="color" aria-label="Floor color" value={graph?.floor_color||'#FFFFFF'} onChange={event=>edit(g=>{g.floor_color=event.target.value;})}
-                className="h-9 w-9 cursor-pointer overflow-hidden rounded-lg border border-venflo-border bg-white p-0.5 transition-[border-color,box-shadow] duration-150 hover:border-venflo-blue/40 focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/20" />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-[11.5px] font-medium text-venflo-text-soft">Hex</span>
-              <input type="text" aria-label="Hex" value={graph?.floor_color||'#FFFFFF'} onChange={event=>edit(g=>{g.floor_color=event.target.value;})}
-                className="h-9 w-full rounded-lg border border-venflo-border bg-white px-2.5 font-mono text-[12px] uppercase text-venflo-text outline-none transition-[border-color,box-shadow] duration-150 hover:border-venflo-blue/40 focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/20" />
-            </label>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <Field label="Overall width" ariaLabel="Overall width (m)" unit="m" value={draft?.width} onChange={width=>edit((g,d)=>{d.width=width;})} />
-            <Field label="Overall height" ariaLabel="Overall height (m)" unit="m" value={draft?.height} onChange={height=>edit((g,d)=>{d.height=height;})} />
+          <div className="space-y-2">
+            <div className="grid grid-cols-[auto_minmax(0,1fr)] items-end gap-2">
+              <label className="block">
+                <span className="mb-1 block text-[11.5px] font-medium text-venflo-text-soft">Floor color</span>
+                <input type="color" aria-label="Floor color" value={graph?.floor_color||'#FFFFFF'} onChange={event=>edit(g=>{g.floor_color=event.target.value;})}
+                  className="h-9 w-9 cursor-pointer overflow-hidden rounded-lg border border-venflo-border bg-white p-0.5 transition-[border-color,box-shadow] duration-150 hover:border-venflo-blue/40 focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/20" />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[11.5px] font-medium text-venflo-text-soft">Hex</span>
+                <input type="text" aria-label="Hex" value={graph?.floor_color||'#FFFFFF'} onChange={event=>edit(g=>{g.floor_color=event.target.value;})}
+                  className="h-9 w-full rounded-lg border border-venflo-border bg-white px-2.5 font-mono text-[12px] uppercase text-venflo-text outline-none transition-[border-color,box-shadow] duration-150 hover:border-venflo-blue/40 focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/20" />
+              </label>
+            </div>
+            <div className="flex items-center gap-1.5" role="group" aria-label="Floor color presets">
+              {[['#FFFFFF','White'],['#F5F2EB','Warm stone'],['#EDF1F5','Soft gray'],['#E8DDD0','Light wood'],['#D8E0EA','Slate']].map(([hex,name])=>{
+                const activeColor=(graph?.floor_color||'#FFFFFF').toUpperCase()===hex;
+                return <button key={hex} type="button" title={name} aria-label={`Floor color ${name}`} aria-pressed={activeColor} onClick={()=>edit(g=>{g.floor_color=hex;})}
+                  className={`h-6 w-6 rounded-md border transition-transform hover:scale-105 ${activeColor?'border-venflo-blue ring-2 ring-venflo-blue/25':'border-venflo-border'}`} style={{backgroundColor:hex}} />;
+              })}
+            </div>
           </div>
           <div className="divide-y divide-venflo-border">
-            <Toggle label="Orthogonal wall add" title="Hold Shift to reverse the orthogonal direction" value={ortho} onChange={setOrtho} />
-            <Toggle label="Room names and areas" value={labels} onChange={setLabels} />
-            <Toggle label="Dimensions" value={dimensions} onChange={setDimensions} />
+            <Toggle label="Auto-straighten walls" title="Hold Shift to draw at any angle" value={ortho} onChange={setOrtho} />
+            <Toggle label="Show room labels" value={labels} onChange={setLabels} />
+            <Toggle label="Show dimensions" value={dimensions} onChange={setDimensions} />
           </div>
-          {!structuralOnly&&<Field label="Auto Arrange target" value={graph?.target_space_id||''} onChange={target_space_id=>edit(g=>{g.target_space_id=target_space_id;})}><option value="">All active event spaces</option>{compiled?.floorplan.spaces.filter(s=>s.use==='event'&&s.active).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}{graph?.groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}</Field>}
+          {!structuralOnly&&<Field label="Auto-Arrange area" ariaLabel="Auto Arrange target" value={graph?.target_space_id||''} onChange={target_space_id=>edit(g=>{g.target_space_id=target_space_id;})}><option value="">All active event spaces</option>{compiled?.floorplan.spaces.filter(s=>s.use==='event'&&s.active).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}{graph?.groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}</Field>}
         </PanelSection>
         {graph?.reference&&<PanelSection label="Blueprint underlay">
           <div className="divide-y divide-venflo-border"><Toggle label="Show private reference image" value={underlay} onChange={setUnderlay} /></div>
           <Field label="Opacity" value={opacity} onChange={setOpacity} step={.05} />
           <div className="grid grid-cols-2 gap-2">{['x','y','width','height','rotation'].map(k=><Field key={k} label={`${k} ${k==='rotation'?'(°)':'(m)'}`} value={graph.reference[k]} onChange={v=>edit(g=>g.reference[k]=v)} />)}</div>
         </PanelSection>}
-        <PanelSection label="Advanced">
-          <p className="text-[11px] leading-relaxed text-venflo-text-soft">Moves structure and source alignment together. Furniture stays in place; enlarge overall bounds first if needed.</p>
-          <div className="space-y-3 rounded-xl bg-venflo-blue-tint/60 p-3">
-            <div className="grid grid-cols-3 gap-2">{['dx','dy','angle'].map(k=><Field key={k} label={{dx:'Δx',dy:'Δy',angle:'Angle'}[k]} unit={k==='angle'?'°':'m'} value={planMove[k]} onChange={v=>setPlanMove(old=>({...old,[k]:v}))} />)}</div>
-            <button type="button" onClick={()=>{commit({...draft,floorplan:transformPlan(graph,{...planMove,cx:draft.width/2,cy:draft.height/2})});setPlanMove({dx:0,dy:0,angle:0});}}
-              className="w-full rounded-lg border border-venflo-border bg-white px-2.5 py-2 text-xs font-semibold text-venflo-text transition-colors hover:bg-venflo-gray-50">Apply transform</button>
-          </div>
-        </PanelSection>
-        <PanelSection label="Source measurements">
-          {graph?.dimensions.length?<div className="space-y-0.5">{graph.dimensions.map((d,i)=><button key={i} onClick={()=>selectEntity({kind:'dimension',id:i})}
+        <section className="venue-section space-y-2 border-t border-venflo-border pt-4">
+          <button type="button" onClick={()=>setAdvancedOpen(v=>!v)} aria-expanded={advancedOpen}
+            className="group flex w-full items-center justify-between gap-2 rounded-lg py-1 text-left transition-colors hover:text-venflo-blue">
+            <span className="text-[13px] font-bold text-venflo-text group-hover:text-venflo-blue">Move / rotate whole plan</span>
+            <span className={`flex h-6 w-6 items-center justify-center rounded-full text-venflo-text-soft transition-transform duration-200 ${advancedOpen?'rotate-180':''}`} aria-hidden="true">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
+            </span>
+          </button>
+          {advancedOpen&&<div className="space-y-3 pt-1">
+            <p className="text-[11px] leading-relaxed text-venflo-text-soft">Moves structure and source alignment together. Furniture stays in place; enlarge overall bounds first if needed.</p>
+            <div className="space-y-3 rounded-xl bg-venflo-blue-tint/60 p-3">
+              <div className="grid grid-cols-3 gap-2">{['dx','dy','angle'].map(k=><Field key={k} label={{dx:'Move X',dy:'Move Y',angle:'Rotate'}[k]} unit={k==='angle'?'°':'m'} step={k==='angle'?5:.1} value={planMove[k]} onChange={v=>{
+                if(!Number.isFinite(v))return;
+                const delta=v-planMove[k];
+                if(!delta)return;
+                try{
+                  const next=transformPlan(graph,{dx:k==='dx'?delta:0,dy:k==='dy'?delta:0,angle:k==='angle'?delta:0,cx:draft.width/2,cy:draft.height/2});
+                  commit({...draft,floorplan:next});
+                  setPlanMove(old=>({...old,[k]:v}));
+                }catch(e){setError(e?.message||String(e));}
+              }} />)}</div>
+            </div>
+          </div>}
+        </section>
+        {Boolean(graph?.dimensions?.length)&&<PanelSection label="Source measurements">
+          <div className="space-y-0.5">{graph.dimensions.map((d,i)=><button key={i} onClick={()=>selectEntity({kind:'dimension',id:i})}
             className="group flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-venflo-bg">
             {rowIcon('dimension')}
             <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-venflo-text">{d.text}</span>
             <span className="shrink-0 text-right text-[11px] tabular-nums text-venflo-text-soft">{d.basis}</span>
-          </button>)}</div>:emptyRow('No source measurements yet.')}
-        </PanelSection>
-      </div>
-      <div data-active={panelTab==='groups'} className="venue-tab-panel">
-        <div className="space-y-3">
-          {graph?.groups?.length?graph.groups.map(group=><div key={group.id} className="venue-section space-y-3 rounded-xl border border-venflo-border bg-white p-3">
-            <Field label="Group name" type="text" value={group.name} onChange={name=>patch('groups',group.id,{name})} />
-            <div className="divide-y divide-venflo-border">{compiled?.floorplan.spaces.filter(s=>s.use==='event').map(s=><Toggle key={s.id} label={s.name} value={group.members.includes(s.id)} onChange={checked=>patch('groups',group.id,{members:checked?[...group.members,s.id]:group.members.filter(id=>id!==s.id)})} />)}</div>
-            <div className="border-t border-venflo-border pt-2"><button type="button" onClick={()=>{if(window.confirm('Remove this space group?'))edit(g=>{g.groups=g.groups.filter(x=>x.id!==group.id);if(g.target_space_id===group.id)delete g.target_space_id;});}} className="text-[12px] font-semibold text-venflo-red transition-colors hover:text-venflo-red/80">Remove group</button></div>
-          </div>):<div className="rounded-xl border border-dashed border-venflo-border bg-venflo-bg px-4 py-6 text-center"><p className="text-[12px] text-venflo-text-soft">No space groups yet.</p></div>}
-          <button type="button" className="w-full rounded-lg bg-venflo-blue px-2.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-venflo-blue-light" onClick={()=>edit(g=>{const spaces=compiled.floorplan.spaces.filter(s=>s.use==='event');if(!spaces.length)throw Error('Create an event room first.');g.groups.push({id:uid('group'),name:'A + B',members:spaces.slice(0,2).map(s=>s.id)});})}>Add space group</button>
-        </div>
+          </button>)}</div>
+        </PanelSection>}
       </div>
       {panelEdges.bottom&&<div className="venue-panel-fade-bottom" aria-hidden="true" />}
     </div>

@@ -25,6 +25,7 @@ from sqlalchemy import select, delete, or_
 from sqlalchemy.exc import InvalidRequestError
 from app.compliance.audit import collect_audit_data
 from app.compliance.audit_pdf import build_audit_pdf
+from app.compliance.space_syntax import analyze_space_syntax
 from app.models import (User, FireCodeRule, ComplianceViolation, Project, VenueType,
                         AssetPlacement, Asset, FireCodeArticle)
 from app.schemas import FireCodeRuleOut, ViolationOut, NlpQueryRequest, NlpQueryResponse
@@ -1314,6 +1315,9 @@ def _evaluate(proj_id, inputs):
     # were computed under, so they always travel together.
     load_rule = rules.get("Occupant_Load_Factor")
     fr4_check = next((c for c in checks if c.get("rule_id") == "fr4"), None)
+    space_syntax = analyze_space_syntax(
+        W, H, doors, placements, floor=floor, occluding_categories=BLOCKING_CATEGORIES,
+    )
 
     summary = {
         "total_exits": exit_count,
@@ -1336,6 +1340,7 @@ def _evaluate(proj_id, inputs):
         # this to say whether the layout rests on template or default geometry.
         "geometry_source": inputs.get("geometry_source", "default"),
         "geometry_limitations": list(inputs.get("geometry_limitations") or []) + [c['detail'] for c in unevaluated],
+        "space_syntax": space_syntax,
     }
     return violations, summary
 

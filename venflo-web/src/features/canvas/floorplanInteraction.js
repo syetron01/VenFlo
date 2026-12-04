@@ -204,7 +204,6 @@ export function nudgeOpening(graph, id, dx, dy) {
 export function removeRoom(graph,id) {
   const faces=roomFaces(graph),room=faces.find(f=>f.id===id);
   if(!room)throw Error('Select an enclosed room to delete.');
-  if(faces.length<2)throw Error('Keep at least one room in the project.');
   const next=clone(graph),owned=new Set(room.walls.map(w=>w.id));
   const shared=new Set(faces.filter(f=>f.id!==id).flatMap(f=>f.walls.map(w=>w.id)));
   const removed=new Set([...owned].filter(key=>!shared.has(key)));

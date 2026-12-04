@@ -33,6 +33,84 @@ export function addWall(graph,a,b) {
   next.walls.push({id:uid('wall'),start,end,thickness:.2,kind:'fixed',state:'deployed',alignment:'center'});return next;
 }
 
+export function arcPoints(a,b,c,fixedCount=null) {
+  const chord=Math.hypot(b[0]-a[0],b[1]-a[1]);
+  if(chord<.05)return [a,b];
+  const d=2*(a[0]*(b[1]-c[1])+b[0]*(c[1]-a[1])+c[0]*(a[1]-b[1]));
+  if(Math.abs(d)<1e-4){
+    if(!fixedCount)return [a,b];
+    return Array.from({length:fixedCount+1},(_,i)=>[a[0]+(b[0]-a[0])*(i/fixedCount),a[1]+(b[1]-a[1])*(i/fixedCount)]);
+  }
+  const a2=a[0]*a[0]+a[1]*a[1],b2=b[0]*b[0]+b[1]*b[1],c2=c[0]*c[0]+c[1]*c[1];
+  const ux=(a2*(b[1]-c[1])+b2*(c[1]-a[1])+c2*(a[1]-b[1]))/d;
+  const uy=(a2*(c[0]-b[0])+b2*(a[0]-c[0])+c2*(b[0]-a[0]))/d;
+  const r=Math.hypot(a[0]-ux,a[1]-uy);
+  if(!Number.isFinite(r)||r>500){
+    if(!fixedCount)return [a,b];
+    return Array.from({length:fixedCount+1},(_,i)=>[a[0]+(b[0]-a[0])*(i/fixedCount),a[1]+(b[1]-a[1])*(i/fixedCount)]);
+  }
+  const angA=Math.atan2(a[1]-uy,a[0]-ux),angB=Math.atan2(b[1]-uy,b[0]-ux),angC=Math.atan2(c[1]-uy,c[0]-ux);
+  const norm=ang=>((ang-angA)%(Math.PI*2)+Math.PI*2)%(Math.PI*2);
+  const relB=norm(angB),relC=norm(angC);
+  const sweep=relC<relB?relB:relB-Math.PI*2;
+  const arcLen=Math.abs(sweep)*r;
+  let count=fixedCount||Math.max(4,Math.min(18,Math.round(arcLen/.35)));
+  if(!fixedCount)while(count>1&&arcLen/count<.08)count--;
+  const pts=[];
+  for(let i=0;i<=count;i++){
+    const ang=angA+sweep*(i/count);
+    pts.push([Math.round((ux+r*Math.cos(ang))*10000)/10000,Math.round((uy+r*Math.sin(ang))*10000)/10000]);
+  }
+  pts[0]=a;pts[pts.length-1]=b;
+  return pts;
+}
+
+export function arcChain(graph,arcId) {
+  const segs=(graph?.walls||[]).filter(w=>w.arc_id===arcId);
+  if(!segs.length)return null;
+  const byId=new Map((graph?.nodes||[]).map(n=>[n.id,n]));
+  const nodeIds=[];
+  segs.forEach((w,i)=>{if(i===0)nodeIds.push(w.start);nodeIds.push(w.end);});
+  const pts=nodeIds.map(id=>byId.get(id)).filter(Boolean).map(n=>[n.x,n.y]);
+  return pts.length===nodeIds.length?{segs,nodeIds,pts}:null;
+}
+
+export function interiorArcNodeSet(graph) {
+  const byNode=new Map();
+  for(const w of graph?.walls||[]){
+    for(const nid of [w.start,w.end]){
+      if(!byNode.has(nid))byNode.set(nid,[]);
+      byNode.get(nid).push(w.arc_id||null);
+    }
+  }
+  const set=new Set();
+  for(const [nid,arcs] of byNode)if(arcs.length>=2&&arcs[0]&&arcs.every(a=>a===arcs[0]))set.add(nid);
+  return set;
+}
+
+export function reshapeArc(graph,arcId,throughPoint) {
+  const chain=arcChain(graph,arcId);
+  if(!chain||chain.pts.length<3)return graph;
+  const pts=arcPoints(chain.pts[0],chain.pts[chain.pts.length-1],throughPoint,chain.segs.length);
+  if(pts.length!==chain.nodeIds.length)return graph;
+  const next=clone(graph);
+  const updates=new Map();
+  for(let i=1;i<chain.nodeIds.length-1;i++)updates.set(chain.nodeIds[i],pts[i]);
+  next.nodes=next.nodes.map(n=>updates.has(n.id)?{...n,x:updates.get(n.id)[0],y:updates.get(n.id)[1]}:n);
+  return next;
+}
+
+export function addArcWall(graph,a,b,c) {
+  const pts=arcPoints(a,b,c),arcId=uid('arc');
+  let next=graph;
+  for(let i=0;i<pts.length-1;i++){
+    const before=next.walls.length;
+    next=addWall(next,pts[i],pts[i+1]);
+    if(next.walls.length>before)next.walls[next.walls.length-1].arc_id=arcId;
+  }
+  return next;
+}
+
 export function roomPresetPoints(shape,x,y,w,h) {
   const shapes={square:[[0,0],[1,0],[1,1],[0,1]],l:[[0,0],[.45,0],[.45,.55],[1,.55],[1,1],[0,1]],
     u:[[0,0],[.3,0],[.3,.65],[.7,.65],[.7,0],[1,0],[1,1],[0,1]],t:[[0,0],[1,0],[1,.35],[.65,.35],[.65,1],[.35,1],[.35,.35],[0,.35]]};
@@ -89,6 +167,14 @@ export function moveNodes(graph,changes,spaces=[]) {
 }
 export function removeEntity(graph,selection) {
   const next=clone(graph);if(!selection)return next;
+  if(selection.kind==='arc'){
+    const removed=new Set(next.walls.filter(w=>w.arc_id===selection.id).map(w=>w.id));
+    next.walls=next.walls.filter(w=>!removed.has(w.id));
+    next.openings=next.openings.filter(o=>!removed.has(o.wall_id));
+    const used=new Set(next.walls.flatMap(w=>[w.start,w.end]));
+    next.nodes=next.nodes.filter(n=>used.has(n.id));
+    return next;
+  }
   const list={wall:'walls',opening:'openings',feature:'features',space:'spaces',dimension:'dimensions',group:'groups'}[selection.kind];
   if(list)next[list]=next[list].filter((x,i)=>(x.id??i)!==selection.id);
   if(selection.kind==='wall')next.openings=next.openings.filter(o=>o.wall_id!==selection.id);

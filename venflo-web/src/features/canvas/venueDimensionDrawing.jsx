@@ -1,6 +1,6 @@
 import React from 'react';
 import { Group, Line, Text } from 'react-konva';
-import { wallEnds } from './floorplanTools';
+import { wallEnds, interiorArcNodeSet } from './floorplanTools';
 import { cornerAngle, ringBounds } from './floorplanInteraction';
 import { CANVAS_SCALE } from './canvasScale';
 
@@ -535,6 +535,67 @@ export function OpeningDimension({ opening, shown, faces, k }) {
   );
 }
 
+export function ArcDimension({ arcId, graph, faces = [], k = 1 }) {
+  const segs = (graph?.walls || []).filter((w) => w.arc_id === arcId);
+  if (!segs.length) return null;
+  const byId = new Map((graph?.nodes || []).map((n) => [n.id, n]));
+  const pts = [];
+  segs.forEach((w, i) => {
+    const a = byId.get(w.start), b = byId.get(w.end);
+    if (!a || !b) return;
+    if (i === 0) pts.push([a.x, a.y]);
+    pts.push([b.x, b.y]);
+  });
+  if (pts.length < 3) return null;
+  const a = pts[0], m = pts[Math.floor(pts.length / 2)], b = pts[pts.length - 1];
+  const d = 2 * (a[0] * (m[1] - b[1]) + m[0] * (b[1] - a[1]) + b[0] * (a[1] - m[1]));
+  if (Math.abs(d) < 1e-4) return null;
+  const a2 = a[0] * a[0] + a[1] * a[1], m2 = m[0] * m[0] + m[1] * m[1], b2 = b[0] * b[0] + b[1] * b[1];
+  const ux = (a2 * (m[1] - b[1]) + m2 * (b[1] - a[1]) + b2 * (a[1] - m[1])) / d;
+  const uy = (a2 * (b[0] - m[0]) + m2 * (a[0] - b[0]) + b2 * (m[0] - a[0])) / d;
+  const r = Math.hypot(a[0] - ux, a[1] - uy);
+  if (!Number.isFinite(r) || r < 0.05) return null;
+  const angA = Math.atan2(a[1] - uy, a[0] - ux);
+  const angB = Math.atan2(b[1] - uy, b[0] - ux);
+  const angM = Math.atan2(m[1] - uy, m[0] - ux);
+  const norm = (ang) => ((ang - angA) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+  const relB = norm(angB), relM = norm(angM);
+  const sweep = relM < relB ? relB : Math.PI * 2 - relB;
+  const deg = (sweep * 180) / Math.PI;
+  const room = faces.find((f) => f.walls?.some((w) => w.arc_id === arcId));
+  let sign = 1;
+  if (room?.ring?.length) {
+    const rb = ringBounds(room.ring);
+    const cx = rb.x + rb.w / 2, cy = rb.y + rb.h / 2;
+    const outX = m[0] - ux, outY = m[1] - uy;
+    if (outX * (m[0] - cx) + outY * (m[1] - cy) < 0) sign = -1;
+  }
+  const offsetM = (22 * k) / SCALE;
+  const dimR = Math.max(0.1, r + sign * offsetM);
+  const railPts = pts.flatMap(([px, py]) => {
+    const len = Math.hypot(px - ux, py - uy) || 1;
+    return [(ux + ((px - ux) / len) * dimR) * SCALE, (uy + ((py - uy) / len) * dimR) * SCALE];
+  });
+  const endTick = (pt) => {
+    const len = Math.hypot(pt[0] - ux, pt[1] - uy) || 1;
+    const nx = (pt[0] - ux) / len, ny = (pt[1] - uy) / len;
+    const r0 = r + sign * (4 * k) / SCALE, r1 = dimR + sign * (4 * k) / SCALE;
+    return [(ux + nx * r0) * SCALE, (uy + ny * r0) * SCALE, (ux + nx * r1) * SCALE, (uy + ny * r1) * SCALE];
+  };
+  const mLen = Math.hypot(m[0] - ux, m[1] - uy) || 1;
+  const labelR = dimR + sign * (12 * k) / SCALE;
+  const lx = (ux + ((m[0] - ux) / mLen) * labelR) * SCALE;
+  const ly = (uy + ((m[1] - uy) / mLen) * labelR) * SCALE;
+  return (
+    <Group listening={false}>
+      <Line points={endTick(a)} stroke="#93A8D6" strokeWidth={k} />
+      <Line points={endTick(b)} stroke="#93A8D6" strokeWidth={k} />
+      <Line points={railPts} stroke="#3366D7" strokeWidth={1.1 * k} />
+      <DimensionValue x={lx} y={ly} text={`${deg.toFixed(1)}°`} fontSize={11 * k} k={k} variant="primary" />
+    </Group>
+  );
+}
+
 /**
  * Architectural Measurements component:
  * Renders plan boundary rails, detailed wall dimensions,
@@ -623,11 +684,17 @@ export function Measurements({ graph, faces, selection, zoom, live, angle }) {
 
   const selectedWalls = selection?.kind === 'wall'
     ? graph.walls.filter((w) => w.id === selection.id)
+    : selection?.kind === 'arc'
+    ? graph.walls.filter((w) => w.arc_id === selection.id)
     : room
     ? room.walls
     : faces.length === 1
     ? faces[0].walls
     : [];
+
+  const arcIds = [...new Set(selectedWalls.map((w) => w.arc_id).filter(Boolean))];
+  const straightWalls = selectedWalls.filter((w) => !w.arc_id);
+  const skipArcNodes = interiorArcNodeSet(graph);
 
   const reshaping = live === 'corner' || live === 'edge';
   const showCornerAngles = reshaping || selection?.kind === 'node' || selection?.kind === 'space';
@@ -639,7 +706,7 @@ export function Measurements({ graph, faces, selection, zoom, live, angle }) {
 
       {/* Wall dimensions — pure values along dimension lines */}
       <Group name="venue-edit-controls">
-        {selectedWalls.map((w) => (
+        {straightWalls.map((w) => (
           <WallDimension
             key={`wall-dim-${w.id}`}
             wall={w}
@@ -649,9 +716,19 @@ export function Measurements({ graph, faces, selection, zoom, live, angle }) {
             openings={graph.openings}
           />
         ))}
+        {arcIds.map((arcId) => (
+          <ArcDimension
+            key={`arc-dim-${arcId}`}
+            arcId={arcId}
+            graph={graph}
+            faces={faces}
+            k={k}
+          />
+        ))}
 
         {/* Corner angles — only when relevant (reshaping, node selection, or non-90° angles) */}
         {showCornerAngles && room?.ring && room.ring.map((p, i) => {
+          if (room.nodeIds?.[i] && skipArcNodes.has(room.nodeIds[i])) return null;
           const deg = cornerAngle(room.ring, i);
           // In standard room viewing, skip redundant 90° corners to keep view clean like architectural CAD
           if (Math.abs(deg - 90) < 0.5 && !reshaping && selection?.kind !== 'node') return null;

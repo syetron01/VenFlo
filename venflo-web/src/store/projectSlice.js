@@ -195,6 +195,46 @@ export const removePlacementAsync = createAsyncThunk(
   }
 );
 
+export const addPlacementsBatchAsync = createAsyncThunk(
+  'projects/addPlacementsBatchAsync',
+  async ({ projectId, placements }, { rejectWithValue }) => {
+    try {
+      const payloads = placements.map((placement) => ({
+        Asset_ID: placement.AsstP_AssetID ?? placement.Asset_ID,
+        AsstP_X: placement.AsstP_X,
+        AsstP_Y: placement.AsstP_Y,
+        AsstP_Rotation: placement.AsstP_Rotation ?? 0,
+        AsstP_Width: placement.AsstP_Width,
+        AsstP_Height: placement.AsstP_Height,
+        AsstP_Label: placement.AsstP_Label,
+      }));
+      const created =
+        payloads.length > 1 && typeof canvasApi.addPlacementsBatch === 'function'
+          ? await canvasApi.addPlacementsBatch(projectId, payloads)
+          : await Promise.all(payloads.map((p) => canvasApi.addPlacement(projectId, p)));
+      return { projectId, placements: (created || []).map(normalizePlacement) };
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const removePlacementsBatchAsync = createAsyncThunk(
+  'projects/removePlacementsBatchAsync',
+  async ({ projectId, placementIds }, { rejectWithValue }) => {
+    try {
+      if (placementIds.length > 1 && typeof canvasApi.removePlacementsBatch === 'function') {
+        await canvasApi.removePlacementsBatch(projectId, placementIds);
+      } else {
+        await Promise.all(placementIds.map((placementId) => canvasApi.removePlacement(projectId, placementId)));
+      }
+      return { projectId, placementIds };
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
 export const autoArrangeAsync = createAsyncThunk(
   'projects/autoArrangeAsync',
   // Takes a bare project id (arrange what is on the canvas) or
@@ -374,6 +414,49 @@ const projectSlice = createSlice({
         state.placements[projectId] = state.placements[projectId].filter(
           (p) => p.AsstP_ID !== placementId
         );
+      }
+    },
+    addPlacementsOptimistic(state, action) {
+      const { projectId, placements } = action.payload;
+      if (!state.placements[projectId]) state.placements[projectId] = [];
+      state.placements[projectId].push(...placements);
+    },
+    reconcileOptimisticPlacements(state, action) {
+      const { projectId, replacements } = action.payload;
+      const list = state.placements[projectId];
+      if (!list) return;
+      const byTemp = new Map(replacements.map((r) => [String(r.tempId), r.placement]));
+      for (let i = 0; i < list.length; i += 1) {
+        const persisted = byTemp.get(String(list[i].AsstP_ID));
+        if (persisted) {
+          // Preserve any local coordinate/dimension/label edits made while the create was in flight.
+          list[i] = {
+            ...persisted,
+            AsstP_X: list[i].AsstP_X,
+            AsstP_Y: list[i].AsstP_Y,
+            AsstP_Rotation: list[i].AsstP_Rotation,
+            AsstP_Width: list[i].AsstP_Width,
+            AsstP_Height: list[i].AsstP_Height,
+            AsstP_Label: list[i].AsstP_Label,
+          };
+        }
+      }
+    },
+    removePlacementsOptimistic(state, action) {
+      const { projectId, placementIds } = action.payload;
+      const list = state.placements[projectId];
+      if (!list) return;
+      const drop = new Set(placementIds.map(String));
+      state.placements[projectId] = list.filter((p) => !drop.has(String(p.AsstP_ID)));
+    },
+    restorePlacements(state, action) {
+      const { projectId, placements } = action.payload;
+      if (!state.placements[projectId]) state.placements[projectId] = [];
+      const existing = new Set(state.placements[projectId].map((p) => String(p.AsstP_ID)));
+      for (const p of placements) {
+        if (!existing.has(String(p.AsstP_ID))) {
+          state.placements[projectId].push(p);
+        }
       }
     },
     autoArrange(state, action) {
@@ -559,6 +642,7 @@ const projectSlice = createSlice({
 export const {
   setCurrentProject, createProject, deleteProject, duplicateProject,
   addPlacement, updatePlacement, removePlacement,
+  addPlacementsOptimistic, reconcileOptimisticPlacements, removePlacementsOptimistic, restorePlacements,
   autoArrange, clearCanvas, updateProjectCompliance, setProjectVersion,
 } = projectSlice.actions;
 

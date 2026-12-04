@@ -57,6 +57,7 @@ from app.compliance.router import (
 )
 from app.venue_types import point_in_polygon
 from app.venue_geometry import structural_floor, structural_placements, placement_polygon, room_polygon
+from app.compliance.space_syntax import sightline_corridor_penalty
 from shapely.ops import unary_union
 
 __all__ = ["plan_resolution", "plan_venue_and_event", "apply_to_inputs",
@@ -191,16 +192,30 @@ def _candidates(p, w, h):
 
 
 def _find_spot(p, others, doors, w, h, aisle_min, clearance_min, floor=None):
-    """Nearest legal position for p, or None if the room has no room."""
-    for _, cx, cy in _candidates(p, w, h):
+    """Nearest legal position for p, using Space Syntax sightline/corridor
+    penalty as a soft tie-breaker among nearby legal candidates."""
+    best = None
+    best_score = None
+    first_dist_sq = None
+    legal_checked = 0
+    for dist_sq, cx, cy in _candidates(p, w, h):
+        if first_dist_sq is not None and (dist_sq - first_dist_sq > 0.5 or legal_checked >= 8):
+            break
         if floor is not None and not floor.covers(placement_polygon({**p, "x": cx, "y": cy})):
             continue
         if not _clears_doors(cx, cy, p, doors, w, h, clearance_min):
             continue
         if not _clears_neighbours(cx, cy, p, others, aisle_min):
             continue
-        return (cx, cy)
-    return None
+        if first_dist_sq is None:
+            first_dist_sq = dist_sq
+        legal_checked += 1
+        penalty = sightline_corridor_penalty(cx, cy, p, doors, w, h, floor=floor)
+        score = dist_sq + 2.0 * penalty
+        if best_score is None or score < best_score:
+            best_score = score
+            best = (cx, cy)
+    return best
 
 
 def _offenders(placements, doors, w, h, aisle_min, clearance_min, floor=None):

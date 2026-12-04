@@ -77,3 +77,20 @@ def test_invalid_size_and_missing_assets_return_actionable_errors(client):
     assert response.status_code==422
     db.get.return_value=None
     assert http.post('/canvas/projects/2/placements',json={'Asset_ID':999,'AsstP_X':2,'AsstP_Y':2}).status_code==404
+
+
+def test_batch_create_and_batch_delete_placements(client):
+    http,db=client
+    response=http.post('/canvas/projects/2/placements/batch',json={
+        'placements':[
+            {'Asset_ID':1,'AsstP_X':2,'AsstP_Y':2,'AsstP_Width':1,'AsstP_Height':1},
+            {'Asset_ID':1,'AsstP_X':4,'AsstP_Y':2,'AsstP_Width':1,'AsstP_Height':1},
+        ]
+    })
+    assert response.status_code==201,response.text
+    assert len(response.json())==2
+    assert db.commit.await_count==1
+
+    del_response=http.post('/canvas/projects/2/placements/batch-delete',json={'placement_ids':[10,11]})
+    assert del_response.status_code==204,del_response.text
+    assert db.commit.await_count==2

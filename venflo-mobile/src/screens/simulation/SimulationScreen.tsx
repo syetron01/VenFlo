@@ -9,6 +9,7 @@ import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchAssets, fetchPlacements, fetchProject, fetchVenueTypes } from '../../store/projectSlice';
 import { fetchViolations } from '../../store/complianceSlice';
 import { createRun, fetchAnalytics, fetchCapabilities, fetchRuns, resumeLatestRun } from '../../store/simulationSlice';
+import { simulationApi } from '../../api/endpoints';
 import { playbackFrameCount, playbackFrameTimes, playbackStepAtTime } from './playbackTimeline';
 import { resizePopulation } from './populationCounts';
 import FloorPlanCanvas, { type CanvasPlacement } from '../floorplan/FloorPlanCanvas';
@@ -339,7 +340,10 @@ export default function SimulationScreen({ route, navigation }: Props) {
   const configValid = validPopulation && validSpeed && (
       scenarioName === 'Arrival & Settling' ? validMinutes(arrivalMinutes) :
         scenarioName === 'Circulation & Activity' ? activityTotal <= population
-          && activityKeys.every((k) => activityCounts[k.key] !== '' && Number.isInteger(Number(activityCounts[k.key])) && Number(activityCounts[k.key]) >= 0) :
+          && activityKeys.every((k) => {
+            const val = activityCounts[k.key] ?? '0';
+            return val !== '' && Number.isInteger(Number(val)) && Number(val) >= 0;
+          }) :
           scenarioName === 'Disperse' ? departingCount !== '' && Number.isInteger(Number(departingCount))
             && Number(departingCount) >= 0 && Number(departingCount) <= population && validMinutes(departureMinutes, true) :
             scenarioName === 'Evacuation' ? preMovementSeconds !== '' && Number.isInteger(Number(preMovementSeconds))
@@ -628,7 +632,7 @@ export default function SimulationScreen({ route, navigation }: Props) {
             className="items-center justify-center"
             onLayout={(e) => setContainerWidth(e.nativeEvent.layout.width)}
           >
-            {containerWidth > 0 && canvasPlacements.length > 0 ? (
+            {containerWidth > 0 ? (
               <View>
                 <Svg width={svgWidth} height={svgHeight} viewBox={`-10 -10 ${svgWidth} ${svgHeight}`}>
                   <FloorPlanCanvas
@@ -841,7 +845,7 @@ export default function SimulationScreen({ route, navigation }: Props) {
                                 <AppText className="flex-1 text-[11.5px]" numberOfLines={1}>{k.label}</AppText>
                                 <NumberField
                                   accessibilityLabel={`Visitors to ${k.label}`}
-                                  value={activityCounts[k.key]}
+                                  value={activityCounts[k.key] ?? '0'}
                                   onChangeText={(value) => setActivityCounts((prev) => ({ ...prev, [k.key]: value }))}
                                   width={92}
                                   maxLength={maxPeopleDigits}
@@ -1017,7 +1021,13 @@ export default function SimulationScreen({ route, navigation }: Props) {
                 <Pressable
                   accessibilityRole="checkbox"
                   accessibilityState={{ checked: notifyOnComplete }}
-                  onPress={() => setNotifyOnComplete((on) => !on)}
+                  onPress={() => {
+                    const next = !notifyOnComplete;
+                    setNotifyOnComplete(next);
+                    if (job?.id) {
+                      simulationApi.setJobNotify(projectId, job.id, next).catch(() => {});
+                    }
+                  }}
                   className={`mt-3 flex-row items-start gap-2.5 rounded-lg border px-3 py-2.5 ${
                     notifyOnComplete ? 'border-venflo-blue bg-venflo-blue-light/10' : 'border-venflo-border'
                   }`}

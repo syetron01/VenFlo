@@ -166,6 +166,13 @@ export const simulationApi = {
   job: (projId: number, jobId: string) =>
     apiFetch<SimulationJob>(`/simulation/projects/${projId}/jobs/${jobId}`, { timeoutMs: 15_000 }),
 
+  setJobNotify: (projId: number, jobId: string, notifyOnComplete: boolean) =>
+    apiFetch<SimulationJob>(`/simulation/projects/${projId}/jobs/${jobId}/notify`, {
+      method: 'PATCH',
+      body: { notify_on_complete: notifyOnComplete },
+      timeoutMs: 15_000,
+    }),
+
   jobResult: (projId: number, jobId: string) =>
     apiFetch<SimulationRunResult>(`/simulation/projects/${projId}/jobs/${jobId}/result`, { timeoutMs: 60_000 }),
 

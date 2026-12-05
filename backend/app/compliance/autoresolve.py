@@ -48,6 +48,7 @@ from app.compliance.router import (
     _aisle_gap,
     _cell_center,
     _dist_point_obb,
+    _dist_segment_obb,
     _distance_field,
     _door_center,
     _door_segment,
@@ -109,8 +110,8 @@ def _clears_doors(x, y, p, doors, w, h, clearance_min):
         if str(d.get("type", "")).lower() not in ("entrance", "exit"):
             continue
         ax, ay, bx, by = _door_segment(d, w, h)
-        if _dist_point_obb((ax + bx) / 2, (ay + by) / 2, x, y, p["w"], p["h"],
-                           rot) < clearance_min:
+        if _dist_segment_obb(ax, ay, bx, by, x, y, p["w"], p["h"],
+                             rot) < clearance_min:
             return False
     return True
 
@@ -284,7 +285,7 @@ def _plan_moves(placements, doors, w, h, aisle_min, clearance_min, floor=None):
             break
 
     # Anything still offending after the last pass could not be placed.
-    for p, _ in _offenders(work, doors, w, h, aisle_min, clearance_min):
+    for p, _ in _offenders(work, doors, w, h, aisle_min, clearance_min, floor):
         if p["label"] not in stuck:
             stuck.append(p["label"])
     return list(actions.values()), stuck, work

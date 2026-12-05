@@ -315,7 +315,7 @@ export default function FlowAnalytics() {
             <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Simulation Run</label>
             <select
               value={String(runId ?? '')}
-              onChange={(e) => setRunId(e.target.value)}
+              onChange={(e) => setRunId(e.target.value ? Number(e.target.value) : null)}
               className="border border-venflo-border rounded-lg px-2.5 py-2 text-[12.5px] text-venflo-text bg-white min-w-[240px]"
             >
               {projectRuns.length === 0 && <option value="">No runs yet</option>}
@@ -420,7 +420,7 @@ export default function FlowAnalytics() {
 
               <div className="h-px bg-venflo-border my-3.5" />
 
-              <ZoneBars zoneDist={zoneDist} agentCount={agentCount} />
+              <ZoneBars zoneDist={zoneDist} agentCount={agentCount} perMinute={a?.perMinute} />
             </div>
           )}
         </div>

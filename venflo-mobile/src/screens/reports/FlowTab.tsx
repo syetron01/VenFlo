@@ -201,9 +201,13 @@ export default function FlowTab({ projectId, isPremium }: FlowTabProps) {
               </AppText>
             </View>
             <View className="flex-row items-start justify-between gap-4 py-1.5">
-              <AppText tone="soft" variant="body-semibold" className="text-[11.5px]">Speed multiplier</AppText>
+              <AppText tone="soft" variant="body-semibold" className="text-[11.5px]">Walking speed</AppText>
               <AppText variant="body-semibold" className="flex-1 text-right text-[11.5px]">
-                {selectedRun?.Sim_SpeedMultiplier ?? 'Not recorded'}
+                {(analytics.reproducibility as Record<string, any> | undefined)?.config?.desired_speed_mps != null
+                  ? `${(analytics.reproducibility as Record<string, any>).config.desired_speed_mps} m/s`
+                  : selectedRun?.Sim_SpeedMultiplier != null
+                    ? `${selectedRun.Sim_SpeedMultiplier}×`
+                    : 'Not recorded'}
               </AppText>
             </View>
             <View className="flex-row items-start justify-between gap-4 py-1.5">

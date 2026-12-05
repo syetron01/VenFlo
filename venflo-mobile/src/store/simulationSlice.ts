@@ -268,6 +268,8 @@ const simulationSlice = createSlice({
           layout: result.layout,
           engine: result.engine,
           reproducibility: result.reproducibility,
+          trials: (result as Record<string, any>).trials ?? null,
+          arrival: (result as Record<string, any>).arrival ?? null,
           heatmap: result.heatmap,
           per_minute: result.per_minute,
           zone_anchors: result.zone_anchors,

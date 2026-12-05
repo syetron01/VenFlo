@@ -26,8 +26,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.middleware import get_current_user, require_premium
-from app.models import (Asset, AssetPlacement, FlowAnalyticsReport, Project,
-                        SimulationRun, User, VenueType)
+from app.models import (Asset, AssetPlacement, FireCodeRule, FlowAnalyticsReport,
+                        Project, SimulationRun, User, VenueType)
 from app.notifications.service import notify_simulation_complete
 from app.ownership import get_owned_project, get_owned_run
 from app.schemas import SimulationCreate, SimulationRunOut
@@ -107,16 +107,37 @@ def _parse_json(value, default):
 # ========================================================================
 # INPUT LOADER
 # ========================================================================
-async def _load_simulation_inputs(proj_id, db):
+async def _attach_placement_artwork(placements: list[dict], db) -> None:
+    """Attach Asset_ArtworkImage once per distinct Asset_ID for export snapshots."""
+    if not hasattr(db, "execute") or not placements:
+        return
+    asset_ids = list({p["asset_id"] for p in placements if p.get("asset_id") is not None})
+    if not asset_ids:
+        return
+    art_rows = await db.execute(
+        select(Asset.Asset_ID, Asset.Asset_ArtworkImage).where(
+            Asset.Asset_ID.in_(asset_ids),
+            Asset.Asset_ArtworkImage.isnot(None),
+        )
+    )
+    artwork_by_asset = {aid: img for aid, img in art_rows.all()}
+    for p in placements:
+        aid = p.get("asset_id")
+        if aid in artwork_by_asset:
+            p["artwork_image"] = artwork_by_asset[aid]
+
+
+async def _load_simulation_inputs(proj_id, db, project=None, include_artwork=False):
     """Load project geometry + placements for the engine.
 
     Duplicated from app/compliance/router.py `_load_engine_inputs` minus the
     FireCodeRule query — keep the two in sync if the blueprint model changes.
     """
-    project_result = await db.execute(select(Project).where(Project.Proj_ID == proj_id))
-    project = project_result.scalar_one_or_none()
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+    if project is None:
+        project_result = await db.execute(select(Project).where(Project.Proj_ID == proj_id))
+        project = project_result.scalar_one_or_none()
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
 
     width, height = 20.0, 15.0
     venue_type = None
@@ -136,7 +157,23 @@ async def _load_simulation_inputs(proj_id, db):
     windows = geometry["windows"]
 
     placements_result = await db.execute(
-        select(AssetPlacement, Asset)
+        select(
+            AssetPlacement.AsstP_ID,
+            AssetPlacement.Asset_ID,
+            AssetPlacement.AsstP_X,
+            AssetPlacement.AsstP_Y,
+            AssetPlacement.AsstP_Width,
+            AssetPlacement.AsstP_Height,
+            AssetPlacement.AsstP_Rotation,
+            AssetPlacement.AsstP_Label,
+            Asset.Asset_Width,
+            Asset.Asset_Length,
+            Asset.Asset_Category,
+            Asset.Asset_Name,
+            Asset.Asset_Color,
+            Asset.Asset_ArtworkKey,
+            Asset.Asset_BehaviorRules,
+        )
         .join(Asset, AssetPlacement.Asset_ID == Asset.Asset_ID)
         .where(AssetPlacement.Proj_ID == proj_id)
         # Explicit order: the seating plan is built in placement order, and a
@@ -144,28 +181,41 @@ async def _load_simulation_inputs(proj_id, db):
         # hands back.
         .order_by(AssetPlacement.AsstP_ID)
     )
+    rows = placements_result.all()
+    artwork_by_asset = {}
+    if include_artwork and rows:
+        asset_ids = list({row.Asset_ID for row in rows})
+        art_rows = await db.execute(
+            select(Asset.Asset_ID, Asset.Asset_ArtworkImage).where(
+                Asset.Asset_ID.in_(asset_ids),
+                Asset.Asset_ArtworkImage.isnot(None),
+            )
+        )
+        artwork_by_asset = {aid: img for aid, img in art_rows.all()}
+
     placements = []
-    for p, a in placements_result.all():
+    for row in rows:
         # Asset_BehaviorRules (KB Table 10) is what turns a placement from a
         # bare obstacle into seating — a 10-seat round table used to be a wall.
-        behavior = parse_behavior_rules(a.Asset_BehaviorRules, a.Asset_Name)
+        behavior = parse_behavior_rules(row.Asset_BehaviorRules, row.Asset_Name)
         placements.append({
-            "id": p.AsstP_ID,
-            "x": float(p.AsstP_X),
-            "y": float(p.AsstP_Y),
-            "w": float(p.AsstP_Width or a.Asset_Width),
-            "h": float(p.AsstP_Height or a.Asset_Length),
+            "id": row.AsstP_ID,
+            "asset_id": row.Asset_ID,
+            "x": float(row.AsstP_X),
+            "y": float(row.AsstP_Y),
+            "w": float(row.AsstP_Width or row.Asset_Width),
+            "h": float(row.AsstP_Height or row.Asset_Length),
             # Rotation about the box centre — the shape the canvas draws and
             # the compliance engine measures, so flow and verdicts agree.
-            "rotation": float(p.AsstP_Rotation or 0),
-            "label": p.AsstP_Label or a.Asset_Name,
-            "category": a.Asset_Category,
-            "name": a.Asset_Name,
+            "rotation": float(row.AsstP_Rotation or 0),
+            "label": row.AsstP_Label or row.Asset_Name,
+            "category": row.Asset_Category,
+            "name": row.Asset_Name,
             # Carried for the exported canvas (flow_canvas.py): footprints
             # tint with Asset_Color and artwork resolves exactly like the app.
-            "color": a.Asset_Color,
-            "artwork_key": a.Asset_ArtworkKey,
-            "artwork_image": a.Asset_ArtworkImage,
+            "color": row.Asset_Color,
+            "artwork_key": row.Asset_ArtworkKey,
+            "artwork_image": artwork_by_asset.get(row.Asset_ID) if include_artwork else None,
             "seats": behavior["seats"],
             "seat_radius": behavior["seat_radius"],
             "behavior": behavior["type"],
@@ -188,6 +238,7 @@ async def _load_simulation_inputs(proj_id, db):
         "columns": geometry["columns"],
         "partitions": geometry["partitions"],
         "boundary": geometry["boundary"],
+        "floorplan": geometry.get("floorplan"),
         "geometry_source": geometry["geometry_source"],
         "geometry_limitations": geometry["geometry_limitations"],
         "placements": placements,
@@ -439,18 +490,48 @@ def _build_capabilities(inputs: dict) -> dict:
 # ========================================================================
 # RUNS
 # ========================================================================
-async def _load_unresolved_criticals(proj_id: int, db) -> list[dict]:
+async def _load_unresolved_criticals(proj_id: int, db, sim_inputs: dict | None = None) -> list[dict]:
     """Evaluate live critical compliance violations for the current layout."""
     if not hasattr(db, "execute"):
         return []
-    from app.compliance.router import evaluate_layout, load_engine_inputs
+    import app.compliance.router as compliance_router
 
-    engine_inputs = await load_engine_inputs(proj_id, db)
-    violations, _summary = await anyio.to_thread.run_sync(evaluate_layout, proj_id, engine_inputs)
+    project = sim_inputs.get("project") if sim_inputs is not None else None
+    if (
+        sim_inputs is not None
+        and isinstance(project, Project)
+        and compliance_router.load_engine_inputs.__module__ == "app.compliance.router"
+    ):
+        rules_result = await db.execute(select(FireCodeRule).where(FireCodeRule.Frcode_IsActive == True))
+        occ_class = compliance_router.normalize_occupancy_class(project.Proj_OccupancyClass)
+        rules = compliance_router._rules_for_class(rules_result.scalars().all(), occ_class)
+        engine_inputs = {
+            "project": project,
+            "width": sim_inputs["width"],
+            "height": sim_inputs["height"],
+            "doors": sim_inputs["doors"],
+            "windows": sim_inputs["windows"],
+            "columns": sim_inputs["columns"],
+            "partitions": sim_inputs["partitions"],
+            "boundary": sim_inputs["boundary"],
+            "floorplan": sim_inputs.get("floorplan"),
+            "geometry_source": sim_inputs["geometry_source"],
+            "geometry_limitations": sim_inputs["geometry_limitations"],
+            "rules": rules,
+            "placements": [p for p in sim_inputs["placements"] if p.get("asset_id") is not None],
+            "occupancy": project.Proj_Occupancy or 0,
+            "occupancy_class": occ_class,
+            "occupancy_class_confirmed": bool(getattr(project, "Proj_OccupancyClassConfirmed", False)),
+        }
+    else:
+        engine_inputs = await compliance_router.load_engine_inputs(proj_id, db)
+
+    violations, _summary = await anyio.to_thread.run_sync(compliance_router.evaluate_layout, proj_id, engine_inputs)
     return [
         {
             "id": v.get("Frcode_ID"),
             "description": v.get("Vltn_Description"),
+            "placement_id": v.get("placement_id"),
         }
         for v in violations
         if v.get("Vltn_Severity") == "critical"
@@ -468,7 +549,7 @@ async def _prepare_simulation(
     # Ownership first: without this, a planner could run a simulation against
     # someone else's project and the completion notification would be
     # delivered to that other person.
-    await get_owned_project(proj_id, current_user.User_ID, db)
+    project = await get_owned_project(proj_id, current_user.User_ID, db)
     # One validation path: legacy phase names and their key sets are mapped to
     # the canonical scenario here, and only the canonical name is ever stored,
     # simulated or reported.
@@ -479,7 +560,8 @@ async def _prepare_simulation(
         mult = float(data.Sim_DesiredSpeedMps) / V0
 
     inputs = await _load_simulation_inputs(proj_id, db)
-    inputs["critical_violations"] = await _load_unresolved_criticals(proj_id, db)
+    await _attach_placement_artwork(inputs["placements"], db)
+    inputs["critical_violations"] = await _load_unresolved_criticals(proj_id, db, sim_inputs=inputs)
     project = inputs["project"]
     if any(float(point["x"]) > inputs["width"] or float(point["y"]) > inputs["height"]
            for point in data.Sim_SpawnPoints):
@@ -830,8 +912,8 @@ async def get_capabilities(
     """Scenario/activity model for the run-setup UI (premium, owner only)."""
     await get_owned_project(proj_id, current_user.User_ID, db)
     inputs = await _load_simulation_inputs(proj_id, db)
-    inputs["critical_violations"] = await _load_unresolved_criticals(proj_id, db)
-    return _build_capabilities(inputs)
+    inputs["critical_violations"] = await _load_unresolved_criticals(proj_id, db, sim_inputs=inputs)
+    return await anyio.to_thread.run_sync(_build_capabilities, inputs)
 
 
 @router.get("/projects/{proj_id}/runs", response_model=list[SimulationRunOut])

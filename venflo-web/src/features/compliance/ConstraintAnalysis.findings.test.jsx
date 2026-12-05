@@ -7,9 +7,15 @@ import ConstraintAnalysis from './ConstraintAnalysis';
 import complianceReducer from '../../store/complianceSlice';
 import projectReducer from '../../store/projectSlice';
 import assetReducer from '../../store/assetSlice';
-import { canvasApi, complianceApi } from '../../api/endpoints';
+import { authApi, canvasApi, complianceApi } from '../../api/endpoints';
 
 vi.mock('../../api/endpoints', () => ({
+  authApi: {
+    updatePreferences: vi.fn().mockResolvedValue({}),
+  },
+  kbApi: {
+    listArticles: vi.fn().mockResolvedValue([]),
+  },
   canvasApi: {
     previewStructure: vi.fn().mockResolvedValue(null),
     listPlacements: vi.fn().mockResolvedValue([]),
@@ -208,5 +214,60 @@ describe('ConstraintAnalysis Findings loading state', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Trace Egress Travel Distance' }));
     expect(await screen.findByText(/Exit walk: ~14\.2 m \(within 45 m limit\) · Farthest spot → Nearest exit/)).toBeInTheDocument();
+  });
+
+  it('switches to Rules tab to display all evaluated checks and persists Real-Time Auditor toggle', async () => {
+    complianceApi.runCheck.mockResolvedValue({
+      violations: [],
+      summary: {
+        score: 95,
+        checks: [
+          { rule_id: 'fr1', metric: 'Exit_Width_Min', title: 'Minimum Exit Width', status: 'pass', detail: 'All doors meet minimum.' },
+          { rule_id: 'fr6', metric: 'Extinguisher_Spacing_Max', title: 'Fire Extinguisher Placement', status: 'warn', detail: 'Requires field verification.' },
+          { rule_id: 'fr4', metric: 'Occupant_Load_Factor', title: 'RA 9514 occupant-load check', status: 'not_evaluated', detail: 'Not assessed.' },
+        ],
+      },
+    });
+
+    const store = configureStore({
+      reducer: {
+        projects: projectReducer,
+        compliance: complianceReducer,
+        assets: assetReducer,
+        auth: () => ({ currentUser: { User_ID: 1, User_Tier: 'pro', User_Preferences: { realTimeAuditor: true } } }),
+      },
+      preloadedState: {
+        projects: {
+          projects: [{
+            Proj_ID: 14,
+            Proj_Name: 'Test Hall',
+            Proj_CustomDimensions: { width: 20, height: 15, doors: [], windows: [] },
+          }],
+          placements: { 14: [] },
+        },
+      },
+    });
+
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/planner/projects/14/compliance']}>
+          <Routes>
+            <Route path="/planner/projects/:id/compliance" element={<ConstraintAnalysis />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+
+    const rulesTab = await screen.findByRole('tab', { name: /Rules \(3\)/i });
+    fireEvent.click(rulesTab);
+    expect(screen.getByText('Fire Extinguisher Placement')).toBeInTheDocument();
+    expect(screen.getByText('Needs review')).toBeInTheDocument();
+    expect(screen.getByText('Not assessed')).toBeInTheDocument();
+    expect(screen.getByText('Passed')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('checkbox'));
+    await waitFor(() => {
+      expect(authApi.updatePreferences).toHaveBeenCalledWith({ realTimeAuditor: false });
+    });
   });
 });

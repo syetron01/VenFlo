@@ -755,7 +755,6 @@ def flow_snapshot_drawing(geometry, placements=None, heatmap=None, bottleneck=No
         _add_rect_doors(drawing, width, height, doors, px, py, ppt)
         _add_rect_windows(drawing, width, height, windows, px, py)
 
-    _add_columns(drawing, columns, px, py, ppt)
     _add_placements(drawing, placements, px, py, ppt, heatmap_on=bool(heatmap))
     _add_heat(drawing, heatmap, px, py, ppt, room_polygon(width, height, boundary))
     if architecture:_add_architecture(drawing,architecture,px,py,ppt)

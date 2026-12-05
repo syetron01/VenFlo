@@ -18,6 +18,12 @@ from datetime import datetime, timezone
 import anyio
 import numpy as np
 import shapely
+try:
+    from scipy.sparse import csr_matrix as _csr_matrix
+    from scipy.sparse.csgraph import dijkstra as _scipy_dijkstra
+except ImportError:
+    _csr_matrix = None
+    _scipy_dijkstra = None
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -179,6 +185,52 @@ def _dist_point_obb(px, py, x, y, w, h, deg=0):
     return math.hypot(px - (cx + lx * c - ly * s), py - (cy + lx * s + ly * c))
 
 
+def _dist_segment_obb(ax, ay, bx, by, x, y, w, h, deg=0):
+    """Exact minimum Euclidean distance from segment (ax,ay)-(bx,by) to a rotated rectangle."""
+    cx, cy = x + w / 2.0, y + h / 2.0
+    c, s = _obb_axes(deg)
+    hw, hh = w / 2.0, h / 2.0
+
+    # Transform segment endpoints into the OBB's local axis-aligned frame.
+    dax, day = ax - cx, ay - cy
+    dbx, dby = bx - cx, by - cy
+    x0, y0 = dax * c + day * s, -dax * s + day * c
+    x1, y1 = dbx * c + dby * s, -dbx * s + dby * c
+
+    # Liang-Barsky slab intersection test against [-hw, hw] x [-hh, hh].
+    sdx, sdy = x1 - x0, y1 - y0
+    t0, t1 = 0.0, 1.0
+    intersects = True
+    for d, p, lo, hi in ((sdx, x0, -hw, hw), (sdy, y0, -hh, hh)):
+        if abs(d) < 1e-12:
+            if p < lo or p > hi:
+                intersects = False
+                break
+        else:
+            inv = 1.0 / d
+            u0, u1 = (lo - p) * inv, (hi - p) * inv
+            if u0 > u1:
+                u0, u1 = u1, u0
+            t0 = max(t0, u0)
+            t1 = min(t1, u1)
+            if t0 > t1:
+                intersects = False
+                break
+    if intersects:
+        return 0.0
+
+    # Disjoint: min of endpoint-to-box distances and box-corner-to-segment distances.
+    best = min(
+        math.hypot(max(-hw - x0, 0.0, x0 - hw), max(-hh - y0, 0.0, y0 - hh)),
+        math.hypot(max(-hw - x1, 0.0, x1 - hw), max(-hh - y1, 0.0, y1 - hh)),
+    )
+    for rx, ry in ((-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)):
+        d = _dist_point_segment(rx, ry, x0, y0, x1, y1)
+        if d < best:
+            best = d
+    return best
+
+
 def _project_poly(points, axis):
     dots = [px * axis[0] + py * axis[1] for px, py in points]
     return min(dots), max(dots)
@@ -307,7 +359,80 @@ BLOCKING_CATEGORIES = ("Furniture & Seating", "Structures")
 _NEIGHBOURS = ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1))
 
 
-def _distance_field(w, h, sources, rects, obbs=(), cell=TRAVEL_CELL, floor=None):
+def _build_blocked_grid(w, h, rects, obbs=(), cell=TRAVEL_CELL, floor=None):
+    """Rasterize floor boundaries, axis-aligned rects, and rotated OBBs into a (gy, gx) bool ndarray."""
+    gx = max(1, int(math.ceil(w / cell)))
+    gy = max(1, int(math.ceil(h / cell)))
+    blocked = np.zeros((gy, gx), dtype=bool)
+
+    if floor is not None:
+        xs = np.arange(gx, dtype=np.float64) * cell
+        ys = np.arange(gy, dtype=np.float64) * cell
+        bx0 = np.tile(xs, gy) + 1e-7
+        by0 = np.repeat(ys, gx) + 1e-7
+        bx1 = bx0 + (cell - 2e-7)
+        by1 = by0 + (cell - 2e-7)
+        shapely.prepare(floor)
+        floor_covered = shapely.covers(floor, shapely.box(bx0, by0, bx1, by1))
+        blocked |= (~floor_covered).reshape(gy, gx)
+
+    for rx, ry, rw, rh in rects:
+        if rw <= 0 or rh <= 0:
+            continue
+        i0 = max(0, int(math.floor(rx / cell)))
+        while i0 < gx and rx >= (i0 + 1) * cell:
+            i0 += 1
+        i1 = min(gx, int(math.ceil((rx + rw) / cell)))
+        while i1 > i0 and rx + rw <= (i1 - 1) * cell:
+            i1 -= 1
+        j0 = max(0, int(math.floor(ry / cell)))
+        while j0 < gy and ry >= (j0 + 1) * cell:
+            j0 += 1
+        j1 = min(gy, int(math.ceil((ry + rh) / cell)))
+        while j1 > j0 and ry + rh <= (j1 - 1) * cell:
+            j1 -= 1
+        if i0 < i1 and j0 < j1:
+            blocked[j0:j1, i0:i1] = True
+
+    for o in obbs:
+        corners = _obb_corners(*o)
+        xs_c = [c[0] for c in corners]
+        ys_c = [c[1] for c in corners]
+        i0 = max(0, int(math.floor(min(xs_c) / cell)))
+        i1 = min(gx, int(math.ceil(max(xs_c) / cell)) + 1)
+        j0 = max(0, int(math.floor(min(ys_c) / cell)))
+        j1 = min(gy, int(math.ceil(max(ys_c) / cell)) + 1)
+        for j in range(j0, j1):
+            y0, y1 = j * cell, (j + 1) * cell
+            for i in range(i0, i1):
+                if not blocked[j, i] and _obb_overlaps_cell(i * cell, y0, (i + 1) * cell, y1, o):
+                    blocked[j, i] = True
+
+    return blocked, gx, gy
+
+
+def _seed_distances(sources, free_flat, gx, gy, cell):
+    """Vectorized initial distances from source segments to all unblocked cell centers."""
+    free_idx = np.flatnonzero(free_flat)
+    if not sources or free_idx.size == 0:
+        return np.empty(0, dtype=np.int32), np.empty(0, dtype=np.float64)
+    cx = ((free_idx % gx) + 0.5) * cell
+    cy = ((free_idx // gx) + 0.5) * cell
+    min_d = np.full(free_idx.size, np.inf, dtype=np.float64)
+    for ax, ay, bx, by in sources:
+        abx, aby = bx - ax, by - ay
+        denom = abx * abx + aby * aby
+        if denom == 0.0:
+            d = np.hypot(cx - ax, cy - ay)
+        else:
+            t = np.clip(((cx - ax) * abx + (cy - ay) * aby) / denom, 0.0, 1.0)
+            d = np.hypot(cx - (ax + t * abx), cy - (ay + t * aby))
+        np.minimum(min_d, d, out=min_d)
+    mask = min_d <= cell * 1.5
+    return free_idx[mask], min_d[mask]
+
+
+def _distance_field(w, h, sources, rects, obbs=(), cell=TRAVEL_CELL, floor=None, precomputed_blocked=None):
     """Walking distance from every walkable point to the nearest source.
 
     RA 9514 s 10.2.6 measures travel distance along the *path of travel*, so a
@@ -332,52 +457,72 @@ def _distance_field(w, h, sources, rects, obbs=(), cell=TRAVEL_CELL, floor=None)
     lists; dist holds metres, or math.inf where the cell is blocked or walled
     off from every source.
     """
-    gx = max(1, int(math.ceil(w / cell)))
-    gy = max(1, int(math.ceil(h / cell)))
-    dist = [math.inf] * (gx * gy)
-    blocked = [False] * (gx * gy)
-    floor_covered = None
-    if floor is not None:
-        xs = np.arange(gx, dtype=np.float64) * cell
-        ys = np.arange(gy, dtype=np.float64) * cell
-        bx0 = np.tile(xs, gy) + 1e-7
-        by0 = np.repeat(ys, gx) + 1e-7
-        bx1 = bx0 + (cell - 2e-7)
-        by1 = by0 + (cell - 2e-7)
-        shapely.prepare(floor)
-        floor_covered = shapely.covers(floor, shapely.box(bx0, by0, bx1, by1))
-    heap = []
-    for j in range(gy):
-        cy = (j + 0.5) * cell
-        y0, y1 = j * cell, (j + 1) * cell
-        for i in range(gx):
-            cx = (i + 0.5) * cell
-            x0, x1 = i * cell, (i + 1) * cell
-            idx = j * gx + i
-            if floor_covered is not None and not floor_covered[idx]:
-                blocked[idx] = True
-                continue
-            # Block on cell/rect *overlap*, not on the centre point being inside.
-            # A partition thinner than one cell (a booth wall, a stage edge)
-            # sits between sample points and would otherwise be invisible to
-            # the fill. Over-blocking by up to half a cell is the conservative
-            # direction, and the narrowest legal aisle still stays passable.
-            if any(rx < x1 and rx + rw > x0 and ry < y1 and ry + rh > y0
-                   for (rx, ry, rw, rh) in rects):
-                blocked[idx] = True
-                continue
-            if obbs and any(_obb_overlaps_cell(x0, y0, x1, y1, o) for o in obbs):
-                blocked[idx] = True
-                continue
-            if sources:
-                # Seed every cell touching a source. The seed value is the real
-                # offset from it, so the field starts out unbiased.
-                d0 = min(_dist_point_segment(cx, cy, *s) for s in sources)
-                if d0 <= cell * 1.5:
-                    dist[idx] = d0
-                    heap.append((d0, idx))
-    heapq.heapify(heap)
+    if precomputed_blocked is not None:
+        blocked_2d = precomputed_blocked
+        gy, gx = blocked_2d.shape
+    else:
+        blocked_2d, gx, gy = _build_blocked_grid(w, h, rects, obbs=obbs, cell=cell, floor=floor)
+
+    total = gx * gy
+    blocked_flat = blocked_2d.ravel()
+    free_2d = ~blocked_2d
+    seed_indices, seed_dists = _seed_distances(sources, free_2d.ravel(), gx, gy, cell)
+
+    if seed_indices.size == 0:
+        return [math.inf] * total, blocked_flat.tolist(), gx, gy, cell
+
     diag = cell * math.sqrt(2)
+
+    if _csr_matrix is not None and _scipy_dijkstra is not None:
+        idx_grid = np.arange(total, dtype=np.int32).reshape(gy, gx)
+        src_parts = [np.full(seed_indices.size, total, dtype=np.int32)]
+        dst_parts = [seed_indices.astype(np.int32, copy=False)]
+        w_parts = [seed_dists]
+
+        for di, dj, step_w in ((1, 0, cell), (-1, 0, cell), (0, 1, cell), (0, -1, cell)):
+            x0, x1 = max(0, -di), gx - max(0, di)
+            y0, y1 = max(0, -dj), gy - max(0, dj)
+            if x0 >= x1 or y0 >= y1:
+                continue
+            valid = free_2d[y0:y1, x0:x1] & free_2d[y0 + dj:y1 + dj, x0 + di:x1 + di]
+            s = idx_grid[y0:y1, x0:x1][valid]
+            if s.size:
+                src_parts.append(s)
+                dst_parts.append(idx_grid[y0 + dj:y1 + dj, x0 + di:x1 + di][valid])
+                w_parts.append(np.full(s.size, step_w, dtype=np.float64))
+
+        for di, dj in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+            x0, x1 = max(0, -di), gx - max(0, di)
+            y0, y1 = max(0, -dj), gy - max(0, dj)
+            if x0 >= x1 or y0 >= y1:
+                continue
+            valid = (
+                free_2d[y0:y1, x0:x1]
+                & free_2d[y0 + dj:y1 + dj, x0 + di:x1 + di]
+                & free_2d[y0:y1, x0 + di:x1 + di]
+                & free_2d[y0 + dj:y1 + dj, x0:x1]
+            )
+            s = idx_grid[y0:y1, x0:x1][valid]
+            if s.size:
+                src_parts.append(s)
+                dst_parts.append(idx_grid[y0 + dj:y1 + dj, x0 + di:x1 + di][valid])
+                w_parts.append(np.full(s.size, diag, dtype=np.float64))
+
+        graph = _csr_matrix(
+            (np.concatenate(w_parts), (np.concatenate(src_parts), np.concatenate(dst_parts))),
+            shape=(total + 1, total + 1),
+        )
+        dist_arr = _scipy_dijkstra(graph, directed=True, indices=total)[:total]
+        return dist_arr.tolist(), blocked_flat.tolist(), gx, gy, cell
+
+    # Pure-Python fallback if scipy is unavailable.
+    blocked = blocked_flat.tolist()
+    dist = [math.inf] * total
+    heap = []
+    for idx, d0 in zip(seed_indices.tolist(), seed_dists.tolist()):
+        dist[idx] = d0
+        heap.append((d0, idx))
+    heapq.heapify(heap)
     while heap:
         d, idx = heapq.heappop(heap)
         if d > dist[idx]:
@@ -390,7 +535,6 @@ def _distance_field(w, h, sources, rects, obbs=(), cell=TRAVEL_CELL, floor=None)
             nidx = nj * gx + ni
             if blocked[nidx]:
                 continue
-            # No squeezing diagonally between two blocked cells.
             if di and dj and (blocked[j * gx + ni] or blocked[nj * gx + i]):
                 continue
             nd = d + (diag if di and dj else cell)
@@ -627,11 +771,12 @@ def _rules_for_class(rows, occ_class):
     return rules
 
 
-async def _load_engine_inputs(proj_id, db):
-    project_result = await db.execute(select(Project).where(Project.Proj_ID == proj_id))
-    project = project_result.scalar_one_or_none()
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+async def _load_engine_inputs(proj_id, db, project=None):
+    if project is None:
+        project_result = await db.execute(select(Project).where(Project.Proj_ID == proj_id))
+        project = project_result.scalar_one_or_none()
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
 
     width, height = 20.0, 15.0
     venue_type = None
@@ -654,12 +799,25 @@ async def _load_engine_inputs(proj_id, db):
     rules = _rules_for_class(rules_result.scalars().all(), occ_class)
 
     placements_result = await db.execute(
-        select(AssetPlacement, Asset)
+        select(
+            AssetPlacement.AsstP_ID,
+            AssetPlacement.Asset_ID,
+            AssetPlacement.AsstP_X,
+            AssetPlacement.AsstP_Y,
+            AssetPlacement.AsstP_Width,
+            AssetPlacement.AsstP_Height,
+            AssetPlacement.AsstP_Rotation,
+            AssetPlacement.AsstP_Label,
+            Asset.Asset_Width,
+            Asset.Asset_Length,
+            Asset.Asset_Category,
+            Asset.Asset_Name,
+        )
         .join(Asset, AssetPlacement.Asset_ID == Asset.Asset_ID)
         .where(AssetPlacement.Proj_ID == proj_id)
     )
     placements = []
-    for p, a in placements_result.all():
+    for p in placements_result.all():
         placements.append({
             "id": p.AsstP_ID,
             # Version snapshots keep the asset reference so a future restore
@@ -667,15 +825,15 @@ async def _load_engine_inputs(proj_id, db):
             "asset_id": p.Asset_ID,
             "x": float(p.AsstP_X),
             "y": float(p.AsstP_Y),
-            "w": float(p.AsstP_Width or a.Asset_Width),
-            "h": float(p.AsstP_Height or a.Asset_Length),
+            "w": float(p.AsstP_Width or p.Asset_Width),
+            "h": float(p.AsstP_Height or p.Asset_Length),
             # Rotation about the footprint centre — the same shape the canvas
             # draws. Without this the engine scored every asset as if it had
             # never been turned.
             "rotation": float(p.AsstP_Rotation or 0),
-            "label": p.AsstP_Label or a.Asset_Name,
-            "category": a.Asset_Category,
-            "name": a.Asset_Name,
+            "label": p.AsstP_Label or p.Asset_Name,
+            "category": p.Asset_Category,
+            "name": p.Asset_Name,
         })
 
     return {
@@ -903,9 +1061,9 @@ def _evaluate(proj_id, inputs):
             ax, ay, bx, by = _door_segment(door, W, H)
             door_loc = door.get('wall') or 'edge ' + str(int(door.get('edge', 0)) + 1)
             for p in clearance_objects:
-                d = _dist_point_obb((ax + bx) / 2, (ay + by) / 2,
-                                    p["x"], p["y"], p["w"], p["h"],
-                                    p.get("rotation") or 0)
+                d = _dist_segment_obb(ax, ay, bx, by,
+                                      p["x"], p["y"], p["w"], p["h"],
+                                      p.get("rotation") or 0)
                 if d <= 0.05:
                     critical_blockages += 1
                     emit(rule, "critical", p["x"] + p["w"] / 2, p["y"] + p["h"] / 2,
@@ -1014,6 +1172,10 @@ def _evaluate(proj_id, inputs):
     travel_trace = None
     travel_unreachable_area_sqm = None
     travel_unreachable_at = None
+    shared_blocked = None
+    exit_field = None
+    if rule or rules.get("Extinguisher_Spacing_Max") or rules.get("Extinguisher_Travel_Strict_Max"):
+        shared_blocked, _, _ = _build_blocked_grid(W, H, blocking_rects, obbs=blocking_obbs, cell=TRAVEL_CELL, floor=floor)
     if rule:
         statutory_unsprinklered_max = 46.0
         conservative_limit = float(rule.Frcode_Value)
@@ -1022,7 +1184,9 @@ def _evaluate(proj_id, inputs):
         egress_segs = [_door_segment(d, W, H) for d in exit_doors]
         if egress_segs:
             dist, blk, gx, gy, cs = _distance_field(W, H, egress_segs, blocking_rects,
-                                                    obbs=blocking_obbs, floor=floor)
+                                                    obbs=blocking_obbs, floor=floor,
+                                                    precomputed_blocked=shared_blocked)
+            exit_field = (dist, blk, gx, gy, cs)
             worst, worst_idx, unreachable, unreachable_idx = _worst_reachable(dist, blk)
             travel_unreachable_area_sqm = round(unreachable * cs * cs, 2)
             if unreachable_idx is not None:
@@ -1128,9 +1292,13 @@ def _evaluate(proj_id, inputs):
             # A unit nobody can walk to does not satisfy the section.
             missing_swing = []
             if ext_doors:
-                access_dist, access_blk, agx, agy, acs = _distance_field(
-                    W, H, [_door_segment(d, W, H) for d in ext_doors],
-                    blocking_rects, obbs=blocking_obbs, floor=floor)
+                if exit_field is not None and exit_doors:
+                    access_dist, access_blk, agx, agy, acs = exit_field
+                else:
+                    access_dist, access_blk, agx, agy, acs = _distance_field(
+                        W, H, [_door_segment(d, W, H) for d in ext_doors],
+                        blocking_rects, obbs=blocking_obbs, floor=floor,
+                        precomputed_blocked=shared_blocked)
                 for e in extinguishers:
                     ex, ey = e["x"] + e["w"] / 2, e["y"] + e["h"] / 2
                     i0 = max(0, int((e["x"] - acs) // acs))
@@ -1158,7 +1326,7 @@ def _evaluate(proj_id, inputs):
             ext_points = [(e["x"] + e["w"] / 2, e["y"] + e["h"] / 2) for e in extinguishers]
             dist, blk, gx, gy, cs = _distance_field(
                 W, H, [(px, py, px, py) for px, py in ext_points], blocking_rects,
-                obbs=blocking_obbs, floor=floor)
+                obbs=blocking_obbs, floor=floor, precomputed_blocked=shared_blocked)
             worst, worst_idx, unreachable, unreachable_idx = _worst_reachable(dist, blk)
             if worst > permissive and worst_idx is not None:
                 fails += 1
@@ -1292,13 +1460,21 @@ def _evaluate(proj_id, inputs):
             rows[key].append(p)
         sorted_rows = sorted(rows.items())
         for (ry1, row1), (ry2, row2) in zip(sorted_rows, sorted_rows[1:]):
-            if ry1[0]!=ry2[0]:continue
-            h1 = max(p["h"] for p in row1)
-            h2 = max(p["h"] for p in row2)
-            gap = (ry2[1] - h2 / 2) - (ry1[1] + h1 / 2)
+            if ry1[0] != ry2[0]:
+                continue
+            r1_bottom = max(p["y"] + p["h"] for p in row1)
+            r2_top = min(p["y"] for p in row2)
+            gap = r2_top - r1_bottom
             if 0 < gap < 0.83:
                 row_fails += 1
-                emit(None, "warning", W / 2, (ry1[1] + ry2[1]) / 2,
+                x1_min = min(p["x"] for p in row1)
+                x1_max = max(p["x"] + p["w"] for p in row1)
+                x2_min = min(p["x"] for p in row2)
+                x2_max = max(p["x"] + p["w"] for p in row2)
+                ov_min, ov_max = max(x1_min, x2_min), min(x1_max, x2_max)
+                pin_x = (ov_min + ov_max) / 2 if ov_max >= ov_min else (x1_min + x1_max + x2_min + x2_max) / 4
+                pin_y = (r1_bottom + r2_top) / 2
+                emit(None, "warning", pin_x, pin_y,
                      f"Back-to-back seating row spacing is {gap:.2f}m — below the 0.83m recommendation (RA 9514 RIRR 2019 §10.2.8.2.B).", None)
     checks.append({"rule_id": "d3", "metric": "Seating_Row_Spacing", "title": "Seating Row Spacing",
                    "status": "warn" if row_fails else "pass",
@@ -1392,7 +1568,7 @@ async def apply_check_state(proj_id, violations, summary, db):
     return rows
 
 
-async def _persist_check(proj_id, violations, summary, db):
+async def _persist_check(proj_id, violations, summary, db, inputs=None):
     """Replace the project's violation set and store the resulting score.
 
     Shared by the check endpoint and auto-resolve, so a layout changed by
@@ -1402,19 +1578,16 @@ async def _persist_check(proj_id, violations, summary, db):
     project = await db.get(Project, proj_id)
     if project is not None:
         from app.versions import record_compliance_version
-        await record_compliance_version(project, violations, summary, db)
+        await record_compliance_version(project, violations, summary, db, inputs=inputs)
     await db.commit()
-    # A row can only vanish from here if something bypassed the project lock
-    # (a manual DELETE during the check). That is not a reason to 500 a check
-    # that already committed: drop the vanished row from the response instead.
-    refreshed = []
-    for r in rows:
-        try:
-            await db.refresh(r)
-        except InvalidRequestError:
-            continue
-        refreshed.append(r)
-    return refreshed
+    if not rows:
+        return []
+    res = await db.execute(
+        select(ComplianceViolation)
+        .where(ComplianceViolation.Proj_ID == proj_id)
+        .order_by(ComplianceViolation.Vltn_DetectedAt.desc())
+    )
+    return list(res.scalars().all()) if hasattr(res, "scalars") else rows
 
 
 @router.post("/projects/{proj_id}/check")
@@ -1425,9 +1598,10 @@ async def run_compliance_check(
 ):
     """Run the deterministic rule engine: replaces the project's violation set
     and returns violations + summary (score, findings, per-rule results)."""
-    await get_owned_project(proj_id, current_user.User_ID, db)
-    violations, summary = await _run_engine(proj_id, db)
-    rows = await _persist_check(proj_id, violations, summary, db)
+    project = await get_owned_project(proj_id, current_user.User_ID, db)
+    inputs = await _load_engine_inputs(proj_id, db, project=project)
+    violations, summary = await anyio.to_thread.run_sync(_evaluate, proj_id, inputs)
+    rows = await _persist_check(proj_id, violations, summary, db, inputs=inputs)
 
     return {
         "violations": [_violation_to_response(v) for v in rows],
@@ -1456,9 +1630,26 @@ async def resolve_violation(
     if not violation:
         raise HTTPException(status_code=404, detail="Violation not found")
     violation.Vltn_ResolvedFlag = True
+    await db.flush()
+    project = await db.get(Project, violation.Proj_ID)
+    updated_score = None
+    if project is not None and project.Proj_SafetyScore is not None:
+        rem_result = await db.execute(
+            select(ComplianceViolation.Vltn_Severity).where(
+                ComplianceViolation.Proj_ID == violation.Proj_ID,
+                ComplianceViolation.Vltn_ResolvedFlag.is_(False),
+            )
+        )
+        severities = rem_result.scalars().all()
+        crit = sum(1 for s in severities if s == "critical")
+        warn = sum(1 for s in severities if s == "warning")
+        updated_score = max(0, 100 - (crit * 15 + warn * 5))
+        project.Proj_SafetyScore = updated_score
     await db.commit()
     await db.refresh(violation)
-    return _violation_to_response(violation)
+    resp = _violation_to_response(violation)
+    resp["Proj_SafetyScore"] = updated_score
+    return resp
 
 
 # ========================================================================
@@ -1634,7 +1825,7 @@ def compliance_project_answer_facts(inputs, violations, summary, articles, query
         "layout": {
             "width_m": inputs["width"],
             "height_m": inputs["height"],
-            "floor_area_sqm": round(inputs["width"] * inputs["height"], 2),
+            "floor_area_sqm": summary.get("floor_area", round(inputs["width"] * inputs["height"], 2)),
             "geometry_source": inputs.get("geometry_source"),
             "geometry_limitations": inputs.get("geometry_limitations") or [],
             "boundary": inputs.get("boundary"),
@@ -2025,7 +2216,7 @@ async def nlp_query(
 
     # A fresh check supports broad questions and supplies measured check details.
     inputs = await _load_engine_inputs(proj_id, db)
-    live_violations, live_summary = _evaluate(proj_id, inputs)
+    live_violations, live_summary = await anyio.to_thread.run_sync(_evaluate, proj_id, inputs)
     severity_request = _requested_violation_severity(body.query)
     if severity_request:
         response, citations, checked = _current_violation_list(

@@ -567,6 +567,7 @@ export interface SimulationAnalytics extends FlowAnalyticsOut {
   aset_model?: string | null;
   phase?: string | null;
   arrival?: Record<string, unknown> | null;
+  trials?: Record<string, unknown> | null;
   timesteps?: Timesteps | null;
 }
 

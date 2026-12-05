@@ -69,7 +69,10 @@ class JobStore:
 
     def connect(self):
         self.root.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.root / "jobs.sqlite3", timeout=5)
+        conn = sqlite3.connect(self.root / "jobs.sqlite3", timeout=15)
+        conn.execute("PRAGMA busy_timeout=15000")
+        with suppress(sqlite3.OperationalError):
+            conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("CREATE TABLE IF NOT EXISTS jobs "
                      "(id TEXT PRIMARY KEY, project INTEGER, owner INTEGER, active INTEGER, document TEXT)")
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_active_project "
@@ -89,13 +92,11 @@ class JobStore:
 
     def get(self, job_id):
         with closing(self.connect()) as conn, conn:
-            conn.execute("BEGIN IMMEDIATE")
             return self._decode(conn, conn.execute(
                 "SELECT document FROM jobs WHERE id=?", (job_id,)).fetchone())
 
     def latest(self, project, owner, *, active_only=False):
         with closing(self.connect()) as conn, conn:
-            conn.execute("BEGIN IMMEDIATE")
             suffix = " AND active=1" if active_only else ""
             return self._decode(conn, conn.execute(
                 "SELECT document FROM jobs WHERE project=? AND owner=?" + suffix +
@@ -183,9 +184,14 @@ class JobManager:
 
     async def _lease(self, job_id, directory):
         while True:
-            await self._update(job_id, heartbeat=time.time())
-            await anyio.to_thread.run_sync(
-                lambda: write_json(directory / "lease.json", {"heartbeat": time.time()}))
+            try:
+                await self._update(job_id, heartbeat=time.time())
+                await anyio.to_thread.run_sync(
+                    lambda: write_json(directory / "lease.json", {"heartbeat": time.time()}))
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning("Simulation job %s lease update failed: %s", job_id, exc)
             await asyncio.sleep(2)
 
     async def _stop(self, process):
@@ -276,7 +282,7 @@ class JobManager:
                 # started, so read the preference at completion rather than
                 # trusting only what arrived in the original request.
                 latest = await anyio.to_thread.run_sync(lambda: self.store.get(job_id))
-                if latest.get("notify_on_complete") or job.get("notify_on_complete"):
+                if latest.get("notify_on_complete"):
                     request = {**request,
                                "context": {**request["context"], "notify_on_complete": True}}
                 else:

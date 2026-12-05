@@ -379,6 +379,7 @@ async def record_compliance_version(
     violations: list[dict],
     summary: dict,
     db: AsyncSession,
+    inputs: dict | None = None,
 ) -> ProjectVersion:
     """Ensure v1 exists and record/update version history on a compliance check."""
     from app.compliance.router import load_engine_inputs
@@ -390,7 +391,8 @@ async def record_compliance_version(
         .limit(1)
     )).scalar_one_or_none()
 
-    inputs = await load_engine_inputs(project.Proj_ID, db)
+    if inputs is None:
+        inputs = await load_engine_inputs(project.Proj_ID, db)
     status = summary.get("status")
     snapshot = build_snapshot(project, inputs, summary, status)
     score = summary.get("score")
@@ -659,6 +661,7 @@ async def record_compliance_version(
     violations: list[dict],
     summary: dict,
     db: AsyncSession,
+    inputs: dict | None = None,
 ) -> ProjectVersion:
     """Ensure v1 exists and record/update version history on a compliance check."""
     from app.compliance.router import load_engine_inputs
@@ -670,7 +673,8 @@ async def record_compliance_version(
         .limit(1)
     )).scalar_one_or_none()
 
-    inputs = await load_engine_inputs(project.Proj_ID, db)
+    if inputs is None:
+        inputs = await load_engine_inputs(project.Proj_ID, db)
     status = summary.get("status")
     snapshot = build_snapshot(project, inputs, summary, status)
     score = summary.get("score")

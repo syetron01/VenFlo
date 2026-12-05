@@ -392,7 +392,7 @@ describe('Simulation errors', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('other usable exits');
     fireEvent.change(screen.getByLabelText('People in this run'), { target: { value: '10' } });
     expect(screen.getByRole('button', {name: 'Run Simulation'})).toBeEnabled();
-    expect(screen.getByText('Usable exits: 1.')).toBeInTheDocument();
+    expect(screen.getByText((_, node) => node?.textContent === 'Usable exits: 1')).toBeInTheDocument();
   });
 
   it('rechecks after the user edits the layout and enables running when it is clear', async () => {

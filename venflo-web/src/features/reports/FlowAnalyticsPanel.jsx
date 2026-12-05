@@ -82,7 +82,7 @@ export default function FlowAnalyticsPanel({ project, generating, onGenerate }) 
           <select
             id="report-run"
             value={String(runId ?? '')}
-            onChange={(e) => setRunId(e.target.value)}
+            onChange={(e) => setRunId(e.target.value ? Number(e.target.value) : null)}
             className="border border-venflo-border rounded-lg px-2.5 py-2 text-[12.5px] text-venflo-text bg-white min-w-[260px]"
           >
             {completedRuns.map((r) => (
@@ -148,11 +148,18 @@ export default function FlowAnalyticsPanel({ project, generating, onGenerate }) 
               <dl className="grid grid-cols-[120px_1fr] gap-y-1.5 text-[12px] mb-4">
                 <dt className="text-venflo-text-soft font-semibold">Run</dt><dd className="text-venflo-text">{runLabel || '—'}</dd>
                 <dt className="text-venflo-text-soft font-semibold">Phase</dt><dd className="text-venflo-text">{a.phase || selectedRun?.Sim_EventPhase || '—'}</dd>
-                <dt className="text-venflo-text-soft font-semibold">Speed multiplier</dt><dd className="text-venflo-text">{selectedRun?.Sim_SpeedMultiplier ?? '—'}</dd>
+                <dt className="text-venflo-text-soft font-semibold">Walking speed</dt>
+                <dd className="text-venflo-text">
+                  {a?.reproducibility?.config?.desired_speed_mps != null
+                    ? `${a.reproducibility.config.desired_speed_mps} m/s`
+                    : selectedRun?.Sim_SpeedMultiplier != null
+                      ? `${selectedRun.Sim_SpeedMultiplier}×`
+                      : '—'}
+                </dd>
                 <dt className="text-venflo-text-soft font-semibold">Agents</dt><dd className="text-venflo-text">{agentCount || 'Not measured'}</dd>
               </dl>
               <div className="mb-4">
-                <ZoneBars zoneDist={zoneDist} agentCount={agentCount} />
+                <ZoneBars zoneDist={zoneDist} agentCount={agentCount} perMinute={a?.perMinute} />
               </div>
               <h2 className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-2">
                 Measured Metrics

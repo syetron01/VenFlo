@@ -404,6 +404,7 @@ class ViolationOut(BaseModel):
     Vltn_Description: str
     Vltn_ResolvedFlag: bool = False
     Vltn_DetectedAt: Optional[datetime] = None
+    Proj_SafetyScore: Optional[int] = None
 
     class Config:
         from_attributes = True

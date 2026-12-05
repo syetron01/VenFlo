@@ -219,3 +219,23 @@ def test_flow_limitations_skip_fallback_zones_with_zero_share():
     lines = flow_limitations(payload)
     assert not any("booth" in line for line in lines)
     assert not any("stage" in line for line in lines)
+
+
+def test_build_flow_pdf_escapes_xml_characters():
+    payload = make_payload(
+        bottleneck={"zone": "A & B <North>", "count": 12},
+        metrics={"agent_count": 50, "requested_occupancy": 60},
+    )
+    run = SimpleNamespace(
+        Sim_ID=11,
+        Sim_EventPhase="Circulation & Activity",
+        Sim_SpeedMultiplier=1.0,
+        Sim_RunAt=None,
+        Sim_ZoneDistribution={},
+    )
+    project = SimpleNamespace(
+        Proj_Name="Gala & Expo <2026>",
+        Proj_VenueName="Hall A & B",
+    )
+    pdf_bytes = build_flow_pdf(payload, run, project)
+    assert pdf_bytes.startswith(b"%PDF")

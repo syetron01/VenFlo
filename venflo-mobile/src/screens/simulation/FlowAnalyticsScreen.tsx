@@ -491,17 +491,23 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
                   <MetricCard label="Nearest exit" value={num(analytics?.Far_NearestExitDist, 1, ' m')} />
                 </View>
 
-                {analytics?.arrival ? (
-                  <>
-                    <SectionHeader title="Arrival outcome" />
-                    <Card className="p-4">
-                      <InfoRow label="Admitted" value={num(Number(analytics.arrival.admitted ?? 0), 0)} />
-                      <InfoRow label="Settled" value={num(Number(analytics.arrival.settled ?? 0), 0)} />
-                      <InfoRow label="Standing" value={num(Number(analytics.arrival.standing ?? 0), 0)} />
-                      <InfoRow label="Rejected / not admitted" value={num(Number(analytics.arrival.rejected ?? 0), 0)} last />
-                    </Card>
-                  </>
-                ) : null}
+                {analytics?.arrival ? (() => {
+                  const counts = (analytics.arrival as Record<string, any>).counts ?? analytics.arrival;
+                  const settled = Number(counts.seated ?? 0) + Number(counts.standing ?? 0);
+                  const notAdmitted = Number(counts.waiting_to_enter ?? 0) + Number(counts.lost ?? 0);
+                  return (
+                    <>
+                      <SectionHeader title="Arrival outcome" />
+                      <Card className="p-4">
+                        <InfoRow label="Admitted" value={num(Number(counts.admitted ?? 0), 0)} />
+                        <InfoRow label="Seated" value={num(Number(counts.seated ?? 0), 0)} />
+                        <InfoRow label="Standing" value={num(Number(counts.standing ?? 0), 0)} />
+                        <InfoRow label="Settled total" value={num(settled, 0)} />
+                        <InfoRow label="Waiting / not admitted" value={num(notAdmitted, 0)} last />
+                      </Card>
+                    </>
+                  );
+                })() : null}
 
                 <SectionHeader title="Run integrity" />
                 <Card className="p-4">

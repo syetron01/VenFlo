@@ -178,6 +178,18 @@ def build_audit_pdf(data) -> bytes:
     story.append(Paragraph(
         f"{adv_detail}. "
         "Preliminary score = 100 − (critical × 15 + advisory × 5), floored at 0.", st["small"]))
+    space_syntax = summary.get("space_syntax")
+    if isinstance(space_syntax, dict) and space_syntax.get("walkable_cells", 0) > 0:
+        vis_pct = space_syntax.get("exit_visibility_pct", 0.0)
+        integ_pct = round((space_syntax.get("mean_integration") or 0.0) * 100)
+        iso_pct = space_syntax.get("isolated_area_pct", 0.0)
+        story.append(Spacer(1, 2))
+        story.append(Paragraph(
+            f"<b>Space Syntax (advisory visibility &amp; connectivity):</b> "
+            f"Exit sightline visibility {vis_pct:.1f}% · Spatial integration {integ_pct}% · "
+            f"Isolated pockets {iso_pct:.1f}%.",
+            st["small"],
+        ))
 
     # --------------------------------------------------------- occupant load
     story.append(Paragraph("3. RA 9514 occupant-load check", st["h2"]))
@@ -218,14 +230,17 @@ def build_audit_pdf(data) -> bytes:
     # ------------------------------------------------------- means of egress
     story.append(Paragraph("4. Means of egress (RA 9514 RIRR §10.2.5.3.B.1)", st["h2"]))
     if exits:
-        rows = [["#", "Wall", "Type", "Clear width", "Minimum", "Result"]]
+        rows = [["#", "Wall", "Type", "Clear width", "Statutory / Rec", "Result"]]
         for i, e in enumerate(exits, 1):
+            w_status = e.get("width_status") or ("pass" if e.get("meets_min_width") else "fail")
+            result_label = "FAIL" if w_status == "fail" else ("WARN" if w_status == "warn" else "PASS")
+            stat_min = e.get("statutory_min", 0.71)
             rows.append([
                 str(i), (e.get("wall") or "—").title(), (e.get("type") or "—").title(),
-                f"{e['width_m']:.2f} m", f"{e['min_required']:.2f} m",
-                "PASS" if e["meets_min_width"] else "FAIL",
+                f"{e['width_m']:.2f} m", f"{stat_min:.2f} m / {e['min_required']:.2f} m",
+                result_label,
             ])
-        t = Table(rows, colWidths=[10 * mm, 26 * mm, 30 * mm, 30 * mm, 30 * mm, 52 * mm],
+        t = Table(rows, colWidths=[10 * mm, 26 * mm, 28 * mm, 28 * mm, 36 * mm, 50 * mm],
                   hAlign="LEFT", repeatRows=1)
         style = [
             ("BACKGROUND", (0, 0), (-1, 0), NAVY),
@@ -238,7 +253,9 @@ def build_audit_pdf(data) -> bytes:
             ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
         ]
         for i, e in enumerate(exits, 1):
-            style.append(("TEXTCOLOR", (5, i), (5, i), GREEN if e["meets_min_width"] else RED))
+            w_status = e.get("width_status") or ("pass" if e.get("meets_min_width") else "fail")
+            color = RED if w_status == "fail" else (AMBER if w_status == "warn" else GREEN)
+            style.append(("TEXTCOLOR", (5, i), (5, i), color))
             style.append(("FONTNAME", (5, i), (5, i), "Helvetica-Bold"))
         t.setStyle(TableStyle(style))
         story.append(t)

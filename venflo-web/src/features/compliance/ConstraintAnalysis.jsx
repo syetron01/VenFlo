@@ -13,7 +13,9 @@ import { roomFaces } from '../canvas/floorplanInteraction';
 import { CANVAS_SCALE } from '../canvas/canvasScale';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
-import { fetchRules, fetchViolations, runCheckAsync, resolveViolationAsync, setCheckedLayout } from '../../store/complianceSlice';
+import { fetchRules, fetchViolations, fetchArticles, runCheckAsync, resolveViolationAsync, setCheckedLayout, setCheckSummary } from '../../store/complianceSlice';
+import { updatePreferencesAsync } from '../../store/authSlice';
+import { citationHref } from '../kb/citationTarget';
 import { TourButton } from '../../components/GuidedTour';
 import { VIOLATION_TOUR_STEPS } from '../planner/screenTours';
 import { fetchPlacementsAsync, updatePlacementAsync, updateProjectAsync, setProjectVersion, fetchProjects } from '../../store/projectSlice';
@@ -94,7 +96,7 @@ export default function ConstraintAnalysis() {
   const { id } = useParams();
   const dispatch = useDispatch();
   const { projects, placements } = useSelector((state) => state.projects);
-  const { violations, fireCodeRules, checkSummary, checkedLayout } = useSelector((state) => state.compliance);
+  const { violations, fireCodeRules, checkSummary, checkedLayout, kbArticles = [] } = useSelector((state) => state.compliance);
   const { currentUser } = useSelector((state) => state.auth);
   const { venueTypes, assets } = useSelector((state) => state.assets);
   const dtPrefs = useDateTimePrefs();
@@ -130,7 +132,16 @@ export default function ConstraintAnalysis() {
   }, [openPin]);
   const [chatOpen, setChatOpen] = useState(false);
   const [chatMax, setChatMax] = useState(false);
-  const [realtimeAuditor, setRealtimeAuditor] = useState(true);
+  const [realtimeAuditor, setRealtimeAuditor] = useState(() => currentUser?.User_Preferences?.realTimeAuditor !== false);
+  const [sidebarTab, setSidebarTab] = useState('findings');
+  useEffect(() => {
+    if (currentUser?.User_Preferences?.realTimeAuditor !== undefined) {
+      setRealtimeAuditor(currentUser.User_Preferences.realTimeAuditor !== false);
+    }
+  }, [currentUser?.User_Preferences?.realTimeAuditor]);
+  useEffect(() => {
+    if (kbArticles.length === 0) dispatch(fetchArticles());
+  }, [kbArticles.length, dispatch]);
   const [checking, setChecking] = useState(false);
   const [selectedAssetId, setSelectedAssetId] = useState(null);
   const [dragMeasure, setDragMeasure] = useState(null);
@@ -242,17 +253,20 @@ export default function ConstraintAnalysis() {
     }
   };
 
-  /* Auto-resolve applied: refresh the canvas and violations from the server,
-     and hold on to the inverse actions so the planner can back it out. */
+  /* Auto-resolve applied: server already re-ran the engine and returned `summary`,
+     so refresh placements + violations without triggering a duplicate check. */
   const handleAutoResolveApplied = async (res) => {
     setShowAutoResolve(false);
     setLastUndo(res.undo?.length ? res.undo : null);
+    if (res.summary) {
+      dispatch(setCheckSummary({ projId: Number(id), summary: res.summary }));
+    }
     await Promise.all([
       dispatch(fetchPlacementsAsync(Number(id))),
       dispatch(fetchViolations(Number(id))),
     ]);
-    const freshCheck = await runCheck();
-    const nextScore = res.summary?.score ?? freshCheck?.summary?.score;
+    dispatch(setCheckedLayout({ projId: Number(id), key: layoutKeyRef.current, at: new Date().toISOString() }));
+    const nextScore = res.summary?.score;
     const scoreText = nextScore != null ? ` — score ${nextScore}%` : '';
     toast.success(`Auto-resolve applied ${res.applied} change${res.applied === 1 ? '' : 's'}${scoreText}.`, { duration: 4000 });
   };
@@ -261,13 +275,16 @@ export default function ConstraintAnalysis() {
     if (!lastUndo) return;
     setUndoing(true);
     try {
-      await complianceApi.undoAutoResolve(Number(id), lastUndo);
+      const res = await complianceApi.undoAutoResolve(Number(id), lastUndo);
       setLastUndo(null);
+      if (res?.summary) {
+        dispatch(setCheckSummary({ projId: Number(id), summary: res.summary }));
+      }
       await Promise.all([
         dispatch(fetchPlacementsAsync(Number(id))),
         dispatch(fetchViolations(Number(id))),
       ]);
-      await runCheck();
+      dispatch(setCheckedLayout({ projId: Number(id), key: layoutKeyRef.current, at: new Date().toISOString() }));
       toast.info('Auto-resolve reverted — the layout is back where it was.');
     } catch {
       toast.error('Could not undo the auto-resolve.');
@@ -440,16 +457,26 @@ export default function ConstraintAnalysis() {
      already holds a verdict for this exact layoutKey (e.g. switching tabs). ---- */
   useEffect(() => {
     if (!id) return;
-    if (placements[id] === undefined) {
-      dispatch(fetchPlacementsAsync(Number(id)));
-    }
-    const hasFreshCheck =
-      violations[id] !== undefined &&
-      checkSummary[id] !== undefined &&
-      checkedLayout?.[id]?.key === layoutKey;
-    if (hasFreshCheck) return;
-    if (realtimeAuditor) runCheck();
-    else if (violations[id] === undefined) dispatch(fetchViolations(Number(id)));
+    let cancelled = false;
+    const hydrateAndCheck = async () => {
+      if (placements[id] === undefined) {
+        try {
+          await dispatch(fetchPlacementsAsync(Number(id))).unwrap();
+        } catch {
+          // Continue to check/fetch violations even if placement preload fails.
+        }
+        if (cancelled) return;
+      }
+      const hasFreshCheck =
+        violations[id] !== undefined &&
+        checkSummary[id] !== undefined &&
+        checkedLayout?.[id]?.key === layoutKeyRef.current;
+      if (hasFreshCheck) return;
+      if (realtimeAuditor) runCheck();
+      else if (violations[id] === undefined) dispatch(fetchViolations(Number(id)));
+    };
+    hydrateAndCheck();
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
@@ -627,33 +654,6 @@ export default function ConstraintAnalysis() {
         </div>
       </div>
 
-      {/* ===== LEGACY CONFIRMATION BANNER ===== */}
-      {project?.Proj_OccupancyClassConfirmed === false && Boolean(occClass) && (
-        <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 mb-3.5 flex items-center justify-between gap-3 text-[12.5px] text-amber-900">
-          <div className="flex items-center gap-2">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" className="shrink-0 text-amber-600">
-              <path d="M12 9v4M12 17h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-            </svg>
-            <span>Requires verification — occupancy classification inherited default requires confirmation.</span>
-          </div>
-          <button
-            onClick={confirmOccupancyClass}
-            disabled={checking}
-            className="shrink-0 bg-white border border-amber-300 rounded-lg px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-60 transition-colors"
-          >
-            Confirm Occupancy Classification
-          </button>
-        </div>
-      )}
-      {project && !occClass && (
-        <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 mb-3.5 flex items-center gap-2 text-[12.5px] text-amber-900">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" className="shrink-0 text-amber-600">
-            <path d="M12 9v4M12 17h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-          </svg>
-          <span>Occupancy classification is not set — select an occupancy classification below to complete the safety compliance assessment.</span>
-        </div>
-      )}
-
       {/* ===== SETTINGS & ACTIONS BAR ===== */}
       <div className="mb-3.5 rounded-xl border border-venflo-border bg-white p-4 space-y-3.5" data-tour="compliance-inputs">
         {/* Top row: Occupancy parameters + Safety Compliance Score */}
@@ -666,7 +666,18 @@ export default function ConstraintAnalysis() {
                   value={occClass}
                   disabled={!occClasses.length || checking}
                   onChange={(e) => changeOccupancyClass(e.target.value)}
-                  className="border border-venflo-border rounded-lg px-3 py-2 text-[12.5px] text-venflo-text bg-white w-full sm:min-w-[250px] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-venflo-blue"
+                  title={
+                    project && !occClass
+                      ? 'Occupancy classification is not set — select an occupancy classification to complete the safety compliance assessment.'
+                      : project?.Proj_OccupancyClassConfirmed === false && Boolean(occClass)
+                        ? 'Inherited default requires confirmation — select or confirm the occupancy classification.'
+                        : undefined
+                  }
+                  className={`border rounded-lg px-3 py-2 text-[12.5px] w-full sm:min-w-[250px] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-venflo-blue transition-colors ${
+                    project && (!occClass || project?.Proj_OccupancyClassConfirmed === false)
+                      ? 'border-amber-400 bg-amber-50 text-amber-950 font-semibold ring-2 ring-amber-300/60'
+                      : 'border-venflo-border text-venflo-text bg-white'
+                  }`}
                 >
                   {(!occClass || occClass === '') && (
                     <option value="" disabled>
@@ -710,6 +721,24 @@ export default function ConstraintAnalysis() {
                   </div>
                 )}
               </div>
+              {project?.Proj_OccupancyClassConfirmed === false && Boolean(occClass) && (
+                <div className="flex items-center gap-2 text-[10.5px] font-semibold text-amber-800">
+                  <span>Inherited default requires confirmation.</span>
+                  <button
+                    type="button"
+                    onClick={confirmOccupancyClass}
+                    disabled={checking}
+                    className="underline hover:text-amber-950 disabled:opacity-60"
+                  >
+                    Confirm Occupancy Classification
+                  </button>
+                </div>
+              )}
+              {project && !occClass && (
+                <div className="text-[10.5px] font-semibold text-amber-800">
+                  Select an occupancy classification to complete the assessment.
+                </div>
+              )}
             </div>
 
             <div className="flex flex-col gap-1.5" data-tour="compliance-occupancy">
@@ -892,6 +921,7 @@ export default function ConstraintAnalysis() {
                   onChange={(e) => {
                     const next = e.target.checked;
                     setRealtimeAuditor(next);
+                    dispatch(updatePreferencesAsync({ realTimeAuditor: next }));
                     if (next && checkStale) runCheck();
                     if (!next && realtimeTimerRef.current) {
                       clearTimeout(realtimeTimerRef.current);
@@ -1228,7 +1258,15 @@ export default function ConstraintAnalysis() {
                     </div>
                     <div className="text-[11.5px] text-venflo-text-soft leading-relaxed mb-2">{v.CmpV_Message}</div>
                     {ruleFor(v) && (
-                      <Link to="/planner/regulations/fire-codes" className="text-[11.5px] font-bold text-venflo-blue block mb-2 hover:underline">
+                      <Link
+                        to={citationHref({
+                          rule_id: v.CmpV_FrcodeID,
+                          section: ruleFor(v).Frcode_Section,
+                          title: ruleFor(v).Frcode_Title,
+                          metric: ruleFor(v).Frcode_Metric,
+                        }, kbArticles)}
+                        className="text-[11.5px] font-bold text-venflo-blue block mb-2 hover:underline"
+                      >
                         See Rule ({ruleFor(v).Frcode_Section}) →
                       </Link>
                     )}
@@ -1291,10 +1329,12 @@ export default function ConstraintAnalysis() {
 
         <aside className="w-full xl:w-[320px] xl:min-w-[320px] flex flex-col gap-3.5" aria-label="Current findings" data-tour="compliance-findings">
           <div className="bg-white border border-venflo-border rounded-xl p-4 sm:p-5">
-            <div className="mb-4 flex items-start justify-between gap-3">
+            <div className="mb-3 flex items-start justify-between gap-3">
               <div>
                 <h2 className="text-[15px] font-bold text-venflo-text">Findings</h2>
-                <p className="mt-0.5 text-[11px] text-venflo-text-soft">Select a finding to see it on the plan.</p>
+                <p className="mt-0.5 text-[11px] text-venflo-text-soft">
+                  {sidebarTab === 'findings' ? 'Select a finding to see it on the plan.' : 'Rule-by-rule evaluation summary.'}
+                </p>
               </div>
               <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${
                 checking
@@ -1306,7 +1346,77 @@ export default function ConstraintAnalysis() {
                 {checking ? 'Checking…' : `${activeViolations.length} active`}
               </span>
             </div>
-            {checking && activeViolations.length === 0 ? (
+            <div role="tablist" aria-label="Compliance breakdown" className="mb-3.5 grid grid-cols-2 rounded-lg border border-venflo-border bg-venflo-bg p-0.5 text-[11.5px] font-semibold">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sidebarTab === 'findings'}
+                onClick={() => setSidebarTab('findings')}
+                className={`rounded-md py-1.5 transition-colors ${
+                  sidebarTab === 'findings'
+                    ? 'bg-white text-venflo-blue shadow-xs'
+                    : 'text-venflo-text-soft hover:text-venflo-text'
+                }`}
+              >
+                Findings ({activeViolations.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sidebarTab === 'rules'}
+                onClick={() => setSidebarTab('rules')}
+                className={`rounded-md py-1.5 transition-colors ${
+                  sidebarTab === 'rules'
+                    ? 'bg-white text-venflo-blue shadow-xs'
+                    : 'text-venflo-text-soft hover:text-venflo-text'
+                }`}
+              >
+                Rules ({summary?.checks?.length || 0})
+              </button>
+            </div>
+            {sidebarTab === 'rules' ? (
+              <div className="max-h-[540px] overflow-y-auto pr-1 space-y-2">
+                {!(summary?.checks?.length) ? (
+                  <div className="text-xs leading-relaxed text-venflo-text-soft bg-venflo-bg rounded-lg p-4">
+                    Run a check to see the rule-by-rule RA 9514 evaluation.
+                  </div>
+                ) : (
+                  [...summary.checks]
+                    .sort((a, b) => {
+                      const rank = { fail: 0, warn: 1, not_evaluated: 2, pass: 3 };
+                      return (rank[a.status] ?? 4) - (rank[b.status] ?? 4);
+                    })
+                    .map((check) => {
+                      const badge =
+                        check.status === 'fail'
+                          ? { label: 'Failed', cls: 'bg-venflo-red-tint text-venflo-red', border: 'border-l-venflo-red' }
+                          : check.status === 'warn'
+                            ? { label: 'Needs review', cls: 'bg-amber-50 text-amber-800', border: 'border-l-venflo-accent' }
+                            : check.status === 'not_evaluated'
+                              ? { label: 'Not assessed', cls: 'bg-venflo-bg text-venflo-text-soft', border: 'border-l-venflo-border' }
+                              : { label: 'Passed', cls: 'bg-venflo-green-tint text-venflo-green', border: 'border-l-venflo-green' };
+                      return (
+                        <div
+                          key={`${check.rule_id}-${check.metric}`}
+                          className={`rounded-lg border-y border-r border-l-[3px] border-venflo-border bg-white p-3 ${badge.border}`}
+                        >
+                          <div className="flex items-start justify-between gap-2 mb-1">
+                            <span className="text-[11.5px] font-bold text-venflo-text leading-snug">
+                              {check.title || check.metric}
+                            </span>
+                            <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${badge.cls}`}>
+                              {badge.label}
+                            </span>
+                          </div>
+                          {check.detail && (
+                            <div className="text-[11px] text-venflo-text-soft leading-relaxed">{check.detail}</div>
+                          )}
+                        </div>
+                      );
+                    })
+                )}
+              </div>
+            ) : checking && activeViolations.length === 0 ? (
               <div role="status" aria-live="polite" className="space-y-3">
                 <div className="flex items-center gap-3 rounded-lg border border-venflo-blue/20 bg-venflo-navy-tint p-3.5">
                   <svg className="h-4 w-4 shrink-0 animate-spin text-venflo-blue" viewBox="0 0 24 24" fill="none" aria-hidden="true">

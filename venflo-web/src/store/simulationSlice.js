@@ -11,6 +11,8 @@ const initialState = {
   runs: {},          // hydrated by fetchRuns, keyed by project id
   analytics: {},     // hydrated by fetchAnalytics, keyed by run id
   capabilities: {},  // hydrated by fetchCapabilities, keyed by project id
+  capabilitiesLoading: {}, // per-project loading state for capabilities
+  capabilitiesError: {},   // per-project error state for capabilities
   jobs: {},         // reconnectable calculation status, keyed by project id
   currentRunId: null,
   status: 'idle',
@@ -161,7 +163,6 @@ export const exportRunAsync = createAsyncThunk(
 function payloadToAnalytics(data) {
   return {
     phase: data.phase || null,
-    stale: Boolean(data.stale),
     layout: data.layout || null,
     engine: data.engine || null,
     quality: data.quality || null,
@@ -268,11 +269,27 @@ const simulationSlice = createSlice({
         state.error = action.payload || 'Failed to load simulation runs';
       })
       // fetchCapabilitiesAsync
+      .addCase(fetchCapabilitiesAsync.pending, (state, action) => {
+        const projId = action.meta.arg;
+        state.capabilitiesLoading ||= {};
+        state.capabilitiesError ||= {};
+        state.capabilitiesLoading[projId] = true;
+        state.capabilitiesError[projId] = null;
+      })
       .addCase(fetchCapabilitiesAsync.fulfilled, (state, action) => {
         const { projId, data } = action.payload;
+        state.capabilitiesLoading ||= {};
+        state.capabilitiesError ||= {};
+        state.capabilitiesLoading[projId] = false;
+        state.capabilitiesError[projId] = null;
         state.capabilities[projId] = data;
       })
       .addCase(fetchCapabilitiesAsync.rejected, (state, action) => {
+        const projId = action.meta.arg;
+        state.capabilitiesLoading ||= {};
+        state.capabilitiesError ||= {};
+        state.capabilitiesLoading[projId] = false;
+        state.capabilitiesError[projId] = action.payload || 'Failed to load simulation capabilities';
         state.error = action.payload || 'Failed to load simulation capabilities';
       })
       // fetchAnalyticsAsync
@@ -295,6 +312,6 @@ const simulationSlice = createSlice({
   },
 });
 
-export const { setCurrentRun, jobStatusUpdated } = simulationSlice.actions;
+export const { setCurrentRun, jobStatusUpdated, layoutChanged } = simulationSlice.actions;
 
 export default simulationSlice.reducer;

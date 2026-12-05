@@ -393,7 +393,7 @@ def build_flow_pdf(payload: dict, run, project, layout=None, generated_at=None) 
     story = [
         Paragraph("HEAT MAP REPORT", st["title"]),
         Paragraph(
-            f"{project_name} · {getattr(project, 'Proj_VenueName', None) or 'Venue'} · "
+            f"{escape(str(project_name))} · {escape(str(getattr(project, 'Proj_VenueName', None) or 'Venue'))} · "
             f"generated {generated_at.strftime('%d %B %Y, %H:%M UTC')}",
             st["subtitle"]),
         Paragraph("1. Simulation configuration", st["h2"]),
@@ -485,7 +485,7 @@ def build_flow_pdf(payload: dict, run, project, layout=None, generated_at=None) 
         if bottleneck:
             story.append(Paragraph(
                 f"Peak bottleneck: {bottleneck.get('count')} agents in a single cell near the "
-                f"{bottleneck.get('zone')} zone.", st["small"]))
+                f"{escape(str(bottleneck.get('zone') or ''))} zone.", st["small"]))
 
     story.append(Paragraph("5. Walking crowd over time", st["h2"]))
     per_minute = payload.get("per_minute") or []
@@ -501,7 +501,7 @@ def build_flow_pdf(payload: dict, run, project, layout=None, generated_at=None) 
     story.append(KeepTogether([
         Paragraph("6. Limitations", st["h2"]),
         Paragraph(
-            "<br/>".join(limitations) if limitations else
+            "<br/>".join(escape(str(line)) for line in limitations) if limitations else
             "No integrity caveats were recorded for this run.",
             st["small"]),
     ]))

@@ -89,18 +89,29 @@ def assemble_audit_data(project, inputs, violations, summary=None, evacuation=No
     height = inputs.get("height", 15.0)
     rules = inputs.get("rules") or {}
 
-    # Per-door egress widths against the live rule value.
+    # Per-door egress widths against statutory minimum (0.71 m) and design rec (0.91 m).
     exit_rule = rules.get("Exit_Width_Min")
-    min_width = float(exit_rule.Frcode_Value) if exit_rule else 0.91
+    statutory_min = 0.71
+    recommended_min = float(exit_rule.Frcode_Value) if exit_rule else 0.91
     exits = []
     for door in inputs.get("doors", []):
         if str(door.get("type", "")).lower() not in ("entrance", "exit"):
             continue
         dw = float(door.get("width") or 0.0)
+        if dw < statutory_min:
+            width_status = "fail"
+        elif dw < recommended_min or dw > 1.22:
+            width_status = "warn"
+        else:
+            width_status = "pass"
         exits.append({
-            "wall": door.get("wall") or f"Edge {int(door.get('edge', 0)) + 1}", "type": door.get("type"),
-            "width_m": dw, "min_required": min_width,
-            "meets_min_width": dw >= min_width,
+            "wall": door.get("wall") or f"Edge {int(door.get('edge', 0)) + 1}",
+            "type": door.get("type"),
+            "width_m": dw,
+            "statutory_min": statutory_min,
+            "min_required": recommended_min,
+            "width_status": width_status,
+            "meets_min_width": dw >= statutory_min,
         })
 
     # Multi-space determination: multiple active indoor spaces or fr4 room warning
@@ -215,9 +226,10 @@ def assemble_audit_data(project, inputs, violations, summary=None, evacuation=No
 
 
 async def collect_audit_data(project, proj_id, db):
-    from app.compliance.router import _load_engine_inputs, _run_engine
+    import anyio
+    from app.compliance.router import _load_engine_inputs, evaluate_layout
 
-    inputs = await _load_engine_inputs(proj_id, db)
-    violations, summary = await _run_engine(proj_id, db)
+    inputs = await _load_engine_inputs(proj_id, db, project=project)
+    violations, summary = await anyio.to_thread.run_sync(evaluate_layout, proj_id, inputs)
     evacuation = await _latest_evacuation(proj_id, db)
     return assemble_audit_data(project, inputs, violations, summary, evacuation)

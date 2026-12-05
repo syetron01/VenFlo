@@ -71,7 +71,12 @@ def test_persist_check_commits_and_refreshes_returned_rows():
 
 def test_persist_check_survives_a_row_vanishing_before_refresh():
     # Something bypassed the lock and deleted the row after the commit.
-    db = FakeSession(refresh_error=InvalidRequestError("Could not refresh instance"))
+    class VanishedSelectSession(FakeSession):
+        async def execute(self, statement, *args, **kwargs):
+            self.statements.append(statement)
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
+
+    db = VanishedSelectSession()
     rows = asyncio.run(cr._persist_check(7, *verdict(), db))
 
     assert db.committed

@@ -85,7 +85,7 @@ async def generate_report(project, rprt_type, rprt_format, current_user, db,
             status_code=409,
             detail="This simulation run has no completed analytics. Run a simulation first.",
         )
-    payload = _load_payload(sim_id)
+    payload = _load_payload(sim_id, getattr(far, "Far_Payload", None))
     if rprt_format == "CSV":
         data = build_flow_csv(payload, sim_id)
     else:
@@ -130,9 +130,14 @@ async def _load_far(sim_id, db):
     return result.scalar_one_or_none()
 
 
-def _load_payload(run_id):
+def _load_payload(run_id, fallback=None):
     from app.simulation.router import _load_payload as load
 
+    if fallback is not None:
+        try:
+            return load(run_id, fallback)
+        except TypeError:
+            pass
     return load(run_id)
 
 

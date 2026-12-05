@@ -204,13 +204,19 @@ export default function FlowSnapshotCanvas({
       )}
 
       {/* Scale bar */}
-      <div className="absolute bottom-4 right-4 flex items-center gap-2 text-[10px] text-venflo-text-soft font-semibold">
-        <div className="flex items-center">
-          <span className="w-[26px] h-1 bg-venflo-text inline-block" />
-          <span className="w-[26px] h-1 bg-venflo-border border border-venflo-text inline-block" />
-        </div>
-        0&nbsp;&nbsp;&nbsp;5m
-      </div>
+      {(() => {
+        const scaleBarMeters = [20, 10, 5, 2, 1].find((m) => m * scale <= 100) || 1;
+        const halfBarPx = Math.max(12, Math.round((scaleBarMeters * scale) / 2));
+        return (
+          <div className="absolute bottom-4 right-4 flex items-center gap-2 text-[10px] text-venflo-text-soft font-semibold">
+            <div className="flex items-center">
+              <span className="h-1 bg-venflo-text inline-block" style={{ width: halfBarPx }} />
+              <span className="h-1 bg-venflo-border border border-venflo-text inline-block" style={{ width: halfBarPx }} />
+            </div>
+            0&nbsp;&nbsp;&nbsp;{scaleBarMeters}m
+          </div>
+        );
+      })()}
     </div>
   );
 }

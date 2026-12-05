@@ -196,7 +196,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
         if (activeProject.current !== projectId || request !== checkRequest.current) return null;
         if (announce) {
           setBanner({ tone: result.summary.assessment_complete === false ? 'info' : 'success', message: result.summary.assessment_complete === false
-            ? 'Assessment incomplete â€” review the checks requiring verification.' : `Check complete â€” overall layout score ${result.summary.score}%.` });
+            ? 'Assessment incomplete — review the checks requiring verification.' : `Check complete — overall layout score ${result.summary.score}%.` });
         }
         return result;
       } catch (err) {
@@ -259,7 +259,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
     setReview({ kind: 'clearance', summary: result.summary, violations: result.violations, checkedAt: new Date().toISOString(), layoutKey: key });
     setAnalysisStale(false);
     const findings = summarizeClearances(result.violations, result.summary, rules);
-    setBanner({ tone: findings.clear ? 'success' : 'info', message: findings.clear ? 'All three evaluated clearance checks passed.' : 'Clearance review ready â€” review flagged findings and checks needing verification.' });
+    setBanner({ tone: findings.clear ? 'success' : 'info', message: findings.clear ? 'All three evaluated clearance checks passed.' : 'Clearance review ready — review flagged findings and checks needing verification.' });
   };
 
   const handleTrace = async () => {
@@ -314,14 +314,14 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
     await refreshAfterChange();
     setBanner({
       tone: 'success',
-      message: `Auto-fix applied â€” ${result.applied} change${result.applied === 1 ? '' : 's'}. New score ${result.summary.score}.`,
+      message: `Auto-fix applied — ${result.applied} change${result.applied === 1 ? '' : 's'}. New score ${result.summary.score}.`,
     });
   };
 
   const handleFixFailed = (message: string) => {
     setBanner({
       tone: 'error',
-      message: `Auto-fix not saved â€” the layout is unchanged. ${message}`,
+      message: `Auto-fix not saved — the layout is unchanged. ${message}`,
     });
   };
 
@@ -335,7 +335,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
       setAppliedFix(null);
       setReview(null); setTraceOn(false); setFocusMode(null);
       await refreshAfterChange();
-      setBanner({ tone: 'info', message: 'Auto-fix undone â€” the previous layout is restored.' });
+      setBanner({ tone: 'info', message: 'Auto-fix undone — the previous layout is restored.' });
     } catch (err) {
       setBanner({ tone: 'error', message: err instanceof Error ? err.message : 'Could not undo the auto-fix.' });
     } finally {
@@ -368,7 +368,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
     [placements, assets]
   );
 
-  /** Only unresolved breaches are plotted, listed, and counted â€” like web. */
+  /** Only unresolved breaches are plotted, listed, and counted — like web. */
   const activeViolations = useMemo(() => violations.filter((v) => !v.Vltn_ResolvedFlag), [violations]);
 
   const canvasViolations: CanvasViolation[] = useMemo(
@@ -398,7 +398,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
 
   const scale = containerWidth > 0 ? Math.min((containerWidth - 32) / venueWidth, planHeight / venueHeight) : 16;
 
-  // Popover anchoring â€” the pin tip is at (pad + xÂ·scale) in the SVG; the SVG
+  // Popover anchoring — the pin tip is at (pad + x·scale) in the SVG; the SVG
   // is centred in the plan canvas box.
   const svgWidth = venueWidth * scale + 20;
   const svgHeight = venueHeight * scale + 20;
@@ -535,7 +535,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
     setExpandedGroupKeys([violationGroups[0].key]);
   }, [violationGroups]);
 
-  // Selecting a pin (or â€œView on planâ€) brings its row into view. The row can
+  // Selecting a pin (or “View on plan”) brings its row into view. The row can
   // be inside a collapsed rule group, so open that group first and wait for
   // the row/group offsets to settle.
   useEffect(() => {
@@ -621,7 +621,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
         disabled={!isPremium}
         onPress={() => {
           if (!isPremium) {
-            setBanner({ tone: 'info', message: 'AI Auto Fix is a Premium feature â€” upgrade in Settings to unlock it.' });
+            setBanner({ tone: 'info', message: 'AI Auto Fix is a Premium feature — upgrade in Settings to unlock it.' });
             return;
           }
           setFixOpen(true);
@@ -635,7 +635,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
         disabled={!isPremium || auditBusy}
         onPress={() => {
           if (!isPremium) {
-            setBanner({ tone: 'info', message: 'The RA 9514 report export is a Premium feature â€” upgrade in Settings to unlock it.' });
+            setBanner({ tone: 'info', message: 'The RA 9514 report export is a Premium feature — upgrade in Settings to unlock it.' });
             return;
           }
           handleAuditPdf();
@@ -746,7 +746,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
                 className={`mt-2 items-center rounded-md border border-venflo-green/30 bg-venflo-green-tint py-1.5 ${resolvingId === selectedViolation.Vltn_ID ? 'opacity-60' : ''}`}
               >
                 <AppText variant="body-bold" tone="green" className="text-[11.5px]">
-                  {resolvingId === selectedViolation.Vltn_ID ? 'Resolvingâ€¦' : 'Mark as Resolved'}
+                  {resolvingId === selectedViolation.Vltn_ID ? 'Resolving…' : 'Mark as Resolved'}
                 </AppText>
               </TouchableOpacity>
             </View>
@@ -755,7 +755,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
         {focusMode === 'clearance' ? (
           <View className="flex-row items-center justify-center gap-1.5 pb-1">
             <IconShield size={12} color={palette.blue} />
-            <AppText variant="body-semibold" tone="blue" className="text-[10.5px]">Clearance focus â€” dimmed pins are other rule types</AppText>
+            <AppText variant="body-semibold" tone="blue" className="text-[10.5px]">Clearance focus — dimmed pins are other rule types</AppText>
           </View>
         ) : null}
     </Card>
@@ -803,7 +803,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
           <AppText tone="soft" className="text-[9.5px] uppercase tracking-[0.08em]">Rules</AppText>
           <View className="mt-1.5 flex-row items-center gap-1.5">
             <AppText variant="body-bold" className="text-[12px]" style={{ color: '#1E8E5A' }}>
-              {passed == null ? 'â€”' : passed} of {totalChecks == null ? 'â€”' : totalChecks} passed
+              {passed == null ? '—' : passed} of {totalChecks == null ? '—' : totalChecks} passed
             </AppText>
           </View>
         </View>
@@ -934,7 +934,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
           </View>
           {ruleChecks.length === 0 ? (
             <AppText tone="soft" className="mt-3 text-[12px]">
-              {summary ? 'No checks match this filter.' : (checking ? 'Running the compliance engineâ€¦' : 'Run a re-check to see the rule-by-rule verdict.')}
+              {summary ? 'No checks match this filter.' : (checking ? 'Running the compliance engine…' : 'Run a re-check to see the rule-by-rule verdict.')}
             </AppText>
           ) : (
             <View className="mt-2">

@@ -232,6 +232,12 @@ const complianceSlice = createSlice({
       state.checkedLayout ||= {};
       state.checkedLayout[projId] = { key, at };
     },
+    setCheckSummary(state, action) {
+      const { projId, summary } = action.payload;
+      if (summary) {
+        state.checkSummary[projId] = summary;
+      }
+    },
     // Fire Code Rules
     stageRuleChange(state, action) {
       const { ruleId, newValue } = action.payload;
@@ -326,6 +332,9 @@ const complianceSlice = createSlice({
           const item = list.find((x) => x.CmpV_ID === v.Vltn_ID);
           if (item) item.CmpV_Resolved = true;
         }
+        if (v.Proj_SafetyScore !== undefined && state.checkSummary[v.Proj_ID]) {
+          state.checkSummary[v.Proj_ID].score = v.Proj_SafetyScore;
+        }
       })
       // runCheckAsync
       .addCase(runCheckAsync.pending, (state) => {
@@ -392,7 +401,7 @@ const complianceSlice = createSlice({
 });
 
 export const {
-  setCheckedLayout,
+  setCheckedLayout, setCheckSummary,
   stageRuleChange, commitRuleChange, rollbackRule, discardRuleChange,
   resolveViolation, togglePinArticle, toggleGuidelineItem,
 } = complianceSlice.actions;

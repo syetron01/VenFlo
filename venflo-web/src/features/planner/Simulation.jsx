@@ -93,7 +93,7 @@ export default function Simulation() {
   const { projects, placements } = useSelector((state) => state.projects);
   const { assets, venueTypes } = useSelector((state) => state.assets);
   const { currentUser } = useSelector((state) => state.auth);
-  const { runs, analytics, capabilities, jobs } = useSelector((state) => state.simulation);
+  const { runs, analytics, capabilities, capabilitiesLoading, capabilitiesError, jobs } = useSelector((state) => state.simulation);
   const job = jobs?.[id];
 
   const isFree = currentUser?.User_Tier === 'free';
@@ -167,6 +167,8 @@ export default function Simulation() {
   }, [id]);
 
   const cap = capabilities[id];
+  const capLoading = !isFree && Boolean(capabilitiesLoading?.[id]) && !cap;
+  const capError = !isFree && !cap ? capabilitiesError?.[id] : null;
   const scenarios = useMemo(() => cap?.scenarios || [], [cap]);
   const currentScenario = scenarios.find((s) => s.name === scenarioName) || null;
   const readiness = currentScenario?.readiness;
@@ -193,7 +195,10 @@ export default function Simulation() {
   const configValid = validPopulation && validSpeed && !calibrationMessage && (
     scenarioName === 'Arrival & Settling' ? validMinutes(arrivalMinutes) :
       scenarioName === 'Circulation & Activity' ? activityTotal <= population
-        && activityKeys.every((k) => activityCounts[k.key] !== '' && Number.isInteger(Number(activityCounts[k.key])) && Number(activityCounts[k.key]) >= 0) :
+        && activityKeys.every((k) => {
+          const val = activityCounts[k.key] ?? 0;
+          return val !== '' && Number.isInteger(Number(val)) && Number(val) >= 0;
+        }) :
         scenarioName === 'Disperse' ? Number.isInteger(Number(departingCount))
           && departingCount !== '' && Number(departingCount) >= 0
           && Number(departingCount) <= population && validMinutes(departureMinutes, true) :
@@ -201,7 +206,8 @@ export default function Simulation() {
             && Number.isInteger(Number(preMovementSeconds))
             && Number(preMovementSeconds) >= 0 && Number(preMovementSeconds) <= 900 : false
   );
-  const configMessage = !currentScenario ? 'Choose a scenario to prepare a simulation.'
+  const configMessage = capLoading || capError ? ''
+    : !currentScenario ? 'Choose a scenario to prepare a simulation.'
     : !validPopulation ? `Enter a whole population between 1 and ${cap?.max_simulated_people || 600}.`
       : !validSpeed ? 'Set a walking speed between 0.3 and 2.2 m/s.'
         : calibrationMessage ? calibrationMessage
@@ -1191,7 +1197,7 @@ export default function Simulation() {
                         <div key={k.key} className="rounded-lg border border-venflo-border bg-white p-2">
                           <label className="flex items-center justify-between gap-2 text-[11px] text-venflo-text">
                             <span className="font-semibold truncate">{k.label}</span>
-                            <input type="number" min="0" max={population} step="1" value={activityCounts[k.key]}
+                            <input type="number" min="0" max={population} step="1" value={activityCounts[k.key] ?? 0}
                               onChange={(e) => setActivityCounts((prev) => ({ ...prev, [k.key]: e.target.value }))}
                               disabled={isFree} className="w-20 border border-venflo-border rounded-md px-2 py-1 text-xs shrink-0" />
                           </label>
@@ -1271,9 +1277,23 @@ export default function Simulation() {
                   </div>
                 </div>
               </>
+            ) : capError ? (
+              <div className="rounded-lg border border-venflo-red/30 bg-venflo-red-tint/45 px-3 py-2.5 text-[11.5px] text-venflo-text space-y-2">
+                <p className="font-semibold text-venflo-red">{capError}</p>
+                <button
+                  type="button"
+                  onClick={() => dispatch(fetchCapabilitiesAsync(Number(id)))}
+                  className="rounded-md border border-venflo-border bg-white px-2.5 py-1 text-[11px] font-semibold text-venflo-text hover:bg-venflo-bg"
+                >
+                  Retry
+                </button>
+              </div>
             ) : (
               <div className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-venflo-navy-tint text-[11.5px] text-venflo-text-soft leading-relaxed">
-                {isFree ? 'Scenario setup is part of Premium.' : 'Loading scenario options…'}
+                {!isFree && (
+                  <span className="h-3.5 w-3.5 shrink-0 rounded-full border-2 border-venflo-blue/25 border-t-venflo-blue motion-safe:animate-spin" aria-hidden="true" />
+                )}
+                <span>{isFree ? 'Scenario setup is part of Premium.' : 'Loading scenario options…'}</span>
               </div>
             )}
 

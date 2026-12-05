@@ -1084,8 +1084,10 @@ def _step_agent(ag, w, h, speed, v_max, wall_segs, rects, buckets, exit_doors, t
     if wp[2] is not None:
         door = exit_doors[wp[2]]
         cx, cy = _door_center(door, w, h)
-        if abs(nx - cx) <= door["width"] / 2 + 0.2:
-            exempt = door.get("wall", "bottom")
+        wall = door.get("wall", "bottom")
+        along = abs(ny - cy) if wall in ("left", "right") else abs(nx - cx)
+        if along <= door["width"] / 2 + 0.2:
+            exempt = wall
     lo_x, hi_x = WALL_MARGIN, w - WALL_MARGIN
     lo_y, hi_y = WALL_MARGIN, h - WALL_MARGIN
     if exempt == "bottom":
@@ -1102,8 +1104,9 @@ def _step_agent(ag, w, h, speed, v_max, wall_segs, rects, buckets, exit_doors, t
     if wp[2] is not None:
         door = exit_doors[wp[2]]
         cx, cy = _door_center(door, w, h)
-        if abs(ag.x - cx) <= door["width"] / 2 + 0.25:
-            wall = door.get("wall", "bottom")
+        wall = door.get("wall", "bottom")
+        along = abs(ag.y - cy) if wall in ("left", "right") else abs(ag.x - cx)
+        if along <= door["width"] / 2 + 0.25:
             beyond = {
                 "bottom": ag.y >= h - 0.15,
                 "top": ag.y <= 0.15,
@@ -1715,9 +1718,9 @@ def _simulate(inputs, config):
                 f_ids.append(ag.uid)
                 if ag.seated:
                     continue
-                idx = int(ag.y) * gx + int(ag.x)
-                if 0 <= idx < gx * gy:
-                    heatmap_acc[idx] += 1.0
+                cx, cy = int(ag.x), int(ag.y)
+                if 0 <= cx < gx and 0 <= cy < gy:
+                    heatmap_acc[cy * gx + cx] += 1.0
             for _release_tick, waiting_agent in pending:
                 if getattr(waiting_agent, "waiting_inside", False):
                     frame += [round(waiting_agent.x, 2), round(waiting_agent.y, 2)]

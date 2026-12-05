@@ -340,9 +340,10 @@ describe('Occupancy Adversarial & Empirical Stress Harness', () => {
   // =========================================================================
 
   describe('3. Legacy Unconfirmed Projects & Banner Behavior', () => {
-    it('ADV-11: Legacy project with Proj_OccupancyClassConfirmed: false renders confirmation banner', () => {
+    it('ADV-11: Legacy project with Proj_OccupancyClassConfirmed: false highlights classification select and renders confirmation action', () => {
       renderAdversarialComponent({ Proj_OccupancyClass: 'A-1', Proj_OccupancyClassConfirmed: false });
-      expect(screen.getByText(/Requires verification — occupancy classification inherited default requires confirmation/i)).toBeInTheDocument();
+      expect(screen.getByRole('combobox')).toHaveClass('border-amber-400', 'bg-amber-50');
+      expect(screen.getByText(/Inherited default requires confirmation/i)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Confirm Occupancy Classification/i })).toBeInTheDocument();
     });
 
@@ -382,9 +383,10 @@ describe('Occupancy Adversarial & Empirical Stress Harness', () => {
       });
     });
 
-    it('ADV-14: Confirmed project does not render the legacy confirmation banner', () => {
+    it('ADV-14: Confirmed project does not highlight classification select or render confirmation action', () => {
       renderAdversarialComponent({ Proj_OccupancyClass: 'A-1', Proj_OccupancyClassConfirmed: true });
-      expect(screen.queryByText(/Requires verification — occupancy classification inherited default requires confirmation/i)).not.toBeInTheDocument();
+      expect(screen.getByRole('combobox')).not.toHaveClass('border-amber-400');
+      expect(screen.queryByText(/Inherited default requires confirmation/i)).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /Confirm Occupancy Classification/i })).not.toBeInTheDocument();
     });
   });

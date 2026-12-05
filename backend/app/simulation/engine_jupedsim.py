@@ -480,6 +480,7 @@ def _simulate(inputs, config):
         result = _empty_result(w, h, gx, gy, scenario, anchors, exit_centers, resolved)
         result["engine"] = ENGINE_NAME
         result["engine_model"] = ENGINE_MODEL
+        result["geometry_model"] = "venue-floor-v2"
         return result
 
     # ---------------------------------------------------------------- geometry
@@ -516,7 +517,7 @@ def _simulate(inputs, config):
     # are unchanged — while Disperse and Evacuation keep the published defaults
     # so their results stay comparable with earlier runs.
     if scenario in ("Arrival & Settling", "Circulation & Activity"):
-        model = jps.SocialForceModel(body_force=60000, friction=2000)
+        model = jps.SocialForceModel(body_force=6000, friction=12000)
     else:
         model = jps.SocialForceModel()
     sim = jps.Simulation(
@@ -543,13 +544,17 @@ def _simulate(inputs, config):
     queues = []           # queue configs: {stage, service, post_jid, post_sid, ...}
     pending_departures = []  # (release tick, index, journey, stage, position, record)
 
+    next_uid = 0
+
     def add_agent(jid, sid, pos):
-        nonlocal next_speed
+        nonlocal next_speed, next_uid
         aid = sim.add_agent(jps.SocialForceModelAgentParameters(
             journey_id=jid, stage_id=sid, position=pos,
             desired_speed=next_speed, radius=AGENT_RADIUS,
             agent_scale=2000 * config.get("personal_space_scale", 1),
         ))
+        writer.agent_uid_by_jps_id[aid] = next_uid
+        next_uid += 1
         # A rejected placement keeps its sampled speed on every retry; do not
         # bias the distribution or consume new draws when an entrance is busy.
         next_speed = walking_speeds.sample()
@@ -562,11 +567,15 @@ def _simulate(inputs, config):
         Callers retry with further candidate positions, so a None here is not
         a lost agent; the true shortfall is measured at the end as
         `requested - len(tracker)`."""
-        for dx, dy in NUDGE_OFFSETS:
+        for dx, dy in ((0.0, 0.0), *NUDGE_OFFSETS):
+            candidate = (
+                pos if (dx == 0.0 and dy == 0.0)
+                else _project((pos[0] + dx, pos[1] + dy), walkable, holes, w, h)
+            )
             try:
-                return add_agent(jid, sid, pos)
+                return add_agent(jid, sid, candidate)
             except RuntimeError:
-                pos = _project((pos[0] + dx, pos[1] + dy), walkable, holes, w, h)
+                pass
         return None
 
     def sit_out(pos):
@@ -1052,6 +1061,7 @@ def _simulate(inputs, config):
                 try:
                     sim.switch_agent_journey(ag.id, rec["enter_jid"], rec["enter_sid"])
                     rec["switched"] = True
+                    targeting_map[rec["queue_id"]] = targeting_map.get(rec["queue_id"], 0) + 1
                 except RuntimeError:
                     pass
         return rec["mode"]
@@ -1099,12 +1109,13 @@ def _simulate(inputs, config):
         hold = rec["holds"][rec["stage"]] if rec["holds"] else None
         if d >= radius:
             rec["wp_arrived"] = None
-            if rec["arrived_at"] is None and scenario != "Evacuation" \
-                    and (t - rec["wp_since"]) >= FORCED_AFTER:
-                # jammed on the way to a stop: the crowd in reality still gets
-                # there; the 5-minute cap ends the run regardless, so the tour
-                # is reported finished with its remaining stops uncompleted.
-                rec["arrived_at"] = t
+            if scenario != "Evacuation" and (t - rec["wp_since"]) >= FORCED_AFTER:
+                # jammed on the way to a stop or returning to seat: the crowd
+                # in reality still gets there; the 5-minute cap ends the run
+                # regardless, so the tour is reported finished with remaining
+                # stops uncompleted.
+                if rec["arrived_at"] is None:
+                    rec["arrived_at"] = t
                 rec["post_done"] = True
                 _sit(rec, ag.id)
             return

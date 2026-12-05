@@ -387,7 +387,8 @@ describe('Occupancy E2E — Tier 1 Feature Coverage', () => {
       detail: 'Requires verification — occupancy classification inherited default requires confirmation.',
     };
     renderComponent({ Proj_OccupancyClassConfirmed: false }, { checks: [unconfirmedCheck] });
-    expect(screen.getByText(/Requires verification — occupancy classification inherited default requires confirmation/i)).toBeInTheDocument();
+    expect(screen.getByRole('combobox')).toHaveClass('border-amber-400', 'bg-amber-50');
+    expect(screen.getByText(/Inherited default requires confirmation/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Confirm Occupancy Classification/i })).toBeInTheDocument();
   });
 

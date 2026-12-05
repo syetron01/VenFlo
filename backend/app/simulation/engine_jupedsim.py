@@ -50,13 +50,17 @@ import math
 import jupedsim as jps
 from jupedsim.serialization import TrajectoryWriter
 from shapely.geometry import Point, box
-from shapely.ops import nearest_points
+from shapely.ops import nearest_points, unary_union
 
 from app.simulation.quality import SimulationGeometryError, qualify_result
 from app.simulation.event_config import DEFAULT_SEED, WalkingSpeeds, release_tick, run_horizon_s, validate_calibration
-from app.simulation.geometry import (build_walkable_geometry,
+from app.simulation.geometry import (arrival_exterior_apron,
+                                     build_walkable_geometry,
+                                     door_exterior_apron,
                                      exit_stage_polygon as _exit_stage_polygon,
-                                     exit_stage_regions)
+                                     exit_stage_regions,
+                                     exterior_entry_spawn_region,
+                                     exterior_exit_stage_regions)
 
 # Contract source + reusable pure helpers/constants (no circular imports)
 from app.simulation.engine import (
@@ -155,6 +159,7 @@ class _MemTrajectoryWriter(TrajectoryWriter):
         self.waiting = {}
         self.waiting_ids = {}
         self.agent_uid_by_jps_id = {}
+        self.seated_jps_ids = set()
         self.walking_lens = []
 
     def begin_writing(self, simulation):
@@ -163,15 +168,23 @@ class _MemTrajectoryWriter(TrajectoryWriter):
     def write_iteration_state(self, simulation):
         if simulation.iteration_count() % self._every_nth_frame != 0:
             return
-        frame = []
-        f_ids = []
+        walking_coords = []
+        walking_ids = []
+        seated_coords = []
+        seated_ids = []
         for agent in simulation.agents():
             pos = agent.position
-            frame += [round(pos[0], 2), round(pos[1], 2)]
-            f_ids.append(self.agent_uid_by_jps_id.get(agent.id, agent.id))
-        self.walking_lens.append(len(frame))
-        frame += self.static
-        f_ids += self.static_ids
+            coords = (round(pos[0], 2), round(pos[1], 2))
+            uid = self.agent_uid_by_jps_id.get(agent.id, agent.id)
+            if agent.id in self.seated_jps_ids:
+                seated_coords.extend(coords)
+                seated_ids.append(uid)
+            else:
+                walking_coords.extend(coords)
+                walking_ids.append(uid)
+        self.walking_lens.append(len(walking_coords))
+        frame = walking_coords + seated_coords + self.static
+        f_ids = walking_ids + seated_ids + self.static_ids
         for key, (x, y) in self.waiting.items():
             frame += [round(x, 2), round(y, 2)]
             f_ids.append(self.waiting_ids.get(key, f"w:{key}"))
@@ -261,10 +274,13 @@ def _exit_stage_regions(door, w, h, walkable):
     return exit_stage_regions(door, w, h, walkable, agent_radius=AGENT_RADIUS)
 
 
-def _build_exit_stages(sim, doors, w, h, walkable):
+def _build_exit_stages(sim, doors, w, h, walkable, exterior=False):
     ids, centers, blocked, warnings = [], [], [], []
     for door in doors:
-        regions, obstructed = _exit_stage_regions(door, w, h, walkable)
+        regions, obstructed = (
+            exterior_exit_stage_regions(door, w, h, walkable, agent_radius=AGENT_RADIUS)
+            if exterior else _exit_stage_regions(door, w, h, walkable)
+        )
         label = str(door.get("id") or door.get("wall", "unknown"))
         if not regions:
             blocked.append(door)
@@ -486,9 +502,32 @@ def _simulate(inputs, config):
     # ---------------------------------------------------------------- geometry
     report("geometry", placements=len(placements), requested_people=n)
     walkable, holes = _build_geometry(w, h, placements, inputs.get("boundary"))
+    # Seal impassably narrow (< 2 * AGENT_RADIUS) slivers between obstacles and
+    # walls so JuPedSim's shortest-path router routes around the obstacle instead
+    # of pushing people into a gap narrower than a 0.5 m body diameter.
+    routing_walkable = walkable
+    eroded = walkable.buffer(-(AGENT_RADIUS - 0.01))
+    if not eroded.is_empty:
+        sealed = eroded.buffer(AGENT_RADIUS - 0.01, join_style=2).intersection(walkable).buffer(0)
+        if sealed.geom_type == "Polygon" and not sealed.is_empty:
+            routing_walkable = sealed
+    aprons = []
+    if scenario == "Arrival & Settling":
+        entrance_door = next((d for d in doors if d.get("type") == "entrance"), doors[0])
+        ent_regions, _ = _exit_stage_regions(entrance_door, w, h, walkable)
+        if ent_regions:
+            aprons.append(arrival_exterior_apron(entrance_door, w, h))
+    else:
+        for door in exit_doors:
+            ex_regions, _ = _exit_stage_regions(door, w, h, walkable)
+            if ex_regions:
+                aprons.append(door_exterior_apron(door, w, h))
+    sim_walkable = unary_union([routing_walkable, *aprons]).buffer(0) if aprons else routing_walkable
+    if sim_walkable.geom_type != "Polygon":
+        sim_walkable = walkable
     rects = [(float(p["x"]), float(p["y"]), float(p["w"]), float(p["h"]),
               float(p.get("rotation") or 0)) for p in placements]
-    waypoints = {z: _project(anchors[z], walkable, holes, w, h) for z in ACTIVITY_ZONES}
+    waypoints = {z: _project(anchors[z], routing_walkable, holes, w, h) for z in ACTIVITY_ZONES}
     counts = phase_buckets(scenario, dist, n)
     primary = _primary_zone(scenario, counts)
     primary_centers = (exit_centers if primary == "exit"
@@ -498,36 +537,29 @@ def _simulate(inputs, config):
     # SFM everywhere (manuscript claim). Evacuation pushing at doors needs the
     # fine 0.01 s dt, and Arrival takes the same step because its holding band
     # packs bodies at the 0.5 m seating floor — a smaller step keeps contact
-    # resolution tighter. The other scenarios run at 0.02 s to halve the C++
-    # workload; dense contact forces make 0.01 s runs take minutes of wall
-    # time.
+    # resolution tighter.
     is_evac = scenario == "Evacuation"
-    dt_internal = 0.01 if scenario in ("Evacuation", "Arrival & Settling") else 0.02
+    dt_internal = 0.01
     iters_per_tick = int(round(DT / dt_internal))
     frame_iters = RECORD_STRIDE * iters_per_tick
 
     writer = _MemTrajectoryWriter(every_nth_frame=frame_iters, iters_per_tick=iters_per_tick)
     # Queue scenarios pack bodies at the 0.5 m seating-plan floor (the holding
-    # bands and queue lines), and the published SFM body-contact stiffness
-    # (jupedsim default body_force=1.2e5, friction=2.4e5) diverges on transient
-    # overlaps at the 0.01-0.02 s integration steps this adapter can afford:
-    # explicit Euler flings the contacting agents out through the geometry.
-    # The compliance is softened 20x for the queue scenarios only — the social
-    # and motive forces are untouched, so the queueing/balking/walking semantics
-    # are unchanged — while Disperse and Evacuation keep the published defaults
-    # so their results stay comparable with earlier runs.
-    if scenario in ("Arrival & Settling", "Circulation & Activity"):
-        model = jps.SocialForceModel(body_force=6000, friction=12000)
+    # bands and queue lines), so they use a moderated stiffness (20k / 12k) at
+    # dt=0.01s to prevent overlap compression while remaining stable;
+    # Evacuation keeps the published defaults.
+    if scenario == "Arrival & Settling":
+        model = jps.SocialForceModel(body_force=8000, friction=12000)
     else:
         model = jps.SocialForceModel()
     sim = jps.Simulation(
         model=model,
-        geometry=walkable,
+        geometry=sim_walkable,
         trajectory_writer=writer,
         dt=dt_internal,
     )
     exit_ids, routing_exit_centers, blocked_exits, geometry_warnings = _build_exit_stages(
-        sim, exit_doors, w, h, walkable)
+        sim, exit_doors, w, h, walkable, exterior=is_evac)
     if scenario == "Arrival & Settling":
         entrance = next((d for d in doors if d.get("type") == "entrance"), doors[0])
         if entrance in blocked_exits:
@@ -541,10 +573,22 @@ def _simulate(inputs, config):
     seed = config.get("seed", DEFAULT_SEED)
     tracker = {}          # agent_id -> per-agent journey bookkeeping (see scenario setup)
     static_seated = []    # positions of occupants that stay put for the whole run
+    static_fallback = []  # fallback positions when a static seated agent cannot enter sim
     queues = []           # queue configs: {stage, service, post_jid, post_sid, ...}
     pending_departures = []  # (release tick, index, journey, stage, position, record)
+    seat_journeys = {}    # (round(x,2), round(y,2)) -> (jid, sid)
 
     next_uid = 0
+
+    def _seat_journey(pos):
+        key = (round(pos[0], 2), round(pos[1], 2))
+        cached = seat_journeys.get(key)
+        if cached is not None:
+            return cached
+        sid = sim.add_waypoint_stage(pos, 0.25)
+        jid = sim.add_journey(jps.JourneyDescription([sid]))
+        seat_journeys[key] = (jid, sid)
+        return jid, sid
 
     def add_agent(jid, sid, pos):
         nonlocal next_speed, next_uid
@@ -552,6 +596,7 @@ def _simulate(inputs, config):
             journey_id=jid, stage_id=sid, position=pos,
             desired_speed=next_speed, radius=AGENT_RADIUS,
             agent_scale=2000 * config.get("personal_space_scale", 1),
+            force_distance=0.08,
         ))
         writer.agent_uid_by_jps_id[aid] = next_uid
         next_uid += 1
@@ -570,7 +615,7 @@ def _simulate(inputs, config):
         for dx, dy in ((0.0, 0.0), *NUDGE_OFFSETS):
             candidate = (
                 pos if (dx == 0.0 and dy == 0.0)
-                else _project((pos[0] + dx, pos[1] + dy), walkable, holes, w, h)
+                else _project((pos[0] + dx, pos[1] + dy), routing_walkable, holes, w, h)
             )
             try:
                 return add_agent(jid, sid, candidate)
@@ -579,16 +624,31 @@ def _simulate(inputs, config):
         return None
 
     def sit_out(pos):
-        """An occupant that takes no part in this phase: never enters the core."""
+        """An occupant that takes no part in this phase: stays anchored in sim
+        as a zero-speed high-mass agent so walkers steer around occupied seats."""
+        nonlocal next_uid
         static_seated.append(pos)
-        writer.seat(pos[0], pos[1])
+        try:
+            jid, sid = _seat_journey(pos)
+            aid = sim.add_agent(jps.SocialForceModelAgentParameters(
+                journey_id=jid, stage_id=sid, position=pos,
+                desired_speed=0.0, radius=0.12, mass=50000.0,
+                agent_scale=60 * config.get("personal_space_scale", 1),
+                force_distance=0.05,
+            ))
+            writer.agent_uid_by_jps_id[aid] = next_uid
+            next_uid += 1
+            writer.seated_jps_ids.add(aid)
+        except RuntimeError:
+            static_fallback.append(pos)
+            writer.seat(pos[0], pos[1])
 
     # ----------------------------------------------------------------- seating
     # Occupants sit in the seats their placed assets declare; whatever the
     # seating plan cannot hold stands instead, spread by the seeded jupedsim
     # packer exactly as every occupant used to be.
     report("seating", requested_people=n)
-    seats = _build_seats(placements, walkable, holes, w, h)
+    seats = _build_seats(placements, routing_walkable, holes, w, h)
     seat_perm = seat_order(len(seats))
     overflow_n = max(0, n - len(seats))
     overflow_pos = []
@@ -602,7 +662,7 @@ def _simulate(inputs, config):
         validate_arrival_capacity(n, len(seats), len(overflow_pos))
     elif overflow_n:
         taken = [seats[seat_perm[i]] for i in range(min(n, len(seats)))]
-        overflow_pos = (_standing_positions(walkable, taken, overflow_n, seed)
+        overflow_pos = (_standing_positions(routing_walkable, taken, overflow_n, seed)
                         or [_grid_spawn(i, w, h) for i in range(overflow_n)])
 
     def seat_for(i):
@@ -611,7 +671,7 @@ def _simulate(inputs, config):
     def start_point(i, seat):
         if seat is not None:
             return seat
-        return _project(overflow_pos[i - len(seats)], walkable, holes, w, h)
+        return _project(overflow_pos[i - len(seats)], routing_walkable, holes, w, h)
 
     bucket_order = SCENARIO_BUCKETS[scenario]
 
@@ -638,23 +698,27 @@ def _simulate(inputs, config):
         # the layout (`sources["registration"] == "fallback"`): nobody queues
         # — guests walk directly to their assigned seat or standing spot.
         entrance = next((d for d in doors if d.get("type") == "entrance"), doors[0])
-        bx, by = opening_inside(entrance, w, h, 1.6)
-        # spawn 1.6 m inside the door (0.6 m inside point + 1.0 m inward shift):
-        # streaming right at the wall packs the doorway and SFM's soft walls
-        # can eject agents through the boundary under crowd pressure.
         if entry_space is None:
             raise SimulationGeometryError("The entrance has no body-clear route into the venue. Clear its approach.")
-        spawn_poly = box(bx - 1.0, by - 1.0, bx + 1.0, by + 1.0).intersection(entry_space)
-        # Keep alternate entry positions even for a small arriving population.
+        # Stage arriving guests outside the entrance (0.45 m..2.0 m outside)
+        # so they are visibly outside before walking through the doorway.
+        spawn_poly = exterior_entry_spawn_region(entrance, w, h).intersection(sim_walkable)
         slots = STREAM_SLOTS
         positions = None
         if not spawn_poly.is_empty:
             positions = _distribute(spawn_poly, slots, distance_to_polygon=0.15, seed=seed)
-        if positions is None:
-            positions = [_jitter_around((bx, by), i, w, h, spread=1.0) for i in range(slots)]
-        stream_positions = [p for p in positions if entry_space.covers(Point(p))]
+        if not positions:
+            cx, cy = opening_inside(entrance, w, h, -1.25)
+            nx, ny = entrance.get("normal") or (0.0, 1.0)
+            tx, ty = -ny, nx
+            positions = [
+                (cx + tx * dx + nx * dy, cy + ty * dx + ny * dy)
+                for dy in (-0.5, 0.0, 0.5)
+                for dx in (-0.2, 0.0, 0.2)
+            ]
+        stream_positions = [p for p in positions if sim_walkable.covers(Point(p))]
         if not stream_positions:
-            raise SimulationGeometryError("No clear arrival position fits inside the entrance. Clear its approach.")
+            raise SimulationGeometryError("No clear arrival position fits outside the entrance. Clear its approach.")
 
         def destination_for(i):
             seat = seat_for(i)
@@ -695,7 +759,7 @@ def _simulate(inputs, config):
             for idx, q_anchor in enumerate(assets["registration"]):
                 service = q_services[idx] if idx < len(q_services) else SERVICE_REGISTRATION
                 q_slots, post = _queue_slots(
-                    _project(q_anchor, walkable, holes, w, h), walkable, holes, w, h)
+                    _project(q_anchor, routing_walkable, holes, w, h), routing_walkable, holes, w, h)
                 qid = sim.add_queue_stage(q_slots)
                 post_sid = sim.add_waypoint_stage(post, 1.0)
                 post_jid = sim.add_journey(jps.JourneyDescription([post_sid]))
@@ -713,7 +777,7 @@ def _simulate(inputs, config):
             queue_tails = [q["slots"][0] for q in queues]
 
             for i in range(n):
-                hold_pt = _project(holding[i], walkable, holes, w, h)
+                hold_pt = _project(holding[i], routing_walkable, holes, w, h)
                 hold_sid = sim.add_waypoint_stage(hold_pt, ZONE_RADIUS)
                 hold_jid = sim.add_journey(jps.JourneyDescription([hold_sid]))
                 seat = seat_for(i)
@@ -933,15 +997,19 @@ def _simulate(inputs, config):
             if aid is not None:
                 tracker[aid] = rec
 
-    else:  # Disperse / Evacuation
-        # The exit share walks out through the nearest door — a casual
-        # end-of-event leaving in Disperse, an evacuation under threat in
-        # Evacuation — while `stay` sits the transition out and is reported as
-        # seated_static_count (in an evacuation, the "did not evacuate"
-        # safety finding).
+    else:  # Evacuation
+        # The exit share walks out through the nearest door — while `stay`
+        # sits the transition out and is reported as seated_static_count.
+        # When initial_positions from a prior Arrival & Settling run are
+        # provided, evacuees start from those settled coordinates.
+        initial_positions = config.get("initial_positions") or []
         for i in range(n):
             seat = seat_for(i)
-            pos = start_point(i, seat)
+            if i < len(initial_positions):
+                pos = _project((float(initial_positions[i][0]), float(initial_positions[i][1])),
+                               routing_walkable, holes, w, h)
+            else:
+                pos = _project(start_point(i, seat), routing_walkable, holes, w, h)
             if bucket_for(i) in ("seated", "stay"):
                 sit_out(pos)
                 continue
@@ -968,12 +1036,19 @@ def _simulate(inputs, config):
                     tracker[aid] = rec
 
     # ---------------------------------------------------------------- main loop
+    agents_start = list(sim.agents())
+    walking_start = [ag for ag in agents_start if ag.id not in writer.seated_jps_ids]
+    seated_start = [ag for ag in agents_start if ag.id in writer.seated_jps_ids]
     prepared_positions = ([stream_positions[i % len(stream_positions)] for i in range(n)]
                           if scenario == "Arrival & Settling" else
-                          [ag.position for ag in sim.agents()] + static_seated + list(writer.waiting.values()))
+                          [ag.position for ag in walking_start]
+                          + [ag.position for ag in seated_start]
+                          + static_fallback
+                          + list(writer.waiting.values()))
     prepared_frame = [round(coordinate, 2) for pos in prepared_positions for coordinate in pos]
     prepared_ids = (list(range(len(prepared_positions))) if scenario == "Arrival & Settling"
-                    else [writer.agent_uid_by_jps_id.get(ag.id, ag.id) for ag in sim.agents()]
+                    else [writer.agent_uid_by_jps_id.get(ag.id, ag.id) for ag in walking_start]
+                    + [writer.agent_uid_by_jps_id.get(ag.id, ag.id) for ag in seated_start]
                     + list(writer.static_ids)
                     + [writer.waiting_ids.get(k, f"w:{k}") for k in writer.waiting])
     max_crowd = 0
@@ -990,12 +1065,23 @@ def _simulate(inputs, config):
                               sum(bool(rec.get("ejected")) for rec in tracker.values()),
                               max(0, overflow_n - len(overflow_pos)))
 
+    def _stand_still(rec, agent_id):
+        """A standing arrival that reached its destination settles calmly."""
+        try:
+            ag = sim.agent(agent_id)
+            ag.model.desired_speed = 0.0
+            ag.model.mass = 50000.0
+            ag.model.radius = 0.15
+            ag.model.agent_scale = 150.0 * config.get("personal_space_scale", 1)
+            ag.model.force_distance = 0.05
+            ag.model.velocity = (0.0, 0.0)
+        except RuntimeError:
+            pass
+
     def _sit(rec, agent_id):
-        """An occupant that has finished its errand sits back down: it leaves the
-        jupedsim core (so it stops pushing the crowd and stops accumulating
-        density) and becomes a fixed point in the playback. `arrived_at` is
-        already set at this point, so the removal bookkeeping below correctly
-        leaves it alone instead of counting it as an evacuation."""
+        """An occupant that has finished its errand sits down: placed at its
+        exact chair coordinate in playback and removed from jupedsim so
+        latecomers can still reach inner seats around the same table."""
         seat = rec.get("seat")
         if seat is None or rec.get("seated"):
             return
@@ -1086,7 +1172,10 @@ def _simulate(inputs, config):
                 rec["post_done"] = True
                 if rec["arrived_at"] is None:
                     rec["arrived_at"] = t
-                _sit(rec, ag.id)
+                if rec.get("seat") is not None:
+                    _sit(rec, ag.id)
+                elif rec.get("standing_target"):
+                    _stand_still(rec, ag.id)
         elif scenario not in ("Evacuation", "Arrival & Settling") and (t - rec["wp_since"]) >= FORCED_AFTER:
             rec["post_done"] = True
             if rec["arrived_at"] is None:
@@ -1195,6 +1284,52 @@ def _simulate(inputs, config):
                 tracker[aid] = rec
                 next_i += 1
 
+        # Early lateral sidestepping for head-on walkers so they pass smoothly
+        # instead of bouncing nose-to-nose in aisles.
+        walkers_step = [ag for ag in sim.agents() if ag.id not in writer.seated_jps_ids]
+        if len(walkers_step) >= 2:
+            buckets_ss = {}
+            for ag in walkers_step:
+                key = (int(ag.position[0] // 1.6), int(ag.position[1] // 1.6))
+                buckets_ss.setdefault(key, []).append(ag)
+            for a in walkers_step:
+                va = a.model.velocity
+                sa = math.hypot(va[0], va[1])
+                if sa <= 0.35:
+                    continue
+                ax, ay = a.position
+                bx0, by0 = int(ax // 1.6), int(ay // 1.6)
+                for ox in (-1, 0, 1):
+                    for oy in (-1, 0, 1):
+                        for b in buckets_ss.get((bx0 + ox, by0 + oy), ()):
+                            if b.id <= a.id:
+                                continue
+                            dx = b.position[0] - ax
+                            dy = b.position[1] - ay
+                            d2 = dx * dx + dy * dy
+                            if not (0.25 < d2 < 2.25):
+                                continue
+                            vb = b.model.velocity
+                            sb = math.hypot(vb[0], vb[1])
+                            if sb <= 0.35:
+                                continue
+                            if (va[0] * vb[0] + va[1] * vb[1]) / (sa * sb) >= -0.55:
+                                continue
+                            if dx * (vb[0] - va[0]) + dy * (vb[1] - va[1]) >= -0.2:
+                                continue
+                            if abs(dx * va[1] - dy * va[0]) / sa >= 0.45:
+                                continue
+                            # Right-hand lateral nudge (0.22 m/s), clamped to desired_speed
+                            for ag_n, vx_n, vy_n, sp_n in ((a, va[0], va[1], sa), (b, vb[0], vb[1], sb)):
+                                nx_v = vx_n + (-vy_n / sp_n) * 0.22
+                                ny_v = vy_n + (vx_n / sp_n) * 0.22
+                                nsp = math.hypot(nx_v, ny_v)
+                                cap = ag_n.model.desired_speed or 1.3
+                                if nsp > cap:
+                                    nx_v *= cap / nsp
+                                    ny_v *= cap / nsp
+                                ag_n.model.velocity = (nx_v, ny_v)
+
         try:
             sim.iterate(iters_per_tick)
         except RuntimeError:
@@ -1206,7 +1341,7 @@ def _simulate(inputs, config):
             # crowd_reach_percent to a meaningless 100%.
             removed_one = False
             for ag in list(sim.agents()):
-                if not walkable.covers(Point(ag.position)):
+                if not sim_walkable.covers(Point(ag.position)):
                     rec = tracker.get(ag.id)
                     if rec is not None and rec["arrived_at"] is None:
                         rec["ejected"] = True
@@ -1262,6 +1397,19 @@ def _simulate(inputs, config):
             rec = tracker.get(ag.id)
             if rec is None:
                 continue
+            settling_seat = rec.get("settling_seat")
+            if settling_seat is not None:
+                if rec.get("settling_seat_since") is None:
+                    rec["settling_seat_since"] = t
+                if (
+                    math.hypot(ag.position[0] - settling_seat[0], ag.position[1] - settling_seat[1]) <= 0.22
+                    or (t - rec["settling_seat_since"]) >= 2.0
+                ):
+                    ag.model.desired_speed = 0.0
+                    ag.model.mass = 50000.0
+                    ag.model.velocity = (0.0, 0.0)
+                    rec.pop("settling_seat", None)
+                continue
             mode = rec.get("mode")
             if mode == "queue":
                 mode = _queue_step(ag, rec, t, q_enqueued, q_targeting)
@@ -1300,14 +1448,19 @@ def _simulate(inputs, config):
                         rec["arrived_at"] = t
                         if is_seat:
                             _sit(rec, ag.id)
+                        elif rec.get("standing_target"):
+                            _stand_still(rec, ag.id)
             if rec["arrived_at"] is None and scenario not in ("Evacuation", "Arrival & Settling") \
                     and (t - rec["wp_since"]) >= FORCED_AFTER:
                 rec["arrived_at"] = t  # jammed agents are part of the crowd in reality
                 if rec.get("seat_target"):
                     _sit(rec, ag.id)
 
+        walkers_now = [ag for ag in agents_now if ag.id not in writer.seated_jps_ids]
+        seated_jps_count = len(agents_now) - len(walkers_now)
+
         # peak crowd within the primary zone (every logic tick)
-        cnt = sum(1 for ag in agents_now
+        cnt = sum(1 for ag in walkers_now
                   if _centers_dist2(ag.position[0], ag.position[1], primary_centers)
                   <= ZONE_CROWD_RADIUS ** 2)
         if cnt > max_crowd:
@@ -1315,8 +1468,8 @@ def _simulate(inputs, config):
 
         # crowd snapshot every 5 s of sim time
         if tick % 50 == 0:
-            per_minute.append(_snapshot(agents_now, anchors, assets, exit_centers, t,
-                                        seated=len(writer.static) // 2 + len(writer.waiting)))
+            per_minute.append(_snapshot(walkers_now, anchors, assets, exit_centers, t,
+                                        seated=seated_jps_count + len(writer.static) // 2 + len(writer.waiting)))
             if scenario == "Arrival & Settling":
                 per_minute[-1]["arrival"] = arrival_state()
 
@@ -1325,11 +1478,11 @@ def _simulate(inputs, config):
             writer.double_stride()
 
         pending_stream = (scenario == "Arrival & Settling" and next_i < n) or bool(pending_departures)
-        if not pending_stream and sim.agent_count() == 0:
+        if not pending_stream and len(walkers_now) == 0:
             break
         # A run is over once every participant has resolved (arrived, or
         # ejected as a run failure). Evacuation's `stay` share never enters
-        # the core, so `sim.agent_count() == 0` ends it above.
+        # the core, so `len(walkers_now) == 0` ends it above.
         if not is_evac and not pending_stream and all(
                 (rec["arrived_at"] is not None or rec.get("ejected"))
                 and rec.get("post_done", True) for rec in tracker.values()):
@@ -1338,9 +1491,13 @@ def _simulate(inputs, config):
     sim_seconds = tick * DT
     if not writer.frames or writer.frame_ticks[-1] < tick:
         agents_end = list(sim.agents())
-        frame = [round(coordinate, 2) for ag in agents_end for coordinate in ag.position]
-        f_ids = [writer.agent_uid_by_jps_id.get(ag.id, ag.id) for ag in agents_end]
+        walking_end = [ag for ag in agents_end if ag.id not in writer.seated_jps_ids]
+        seated_end = [ag for ag in agents_end if ag.id in writer.seated_jps_ids]
+        frame = [round(coordinate, 2) for ag in walking_end for coordinate in ag.position]
+        f_ids = [writer.agent_uid_by_jps_id.get(ag.id, ag.id) for ag in walking_end]
         writer.walking_lens.append(len(frame))
+        frame += [round(coordinate, 2) for ag in seated_end for coordinate in ag.position]
+        f_ids += [writer.agent_uid_by_jps_id.get(ag.id, ag.id) for ag in seated_end]
         frame += writer.static
         f_ids += writer.static_ids
         for key, pos in writer.waiting.items():
@@ -1350,8 +1507,11 @@ def _simulate(inputs, config):
         writer.frame_ids.append(f_ids)
         writer.frame_ticks.append(tick)
     if not per_minute or per_minute[-1]["t"] < sim_seconds:
-        per_minute.append(_snapshot(list(sim.agents()), anchors, assets, exit_centers,
-                                    sim_seconds, seated=len(writer.static) // 2 + len(writer.waiting)))
+        agents_final = list(sim.agents())
+        walkers_final = [ag for ag in agents_final if ag.id not in writer.seated_jps_ids]
+        seated_final = len(agents_final) - len(walkers_final)
+        per_minute.append(_snapshot(walkers_final, anchors, assets, exit_centers,
+                                    sim_seconds, seated=seated_final + len(writer.static) // 2 + len(writer.waiting)))
     if scenario == "Arrival & Settling" and per_minute:
         per_minute[-1]["arrival"] = arrival_state()
 
@@ -1482,12 +1642,13 @@ def run_simulation(inputs, config):
     scenario = resolve_scenario(config.get("phase"))
     return qualify_result(_simulate(inputs, config), inputs, config,
                           engine=ENGINE_NAME, parameters={
-                              "dt_s": 0.01 if scenario in ("Evacuation", "Arrival & Settling") else 0.02,
+                              "dt_s": 0.01,
                               "seed": config.get("seed", DEFAULT_SEED), "base_speed_m_s": V0,
                               "speed_std_mps": config.get("speed_std_mps", 0),
                               "personal_space_scale": config.get("personal_space_scale", 1),
                               "placement_sampler": "seeded-vectorized-v1",
-                               "max_duration_s": run_horizon_s(config),
-                              "body_force": 6000 if scenario in ("Arrival & Settling", "Circulation & Activity") else 120000,
-                              "friction": 12000 if scenario in ("Arrival & Settling", "Circulation & Activity") else 240000,
+                              "max_duration_s": run_horizon_s(config),
+                              "force_distance": 0.08,
+                              "body_force": 8000 if scenario == "Arrival & Settling" else 120000,
+                              "friction": 12000 if scenario == "Arrival & Settling" else 240000,
                           })

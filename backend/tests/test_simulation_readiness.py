@@ -44,7 +44,7 @@ def test_blocked_arrival_identifies_the_door_asset_and_recovery_without_moving_i
     assert inputs == INPUTS
 
 
-@pytest.mark.parametrize("phase", ["Circulation & Activity", "Disperse", "Evacuation"])
+@pytest.mark.parametrize("phase", ["Evacuation"])
 def test_other_scenarios_stay_available_and_explain_the_lost_exit(phase):
     readiness = scenarios(INPUTS)[phase]
     assert readiness["ready"] is True

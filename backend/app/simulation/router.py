@@ -39,7 +39,7 @@ from app.simulation.engine import (DWELL_DEFAULT, LEGACY_PHASE_ALIASES, SCENARIO
                                   run_simulation as run_simulation_builtin)
 from app.simulation.flow_canvas import layout_from_inputs
 from app.simulation.flow_export import build_flow_csv, build_flow_pdf
-from app.simulation.storage import STORAGE_DIR, load_run_payload
+from app.simulation.storage import STORAGE_DIR, encode_timesteps, load_run_payload
 from app.simulation.quality import SimulationGeometryError
 from app.simulation.readiness import layout_readiness
 from app.simulation.event_config import MAX_SIMULATED_PEOPLE, run_horizon_s
@@ -61,12 +61,6 @@ ASSET_GATED_ZONES = ("food", "booth", "stage")
 SCENARIO_NOTES = {
     "Arrival & Settling": (
         "People enter over the configured period, check in where a desk is placed, then move to a seat or standing position."
-    ),
-    "Circulation & Activity": (
-        "Assign people to placed activities; everyone else remains at their seat or standing position."
-    ),
-    "Disperse": (
-        "Casual end-of-event leaving. No RSET; people still inside are not a safety finding."
     ),
     "Evacuation": (
         "All people are instructed to leave after the assumed pre-movement delay. Full RSET and ASET are not measured."
@@ -309,15 +303,6 @@ def _asset_effects(placements):
         elif role == "queue" and zone == "registration":
             scenarios = ["Arrival & Settling"]
             action = f"Arriving people use the nearest check-in queue; one person is served every {behavior['service_s']:g} seconds. Overflow waits nearby and may skip service."
-        elif role == "queue" and zone == "food":
-            scenarios = ["Circulation & Activity"]
-            action = f"Visitors assigned to the service group use the nearest queue; one person is served here every {behavior['service_s']:g} seconds. Overflow waits nearby and may skip service."
-        elif role == "dwell" and zone == "booth":
-            scenarios = ["Circulation & Activity"]
-            action = f"Visitors assigned to the browsing group tour its stops and wait {behavior['dwell_s']:g} seconds at this one."
-        elif role == "attract" and zone == "stage":
-            scenarios = ["Circulation & Activity"]
-            action = "Visitors assigned to the gathering group move to the nearest gathering point."
         else:
             action = "No visitor destination or seats are added."
         effects.append({
@@ -402,32 +387,6 @@ def _build_capabilities(inputs: dict) -> dict:
             ],
         },
         {
-            "name": "Circulation & Activity",
-            "note": SCENARIO_NOTES["Circulation & Activity"],
-            "keys": [
-                zone_key("food", "food", ACTIVITY_LABELS["food"], gated=True,
-                         service_s=behavior_value("food", "queue", "service_s",
-                                                  SERVICE_FOOD)),
-                zone_key("booth", "booth", ACTIVITY_LABELS["booth"], gated=True,
-                         dwell_s=behavior_value("booth", "dwell", "dwell_s",
-                                                DWELL_DEFAULT)),
-                zone_key("stage", "stage", ACTIVITY_LABELS["stage"], gated=True),
-                zone_key("comfort", "comfort", ACTIVITY_LABELS["comfort"]),
-                exit_key("Leave the venue"),
-                {"key": "seated", "label": ACTIVITY_LABELS["seated"],
-                 "available": True, "residual": True},
-            ],
-        },
-        {
-            "name": "Disperse",
-            "note": SCENARIO_NOTES["Disperse"],
-            "keys": [
-                exit_key("Leave the venue"),
-                {"key": "stay", "label": ACTIVITY_LABELS["stay"],
-                 "available": True, "residual": True},
-            ],
-        },
-        {
             "name": "Evacuation",
             "note": SCENARIO_NOTES["Evacuation"],
             "keys": [
@@ -461,24 +420,12 @@ def _build_capabilities(inputs: dict) -> dict:
         scenario["readiness"] = readiness[scenario["name"]]
 
     effects = _asset_effects(placements)
-    activity_groups = []
-    for zone, role, label, routing in (
-        ("food", "queue", "Service points", "Visitors use the nearest service point."),
-        ("booth", "dwell", "Browsing stops", "Visitors tour the placed browsing stops."),
-        ("stage", "attract", "Gathering points", "Visitors move to the nearest gathering point."),
-    ):
-        group_assets = [{"id": effect["id"], "name": effect["name"]} for effect in effects
-                        if effect["zone"] == zone and effect["role"] == role]
-        if group_assets:
-            activity_groups.append({"key": zone, "label": label, "routing": routing,
-                                    "assets": group_assets})
-
     rects = [(float(p["x"]), float(p["y"]), float(p["w"]), float(p["h"]),
               float(p.get("rotation") or 0)) for p in placements]
     return {
         "scenarios": scenarios,
         "asset_effects": effects,
-        "activity_groups": activity_groups,
+        "activity_groups": [],
         "seat_capacity": len(build_seats(placements, width, height, rects)),
         "occupancy": int(inputs.get("occupancy") or 0),
         "max_simulated_people": MAX_SIMULATED_PEOPLE,
@@ -580,56 +527,37 @@ async def _prepare_simulation(
 
     timing_fields = {
         "Sim_ArrivalWindowS": (data.Sim_ArrivalWindowS, "Arrival & Settling"),
-        "Sim_DepartureWindowS": (data.Sim_DepartureWindowS, "Disperse"),
         "Sim_PreMovementDelayS": (data.Sim_PreMovementDelayS, "Evacuation"),
     }
     for label, (value, allowed_scenario) in timing_fields.items():
         if value is not None and scenario != allowed_scenario:
             raise HTTPException(status_code=422, detail=f"{label} only applies to {allowed_scenario}.")
 
-    if data.Sim_ActivityCounts is not None:
-        if scenario != "Circulation & Activity" or dist:
-            raise HTTPException(status_code=422, detail="Activity counts require Circulation & Activity without percentage distribution.")
-        allowed = ("food", "booth", "stage")
-        counts = data.Sim_ActivityCounts
-        if any(key not in allowed or isinstance(value, bool) or not isinstance(value, int) or value < 0
-               for key, value in counts.items()):
-            raise HTTPException(status_code=422, detail="Activity counts must be non-negative whole people for placed food, booth, or stage assets.")
-        if sum(counts.values()) > population:
-            raise HTTPException(status_code=422, detail="Activity counts cannot exceed the number of people in the run.")
-        available = {key["key"] for key in
-                     next(s for s in _build_capabilities(inputs)["scenarios"] if s["name"] == scenario)["keys"]
-                     if key.get("available")}
-        if any(value and key not in available for key, value in counts.items()):
-            raise HTTPException(status_code=422, detail="An activity with people assigned needs a placed asset for that activity.")
-        if population:
-            dist = {key: 100.0 * counts.get(key, 0) / population for key in allowed}
-            dist["seated"] = 100.0 * (population - sum(counts.values())) / population
-    if data.Sim_DepartingCount is not None:
-        if scenario != "Disperse" or dist:
-            raise HTTPException(status_code=422, detail="Departing count requires Disperse without percentage distribution.")
-        if data.Sim_DepartingCount > population:
-            raise HTTPException(status_code=422, detail="Departing count cannot exceed the number of people in the run.")
-        if population:
-            dist = {"exit": 100.0 * data.Sim_DepartingCount / population,
-                    "stay": 100.0 * (population - data.Sim_DepartingCount) / population}
-
     selected = next(s for s in _build_capabilities(inputs)["scenarios"] if s["name"] == scenario)
     if not selected["readiness"]["ready"]:
         raise HTTPException(status_code=422, detail=" ".join(
             f"{issue['message']} {issue['action']}" for issue in selected["readiness"]["blockers"]))
+
+    initial_positions = None
+    if scenario == "Evacuation":
+        if data.Sim_InitialPositions:
+            initial_positions = [
+                [float(p[0]), float(p[1])]
+                for p in data.Sim_InitialPositions
+                if isinstance(p, (list, tuple)) and len(p) >= 2
+            ]
+        else:
+            initial_positions = await _latest_arrival_positions(proj_id, inputs, db)
 
     config = {
         "phase": scenario,
         "zone_distribution": dist,
         "speed_multiplier": mult,
         "spawn_points": data.Sim_SpawnPoints or [],
+        "initial_positions": initial_positions or None,
         "arrival_window_s": data.Sim_ArrivalWindowS,
-        "departure_window_s": data.Sim_DepartureWindowS,
         "pre_movement_delay_s": data.Sim_PreMovementDelayS,
         "desired_speed_mps": data.Sim_DesiredSpeedMps,
-        "activity_counts": data.Sim_ActivityCounts,
-        "departing_count": data.Sim_DepartingCount,
         "seed": data.Sim_Seed,
         "trial_count": data.Sim_TrialCount,
         "speed_std_mps": data.Sim_SpeedStdMps,
@@ -772,7 +700,11 @@ async def _persist_simulation(proj_id, inputs, config, result, project, db):
         "layout_signature": sig,
         "layout_signature_version": 2,
     }
-    far.Far_Payload = {k: v for k, v in payload.items() if k != "timesteps"}
+    db_payload = {k: v for k, v in payload.items() if k != "timesteps"}
+    timesteps_gz = await anyio.to_thread.run_sync(encode_timesteps, payload.get("timesteps"))
+    if timesteps_gz is not None:
+        db_payload["timesteps_gz"] = timesteps_gz
+    far.Far_Payload = db_payload
     await anyio.to_thread.run_sync(lambda: write_json(STORAGE_DIR / f"run_{run.Sim_ID}.json", payload))
     await db.commit()
 
@@ -954,18 +886,52 @@ async def _get_far(run_id, db, user_id):
     return far
 
 
-def _load_payload(run_id, fallback=None):
+def _load_payload(run_id, fallback=None, *, include_timesteps=True):
     """Load the stored engine payload for a run (or DB fallback)."""
-    return load_run_payload(run_id, fallback=fallback)
+    return load_run_payload(run_id, fallback=fallback, include_timesteps=include_timesteps)
 
 
-def _load_payload_for_far(run_id, far):
+async def _latest_arrival_positions(proj_id: int, inputs: dict, db):
+    """Return final [x, y] coordinates from the latest non-stale Arrival & Settling run."""
+    if not hasattr(db, "execute"):
+        return None
+    try:
+        res = await db.execute(
+            select(SimulationRun, FlowAnalyticsReport)
+            .join(FlowAnalyticsReport, FlowAnalyticsReport.Sim_ID == SimulationRun.Sim_ID)
+            .where(
+                SimulationRun.Proj_ID == proj_id,
+                SimulationRun.Sim_EventPhase == "Arrival & Settling",
+            )
+            .order_by(SimulationRun.Sim_RunAt.desc(), SimulationRun.Sim_ID.desc())
+            .limit(1)
+        )
+        row = res.first()
+        if not row:
+            return None
+        sim_run, far = row
+        payload = await anyio.to_thread.run_sync(_load_payload_for_far, sim_run.Sim_ID, far, True)
+        if not payload or _is_run_stale(payload, inputs):
+            return None
+        frames = (payload.get("timesteps") or {}).get("frames") or []
+        if not frames or len(frames[-1]) < 2:
+            return None
+        last = frames[-1]
+        return [[float(last[i]), float(last[i + 1])] for i in range(0, len(last) - 1, 2)]
+    except Exception:
+        return None
+
+
+def _load_payload_for_far(run_id, far, include_timesteps=True):
     fallback = getattr(far, "Far_Payload", None)
     if fallback is not None:
         try:
-            return _load_payload(run_id, fallback)
+            return _load_payload(run_id, fallback, include_timesteps=include_timesteps)
         except TypeError:
-            return _load_payload(run_id)
+            try:
+                return _load_payload(run_id, fallback)
+            except TypeError:
+                return _load_payload(run_id)
     return _load_payload(run_id)
 
 
@@ -995,7 +961,7 @@ async def get_flow_analytics(
 ):
     """FlowAnalyticsReport + heatmap + chart series (+ timesteps for replay)."""
     far = await _get_far(run_id, db, current_user.User_ID)
-    payload = await anyio.to_thread.run_sync(_load_payload_for_far, run_id, far)
+    payload = await anyio.to_thread.run_sync(_load_payload_for_far, run_id, far, include_timesteps)
     metrics = payload.get("metrics", {})
     response = _far_to_response(far)
     owned_run = getattr(far, "_owned_run", None)

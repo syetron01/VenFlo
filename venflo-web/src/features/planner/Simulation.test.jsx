@@ -18,7 +18,7 @@ vi.mock('../../api/endpoints', async (importOriginal) => {
     canvasApi: { ...actual.canvasApi, listPlacements: vi.fn() },
     notificationApi: { ...actual.notificationApi, list: vi.fn().mockResolvedValue([]) },
     simulationApi: { ...actual.simulationApi, capabilities: vi.fn(), list: vi.fn(), create: vi.fn(),
-      latestJob: vi.fn(), job: vi.fn(), jobResult: vi.fn(), cancelJob: vi.fn() },
+      getAnalytics: vi.fn(), latestJob: vi.fn(), job: vi.fn(), jobResult: vi.fn(), cancelJob: vi.fn() },
   };
 });
 
@@ -59,46 +59,36 @@ async function enterArrivalSetup() {
 }
 
 describe('Simulation calibration', () => {
-  it('runs a smaller departure trial after clearing and retyping the project population', async () => {
-    simulationApi.capabilities.mockResolvedValue({ occupancy: 500,
-      scenarios: [{ name: 'Disperse', keys: [] }] });
-    simulationApi.create.mockResolvedValue({ run: { Sim_ID: 301 }, timesteps: { frames: [[1, 1]], dt: .1, stride: 10 } });
+  it('defaults to Arrival & Settling and passes settled positions into Evacuation', async () => {
+    simulationApi.capabilities.mockResolvedValue({
+      occupancy: 2,
+      scenarios: [{ name: 'Arrival & Settling', keys: [] }, { name: 'Evacuation', keys: [] }],
+    });
+    simulationApi.create.mockResolvedValue({
+      run: { Sim_ID: 301, Sim_EventPhase: 'Arrival & Settling' },
+      phase: 'Arrival & Settling',
+      metrics: { agent_count: 2 },
+      timesteps: { frames: [[4, 5, 8, 9]], frame_times: [1], dt: .1, stride: 10 },
+    });
     renderSimulation();
     const population = await screen.findByLabelText('People in this run');
-    await waitFor(() => expect(population).toHaveValue(500));
-    fireEvent.focus(population);
-    fireEvent.change(population, { target: { value: '' } });
-    expect(population).toHaveValue(null);
-    fireEvent.change(population, { target: { value: '5' } });
-    fireEvent.change(population, { target: { value: '50' } });
-    fireEvent.blur(population);
-    expect(screen.getByLabelText('People leaving')).toHaveValue(50);
-    fireEvent.change(screen.getByLabelText('Departure period (minutes)'), { target: { value: '2' } });
-    const run = screen.getByRole('button', { name: 'Run Simulation' });
-    expect(run).toBeEnabled();
-    fireEvent.click(run);
-    await waitFor(() => expect(simulationApi.create).toHaveBeenCalledWith(14, expect.objectContaining({
-      Sim_Occupancy: 50, Sim_DepartingCount: 50, Sim_DepartureWindowS: 120,
-    })));
-  });
+    await waitFor(() => expect(population).toHaveValue(2));
+    expect(screen.getByLabelText('Scenario')).toHaveValue('Arrival & Settling');
+    fireEvent.click(screen.getByRole('button', { name: 'Run Simulation' }));
+    await waitFor(() => expect(simulationApi.create).toHaveBeenCalledTimes(1));
 
-  it('keeps the activity mix when the user types a multi-digit smaller population', async () => {
-    simulationApi.capabilities.mockResolvedValue({ occupancy: 500,
-      activity_groups: [{ key: 'booth', label: 'Booth visitors', assets: [] }, { key: 'food', label: 'Food visitors', assets: [] }],
-      scenarios: [{ name: 'Circulation & Activity', keys: [{ key: 'booth', available: true }, { key: 'food', available: true }] }] });
-    renderSimulation();
-    const population = await screen.findByLabelText('People in this run');
-    await waitFor(() => expect(population).toHaveValue(500));
-    fireEvent.change(screen.getByLabelText('Booth visitors'), { target: { value: '300' } });
-    fireEvent.change(screen.getByLabelText('Food visitors'), { target: { value: '200' } });
-    fireEvent.focus(population);
-    fireEvent.change(population, { target: { value: '' } });
-    fireEvent.change(population, { target: { value: '5' } });
-    fireEvent.change(population, { target: { value: '50' } });
-    fireEvent.blur(population);
-    expect(screen.getByLabelText('Booth visitors')).toHaveValue(30);
-    expect(screen.getByLabelText('Food visitors')).toHaveValue(20);
-    expect(screen.getByRole('button', { name: 'Run Simulation' })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText('Scenario'), { target: { value: 'Evacuation' } });
+    expect(screen.getByTestId('simulation-crowd-count')).toHaveTextContent('2 settled from Arrival & Settling');
+    expect(screen.getByText(/Using 2 placed positions from Arrival & Settling/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Pre-movement delay (seconds)'), { target: { value: '30' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Run Simulation' }));
+    await waitFor(() => expect(simulationApi.create).toHaveBeenLastCalledWith(14, expect.objectContaining({
+      Sim_EventPhase: 'Evacuation', Sim_Occupancy: 2, Sim_PreMovementDelayS: 30,
+      Sim_InitialPositions: [[4, 5], [8, 9]],
+    })));
+    // Switching back to Arrival & Settling restores its prepared run without re-running.
+    fireEvent.change(screen.getByLabelText('Scenario'), { target: { value: 'Arrival & Settling' } });
+    expect(screen.getByTitle('Play')).toBeEnabled();
   });
 
   it('sends the chosen trial settings and observation source with a run', async () => {
@@ -287,37 +277,6 @@ describe('Simulation errors', () => {
     expect(screen.getByRole('button', {name: 'Run Simulation'})).toBeEnabled();
   });
 
-  it('explains a stationary run and captures a usable console debug report', async () => {
-    const logger = vi.spyOn(console, 'info').mockImplementation(() => {});
-    const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    simulationApi.capabilities.mockResolvedValue({occupancy: 3,
-      scenarios: [{name: 'Circulation & Activity', keys: []}], activity_groups: []});
-    const frame = [1, 1, 2, 2, 3, 3];
-    simulationApi.create.mockResolvedValue({run: {Sim_ID: 123, Sim_EventPhase: 'Circulation & Activity'},
-      phase: 'Circulation & Activity', engine: 'jupedsim-test',
-      metrics: {agent_count: 3, requested_occupancy: 3, participant_count: 0,
-        seated_static_count: 3, spawn_failed_count: 0},
-      timesteps: {prepared_frame: frame, frames: [frame, frame], frame_times: [0, 0.1], dt: 0.1, stride: 5}});
-    renderSimulation();
-    await screen.findByText(/No activity spots.*food\/bar stations/);
-    fireEvent.click(screen.getByRole('button', {name: 'Run Simulation'}));
-    expect(await screen.findByText('No visitors were assigned in this run')).toBeInTheDocument();
-    expect(screen.getByRole('link', {name: 'Open Layout Editor'})).toBeInTheDocument();
-    expect(screen.getByText(/All 3 people stayed at their seats or standing positions/)).toBeInTheDocument();
-    fireEvent.click(screen.getByTitle('Play'));
-    await waitFor(() => expect(screen.getByTitle('Play')).toBeEnabled());
-    const report = JSON.parse(window.VenFloSimulationDebug.report());
-    expect(report.projectId).toBe('14');
-    expect(report.events.some((event) => event.event === 'request.started' && event.config.Sim_Occupancy === 3)).toBe(true);
-    expect(report.events.some((event) => event.event === 'recording.no-participants' && event.stationaryPeople === 3)).toBe(true);
-    expect(report.events.some((event) => event.event === 'recording.received' && event.recording.identicalFrames)).toBe(true);
-    expect(report.events.some((event) => event.event === 'playback.finished')).toBe(true);
-    expect(JSON.parse(window.VenFloSimulationDebug.fullRecording()).frames).toEqual([frame, frame]);
-    expect(warnings).toHaveBeenCalledWith('[VenFlo Simulation] recording.no-participants', expect.any(Object));
-    logger.mockRestore();
-    warnings.mockRestore();
-  });
-
   it('reports invalid playback coordinates instead of starting a broken recording', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     simulationApi.create.mockResolvedValue({run: {Sim_ID: 124}, phase: 'Arrival & Settling',
@@ -332,39 +291,14 @@ describe('Simulation errors', () => {
     errors.mockRestore();
   });
 
-  it('assigns visitor counts to groups of placed assets', async () => {
-    simulationApi.capabilities.mockResolvedValue({
-      occupancy: 10,
-      scenarios: [{name: 'Circulation & Activity', keys: [
-        {key: 'food', label: 'Queue at the buffet', available: true},
-        {key: 'comfort', label: 'Go to the comfort room', available: true},
-      ]}],
-      activity_groups: [{key: 'food', label: 'Service points',
-        routing: 'Visitors use the nearest service point.',
-        assets: [{id: 1, name: 'Coffee counter'}, {id: 2, name: 'Lunch station'}]}],
-    });
-    simulationApi.create.mockRejectedValue(new Error('Test rejection'));
-    renderSimulation();
-    const input = await screen.findByLabelText('Service points');
-    expect(screen.getByText(/Coffee counter, Lunch station/)).toBeInTheDocument();
-    expect(screen.queryByText('Queue at the buffet')).toBeNull();
-    expect(screen.queryByText('Go to the comfort room')).toBeNull();
-    fireEvent.change(input, {target: {value: '4'}});
-    expect(screen.getByText(/6 remain at their seats or standing positions/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', {name: 'Run Simulation'}));
-    await waitFor(() => expect(simulationApi.create).toHaveBeenCalledWith(14, expect.objectContaining({
-      Sim_ActivityCounts: {food: 4}, Sim_Occupancy: 10,
-    })));
-  });
-
   it('explains active and footprint-only effects of placed assets', async () => {
     simulationApi.capabilities.mockResolvedValue({
       scenarios: [{name: 'Arrival & Settling', keys: []}],
       asset_effects: [
         {id: 10, name: 'Check-in counter', role: 'queue', activity_scenarios: ['Arrival & Settling'],
           activity_effect: 'Arriving people use the nearest check-in queue; one person is served every 10 seconds.'},
-        {id: 11, name: 'Display booth', role: 'dwell', activity_scenarios: ['Circulation & Activity'],
-          activity_effect: 'The selected booth share tours booths and waits 120 seconds at this stop.'},
+        {id: 11, name: 'Display booth', role: 'dwell', activity_scenarios: [],
+          activity_effect: 'No visitor destination or seats are added.'},
       ],
     });
     renderSimulation();
@@ -385,7 +319,7 @@ describe('Simulation errors', () => {
   });
 
   it('allows a scenario with a warning and explains its reduced exit availability', async () => {
-    simulationApi.capabilities.mockResolvedValue({scenarios: [{name: 'Circulation & Activity', keys: [],
+    simulationApi.capabilities.mockResolvedValue({scenarios: [{name: 'Evacuation', keys: [],
       readiness: {ready: true, blockers: [], warnings: [{...issue, code: 'blocked_exit', title: 'Exit unavailable',
         message: 'Fire Extinguisher Station blocks door d1. Attendees will use the other usable exits.'}], usable_exit_count: 1}}]});
     renderSimulation();
@@ -434,5 +368,94 @@ describe('Simulation errors', () => {
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
     expect(await screen.findByRole('alert')).toHaveTextContent('Activity anchors must lie inside the venue dimensions');
+  });
+
+  it('prompts for confirmation before rerunning after a simulation has already run', async () => {
+    simulationApi.create.mockResolvedValue({
+      run: { Sim_ID: 401, Sim_EventPhase: 'Arrival & Settling' },
+      phase: 'Arrival & Settling',
+      metrics: { agent_count: 10 },
+      timesteps: { prepared_frame: [1, 1], frames: [[2, 2]], frame_times: [0.2], dt: 0.1, stride: 2 },
+    });
+    renderSimulation();
+    await enterArrivalSetup();
+    const runButton = screen.getByRole('button', { name: 'Run Simulation' });
+    fireEvent.click(runButton);
+    await waitFor(() => expect(simulationApi.create).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTitle('Play')).toBeEnabled());
+
+    fireEvent.click(runButton);
+    expect(screen.getByRole('dialog')).toHaveTextContent('Run simulation again?');
+    expect(simulationApi.create).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(simulationApi.create).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(runButton);
+    fireEvent.click(screen.getByRole('button', { name: 'Run Again' }));
+    await waitFor(() => expect(simulationApi.create).toHaveBeenCalledTimes(2));
+  });
+
+  it('auto-restores the latest saved run on open and supports viewing and re-running from Run History', async () => {
+    simulationApi.capabilities.mockResolvedValue({
+      occupancy: 20,
+      scenarios: [{ name: 'Arrival & Settling', keys: [] }, { name: 'Evacuation', keys: [] }],
+    });
+    simulationApi.list.mockResolvedValue([
+      { Sim_ID: 502, Sim_EventPhase: 'Arrival & Settling', Sim_RunAt: '2026-12-06T03:00:00Z', has_analytics: true },
+      { Sim_ID: 501, Sim_EventPhase: 'Evacuation', Sim_RunAt: '2026-12-06T02:00:00Z', has_analytics: true },
+    ]);
+    simulationApi.getAnalytics.mockImplementation((runId) => Promise.resolve(
+      runId === 502
+        ? {
+          phase: 'Arrival & Settling',
+          stale: false,
+          agent_count: 2,
+          requested_occupancy: 2,
+          reproducibility: { config: { arrival_window_s: 300, desired_speed_mps: 1.3 } },
+          timesteps: { prepared_frame: [1, 1, 2, 2], frames: [[4, 5, 8, 9]], frame_times: [1], dt: 0.1, stride: 2 },
+        }
+        : {
+          phase: 'Evacuation',
+          stale: false,
+          agent_count: 15,
+          requested_occupancy: 15,
+          reproducibility: { config: { pre_movement_delay_s: 45, desired_speed_mps: 1.5 } },
+          timesteps: { prepared_frame: [3, 3], frames: [[6, 6]], frame_times: [1], dt: 0.1, stride: 2 },
+        }
+    ));
+    simulationApi.create.mockResolvedValue({
+      run: { Sim_ID: 503, Sim_EventPhase: 'Evacuation' },
+      phase: 'Evacuation',
+      metrics: { agent_count: 15 },
+      timesteps: { prepared_frame: [3, 3], frames: [[6, 6]], frame_times: [1], dt: 0.1, stride: 2 },
+    });
+
+    renderSimulation();
+    // Auto-restores run 502 (latest Arrival & Settling) on mount without running again.
+    await waitFor(() => expect(simulationApi.getAnalytics).toHaveBeenCalledWith(502, { includeTimesteps: true }));
+    await waitFor(() => expect(screen.getByTitle('Play')).toBeEnabled());
+    expect(simulationApi.create).not.toHaveBeenCalled();
+
+    // Open Run History drawer and load the earlier Evacuation run (501).
+    fireEvent.click(screen.getByRole('button', { name: /Run History/ }));
+    expect(screen.getByRole('dialog', { name: 'Run History' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View / Play' }));
+    await waitFor(() => expect(simulationApi.getAnalytics).toHaveBeenCalledWith(501, { includeTimesteps: true }));
+    expect(screen.queryByRole('dialog', { name: 'Run History' })).toBeNull();
+    expect(screen.getByLabelText('Scenario')).toHaveValue('Evacuation');
+
+    // Re-open Run History and click Re-run on Evacuation run (501): restores its settings and asks to confirm.
+    fireEvent.click(screen.getByRole('button', { name: /Run History/ }));
+    const rerunButtons = screen.getAllByRole('button', { name: 'Re-run' });
+    fireEvent.click(rerunButtons[1]);
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('Run simulation again?'));
+    expect(screen.getByLabelText('People in this run')).toHaveValue(15);
+    expect(screen.getByLabelText('Pre-movement delay (seconds)')).toHaveValue(45);
+    fireEvent.click(screen.getByRole('button', { name: 'Run Again' }));
+    await waitFor(() => expect(simulationApi.create).toHaveBeenCalledWith(14, expect.objectContaining({
+      Sim_EventPhase: 'Evacuation', Sim_Occupancy: 15, Sim_PreMovementDelayS: 45, Sim_DesiredSpeedMps: 1.5,
+    })));
   });
 });

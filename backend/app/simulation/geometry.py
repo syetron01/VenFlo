@@ -151,6 +151,9 @@ def body_clear_exit_connectivity(walkable, exit_regions, agent_radius=0.25, min_
     return {"connected": True, "reason": None, "trapped_count": 0, "location": None}
 
 
+EXTERIOR_DOOR_DEPTH = 2.0
+
+
 def _edge_region(door, near, far, trim):
     x0, y0, x1, y1 = door["segment"]
     length = math.hypot(x1 - x0, y1 - y0)
@@ -159,3 +162,47 @@ def _edge_region(door, near, far, trim):
     a, b = (x0 + ux * trim, y0 + uy * trim), (x1 - ux * trim, y1 - uy * trim)
     return Polygon([(a[0]+nx*near, a[1]+ny*near), (b[0]+nx*near, b[1]+ny*near),
                     (b[0]+nx*far, b[1]+ny*far), (a[0]+nx*far, a[1]+ny*far)])
+
+
+def door_exterior_apron(door, w, h, depth=EXTERIOR_DOOR_DEPTH + 0.3):
+    """Straight 2 m exterior corridor matching the full doorway width."""
+    if not door.get("segment") or not door.get("normal"):
+        from app.venue_geometry import enrich_opening
+        door = enrich_opening(door, w, h)
+    return _edge_region(door, -depth, 0.2, 0.0)
+
+
+def arrival_exterior_apron(door, w, h, depth=EXTERIOR_DOOR_DEPTH + 1.0, pad=1.0):
+    """Funnel-shaped exterior staging area that tapers smoothly to the doorway."""
+    if not door.get("segment") or not door.get("normal"):
+        from app.venue_geometry import enrich_opening
+        door = enrich_opening(door, w, h)
+    x0, y0, x1, y1 = door["segment"]
+    length = math.hypot(x1 - x0, y1 - y0)
+    ux, uy = (x1 - x0) / length, (y1 - y0) / length
+    nx, ny = door["normal"]
+    a_out = (x0 - ux * pad - nx * depth, y0 - uy * pad - ny * depth)
+    b_out = (x1 + ux * pad - nx * depth, y1 + uy * pad - ny * depth)
+    b_door = (x1, y1)
+    b_in = (x1 + nx * 0.2, y1 + ny * 0.2)
+    a_in = (x0 + nx * 0.2, y0 + ny * 0.2)
+    a_door = (x0, y0)
+    return Polygon([a_out, b_out, b_door, b_in, a_in, a_door]).buffer(0)
+
+
+def exterior_entry_spawn_region(door, w, h, depth=EXTERIOR_DOOR_DEPTH):
+    """Exterior staging zone 0.45 m..2.0 m outside the entrance inside the funnel."""
+    apron = arrival_exterior_apron(door, w, h, depth=depth + 0.3)
+    band = _edge_region(door, -(depth + 0.05), -0.5, -0.4)
+    return band.intersection(apron)
+
+
+def exterior_exit_stage_regions(door, w, h, interior_walkable, depth=EXTERIOR_DOOR_DEPTH, agent_radius=0.25):
+    """Check interior doorway clearance, then place exit stage 2 m outside."""
+    regions, obstructed = exit_stage_regions(door, w, h, interior_walkable, agent_radius)
+    if not regions:
+        return [], obstructed
+    if not door.get("segment") or not door.get("normal"):
+        from app.venue_geometry import enrich_opening
+        door = enrich_opening(door, w, h)
+    return [_edge_region(door, -(depth + 0.15), -(depth - 0.15), 0.05)], obstructed

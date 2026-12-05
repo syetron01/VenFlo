@@ -19,7 +19,7 @@ def layout_readiness(inputs, resolved, corners):
     h = max(float(inputs.get("height") or 15), 5)
     placements = simulation_placements(inputs)
     doors = [enrich_opening(d, w, h, inputs.get("boundary")) for d in resolved["exit_doors"]]
-    scenarios = ("Arrival & Settling", "Circulation & Activity", "Disperse", "Evacuation")
+    scenarios = ("Arrival & Settling", "Evacuation")
     try:
         walkable, _ = build_walkable_geometry(w, h, placements, corners, inputs.get("boundary"))
         door_states = []

@@ -66,4 +66,14 @@ describe('crowdRender', () => {
       }
     }
   });
+
+  it('deflects only the walker when passing a pinned stationary agent', () => {
+    const points = [3.65, 5.41, 3.6, 5.35];
+    const pinned = [0, 1];
+    separatePeople(points, 0.4, [], 4, pinned);
+    expect(points[2]).toBeCloseTo(3.6, 5);
+    expect(points[3]).toBeCloseTo(5.35, 5);
+    const d = Math.hypot(points[0] - points[2], points[1] - points[3]);
+    expect(d).toBeGreaterThanOrEqual(0.39);
+  });
 });

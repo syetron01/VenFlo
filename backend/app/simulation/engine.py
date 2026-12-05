@@ -72,7 +72,7 @@ from app.venue_geometry import opening_center, opening_inside, simulation_placem
 DT = 0.1                  # s per simulation tick
 MAX_STEPS = 3000          # Legacy five-minute baseline; configured timing extends the horizon.
                           # Agents still inside at the cap are reported as not evacuated.
-RECORD_STRIDE = 5         # record a playback frame every 0.5 s of sim time
+RECORD_STRIDE = 2         # record a playback frame every 0.2 s of sim time
 RECORD_BUDGET = 400_000   # max numbers across recorded frames before the stride doubles
 CELL = 1.0                # heatmap cell size (m)
 V0 = 1.3                  # desired walking speed (m/s); SFM literature ≈ 1.34
@@ -125,11 +125,9 @@ SQ5 = 2.2360679775        # onto a line and patience does not track position)
 # Generic event scenarios (asset-driven rework). The four names are stored
 # verbatim; the legacy conference phase names are read-time aliases, so old
 # runs and old clients keep resolving to the scenario that replaced them.
-SCENARIOS = ("Arrival & Settling", "Circulation & Activity", "Disperse", "Evacuation")
+SCENARIOS = ("Arrival & Settling", "Evacuation")
 LEGACY_PHASE_ALIASES = {
     "Registration": "Arrival & Settling",
-    "Lunch Break": "Circulation & Activity",
-    "Keynote Rush": "Circulation & Activity",
     "Event Close": "Evacuation",
 }
 DEFAULT_SCENARIO = "Evacuation"
@@ -192,15 +190,13 @@ BOOTH_ZONE_FALLBACK = (0.5, 0.5)   # booth anchor fallback as a fraction of w/h
 # Bottleneck / max-crowd tracking zone per scenario. Circulation & Activity
 # derives its primary from the largest participant bucket instead (see
 # `_primary_zone`).
-PRIMARY_ZONE = {"Arrival & Settling": "registration", "Disperse": "exit", "Evacuation": "exit"}
+PRIMARY_ZONE = {"Arrival & Settling": "registration", "Evacuation": "exit"}
 
 # Sim_ZoneDistribution keys per scenario. The distribution is always a
 # destination/participation split of the occupants; it never decides where
 # anybody starts (origins come from the seating plan).
 SCENARIO_BUCKETS = {
     "Arrival & Settling": ("queue",),
-    "Circulation & Activity": ("food", "booth", "stage", "comfort", "exit", "seated"),
-    "Disperse": ("exit", "stay"),
     "Evacuation": ("exit", "stay"),
 }
 
@@ -1079,39 +1075,48 @@ def _step_agent(ag, w, h, speed, v_max, wall_segs, rects, buckets, exit_doors, t
                 ly = rh / 2.0 + 0.05
             nx, ny = cx + lx * c - ly * s, cy + lx * s + ly * c
 
-    # --- wall clamp (the wall a door waypoint sits on is exempt within its span)
+    # --- wall clamp (the wall a door waypoint sits on is exempt within its span,
+    # and agents outside an entrance/exit may travel up to 2 m outside)
     exempt = None
     if wp[2] is not None:
         door = exit_doors[wp[2]]
         cx, cy = _door_center(door, w, h)
         wall = door.get("wall", "bottom")
         along = abs(ny - cy) if wall in ("left", "right") else abs(nx - cx)
-        if along <= door["width"] / 2 + 0.2:
+        if along <= door["width"] / 2 + 0.25:
             exempt = wall
+    elif nx < 0.0 or nx > w or ny < 0.0 or ny > h:
+        for door in exit_doors:
+            cx, cy = _door_center(door, w, h)
+            wall = door.get("wall", "bottom")
+            along = abs(ny - cy) if wall in ("left", "right") else abs(nx - cx)
+            if along <= door["width"] / 2 + 0.5:
+                exempt = wall
+                break
     lo_x, hi_x = WALL_MARGIN, w - WALL_MARGIN
     lo_y, hi_y = WALL_MARGIN, h - WALL_MARGIN
     if exempt == "bottom":
-        hi_y = h
+        hi_y = h + 2.0
     elif exempt == "top":
-        lo_y = 0.0
+        lo_y = -2.0
     elif exempt == "left":
-        lo_x = 0.0
+        lo_x = -2.0
     elif exempt == "right":
-        hi_x = w
+        hi_x = w + 2.0
     ag.x, ag.y = min(max(nx, lo_x), hi_x), min(max(ny, lo_y), hi_y)
 
-    # --- door crossing → evacuated
+    # --- door crossing → evacuated (2 m outside the doorway)
     if wp[2] is not None:
         door = exit_doors[wp[2]]
         cx, cy = _door_center(door, w, h)
         wall = door.get("wall", "bottom")
         along = abs(ag.y - cy) if wall in ("left", "right") else abs(ag.x - cx)
-        if along <= door["width"] / 2 + 0.25:
+        if along <= door["width"] / 2 + 0.35:
             beyond = {
-                "bottom": ag.y >= h - 0.15,
-                "top": ag.y <= 0.15,
-                "left": ag.x <= 0.15,
-                "right": ag.x >= w - 0.15,
+                "bottom": ag.y >= h + 1.85,
+                "top": ag.y <= -1.85,
+                "left": ag.x <= -1.85,
+                "right": ag.x >= w + 1.85,
             }[wall]
             if beyond:
                 ag.exited = True
@@ -1321,7 +1326,15 @@ def _simulate(inputs, config):
         # attendees walk to their own seat or separate standing destination.
         # No check-in point in the layout (source fallback): nobody queues -
         # guests walk directly to their seat or standing spot.
-        bx, by = entrance
+        entrance_door = next((d for d in doors if d.get("type") == "entrance"), doors[0])
+        bx, by = opening_inside(entrance_door, w, h, -1.25)
+        ent_nx, ent_ny = entrance_door.get("normal") or {"top": (0, 1), "bottom": (0, -1), "left": (1, 0), "right": (-1, 0)}[entrance_door.get("wall", "bottom")]
+        ent_tx, ent_ty = -ent_ny, ent_nx
+        def _outside_spawn(idx):
+            off_along = ((idx + 1) * SQ2 % 1.0 - 0.5) * max(0.8, entrance_door.get("width", 1.2))
+            off_depth = ((idx + 1) * SQ3 % 1.0 - 0.5) * 1.4  # spans -0.55 m..-1.95 m outside
+            return (bx + ent_tx * off_along + ent_nx * off_depth,
+                    by + ent_ty * off_along + ent_ny * off_depth)
         def arrival_destination(i):
             seat = seat_for(i)
             if seat is not None:
@@ -1332,7 +1345,7 @@ def _simulate(inputs, config):
 
         if sources.get("registration") == "fallback":
             for i in range(n):
-                tx, ty = _jitter_around((bx, by), i, w, h, spread=0.6)
+                tx, ty = _outside_spawn(i)
                 seat = seat_for(i)
                 target = arrival_destination(i)
                 if target is None:
@@ -1365,7 +1378,7 @@ def _simulate(inputs, config):
                 destination = arrival_destination(i)
                 if destination is None:
                     continue
-                tx, ty = _jitter_around((bx, by), i, w, h, spread=0.6)
+                tx, ty = _outside_spawn(i)
                 qi = assign_nearest((tx, ty), [q["slots"][0] for q in queues])
                 ag = _Agent(tx, ty, [(*queues[qi]["slots"][0], None, "registration")],
                             patience=_patience_factor(i))
@@ -1414,6 +1427,7 @@ def _simulate(inputs, config):
                 bx, by = anchors["booth"]
                 booth_rows.append((bx, by, DWELL_DEFAULT))
 
+        initial_positions = config.get("initial_positions") or [] if scenario == "Evacuation" else []
         order = SCENARIO_BUCKETS[scenario]
         for i in range(n):
             # bucket assignment: the distribution splits occupants by what they
@@ -1425,7 +1439,12 @@ def _simulate(inputs, config):
                     bucket = key
                     break
             seat = seat_for(i)
-            x, y = start_point(i, seat)
+            if i < len(initial_positions):
+                x, y = _project_out_of_rect(
+                    (float(initial_positions[i][0]), float(initial_positions[i][1])),
+                    rects, w, h)
+            else:
+                x, y = start_point(i, seat)
             # `stay` is the canonical key for the stay-put share; `seated` is
             # its legacy synonym (old Lunch/Keynote payloads).
             passive = bucket in ("seated", "stay")
@@ -1460,9 +1479,10 @@ def _simulate(inputs, config):
                 else:  # exit
                     ex, ey, ei = _nearest_exit(x, y, exit_centers)
                     wps = [(ex, ey, ei, "exit")]
-            else:  # Disperse / Evacuation: leave through the nearest exit door
+            else:  # Evacuation: walk through the nearest exit door and 2 m outside
                 ex, ey, ei = _nearest_exit(x, y, exit_centers)
-                wps = [(ex, ey, ei, "exit")]
+                ox, oy = opening_inside(exit_doors[ei], w, h, -2.0)
+                wps = [(ox, oy, ei, "exit")]
 
             ag = _Agent(x, y, wps or [(x, y, None, "seat")],
                         patience=_patience_factor(i), holds=holds)

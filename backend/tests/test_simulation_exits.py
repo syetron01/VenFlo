@@ -91,3 +91,27 @@ def test_door_proximity_does_not_count_as_reaching_an_exit_stage(monkeypatch):
     assert result["metrics"]["exited_count"] == 0
     assert result["metrics"]["not_evacuated_count"] == 1
     assert result["metrics"]["evacuation_complete"] is False
+
+
+def test_evacuees_route_around_obstacle_with_sub_body_wall_gap():
+    # A stage 0.21 m from the right wall leaves a gap narrower than a 0.50 m
+    # body diameter; evacuees below it must route around the stage, not stall.
+    inputs = {
+        "width": 11.6, "height": 13.0, "occupancy": 4,
+        "doors": [
+            {"id": "d_exit", "wall": "right", "position": 2.5, "width": 1.0, "type": "exit"},
+            {"id": "d_entry", "wall": "left", "position": 6.5, "width": 1.8, "type": "entrance"},
+        ],
+        "placements": [
+            {"id": 833, "x": 9.793, "y": 4.349, "w": 1.6, "h": 4.5, "rotation": 0,
+             "name": "STAGE", "seats": 0, "role": "barrier"},
+        ],
+    }
+    result = adapter.run_simulation(inputs, {
+        **CONFIG,
+        "initial_positions": [[10.2, 9.3], [10.8, 9.3], [10.2, 10.0], [10.8, 10.0]],
+        "seed": 42,
+    })
+    assert result["metrics"]["exited_count"] == 4
+    assert result["metrics"]["not_evacuated_count"] == 0
+    assert result["metrics"]["evacuation_complete"] is True

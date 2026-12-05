@@ -415,16 +415,17 @@ class ViolationOut(BaseModel):
 # ============================================================================
 class SimulationCreate(BaseModel):
     """Run request. Sim_EventPhase accepts the canonical scenario names
-    (Arrival & Settling, Circulation & Activity, Disperse, Evacuation) and the
-    legacy conference phase names, which the router maps to the scenario that
-    replaced them. Sim_ZoneDistribution keys are scenario-specific: only the
-    activities in the scenario's bucket set, or the legacy `seated` synonym of
-    `stay`, are accepted."""
+    (Arrival & Settling, Evacuation) and legacy aliases (Registration, Event Close).
+    Sim_ZoneDistribution keys are scenario-specific: only the activities in the
+    scenario's bucket set, or the legacy `seated` synonym of `stay`, are accepted."""
 
     Sim_EventPhase: str
     Sim_ZoneDistribution: dict = {}
     Sim_SpeedMultiplier: float = Field(default=1.0, ge=0.25, le=3.0, allow_inf_nan=False)
     Sim_SpawnPoints: list = []
+    # Optional starting [x, y] coordinates (e.g., settled positions from Arrival & Settling
+    # handed into Evacuation so evacuees start where they settled).
+    Sim_InitialPositions: Optional[list[list[float]]] = None
     # Attendees to simulate. Defaults to the project's Proj_Occupancy when
     # omitted; supplied per-run so a planner can ask "what if 300 show up?"
     # without editing the project.
@@ -433,11 +434,8 @@ class SimulationCreate(BaseModel):
     # this only decides whether a notification is raised when it finishes.
     Sim_NotifyOnComplete: bool = False
     Sim_ArrivalWindowS: Optional[int] = Field(default=None, ge=1, le=1500)
-    Sim_DepartureWindowS: Optional[int] = Field(default=None, ge=0, le=1500)
     Sim_PreMovementDelayS: Optional[int] = Field(default=None, ge=0, le=900)
     Sim_DesiredSpeedMps: Optional[float] = Field(default=None, ge=0.3, le=2.2, allow_inf_nan=False)
-    Sim_ActivityCounts: Optional[dict[str, int]] = None
-    Sim_DepartingCount: Optional[int] = Field(default=None, ge=0, le=5000)
     Sim_Seed: int = Field(default=42, ge=0, le=4294967295, strict=True)
     Sim_TrialCount: Literal[1, 3, 5] = 1
     Sim_SpeedStdMps: float = Field(default=0, ge=0, le=0.5, allow_inf_nan=False)

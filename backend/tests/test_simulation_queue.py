@@ -98,22 +98,3 @@ def test_arrival_without_a_checkin_asset_settles_without_queueing():
     assert m["sim_seconds"] < 120.0, "a queued arrival would run to the 5-minute cap"
     assert a["timesteps"]["frames"] == b["timesteps"]["frames"]
     assert a["metrics"] == b["metrics"]
-
-
-def test_circulation_food_queue_balks_without_a_stampede():
-    # The buffet queue keeps the balk model after the scenario rename: with no
-    # seats placed everyone is unseated, nobody is routed to a door, and the
-    # queue drains in staggered waves — a single 5 s snapshot must not gain a
-    # crowd (the pre-spread engine emptied the line in one synchronized wave).
-    result = run_simulation(FOOD_INPUTS, FOOD_CONFIG)
-    m = result["metrics"]
-    assert m["participant_count"] == 100
-    assert m["seat_capacity"] == 0
-    assert m["unseated_count"] == 100
-    assert m["exited_count"] == 0
-    assert (m["crowd_reach_percent"] or 0) >= 80.0
-    series = [s["zones"]["comfort"] for s in result["per_minute"]]
-    jumps = [b - a for a, b in zip(series, series[1:])]
-    assert max(jumps) <= 10, f"largest single-snapshot jump was {max(jumps)}"
-    # The spread must stagger the balk, not suppress it.
-    assert series[-1] > series[0] + 20

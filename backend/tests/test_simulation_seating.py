@@ -185,10 +185,6 @@ def test_distribution_keys_are_kept_verbatim():
 
 @pytest.mark.parametrize("scenario,dist,expected", [
     ("Arrival & Settling", {"food": 90, "comfort": 5, "exit": 5}, {"queue": 100}),
-    ("Circulation & Activity", {"food": 60, "comfort": 25, "exit": 15},
-     {"food": 60, "booth": 0, "stage": 0, "comfort": 25, "exit": 15, "seated": 0}),
-    ("Circulation & Activity", {"stage": 90, "seated": 10},
-     {"food": 0, "booth": 0, "stage": 90, "comfort": 0, "exit": 0, "seated": 10}),
     ("Evacuation", {"exit": 95, "seated": 5}, {"exit": 95, "stay": 5}),
 ])
 def test_phase_buckets(scenario, dist, expected):
@@ -196,8 +192,6 @@ def test_phase_buckets(scenario, dist, expected):
 
 
 @pytest.mark.parametrize("scenario,expected", [
-    ("Circulation & Activity", {"food": 10, "booth": 0, "stage": 0,
-                                "comfort": 10, "exit": 80, "seated": 0}),
     ("Evacuation", {"exit": 100, "stay": 0}),
 ])
 def test_legacy_payloads_reroute_to_the_new_keys(scenario, expected):
@@ -239,22 +233,6 @@ def _run(phase, dist, occupancy=40, seats=8):
                            "speed_multiplier": 1.0, "spawn_points": []})
 
 
-def test_a_fully_seated_phase_produces_no_density():
-    # Nobody stands up: the room is full, but nothing is congested.
-    result = _run("Circulation & Activity", {"stage": 0, "seated": 100})
-    m = result["metrics"]
-    assert m["participant_count"] == 0
-    assert m["seated_static_count"] == 40
-    assert m["occupant_load"] == 40, "seated occupants still count toward occupant load"
-    assert result["heatmap"]["max"] == 0.0
-    assert m["crowd_reach_percent"] is None, "no participants means no percentage to report"
-
-
-def test_participation_split_is_honoured():
-    m = _run("Circulation & Activity", {"stage": 40, "seated": 60})["metrics"]
-    assert (m["participant_count"], m["seated_static_count"]) == (16, 24)
-
-
 def test_occupants_who_stay_do_not_evacuate():
     m = _run("Evacuation", {"exit": 50, "seated": 50})["metrics"]
     assert m["seated_static_count"] == 20
@@ -264,25 +242,15 @@ def test_occupants_who_stay_do_not_evacuate():
 
 
 def test_seated_occupants_are_drawn_but_not_counted_as_density():
-    result = _run("Circulation & Activity", {"stage": 50, "seated": 50})
+    result = _run("Evacuation", {"exit": 50, "stay": 50})
     frame = result["timesteps"]["frames"][0]
     assert len(frame) // 2 == 40, "every occupant in the room is drawn"
     assert result["metrics"]["seated_static_count"] == 20
     assert result["per_minute"][-1]["seated"] >= 20
 
 
-def test_seating_cuts_peak_density_versus_an_unseated_room():
-    dist = {"food": 60, "comfort": 25, "exit": 15}
-    seated = _run("Circulation & Activity", dist, occupancy=32, seats=8)
-    unseated = _run("Circulation & Activity", dist, occupancy=32, seats=0)
-    assert seated["metrics"]["seat_capacity"] == 32
-    assert unseated["metrics"]["unseated_count"] == 32
-    assert seated["heatmap"]["max"] < unseated["heatmap"]["max"]
-
-
 def test_overflow_occupants_are_reported_not_hidden():
-    m = _run("Circulation & Activity", {"food": 50, "comfort": 50, "exit": 0},
-             occupancy=40, seats=4)["metrics"]
+    m = _run("Evacuation", {"exit": 100}, occupancy=40, seats=4)["metrics"]
     assert m["seat_capacity"] == 16
     assert m["unseated_count"] == 24
     assert m["occupant_load"] == 40
@@ -296,66 +264,11 @@ def test_registration_ignores_the_distribution():
 
 
 def test_runs_are_byte_identical():
-    a = _run("Circulation & Activity", {"food": 60, "comfort": 25, "exit": 15})
-    b = _run("Circulation & Activity", {"food": 60, "comfort": 25, "exit": 15})
+    a = _run("Evacuation", {"exit": 100})
+    b = _run("Evacuation", {"exit": 100})
     assert a["metrics"] == b["metrics"]
     assert a["timesteps"]["frames"] == b["timesteps"]["frames"]
     assert a["heatmap"]["grid"] == b["heatmap"]["grid"]
-
-
-# ------------------------------------------------------ booth tours / sources
-
-def _booth(pid, x, y, dwell_s=60.0):
-    return {"id": pid, "x": x, "y": y, "w": 3.0, "h": 3.0,
-            "label": "Exhibition Booth", "name": "Exhibition Booth",
-            "category": "Structures", "seats": 0, "seat_radius": 0.55,
-            "behavior": "dwell", "role": "dwell", "role_zone": "booth",
-            "service_s": None, "dwell_s": dwell_s}
-
-
-def _run_with(placements, scenario, dist, occupancy=40):
-    inputs = _inputs(occupancy)
-    # keep the two non-table placements, then append the scenario's own assets
-    inputs["placements"] = inputs["placements"][:2] + placements
-    return run_simulation(inputs, {"phase": scenario, "zone_distribution": dist,
-                                   "speed_multiplier": 1.0, "spawn_points": []})
-
-
-def test_booth_tour_honours_dwell_and_moves():
-    booths = [_booth(20, 4.0, 10.5), _booth(21, 10.0, 10.5), _booth(22, 16.0, 10.5)]
-    result = _run_with(booths, "Circulation & Activity", {"booth": 100}, occupancy=40)
-    m = result["metrics"]
-    assert m["participant_count"] > 0
-    assert m["avg_time_to_zone"] >= 60.0, "reached only after the first dwell completes"
-    assert len(result["timesteps"]["frames"]) > 5, "a tour is movement, not a single hop"
-
-
-def test_zone_sources_report_asset_vs_fallback():
-    result = _run("Circulation & Activity", {"stage": 100})
-    assert result["zone_sources"]["stage"] == "asset"       # _inputs has a Stage placement
-    assert result["zone_sources"]["booth"] == "fallback"    # no booths placed
-
-
-def test_booth_fallback_anchor_still_tours():
-    # No booth placed: the geometric fallback anchor keeps the tour runnable,
-    # and the dwell contract holds there too (reached only after dwell_s).
-    result = _run("Circulation & Activity", {"booth": 100})
-    m = result["metrics"]
-    assert result["zone_sources"]["booth"] == "fallback"
-    assert m["participant_count"] == 40
-    assert (m["crowd_reach_percent"] or 0) == 100.0
-    assert m["avg_time_to_zone"] >= 120.0, "the fallback booth takes the default dwell"
-
-
-def test_zone_sources_override_wins():
-    inputs = _inputs()
-    inputs["placements"] = inputs["placements"][2:]          # tables only
-    result = run_simulation(inputs, {
-        "phase": "Circulation & Activity", "zone_distribution": {"stage": 100},
-        "speed_multiplier": 1.0,
-        "spawn_points": [{"zone": "stage", "x": 3.0, "y": 3.0}]})
-    assert result["zone_sources"]["stage"] == "override"
-    assert result["zone_anchors"]["stage"] == (3.0, 3.0)
 
 
 def test_booth_sequence_is_a_permutation_from_the_nearest():
@@ -365,21 +278,6 @@ def test_booth_sequence_is_a_permutation_from_the_nearest():
             order = booth_sequence(start, count)
             assert order[0] == start, "the tour starts at the nearest booth"
             assert sorted(order) == list(range(count)), "every booth is visited once"
-
-
-def test_primary_zone_prefers_the_largest_bucket_and_earlier_keys():
-    from app.simulation.engine import _primary_zone  # noqa: E402
-    # Ties go to the earlier key in the booth, stage, food, comfort order...
-    assert _primary_zone("Circulation & Activity",
-                         {"booth": 40, "stage": 0, "food": 0, "comfort": 40,
-                          "exit": 0, "seated": 0}) == "booth"
-    assert _primary_zone("Circulation & Activity",
-                         {"booth": 0, "stage": 30, "food": 30, "comfort": 0,
-                          "exit": 20, "seated": 20}) == "stage"
-    # ...and a fully seated room falls back to the exits.
-    assert _primary_zone("Circulation & Activity",
-                         {"booth": 0, "stage": 0, "food": 0, "comfort": 0,
-                          "exit": 40, "seated": 60}) == "exit"
 
 
 def test_zone_snapshot_counts_membership_near_any_anchor():
@@ -395,7 +293,50 @@ def test_zone_snapshot_counts_membership_near_any_anchor():
     assert snap["zones"]["booth"] == 0
 
 
-def test_disperse_crosses_doors_without_an_rset():
-    m = _run("Disperse", {"exit": 100})["metrics"]
-    assert m["exited_count"] > 0, "disperse still leaves through the doors"
-    assert m["rset"] is None, "only an evacuation measures RSET"
+def test_walker_steers_around_anchored_seated_occupant_in_jupedsim():
+    import math
+    jupedsim = pytest.importorskip("app.simulation.engine_jupedsim")
+
+    inputs = {
+        "width": 12.0,
+        "height": 8.0,
+        "doors": [
+            {"id": "d1", "wall": "left", "position": 4.0, "width": 1.2, "type": "entrance"},
+            {"id": "d2", "wall": "right", "position": 4.0, "width": 1.2, "type": "exit"},
+        ],
+        "placements": [
+            {
+                "id": 1, "x": 5.5, "y": 3.5, "w": 1.0, "h": 1.0, "rotation": 0,
+                "name": "Table", "seats": 1, "seat_radius": 0.55, "role": "seating",
+            },
+        ],
+        "occupancy": 2,
+    }
+    res = jupedsim.run_simulation(inputs, {
+        "phase": "Evacuation",
+        "zone_distribution": {"exit": 50, "stay": 50},
+        "seed": 42,
+    })
+    frames = res["timesteps"]["frames"]
+    frame_ids = res["timesteps"]["frame_ids"]
+    assert frames
+    # Track the anchored sit_out occupant (stays in every frame) and check
+    # separation whenever both agents are present.
+    static_uid = frame_ids[0][1]
+    pos_by_frame = [
+        {ids[k]: (f[k * 2], f[k * 2 + 1]) for k in range(len(ids))}
+        for f, ids in zip(frames, frame_ids)
+    ]
+    sx0, sy0 = pos_by_frame[0][static_uid]
+    two_agent_frames = [m for m in pos_by_frame if len(m) == 2]
+    assert two_agent_frames
+    min_dist = min(
+        math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1])
+        for p in (list(m.values()) for m in two_agent_frames)
+    )
+    max_seat_drift = max(
+        math.hypot(m[static_uid][0] - sx0, m[static_uid][1] - sy0)
+        for m in pos_by_frame if static_uid in m
+    )
+    assert min_dist >= 0.45
+    assert max_seat_drift <= 0.15

@@ -12,7 +12,8 @@ import AssetFootprint from '../canvas/AssetFootprint';
 import BlueprintVenue from '../canvas/BlueprintVenue';
 import { fetchPlacementsAsync } from '../../store/projectSlice';
 import {
-  createRunAsync, fetchCapabilitiesAsync, cancelRunAsync, jobStatusUpdated, ACTIVE_JOB_STATUSES,
+  createRunAsync, fetchCapabilitiesAsync, fetchRunsAsync, fetchAnalyticsAsync,
+  cancelRunAsync, jobStatusUpdated, ACTIVE_JOB_STATUSES,
 } from '../../store/simulationSlice';
 import { simulationApi } from '../../api/endpoints';
 import { isOfflineError, OFFLINE_MESSAGE } from '../../api/client';
@@ -23,7 +24,6 @@ import { setSimulationRecording, simulationDebug, startSimulationDebug, summariz
 import { TourButton } from '../../components/GuidedTour';
 import { SIMULATION_TOUR_STEPS } from './screenTours';
 import { playbackFrameCount, playbackStepAtTime } from './playbackTimeline';
-import { resizePopulation } from './populationCounts';
 import {
   buildAssetBoxes, drawGlassyCrowd, matchFramePositions, pushOutOfAssets, separatePeople,
 } from './crowdRender';
@@ -33,26 +33,16 @@ import { toast } from '../../utils/toast';
 /* Canonical scenario vocabulary (asset-driven rework) plus the legacy phase
  * names the engine still resolves, so runs recorded before the rework render
  * with the same primary-zone highlight as new ones. */
-const SCENARIO_NAMES = ['Arrival & Settling', 'Circulation & Activity', 'Disperse', 'Evacuation'];
+const SCENARIO_NAMES = ['Arrival & Settling', 'Evacuation'];
 const LEGACY_SCENARIO_ALIASES = {
   Registration: 'Arrival & Settling',
-  'Lunch Break': 'Circulation & Activity',
-  'Keynote Rush': 'Circulation & Activity',
   'Event Close': 'Evacuation',
 };
 
 const ZONE_MARKER_COLORS = {
-  food: '#E0A82E',
-  booth: '#1E8E5A',
-  stage: '#1A2B6D',
-  comfort: '#1A2B6D',
   exit: '#D33B3B',
   checkin: '#1A2B6D',
 };
-
-/* Circulation's watched zone is its largest participating activity bucket,
- * checked in the engine's tie-break order; exits lead when nobody takes part. */
-const CIRCULATION_PARTICIPANT_ORDER = ['booth', 'stage', 'food', 'comfort'];
 
 function canonicalScenario(name) {
   if (!name) return null;
@@ -60,19 +50,9 @@ function canonicalScenario(name) {
   return LEGACY_SCENARIO_ALIASES[name] || null;
 }
 
-function primaryZoneFor(phase, distribution) {
+function primaryZoneFor(phase) {
   const scenario = canonicalScenario(phase);
   if (scenario === 'Arrival & Settling') return 'registration';
-  if (scenario === 'Disperse' || scenario === 'Evacuation') return 'exit';
-  if (scenario === 'Circulation & Activity') {
-    const dist = distribution || {};
-    let best = null;
-    CIRCULATION_PARTICIPANT_ORDER.forEach((zone) => {
-      const share = Number(dist[zone] || 0);
-      if (share > 0 && (best === null || share > Number(dist[best] || 0))) best = zone;
-    });
-    return best || 'exit';
-  }
   return 'exit';
 }
 
@@ -85,6 +65,24 @@ function formatSimTime(seconds) {
   const mm = String(Math.floor(s / 60)).padStart(2, '0');
   const ss = String(s % 60).padStart(2, '0');
   return `${mm}:${ss}`;
+}
+
+function formatRunTimestamp(iso) {
+  if (!iso) return 'Saved run';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Saved run';
+  return d.toLocaleString(undefined, {
+    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  });
+}
+
+function extractFinalPositions(timesteps) {
+  const lastFrame = timesteps?.frames?.at(-1) || [];
+  const settled = [];
+  for (let i = 0; i + 1 < lastFrame.length; i += 2) {
+    settled.push([lastFrame[i], lastFrame[i + 1]]);
+  }
+  return settled;
 }
 
 export default function Simulation() {
@@ -104,11 +102,7 @@ export default function Simulation() {
   const [playbackRate, setPlaybackRate] = useState('1x');
   const [peopleCount, setPeopleCount] = useState('');
   const populationEdited = useRef(false);
-  const populationDraft = useRef(null);
-  const [activityCounts, setActivityCounts] = useState({ food: 0, booth: 0, stage: 0 });
-  const [departingCount, setDepartingCount] = useState('');
   const [arrivalMinutes, setArrivalMinutes] = useState('10');
-  const [departureMinutes, setDepartureMinutes] = useState('');
   const [preMovementSeconds, setPreMovementSeconds] = useState('0');
   const [walkingSpeedMps, setWalkingSpeedMps] = useState('1.3');
   const [calibration, setCalibration] = useState(DEFAULT_CALIBRATION);
@@ -117,6 +111,12 @@ export default function Simulation() {
   const [runError, setRunError] = useState('');
   const [checkingLayout, setCheckingLayout] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
+  const [confirmRerunOpen, setConfirmRerunOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyFilter, setHistoryFilter] = useState('all');
+  const [loadingRunId, setLoadingRunId] = useState(null);
+  const [arrivalPositions, setArrivalPositions] = useState(null);
+  const [runIdByScenario, setRunIdByScenario] = useState({});
   const [preparedRunId, setPreparedRunId] = useState(null);
   const runningRef = useRef(false);
   const watcherRef = useRef(null);
@@ -182,29 +182,17 @@ export default function Simulation() {
 
   const capKeys = useMemo(() => currentScenario?.keys || [], [currentScenario]);
   const infoKeys = capKeys.filter((k) => k.key === 'checkin');
-  const activityKeys = useMemo(() => (cap?.activity_groups || []).filter((group) =>
-    capKeys.some((k) => k.key === group.key && k.available)), [cap, capKeys]);
-  const configuredActivityCounts = Object.fromEntries(activityKeys.map((k) => [k.key, Number(activityCounts[k.key] || 0)]));
   const population = Number(peopleCount);
-  const activityTotal = Object.values(configuredActivityCounts).reduce((sum, value) => sum + value, 0);
   const validPopulation = Number.isInteger(population) && population > 0 && population <= (cap?.max_simulated_people || 600);
   const validSpeed = Number(walkingSpeedMps) >= 0.3 && Number(walkingSpeedMps) <= 2.2;
   const validMinutes = (value, allowZero = false) => Number.isFinite(Number(value))
     && value !== '' && Number(value) >= (allowZero ? 0 : 1) && Number(value) <= 25;
   const calibrationMessage = calibrationError(calibration);
   const configValid = validPopulation && validSpeed && !calibrationMessage && (
-    scenarioName === 'Arrival & Settling' ? validMinutes(arrivalMinutes) :
-      scenarioName === 'Circulation & Activity' ? activityTotal <= population
-        && activityKeys.every((k) => {
-          const val = activityCounts[k.key] ?? 0;
-          return val !== '' && Number.isInteger(Number(val)) && Number(val) >= 0;
-        }) :
-        scenarioName === 'Disperse' ? Number.isInteger(Number(departingCount))
-          && departingCount !== '' && Number(departingCount) >= 0
-          && Number(departingCount) <= population && validMinutes(departureMinutes, true) :
-          scenarioName === 'Evacuation' ? preMovementSeconds !== ''
-            && Number.isInteger(Number(preMovementSeconds))
-            && Number(preMovementSeconds) >= 0 && Number(preMovementSeconds) <= 900 : false
+    scenarioName === 'Arrival & Settling' ? validMinutes(arrivalMinutes)
+      : scenarioName === 'Evacuation' ? preMovementSeconds !== ''
+        && Number.isInteger(Number(preMovementSeconds))
+        && Number(preMovementSeconds) >= 0 && Number(preMovementSeconds) <= 900 : false
   );
   const configMessage = capLoading || capError ? ''
     : !currentScenario ? 'Choose a scenario to prepare a simulation.'
@@ -212,39 +200,23 @@ export default function Simulation() {
       : !validSpeed ? 'Set a walking speed between 0.3 and 2.2 m/s.'
         : calibrationMessage ? calibrationMessage
         : !configValid ? scenarioName === 'Arrival & Settling' ? 'Enter an arrival period from 1 to 25 minutes.'
-          : scenarioName === 'Disperse' ? 'Enter the number leaving and a departure period from 0 to 25 minutes.'
-            : scenarioName === 'Evacuation' ? 'Enter a whole pre-movement delay from 0 to 900 seconds.'
-              : 'Visitor counts must be whole people and cannot exceed the population.'
-          : scenarioName === 'Circulation & Activity' && activityTotal === 0
-            ? activityKeys.length === 0
-              ? 'No activity spots (e.g. food/bar stations, booths, registration desks, restrooms) are on this plan yet. Add one in Layout or switch scenarios to see movement.'
-              : 'No visitors assigned. Enter counts below (or click Distribute evenly) to simulate movement.' : '';
+          : scenarioName === 'Evacuation' ? 'Enter a whole pre-movement delay from 0 to 900 seconds.'
+            : 'Check the scenario settings.' : '';
 
-  const activityCountsKey = JSON.stringify(configuredActivityCounts);
   useEffect(() => {
     simulationDebug('setup.changed', { scenario: scenarioName, population: peopleCount,
-      activityCounts: JSON.parse(activityCountsKey), arrivalMinutes, departureMinutes,
-      departingCount, preMovementSeconds, walkingSpeedMps, configValid,
-      layoutReady: readiness?.ready ?? null, layoutBlockers: readiness?.blockers || [],
-      availableGroups: activityKeys.map((group) => ({ key: group.key, label: group.label,
-        assets: group.assets.map((asset) => ({ id: asset.id, name: asset.name })) })) });
-  }, [scenarioName, peopleCount, activityCountsKey, arrivalMinutes, departureMinutes,
-    departingCount, preMovementSeconds, walkingSpeedMps, configValid, readiness, cap, activityKeys]);
+      arrivalMinutes, preMovementSeconds, walkingSpeedMps, configValid,
+      layoutReady: readiness?.ready ?? null, layoutBlockers: readiness?.blockers || [] });
+  }, [scenarioName, peopleCount, arrivalMinutes, preMovementSeconds, walkingSpeedMps, configValid, readiness, cap]);
 
   useEffect(() => {
     if (cap?.occupancy != null && peopleCount === '' && !populationEdited.current) {
       setPeopleCount(String(cap.occupancy));
-      setDepartingCount(String(cap.occupancy));
     }
   }, [cap?.occupancy, peopleCount]);
 
   const changePopulation = (value) => {
     populationEdited.current = true;
-    const base = populationDraft.current ?? { peopleCount, activityCounts, departingCount };
-    populationDraft.current = base;
-    const resized = resizePopulation(base.peopleCount, value, base.activityCounts, base.departingCount);
-    setActivityCounts(resized.counts);
-    setDepartingCount(resized.departing);
     setPeopleCount(value);
   };
 
@@ -252,31 +224,26 @@ export default function Simulation() {
     const s = scenarios.find((sc) => sc.name === value);
     if (!s) return;
     setScenarioName(value);
-    setActivityCounts({ food: 0, booth: 0, stage: 0 });
-    setDepartingCount(peopleCount);
     setRunError('');
-    setPreparedRunId(null);
+    setPreparedRunId(runIdByScenario[value] ?? null);
     setPlaying(false);
     setStepIndex(0);
     setPlayheadSeconds(null);
   };
 
-  /* Default the scenario (and its per-key slider defaults) once the capability
-   * model arrives; the planner's later choice is kept. */
+  /* Default the scenario once the capability model arrives; the planner's later choice is kept. */
   useEffect(() => {
     if (!scenarios.length || scenarios.some((s) => s.name === scenarioName)) return;
-    const preferred = scenarios.find((s) => s.name === 'Circulation & Activity') || scenarios[0];
+    const preferred = scenarios.find((s) => s.name === 'Arrival & Settling') || scenarios[0];
     setScenarioName(preferred.name);
   }, [scenarios, scenarioName]);
 
   /* Each marker comes from the same resolved asset anchor used by the engine. */
   const capabilityAnchors = [];
   capKeys.forEach((k) => {
-    const group = scenarioName === 'Circulation & Activity' ? activityKeys.find((g) => g.key === k.key) : null;
-    if (scenarioName === 'Circulation & Activity' && !group) return;
     (k.anchors || []).forEach((point, idx) => {
       capabilityAnchors.push({ id: `${k.key}-${idx}`, key: k.key,
-        label: group?.assets[idx]?.name || k.label, point, first: group ? true : idx === 0 });
+        label: k.label, point, first: idx === 0 });
     });
   });
 
@@ -308,7 +275,17 @@ export default function Simulation() {
     return () => { observer?.disconnect(); window.removeEventListener('resize', measure); };
   }, [project?.Proj_ID]);
 
-  const bounds = useMemo(() => geometryBounds(resolvedGeometry), [resolvedGeometry]);
+  const bounds = useMemo(() => {
+    const base = geometryBounds(resolvedGeometry);
+    // Reserve 2.2 m outside the venue so people entering/exiting 2 m outside doors stay visible.
+    const padM = bpDoors.length ? 2.2 : 0;
+    return {
+      minX: base.minX - padM,
+      minY: base.minY - padM,
+      maxX: base.maxX + padM,
+      maxY: base.maxY + padM,
+    };
+  }, [resolvedGeometry, bpDoors.length]);
   const contentW = Math.max(bounds.maxX - bounds.minX, 1);
   const contentH = Math.max(bounds.maxY - bounds.minY, 1);
   const topPad = 56;
@@ -330,20 +307,69 @@ export default function Simulation() {
     }, 'warn');
   }, [canvasSize.w, canvasSize.h, bpWidth, bpHeight, scale, offsetX, offsetY]);
 
-  /* Start with an empty crowd; Run explicitly prepares this page's recording. */
+  /* Load saved runs and auto-restore the latest completed recording so
+   * returning users (or another device) can replay immediately without re-running. */
   useEffect(() => {
+    let active = true;
     if (id) {
       setPreparedRunId(null);
+      setArrivalPositions(null);
+      setRunIdByScenario({});
+      setHistoryOpen(false);
+      setLoadingRunId(null);
       setPlaying(false);
       setStepIndex(0);
       setPlayheadSeconds(null);
       dispatch(fetchPlacementsAsync(Number(id)));
       // The capability model is premium-gated server-side and every control it
       // feeds is locked for free users, so don't ask for it on the free tier.
-      if (!isFree) dispatch(fetchCapabilitiesAsync(Number(id)));
+      if (!isFree) {
+        dispatch(fetchCapabilitiesAsync(Number(id)));
+        dispatch(fetchRunsAsync(Number(id))).unwrap().then(async ({ runs: savedRuns }) => {
+          if (!active || !Array.isArray(savedRuns) || !savedRuns.length) return;
+          const completed = savedRuns.filter((r) => r.has_analytics !== false);
+          if (!completed.length) return;
+          const byScenario = {};
+          for (const item of completed) {
+            const canon = canonicalScenario(item.Sim_EventPhase);
+            if (canon && !byScenario[canon]) byScenario[canon] = item.Sim_ID;
+          }
+          setRunIdByScenario(byScenario);
+          const arrivalId = byScenario['Arrival & Settling'];
+          const preferredId = arrivalId ?? byScenario.Evacuation ?? completed[0].Sim_ID;
+          const preferredPhase = arrivalId ? 'Arrival & Settling' : canonicalScenario(completed[0].Sim_EventPhase);
+          if (preferredId != null && !runningRef.current) {
+            setLoadingRunId(preferredId);
+            try {
+              const { data } = await dispatch(fetchAnalyticsAsync({ runId: preferredId, includeTimesteps: true })).unwrap();
+              if (!active || runningRef.current) return;
+              setPreparedRunId(preferredId);
+              if (preferredPhase) setScenarioName((prev) => prev || preferredPhase);
+              if ((data?.phase === 'Arrival & Settling' || arrivalId === preferredId) && !data?.stale) {
+                const settled = extractFinalPositions(data?.timesteps);
+                if (settled.length) setArrivalPositions(settled);
+              }
+            } catch {
+              // Non-fatal: user can still run a fresh simulation.
+            } finally {
+              if (active) setLoadingRunId(null);
+            }
+          }
+        }).catch(() => {});
+      }
     }
+    return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, isFree]);
+
+  useEffect(() => {
+    if (!historyOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setHistoryOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [historyOpen]);
 
   /* ---- Playback: elapsed simulation time drives the slider and frame ---- */
   const timesteps = run?.stale ? null : run?.timesteps;
@@ -445,13 +471,22 @@ export default function Simulation() {
     }
   };
 
+  const requestRun = () => {
+    if (runningRef.current || isFree || !currentScenario || !configValid || layoutBlocked || checkingLayout) return;
+    if (run) {
+      setConfirmRerunOpen(true);
+      return;
+    }
+    handleRun();
+  };
+
   const handleRun = async ({ resumeJobId } = {}) => {
     if (runningRef.current || isFree || (!resumeJobId &&
         (!currentScenario || !configValid || layoutBlocked || checkingLayout))) return;
     runningRef.current = true;
     setSimulationRecording(null);
     simulationDebug('run.requested', { scenario: scenarioName, population,
-      visitorCount: activityTotal, layoutReady: readiness?.ready ?? null,
+      layoutReady: readiness?.ready ?? null,
       room: { widthM: bpWidth, heightM: bpHeight, doors: bpDoors },
       placements: (placements[id] || []).map((p) => ({ id: p.AsstP_ID, assetId: p.AsstP_AssetID,
         x: p.AsstP_X, y: p.AsstP_Y, width: p.AsstP_Width, height: p.AsstP_Height, rotation: p.AsstP_Rotation })),
@@ -473,13 +508,11 @@ export default function Simulation() {
           Sim_EventPhase: currentScenario?.name,
           Sim_ZoneDistribution: {},
           Sim_Occupancy: population,
-          Sim_ActivityCounts: scenarioName === 'Circulation & Activity' ? configuredActivityCounts : undefined,
-          Sim_DepartingCount: scenarioName === 'Disperse' ? Number(departingCount) : undefined,
           Sim_ArrivalWindowS: scenarioName === 'Arrival & Settling' ? Number(arrivalMinutes) * 60 : undefined,
-          Sim_DepartureWindowS: scenarioName === 'Disperse' ? Number(departureMinutes) * 60 : undefined,
           Sim_PreMovementDelayS: scenarioName === 'Evacuation' ? Number(preMovementSeconds) : undefined,
           Sim_DesiredSpeedMps: Number(walkingSpeedMps),
           Sim_SpawnPoints: [],
+          Sim_InitialPositions: scenarioName === 'Evacuation' && arrivalPositions?.length ? arrivalPositions : undefined,
           // The run is a background job either way; this asks the server to
           // raise a notification when it finishes.
           Sim_NotifyOnComplete: notifyOnComplete,
@@ -510,16 +543,20 @@ export default function Simulation() {
       if (recording.invalidFrames) {
         throw new Error('The simulation returned invalid playback coordinates. Copy the simulation debug report for support.');
       }
-      if (res.data.phase === 'Circulation & Activity' && res.data.metrics?.participant_count === 0 &&
-          res.data.metrics?.seated_static_count > 0 && !res.data.metrics?.spawn_failed_count) {
-        simulationDebug('recording.no-participants', { stationaryPeople: res.data.metrics.seated_static_count,
-          requestedPeople: res.data.metrics.requested_occupancy,
-          message: 'No people were assigned to visit an asset group; this recording has no participant movement.' }, 'warn');
-      } else if (recording.identicalFrames) {
+      if (recording.identicalFrames) {
         simulationDebug('recording.identical-frames', { frameCount: recording.frameCount,
           message: 'All recorded frames have the same coordinates; check the configured timing and outcome.' }, 'warn');
       }
+      const runPhase = res.data.phase || currentScenario?.name;
+      if (runPhase === 'Arrival & Settling') {
+        const settled = extractFinalPositions(res.data.timesteps);
+        if (settled.length) setArrivalPositions(settled);
+      }
+      if (runPhase) {
+        setRunIdByScenario((prev) => ({ ...prev, [runPhase]: res.data.run.Sim_ID }));
+      }
       setPreparedRunId(res.data.run.Sim_ID);
+      dispatch(fetchRunsAsync(Number(id)));
       setStepIndex(0);
       setPlayheadSeconds(null);
       setPlaying(false);
@@ -611,12 +648,98 @@ export default function Simulation() {
     setPlayheadSeconds(null);
     setPlaying(false);
     setPreparedRunId(null);
+    if (scenarioName) {
+      setRunIdByScenario((prev) => ({ ...prev, [scenarioName]: null }));
+    }
   };
+
+  const loadHistoryRun = async (historyRun) => {
+    if (!historyRun || isRunning) return;
+    const runId = historyRun.Sim_ID;
+    setLoadingRunId(runId);
+    setRunError('');
+    try {
+      const existing = analytics[runId];
+      const data = existing?.timesteps
+        ? existing
+        : (await dispatch(fetchAnalyticsAsync({ runId, includeTimesteps: true })).unwrap()).data;
+      const canon = canonicalScenario(historyRun.Sim_EventPhase);
+      if (canon && scenarios.some((s) => s.name === canon)) {
+        setScenarioName(canon);
+        setRunIdByScenario((prev) => ({ ...prev, [canon]: runId }));
+      }
+      if (canon === 'Arrival & Settling' && !data?.stale) {
+        const settled = extractFinalPositions(data?.timesteps);
+        if (settled.length) setArrivalPositions(settled);
+      }
+      setPreparedRunId(runId);
+      setStepIndex(0);
+      setPlayheadSeconds(null);
+      setPlaying(false);
+      setHistoryOpen(false);
+    } catch (err) {
+      setRunError(typeof err === 'string' ? err : err?.message || 'Could not load saved simulation.');
+    } finally {
+      setLoadingRunId(null);
+    }
+  };
+
+  const rerunHistoryRun = async (historyRun) => {
+    if (!historyRun || isRunning) return;
+    const canon = canonicalScenario(historyRun.Sim_EventPhase);
+    if (!canon || !scenarios.some((s) => s.name === canon)) return;
+    const runId = historyRun.Sim_ID;
+    setLoadingRunId(runId);
+    try {
+      let data = analytics[runId];
+      if (!data) {
+        data = (await dispatch(fetchAnalyticsAsync({ runId, includeTimesteps: false })).unwrap()).data;
+      }
+      const savedConfig = data?.reproducibility?.config || {};
+      const savedPop = data?.integrity?.requestedOccupancy ?? data?.agentCount;
+      if (savedPop != null && Number(savedPop) > 0) {
+        populationEdited.current = true;
+        setPeopleCount(String(savedPop));
+      }
+      if (canon === 'Arrival & Settling' && savedConfig.arrival_window_s != null) {
+        setArrivalMinutes(String(Math.max(1, Math.round(Number(savedConfig.arrival_window_s) / 60))));
+      }
+      if (canon === 'Evacuation' && savedConfig.pre_movement_delay_s != null) {
+        setPreMovementSeconds(String(Math.max(0, Math.round(Number(savedConfig.pre_movement_delay_s)))));
+      }
+      if (savedConfig.desired_speed_mps != null) {
+        setWalkingSpeedMps(String(savedConfig.desired_speed_mps));
+      }
+      setScenarioName(canon);
+      setHistoryOpen(false);
+      setConfirmRerunOpen(true);
+    } catch {
+      setScenarioName(canon);
+      setHistoryOpen(false);
+      setConfirmRerunOpen(true);
+    } finally {
+      setLoadingRunId(null);
+    }
+  };
+
+  const projectRuns = useMemo(
+    () => (runs[id] || []).filter((r) => r.has_analytics !== false),
+    [runs, id]
+  );
+  const filteredHistoryRuns = useMemo(
+    () => (historyFilter === 'all'
+      ? projectRuns
+      : projectRuns.filter((r) => canonicalScenario(r.Sim_EventPhase) === historyFilter)),
+    [projectRuns, historyFilter]
+  );
 
   if (!project) return <div className="text-center py-12"><p className="text-venflo-text-soft">Project not found.</p></div>;
 
   /* ---- Playback frame + zone coloring ---- */
-  const frame = !timesteps ? [] : stepIndex === 0
+  const previewFrame = !timesteps && scenarioName === 'Evacuation' && arrivalPositions?.length
+    ? arrivalPositions.flat()
+    : null;
+  const frame = !timesteps ? (previewFrame || []) : stepIndex === 0
     ? (timesteps.prepared_frame || timesteps.frames?.[0] || [])
     : (timesteps.frames?.[Math.min(stepIndex - 1, timesteps.frames.length - 1)] || []);
   const primaryZone = primaryZoneFor(run?.phase, selectedRunRow?.Sim_ZoneDistribution);
@@ -638,9 +761,6 @@ export default function Simulation() {
     null
   );
   const caveats = runCaveats(run);
-  const stationaryRun = run?.phase === 'Circulation & Activity' &&
-    run.integrity?.participantCount === 0 && (run.integrity?.seatedStaticCount || 0) > 0 &&
-    !run.integrity?.spawnFailedCount;
   const recordedArrivalWindow = run?.reproducibility?.config?.arrival_window_s;
   const arrivalPeriodChanged = run?.phase === 'Arrival & Settling' &&
     recordedArrivalWindow != null && Number(arrivalMinutes) * 60 !== Number(recordedArrivalWindow);
@@ -657,7 +777,7 @@ export default function Simulation() {
 
     let frameAIdx = activeStep === 0 ? -1 : Math.min(activeStep - 1, frames.length - 1);
     let frameBIdx = frameAIdx;
-    let frameA = !timesteps ? [] : activeStep === 0
+    let frameA = !timesteps ? (previewFrame || []) : activeStep === 0
       ? preparedFrame
       : (frames[frameAIdx] || []);
     let idsA = !timesteps ? null : activeStep === 0
@@ -739,13 +859,21 @@ export default function Simulation() {
     }
 
     const pointsM = new Array(frameA.length);
+    const nPts = Math.floor(frameA.length / 2);
+    const pinned = new Uint8Array(nPts);
     for (let i = 0; i < frameA.length; i += 2) {
+      const idx = i >> 1;
       let mx = frameA[i];
       let my = frameA[i + 1];
-      const target = targets?.[i >> 1];
+      const target = targets?.[idx];
       if (target) {
+        if (Math.abs(target[0] - mx) < 1e-4 && Math.abs(target[1] - my) < 1e-4) {
+          pinned[idx] = 1;
+        }
         mx += (target[0] - mx) * alpha;
         my += (target[1] - my) * alpha;
+      } else {
+        pinned[idx] = 1;
       }
       if (assetBoxes.length) {
         [mx, my] = pushOutOfAssets(mx, my, clearanceM, assetBoxes);
@@ -754,8 +882,10 @@ export default function Simulation() {
       pointsM[i + 1] = my;
     }
 
-    const minDistM = (radius * 2) / Math.max(scale, 1);
-    separatePeople(pointsM, minDistM, assetBoxes, 4);
+    // Only separate genuine overlaps (< 0.40 m) between moving agents; never
+    // displace stationary/seated agents when a walker passes nearby.
+    const minDistM = Math.min(0.4, (radius * 1.5) / Math.max(scale, 1));
+    separatePeople(pointsM, minDistM, assetBoxes, 4, pinned);
 
     const coordsPx = new Array(frameA.length);
     for (let i = 0; i < pointsM.length; i += 2) {
@@ -812,6 +942,25 @@ export default function Simulation() {
         </div>
 
         <div className="flex items-center gap-2.5 ml-auto">
+          {!isFree && (
+            <button
+              type="button"
+              onClick={() => setHistoryOpen(true)}
+              disabled={isRunning}
+              className="flex items-center gap-1.5 rounded-lg border border-venflo-border bg-white px-3 py-1.5 text-[11.5px] font-semibold text-venflo-text hover:bg-venflo-bg cursor-pointer disabled:opacity-50"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                <path d="M3 3v5h5M12 7v5l3 2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              <span>Run History</span>
+              {projectRuns.length > 0 && (
+                <span className="rounded-full bg-venflo-navy-tint px-1.5 py-0.2 text-[10px] font-bold text-venflo-blue">
+                  {projectRuns.length}
+                </span>
+              )}
+            </button>
+          )}
           <div className={`flex items-center gap-[7px] text-[11.5px] font-bold py-1.5 px-3 rounded-full ${playing ? 'bg-venflo-green-tint text-venflo-green' : 'bg-venflo-accent-light text-[#8A6413]'}`}>
             <span className={`w-[7px] h-[7px] rounded-full ${playing ? 'bg-venflo-green animate-pulse' : 'bg-venflo-accent'}`} />
             {isRunning ? 'Preparing' : playing ? 'Playing back' : run ? stepIndex > 0 ? 'Paused' : 'Ready to play' : 'Ready to prepare'}
@@ -882,7 +1031,7 @@ export default function Simulation() {
                 <Layer ref={crowdLayerRef} listening={false}>
                   <Group x={offsetX} y={offsetY}>
                     {/* Crowd dots — dedicated layer + batched 2-pass Shape */}
-                    {timesteps && (
+                    {(timesteps || previewFrame) && (
                       <Shape listening={false} sceneFunc={drawCrowd} />
                     )}
                   </Group>
@@ -920,6 +1069,8 @@ export default function Simulation() {
                   <span className={`h-1.5 w-1.5 rounded-full ${run?.stale ? 'bg-venflo-accent' : 'bg-venflo-green'}`} />
                   {run?.stale ? (
                     <>Playback paused · {run?.agentCount ?? 0} occupants simulated</>
+                  ) : !run && previewFrame ? (
+                    <>{activeDots} settled from Arrival &amp; Settling · ready for Evacuation</>
                   ) : (
                     <>
                       {activeDots} {run && stepIndex === 0 ? 'people prepared' : 'in room'}
@@ -958,26 +1109,6 @@ export default function Simulation() {
                 )
                 : 'Configure the scenario and click Run Simulation to record a playback.'}
             </p>
-            {stationaryRun && (
-              <div role="status" className="mb-3 rounded-lg border border-venflo-accent/30 bg-venflo-accent-light px-3 py-2.5 text-xs leading-relaxed text-venflo-text">
-                <p className="font-bold">No visitors were assigned in this run</p>
-                <p className="mt-1">All {run.integrity.seatedStaticCount} people stayed at their seats or standing positions, so playback has no movement. {activityKeys.length
-                  ? 'Assign visitor counts in Event Config (or click Distribute evenly) and run again.'
-                  : 'Seating and tables do not attract walking traffic in this scenario — add an activity spot (food/bar station, booth, registration desk, or restroom) or switch scenarios.'}</p>
-                {!activityKeys.length && (
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <Link to={`/planner/projects/${id}/editor`} className="rounded-md bg-white border border-venflo-border px-2.5 py-1 text-[11px] font-semibold text-venflo-blue hover:bg-venflo-bg">
-                      Open Layout Editor
-                    </Link>
-                    {scenarios.some((s) => s.name === 'Arrival & Settling') && (
-                      <button type="button" onClick={() => applyScenario('Arrival & Settling')} className="rounded-md bg-white border border-venflo-border px-2.5 py-1 text-[11px] font-semibold text-venflo-text hover:bg-venflo-bg">
-                        Switch to Arrival &amp; Settling
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
             <div className="relative h-[18px]">
               <div className="absolute top-[7px] left-0 right-0 h-1.5 bg-venflo-border rounded-full" />
               <div className="absolute top-[7px] left-0 h-1.5 bg-venflo-blue rounded-full" style={{ width: `${runSeconds ? (simSeconds / runSeconds) * 100 : 0}%` }} />
@@ -1005,7 +1136,7 @@ export default function Simulation() {
                 </button>
                 <button
                   onClick={() => { simulationDebug(playing ? 'playback.pause' : 'playback.play', { runId: preparedRunId,
-                    stepIndex, totalFrames, playbackRate, simulationSeconds: simSeconds, stationaryRun });
+                    stepIndex, totalFrames, playbackRate, simulationSeconds: simSeconds });
                     if (stepIndex >= totalFrames) { setStepIndex(0); setPlayheadSeconds(null); } setPlaying(!playing); }}
                   disabled={!timesteps?.frames?.length || isRunning}
                   className="w-10 h-10 rounded-full bg-venflo-blue border-none text-white flex items-center justify-center cursor-pointer hover:bg-venflo-blue-light disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue"
@@ -1092,8 +1223,7 @@ export default function Simulation() {
                     </div>
                     <input id="sim-population" type="number" min="1" max={cap?.max_simulated_people || 600} step="1"
                       value={peopleCount} onChange={(e) => changePopulation(e.target.value)}
-                      onFocus={() => { populationDraft.current = { peopleCount, activityCounts, departingCount }; }}
-                      onBlur={() => { populationDraft.current = null; }} disabled={isFree}
+                      disabled={isFree}
                       className="w-full border border-venflo-border rounded-lg bg-white px-2.5 py-2 text-xs font-medium focus-visible:outline-2 focus-visible:outline-venflo-blue" />
                   </div>
 
@@ -1168,82 +1298,6 @@ export default function Simulation() {
                     );
                   })()}
 
-                  {scenarioName === 'Circulation & Activity' && (
-                    <div className="pt-2.5 border-t border-venflo-border/70 space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-bold text-venflo-text">Visitors to placed assets</span>
-                        {activityKeys.length > 0 && validPopulation && !isFree ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const budget = Math.max(1, Math.round(population * 0.5));
-                              const base = Math.floor(budget / activityKeys.length);
-                              let rem = budget - base * activityKeys.length;
-                              const next = {};
-                              for (const k of activityKeys) {
-                                next[k.key] = String(base + (rem-- > 0 ? 1 : 0));
-                              }
-                              setActivityCounts(next);
-                            }}
-                            className="rounded-md border border-venflo-border bg-white px-2 py-0.5 text-[10.5px] font-semibold text-venflo-blue hover:bg-venflo-navy-tint transition-colors"
-                          >
-                            Distribute evenly
-                          </button>
-                        ) : (
-                          <span className="text-[10px] font-semibold text-venflo-text-soft">{Math.max(0, population - activityTotal)} seated</span>
-                        )}
-                      </div>
-                      {activityKeys.map((k) => (
-                        <div key={k.key} className="rounded-lg border border-venflo-border bg-white p-2">
-                          <label className="flex items-center justify-between gap-2 text-[11px] text-venflo-text">
-                            <span className="font-semibold truncate">{k.label}</span>
-                            <input type="number" min="0" max={population} step="1" value={activityCounts[k.key] ?? 0}
-                              onChange={(e) => setActivityCounts((prev) => ({ ...prev, [k.key]: e.target.value }))}
-                              disabled={isFree} className="w-20 border border-venflo-border rounded-md px-2 py-1 text-xs shrink-0" />
-                          </label>
-                          <p className="text-[10px] text-venflo-text-soft mt-1">{k.assets.map((asset) => asset.name).join(', ')}. {k.routing}</p>
-                        </div>
-                      ))}
-                      {activityKeys.length === 0 && (
-                        <div className="rounded-lg border border-amber-200 bg-amber-50/90 p-2.5 text-[11px] leading-relaxed text-amber-950 space-y-2">
-                          <div className="font-bold">No activity spots on your plan yet</div>
-                          <p className="text-[10.5px] text-amber-900">
-                            This scenario moves guests to spots like food/bar stations, booths, registration desks, or restrooms. Seating and tables alone keep everyone stationary.
-                          </p>
-                          <div className="flex flex-wrap gap-1.5">
-                            <Link to={`/planner/projects/${id}/editor`} className="rounded-md border border-amber-300 bg-white px-2.5 py-1 text-[10.5px] font-semibold text-venflo-blue hover:bg-venflo-bg">
-                              Add activity spots in Layout
-                            </Link>
-                            {scenarios.some((s) => s.name === 'Arrival & Settling') && (
-                              <button type="button" onClick={() => applyScenario('Arrival & Settling')} className="rounded-md border border-amber-300 bg-white px-2.5 py-1 text-[10.5px] font-semibold text-amber-950 hover:bg-amber-100">
-                                Switch to Arrival &amp; Settling
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                      <p className="text-[10.5px] text-venflo-text-soft">{Math.max(0, population - activityTotal)} remain at their seats or standing positions.</p>
-                    </div>
-                  )}
-
-                  {scenarioName === 'Disperse' && (
-                    <div className="pt-2.5 border-t border-venflo-border/70 grid grid-cols-2 gap-2.5">
-                      <div>
-                        <label htmlFor="sim-departing" className="block text-[11px] font-bold text-venflo-text mb-1">People leaving</label>
-                        <input id="sim-departing" type="number" min="0" max={population} step="1" value={departingCount}
-                          onChange={(e) => setDepartingCount(e.target.value)} disabled={isFree}
-                          className="w-full border border-venflo-border rounded-lg bg-white px-2.5 py-2 text-xs focus-visible:outline-2 focus-visible:outline-venflo-blue" />
-                      </div>
-                      <div>
-                        <label htmlFor="sim-departure" className="block text-[11px] font-bold text-venflo-text mb-1">Departure period (minutes)</label>
-                        <input id="sim-departure" type="number" min="0" max="25" step="1" value={departureMinutes}
-                          onChange={(e) => setDepartureMinutes(e.target.value)} disabled={isFree}
-                          className="w-full border border-venflo-border rounded-lg bg-white px-2.5 py-2 text-xs focus-visible:outline-2 focus-visible:outline-venflo-blue" />
-                      </div>
-                      <p className="col-span-2 text-[10.5px] text-venflo-text-soft">People begin leaving evenly over this period; 0 means together.</p>
-                    </div>
-                  )}
-
                   {scenarioName === 'Evacuation' && (
                     <div className="pt-2.5 border-t border-venflo-border/70 space-y-1.5">
                       <p className="text-[11px] font-semibold text-venflo-text">All {population || 0} people are instructed to leave.</p>
@@ -1252,6 +1306,11 @@ export default function Simulation() {
                         onChange={(e) => setPreMovementSeconds(e.target.value)} disabled={isFree}
                         className="w-full border border-venflo-border rounded-lg bg-white px-2.5 py-2 text-xs focus-visible:outline-2 focus-visible:outline-venflo-blue" />
                       <p className="text-[10.5px] text-venflo-text-soft">Zero starts movement immediately. Does not model alarm or smoke.</p>
+                      {arrivalPositions?.length ? (
+                        <p className="text-[10.5px] font-medium text-venflo-blue">
+                          Using {Math.min(population || arrivalPositions.length, arrivalPositions.length)} placed positions from Arrival &amp; Settling.
+                        </p>
+                      ) : null}
                     </div>
                   )}
                 </div>
@@ -1307,7 +1366,7 @@ export default function Simulation() {
                 {configMessage}
               </p>
             )}
-            <button type="button" onClick={handleRun} data-tour="simulation-run"
+            <button type="button" onClick={requestRun} data-tour="simulation-run"
               disabled={isFree || !currentScenario || !configValid || isRunning || layoutBlocked || checkingLayout}
               aria-describedby={[configMessage && 'simulation-config-message', readiness && 'simulation-readiness'].filter(Boolean).join(' ') || undefined}
               className="w-full rounded-xl bg-venflo-blue border border-venflo-blue py-3 text-[13px] font-bold text-white flex items-center justify-center gap-2 shadow-sm hover:bg-venflo-blue-light cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue transition-colors">
@@ -1325,6 +1384,159 @@ export default function Simulation() {
           </div>
         </div>
       </div>
+
+      {historyOpen && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-black/35"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Run History"
+          onClick={(e) => { if (e.target === e.currentTarget) setHistoryOpen(false); }}
+        >
+          <div className="h-full w-full max-w-md bg-white border-l border-venflo-border shadow-2xl flex flex-col">
+            <div className="px-5 py-4 border-b border-venflo-border flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-[15px] font-bold text-venflo-text">Run History</h2>
+                <p className="text-[11px] text-venflo-text-soft mt-0.5">
+                  {projectRuns.length === 0
+                    ? 'No saved simulations yet'
+                    : `${projectRuns.length} saved run${projectRuns.length === 1 ? '' : 's'} synced to your account`}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close Run History"
+                onClick={() => setHistoryOpen(false)}
+                className="w-8 h-8 rounded-lg border border-venflo-border bg-white flex items-center justify-center text-venflo-text-soft hover:bg-venflo-bg cursor-pointer"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
+              </button>
+            </div>
+
+            <div className="px-5 py-2.5 border-b border-venflo-border flex items-center gap-1.5 flex-wrap bg-venflo-bg/40">
+              {[
+                { key: 'all', label: 'All' },
+                { key: 'Arrival & Settling', label: 'Arrival & Settling' },
+                { key: 'Evacuation', label: 'Evacuation' },
+              ].map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setHistoryFilter(tab.key)}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition-colors ${
+                    historyFilter === tab.key
+                      ? 'bg-venflo-blue text-white'
+                      : 'bg-white border border-venflo-border text-venflo-text-soft hover:text-venflo-text'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+              {filteredHistoryRuns.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-venflo-border p-6 text-center text-xs text-venflo-text-soft leading-relaxed">
+                  No saved simulation runs match this filter. Configure a scenario and click <b>Run Simulation</b> to save one.
+                </div>
+              ) : filteredHistoryRuns.map((item) => {
+                const isViewing = String(item.Sim_ID) === String(preparedRunId);
+                const isBusy = loadingRunId === item.Sim_ID;
+                const canon = canonicalScenario(item.Sim_EventPhase);
+                const canRerun = Boolean(canon && scenarios.some((s) => s.name === canon));
+                return (
+                  <div
+                    key={item.Sim_ID}
+                    className={`rounded-xl border p-3 transition-colors ${
+                      isViewing
+                        ? 'border-venflo-blue bg-venflo-navy-tint/50'
+                        : 'border-venflo-border bg-white hover:border-venflo-blue/40'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[12.5px] font-bold text-venflo-text truncate">{item.Sim_EventPhase}</span>
+                          {isViewing && (
+                            <span className="rounded-full bg-venflo-blue px-2 py-0.5 text-[9.5px] font-bold text-white">
+                              Viewing
+                            </span>
+                          )}
+                          {!canRerun && (
+                            <span className="rounded-full bg-venflo-bg px-2 py-0.5 text-[9.5px] font-semibold text-venflo-text-soft border border-venflo-border">
+                              Legacy
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-venflo-text-soft mt-0.5">
+                          {formatRunTimestamp(item.Sim_RunAt)}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="mt-2.5 flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isBusy || isRunning}
+                        onClick={() => loadHistoryRun(item)}
+                        className="flex-1 rounded-lg bg-venflo-blue text-white px-3 py-1.5 text-[11.5px] font-semibold hover:bg-venflo-blue-light cursor-pointer disabled:opacity-50"
+                      >
+                        {isBusy ? 'Loading…' : isViewing ? 'Reload Playback' : 'View / Play'}
+                      </button>
+                      {canRerun && (
+                        <button
+                          type="button"
+                          disabled={isBusy || isRunning}
+                          onClick={() => rerunHistoryRun(item)}
+                          className="rounded-lg border border-venflo-border bg-white px-3 py-1.5 text-[11.5px] font-semibold text-venflo-text hover:bg-venflo-bg cursor-pointer disabled:opacity-50"
+                        >
+                          Re-run
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmRerunOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-rerun-title"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-venflo-border bg-white p-5 shadow-xl">
+            <h2 id="confirm-rerun-title" className="text-[15px] font-bold text-venflo-text">
+              Run simulation again?
+            </h2>
+            <p className="mt-2 text-xs leading-relaxed text-venflo-text-soft">
+              A simulation has already been run. Running it again will replace the current playback and start a new simulation run.
+            </p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmRerunOpen(false)}
+                className="rounded-lg border border-venflo-border bg-white px-3.5 py-2 text-xs font-semibold text-venflo-text hover:bg-venflo-bg cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmRerunOpen(false);
+                  handleRun();
+                }}
+                className="rounded-lg bg-venflo-blue border border-venflo-blue px-3.5 py-2 text-xs font-bold text-white hover:bg-venflo-blue-light cursor-pointer"
+              >
+                Run Again
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -67,7 +67,7 @@ def run_horizon_s(config):
     direct engine callers cannot expand work beyond 30 minutes either.
     """
     windows = [config.get(key) for key in (
-        "arrival_window_s", "departure_window_s", "pre_movement_delay_s")]
+        "arrival_window_s", "pre_movement_delay_s")]
     latest = max((float(value) for value in windows if value is not None), default=0.0)
     if not math.isfinite(latest) or latest < 0 or latest > MAX_HORIZON_S:
         raise SimulationGeometryError("Simulation timing must be finite and within 30 minutes.")

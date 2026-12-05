@@ -11,7 +11,6 @@ import { fetchViolations } from '../../store/complianceSlice';
 import { createRun, fetchAnalytics, fetchCapabilities, fetchRuns, resumeLatestRun } from '../../store/simulationSlice';
 import { simulationApi } from '../../api/endpoints';
 import { playbackFrameCount, playbackFrameTimes, playbackStepAtTime } from './playbackTimeline';
-import { resizePopulation } from './populationCounts';
 import FloorPlanCanvas, { type CanvasPlacement } from '../floorplan/FloorPlanCanvas';
 import { useBlueprint } from '../floorplan/useBlueprint';
 import { anchorCentresOf, buildCrowdPaths } from '../floorplan/crowd';
@@ -57,8 +56,6 @@ const PLAYBACK_FACTORS: Record<string, number> = { '0.5': 0.5, '1': 1, '2': 2 };
 
 const SCENARIO_SHORT_LABELS: Record<string, string> = {
   'Arrival & Settling': 'Arrival',
-  'Circulation & Activity': 'Circulation',
-  Disperse: 'Disperse',
   Evacuation: 'Evacuation',
 };
 
@@ -251,18 +248,16 @@ export default function SimulationScreen({ route, navigation }: Props) {
   const [scenarioName, setScenarioName] = useState<string | null>(null);
   const [peopleCount, setPeopleCount] = useState('');
   const populationEdited = useRef(false);
-  const populationDraft = useRef<{ peopleCount: string; activityCounts: Record<string, string>; departingCount: string } | null>(null);
-  const [activityCounts, setActivityCounts] = useState<Record<string, string>>({ food: '0', booth: '0', stage: '0' });
-  const [departingCount, setDepartingCount] = useState('');
-  const [arrivalMinutes, setArrivalMinutes] = useState('');
+  const [arrivalMinutes, setArrivalMinutes] = useState('10');
   const [arrivalPeriodEdited, setArrivalPeriodEdited] = useState(false);
-  const [departureMinutes, setDepartureMinutes] = useState('');
   const [preMovementSeconds, setPreMovementSeconds] = useState('0');
   const [walkingSpeedMps, setWalkingSpeedMps] = useState('1.3');
   // "Notify me when done": does not change the run, only whether the bell
   // gets an entry when it finishes.
   const [notifyOnComplete, setNotifyOnComplete] = useState(false);
   const [info, setInfo] = useState<InfoKind | null>(null);
+  const [confirmRerunVisible, setConfirmRerunVisible] = useState(false);
+  const [arrivalPositions, setArrivalPositions] = useState<number[][] | null>(null);
   const [checkingLayout, setCheckingLayout] = useState(false);
   const [selectedRunId, setSelectedRunId] = useState<number | null>(null);
   const [stepIndex, setStepIndex] = useState(0);
@@ -328,42 +323,25 @@ export default function SimulationScreen({ route, navigation }: Props) {
 
   const capKeys = currentScenario?.keys ?? [];
   const infoKeys = capKeys.filter((k) => k.key === 'checkin');
-  const activityKeys = (capabilities?.activity_groups ?? []).filter((group) =>
-    capKeys.some((k) => k.key === group.key && k.available));
-  const configuredActivityCounts = Object.fromEntries(activityKeys.map((k) => [k.key, Number(activityCounts[k.key] || 0)]));
   const population = Number(peopleCount);
-  const activityTotal = Object.values(configuredActivityCounts).reduce((sum, value) => sum + value, 0);
   const validPopulation = Number.isInteger(population) && population > 0 && population <= (capabilities?.max_simulated_people || 600);
   const validSpeed = walkingSpeedMps !== '' && Number(walkingSpeedMps) >= 0.3 && Number(walkingSpeedMps) <= 2.2;
   const validMinutes = (value: string, allowZero = false) => value !== '' && Number.isInteger(Number(value))
     && Number(value) >= (allowZero ? 0 : 1) && Number(value) <= 25;
   const configValid = validPopulation && validSpeed && (
-      scenarioName === 'Arrival & Settling' ? validMinutes(arrivalMinutes) :
-        scenarioName === 'Circulation & Activity' ? activityTotal <= population
-          && activityKeys.every((k) => {
-            const val = activityCounts[k.key] ?? '0';
-            return val !== '' && Number.isInteger(Number(val)) && Number(val) >= 0;
-          }) :
-          scenarioName === 'Disperse' ? departingCount !== '' && Number.isInteger(Number(departingCount))
-            && Number(departingCount) >= 0 && Number(departingCount) <= population && validMinutes(departureMinutes, true) :
-            scenarioName === 'Evacuation' ? preMovementSeconds !== '' && Number.isInteger(Number(preMovementSeconds))
-              && Number(preMovementSeconds) >= 0 && Number(preMovementSeconds) <= 900 : false
+      scenarioName === 'Arrival & Settling' ? validMinutes(arrivalMinutes)
+        : scenarioName === 'Evacuation' ? preMovementSeconds !== '' && Number.isInteger(Number(preMovementSeconds))
+          && Number(preMovementSeconds) >= 0 && Number(preMovementSeconds) <= 900 : false
     );
 
   useEffect(() => {
     if (capabilities?.occupancy != null && peopleCount === '' && !populationEdited.current) {
       setPeopleCount(String(capabilities.occupancy));
-      setDepartingCount(String(capabilities.occupancy));
     }
   }, [capabilities?.occupancy, peopleCount]);
 
   const changePopulation = (value: string) => {
     populationEdited.current = true;
-    const base = populationDraft.current ?? { peopleCount, activityCounts, departingCount };
-    populationDraft.current = base;
-    const resized = resizePopulation(base.peopleCount, value, base.activityCounts, base.departingCount);
-    setActivityCounts(resized.counts);
-    setDepartingCount(resized.departing);
     setPeopleCount(value);
   };
 
@@ -373,16 +351,8 @@ export default function SimulationScreen({ route, navigation }: Props) {
     changePopulation(String(Math.min(max, Math.max(1, Math.round(current + delta)))));
   };
 
-  const splitEvenly = () => {
-    if (!validPopulation || activityKeys.length === 0) return;
-    setActivityCounts(Object.fromEntries(activityKeys.map((group, index) => [group.key,
-      String(Math.floor(population / activityKeys.length) + Number(index < population % activityKeys.length))])));
-  };
-
-  /* Slider/marker colours per activity, matching web's zone palette. */
+  /* Marker colours per activity, matching web's zone palette. */
   const keyColor = (key: string): string => {
-    if (key === 'food') return colors.accent;
-    if (key === 'booth') return colors.green;
     if (key === 'exit') return colors.red;
     return palette.blue;
   };
@@ -407,12 +377,11 @@ export default function SimulationScreen({ route, navigation }: Props) {
     }
   }, [dispatch, projectId, isPremium]));
 
-  /* Default the scenario (and its per-key slider defaults) once the capability
-   * model arrives; the planner's later choice is kept. */
+  /* Default the scenario once the capability model arrives; the planner's later choice is kept. */
   useEffect(() => {
     if (!scenarios.length) return;
     if (scenarioName && scenarios.some((s) => s.name === scenarioName)) return;
-    const preferred = scenarios.find((s) => s.name === 'Circulation & Activity') || scenarios[0];
+    const preferred = scenarios.find((s) => s.name === 'Arrival & Settling') || scenarios[0];
     setScenarioName(preferred.name);
   }, [scenarios, scenarioName]);
 
@@ -439,7 +408,19 @@ export default function SimulationScreen({ route, navigation }: Props) {
       setArrivalMinutes(String(Number(recordedArrivalWindow) / 60));
       setArrivalPeriodEdited(false);
     }
-  }, [selectedRunId, selectedAnalytics?.phase, recordedArrivalWindow]);
+    if (
+      selectedAnalytics?.phase === 'Arrival & Settling'
+      && !selectedAnalytics?.stale
+      && selectedAnalytics?.timesteps?.frames?.length
+    ) {
+      const last = selectedAnalytics.timesteps.frames[selectedAnalytics.timesteps.frames.length - 1];
+      const settled: number[][] = [];
+      for (let i = 0; i + 1 < last.length; i += 2) {
+        settled.push([last[i], last[i + 1]]);
+      }
+      if (settled.length) setArrivalPositions(settled);
+    }
+  }, [selectedRunId, selectedAnalytics?.phase, selectedAnalytics?.stale, selectedAnalytics?.timesteps, recordedArrivalWindow]);
   const timesteps = selectedAnalytics?.stale ? null : selectedAnalytics?.timesteps ?? null;
   const frameCount = useMemo(() => playbackFrameCount(timesteps?.frames ?? []), [timesteps]);
   const frameTimes = useMemo(() => playbackFrameTimes(timesteps, frameCount), [timesteps, frameCount]);
@@ -485,9 +466,13 @@ export default function SimulationScreen({ route, navigation }: Props) {
 
   const blueprint = useBlueprint(project);
   const { width: venueWidth, height: venueHeight, doors: blueprintDoors, windows: blueprintWindows } = blueprint;
-  const scale = containerWidth > 0 ? Math.min((containerWidth - 20) / venueWidth, 260 / venueHeight) : 14;
-  const svgWidth = venueWidth * scale + 20;
-  const svgHeight = venueHeight * scale + 20;
+  const exteriorMarginM = blueprintDoors.length ? 2.2 : 0;
+  const totalViewWidth = venueWidth + exteriorMarginM * 2;
+  const totalViewHeight = venueHeight + exteriorMarginM * 2;
+  const scale = containerWidth > 0 ? Math.min((containerWidth - 20) / totalViewWidth, 260 / totalViewHeight) : 14;
+  const svgWidth = totalViewWidth * scale + 20;
+  const svgHeight = totalViewHeight * scale + 20;
+  const viewPadPx = exteriorMarginM * scale + 10;
 
   const canvasPlacements: CanvasPlacement[] = useMemo(
     () =>
@@ -515,11 +500,9 @@ export default function SimulationScreen({ route, navigation }: Props) {
   /* Draw the actual placed destinations for the selected scenario. */
   const capabilityAnchors: AnchorMarker[] = [];
   for (const k of capKeys) {
-    const group = scenarioName === 'Circulation & Activity' ? activityKeys.find((g) => g.key === k.key) : null;
-    if (scenarioName === 'Circulation & Activity' && !group) continue;
     (k.anchors ?? []).forEach((point, idx) => {
       capabilityAnchors.push({ id: `${k.key}-${idx}`, key: k.key,
-        label: group?.assets[idx]?.name ?? k.label, point, first: group ? true : idx === 0 });
+        label: k.label, point, first: idx === 0 });
     });
   }
   const crowd = useMemo(
@@ -531,8 +514,6 @@ export default function SimulationScreen({ route, navigation }: Props) {
     const next = scenarios.find((s) => s.name === name);
     if (!next) return;
     setScenarioName(name);
-    setActivityCounts({ food: '0', booth: '0', stage: '0' });
-    setDepartingCount(peopleCount);
   };
 
 
@@ -552,6 +533,15 @@ export default function SimulationScreen({ route, navigation }: Props) {
     }
   };
 
+  const requestRun = () => {
+    if (!currentScenario || !configValid || simStatus === 'loading' || layoutBlocked || checkingLayout) return;
+    if (selectedRunId != null || selectedAnalytics != null) {
+      setConfirmRerunVisible(true);
+      return;
+    }
+    handleRun();
+  };
+
   const handleRun = async () => {
     if (!currentScenario || !configValid || simStatus === 'loading' || layoutBlocked || checkingLayout) return;
     setBanner(null);
@@ -560,17 +550,23 @@ export default function SimulationScreen({ route, navigation }: Props) {
       Sim_ZoneDistribution: {},
       Sim_SpeedMultiplier: 1,
       Sim_SpawnPoints: [],
+      Sim_InitialPositions: scenarioName === 'Evacuation' && arrivalPositions?.length ? arrivalPositions : undefined,
       Sim_Occupancy: population,
-      Sim_ActivityCounts: scenarioName === 'Circulation & Activity' ? configuredActivityCounts : undefined,
-      Sim_DepartingCount: scenarioName === 'Disperse' ? Number(departingCount) : undefined,
       Sim_ArrivalWindowS: scenarioName === 'Arrival & Settling' ? Number(arrivalMinutes) * 60 : undefined,
-      Sim_DepartureWindowS: scenarioName === 'Disperse' ? Number(departureMinutes) * 60 : undefined,
       Sim_PreMovementDelayS: scenarioName === 'Evacuation' ? Number(preMovementSeconds) : undefined,
       Sim_DesiredSpeedMps: Number(walkingSpeedMps),
       Sim_NotifyOnComplete: notifyOnComplete,
     };
     try {
       const res = await dispatch(createRun({ projId: projectId, config })).unwrap();
+      if (res.result.phase === 'Arrival & Settling' && res.result.timesteps?.frames?.length) {
+        const last = res.result.timesteps.frames[res.result.timesteps.frames.length - 1];
+        const settled: number[][] = [];
+        for (let i = 0; i + 1 < last.length; i += 2) {
+          settled.push([last[i], last[i + 1]]);
+        }
+        if (settled.length) setArrivalPositions(settled);
+      }
       setSelectedRunId(res.result.run.Sim_ID);
       setStepIndex(0);
       setPlayheadSeconds(null);
@@ -634,7 +630,7 @@ export default function SimulationScreen({ route, navigation }: Props) {
           >
             {containerWidth > 0 ? (
               <View>
-                <Svg width={svgWidth} height={svgHeight} viewBox={`-10 -10 ${svgWidth} ${svgHeight}`}>
+                <Svg width={svgWidth} height={svgHeight} viewBox={`${-viewPadPx} ${-viewPadPx} ${svgWidth} ${svgHeight}`}>
                   <FloorPlanCanvas
                     boundary={blueprint.boundary}
                     width={venueWidth}
@@ -809,8 +805,6 @@ export default function SimulationScreen({ route, navigation }: Props) {
                         value={peopleCount}
                         onChangeText={changePopulation}
                         maxLength={maxPeopleDigits}
-                        onFocus={() => { populationDraft.current = { peopleCount, activityCounts, departingCount }; }}
-                        onBlur={() => { populationDraft.current = null; }}
                       />
                       <Pressable
                         onPress={() => stepPopulation(1)}
@@ -826,53 +820,9 @@ export default function SimulationScreen({ route, navigation }: Props) {
 
                 <View className="flex-1 rounded-lg border border-venflo-border bg-white p-3">
                   <View className="mb-2 flex-row items-center justify-between">
-                    <AppText variant="body-semibold" className="text-[12.5px]">
-                      {scenarioName === 'Circulation & Activity' ? 'Destinations' : 'Timing'}
-                    </AppText>
+                    <AppText variant="body-semibold" className="text-[12.5px]">Timing</AppText>
                     <InfoBadge label="About these settings" onPress={() => setInfo('details')} />
                   </View>
-
-                  {scenarioName === 'Circulation & Activity' ? (
-                    <>
-                      <AppText tone="soft" className="text-[10.5px]">
-                        {activityTotal} assigned · {Math.max(0, population - activityTotal)} in place
-                      </AppText>
-                      {activityKeys.length > 0 ? (
-                        <>
-                          <View className="mt-1.5 gap-1">
-                            {activityKeys.map((k) => (
-                              <View key={k.key} className="flex-row items-center justify-between gap-2">
-                                <AppText className="flex-1 text-[11.5px]" numberOfLines={1}>{k.label}</AppText>
-                                <NumberField
-                                  accessibilityLabel={`Visitors to ${k.label}`}
-                                  value={activityCounts[k.key] ?? '0'}
-                                  onChangeText={(value) => setActivityCounts((prev) => ({ ...prev, [k.key]: value }))}
-                                  width={92}
-                                  maxLength={maxPeopleDigits}
-                                />
-                              </View>
-                            ))}
-                          </View>
-                          <Pressable
-                            onPress={splitEvenly}
-                            disabled={!validPopulation}
-                            accessibilityRole="button"
-                            accessibilityState={{ disabled: !validPopulation }}
-                            className="mt-2"
-                          >
-                            <AppText tone={validPopulation ? 'blue' : 'soft'} className="text-[10.5px]">Split all people evenly</AppText>
-                          </Pressable>
-                          {activityTotal === 0 ? (
-                            <AppText tone="soft" className="mt-1 text-[10.5px]">Assign at least one visitor to see movement.</AppText>
-                          ) : null}
-                        </>
-                      ) : (
-                        <AppText tone="soft" className="mt-1 text-[10.5px] leading-relaxed">
-                          No destination assets configured.
-                        </AppText>
-                      )}
-                    </>
-                  ) : null}
 
                   {scenarioName === 'Arrival & Settling' ? (
                     <>
@@ -888,32 +838,6 @@ export default function SimulationScreen({ route, navigation }: Props) {
                         />
                       </View>
                       <AppText tone="soft" className="mt-2 text-[10.5px]">Check-in desks: {infoKeys[0]?.count ?? 0}</AppText>
-                    </>
-                  ) : null}
-
-                  {scenarioName === 'Disperse' ? (
-                    <>
-                      <View className="flex-row items-center justify-between gap-2">
-                        <AppText className="text-[11.5px]">People leaving</AppText>
-                        <NumberField
-                          accessibilityLabel="People leaving"
-                          value={departingCount}
-                          onChangeText={setDepartingCount}
-                          width={92}
-                          maxLength={maxPeopleDigits}
-                        />
-                      </View>
-                      <View className="mt-2 flex-row items-center justify-between gap-2">
-                        <AppText className="text-[11.5px]">Departure window</AppText>
-                        <NumberField
-                          accessibilityLabel="Departure window in minutes"
-                          value={departureMinutes}
-                          onChangeText={setDepartureMinutes}
-                          width={76}
-                          maxLength={2}
-                          suffix="min"
-                        />
-                      </View>
                     </>
                   ) : null}
 
@@ -948,12 +872,6 @@ export default function SimulationScreen({ route, navigation }: Props) {
                 </View>
                 <AppText tone="soft" className="text-[10px]">·</AppText>
                 <AppText className="text-[10.5px] text-venflo-text">{validPopulation ? `${population} people` : 'Set people'}</AppText>
-                {scenarioName === 'Circulation & Activity' ? (
-                  <>
-                    <AppText tone="soft" className="text-[10px]">·</AppText>
-                    <AppText className="text-[10.5px] text-venflo-text">{activityTotal} assigned</AppText>
-                  </>
-                ) : null}
                 <AppText tone="soft" className="text-[10px]">·</AppText>
                 <AppText className="text-[10.5px] text-venflo-text">{walkingSpeedMps || '—'} m/s</AppText>
               </View>
@@ -985,7 +903,7 @@ export default function SimulationScreen({ route, navigation }: Props) {
                   label={simStatus === 'loading' ? 'Running the crowd model…' : 'Run simulation'}
                   busy={simStatus === 'loading'}
                   disabled={!configValid || layoutBlocked || checkingLayout}
-                  onPress={handleRun}
+                  onPress={requestRun}
                 />
                 {layoutBlocked || !configValid ? (
                   <AppText tone="red" className="mt-2 text-[10.5px] leading-snug">
@@ -996,9 +914,7 @@ export default function SimulationScreen({ route, navigation }: Props) {
                       : !validPopulation ? `Enter a whole number from 1 to ${capabilities?.max_simulated_people || 600} people.`
                         : !validSpeed ? 'Set a walking speed between 0.3 and 2.2 m/s.'
                           : scenarioName === 'Arrival & Settling' ? 'Enter an arrival period from 1 to 25 minutes.'
-                            : scenarioName === 'Disperse' ? `Enter 0–${population} people leaving and a departure period from 0 to 25 minutes.`
-                              : scenarioName === 'Evacuation' ? 'Enter a whole delay from 0 to 900 seconds.'
-                                : `Enter whole visitor counts with a combined total of at most ${population}.`}
+                            : 'Enter a whole delay from 0 to 900 seconds.'}
                   </AppText>
                 ) : null}
                 {simStatus === 'loading' && job ? (
@@ -1076,46 +992,14 @@ export default function SimulationScreen({ route, navigation }: Props) {
           Project estimate: {capabilities?.occupancy ?? '—'}. Try any count from 1 to {capabilities?.max_simulated_people || 600}.
           This does not change your project estimate.
         </AppText>
-        <AppText tone="soft" className="mt-2 text-[11.5px] leading-relaxed">
-          Reducing this count also reduces activity totals that exceed it and the number leaving.
-        </AppText>
       </InfoModal>
 
       <InfoModal
         visible={info === 'details'}
-        title={scenarioName === 'Circulation & Activity' ? 'Destinations' : 'Timing assumptions'}
+        title="Timing assumptions"
         onClose={() => setInfo(null)}
       >
-        {scenarioName === 'Circulation & Activity' ? (
-          <>
-            <AppText className="text-[12.5px] leading-relaxed">
-              Split your people between these destinations. The total must be at most {validPopulation ? population : 'the number of people in this run'}.
-              Anyone unassigned stays seated or standing.
-            </AppText>
-            {activityKeys.length > 0 ? activityKeys.map((k) => (
-              <View key={k.key} className="mt-3">
-                <AppText variant="body-semibold" className="text-[12px]">{k.label}</AppText>
-                <AppText tone="soft" className="mt-0.5 text-[11.5px] leading-relaxed">
-                  {k.assets.map((asset) => asset.name).join(', ')}. {k.routing}
-                </AppText>
-              </View>
-            )) : (
-              <AppText tone="soft" className="mt-2 text-[11.5px] leading-relaxed">
-                No placed assets are configured as destinations for this scenario.
-              </AppText>
-            )}
-            <AppText tone="soft" className="mt-3 text-[11.5px]">
-              {Math.max(0, population - activityTotal)} remain at their seats or standing positions.
-            </AppText>
-            {activityTotal === 0 ? (
-              <AppText tone="soft" className="mt-2 text-[11.5px] leading-relaxed">
-                {activityKeys.length
-                  ? 'Assign people to a destination to simulate movement.'
-                  : 'This layout has no activity destinations. Choose Arrival, Disperse, or Evacuation, or configure destination assets on the web.'}
-              </AppText>
-            ) : null}
-          </>
-        ) : scenarioName === 'Arrival & Settling' ? (
+        {scenarioName === 'Arrival & Settling' ? (
           <>
             <AppText className="text-[12.5px] leading-relaxed">
               People enter throughout this period, then head to check-in or seats.
@@ -1127,10 +1011,6 @@ export default function SimulationScreen({ route, navigation }: Props) {
               Run the simulation again after changing it. Check-in: {infoKeys[0]?.count ?? 0} placed desk(s).
             </AppText>
           </>
-        ) : scenarioName === 'Disperse' ? (
-          <AppText className="text-[12.5px] leading-relaxed">
-            People begin leaving evenly across the departure window. Zero minutes means everyone leaves together.
-          </AppText>
         ) : (
           <AppText className="text-[12.5px] leading-relaxed">
             All {population || 0} people are instructed to leave. Zero delay starts movement immediately.
@@ -1192,6 +1072,56 @@ export default function SimulationScreen({ route, navigation }: Props) {
           <AppText tone="soft" className="text-[12px]">Layout checks are not available yet.</AppText>
         )}
       </InfoModal>
+
+      <Modal visible={confirmRerunVisible} transparent animationType="fade" onRequestClose={() => setConfirmRerunVisible(false)}>
+        <View className="flex-1 items-center justify-center px-4" style={{ backgroundColor: 'rgba(0,0,0,0.4)' }}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setConfirmRerunVisible(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Close dialog"
+          />
+          <View
+            className="w-full max-w-[380px] rounded-2xl border border-venflo-border bg-white p-4"
+            style={{
+              elevation: 8,
+              shadowColor: '#0E1740',
+              shadowOpacity: 0.18,
+              shadowRadius: 18,
+              shadowOffset: { width: 0, height: 8 },
+            }}
+          >
+            <AppText variant="display-semibold" className="text-[15px]">
+              Run simulation again?
+            </AppText>
+            <AppText tone="soft" className="mt-2 text-[12px] leading-relaxed">
+              A simulation has already been run. Running it again will replace the current playback and start a new simulation run.
+            </AppText>
+            <View className="mt-4 flex-row justify-end gap-2">
+              <Pressable
+                onPress={() => setConfirmRerunVisible(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel"
+                className="rounded-lg border border-venflo-border bg-white px-4 py-2.5"
+              >
+                <AppText variant="body-semibold" className="text-[12px]">Cancel</AppText>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setConfirmRerunVisible(false);
+                  handleRun();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Run again"
+                style={{ backgroundColor: palette.blue }}
+                className="rounded-lg px-4 py-2.5"
+              >
+                <AppText variant="body-semibold" className="text-[12px] text-white">Run again</AppText>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </ProjectShell>
   );
 }

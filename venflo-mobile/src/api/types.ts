@@ -372,16 +372,13 @@ export interface SimulationMetrics {
 
 export interface SimulationConfig {
   Sim_EventPhase: string;
-  /** Phase-specific keys — {queue} | {food,comfort,exit} | {stage,seated} | {exit,seated}. */
   Sim_ZoneDistribution: Record<string, number>;
   Sim_SpeedMultiplier: number;
   /** Zone-anchor overrides; each entry carries its `zone`. */
   Sim_SpawnPoints: { zone: string; x: number; y: number }[];
+  Sim_InitialPositions?: number[][];
   Sim_Occupancy?: number;
-  Sim_ActivityCounts?: Record<string, number>;
-  Sim_DepartingCount?: number;
   Sim_ArrivalWindowS?: number;
-  Sim_DepartureWindowS?: number;
   Sim_PreMovementDelayS?: number;
   Sim_DesiredSpeedMps?: number;
   /** Raise a notification when this run finishes (the run is a background job either way). */

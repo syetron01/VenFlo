@@ -14,18 +14,16 @@ from app.simulation.engine import (  # noqa: E402
 )
 
 
-def test_scenarios_are_the_four_generic_names():
-    assert SCENARIOS == ("Arrival & Settling", "Circulation & Activity",
-                         "Disperse", "Evacuation")
+def test_scenarios_are_the_two_supported_names():
+    assert SCENARIOS == ("Arrival & Settling", "Evacuation")
 
 
 def test_resolve_scenario_maps_legacy_names():
     assert resolve_scenario("Registration") == "Arrival & Settling"
-    assert resolve_scenario("Lunch Break") == "Circulation & Activity"
-    assert resolve_scenario("Keynote Rush") == "Circulation & Activity"
     assert resolve_scenario("Event Close") == "Evacuation"
-    assert set(LEGACY_PHASE_ALIASES) == {"Registration", "Lunch Break",
-                                         "Keynote Rush", "Event Close"}
+    assert resolve_scenario("Circulation & Activity", strict=True) is None
+    assert resolve_scenario("Disperse", strict=True) is None
+    assert set(LEGACY_PHASE_ALIASES) == {"Registration", "Event Close"}
 
 
 def test_resolve_scenario_strict_only_accepts_known_names():
@@ -84,24 +82,11 @@ def test_service_and_dwell_clamps():
     assert parse_behavior_rules('{"type": "dwell", "zone": "booth", "dwell_s": 99999}')["dwell_s"] == 1800.0
 
 
-def test_phase_buckets_circulation_and_legacy_keys():
+def test_phase_buckets_arrival_and_evacuation():
     assert phase_buckets("Arrival & Settling", {}, 10) == {"queue": 10}
-    # Legacy Lunch payload distributes food/comfort/exit; booth+stage stay 0.
-    counts = phase_buckets("Circulation & Activity",
-                           {"food": 60, "comfort": 25, "exit": 15}, 100)
-    assert counts == {"food": 60, "booth": 0, "stage": 0,
-                      "comfort": 25, "exit": 15, "seated": 0}
-    # Legacy Keynote payload maps onto stage + seated.
-    counts = phase_buckets("Circulation & Activity",
-                           {"stage": 90, "seated": 10}, 100)
-    assert counts == {"food": 0, "booth": 0, "stage": 90,
-                      "comfort": 0, "exit": 0, "seated": 10}
-
-
-def test_phase_buckets_evacuation_maps_legacy_seated_to_stay():
     assert phase_buckets("Evacuation", {"exit": 95, "seated": 5}, 100) == \
         {"exit": 95, "stay": 5}
-    assert phase_buckets("Disperse", {"exit": 100}, 100) == {"exit": 100, "stay": 0}
+    assert phase_buckets("Evacuation", {"exit": 100}, 100) == {"exit": 100, "stay": 0}
 
 
 from app.simulation.engine import resolve_zone_anchors  # noqa: E402

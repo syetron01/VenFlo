@@ -9,10 +9,10 @@ LIMITATIONS = [
     "RSET is not measured: detection and alarm delays are not modelled; configured pre-movement delay is an assumption.",
     "ASET is not measured: no fire, smoke or tenability model is connected.",
     "Walking pace and queue service defaults require calibration with observed event data.",
-    "Arrival and departure timing is a configured schedule, not an observed flow rate.",
-    "Seated occupants count toward occupancy but do not obstruct walking agents.",
-    "People waiting for a scheduled departure are shown in playback but do not obstruct walking agents until released.",
-    "Activity and disperse journeys may be force-completed after prolonged jams; arrival and evacuation require reaching their destinations.",
+    "Arrival timing is a configured schedule, not an observed flow rate.",
+    "Seated occupants count toward occupancy and act as stationary obstacles where placed.",
+    "People waiting for pre-movement delay are shown in playback until released.",
+    "Arrival and evacuation require occupants to reach their destinations or exits.",
 ]
 
 

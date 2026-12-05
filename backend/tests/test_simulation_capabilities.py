@@ -39,34 +39,22 @@ INPUTS = {
 }
 
 
-def test_capabilities_reports_asset_counts_and_gating():
+def test_capabilities_reports_two_scenarios_and_asset_effects():
     caps = _build_capabilities(INPUTS)
-    circ = next(s for s in caps["scenarios"] if s["name"] == "Circulation & Activity")
-    keys = {k["key"]: k for k in circ["keys"]}
-    assert keys["food"]["count"] == 1 and keys["food"]["available"] is True
-    assert keys["booth"]["count"] == 2 and keys["booth"]["dwell_s"] == 120.0
-    assert keys["stage"]["available"] is False and keys["stage"]["source"] == "fallback"
-    assert keys["exit"]["source"] == "doors"
-
-
-def test_activity_groups_follow_placed_asset_behaviors_and_names():
-    inputs = {**INPUTS, "placements": [*INPUTS["placements"],
-        {**INPUTS["placements"][0], "id": 5, "label": "Coffee counter"}]}
-    groups = {group["key"]: group for group in _build_capabilities(inputs)["activity_groups"]}
-    assert set(groups) == {"food", "booth"}
-    assert [asset["name"] for asset in groups["food"]["assets"]] == ["Buffet Station", "Coffee counter"]
-    assert len(groups["booth"]["assets"]) == 2
-    assert "nearest" in groups["food"]["routing"]
-    assert "tour" in groups["booth"]["routing"]
+    assert [s["name"] for s in caps["scenarios"]] == ["Arrival & Settling", "Evacuation"]
+    assert caps["activity_groups"] == []
+    arrive = next(s for s in caps["scenarios"] if s["name"] == "Arrival & Settling")
+    assert arrive["keys"][0]["key"] == "checkin"
+    evac = next(s for s in caps["scenarios"] if s["name"] == "Evacuation")
+    assert [k["key"] for k in evac["keys"]] == ["exit", "stay"]
 
 
 def test_capabilities_explains_each_placed_assets_scenario_effect():
     effects = _build_capabilities(INPUTS)["asset_effects"]
     assert [effect["id"] for effect in effects] == [1, 2, 3, 4]
     assert effects[0]["role"] == "queue"
-    assert effects[0]["activity_scenarios"] == ["Circulation & Activity"]
-    assert "12 seconds" in effects[0]["activity_effect"]
-    assert effects[1]["role"] == "dwell" and "120 seconds" in effects[1]["activity_effect"]
+    assert effects[0]["activity_scenarios"] == []
+    assert effects[1]["role"] == "dwell" and effects[1]["activity_scenarios"] == []
     assert effects[3]["role"] == "seating" and "6 seat(s)" in effects[3]["activity_effect"]
     assert all("blocks walking" in effect["physical_effect"] for effect in effects)
 
@@ -82,26 +70,18 @@ def test_explicit_obstacle_does_not_create_a_name_inferred_queue():
     assert caps["asset_effects"][0]["activity_scenarios"] == []
 
 
-def test_capabilities_arrival_and_disperse_keys():
-    caps = _build_capabilities(INPUTS)
-    assert [s["name"] for s in caps["scenarios"]] == [
-        "Arrival & Settling", "Circulation & Activity", "Disperse", "Evacuation"]
-    arrive = next(s for s in caps["scenarios"] if s["name"] == "Arrival & Settling")
-    assert arrive["keys"][0]["key"] == "checkin"
-    disp = next(s for s in caps["scenarios"] if s["name"] == "Disperse")
-    assert [k["key"] for k in disp["keys"]] == ["exit", "stay"]
-
-
 def test_validate_run_config_accepts_canonical_and_aliases():
-    assert _validate_run_config("Lunch Break", {"food": 100}) == "Circulation & Activity"
     assert _validate_run_config("Evacuation", {"exit": 95, "stay": 5}) == "Evacuation"
+    assert _validate_run_config("Event Close", {"exit": 100}) == "Evacuation"
     assert _validate_run_config("Registration", {}) == "Arrival & Settling"
+    assert _validate_run_config("Arrival & Settling", {}) == "Arrival & Settling"
 
 
-def test_validate_run_config_rejects_unknown_and_bad_keys():
-    with pytest.raises(HTTPException) as exc:
-        _validate_run_config("Nonsense", {})
-    assert exc.value.status_code == 400
+def test_validate_run_config_rejects_removed_unknown_and_bad_keys():
+    for invalid in ("Circulation & Activity", "Disperse", "Lunch Break", "Keynote Rush", "Nonsense"):
+        with pytest.raises(HTTPException) as exc:
+            _validate_run_config(invalid, {})
+        assert exc.value.status_code == 400
     with pytest.raises(HTTPException) as exc:
         _validate_run_config("Evacuation", {"food": 100})
     assert exc.value.status_code == 400

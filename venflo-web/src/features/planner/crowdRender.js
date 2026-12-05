@@ -157,7 +157,7 @@ export function pushOutOfAssets(mx, my, clearanceM, boxes) {
  * Push overlapping agents apart (in meters) using order-independent Jacobi relaxation,
  * then re-clamp against asset footprints so nobody is pushed into furniture.
  */
-export function separatePeople(pointsM, minDistM, boxes = [], iterations = 4) {
+export function separatePeople(pointsM, minDistM, boxes = [], iterations = 4, pinned = null) {
   const count = Math.floor(pointsM.length / 2);
   if (count < 2 || minDistM <= 0) return pointsM;
 
@@ -185,6 +185,7 @@ export function separatePeople(pointsM, minDistM, boxes = [], iterations = 4) {
 
     let moved = false;
     for (let i = 0; i < count; i++) {
+      if (pinned?.[i]) continue;
       const ix = i * 2;
       const iy = ix + 1;
       const ax = pointsM[ix];
@@ -198,7 +199,8 @@ export function separatePeople(pointsM, minDistM, boxes = [], iterations = 4) {
           if (!list) continue;
           for (let k = 0; k < list.length; k++) {
             const j = list[k];
-            if (j <= i) continue;
+            const jPinned = Boolean(pinned?.[j]);
+            if (!jPinned && j <= i) continue;
             const jx = j * 2;
             const jy = jx + 1;
             let dx = pointsM[jx] - ax;
@@ -217,10 +219,15 @@ export function separatePeople(pointsM, minDistM, boxes = [], iterations = 4) {
             const push = (minDistM - d) * 0.35;
             const nx = (dx / d) * push;
             const ny = (dy / d) * push;
-            dispX[i] -= nx;
-            dispY[i] -= ny;
-            dispX[j] += nx;
-            dispY[j] += ny;
+            if (jPinned) {
+              dispX[i] -= nx * 2;
+              dispY[i] -= ny * 2;
+            } else {
+              dispX[i] -= nx;
+              dispY[i] -= ny;
+              dispX[j] += nx;
+              dispY[j] += ny;
+            }
           }
         }
       }

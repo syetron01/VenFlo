@@ -3,9 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   IconAlertCircle,
   IconCheck,
-  IconDatabase,
   IconFireExtinguisher,
-  IconMonitor,
   IconWarning,
 } from '../../components/icons/Icons';
 import { formatDateTime } from '../../utils/datetime';
@@ -16,24 +14,71 @@ import {
   checkProvider,
   checkProviderNotice,
   checkSentence,
+  checkServiceLink,
   checkStatusWord,
   checkTitle,
 } from './healthPresentation';
 
-function IconGlobe({ size = 20 }) {
+function LogoDigitalOcean({ size = 22 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.6" />
-      <path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 010 18M12 3a14 14 0 000 18" stroke="currentColor" strokeWidth="1.5" />
+      <path
+        d="M12.04 2C6.54 2 2.04 6.48 2.04 12h3.88a6.12 6.12 0 1 1 6.12 6.12v3.88c5.52 0 10-4.48 10-10S17.56 2 12.04 2z"
+        fill="#0080FF"
+      />
+      <path d="M12.04 18.12H8.96v-3.08h3.08v3.08z" fill="#0080FF" />
+      <path d="M8.96 20.5H6.58v-2.38h2.38v2.38z" fill="#0080FF" />
+      <path d="M6.58 18.12H4.6v-1.98h1.98v1.98z" fill="#0080FF" />
     </svg>
   );
 }
 
-const CHECK_ICONS = {
-  api: IconMonitor,
-  frontend: IconGlobe,
-  database: IconDatabase,
-  fire_code_rules: IconFireExtinguisher,
+function LogoVercel({ size = 18 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 3.5L22 20.5H2L12 3.5Z" fill="#0F172A" />
+    </svg>
+  );
+}
+
+function LogoSupabase({ size = 20 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M13.3 21.3c-.55.7-1.68.31-1.69-.58l-.19-7.9h8.18c1.1 0 1.72 1.26 1.05 2.13L13.3 21.3Z"
+        fill="#3ECF8E"
+      />
+      <path
+        d="M10.7 2.7c.55-.7 1.68-.31 1.69.58l.19 7.9H4.4c-1.1 0-1.72-1.26-1.05-2.13L10.7 2.7Z"
+        fill="#24B47E"
+      />
+    </svg>
+  );
+}
+
+function LogoFireCode({ size = 20 }) {
+  return <IconFireExtinguisher size={size} className="text-[#DC2626]" />;
+}
+
+function IconExternalArrow({ size = 14, className = '' }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M7 17L17 7M17 7H9M17 7V15"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+const CHECK_BRAND = {
+  api: { Icon: LogoDigitalOcean, bg: 'bg-[#EBF5FF]' },
+  frontend: { Icon: LogoVercel, bg: 'bg-venflo-gray-100' },
+  database: { Icon: LogoSupabase, bg: 'bg-[#ECFDF5]' },
+  fire_code_rules: { Icon: LogoFireCode, bg: 'bg-[#FEF2F2]' },
 };
 
 const STATUS_ICONS = {
@@ -55,23 +100,47 @@ function StatusIcon({ status }) {
 
 function CheckCard({ check }) {
   const tone = healthTone(check.status);
-  const CardIcon = CHECK_ICONS[check.id] || IconMonitor;
+  const brand = CHECK_BRAND[check.id] || CHECK_BRAND.api;
+  const BrandLogo = brand.Icon;
   const impact = checkImpact(check);
   const provider = checkProvider(check);
   const providerNotice = checkProviderNotice(check);
+  const serviceLink = checkServiceLink(check);
 
   return (
-    <div className="flex flex-col rounded-[20px] border border-venflo-border bg-white p-5 shadow-[0_1px_2px_rgba(15,40,100,0.04),0_8px_24px_rgba(15,40,100,0.04)]">
-      <div className="flex items-center justify-between gap-2">
+    <div className="group relative flex flex-col rounded-[20px] border border-venflo-border bg-white p-5 shadow-[0_1px_2px_rgba(15,40,100,0.04),0_8px_24px_rgba(15,40,100,0.04)] transition-all duration-150 hover:border-venflo-blue/40 hover:shadow-[0_4px_16px_rgba(15,40,100,0.08)]">
+      <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-3 min-w-0">
-          <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-venflo-gray-100 text-venflo-gray-700">
-            <CardIcon size={20} />
+          <span className={`flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl ${brand.bg}`}>
+            <BrandLogo />
           </span>
-          <p className="text-[15px] font-bold text-venflo-blue-dark truncate">{checkTitle(check)}</p>
+          <div className="min-w-0">
+            {serviceLink ? (
+              <a
+                href={serviceLink.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={serviceLink.label}
+                className="block text-[15px] font-bold text-venflo-blue-dark leading-tight group-hover:text-venflo-blue focus-visible:outline-none after:absolute after:inset-0 after:rounded-[20px] focus-visible:after:ring-2 focus-visible:after:ring-venflo-blue focus-visible:after:ring-offset-2"
+              >
+                {checkTitle(check)}
+              </a>
+            ) : (
+              <p className="text-[15px] font-bold text-venflo-blue-dark leading-tight">{checkTitle(check)}</p>
+            )}
+            {provider && (
+              <p className="mt-0.5 font-['IBM_Plex_Mono'] text-[11px] font-medium text-venflo-text-soft truncate">
+                {provider}
+              </p>
+            )}
+          </div>
         </div>
-        {provider && (
-          <span className="flex-shrink-0 rounded-md border border-venflo-border bg-venflo-gray-50 px-2 py-0.5 font-['IBM_Plex_Mono'] text-[10.5px] font-medium text-venflo-gray-700">
-            {provider}
+        {serviceLink && (
+          <span
+            aria-hidden="true"
+            className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg text-venflo-text-soft transition-colors group-hover:bg-venflo-gray-100 group-hover:text-venflo-blue"
+          >
+            <IconExternalArrow size={14} />
           </span>
         )}
       </div>
@@ -93,7 +162,7 @@ function CheckCard({ check }) {
         </p>
       )}
       {impact && (
-        <div className="mt-3 pt-3 border-t border-venflo-border">
+        <div className="relative z-10 mt-3 pt-3 border-t border-venflo-border">
           <p className="text-[12px] text-venflo-gray-700 leading-relaxed">{impact.copy}</p>
           <Link to={impact.to} className="inline-block mt-2 text-[11.5px] font-semibold text-venflo-blue hover:underline">
             {impact.linkLabel} →

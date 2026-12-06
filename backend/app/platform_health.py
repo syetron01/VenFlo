@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -135,6 +136,31 @@ def detect_database_provider() -> str:
     if "supabase" in (settings.DATABASE_URL or "").lower():
         return "Supabase"
     return "PostgreSQL"
+
+
+def detect_backend_service_url(provider: str) -> str:
+    low = (provider or "").lower()
+    if "digitalocean" in low:
+        return "https://cloud.digitalocean.com/droplets"
+    if "render" in low:
+        return "https://dashboard.render.com"
+    return ""
+
+
+def detect_frontend_service_url(provider: str) -> str:
+    low = (provider or "").lower()
+    if "vercel" in low:
+        return "https://vercel.com/dashboard"
+    return settings.FRONTEND_URL.strip()
+
+
+def detect_database_service_url(provider: str) -> str:
+    if "supabase" not in (provider or "").lower():
+        return ""
+    match = re.search(r"postgres\.([a-z0-9]+)@", settings.DATABASE_URL or "", re.IGNORECASE)
+    if match:
+        return f"https://supabase.com/dashboard/project/{match.group(1)}"
+    return "https://supabase.com/dashboard"
 
 
 async def fetch_provider_status(provider: str) -> dict | None:
@@ -392,10 +418,27 @@ async def run_platform_health_checks(
         api_check,
         backend_provider,
         backend_feed,
-        {"region": settings.BACKEND_HOST_REGION.strip()},
+        {
+            "region": settings.BACKEND_HOST_REGION.strip(),
+            "serviceUrl": detect_backend_service_url(backend_provider),
+        },
     )
-    _attach_provider_metadata(frontend_check, frontend_provider, frontend_feed)
-    _attach_provider_metadata(database_check, database_provider, database_feed)
+    _attach_provider_metadata(
+        frontend_check,
+        frontend_provider,
+        frontend_feed,
+        {"serviceUrl": detect_frontend_service_url(frontend_provider)},
+    )
+    _attach_provider_metadata(
+        database_check,
+        database_provider,
+        database_feed,
+        {"serviceUrl": detect_database_service_url(database_provider)},
+    )
+    rules_details = dict(rules_check.get("details") or {})
+    rules_details.setdefault("provider", "RA 9514")
+    rules_details.setdefault("serviceUrl", "/admin/fire-code-rules")
+    rules_check["details"] = rules_details
 
     checks = [api_check, frontend_check, database_check, rules_check]
     return {

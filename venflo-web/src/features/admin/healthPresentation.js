@@ -52,11 +52,35 @@ export function checkSentence(check) {
   return HEALTHY_SENTENCES[check.id] || check.message;
 }
 
+const DEFAULT_PROVIDERS = {
+  api: 'DigitalOcean',
+  frontend: 'Vercel',
+  database: 'Supabase',
+  fire_code_rules: 'RA 9514',
+};
+
 export function checkProvider(check) {
-  const provider = check.details?.provider;
+  const provider = check.details?.provider || DEFAULT_PROVIDERS[check.id];
   if (!provider) return null;
   const region = check.details?.region;
   return region ? `${provider} · ${region}` : provider;
+}
+
+const DEFAULT_SERVICE_URLS = {
+  api: 'https://cloud.digitalocean.com/droplets',
+  frontend: 'https://vercel.com/dashboard',
+  database: 'https://supabase.com/dashboard',
+  fire_code_rules: '/admin/fire-code-rules',
+};
+
+export function checkServiceLink(check) {
+  const href = check.details?.serviceUrl || DEFAULT_SERVICE_URLS[check.id] || null;
+  if (!href) return null;
+  const provider = check.details?.provider || DEFAULT_PROVIDERS[check.id] || checkTitle(check);
+  const label = check.id === 'fire_code_rules'
+    ? 'Open Fire Code Rules in a new tab'
+    : `Open ${provider} in a new tab`;
+  return { href, label };
 }
 
 export function checkProviderNotice(check) {

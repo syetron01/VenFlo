@@ -88,7 +88,6 @@ export default function AdminSettings() {
             <select value={adminSettings.timezone} onChange={(e) => handleChange('timezone', e.target.value)}
               className="w-full px-3 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none">
               <option value="Asia/Manila">(GMT+8:00) Asia/Manila</option>
-              <option value="America/New_York">(GMT-5:00) America/New_York</option>
               <option value="UTC">(GMT+0:00) UTC</option>
             </select>
           </div>

@@ -17,7 +17,7 @@ const HEALTHY_WORDS = {
   api: 'Reachable',
   frontend: 'Online',
   database: 'Connected',
-  fire_code_rules: 'Ready',
+  fire_code_rules: 'Latest',
 };
 
 const HEALTHY_SENTENCES = {
@@ -31,6 +31,10 @@ export function checkTitle(check) {
 }
 
 export function checkStatusWord(check) {
+  if (check.id === 'fire_code_rules') {
+    const vStatus = check.details?.verificationStatus;
+    if (vStatus === 'outdated' || vStatus === 'review_due') return 'Unverified';
+  }
   if (check.status === 'healthy') return HEALTHY_WORDS[check.id] || 'Healthy';
   if (check.status === 'degraded') return 'Degraded';
   if (check.status === 'unavailable') return 'Unavailable';
@@ -56,7 +60,7 @@ const DEFAULT_PROVIDERS = {
   api: 'DigitalOcean',
   frontend: 'Vercel',
   database: 'Supabase',
-  fire_code_rules: 'RA 9514',
+  fire_code_rules: 'BFP · RA 9514 (2019 RIRR)',
 };
 
 export function checkProvider(check) {
@@ -70,7 +74,7 @@ const DEFAULT_SERVICE_URLS = {
   api: 'https://cloud.digitalocean.com/droplets',
   frontend: 'https://vercel.com/dashboard',
   database: 'https://supabase.com/dashboard',
-  fire_code_rules: '/admin/fire-code-rules',
+  fire_code_rules: 'https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/',
 };
 
 export function checkServiceLink(check) {
@@ -78,9 +82,27 @@ export function checkServiceLink(check) {
   if (!href) return null;
   const provider = check.details?.provider || DEFAULT_PROVIDERS[check.id] || checkTitle(check);
   const label = check.id === 'fire_code_rules'
-    ? 'Open Fire Code Rules in a new tab'
+    ? 'Open BFP RA 9514 RIRR 2019 PDF in a new tab'
     : `Open ${provider} in a new tab`;
   return { href, label };
+}
+
+export function formatRelativeAgo(isoString, now = Date.now()) {
+  if (!isoString) return null;
+  const ts = Date.parse(isoString);
+  if (Number.isNaN(ts)) return null;
+  const diffSec = Math.max(0, Math.floor((now - ts) / 1000));
+  if (diffSec < 60) return 'Verified just now';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `Verified ${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `Verified ${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `Verified ${days}d ago`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return `Verified ${months}mo ago`;
+  const years = Math.floor(days / 365);
+  return `Verified ${years}y ago`;
 }
 
 export function checkProviderNotice(check) {

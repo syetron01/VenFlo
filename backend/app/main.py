@@ -4,6 +4,7 @@ VenFlo API — FastAPI application entry point.
 
 import asyncio
 import logging
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -11,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from app.config import settings
-from app.system_log import write_system_log_standalone
+from app.system_log import client_ip_from_request, write_system_log_standalone
 from app.venue_types import StructureValidationError
 
 
@@ -85,6 +86,12 @@ async def lifespan(_app: FastAPI):
             "ADMIN_PASSWORD is the built-in default. Set ADMIN_PASSWORD before "
             "sharing this deployment."
         )
+    await write_system_log_standalone(
+        severity="info",
+        module="API Server",
+        event="API server started",
+        detail=f"ENV={settings.ENV}",
+    )
     try:
         yield
     finally:
@@ -135,9 +142,37 @@ async def _publish_mutation_safe(request: Request, response):
         logger.exception('Could not broadcast saved project change')
 
 
+SLOW_REQUEST_THRESHOLD_MS = 3000.0
+_LONG_RUNNING_PREFIXES = ("/admin/health", "/simulation/", "/capture/", "/blueprint")
+
+
 @app.middleware('http')
 async def project_change_events(request: Request, call_next):
+    started = time.perf_counter()
     response = await call_next(request)
+    elapsed_ms = round((time.perf_counter() - started) * 1000.0, 1)
+
+    if response.status_code >= 500 and not getattr(request.state, "_unhandled_logged", False):
+        await write_system_log_standalone(
+            severity="error",
+            module="API Server",
+            event=f"HTTP {response.status_code} response",
+            detail=f"{request.method} {request.url.path} ({elapsed_ms} ms)",
+            ip=client_ip_from_request(request),
+        )
+    elif (
+        elapsed_ms >= SLOW_REQUEST_THRESHOLD_MS
+        and response.status_code < 500
+        and not request.url.path.startswith(_LONG_RUNNING_PREFIXES)
+    ):
+        await write_system_log_standalone(
+            severity="warning",
+            module="API Server",
+            event="Slow API request",
+            detail=f"{request.method} {request.url.path} ({elapsed_ms} ms)",
+            ip=client_ip_from_request(request),
+        )
+
     if request.method in ('POST', 'PUT', 'PATCH', 'DELETE') and response.status_code < 300:
         asyncio.create_task(_publish_mutation_safe(request, response))
     return response
@@ -154,13 +189,13 @@ async def structure_validation_exception_handler(request: Request, exc: Structur
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     logger.exception("Unhandled error on %s %s", request.method, request.url.path)
-    client_ip = request.client.host if request.client else None
+    request.state._unhandled_logged = True
     await write_system_log_standalone(
         severity="critical",
         module="API Server",
         event="Unhandled server error",
         detail=f"{request.method} {request.url.path} ({type(exc).__name__})",
-        ip=client_ip,
+        ip=client_ip_from_request(request),
     )
     return JSONResponse(
         status_code=500,

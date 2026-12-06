@@ -1,9 +1,14 @@
 import { Suspense, lazy, useEffect } from 'react';
 import { Routes, Route, Navigate, useNavigate, Link } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
-import { fetchProfile, logout } from './store/authSlice';
+import { clearAccountBlocked, fetchProfile, logout, setAccountBlocked } from './store/authSlice';
 import { fetchMaintenanceStatus } from './store/adminSlice';
-import { getToken, setTokenProvider, setUnauthorizedHandler } from './api/client';
+import {
+  getToken,
+  setAccountBlockedHandler,
+  setTokenProvider,
+  setUnauthorizedHandler,
+} from './api/client';
 import { getFreshFirebaseToken } from './config/firebase';
 import ErrorBoundary from './components/ErrorBoundary';
 import ThemeSync from './components/ThemeSync';
@@ -11,6 +16,7 @@ import ToastViewport from './components/ToastViewport';
 import PlannerLayout from './layouts/PlannerLayout';
 import AdminLayout from './layouts/AdminLayout';
 import { ProtectedRoute, PublicRoute } from './features/auth/RouteGuards';
+import AccountBlockedModal from './features/auth/AccountBlockedModal';
 
 const Landing = lazy(() => import('./features/auth/Landing'));
 const Login = lazy(() => import('./features/auth/Login'));
@@ -46,6 +52,7 @@ export default function App() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const currentUser = useSelector((state) => state.auth?.currentUser);
+  const blockedInfo = useSelector((state) => state.auth?.blockedInfo);
   const maintenanceMode = useSelector((state) => Boolean(state.admin?.adminSettings?.maintenanceMode));
 
   // Restore session on refresh — if a token exists, fetch the user profile.
@@ -74,13 +81,26 @@ export default function App() {
       dispatch(logout());
       navigate('/login', { replace: true });
     });
-    return () => setUnauthorizedHandler(null);
+    setAccountBlockedHandler((info) => {
+      dispatch(setAccountBlocked(info));
+    });
+    return () => {
+      setUnauthorizedHandler(null);
+      setAccountBlockedHandler(null);
+    };
   }, [dispatch, navigate]);
+
+  const handleConfirmBlocked = () => {
+    dispatch(logout());
+    dispatch(clearAccountBlocked());
+    navigate('/login', { replace: true });
+  };
 
   return (
     <ErrorBoundary>
     <ThemeSync />
     <ToastViewport />
+    <AccountBlockedModal blockedInfo={blockedInfo} onConfirm={handleConfirmBlocked} />
     {maintenanceMode && (
       <div
         role="status"

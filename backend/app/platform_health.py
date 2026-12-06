@@ -37,13 +37,13 @@ import logging
 import re
 import time
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 from sqlalchemy import func, select, text
 
 from app.config import settings
-from app.models import FireCodeRule
+from app.models import FireCodeRule, FireCodeSourceVerification
 
 logger = logging.getLogger("venflo.platform_health")
 
@@ -255,6 +255,34 @@ def classify_rule_counts(total: int, category_count: int) -> tuple[str, str]:
     )
 
 
+def evaluate_source_verification(
+    stored_status: str | None,
+    last_verified_at: datetime | None,
+    review_interval_days: int = 90,
+    *,
+    now: datetime | None = None,
+) -> tuple[str, str | None]:
+    """Return ('verified' | 'outdated' | 'review_due', warning_message)."""
+    if stored_status == "outdated":
+        return (
+            "outdated",
+            "Flagged as outdated against the official BFP RIRR page — review Fire Code Rules.",
+        )
+    if last_verified_at is not None and review_interval_days > 0:
+        ref_now = now or datetime.now(timezone.utc)
+        verified_dt = (
+            last_verified_at.replace(tzinfo=timezone.utc)
+            if last_verified_at.tzinfo is None
+            else last_verified_at
+        )
+        if ref_now - verified_dt >= timedelta(days=review_interval_days):
+            return (
+                "review_due",
+                f"Not verified against BFP in over {review_interval_days} days — review Fire Code Rules.",
+            )
+    return "verified", None
+
+
 async def check_fire_code_rules(db) -> ProbeResult:
     result = await db.execute(
         select(FireCodeRule.Frcode_Category, func.count(FireCodeRule.Frcode_ID))
@@ -267,11 +295,42 @@ async def check_fire_code_rules(db) -> ProbeResult:
     }
     total = sum(categories.values())
     status, message = classify_rule_counts(total, len(categories))
-    return status, message, {
+    details: dict = {
         "activeRuleCount": total,
         "categoryCount": len(categories),
         "categories": categories,
     }
+
+    # Best-effort lookup of BFP source verification status; skipped gracefully
+    # if the migration hasn't run yet or if a test FakeDB is used.
+    try:
+        ver_res = await db.execute(
+            select(FireCodeSourceVerification).where(FireCodeSourceVerification.FrcSrc_ID == 1)
+        )
+        ver = ver_res.scalar_one_or_none() if hasattr(ver_res, "scalar_one_or_none") else None
+        if ver is not None:
+            v_status, v_msg = evaluate_source_verification(
+                ver.FrcSrc_Status,
+                ver.FrcSrc_LastVerifiedAt,
+                ver.FrcSrc_ReviewIntervalDays or 90,
+            )
+            details["verificationStatus"] = v_status
+            details["edition"] = ver.FrcSrc_Edition
+            details["lastVerifiedAt"] = (
+                ver.FrcSrc_LastVerifiedAt.isoformat() if ver.FrcSrc_LastVerifiedAt else None
+            )
+            details["reviewIntervalDays"] = ver.FrcSrc_ReviewIntervalDays
+            if ver.FrcSrc_Url:
+                details["serviceUrl"] = ver.FrcSrc_Url
+            if ver.FrcSrc_Note:
+                details["note"] = ver.FrcSrc_Note
+            if v_status in ("outdated", "review_due") and status == "healthy":
+                status = "degraded"
+                message = v_msg or message
+    except Exception:
+        logger.debug("FireCodeSourceVerification lookup skipped", exc_info=True)
+
+    return status, message, details
 
 
 def derive_overall(checks: list[dict]) -> str:
@@ -337,6 +396,36 @@ def _attach_provider_metadata(
             desc = provider_status.get("description") or "Provider incident reported"
             entry["message"] = f"{entry['message']} ({provider}: {desc})"
     entry["details"] = details
+
+
+_last_health_state: str | None = None
+
+
+def reset_health_transition_state() -> None:
+    """Reset cached health transition state (used by unit tests)."""
+    global _last_health_state
+    _last_health_state = None
+
+
+async def record_health_transition(report: dict) -> None:
+    """Log when overall platform health transitions to degraded or unavailable."""
+    global _last_health_state
+    overall = report.get("status")
+    if overall in ("degraded", "unavailable") and overall != _last_health_state:
+        from app.system_log import write_system_log_standalone
+
+        failing = [
+            f"{c.get('id')}: {c.get('status')}"
+            for c in report.get("checks", [])
+            if c.get("status") != "healthy"
+        ]
+        await write_system_log_standalone(
+            severity="critical" if overall == "unavailable" else "warning",
+            module="Platform Health",
+            event=f"Platform health {overall}",
+            detail="; ".join(failing) if failing else None,
+        )
+    _last_health_state = overall
 
 
 async def run_platform_health_checks(
@@ -435,14 +524,20 @@ async def run_platform_health_checks(
         {"serviceUrl": detect_database_service_url(database_provider)},
     )
     rules_details = dict(rules_check.get("details") or {})
-    rules_details.setdefault("provider", "RA 9514")
-    rules_details.setdefault("serviceUrl", "/admin/fire-code-rules")
+    rules_details.setdefault("provider", "BFP · RA 9514 (2019 RIRR)")
+    rules_details.setdefault(
+        "serviceUrl",
+        "https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/",
+    )
     rules_check["details"] = rules_details
 
     checks = [api_check, frontend_check, database_check, rules_check]
-    return {
+    report = {
         "status": derive_overall(checks),
         "checkedAt": _now_iso(),
         "checks": checks,
         "notMeasured": NOT_MEASURED,
     }
+    if not overrides:
+        await record_health_transition(report)
+    return report

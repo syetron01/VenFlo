@@ -20,12 +20,22 @@ const SAMPLE_LOGS = [
   {
     SysL_ID: 2,
     SysL_CreatedAt: new Date().toISOString(),
-    SysL_Module: 'Projects',
-    SysL_Event: 'Project created',
-    SysL_Severity: 'info',
+    SysL_Module: 'Gemini AI',
+    SysL_Event: 'Gemini API rate limit (HTTP 429)',
+    SysL_Severity: 'critical',
+    SysL_UserID: null,
+    SysL_IP: null,
+    SysL_Detail: 'assistant/chat',
+  },
+  {
+    SysL_ID: 3,
+    SysL_CreatedAt: new Date().toISOString(),
+    SysL_Module: 'Manage Accounts',
+    SysL_Event: 'Account blocked',
+    SysL_Severity: 'warning',
     SysL_UserID: 7,
     SysL_IP: '10.0.0.5',
-    SysL_Detail: 'Created Convention Hall',
+    SysL_Detail: 'Blocked planner',
   },
 ];
 
@@ -70,21 +80,25 @@ function renderSystemLogs({ logs = SAMPLE_LOGS, users = SAMPLE_USERS } = {}) {
 }
 
 describe('SystemLogs', () => {
-  it('separates System Events from User Activity and labels null source as System', () => {
+  it('filters by the 3 operational pillars', () => {
     renderSystemLogs();
 
     expect(screen.getByText('Unhandled server error')).toBeInTheDocument();
-    expect(screen.getByText('Project created')).toBeInTheDocument();
-    expect(screen.getByText('System')).toBeInTheDocument();
-    expect(screen.getByText('Jane Planner')).toBeInTheDocument();
+    expect(screen.getByText('Gemini API rate limit (HTTP 429)')).toBeInTheDocument();
+    expect(screen.getByText('Account blocked')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /System Events/i }));
+    fireEvent.click(screen.getByRole('button', { name: /System & Infra/i }));
     expect(screen.getByText('Unhandled server error')).toBeInTheDocument();
-    expect(screen.queryByText('Project created')).not.toBeInTheDocument();
+    expect(screen.queryByText('Gemini API rate limit (HTTP 429)')).not.toBeInTheDocument();
+    expect(screen.queryByText('Account blocked')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /User Activity/i }));
-    expect(screen.getByText('Project created')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /AI & Engines/i }));
+    expect(screen.getByText('Gemini API rate limit (HTTP 429)')).toBeInTheDocument();
     expect(screen.queryByText('Unhandled server error')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Security & Admin/i }));
+    expect(screen.getByText('Account blocked')).toBeInTheDocument();
+    expect(screen.queryByText('Gemini API rate limit (HTTP 429)')).not.toBeInTheDocument();
   });
 
   it('dispatches fetchLogs when Refresh is clicked', async () => {
@@ -108,7 +122,7 @@ describe('SystemLogs', () => {
     expect(screen.queryByRole('button', { name: /Escalate to Manage Accounts/i })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
 
-    fireEvent.click(screen.getByText('Project created'));
+    fireEvent.click(screen.getByText('Account blocked'));
     fireEvent.click(screen.getByRole('button', { name: /Escalate to Manage Accounts/i }));
     expect(screen.getByText('Accounts Route')).toBeInTheDocument();
   });

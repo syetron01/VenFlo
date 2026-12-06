@@ -36,7 +36,12 @@ const CHECKS = [
     status: 'healthy',
     durationMs: 5.1,
     message: '8 active rules loaded across 4 categories.',
-    details: { activeRuleCount: 8, categoryCount: 4, categories: { Egress: 2, Occupancy: 3 } },
+    details: {
+      activeRuleCount: 8,
+      categoryCount: 4,
+      categories: { Egress: 2, Occupancy: 3 },
+      lastVerifiedAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+    },
   },
 ];
 
@@ -83,8 +88,27 @@ describe('PlatformHealthOverview — healthy', () => {
     expect(screen.getByText('Reachable')).toBeInTheDocument();
     expect(screen.getByText('Online')).toBeInTheDocument();
     expect(screen.getByText('Connected')).toBeInTheDocument();
-    expect(screen.getByText('Ready')).toBeInTheDocument();
+    expect(screen.getByText('Latest')).toBeInTheDocument();
     expect(screen.getByText('8 active rules loaded for compliance checks.')).toBeInTheDocument();
+    expect(screen.getByText('BFP · RA 9514 (2019 RIRR)')).toBeInTheDocument();
+    expect(screen.getByText('Verified 2h ago')).toBeInTheDocument();
+    expect(screen.queryByText(/Source: bfp\.gov\.ph/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('5 ms')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: /open bfp ra 9514 rirr 2019 pdf/i })
+    ).toHaveAttribute('href', 'https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/');
+
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    try {
+      fireEvent.click(screen.getByText('8 active rules loaded for compliance checks.'));
+      expect(openSpy).toHaveBeenCalledWith(
+        'https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/',
+        '_blank',
+        'noopener,noreferrer'
+      );
+    } finally {
+      openSpy.mockRestore();
+    }
   });
 
   it('does not render the Additional monitoring list on the dashboard', () => {
@@ -120,6 +144,26 @@ describe('PlatformHealthOverview — failing checks', () => {
     expect(screen.getByText('Degraded · 3 of 4 checks passed')).toBeInTheDocument();
     expect(screen.getByText('Degraded')).toBeInTheDocument();
     expect(screen.getByText(/compliance checks may run without the current rule set/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /review fire code rules/i })).toHaveAttribute('href', '/admin/fire-code-rules');
+  });
+
+  it('shows Unverified when Fire Code verification is past its review interval', () => {
+    const dueReport = makeReport({
+      status: 'degraded',
+      checks: [
+        CHECKS[0],
+        CHECKS[1],
+        CHECKS[2],
+        {
+          ...CHECKS[3],
+          status: 'degraded',
+          message: 'Not verified against BFP in over 90 days — review Fire Code Rules.',
+          details: { ...CHECKS[3].details, verificationStatus: 'review_due' },
+        },
+      ],
+    });
+    renderOverview({ report: dueReport, status: 'succeeded', error: null, onRefresh: vi.fn() });
+    expect(screen.getByText('Unverified')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /review fire code rules/i })).toHaveAttribute('href', '/admin/fire-code-rules');
   });
 

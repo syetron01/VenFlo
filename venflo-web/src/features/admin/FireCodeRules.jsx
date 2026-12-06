@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { fetchRules } from '../../store/complianceSlice';
-import { commitRulesAsync, rollbackRuleAsync } from '../../store/adminSlice';
+import { commitRulesAsync, fetchPlatformHealth, rollbackRuleAsync } from '../../store/adminSlice';
 import { fetchNotifications } from '../../store/notificationSlice';
+import { adminApi } from '../../api/endpoints';
 import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import TablePagination, { pageSlice } from '../../components/TablePagination';
@@ -37,6 +38,62 @@ export default function FireCodeRules() {
   const [rollingBack, setRollingBack] = useState(false);
   const [rollbackError, setRollbackError] = useState('');
   const [selectedRollbackIds, setSelectedRollbackIds] = useState([]);
+  const [verification, setVerification] = useState(null);
+  const [intervalDraft, setIntervalDraft] = useState('90');
+  const [updatingVerification, setUpdatingVerification] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    adminApi.ruleVerification()
+      .then((data) => {
+        if (active) {
+          setVerification(data);
+          setIntervalDraft(String(data?.reviewIntervalDays ?? 90));
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  const parsedInterval = Math.max(1, Math.min(365, parseInt(intervalDraft, 10) || 90));
+  const intervalDirty = verification && parsedInterval !== (verification.reviewIntervalDays ?? 90);
+
+  const handleSaveInterval = async () => {
+    if (updatingVerification) return;
+    setUpdatingVerification(true);
+    try {
+      const updated = await adminApi.updateRuleVerification({
+        review_interval_days: parsedInterval,
+      });
+      setVerification(updated);
+      setIntervalDraft(String(updated?.reviewIntervalDays ?? parsedInterval));
+      dispatch(fetchPlatformHealth());
+      toast.success(`Reminder interval set to ${parsedInterval} ${parsedInterval === 1 ? 'day' : 'days'}.`);
+    } catch (err) {
+      toast.error(typeof err === 'string' ? err : err?.message || 'Could not update reminder interval.');
+    } finally {
+      setUpdatingVerification(false);
+    }
+  };
+
+  const handleMarkVerified = async () => {
+    if (updatingVerification) return;
+    setUpdatingVerification(true);
+    try {
+      const updated = await adminApi.updateRuleVerification({
+        status: 'verified',
+        review_interval_days: parsedInterval,
+      });
+      setVerification(updated);
+      setIntervalDraft(String(updated?.reviewIntervalDays ?? parsedInterval));
+      dispatch(fetchPlatformHealth());
+      toast.success('Fire Code Rules marked as verified against BFP.');
+    } catch (err) {
+      toast.error(typeof err === 'string' ? err : err?.message || 'Could not update verification status.');
+    } finally {
+      setUpdatingVerification(false);
+    }
+  };
 
   const rollbackableRules = fireCodeRules.filter((r) => (r.Frcode_Version ?? 1) > 1);
 
@@ -179,6 +236,73 @@ export default function FireCodeRules() {
           </div>
         </div>
       </div>
+
+      {/* BFP Source Verification bar */}
+      {verification && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-venflo-border bg-white px-5 py-3.5">
+          <div className="flex flex-wrap items-center gap-3">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                verification.effectiveStatus === 'verified'
+                  ? 'bg-venflo-green-tint text-venflo-green'
+                  : 'bg-venflo-accent-light text-[#8A5A00]'
+              }`}
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-current" />
+              {verification.effectiveStatus === 'verified' ? 'BFP Verified' : 'Unverified'}
+            </span>
+            <div className="text-[12.5px] text-venflo-gray-700">
+              <span className="font-semibold text-venflo-blue-dark">{verification.edition}</span>
+              {verification.lastVerifiedAt && (
+                <span className="ml-2 text-venflo-text-soft">
+                  · Last verified {formatDate(verification.lastVerifiedAt, dtPrefs)}
+                </span>
+              )}
+              <a
+                href={verification.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="ml-2 font-semibold text-venflo-blue hover:underline"
+              >
+                Check BFP page ↗
+              </a>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <label className="flex items-center gap-1.5 text-[12px] text-venflo-gray-700">
+              <span>Remind every</span>
+              <input
+                type="number"
+                min={1}
+                max={365}
+                aria-label="Reminder interval in days"
+                value={intervalDraft}
+                onChange={(e) => setIntervalDraft(e.target.value)}
+                className="w-16 rounded-lg border border-venflo-border px-2 py-1 text-center text-[12px] font-semibold text-venflo-blue-dark outline-none focus:border-venflo-blue"
+              />
+              <span>days</span>
+            </label>
+            {intervalDirty && (
+              <button
+                type="button"
+                disabled={updatingVerification}
+                onClick={handleSaveInterval}
+                className="rounded-lg border border-venflo-border px-3 py-1.5 text-[12px] font-semibold text-venflo-blue hover:bg-venflo-blue-tint disabled:opacity-50"
+              >
+                Save
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={updatingVerification}
+              onClick={handleMarkVerified}
+              className="rounded-lg bg-venflo-blue px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-venflo-blue-light disabled:opacity-50"
+            >
+              {updatingVerification ? 'Saving…' : 'Mark Verified'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Two-panel grid */}
       <div className="grid grid-cols-2 gap-4">

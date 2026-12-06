@@ -464,6 +464,11 @@ export const adminApi = {
   rollbackRule: (ruleId) => apiFetch(`/admin/rules/${ruleId}/rollback`, { method: 'POST' }),
 
   ruleHistory: (ruleId) => apiFetch(`/admin/rules/${ruleId}/history`),
+
+  ruleVerification: () => apiFetch('/admin/rules/verification'),
+
+  updateRuleVerification: (data) =>
+    apiFetch('/admin/rules/verification', { method: 'PUT', body: data }),
 };
 
 // ================================================================

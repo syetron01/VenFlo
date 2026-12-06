@@ -5,7 +5,7 @@ Prefix: /auth
 
 import json
 from datetime import datetime, timezone
-from fastapi import APIRouter, Body, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, EmailStr
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +15,7 @@ from app.schemas import (
     UserOut, UserUpdate, PreferencesUpdate,
 )
 from app.auth.middleware import (
+    check_or_expire_block,
     get_current_user,
     get_firebase_auth_module,
     is_firebase_configured,
@@ -27,7 +28,7 @@ from app.auth.security import (
     password_matches, read_challenge,
 )
 from app.config import settings
-from app.system_log import write_log
+from app.system_log import client_ip_from_request, write_log
 from database import get_db
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -160,6 +161,7 @@ async def register(
 # ---- Login ----
 @router.post("/login", response_model=DevLoginResponse)
 async def login(
+    request: Request,
     body: LoginBody | None = Body(default=None),
     credentials: HTTPAuthorizationCredentials | None = Depends(security),
     db: AsyncSession = Depends(get_db),
@@ -230,16 +232,18 @@ async def login(
 
     if not user:
         raise HTTPException(status_code=404, detail="Account not found. Please register first.")
-    if user.User_Status == "blocked":
+    blocked = await check_or_expire_block(user, db)
+    if blocked is not None:
         write_log(
             db,
             severity="warning",
             module="Security",
             event=f"Blocked login attempt — '{user.User_Email}'",
             subject=user.User_ID,
+            ip=client_ip_from_request(request),
         )
         await db.commit()
-        raise HTTPException(status_code=403, detail="Account is blocked.")
+        raise HTTPException(status_code=403, detail=blocked)
 
     if user.User_Type == "admin":
         await db.commit()
@@ -259,6 +263,7 @@ async def login(
 @router.post("/dev-login", response_model=DevLoginResponse)
 async def dev_login(
     body: DevLoginBody,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ):
     """Sign in without Firebase in local development.
@@ -275,16 +280,18 @@ async def dev_login(
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=404, detail="Account not found. Please register first.")
-    if user.User_Status == "blocked":
+    blocked = await check_or_expire_block(user, db)
+    if blocked is not None:
         write_log(
             db,
             severity="warning",
             module="Security",
             event=f"Blocked login attempt — '{user.User_Email}'",
             subject=user.User_ID,
+            ip=client_ip_from_request(request),
         )
         await db.commit()
-        raise HTTPException(status_code=403, detail="Account is blocked.")
+        raise HTTPException(status_code=403, detail=blocked)
 
     if user.User_Type == "admin":
         if not password_matches(body.password):
@@ -294,6 +301,7 @@ async def dev_login(
                 module="Security",
                 event=f"Failed admin password — '{user.User_Email}'",
                 subject=user.User_ID,
+                ip=client_ip_from_request(request),
             )
             await db.commit()
             raise HTTPException(status_code=401, detail="Incorrect email or password.")
@@ -313,6 +321,7 @@ async def dev_login(
 @router.post("/2fa/verify", response_model=TokenResponse)
 async def verify_time_code(
     body: TwoFAVerifyBody,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ):
     """Second step for admin sign-in: validate the current clock code."""
@@ -338,6 +347,7 @@ async def verify_time_code(
             module="Security",
             event=f"Failed admin 2FA verification — '{user.User_Email}'",
             subject=user.User_ID,
+            ip=client_ip_from_request(request),
         )
         await db.commit()
         raise HTTPException(

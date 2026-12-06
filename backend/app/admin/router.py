@@ -5,19 +5,27 @@ Prefix: /admin — all guarded with require_admin.
 
 import json
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, update, delete, or_
-from app.models import User, SystemLog, FireCodeRule, FireCodeRuleVersion
-from app.auth.middleware import get_current_user, get_firebase_auth_module, require_admin
+from typing import Literal
+from app.models import User, SystemLog, FireCodeRule, FireCodeRuleVersion, FireCodeSourceVerification
+from app.auth.middleware import (
+    build_blocked_payload,
+    get_current_user,
+    get_firebase_auth_module,
+    require_admin,
+)
 from app.auth.security import read_session
 from app.config import settings
 from app.gemini_usage import get_gemini_usage_summary, get_user_gemini_usage_summary
 from app.notifications.service import notify_regulatory_update
 from app.platform_health import run_platform_health_checks
-from app.system_log import write_log
+from app.system_log import OPERATIONAL_MODULES, write_log
 from app.realtime import rules_watchers
 from database import AsyncSessionLocal, get_db
 
@@ -29,16 +37,19 @@ _health_bearer = HTTPBearer(auto_error=False)
 # SCHEMAS
 # ========================================================================
 class AdminUserUpdate(BaseModel):
-    User_Status: str | None = None   # active | blocked | flagged
-    User_Type: str | None = None     # planner | admin
-    User_Tier: str | None = None     # free | premium
+    User_Status: Literal["active", "blocked", "flagged"] | None = None
+    User_Type: Literal["planner", "admin"] | None = None
+    User_Tier: Literal["free", "premium"] | None = None
+    block_reason: str | None = None
+    block_duration_hours: int | None = None
+    block_notes: str | None = None
 
 
 class AdminUserCreate(BaseModel):
     first_name: str
     last_name: str
     email: EmailStr
-    role: str = "planner"            # planner | admin
+    role: Literal["planner", "admin"] = "planner"
 
 
 class AdminSettingsBody(BaseModel):
@@ -81,22 +92,55 @@ async def update_user(
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+    if user.User_ID == current_user.User_ID:
+        if body.User_Status in ("blocked", "flagged"):
+            raise HTTPException(status_code=400, detail="You cannot block or flag your own account.")
+        if body.User_Type is not None and body.User_Type != "admin":
+            raise HTTPException(status_code=400, detail="You cannot demote your own admin account.")
+    just_blocked = False
     if body.User_Status is not None and body.User_Status != user.User_Status:
         old_status = user.User_Status
         user.User_Status = body.User_Status
         verb = {"active": "marked active", "blocked": "blocked", "flagged": "flagged"}.get(
             body.User_Status, f"set to {body.User_Status}")
+
+        detail_parts = [f"Status {old_status} → {body.User_Status}"]
+        if body.User_Status == "blocked":
+            just_blocked = True
+            now_utc = datetime.now(timezone.utc)
+            user.User_BlockReason = (body.block_reason or "").strip()[:500] or "Suspended by an administrator."
+            user.User_BlockNotes = (body.block_notes or "").strip()[:1000] or None
+            user.User_BlockedAt = now_utc
+            user.User_BlockedBy = current_user.User_ID
+            if body.block_duration_hours is not None and body.block_duration_hours > 0:
+                user.User_BlockedUntil = now_utc + timedelta(hours=int(body.block_duration_hours))
+                detail_parts.append(f"Duration: {int(body.block_duration_hours)}h")
+            else:
+                user.User_BlockedUntil = None
+                detail_parts.append("Duration: Permanent")
+            detail_parts.append(f"Reason: {user.User_BlockReason}")
+        elif body.User_Status == "active":
+            user.User_BlockReason = None
+            user.User_BlockNotes = None
+            user.User_BlockedAt = None
+            user.User_BlockedUntil = None
+            user.User_BlockedBy = None
+
         write_log(db, severity="warning" if body.User_Status in ("blocked", "flagged") else "info",
                   module="Manage Accounts", event=f"Account {verb} — '{user.User_Email}'",
                   source=current_user.User_ID, subject=user.User_ID,
-                  detail=f"Status {old_status} → {body.User_Status}")
+                  detail=" · ".join(detail_parts))
         fb_auth = get_firebase_auth_module()
         if fb_auth is not None:
+            def _sync_fb_status(uid: str, disabled: bool) -> None:
+                fb_auth.update_user(uid, disabled=disabled)
+                if disabled:
+                    fb_auth.revoke_refresh_tokens(uid)
+
             try:
-                is_blocked = body.User_Status == "blocked"
-                fb_auth.update_user(user.User_FirebaseUID, disabled=is_blocked)
-                if is_blocked:
-                    fb_auth.revoke_refresh_tokens(user.User_FirebaseUID)
+                await anyio.to_thread.run_sync(
+                    _sync_fb_status, user.User_FirebaseUID, body.User_Status == "blocked"
+                )
             except Exception:
                 # Best-effort sync: DB status remains authoritative if the Firebase user is not provisioned yet.
                 pass
@@ -118,6 +162,8 @@ async def update_user(
                   detail=f"Tier {old_tier} → {body.User_Tier}")
     await db.commit()
     await db.refresh(user)
+    if just_blocked:
+        await rules_watchers.notify_account_blocked(user.User_ID, build_blocked_payload(user))
     return _user_to_response(user)
 
 
@@ -125,7 +171,7 @@ def _provision_firebase_uid(email: str, first_name: str, last_name: str) -> str:
     """Create or look up the Firebase Auth user when Firebase Admin SDK is configured."""
     fb_auth = get_firebase_auth_module()
     if fb_auth is None:
-        return f"invite-{int(datetime.now().timestamp())}"
+        return f"invite-{uuid4().hex[:12]}"
     try:
         return fb_auth.get_user_by_email(str(email)).uid
     except Exception:
@@ -143,19 +189,23 @@ async def create_user(
     current_user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    existing = await db.execute(select(User).where(User.User_Email == str(body.email)))
+    normalized_email = str(body.email).strip().lower()
+    existing = await db.execute(select(User).where(func.lower(User.User_Email) == normalized_email))
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="Email already registered")
 
+    firebase_uid = await anyio.to_thread.run_sync(
+        _provision_firebase_uid, normalized_email, body.first_name, body.last_name
+    )
     user = User(
-        User_FirebaseUID=_provision_firebase_uid(body.email, body.first_name, body.last_name),
-        User_FirstName=body.first_name,
-        User_LastName=body.last_name,
-        User_Email=str(body.email),
+        User_FirebaseUID=firebase_uid,
+        User_FirstName=body.first_name.strip(),
+        User_LastName=body.last_name.strip(),
+        User_Email=normalized_email,
         User_Type=body.role,
         User_Tier="free",
         User_Status="active",
-        User_Preferences="{}",
+        User_Preferences={},
     )
     db.add(user)
     # Flush so the new row has an ID the log can point at as its subject.
@@ -165,6 +215,8 @@ async def create_user(
               source=current_user.User_ID, subject=user.User_ID)
     await db.commit()
     await db.refresh(user)
+    if just_blocked:
+        await rules_watchers.notify_account_blocked(user.User_ID, build_blocked_payload(user))
     return _user_to_response(user)
 
 
@@ -192,6 +244,19 @@ async def list_logs(
             SystemLog.SysLog_Source == user_id,
             SystemLog.SysLog_Subject == user_id,
         ))
+    else:
+        # System Logs console: operational events only (routine planner activity
+        # stays in Manage Accounts -> Audit Trail).
+        query = (
+            query.where(or_(
+                SystemLog.SysLog_Module.in_(OPERATIONAL_MODULES),
+                SystemLog.SysLog_Severity.in_(("error", "critical")),
+            ))
+            .where(SystemLog.SysLog_Event != "Safety rule set version acknowledged")
+            .where(SystemLog.SysLog_Event != "Regulatory update applied")
+            .where(~SystemLog.SysLog_Event.like("Role changed for %"))
+            .where(~SystemLog.SysLog_Event.like("Tier changed for %"))
+        )
     now_utc = datetime.now(timezone.utc)
     if date_range == "today":
         query = query.where(SystemLog.SysLog_Timestamp >= now_utc.replace(hour=0, minute=0, second=0, microsecond=0))
@@ -541,6 +606,118 @@ async def rule_history(
     ]
 
 
+class RuleVerificationBody(BaseModel):
+    status: Literal["verified", "outdated"] | None = None
+    edition: str | None = None
+    review_interval_days: int | None = None
+    note: str | None = None
+
+
+def _verification_to_response(ver: FireCodeSourceVerification) -> dict:
+    from app.platform_health import evaluate_source_verification
+
+    effective_status, warning = evaluate_source_verification(
+        ver.FrcSrc_Status,
+        ver.FrcSrc_LastVerifiedAt,
+        ver.FrcSrc_ReviewIntervalDays or 90,
+    )
+    return {
+        "edition": ver.FrcSrc_Edition,
+        "url": ver.FrcSrc_Url,
+        "lastVerifiedAt": ver.FrcSrc_LastVerifiedAt.isoformat() if ver.FrcSrc_LastVerifiedAt else None,
+        "verifiedBy": ver.FrcSrc_VerifiedBy,
+        "reviewIntervalDays": ver.FrcSrc_ReviewIntervalDays,
+        "status": ver.FrcSrc_Status,
+        "effectiveStatus": effective_status,
+        "warning": warning,
+        "note": ver.FrcSrc_Note,
+    }
+
+
+@router.get("/rules/verification")
+async def get_rule_verification(
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(FireCodeSourceVerification).where(FireCodeSourceVerification.FrcSrc_ID == 1)
+    )
+    ver = result.scalar_one_or_none()
+    if ver is None:
+        ver = FireCodeSourceVerification(
+            FrcSrc_ID=1,
+            FrcSrc_Edition="RA 9514 — 2019 RIRR",
+            FrcSrc_Url="https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/",
+            FrcSrc_LastVerifiedAt=datetime.now(timezone.utc),
+            FrcSrc_ReviewIntervalDays=90,
+            FrcSrc_Status="verified",
+        )
+        db.add(ver)
+        await db.commit()
+        await db.refresh(ver)
+    return _verification_to_response(ver)
+
+
+@router.put("/rules/verification")
+async def update_rule_verification(
+    body: RuleVerificationBody,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(FireCodeSourceVerification).where(FireCodeSourceVerification.FrcSrc_ID == 1)
+    )
+    ver = result.scalar_one_or_none()
+    if ver is None:
+        ver = FireCodeSourceVerification(FrcSrc_ID=1)
+        db.add(ver)
+
+    if body.status is not None:
+        ver.FrcSrc_Status = body.status
+    elif ver.FrcSrc_Status is None:
+        ver.FrcSrc_Status = "verified"
+
+    if body.edition is not None and body.edition.strip():
+        ver.FrcSrc_Edition = body.edition.strip()[:120]
+    if body.review_interval_days is not None:
+        ver.FrcSrc_ReviewIntervalDays = max(1, min(365, int(body.review_interval_days)))
+    if body.note is not None:
+        ver.FrcSrc_Note = body.note.strip() if body.note.strip() else None
+
+    if body.status == "verified":
+        ver.FrcSrc_LastVerifiedAt = datetime.now(timezone.utc)
+        ver.FrcSrc_VerifiedBy = current_user.User_ID
+        write_log(
+            db,
+            severity="info",
+            module="Fire Code Module",
+            event=f"Fire code rules verified against BFP ({ver.FrcSrc_Edition})",
+            source=current_user.User_ID,
+            detail=f"Reminder every {ver.FrcSrc_ReviewIntervalDays} days",
+        )
+    elif body.status == "outdated":
+        write_log(
+            db,
+            severity="warning",
+            module="Fire Code Module",
+            event="Fire code rules flagged outdated against BFP",
+            source=current_user.User_ID,
+            detail=ver.FrcSrc_Note,
+        )
+    elif body.review_interval_days is not None:
+        write_log(
+            db,
+            severity="info",
+            module="Fire Code Module",
+            event=f"BFP verification reminder set to {ver.FrcSrc_ReviewIntervalDays} days",
+            source=current_user.User_ID,
+        )
+
+    await db.commit()
+    await db.refresh(ver)
+    return _verification_to_response(ver)
+
+
 # ========================================================================
 # HELPERS
 # ========================================================================
@@ -555,6 +732,10 @@ def _user_to_response(u: User) -> dict:
         "User_Tier": u.User_Tier,
         "User_Company": u.User_Company,
         "User_Status": u.User_Status,
+        "User_BlockReason": getattr(u, "User_BlockReason", None),
+        "User_BlockNotes": getattr(u, "User_BlockNotes", None),
+        "User_BlockedAt": u.User_BlockedAt.isoformat() if getattr(u, "User_BlockedAt", None) else None,
+        "User_BlockedUntil": u.User_BlockedUntil.isoformat() if getattr(u, "User_BlockedUntil", None) else None,
         "User_2FAEnabled": u.User_2FAEnabled,
         "User_Avatar": u.User_Avatar,
         "User_CreatedAt": u.User_CreatedAt.isoformat() if u.User_CreatedAt else None,

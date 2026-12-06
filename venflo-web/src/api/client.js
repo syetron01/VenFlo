@@ -126,6 +126,12 @@ export function setUnauthorizedHandler(fn) {
   onUnauthorized = fn;
 }
 
+/** Called when an active session receives an ACCOUNT_BLOCKED 403 payload. */
+let onAccountBlocked = null;
+export function setAccountBlockedHandler(fn) {
+  onAccountBlocked = fn;
+}
+
 /** Optional async fresh-token provider (e.g. Firebase getIdToken). */
 let tokenProvider = null;
 export function setTokenProvider(fn) {
@@ -228,7 +234,20 @@ export async function apiFetch(path, options = {}) {
 
   if (!response.ok) {
     const isGatewayDown = response.status === 502 || response.status === 503 || response.status === 504;
-    const detail = data?.detail
+    const rawDetail = data?.detail;
+    if (response.status === 403 && rawDetail && typeof rawDetail === 'object' && rawDetail.code === 'ACCOUNT_BLOCKED') {
+      const isLoginAttempt = path.startsWith('/auth/login') || path.startsWith('/auth/dev-login');
+      if (!isLoginAttempt) {
+        clearToken();
+        if (onAccountBlocked) onAccountBlocked(rawDetail);
+      }
+      const error = new Error(rawDetail.message || 'Account is blocked.');
+      error.status = response.status;
+      error.data = data;
+      error.blockedInfo = rawDetail;
+      throw error;
+    }
+    const detail = rawDetail
       || (isGatewayDown
         ? `Backend service is currently unavailable (HTTP ${response.status}).`
         : `Request failed with status ${response.status}`);

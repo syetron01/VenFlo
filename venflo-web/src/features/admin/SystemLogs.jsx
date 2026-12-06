@@ -10,21 +10,24 @@ import { toast } from '../../utils/toast';
 
 const PAGE_SIZE = 10;
 
-const SYSTEM_MODULES = new Set([
-  'API Server',
-  'Gemini AI',
+const SYSTEM_INFRA_MODULES = new Set(['API Server', 'Platform Health']);
+const AI_ENGINE_MODULES = new Set(['Gemini AI', 'Simulation', 'Venue Capture']);
+const SECURITY_ADMIN_MODULES = new Set([
   'Security',
-  'Simulation',
-  'Venue Capture',
-  'System Logs',
+  'Manage Accounts',
+  'Fire Code Module',
+  'Display Management',
   'Admin Settings',
+  'System Logs',
 ]);
 
-const isSystemLog = (log) =>
-  !log.SysL_UserID ||
-  SYSTEM_MODULES.has(log.SysL_Module) ||
-  log.SysL_Severity === 'critical' ||
-  log.SysL_Severity === 'error';
+function matchesPillar(log, pillar) {
+  if (pillar === 'all') return true;
+  if (pillar === 'infra') return SYSTEM_INFRA_MODULES.has(log.SysL_Module);
+  if (pillar === 'ai') return AI_ENGINE_MODULES.has(log.SysL_Module);
+  if (pillar === 'security') return SECURITY_ADMIN_MODULES.has(log.SysL_Module);
+  return true;
+}
 
 const sourceLabel = (users, id) => {
   if (!id || id === 'system') return 'System';
@@ -81,12 +84,12 @@ export default function SystemLogs() {
   const now = Date.now();
   const DAY_MS = 24 * 60 * 60 * 1000;
 
-  const systemCount = systemLogs.filter(isSystemLog).length;
-  const userCount = systemLogs.length - systemCount;
+  const infraCount = systemLogs.filter((l) => matchesPillar(l, 'infra')).length;
+  const aiCount = systemLogs.filter((l) => matchesPillar(l, 'ai')).length;
+  const securityCount = systemLogs.filter((l) => matchesPillar(l, 'security')).length;
 
   const filtered = systemLogs.filter((log) => {
-    if (categoryTab === 'system' && !isSystemLog(log)) return false;
-    if (categoryTab === 'user' && isSystemLog(log)) return false;
+    if (!matchesPillar(log, categoryTab)) return false;
     if (logFilters.severity && log.SysL_Severity !== logFilters.severity) return false;
     if (logFilters.module && log.SysL_Module !== logFilters.module) return false;
     if (logFilters.dateRange === 'today') {
@@ -168,9 +171,10 @@ export default function SystemLogs() {
   };
 
   const tabs = [
-    { id: 'all', label: 'All Logs', count: systemLogs.length },
-    { id: 'system', label: 'System Events', count: systemCount },
-    { id: 'user', label: 'User Activity', count: userCount },
+    { id: 'all', label: 'All', count: systemLogs.length },
+    { id: 'infra', label: 'System & Infra', count: infraCount },
+    { id: 'ai', label: 'AI & Engines', count: aiCount },
+    { id: 'security', label: 'Security & Admin', count: securityCount },
   ];
 
   return (
@@ -182,7 +186,7 @@ export default function SystemLogs() {
             System Logs
           </h1>
           <p className="text-[13px] text-venflo-text-soft mt-0.5">
-            System errors, AI rate limits, security alerts, and administrative audit activity.
+            System &amp; infrastructure health, AI/engine errors, and security &amp; admin governance.
           </p>
         </div>
         <div className="flex flex-wrap gap-2.5">
@@ -297,7 +301,7 @@ export default function SystemLogs() {
               setSearch(e.target.value);
               setPage(1);
             }}
-            placeholder="Search logs by module, event, source, or IP..."
+            placeholder="Search logs by module, event, or details..."
             className="h-11 w-full rounded-full border border-venflo-border py-2 pl-9 pr-4 text-[13px] outline-none focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/45"
           />
         </div>
@@ -316,8 +320,6 @@ export default function SystemLogs() {
                 <th className="px-6 py-3">Module</th>
                 <th className="px-6 py-3">Event</th>
                 <th className="px-6 py-3">Severity</th>
-                <th className="px-6 py-3">Source</th>
-                <th className="px-6 py-3">IP Address</th>
               </tr>
             </thead>
             <tbody>
@@ -345,12 +347,6 @@ export default function SystemLogs() {
                         <span className={`h-1.5 w-1.5 rounded-full ${style.dot}`} />
                         {severityLabel(log.SysL_Severity)}
                       </span>
-                    </td>
-                    <td className="px-6 py-3.5 text-[12.5px] text-venflo-text-soft">
-                      {sourceLabel(users, log.SysL_UserID)}
-                    </td>
-                    <td className="px-6 py-3.5 font-mono text-[12px] text-venflo-text-soft">
-                      {log.SysL_IP || 'internal'}
                     </td>
                   </tr>
                 );

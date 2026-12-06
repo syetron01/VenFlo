@@ -4,6 +4,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { loginUser, verify2FA, logout } from '../../store/authSlice';
 import { isFirebaseConfigured, firebaseResetPassword } from '../../config/firebase';
 import AdminTwoFactor from '../admin/AdminTwoFactor';
+import AccountBlockedModal from './AccountBlockedModal';
 import {
   AuthShell, RejectStamp, TextField, PasswordField, Submit, useFieldIds,
 } from './AuthKit';
@@ -43,6 +44,7 @@ export default function Login() {
   const [errors, setErrors] = useState({});
   const [submitted, setSubmitted] = useState(false);
   const [serverError, setServerError] = useState('');
+  const [loginBlockedInfo, setLoginBlockedInfo] = useState(null);
   const [resetOpen, setResetOpen] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
   const [resetStatus, setResetStatus] = useState(null);
@@ -121,6 +123,10 @@ export default function Login() {
       if (result.requires2fa) return;
       navigate(result.user.User_Type === 'admin' ? '/admin' : '/planner', { replace: true });
     } catch (err) {
+      if (err && typeof err === 'object' && err.blockedInfo) {
+        setLoginBlockedInfo(err.blockedInfo);
+        return;
+      }
       const message = typeof err === 'string'
         ? err
         : err?.message || 'We could not sign you in. Try again.';
@@ -278,6 +284,11 @@ export default function Login() {
           </div>
         </div>
       )}
+      <AccountBlockedModal
+        blockedInfo={loginBlockedInfo}
+        mode="login"
+        onConfirm={() => setLoginBlockedInfo(null)}
+      />
     </AuthShell>
   );
 }

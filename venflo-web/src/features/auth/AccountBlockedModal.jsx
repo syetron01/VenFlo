@@ -1,10 +1,8 @@
-import { useState } from 'react';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 
 export default function AccountBlockedModal({ blockedInfo, onConfirm, mode = 'session' }) {
   const dtPrefs = useDateTimePrefs();
-  const [copied, setCopied] = useState(false);
 
   if (!blockedInfo) return null;
 
@@ -34,25 +32,6 @@ export default function AccountBlockedModal({ blockedInfo, onConfirm, mode = 'se
       .join('\n')
   );
   const appealHref = `mailto:admin@venflo.com?subject=${appealSubject}&body=${appealBody}`;
-
-  const handleCopy = async () => {
-    const summary = [
-      'Account Suspended',
-      `Reason: ${reasonText}`,
-      `Duration: ${isPermanent ? 'Permanent' : `Until ${untilLabel}`}`,
-      blockedAtLabel ? `Blocked On: ${blockedAtLabel}` : null,
-      blockedInfo.notes ? `Notes: ${blockedInfo.notes}` : null,
-    ]
-      .filter(Boolean)
-      .join('\n');
-    try {
-      await navigator.clipboard?.writeText(summary);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      /* Clipboard may be unavailable in restricted contexts. */
-    }
-  };
 
   return (
     <div
@@ -123,10 +102,10 @@ export default function AccountBlockedModal({ blockedInfo, onConfirm, mode = 'se
 
           {blockedInfo.notes && (
             <div className="rounded-xl border border-venflo-border bg-venflo-blue-tint/50 p-3.5">
-              <p className="font-['IBM_Plex_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.06em] text-venflo-blue">
+              <p className="font-['IBM_Plex_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#0F2864]">
                 Additional Notes
               </p>
-              <p className="mt-1 text-[12.5px] leading-relaxed text-venflo-gray-800">
+              <p className="mt-1 text-[12.5px] leading-relaxed text-[#111827]">
                 {blockedInfo.notes}
               </p>
             </div>
@@ -134,21 +113,12 @@ export default function AccountBlockedModal({ blockedInfo, onConfirm, mode = 'se
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-venflo-border px-6 py-4">
-          <div className="flex items-center gap-2">
-            <a
-              href={appealHref}
-              className="inline-flex items-center rounded-lg border border-venflo-border bg-white px-3.5 py-2 text-[12px] font-semibold text-venflo-blue transition-colors hover:bg-venflo-blue-tint"
-            >
-              Request Review
-            </a>
-            <button
-              type="button"
-              onClick={handleCopy}
-              className="inline-flex items-center rounded-lg border border-venflo-border bg-white px-3 py-2 text-[12px] font-semibold text-venflo-gray-700 transition-colors hover:bg-venflo-gray-50"
-            >
-              {copied ? 'Copied' : 'Copy Details'}
-            </button>
-          </div>
+          <a
+            href={appealHref}
+            className="inline-flex items-center rounded-lg border border-venflo-border bg-white px-3.5 py-2 text-[12px] font-semibold !text-[#0F2864] no-underline transition-colors hover:bg-venflo-blue-tint"
+          >
+            Request Review
+          </a>
           <button
             type="button"
             onClick={onConfirm}

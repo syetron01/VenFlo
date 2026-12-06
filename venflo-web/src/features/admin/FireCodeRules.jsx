@@ -39,6 +39,7 @@ export default function FireCodeRules() {
   const [rollbackError, setRollbackError] = useState('');
   const [selectedRollbackIds, setSelectedRollbackIds] = useState([]);
   const [verification, setVerification] = useState(null);
+  const [verificationLoading, setVerificationLoading] = useState(true);
   const [intervalDraft, setIntervalDraft] = useState('90');
   const [updatingVerification, setUpdatingVerification] = useState(false);
 
@@ -51,7 +52,10 @@ export default function FireCodeRules() {
           setIntervalDraft(String(data?.reviewIntervalDays ?? 90));
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setVerificationLoading(false);
+      });
     return () => { active = false; };
   }, []);
 
@@ -238,7 +242,22 @@ export default function FireCodeRules() {
       </div>
 
       {/* BFP Source Verification bar */}
-      {verification && (
+      {verificationLoading ? (
+        <div
+          aria-busy="true"
+          aria-label="Loading BFP verification status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-venflo-border bg-white px-5 py-3.5 animate-pulse"
+        >
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="h-6 w-24 rounded-full bg-venflo-border" />
+            <div className="h-4 w-64 rounded bg-venflo-border" />
+          </div>
+          <div className="flex items-center gap-2.5">
+            <div className="h-7 w-36 rounded-lg bg-venflo-border" />
+            <div className="h-8 w-24 rounded-lg bg-venflo-border" />
+          </div>
+        </div>
+      ) : verification && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-venflo-border bg-white px-5 py-3.5">
           <div className="flex flex-wrap items-center gap-3">
             <span

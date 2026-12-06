@@ -156,6 +156,26 @@ class TestRegulatoryMessage:
         _, str_msg = regulatory_message(["Fallback notice"])
         assert "Fallback notice" in str_msg
 
+        _, archived_msg = regulatory_message([{
+            "rule_id": 2,
+            "title": "Minimum Exit Width",
+            "unit": "meters",
+            "old": 0.91,
+            "new": None,
+            "action": "archived",
+        }])
+        assert "Minimum Exit Width: archived" in archived_msg
+
+        _, restored_msg = regulatory_message([{
+            "rule_id": 2,
+            "title": "Minimum Exit Width",
+            "unit": "meters",
+            "old": None,
+            "new": 0.91,
+            "action": "restored",
+        }])
+        assert "Minimum Exit Width: restored (0.91 meters)" in restored_msg
+
 
 class _FakeResult:
     def __init__(self, rows):

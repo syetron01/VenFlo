@@ -32,7 +32,7 @@ from sqlalchemy.exc import InvalidRequestError
 from app.compliance.audit import collect_audit_data
 from app.compliance.audit_pdf import build_audit_pdf
 from app.compliance.space_syntax import analyze_space_syntax
-from app.compliance.custom_rules import CUSTOM_METRIC_KEYS, evaluate_custom_rules
+from app.compliance.custom_rules import BUILTIN_METRICS, CUSTOM_METRIC_KEYS, evaluate_custom_rules
 from app.models import (User, FireCodeRule, ComplianceViolation, Project, VenueType,
                         AssetPlacement, Asset, FireCodeArticle)
 from app.schemas import FireCodeRuleOut, ViolationOut, NlpQueryRequest, NlpQueryResponse
@@ -795,13 +795,20 @@ async def _load_engine_inputs(proj_id, db, project=None):
     doors = geometry["doors"]
     windows = geometry["windows"]
 
-    rules_result = await db.execute(select(FireCodeRule).where(FireCodeRule.Frcode_IsActive == True))
-    all_active_rules = rules_result.scalars().all()
+    rules_result = await db.execute(select(FireCodeRule))
+    all_rules = rules_result.scalars().all()
+    all_active_rules = [r for r in all_rules if r.Frcode_IsActive]
     occ_class = normalize_occupancy_class(project.Proj_OccupancyClass)
     rules = _rules_for_class(all_active_rules, occ_class)
     custom_rules = [
         r for r in all_active_rules
         if r.Frcode_Metric in CUSTOM_METRIC_KEYS
+        and (r.Frcode_OccupancyClass is None or r.Frcode_OccupancyClass == occ_class)
+    ]
+    disabled_builtin_rules = [
+        r for r in all_rules
+        if not r.Frcode_IsActive
+        and r.Frcode_Metric in BUILTIN_METRICS
         and (r.Frcode_OccupancyClass is None or r.Frcode_OccupancyClass == occ_class)
     ]
 
@@ -859,6 +866,7 @@ async def _load_engine_inputs(proj_id, db, project=None):
         "geometry_limitations": geometry["geometry_limitations"],
         "rules": rules,
         "custom_rules": custom_rules,
+        "disabled_builtin_rules": disabled_builtin_rules,
         "placements": placements,
         # Kept as its own key so a hypothetical layout can be scored with a
         # different headcount without inventing a fake Project row.
@@ -1515,6 +1523,22 @@ def _evaluate(proj_id, inputs):
         W, H, doors, placements, floor=floor, occluding_categories=BLOCKING_CATEGORIES,
     )
 
+    disabled_rules = [
+        {
+            "rule_id": getattr(r, "Frcode_ID", None),
+            "metric": getattr(r, "Frcode_Metric", None),
+            "title": getattr(r, "Frcode_Title", None),
+            "section": getattr(r, "Frcode_Section", None),
+        }
+        for r in (inputs.get("disabled_builtin_rules") or [])
+    ]
+    disabled_notes = [
+        f"Built-in rule disabled by administrator: {d['title']}"
+        + (f" ({d['section']})" if d.get("section") else "")
+        + " — not evaluated."
+        for d in disabled_rules
+    ]
+
     summary = {
         "total_exits": exit_count,
         "occupant_load": occupancy,
@@ -1529,13 +1553,14 @@ def _evaluate(proj_id, inputs):
         "score": score,
         "assessment_complete": not bool(unevaluated),
         "checks": checks,
+        "disabled_rules": disabled_rules,
         "travel_trace": travel_trace,
         "travel_unreachable_area_sqm": travel_unreachable_area_sqm,
         "travel_unreachable_at": travel_unreachable_at,
         # How the room was resolved and what about it is unverified. The UI uses
         # this to say whether the layout rests on template or default geometry.
         "geometry_source": inputs.get("geometry_source", "default"),
-        "geometry_limitations": list(inputs.get("geometry_limitations") or []) + [c['detail'] for c in unevaluated],
+        "geometry_limitations": list(inputs.get("geometry_limitations") or []) + [c['detail'] for c in unevaluated] + disabled_notes,
         "space_syntax": space_syntax,
     }
     return violations, summary

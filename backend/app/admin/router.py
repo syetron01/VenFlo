@@ -191,6 +191,115 @@ async def deactivate_custom_rule(
     await rules_watchers.changed()
 
 
+class RuleStatusBody(BaseModel):
+    is_active: bool
+    reason: str | None = Field(None, max_length=300)
+
+
+@router.patch("/rules/{rule_id}/status")
+async def set_rule_active_status(
+    rule_id: int,
+    body: RuleStatusBody,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Archive (soft-deactivate) or restore a Fire Code rule without deleting history."""
+    result = await db.execute(select(FireCodeRule).where(FireCodeRule.Frcode_ID == rule_id))
+    rule = result.scalar_one_or_none()
+    if not rule:
+        raise HTTPException(status_code=404, detail="Rule not found")
+
+    if bool(rule.Frcode_IsActive) == body.is_active:
+        return {
+            "Frcode_ID": rule.Frcode_ID,
+            "Frcode_Title": rule.Frcode_Title,
+            "Frcode_Metric": rule.Frcode_Metric,
+            "Frcode_IsActive": bool(rule.Frcode_IsActive),
+            "Frcode_CurrentValue": float(rule.Frcode_Value),
+            "Frcode_Version": rule.Frcode_Version,
+        }
+
+    reason = (body.reason or "").strip()
+    if not body.is_active:
+        if len(reason) < 5:
+            raise HTTPException(
+                status_code=422,
+                detail="Provide a brief reason (at least 5 characters) when archiving a rule.",
+            )
+        if rule.Frcode_Metric == "Occupant_Load_Factor":
+            remaining_res = await db.execute(
+                select(func.count(FireCodeRule.Frcode_ID)).where(
+                    FireCodeRule.Frcode_Metric == "Occupant_Load_Factor",
+                    FireCodeRule.Frcode_IsActive == True,
+                    FireCodeRule.Frcode_ID != rule_id,
+                )
+            )
+            remaining = remaining_res.scalar() or 0
+            if remaining < 1:
+                raise HTTPException(
+                    status_code=400,
+                    detail="At least one Occupant Load Factor rule must remain active so occupancy classifications stay available.",
+                )
+
+        rule.Frcode_IsActive = False
+        rule.Frcode_UpdatedBy = current_user.User_ID
+        rule.Frcode_UpdatedAt = datetime.now(timezone.utc)
+        write_log(
+            db,
+            severity="warning",
+            module="Fire Code Module",
+            event=f"Fire code rule '{rule.Frcode_Title}' archived",
+            source=current_user.User_ID,
+            detail=reason,
+        )
+        await notify_regulatory_update(
+            db,
+            [{
+                "rule_id": rule.Frcode_ID,
+                "title": rule.Frcode_Title,
+                "unit": rule.Frcode_Unit,
+                "old": float(rule.Frcode_Value),
+                "new": None,
+                "action": "archived",
+            }],
+        )
+    else:
+        rule.Frcode_IsActive = True
+        rule.Frcode_UpdatedBy = current_user.User_ID
+        rule.Frcode_UpdatedAt = datetime.now(timezone.utc)
+        write_log(
+            db,
+            severity="warning",
+            module="Fire Code Module",
+            event=f"Fire code rule '{rule.Frcode_Title}' restored",
+            source=current_user.User_ID,
+            detail=reason or None,
+        )
+        await notify_regulatory_update(
+            db,
+            [{
+                "rule_id": rule.Frcode_ID,
+                "title": rule.Frcode_Title,
+                "unit": rule.Frcode_Unit,
+                "old": None,
+                "new": float(rule.Frcode_Value),
+                "action": "restored",
+            }],
+        )
+
+    await db.commit()
+    await db.refresh(rule)
+    await rules_watchers.changed()
+    return {
+        "Frcode_ID": rule.Frcode_ID,
+        "Frcode_Title": rule.Frcode_Title,
+        "Frcode_Metric": rule.Frcode_Metric,
+        "Frcode_IsActive": bool(rule.Frcode_IsActive),
+        "Frcode_CurrentValue": float(rule.Frcode_Value),
+        "Frcode_Version": rule.Frcode_Version,
+    }
+
+
 class AdminUserUpdate(BaseModel):
     User_Status: Literal["active", "blocked", "flagged"] | None = None
     User_Type: Literal["planner", "admin"] | None = None

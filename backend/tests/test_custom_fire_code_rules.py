@@ -13,8 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.admin.router import (  # noqa: E402
     RuleCreateBody,
+    RuleStatusBody,
     create_custom_rule,
     deactivate_custom_rule,
+    set_rule_active_status,
 )
 from app.compliance.custom_rules import (  # noqa: E402
     BUILTIN_METRICS,
@@ -228,8 +230,9 @@ class TestEndToEndLayoutEvaluation:
 
 
 class _RouteFakeResult:
-    def __init__(self, rows):
+    def __init__(self, rows, *, scalar_value=None):
         self._rows = list(rows)
+        self._scalar_value = scalar_value
 
     def scalars(self):
         return self
@@ -237,15 +240,19 @@ class _RouteFakeResult:
     def all(self):
         return list(self._rows)
 
+    def scalar(self):
+        return self._scalar_value
+
     def scalar_one_or_none(self):
         return self._rows[0] if self._rows else None
 
 
 class _RouteFakeDB:
-    def __init__(self, *, planners=None, rule=None, articles=None):
+    def __init__(self, *, planners=None, rule=None, articles=None, remaining_load_factors=1):
         self.planners = list(planners or [])
         self.rule = rule
         self.articles = list(articles or [])
+        self.remaining_load_factors = remaining_load_factors
         self.added = []
         self.executed = []
         self.committed = False
@@ -269,6 +276,8 @@ class _RouteFakeDB:
         text = str(stmt)
         if "DELETE" in text.upper():
             return _RouteFakeResult([])
+        if "count(" in text.lower():
+            return _RouteFakeResult([], scalar_value=self.remaining_load_factors)
         if "FROM firecodearticle" in text or "FireCodeArticle" in repr(stmt):
             return _RouteFakeResult(self.articles)
         if "FROM firecoderule" in text:
@@ -400,6 +409,117 @@ class TestAdminCustomRuleEndpoints:
             db=_RouteFakeDB(articles=[active_article, inactive_article]),
         ))
         assert [a["FrcA_Title"] for a in out] == ["Active Rule"]
+
+    def test_archive_and_restore_builtin_rule_with_guard(self, monkeypatch):
+        monkeypatch.setattr("app.admin.router.rules_watchers.changed", lambda: _async_noop())
+        admin = SimpleNamespace(User_ID=1, User_Type="admin")
+        planner = SimpleNamespace(User_ID=25, User_Status="active", User_Type="planner")
+
+        # Missing/short reason is rejected
+        rule = FireCodeRule(
+            Frcode_ID=3,
+            Frcode_Title="Exit Clearance Zone",
+            Frcode_Metric="Exit_Clearance_Min",
+            Frcode_Value=1.5,
+            Frcode_Unit="meters",
+            Frcode_IsActive=True,
+            Frcode_Version=1,
+            Frcode_UpdatedBy=1,
+        )
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(set_rule_active_status(
+                3,
+                RuleStatusBody(is_active=False, reason="no"),
+                current_user=admin,
+                db=_RouteFakeDB(planners=[planner], rule=rule),
+            ))
+        assert exc.value.status_code == 422
+
+        # Last active Occupant_Load_Factor cannot be archived
+        last_olf = FireCodeRule(
+            Frcode_ID=8,
+            Frcode_Title="Occupant Load Factor — Assembly",
+            Frcode_Metric="Occupant_Load_Factor",
+            Frcode_Value=0.65,
+            Frcode_Unit="sqm/person",
+            Frcode_IsActive=True,
+            Frcode_Version=1,
+            Frcode_UpdatedBy=1,
+        )
+        with pytest.raises(HTTPException) as exc_olf:
+            asyncio.run(set_rule_active_status(
+                8,
+                RuleStatusBody(is_active=False, reason="Superseded by new code"),
+                current_user=admin,
+                db=_RouteFakeDB(planners=[planner], rule=last_olf, remaining_load_factors=0),
+            ))
+        assert exc_olf.value.status_code == 400
+        assert "At least one Occupant Load Factor" in exc_olf.value.detail
+
+        # Archiving a built-in rule succeeds, logs, and notifies planners
+        db_archive = _RouteFakeDB(planners=[planner], rule=rule)
+        res_archive = asyncio.run(set_rule_active_status(
+            3,
+            RuleStatusBody(is_active=False, reason="Suspended during revised RIRR rollout"),
+            current_user=admin,
+            db=db_archive,
+        ))
+        assert res_archive["Frcode_IsActive"] is False
+        assert rule.Frcode_IsActive is False
+        assert any(isinstance(o, SystemLog) and "archived" in o.SysLog_Event for o in db_archive.added)
+        assert any(isinstance(o, Notification) and "archived" in o.Notif_Message for o in db_archive.added)
+
+        # Restoring brings it back
+        db_restore = _RouteFakeDB(planners=[planner], rule=rule)
+        res_restore = asyncio.run(set_rule_active_status(
+            3,
+            RuleStatusBody(is_active=True),
+            current_user=admin,
+            db=db_restore,
+        ))
+        assert res_restore["Frcode_IsActive"] is True
+        assert rule.Frcode_IsActive is True
+        assert any(isinstance(o, SystemLog) and "restored" in o.SysLog_Event for o in db_restore.added)
+        assert any(isinstance(o, Notification) and "restored" in o.Notif_Message for o in db_restore.added)
+
+    def test_evaluate_layout_discloses_disabled_builtin_rules(self):
+        disabled_rule = SimpleNamespace(
+            Frcode_ID=3,
+            Frcode_Title="Exit Clearance Zone",
+            Frcode_Section="RA 9514 RIRR 2019 § 10.2.5.2.B",
+            Frcode_Metric="Exit_Clearance_Min",
+            Frcode_Value=1.5,
+            Frcode_IsActive=False,
+        )
+        inputs = {
+            "width": 20.0,
+            "height": 15.0,
+            "doors": [{"type": "exit", "wall": "south", "pos": 0.5, "width": 1.0}],
+            "windows": [],
+            "columns": [],
+            "partitions": [],
+            "boundary": None,
+            "rules": {
+                "Occupant_Load_Factor": SimpleNamespace(
+                    Frcode_ID=1,
+                    Frcode_Title="Occupant Load Factor",
+                    Frcode_Section="§10.2.8.1.A",
+                    Frcode_Metric="Occupant_Load_Factor",
+                    Frcode_Value=1.4,
+                    Frcode_ComplianceLevel="mandatory",
+                ),
+            },
+            "custom_rules": [],
+            "disabled_builtin_rules": [disabled_rule],
+            "placements": [],
+            "occupancy": 20,
+            "occupancy_class": "assembly_less_concentrated",
+            "occupancy_class_confirmed": True,
+        }
+        _violations, summary = evaluate_layout(1, inputs)
+        assert len(summary["disabled_rules"]) == 1
+        assert summary["disabled_rules"][0]["metric"] == "Exit_Clearance_Min"
+        assert any("Built-in rule disabled by administrator: Exit Clearance Zone" in line for line in summary["geometry_limitations"])
 
 
 async def _async_noop():

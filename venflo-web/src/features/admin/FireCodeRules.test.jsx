@@ -22,6 +22,7 @@ vi.mock('../../api/endpoints', async (importOriginal) => {
       ruleVerification: vi.fn(),
       createRule: vi.fn(),
       deleteRule: vi.fn(),
+      setRuleStatus: vi.fn(),
     },
     complianceApi: {
       ...actual.complianceApi,
@@ -127,7 +128,7 @@ describe('FireCodeRules rollback', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Minimum Exit Width: No previous version to roll back to');
     expect(toast.error).toHaveBeenCalled();
     expect(screen.getByRole('dialog', { name: 'Rollback to Previous Version' })).toBeInTheDocument();
-    expect(complianceApi.listRules).not.toHaveBeenCalled();
+    expect(complianceApi.listRules).not.toHaveBeenCalledWith();
   });
 
   it('creates a custom rule via + Add Rule and allows removing custom rules', async () => {
@@ -178,5 +179,70 @@ describe('FireCodeRules rollback', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(adminApi.deleteRule).toHaveBeenCalledWith(99));
+  });
+
+  it('archives a built-in rule with a required reason, guards the last Occupant_Load_Factor, and restores archived rules', async () => {
+    const activeRules = [
+      {
+        Frcode_ID: 3,
+        Frcode_Title: 'Exit Clearance Zone',
+        Frcode_Section: 'RA 9514 § 10.2.5.2.B',
+        Frcode_Metric: 'Exit_Clearance_Min',
+        Frcode_CurrentValue: 1.5,
+        Frcode_Unit: 'meters',
+        Frcode_Version: 1,
+        Frcode_IsActive: true,
+      },
+      {
+        Frcode_ID: 8,
+        Frcode_Title: 'Occupant Load Factor — Assembly',
+        Frcode_Section: 'RA 9514 § 8.1.1',
+        Frcode_Metric: 'Occupant_Load_Factor',
+        Frcode_CurrentValue: 0.65,
+        Frcode_Unit: 'sqm/person',
+        Frcode_Version: 1,
+        Frcode_IsActive: true,
+      },
+    ];
+    const archivedExitClearance = { ...activeRules[0], Frcode_IsActive: false, Frcode_Value: 1.5 };
+
+    adminApi.setRuleStatus.mockResolvedValue({ Frcode_ID: 3, Frcode_IsActive: false });
+    complianceApi.listRules
+      .mockResolvedValueOnce(activeRules) // initial mount listRules(false)
+      .mockResolvedValueOnce([activeRules[1]]) // fetchRules() after archive
+      .mockResolvedValueOnce([archivedExitClearance, activeRules[1]]) // refreshArchivedRules()
+      .mockResolvedValueOnce(activeRules) // fetchRules() after restore
+      .mockResolvedValueOnce(activeRules); // refreshArchivedRules() after restore
+
+    renderFireCodeRules(activeRules);
+
+    const archiveButtons = screen.getAllByRole('button', { name: 'Archive' });
+    expect(archiveButtons).toHaveLength(2);
+    expect(archiveButtons[0]).not.toBeDisabled();
+    expect(archiveButtons[1]).toBeDisabled();
+
+    fireEvent.click(archiveButtons[0]);
+    const dialog = screen.getByRole('dialog', { name: 'Archive Fire Code Rule' });
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Archive Rule' }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/at least 5 characters/i);
+
+    fireEvent.change(within(dialog).getByLabelText(/Reason for archiving/i), {
+      target: { value: 'Superseded by updated BFP guidance' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Archive Rule' }));
+
+    await waitFor(() => {
+      expect(adminApi.setRuleStatus).toHaveBeenCalledWith(3, {
+        is_active: false,
+        reason: 'Superseded by updated BFP guidance',
+      });
+    });
+
+    expect(await screen.findByText(/Archived Built-in Rules \(1\)/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    await waitFor(() => {
+      expect(adminApi.setRuleStatus).toHaveBeenCalledWith(3, { is_active: true });
+    });
   });
 });

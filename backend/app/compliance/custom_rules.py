@@ -18,6 +18,7 @@ BUILTIN_METRICS = frozenset({
     "Exit_Clearance_Min",
     "Occupant_Load_Factor",
     "Extinguisher_Spacing_Max",
+    "Extinguisher_Travel_Strict_Max",
     "Travel_Dist_Max",
     "DeadEnd_Corridor_Max",
 })

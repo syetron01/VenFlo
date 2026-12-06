@@ -164,7 +164,8 @@ export const canvasApi = {
 // COMPLIANCE
 // ================================================================
 export const complianceApi = {
-  listRules: () => apiFetch('/compliance/rules'),
+  listRules: (activeOnly = true) =>
+    apiFetch(activeOnly ? '/compliance/rules' : '/compliance/rules?active_only=false'),
 
   // Occupancy classifications with their live load factors. Served by the API
   // rather than hardcoded, so the list can never offer a classification the
@@ -475,6 +476,9 @@ export const adminApi = {
   createRule: (data) => apiFetch('/admin/rules', { method: 'POST', body: data }),
 
   deleteRule: (ruleId) => apiFetch(`/admin/rules/${ruleId}`, { method: 'DELETE' }),
+
+  setRuleStatus: (ruleId, data) =>
+    apiFetch(`/admin/rules/${ruleId}/status`, { method: 'PATCH', body: data }),
 
   ruleVerification: () => apiFetch('/admin/rules/verification'),
 

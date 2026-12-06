@@ -3,7 +3,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import { fetchRules } from '../../store/complianceSlice';
 import { commitRulesAsync, fetchPlatformHealth, rollbackRuleAsync } from '../../store/adminSlice';
 import { fetchNotifications } from '../../store/notificationSlice';
-import { adminApi } from '../../api/endpoints';
+import { adminApi, complianceApi } from '../../api/endpoints';
 import { formatDate, formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import TablePagination, { pageSlice } from '../../components/TablePagination';
@@ -41,6 +41,13 @@ export default function FireCodeRules() {
   const [addingRule, setAddingRule] = useState(false);
   const [addError, setAddError] = useState('');
   const [removingRuleId, setRemovingRuleId] = useState(null);
+  const [archivedRules, setArchivedRules] = useState([]);
+  const [showArchived, setShowArchived] = useState(true);
+  const [archiveTarget, setArchiveTarget] = useState(null);
+  const [archiveReason, setArchiveReason] = useState('');
+  const [archiving, setArchiving] = useState(false);
+  const [archiveError, setArchiveError] = useState('');
+  const [restoringRuleId, setRestoringRuleId] = useState(null);
   const [committing, setCommitting] = useState(false);
   const [commitError, setCommitError] = useState('');
   const [rollingBack, setRollingBack] = useState(false);
@@ -67,6 +74,18 @@ export default function FireCodeRules() {
     adminApi.ruleMetrics()
       .then((metrics) => {
         if (active && Array.isArray(metrics)) setRuleMetrics(metrics);
+      })
+      .catch(() => {});
+    complianceApi.listRules(false)
+      .then((all) => {
+        if (active && Array.isArray(all)) {
+          const customKeys = new Set([
+            'Min_Wall_Clearance', 'Min_Exit_Count', 'Total_Exit_Width_Min',
+            'Max_Floor_Coverage_Pct', 'Min_Stage_Exit_Distance', 'Max_Asset_Count',
+            'Advisory_Checklist',
+          ]);
+          setArchivedRules(all.filter((r) => r.Frcode_IsActive === false && !customKeys.has(r.Frcode_Metric)));
+        }
       })
       .catch(() => {});
     return () => { active = false; };
@@ -302,6 +321,78 @@ export default function FireCodeRules() {
     }
   };
 
+  const refreshArchivedRules = async () => {
+    try {
+      const all = await complianceApi.listRules(false);
+      if (Array.isArray(all)) {
+        const customKeys = new Set([
+          'Min_Wall_Clearance', 'Min_Exit_Count', 'Total_Exit_Width_Min',
+          'Max_Floor_Coverage_Pct', 'Min_Stage_Exit_Distance', 'Max_Asset_Count',
+          'Advisory_Checklist',
+        ]);
+        setArchivedRules(all.filter((r) => r.Frcode_IsActive === false && !customKeys.has(r.Frcode_Metric)));
+      }
+    } catch {
+      /* non-fatal */
+    }
+  };
+
+  const openArchiveModal = (rule) => {
+    setArchiveTarget(rule);
+    setArchiveReason('');
+    setArchiveError('');
+  };
+
+  const handleConfirmArchive = async (e) => {
+    e.preventDefault();
+    if (!archiveTarget || archiving) return;
+    const reason = archiveReason.trim();
+    if (reason.length < 5) {
+      setArchiveError('Please enter a brief reason (at least 5 characters).');
+      return;
+    }
+    setArchiving(true);
+    setArchiveError('');
+    try {
+      await adminApi.setRuleStatus(archiveTarget.Frcode_ID, { is_active: false, reason });
+      await dispatch(fetchRules());
+      await refreshArchivedRules();
+      dispatch(fetchNotifications());
+      setStagedChanges((prev) => {
+        const next = { ...prev };
+        delete next[archiveTarget.Frcode_ID];
+        return next;
+      });
+      setDrafts((prev) => {
+        const next = { ...prev };
+        delete next[archiveTarget.Frcode_ID];
+        return next;
+      });
+      toast.success(`Archived rule "${archiveTarget.Frcode_Title}".`);
+      setArchiveTarget(null);
+    } catch (err) {
+      setArchiveError(typeof err === 'string' ? err : err?.message || 'Could not archive rule.');
+    } finally {
+      setArchiving(false);
+    }
+  };
+
+  const handleRestoreRule = async (rule) => {
+    if (restoringRuleId !== null) return;
+    setRestoringRuleId(rule.Frcode_ID);
+    try {
+      await adminApi.setRuleStatus(rule.Frcode_ID, { is_active: true });
+      await dispatch(fetchRules());
+      await refreshArchivedRules();
+      dispatch(fetchNotifications());
+      toast.success(`Restored rule "${rule.Frcode_Title}".`);
+    } catch (err) {
+      toast.error(typeof err === 'string' ? err : err?.message || 'Could not restore rule.');
+    } finally {
+      setRestoringRuleId(null);
+    }
+  };
+
   const handleRemoveCustomRule = async (rule) => {
     if (removingRuleId !== null) return;
     setRemovingRuleId(rule.Frcode_ID);
@@ -456,11 +547,14 @@ export default function FireCodeRules() {
           </div>
           <div className="p-5">
           <div className="space-y-4">
-            {fireCodeRules.map((rule) => {
+            {(() => {
+              const activeLoadFactorCount = fireCodeRules.filter((r) => r.Frcode_Metric === 'Occupant_Load_Factor').length;
+              return fireCodeRules.map((rule) => {
               const isChanged = stagedChanges[rule.Frcode_ID] !== undefined;
               const isCustomRule = ruleMetrics.some((m) => m.metric === rule.Frcode_Metric) ||
                 ['Min_Wall_Clearance', 'Min_Exit_Count', 'Total_Exit_Width_Min', 'Max_Floor_Coverage_Pct', 'Min_Stage_Exit_Distance', 'Max_Asset_Count', 'Advisory_Checklist'].includes(rule.Frcode_Metric);
               const isChecklist = rule.Frcode_Metric === 'Advisory_Checklist';
+              const isLastLoadFactor = rule.Frcode_Metric === 'Occupant_Load_Factor' && activeLoadFactorCount <= 1;
               return (
                 <div key={rule.Frcode_ID} className="flex items-center justify-between gap-3 pb-4 border-b border-venflo-border last:border-b-0 last:pb-0">
                   <div className="flex-1 min-w-0">
@@ -474,7 +568,7 @@ export default function FireCodeRules() {
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-venflo-text-soft">
                       <span>{rule.Frcode_Section}</span>
-                      {isCustomRule && (
+                      {isCustomRule ? (
                         <button
                           type="button"
                           disabled={removingRuleId === rule.Frcode_ID}
@@ -482,6 +576,16 @@ export default function FireCodeRules() {
                           className="font-semibold text-venflo-red hover:underline disabled:opacity-50"
                         >
                           {removingRuleId === rule.Frcode_ID ? 'Removing…' : 'Remove'}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isLastLoadFactor}
+                          title={isLastLoadFactor ? 'At least one Occupant Load Factor rule must remain active.' : 'Archive this built-in rule (can be restored anytime)'}
+                          onClick={() => openArchiveModal(rule)}
+                          className="font-semibold text-venflo-text-soft hover:text-venflo-red hover:underline disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-venflo-text-soft disabled:hover:no-underline"
+                        >
+                          Archive
                         </button>
                       )}
                     </div>
@@ -518,7 +622,8 @@ export default function FireCodeRules() {
                   )}
                 </div>
               );
-            })}
+            });
+            })()}
           </div>
           </div>
         </div>
@@ -573,6 +678,55 @@ export default function FireCodeRules() {
           </div>
         </div>
       </div>
+
+      {archivedRules.length > 0 && (
+        <div className="overflow-hidden rounded-xl border border-amber-200 bg-white">
+          <div className="flex items-center justify-between border-b border-amber-200 bg-amber-50/70 px-5 py-3.5">
+            <div>
+              <h2 className="text-[14px] font-bold text-venflo-gray-900">
+                Archived Built-in Rules ({archivedRules.length})
+              </h2>
+              <p className="text-[11.5px] text-venflo-text-soft">
+                Disabled rules are disclosed on planner compliance checks and can be restored anytime.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowArchived((prev) => !prev)}
+              className="rounded-lg border border-venflo-border bg-white px-3 py-1.5 text-[11.5px] font-semibold text-venflo-text hover:bg-[#F7F8FC]"
+            >
+              {showArchived ? 'Hide' : 'Show'}
+            </button>
+          </div>
+          {showArchived && (
+            <div className="divide-y divide-venflo-border px-5">
+              {archivedRules.map((rule) => (
+                <div key={rule.Frcode_ID} className="flex items-center justify-between gap-3 py-3.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-[13px] font-semibold text-venflo-gray-700">{rule.Frcode_Title}</p>
+                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                        Archived
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-venflo-text-soft">
+                      {rule.Frcode_Section} · Stored threshold: {rule.Frcode_Value ?? rule.Frcode_CurrentValue} {formatUnit(rule)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={restoringRuleId === rule.Frcode_ID}
+                    onClick={() => handleRestoreRule(rule)}
+                    className="rounded-lg border border-venflo-blue/30 bg-venflo-navy-tint px-3.5 py-1.5 text-[12px] font-bold text-venflo-blue hover:bg-venflo-blue hover:text-white transition-colors disabled:opacity-50"
+                  >
+                    {restoringRuleId === rule.Frcode_ID ? 'Restoring…' : 'Restore'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <p className="text-center text-[11.5px] text-venflo-text-soft">
         {latestUpdatedAt
@@ -870,6 +1024,97 @@ export default function FireCodeRules() {
                 className="rounded-lg bg-venflo-blue px-4 py-2 text-[12px] font-bold text-white hover:bg-venflo-blue-light disabled:opacity-50"
               >
                 {addingRule ? 'Adding…' : 'Create Rule'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Archive Built-in Rule modal */}
+      {archiveTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: 'rgba(14,23,64,0.55)' }}
+          onClick={() => !archiving && setArchiveTarget(null)}
+        >
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-label="Archive Fire Code Rule"
+            onSubmit={handleConfirmArchive}
+            className="w-full max-w-[480px] rounded-xl bg-white"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-venflo-border p-5">
+              <div>
+                <h3 className="text-[15px] font-bold text-venflo-gray-900">Archive Fire Code Rule</h3>
+                <p className="mt-0.5 text-[11.5px] text-venflo-text-soft">
+                  {archiveTarget.Frcode_Title} · {archiveTarget.Frcode_Section}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close archive dialog"
+                disabled={archiving}
+                onClick={() => setArchiveTarget(null)}
+                className="text-venflo-text-soft hover:text-venflo-gray-900"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="space-y-3.5 p-5">
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-[12px] leading-relaxed text-amber-900">
+                Archiving disables this built-in RA 9514 check across live compliance evaluations. Planners will be notified and see a disclosure banner noting it is disabled; you can restore it anytime without losing version history.
+                {archiveTarget.Frcode_Metric === 'Occupant_Load_Factor' && (
+                  <p className="mt-1.5 font-semibold">
+                    Impact: This occupancy classification will be hidden from Violation Check until restored.
+                  </p>
+                )}
+                {archiveTarget.Frcode_Metric === 'Aisle_Width_Min' && (
+                  <p className="mt-1.5 font-semibold">
+                    Impact: Evacuation route bottleneck width measurements will also be omitted while archived.
+                  </p>
+                )}
+                {archiveTarget.Frcode_Metric === 'Travel_Dist_Max' && (
+                  <p className="mt-1.5 font-semibold">
+                    Impact: Evacuation travel-distance checks will not run while archived.
+                  </p>
+                )}
+              </div>
+              <div>
+                <label htmlFor="archive-rule-reason" className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-venflo-text-soft">
+                  Reason for archiving *
+                </label>
+                <textarea
+                  id="archive-rule-reason"
+                  rows={2}
+                  value={archiveReason}
+                  onChange={(e) => { setArchiveReason(e.target.value); setArchiveError(''); }}
+                  placeholder="e.g., Superseded by updated BFP RIRR guidance..."
+                  className="w-full rounded-lg border border-venflo-border px-3.5 py-2 text-[13px] outline-none focus:border-venflo-blue"
+                />
+              </div>
+              {archiveError && (
+                <p role="alert" className="text-[12px] font-semibold text-venflo-red">
+                  {archiveError}
+                </p>
+              )}
+            </div>
+            <div className="flex justify-end gap-2.5 border-t border-venflo-border p-5">
+              <button
+                type="button"
+                disabled={archiving}
+                onClick={() => setArchiveTarget(null)}
+                className="rounded-lg border border-venflo-border px-4 py-2 text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={archiving}
+                className="rounded-lg bg-venflo-red px-4 py-2 text-[12px] font-bold text-white hover:bg-venflo-red/90 disabled:opacity-50"
+              >
+                {archiving ? 'Archiving…' : 'Archive Rule'}
               </button>
             </div>
           </form>

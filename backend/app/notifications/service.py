@@ -140,8 +140,13 @@ def format_change(change: dict | str) -> str:
         return change
     unit = f" {change['unit']}" if change.get("unit") else ""
     action = change.get("action")
-    if action == "added" or (change.get("old") is None and change.get("new") is not None):
+    if action == "added" or (change.get("old") is None and change.get("new") is not None and action != "restored"):
         return f"{change['title']}: added ({_fmt(change['new'])}{unit})"
+    if action == "restored":
+        suffix = f" ({_fmt(change['new'])}{unit})" if change.get("new") is not None else ""
+        return f"{change['title']}: restored{suffix}"
+    if action == "archived":
+        return f"{change['title']}: archived"
     if action == "removed" or (change.get("new") is None and change.get("old") is not None):
         return f"{change['title']}: removed"
     return (f"{change['title']} {_fmt(change['old'])}{unit} "

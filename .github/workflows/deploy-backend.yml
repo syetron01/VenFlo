@@ -1,0 +1,50 @@
+name: Deploy Backend to DigitalOcean
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "backend/**"
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to DigitalOcean Droplet
+        env:
+          DO_HOST: ${{ secrets.DO_HOST }}
+          DO_USER: ${{ secrets.DO_USER }}
+          DO_SSH_KEY: ${{ secrets.DO_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DO_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new "${DO_USER}@${DO_HOST}" << 'ENDSSH'
+            set -euo pipefail
+            cd /opt/venflo
+
+            PREV_SHA=$(git rev-parse HEAD)
+            git pull --ff-only origin main
+            NEW_SHA=$(git rev-parse HEAD)
+
+            if git diff --name-only "$PREV_SHA" "$NEW_SHA" | grep -q '^backend/requirements\.txt$'; then
+              /opt/venflo/backend/.venv/bin/pip install -r /opt/venflo/backend/requirements.txt
+            fi
+
+            chown -R www-data:www-data /opt/venflo/backend
+            systemctl restart venflo-api
+
+            for i in 1 2 3 4 5; do
+              if curl -fsS http://127.0.0.1:8000/health >/dev/null; then
+                echo "Backend healthy after deploy."
+                exit 0
+              fi
+              sleep 2
+            done
+            echo "Backend failed health check after restart!" >&2
+            journalctl -u venflo-api -n 30 --no-pager >&2
+            exit 1
+          ENDSSH

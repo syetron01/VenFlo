@@ -959,6 +959,17 @@ export default function Simulation() {
               {scenarios.length === 0 && <option value="">{isFree ? 'Premium scenarios' : 'Loading scenarios…'}</option>}
               {scenarios.map((s) => <option key={s.name} value={s.name}>{s.name}</option>)}
             </select>
+            {isRunning && job?.id && (
+              <button
+                type="button"
+                aria-label="Stop current simulation"
+                onClick={cancelRun}
+                disabled={cancelling || job.status === 'cancelling' || job.status === 'saving' || job.status === 'completed'}
+                className="rounded-lg border border-[#F3D3D3] bg-venflo-red-tint px-2.5 py-1.5 text-[11.5px] font-semibold text-venflo-red hover:bg-[#FADEDE] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {cancelling || job.status === 'cancelling' ? 'Stopping…' : 'Stop'}
+              </button>
+            )}
           </div>
 
           {currentScenario && (
@@ -1417,6 +1428,16 @@ export default function Simulation() {
               )}
               {isFree ? 'Run Simulation (Premium)' : isRunning ? 'Preparing simulation…' : 'Run Simulation'}
             </button>
+            {isRunning && job?.id && (
+              <button
+                type="button"
+                onClick={cancelRun}
+                disabled={cancelling || job.status === 'cancelling' || job.status === 'saving' || job.status === 'completed'}
+                className="w-full rounded-lg border border-[#F3D3D3] bg-venflo-red-tint py-2 text-[12px] font-bold text-venflo-red cursor-pointer hover:bg-[#FADEDE] disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {cancelling || job.status === 'cancelling' ? 'Stopping simulation…' : 'Stop simulation'}
+              </button>
+            )}
             <button disabled={isRunning || !run} onClick={clearCrowd} data-tour="simulation-clear" className="w-full bg-venflo-red-tint border border-[#F3D3D3] rounded-lg py-2 text-[12px] font-bold text-venflo-red cursor-pointer flex items-center justify-center gap-[7px] hover:bg-[#FADEDE] disabled:opacity-40 disabled:cursor-not-allowed">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
               Clear Active Crowd

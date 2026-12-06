@@ -8,7 +8,7 @@ import type { ProjectStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchAssets, fetchPlacements, fetchProject, fetchVenueTypes } from '../../store/projectSlice';
 import { fetchViolations } from '../../store/complianceSlice';
-import { createRun, deleteRun, fetchAnalytics, fetchCapabilities, fetchRuns, resumeLatestRun } from '../../store/simulationSlice';
+import { cancelRun, createRun, deleteRun, fetchAnalytics, fetchCapabilities, fetchRuns, resumeLatestRun } from '../../store/simulationSlice';
 import { simulationApi } from '../../api/endpoints';
 import { playbackFrameCount, playbackFrameTimes, playbackStepAtTime } from './playbackTimeline';
 import FloorPlanCanvas, { type CanvasPlacement } from '../floorplan/FloorPlanCanvas';
@@ -261,6 +261,7 @@ export default function SimulationScreen({ route, navigation }: Props) {
   const [deletingRunId, setDeletingRunId] = useState<number | null>(null);
   const [arrivalPositions, setArrivalPositions] = useState<number[][] | null>(null);
   const [checkingLayout, setCheckingLayout] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [selectedRunId, setSelectedRunId] = useState<number | null>(null);
   const [stepIndex, setStepIndex] = useState(0);
   const [playheadSeconds, setPlayheadSeconds] = useState<number | null>(null);
@@ -591,8 +592,22 @@ export default function SimulationScreen({ route, navigation }: Props) {
       }
       dispatch(fetchRuns({ projId: projectId, force: true }));
     } catch (err) {
-      setBanner({ tone: 'error', message: typeof err === 'string' ? err : 'Simulation failed.' });
+      const message = typeof err === 'string' ? err : 'Simulation failed.';
+      setBanner({ tone: message === 'Simulation cancelled.' ? 'info' : 'error', message });
       dispatch(fetchCapabilities(projectId));
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  const cancelSimulation = async () => {
+    if (!job?.id || cancelling) return;
+    setCancelling(true);
+    try {
+      await dispatch(cancelRun({ projId: projectId, jobId: job.id })).unwrap();
+    } catch (err) {
+      setBanner({ tone: 'error', message: typeof err === 'string' ? err : 'Could not cancel. Please try again.' });
+      setCancelling(false);
     }
   };
 
@@ -932,9 +947,11 @@ export default function SimulationScreen({ route, navigation }: Props) {
                 {simStatus === 'loading' && job ? (
               <View className="mt-3">
                 <AppText tone="soft" className="text-center text-[12px]">
-                  {job.connection_error || (job.status === 'saving' ? 'Saving the recording…'
-                    : job.status === 'queued' ? 'Waiting for the simulation worker…'
-                      : `Running: ${job.stage.replace(/_/g, ' ')}`)}
+                  {cancelling || job.status === 'cancelling'
+                    ? 'Stopping simulation…'
+                    : job.connection_error || (job.status === 'saving' ? 'Saving the recording…'
+                      : job.status === 'queued' ? 'Waiting for the simulation worker…'
+                        : `Running: ${job.stage.replace(/_/g, ' ')}`)}
                 </AppText>
                 {job.progress?.simulated_seconds != null && job.progress.horizon_seconds ? (
                   <View className="mt-2">
@@ -943,6 +960,15 @@ export default function SimulationScreen({ route, navigation }: Props) {
                       {formatSimClock(job.progress.simulated_seconds)} of up to {formatSimClock(job.progress.horizon_seconds)} simulated
                     </AppText>
                   </View>
+                ) : null}
+                {job.id ? (
+                  <PrimaryButton
+                    variant="secondary"
+                    className="mt-3"
+                    label={cancelling || job.status === 'cancelling' ? 'Cancelling…' : 'Cancel simulation'}
+                    disabled={cancelling || job.status === 'cancelling' || job.status === 'saving' || job.status === 'completed'}
+                    onPress={cancelSimulation}
+                  />
                 ) : null}
                 {/* The run continues on the server either way; this only
                     decides whether the bell gets an entry when it finishes. */}

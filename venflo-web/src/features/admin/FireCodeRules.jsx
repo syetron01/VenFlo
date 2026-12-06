@@ -8,15 +8,6 @@ import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import TablePagination, { pageSlice } from '../../components/TablePagination';
 import { toast } from '../../utils/toast';
-import { resolveApiUrl } from '../../api/client';
-
-/* Safety metric categories (prototype layout) */
-const SAFETY_METRICS = [
-  { icon: '🏛', name: 'Occupancy Classification Rules', sub: 'Load factors per venue and event type', key: 'Occupancy' },
-  { icon: '🚪', name: 'Egress & Clearance Rules', sub: 'Exit widths, travel distance, aisle clearances', key: 'Egress' },
-  { icon: '🏗', name: 'Structural & Load Rules', sub: 'Stage, platform, and temporary-structure limits', key: 'Structures' },
-  { icon: '🎪', name: 'Assembly-Specific Overrides', sub: 'Custom thresholds for outdoor and mixed-use venues', key: 'Assembly' },
-];
 
 export default function FireCodeRules() {
   const dispatch = useDispatch();
@@ -31,7 +22,6 @@ export default function FireCodeRules() {
   const [showCommitModal, setShowCommitModal] = useState(false);
   const [showRollbackModal, setShowRollbackModal] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
-  const [showMetricsModal, setShowMetricsModal] = useState(false);
   const [historyPage,setHistoryPage]=useState(1);
   const [committing, setCommitting] = useState(false);
   const [commitError, setCommitError] = useState('');
@@ -218,17 +208,13 @@ export default function FireCodeRules() {
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2.5">
             <a
-              href={resolveApiUrl('/kb/source-documents/ra-9514')}
+              href="https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/"
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="rounded-full border border-venflo-border bg-white px-4 py-2.5 text-[12px] font-semibold text-venflo-blue transition-colors hover:bg-venflo-blue-tint focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45"
             >
-              RA 9514 Source PDF ↗
+              BFP RA 9514 Website ↗
             </a>
-            <button onClick={() => setShowMetricsModal(true)}
-              className="rounded-full bg-venflo-blue px-4 py-2.5 text-[12px] font-semibold text-white transition-colors hover:bg-venflo-blue-light focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
-              Safety Metrics
-            </button>
             <button onClick={() => setShowHistoryModal(true)}
               className="rounded-full bg-venflo-blue px-4 py-2.5 text-[12px] font-semibold text-white transition-colors hover:bg-venflo-blue-light focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
               View History
@@ -268,7 +254,7 @@ export default function FireCodeRules() {
               }`}
             >
               <span className="h-1.5 w-1.5 rounded-full bg-current" />
-              {verification.effectiveStatus === 'verified' ? 'BFP Verified' : 'Unverified'}
+              {verification.effectiveStatus === 'verified' ? 'Verified' : 'Unverified'}
             </span>
             <div className="text-[12.5px] text-venflo-gray-700">
               <span className="font-semibold text-venflo-blue-dark">{verification.edition}</span>
@@ -341,14 +327,6 @@ export default function FireCodeRules() {
                     <p className="text-[13.5px] font-semibold text-venflo-gray-900">{rule.Frcode_Title}</p>
                     <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-venflo-text-soft">
                       <span>{rule.Frcode_Section}</span>
-                      <a
-                        href={resolveApiUrl(rule.Frcode_SourceUrl || '/kb/source-documents/ra-9514')}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="font-semibold text-venflo-blue hover:underline"
-                      >
-                        View source PDF ↗
-                      </a>
                     </div>
                   </div>
                   <div className="flex items-center gap-2 flex-shrink-0">
@@ -424,41 +402,6 @@ export default function FireCodeRules() {
       <p className="text-center text-[11.5px] text-venflo-text-soft">
         Last committed by <strong className="text-venflo-gray-900">System Administrator</strong> on Jul 2, 2026, 3:20 PM — {fireCodeRules.length} active rules currently enforced.
       </p>
-
-      {/* Safety Metrics modal */}
-      {showMetricsModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(14,23,64,0.55)' }} onClick={() => setShowMetricsModal(false)}>
-          <div className="w-[500px] max-w-[95vw] rounded-xl bg-white" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between border-b border-venflo-border p-5">
-              <div>
-                <h3 className="text-[15px] font-bold text-venflo-gray-900">Safety Metrics</h3>
-                <p className="mt-0.5 text-[11.5px] text-venflo-text-soft">Rule categories currently enforced across all venues.</p>
-              </div>
-              <button onClick={() => setShowMetricsModal(false)} aria-label="Close safety metrics" className="text-venflo-text-soft">✕</button>
-            </div>
-            <div className="space-y-3 p-5">
-              {SAFETY_METRICS.map((m) => {
-                const count = fireCodeRules.filter((r) => {
-                  if (m.key === 'Egress') return r.Frcode_Category === 'Egress';
-                  if (m.key === 'Occupancy') return r.Frcode_Category === 'Occupancy' || r.Frcode_Category === 'Building Design';
-                  return true;
-                }).length;
-                return (
-                  <div key={m.name} className="flex items-center gap-3">
-                    <span className="w-7 text-center text-lg">{m.icon}</span>
-                    <div className="flex-1">
-                      <p className="text-[13.5px] font-semibold text-venflo-gray-900">{m.name}</p>
-                      <p className="text-[11px] text-venflo-text-soft">{m.sub}</p>
-                    </div>
-                    <span className="text-[20px] font-bold text-venflo-gray-900" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>{count}</span>
-                    <span className="rounded-full bg-venflo-green-tint px-2.5 py-1 text-[11px] font-bold text-venflo-green">Enforced</span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Commit modal */}
       {showCommitModal && (

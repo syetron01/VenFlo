@@ -88,7 +88,7 @@ describe('PlatformHealthOverview — healthy', () => {
     expect(screen.getByText('Reachable')).toBeInTheDocument();
     expect(screen.getByText('Online')).toBeInTheDocument();
     expect(screen.getByText('Connected')).toBeInTheDocument();
-    expect(screen.getByText('Latest')).toBeInTheDocument();
+    expect(screen.getByText('Verified')).toBeInTheDocument();
     expect(screen.getByText('8 active rules loaded for compliance checks.')).toBeInTheDocument();
     expect(screen.getByText('BFP · RA 9514 (2019 RIRR)')).toBeInTheDocument();
     expect(screen.getByText('Verified 2h ago')).toBeInTheDocument();

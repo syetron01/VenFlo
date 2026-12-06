@@ -17,7 +17,7 @@ const HEALTHY_WORDS = {
   api: 'Reachable',
   frontend: 'Online',
   database: 'Connected',
-  fire_code_rules: 'Latest',
+  fire_code_rules: 'Verified',
 };
 
 const HEALTHY_SENTENCES = {

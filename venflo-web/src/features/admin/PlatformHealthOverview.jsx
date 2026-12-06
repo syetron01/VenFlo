@@ -129,7 +129,7 @@ function CheckCard({ check }) {
               <p className="text-[15px] font-bold text-venflo-blue-dark leading-tight">{checkTitle(check)}</p>
             )}
             {provider && (
-              <p className="mt-0.5 font-['IBM_Plex_Mono'] text-[11px] font-medium text-venflo-text-soft truncate">
+              <p className="mt-0.5 font-['IBM_Plex_Mono'] text-[11px] font-medium text-venflo-text-soft leading-snug">
                 {provider}
               </p>
             )}

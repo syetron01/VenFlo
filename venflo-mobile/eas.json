@@ -15,14 +15,14 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://desktop-s05er9p.tail2d720a.ts.net/api",
+        "EXPO_PUBLIC_API_URL": "https://venflo-api.duckdns.org",
         "EXPO_PUBLIC_WEB_URL": "https://venflo.vercel.app"
       },
       "channel": "preview"
     },
     "production": {
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://venflo.onrender.com",
+        "EXPO_PUBLIC_API_URL": "https://venflo-api.duckdns.org",
         "EXPO_PUBLIC_WEB_URL": "https://venflo.vercel.app"
       },
       "channel": "production"

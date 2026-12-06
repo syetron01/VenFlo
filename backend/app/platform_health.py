@@ -357,7 +357,7 @@ async def run_platform_health_checks(
     frontend_provider = detect_frontend_provider()
     database_provider = detect_database_provider()
 
-    api_task = run_check(
+    api_check = await run_check(
         "api",
         "API Availability",
         overrides.get("api", check_api),
@@ -373,11 +373,10 @@ async def run_platform_health_checks(
     )
 
     if overrides:
-        api_check, frontend_check = await asyncio.gather(api_task, frontend_task)
+        frontend_check = await frontend_task
         backend_feed = frontend_feed = database_feed = None
     else:
-        api_check, frontend_check, backend_feed, frontend_feed, database_feed = await asyncio.gather(
-            api_task,
+        frontend_check, backend_feed, frontend_feed, database_feed = await asyncio.gather(
             frontend_task,
             fetch_provider_status(backend_provider),
             fetch_provider_status(frontend_provider),

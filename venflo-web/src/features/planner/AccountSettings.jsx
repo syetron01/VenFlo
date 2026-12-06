@@ -5,6 +5,8 @@ import { updateProfileAsync } from '../../store/authSlice';
 import PlannerAvatar, { plannerAvatars, findPlannerAvatar } from '../../components/PlannerAvatar';
 import Alert from '../../components/Alert';
 import { toast } from '../../utils/toast';
+import { formatDate } from '../../utils/datetime';
+import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 
 const fieldClass =
   'w-full rounded-lg border border-venflo-border bg-white px-3 py-2.5 text-[13px] text-venflo-gray-900 outline-none transition-colors hover:border-venflo-blue/40 focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/30';
@@ -168,6 +170,7 @@ export default function AccountSettings() {
   const { currentUser } = useSelector((state) => state.auth);
   const { projects } = useSelector((state) => state.projects);
   const isFree = currentUser?.User_Tier === 'free';
+  const prefs = useDateTimePrefs();
 
   const activeProjects = projects.filter((p) => p.Proj_UserID === currentUser?.User_ID
     && (p.Proj_Status === 'active' || p.Proj_Status === 'draft')).length;
@@ -417,6 +420,50 @@ export default function AccountSettings() {
             />
           </div>
         </div>
+      </section>
+
+      {/* Account Info — mirrors the mobile Profile screen's Account block so a
+          planner sees the same plan, join date and last-login details on both
+          surfaces. Creation details are read-only account metadata. */}
+      <section
+        aria-labelledby="account-info-heading"
+        data-testid="account-info"
+        className="rounded-xl border border-venflo-border bg-white p-6"
+      >
+        <h2 id="account-info-heading" className="text-[15px] font-bold text-venflo-gray-900">
+          Account Info
+        </h2>
+        <dl className="mt-4 grid grid-cols-1 gap-4 min-[560px]:grid-cols-3">
+          <div>
+            <dt className="text-[11px] font-bold uppercase tracking-[0.08em] text-venflo-text-soft">Plan</dt>
+            <dd className="mt-1.5">
+              <span
+                data-testid="account-info-plan"
+                className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-[0.04em] ${
+                  isFree ? 'bg-venflo-gray-200 text-venflo-gray-700' : 'bg-[#DCFCE7] text-[#166534]'
+                }`}
+              >
+                {isFree ? 'Free tier' : 'Premium'}
+              </span>
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[11px] font-bold uppercase tracking-[0.08em] text-venflo-text-soft">Member since</dt>
+            <dd data-testid="account-info-member-since" className="mt-1.5 text-[13px] font-semibold text-venflo-gray-900">
+              {formatDate(currentUser?.User_CreatedAt, prefs)}
+            </dd>
+            <dd className="mt-1 text-[11px] text-venflo-text-soft">Account created</dd>
+          </div>
+          <div>
+            <dt className="text-[11px] font-bold uppercase tracking-[0.08em] text-venflo-text-soft">Last login</dt>
+            <dd data-testid="account-info-last-login" className="mt-1.5 text-[13px] font-semibold text-venflo-gray-900">
+              {formatDate(currentUser?.User_LastLogin, prefs)}
+            </dd>
+            <dd className="mt-1 text-[11px] text-venflo-text-soft">
+              {isFree ? 'Free tier · up to 2 active projects' : 'Premium · unlimited projects'}
+            </dd>
+          </div>
+        </dl>
       </section>
 
       {/* Footer Bar */}

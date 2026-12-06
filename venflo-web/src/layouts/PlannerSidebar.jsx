@@ -134,7 +134,6 @@ const NAV_ITEMS = [
     match: (path) => path.startsWith('/planner/settings'),
     tree: [
       { label: 'Accounts', to: '/planner/settings/account' },
-      { label: 'Billing & Plan', to: '/planner/settings/billing' },
       { label: 'Preferences', to: '/planner/settings/preferences' },
     ],
   },

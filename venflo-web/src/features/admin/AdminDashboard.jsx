@@ -14,7 +14,7 @@ import {
 import PlatformHealthOverview from './PlatformHealthOverview';
 import GeminiUsageCard from './GeminiUsageCard';
 import { countLogsFromToday, eventsTodayLabel } from '../../utils/adminMetrics';
-import toast from '../../utils/toast';
+import { toast } from '../../utils/toast';
 
 function LivePill({ children, tone = 'green' }) {
   const tones = {

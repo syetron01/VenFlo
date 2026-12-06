@@ -421,7 +421,7 @@ function PlanCanvas({ venue, exits, layout }) {
     try { return sessionStorage.getItem(LABELS_KEY) !== 'off'; } catch { return true; }
   });
   const [query, setQuery] = useState('');
-  const [highlight, setHighlight] = useState(null);
+  const [tags, setTags] = useState([]);
   const [helpOpen, setHelpOpen] = useState(false);
 
   const setLabels = (next) => {
@@ -433,6 +433,32 @@ function PlanCanvas({ venue, exits, layout }) {
   const hits = needle
     ? named.filter((o) => o.name.toLowerCase().includes(needle)).slice(0, 6)
     : [];
+
+  /* Each submitted search stays active as its own chip. A plan object is lit
+     while it matches any one of those searches, so several terms can narrow
+     the plan at once without one replacing the next. */
+  const addTag = (raw) => {
+    const text = String(raw || '').trim();
+    if (!text) return;
+    setTags((prev) => (
+      prev.some((tag) => tag.toLowerCase() === text.toLowerCase()) ? prev : [...prev, text]
+    ));
+    setQuery('');
+  };
+
+  const removeTag = (tag) => {
+    setTags((prev) => prev.filter((entry) => entry !== tag));
+  };
+
+  const highlightedIds = useMemo(() => {
+    const needles = tags.map((tag) => tag.toLowerCase());
+    if (!needles.length) return new Set();
+    return new Set(
+      named
+        .filter((o) => needles.some((part) => o.name.toLowerCase().includes(part)))
+        .map((o) => o.id),
+    );
+  }, [named, tags]);
 
   const W = venue.width_m || 20;
   const H = venue.height_m || 15;
@@ -660,32 +686,34 @@ function PlanCanvas({ venue, exits, layout }) {
               className="rb-find-input"
               placeholder="Search a table, booth or seat…"
               value={query}
-              onChange={(e) => { setQuery(e.target.value); setHighlight(null); }}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && query.trim()) {
+                  e.preventDefault();
+                  addTag(query);
+                }
+              }}
             />
             {needle && (
-              hits.length > 0 ? (
-                <ul className="rb-find-results">
-                  {hits.map((o) => (
-                    <li key={o.id}>
-                      <button
-                        type="button"
-                        className="rb-find-hit"
-                        aria-pressed={highlight === o.id}
-                        onClick={() => { setHighlight(o.id); setQuery(''); }}
-                      >
-                        {o.name}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="rb-find-empty">Nothing on this plan matches that.</p>
-              )
-            )}
-            {highlight && (
-              <button type="button" className="rb-find-clear" onClick={() => setHighlight(null)}>
-                Clear highlight
-              </button>
+              <div className="rb-find-panel">
+                {hits.length > 0 ? (
+                  <ul className="rb-find-results">
+                    {hits.map((o) => (
+                      <li key={o.id}>
+                        <button
+                          type="button"
+                          className="rb-find-hit"
+                          onClick={() => addTag(o.name)}
+                        >
+                          {o.name}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="rb-find-empty">Nothing on this plan matches that.</p>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -721,6 +749,25 @@ function PlanCanvas({ venue, exits, layout }) {
           <p className="rb-plan-help-hint">Drag to pan, pinch or scroll to zoom. The plan is view-only.</p>
         </div>
       </div>
+
+      {tags.length > 0 && (
+        <div className="rb-tagbar" role="list" aria-label="Active searches">
+          {tags.map((tag) => (
+            <span className="rb-tag" role="listitem" key={tag}>
+              <span className="rb-tag-label">{tag}</span>
+              <button
+                type="button"
+                className="rb-tag-x"
+                aria-label={`Remove search ${tag}`}
+                onClick={() => removeTag(tag)}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
       <div
         ref={wrapRef}
         className="rb-plan"
@@ -743,7 +790,7 @@ function PlanCanvas({ venue, exits, layout }) {
                 const h = (p.h || 1) * view.scale;
                 /* Searching one object dims the rest, so the match reads by
                    contrast rather than by a marker the plan does not have. */
-                const dimmed = highlight != null && highlight !== p.id;
+                const dimmed = highlightedIds.size > 0 && !highlightedIds.has(p.id);
                 return (
                   <Group key={p.id} x={px(p.x)} y={py(p.y)} opacity={dimmed ? 0.15 : 1}>
                     {/* Turned about its centre, as the planner drew it — a

@@ -16,7 +16,7 @@ vi.mock('../../api/endpoints', async (importOriginal) => {
   return {
     ...actual,
     canvasApi: { ...actual.canvasApi, listPlacements: vi.fn() },
-    simulationApi: { ...actual.simulationApi, list: vi.fn(), getAnalytics: vi.fn() },
+    simulationApi: { ...actual.simulationApi, list: vi.fn(), getAnalytics: vi.fn(), remove: vi.fn() },
   };
 });
 
@@ -146,5 +146,20 @@ describe('Heat Map before a simulation run', () => {
 
     expect(screen.getByText('Simulation Run')).toBeInTheDocument();
     expect(simulationApi.list).toHaveBeenCalledTimes(1);
+  });
+
+  it('deletes the selected simulation run from Heat Map after confirmation', async () => {
+    simulationApi.list.mockResolvedValue([
+      { Sim_ID: 9, Sim_EventPhase: 'Evacuation', Sim_RunAt: '2026-05-01T10:00:00Z' },
+    ]);
+    simulationApi.remove.mockResolvedValue();
+    renderHeatMap();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete selected run' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Delete saved run?');
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(simulationApi.remove).toHaveBeenCalledWith(9));
+    expect(await screen.findByRole('link', { name: 'Go to Simulation →' })).toBeInTheDocument();
   });
 });

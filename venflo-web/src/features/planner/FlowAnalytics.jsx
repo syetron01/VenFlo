@@ -3,7 +3,7 @@ import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { fetchPlacementsAsync } from '../../store/projectSlice';
 import {
-  fetchRunsAsync, fetchAnalyticsAsync, exportRunAsync, jobStatusUpdated, ACTIVE_JOB_STATUSES,
+  fetchRunsAsync, fetchAnalyticsAsync, exportRunAsync, deleteRunAsync, jobStatusUpdated, ACTIVE_JOB_STATUSES,
 } from '../../store/simulationSlice';
 import PremiumGate from '../../components/PremiumGate';
 import { reportsApi, simulationApi } from '../../api/endpoints';
@@ -58,6 +58,25 @@ export default function FlowAnalytics() {
   const [lookupAttempt, setLookupAttempt] = useState(0);
   // Which zone's detail chart is open, set by the crowded-zone marker.
   const [selectedZone, setSelectedZone] = useState(null);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deletingRun, setDeletingRun] = useState(false);
+
+  const handleDeleteSelectedRun = async () => {
+    if (runId == null || deletingRun) return;
+    const targetId = runId;
+    setDeletingRun(true);
+    try {
+      await dispatch(deleteRunAsync({ projId: Number(id), runId: targetId })).unwrap();
+      setConfirmDeleteOpen(false);
+      const remaining = projectRuns.filter((r) => String(r.Sim_ID) !== String(targetId));
+      setRunId(remaining[0]?.Sim_ID ?? null);
+      toast.success('Simulation run deleted.');
+    } catch (err) {
+      toast.error(typeof err === 'string' ? err : err?.message || 'Could not delete simulation run.');
+    } finally {
+      setDeletingRun(false);
+    }
+  };
 
   /* ---- Load once per project; switching sections keeps the Redux snapshot. ---- */
   useEffect(() => {
@@ -313,18 +332,34 @@ export default function FlowAnalytics() {
         <div className="flex items-center gap-4 flex-wrap">
           <div className="flex flex-col gap-[5px]" data-tour="heatmap-run">
             <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Simulation Run</label>
-            <select
-              value={String(runId ?? '')}
-              onChange={(e) => setRunId(e.target.value ? Number(e.target.value) : null)}
-              className="border border-venflo-border rounded-lg px-2.5 py-2 text-[12.5px] text-venflo-text bg-white min-w-[240px]"
-            >
-              {projectRuns.length === 0 && <option value="">No runs yet</option>}
-              {projectRuns.map((r) => (
-                <option key={String(r.Sim_ID)} value={String(r.Sim_ID)}>
-                  {r.Sim_EventPhase} — {formatRunTime(r.Sim_RunAt, dtPrefs)}
-                </option>
-              ))}
-            </select>
+            <div className="flex items-center gap-1.5">
+              <select
+                value={String(runId ?? '')}
+                onChange={(e) => setRunId(e.target.value ? Number(e.target.value) : null)}
+                className="border border-venflo-border rounded-lg px-2.5 py-2 text-[12.5px] text-venflo-text bg-white min-w-[240px]"
+              >
+                {projectRuns.length === 0 && <option value="">No runs yet</option>}
+                {projectRuns.map((r) => (
+                  <option key={String(r.Sim_ID)} value={String(r.Sim_ID)}>
+                    {r.Sim_EventPhase} — {formatRunTime(r.Sim_RunAt, dtPrefs)}
+                  </option>
+                ))}
+              </select>
+              {runId != null && (
+                <button
+                  type="button"
+                  disabled={deletingRun}
+                  aria-label="Delete selected run"
+                  title="Delete selected run"
+                  onClick={() => setConfirmDeleteOpen(true)}
+                  className="h-[37px] w-[37px] rounded-lg border border-venflo-border bg-white flex items-center justify-center text-venflo-text-soft hover:border-[#F3D3D3] hover:bg-venflo-red-tint hover:text-venflo-red cursor-pointer disabled:opacity-40"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </button>
+              )}
+            </div>
           </div>
           <div className="flex items-center gap-2.5">
             <label className="relative w-[38px] h-[21px] flex-shrink-0 cursor-pointer" data-tour="heatmap-overlay">
@@ -425,6 +460,42 @@ export default function FlowAnalytics() {
           )}
         </div>
       </div>
+
+      {confirmDeleteOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="heatmap-delete-title"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-venflo-border bg-white p-5 shadow-xl">
+            <h2 id="heatmap-delete-title" className="text-[15px] font-bold text-venflo-text">
+              Delete saved run?
+            </h2>
+            <p className="mt-2 text-xs leading-relaxed text-venflo-text-soft">
+              This will permanently remove this simulation run, its heat map, and its playback recording from your account.
+            </p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={deletingRun}
+                onClick={() => setConfirmDeleteOpen(false)}
+                className="rounded-lg border border-venflo-border bg-white px-3.5 py-2 text-xs font-semibold text-venflo-text hover:bg-venflo-bg cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingRun}
+                onClick={handleDeleteSelectedRun}
+                className="rounded-lg bg-venflo-red border border-venflo-red px-3.5 py-2 text-xs font-bold text-white hover:opacity-90 cursor-pointer disabled:opacity-50"
+              >
+                {deletingRun ? 'Deleting…' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

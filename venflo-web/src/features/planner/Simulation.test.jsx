@@ -18,7 +18,7 @@ vi.mock('../../api/endpoints', async (importOriginal) => {
     canvasApi: { ...actual.canvasApi, listPlacements: vi.fn() },
     notificationApi: { ...actual.notificationApi, list: vi.fn().mockResolvedValue([]) },
     simulationApi: { ...actual.simulationApi, capabilities: vi.fn(), list: vi.fn(), create: vi.fn(),
-      getAnalytics: vi.fn(), latestJob: vi.fn(), job: vi.fn(), jobResult: vi.fn(), cancelJob: vi.fn() },
+      getAnalytics: vi.fn(), remove: vi.fn(), latestJob: vi.fn(), job: vi.fn(), jobResult: vi.fn(), cancelJob: vi.fn() },
   };
 });
 
@@ -457,5 +457,35 @@ describe('Simulation errors', () => {
     await waitFor(() => expect(simulationApi.create).toHaveBeenCalledWith(14, expect.objectContaining({
       Sim_EventPhase: 'Evacuation', Sim_Occupancy: 15, Sim_PreMovementDelayS: 45, Sim_DesiredSpeedMps: 1.5,
     })));
+  });
+
+  it('deletes a saved run from Run History after confirmation', async () => {
+    simulationApi.capabilities.mockResolvedValue({
+      occupancy: 20,
+      scenarios: [{ name: 'Arrival & Settling', keys: [] }, { name: 'Evacuation', keys: [] }],
+    });
+    simulationApi.list.mockResolvedValue([
+      { Sim_ID: 601, Sim_EventPhase: 'Arrival & Settling', Sim_RunAt: '2026-12-06T03:00:00Z', has_analytics: true },
+    ]);
+    simulationApi.getAnalytics.mockResolvedValue({
+      phase: 'Arrival & Settling',
+      stale: false,
+      agent_count: 2,
+      requested_occupancy: 2,
+      timesteps: { prepared_frame: [1, 1], frames: [[4, 5]], frame_times: [1], dt: 0.1, stride: 2 },
+    });
+    simulationApi.remove.mockResolvedValue();
+
+    renderSimulation();
+    await waitFor(() => expect(screen.getByTitle('Play')).toBeEnabled());
+
+    fireEvent.click(screen.getByRole('button', { name: /Run History/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Arrival & Settling run' }));
+    expect(screen.getByText('Delete this saved run?')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(simulationApi.remove).toHaveBeenCalledWith(601));
+    await waitFor(() => expect(screen.getByText(/No saved simulation runs match this filter/)).toBeInTheDocument());
+    expect(screen.getByTitle('Play')).toBeDisabled();
   });
 });

@@ -163,6 +163,18 @@ export const resumeLatestRun = createAsyncThunk('simulation/resumeLatestRun', as
   if (job && ACTIVE_JOB_STATUSES.has(job.status)) dispatch(createRun({ projId, jobId: job.id }));
 });
 
+export const deleteRun = createAsyncThunk(
+  'simulation/deleteRun',
+  async ({ projId, runId }: { projId: number; runId: number }, { rejectWithValue }) => {
+    try {
+      await simulationApi.remove(runId);
+      return { projId, runId };
+    } catch (err) {
+      return rejectWithValue((err as Error).message);
+    }
+  }
+);
+
 const simulationSlice = createSlice({
   name: 'simulation',
   initialState,
@@ -285,6 +297,13 @@ const simulationSlice = createSlice({
         state.error = (action.payload as string) || 'Simulation failed';
         state.createStatusByProject[action.meta.arg.projId] = 'failed';
         state.createErrorsByProject[action.meta.arg.projId] = state.error;
+      })
+      .addCase(deleteRun.fulfilled, (state, action) => {
+        const { projId, runId } = action.payload;
+        if (Array.isArray(state.runsByProject[projId])) {
+          state.runsByProject[projId] = state.runsByProject[projId].filter((r) => r.Sim_ID !== runId);
+        }
+        delete state.analyticsByRun[runId];
       });
   },
 });

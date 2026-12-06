@@ -859,13 +859,21 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
   /* One message naming the field that is actually holding the form up — a
      disabled button with no reason was why the old "Create" silently did
      nothing when the name was blank. */
-  const guestsOk = Number(guests) > 0;
+  const selectedVenueType = venueTypes.find((vt) => String(vt.VenuT_ID) === String(venueTypeId)) || null;
+  const maxGuests = selectedVenueType?.VenuT_MaxCapacity ?? 5000;
+  const guestsNum = Number(guests);
+  const guestsOk = Number.isInteger(guestsNum) && guestsNum > 0 && guestsNum <= maxGuests;
   const nameOk = name.trim().length > 0;
   const hasAssistDetails = Boolean(
     eventDescription.trim() || eventKind || (Number(roomWidth) > 0 && Number(roomLength) > 0)
   );
   const blocker = !nameOk ? 'Give the project a name to continue.'
-    : !guestsOk ? 'Enter how many guests you expect.'
+    : guestsNum <= 0 || !Number.isInteger(guestsNum) ? 'Enter a whole number of expected guests.'
+    : guestsNum > maxGuests ? (
+      selectedVenueType?.VenuT_MaxCapacity != null
+        ? `Expected guests (${guestsNum}) exceeds ${selectedVenueType.VenuT_Name}'s maximum capacity of ${maxGuests}.`
+        : `Expected guests cannot exceed ${maxGuests}.`
+    )
       : null;
   const assistBlocker = blocker || (!hasAssistDetails
     ? 'Select an event type, enter room dimensions, or describe your event setup.'
@@ -972,8 +980,14 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
                   ))}
                 </select>
               </Field>
-              <Field label="Expected guests" required hint="Sets the occupant load the fire-code check measures.">
-                <input type="number" min="1" max="5000" step="10" value={guests}
+              <Field
+                label="Expected guests"
+                required
+                hint={selectedVenueType?.VenuT_MaxCapacity != null
+                  ? `Sets the occupant load (max ${maxGuests} for ${selectedVenueType.VenuT_Name}).`
+                  : 'Sets the occupant load the fire-code check measures (max 5000).'}
+              >
+                <input type="number" min="1" max={maxGuests} step="1" value={guests}
                        onChange={(e) => setGuests(e.target.value)} className={inputClass} />
               </Field>
             </div>
@@ -1008,7 +1022,7 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
                        placeholder="e.g. Tech Summit 2026" className={inputClass} />
               </Field>
               <Field label="Expected guests" required>
-                <input type="number" min="1" max="5000" step="10" value={guests}
+                <input type="number" min="1" max={maxGuests} step="1" value={guests}
                        onChange={(e) => setGuests(e.target.value)} className={inputClass} />
               </Field>
             </div>
@@ -1092,7 +1106,7 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
                      placeholder="e.g. Tech Summit 2026" className={inputClass} />
             </Field>
             <Field label="Expected guests" required>
-              <input type="number" min="1" max="5000" step="10" value={guests}
+              <input type="number" min="1" max={maxGuests} step="1" value={guests}
                      onChange={(e) => setGuests(e.target.value)} className={inputClass} />
             </Field>
             <Actions

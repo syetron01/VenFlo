@@ -100,14 +100,17 @@ async def create_project(
     # Validate the venue type before inserting. A dangling Vntyp_ID used to
     # surface as an unhandled ForeignKeyViolationError — a 500 that told the
     # planner nothing and looked like the server was broken.
+    venue_type = None
     if data.Vntyp_ID is not None:
-        exists = await db.execute(
-            select(VenueType.Vntyp_ID).where(VenueType.Vntyp_ID == data.Vntyp_ID))
-        if exists.scalar_one_or_none() is None:
+        vt_res = await db.execute(
+            select(VenueType).where(VenueType.Vntyp_ID == data.Vntyp_ID))
+        venue_type = vt_res.scalar_one_or_none()
+        if venue_type is None:
             raise HTTPException(
                 status_code=422,
                 detail=f"Venue type {data.Vntyp_ID} does not exist. "
                        f"Pick one from the venue type list, or leave it unset.")
+    _validate_venue_capacity(data.Proj_Occupancy, venue_type)
 
     norm_occ = normalize_occupancy_class(data.Proj_OccupancyClass)
     confirmed = bool(data.Proj_OccupancyClassConfirmed) if data.Proj_OccupancyClassConfirmed is not None else False
@@ -168,14 +171,19 @@ async def update_project(
     # unhandled ForeignKeyViolationError — a 500 that told the planner
     # nothing and looked like the server was broken.
     fields_set = data.model_dump(exclude_unset=True)
-    if fields_set.get("Vntyp_ID") is not None:
-        exists = await db.execute(
-            select(VenueType.Vntyp_ID).where(VenueType.Vntyp_ID == fields_set["Vntyp_ID"]))
-        if exists.scalar_one_or_none() is None:
+    effective_vt_id = fields_set["Vntyp_ID"] if "Vntyp_ID" in fields_set else project.Vntyp_ID
+    effective_occ = fields_set["Proj_Occupancy"] if "Proj_Occupancy" in fields_set else project.Proj_Occupancy
+    venue_type = None
+    if effective_vt_id is not None and ("Vntyp_ID" in fields_set or "Proj_Occupancy" in fields_set):
+        vt_res = await db.execute(
+            select(VenueType).where(VenueType.Vntyp_ID == effective_vt_id))
+        venue_type = vt_res.scalar_one_or_none()
+        if "Vntyp_ID" in fields_set and venue_type is None:
             raise HTTPException(
                 status_code=422,
-                detail=f"Venue type {fields_set['Vntyp_ID']} does not exist. "
+                detail=f"Venue type {effective_vt_id} does not exist. "
                        f"Pick one from the venue type list, or clear the selection.")
+        _validate_venue_capacity(effective_occ, venue_type)
 
     changed = apply_project_update(project, data)
     # Room geometry is auto-saved while the planner drags, so it is kept out
@@ -384,6 +392,18 @@ async def export_project_versions(
 
 
 # ---- Helpers ----
+def _validate_venue_capacity(occupancy: int | None, venue_type: VenueType | None) -> None:
+    if occupancy is not None and venue_type is not None and venue_type.Vntyp_MaxCapacity is not None:
+        if occupancy > venue_type.Vntyp_MaxCapacity:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Expected occupancy ({occupancy}) exceeds "
+                    f"{venue_type.Vntyp_Name}'s maximum capacity of {venue_type.Vntyp_MaxCapacity}."
+                ),
+            )
+
+
 async def _get_owned_project(proj_id: int, user_id: int, db: AsyncSession) -> Project:
     """Thin alias kept for this module's existing call sites.
 

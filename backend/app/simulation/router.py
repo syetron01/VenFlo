@@ -39,7 +39,7 @@ from app.simulation.engine import (DWELL_DEFAULT, LEGACY_PHASE_ALIASES, SCENARIO
                                   run_simulation as run_simulation_builtin)
 from app.simulation.flow_canvas import layout_from_inputs
 from app.simulation.flow_export import build_flow_csv, build_flow_pdf
-from app.simulation.storage import STORAGE_DIR, encode_timesteps, load_run_payload
+from app.simulation.storage import STORAGE_DIR, delete_run_payload, encode_timesteps, load_run_payload
 from app.simulation.quality import SimulationGeometryError
 from app.simulation.readiness import layout_readiness
 from app.simulation.event_config import MAX_SIMULATED_PEOPLE, run_horizon_s
@@ -237,6 +237,10 @@ async def _load_simulation_inputs(proj_id, db, project=None, include_artwork=Fal
         "geometry_limitations": geometry["geometry_limitations"],
         "placements": placements,
         "occupancy": int(project.Proj_Occupancy or 0),
+        "venue_max_capacity": int(venue_type.Vntyp_MaxCapacity)
+        if (venue_type is not None and venue_type.Vntyp_MaxCapacity is not None)
+        else None,
+        "venue_type_name": venue_type.Vntyp_Name if venue_type is not None else None,
     }
 
 
@@ -422,13 +426,21 @@ def _build_capabilities(inputs: dict) -> dict:
     effects = _asset_effects(placements)
     rects = [(float(p["x"]), float(p["y"]), float(p["w"]), float(p["h"]),
               float(p.get("rotation") or 0)) for p in placements]
+    venue_max_capacity = inputs.get("venue_max_capacity")
+    effective_max = (
+        min(MAX_SIMULATED_PEOPLE, int(venue_max_capacity))
+        if venue_max_capacity is not None
+        else MAX_SIMULATED_PEOPLE
+    )
     return {
         "scenarios": scenarios,
         "asset_effects": effects,
         "activity_groups": [],
         "seat_capacity": len(build_seats(placements, width, height, rects)),
         "occupancy": int(inputs.get("occupancy") or 0),
-        "max_simulated_people": MAX_SIMULATED_PEOPLE,
+        "max_simulated_people": effective_max,
+        "solver_max_simulated_people": MAX_SIMULATED_PEOPLE,
+        "venue_max_capacity": int(venue_max_capacity) if venue_max_capacity is not None else None,
         "assumed_speed_mps": V0,
         "base_horizon_s": 300,
     }
@@ -518,8 +530,15 @@ async def _prepare_simulation(
     # requested_occupancy and agent_count, so an over-large value is surfaced
     # rather than silently truncated.
     if data.Sim_Occupancy is not None:
-        inputs["occupancy"] = max(0, min(int(data.Sim_Occupancy), 5000))
+        inputs["occupancy"] = int(data.Sim_Occupancy)
     population = inputs["occupancy"]
+    if population < 0:
+        raise HTTPException(status_code=422, detail="Simulated population cannot be negative.")
+    venue_max_capacity = inputs.get("venue_max_capacity")
+    if venue_max_capacity is not None and population > int(venue_max_capacity):
+        raise HTTPException(status_code=422, detail=(
+            f"Requested population ({population}) exceeds "
+            f"{inputs.get('venue_type_name') or 'this venue'}'s maximum capacity of {int(venue_max_capacity)}."))
     if population > MAX_SIMULATED_PEOPLE:
         raise HTTPException(status_code=422, detail=(
             f"This solver can simulate at most {MAX_SIMULATED_PEOPLE} people in one run. "
@@ -868,6 +887,19 @@ async def list_simulations(
         )
         complete_ids = {row[0] for row in far_rows.all()}
     return [{**_sim_to_response(r), "has_analytics": r.Sim_ID in complete_ids} for r in runs]
+
+
+@router.delete("/runs/{run_id}", status_code=204)
+async def delete_simulation_run(
+    run_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Delete a saved simulation run and its cached playback recording."""
+    run = await get_owned_run(run_id, current_user.User_ID, db)
+    await db.delete(run)
+    await db.commit()
+    await anyio.to_thread.run_sync(delete_run_payload, run_id)
 
 
 # ========================================================================

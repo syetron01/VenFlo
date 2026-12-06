@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { ActivityIndicator, Pressable, ScrollView, Switch, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Switch, TouchableOpacity, View } from 'react-native';
 import Svg from 'react-native-svg';
 import type { ProjectStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchAssets, fetchPlacements, fetchProject, fetchVenueTypes } from '../../store/projectSlice';
-import { fetchAnalytics, fetchRuns } from '../../store/simulationSlice';
+import { deleteRun, fetchAnalytics, fetchRuns } from '../../store/simulationSlice';
+import { IconX } from '../../components/icons/Icons';
 import FloorPlanCanvas, { type CanvasPlacement } from '../floorplan/FloorPlanCanvas';
 import { useBlueprint } from '../floorplan/useBlueprint';
 import AppText from '../../components/AppText';
@@ -83,6 +84,8 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
   const [showHeatmap, setShowHeatmap] = useState(true);
   const [exportBusy, setExportBusy] = useState(false);
   const [banner, setBanner] = useState<{ tone: 'error' | 'success' | 'info'; message: string } | null>(null);
+  const [confirmDeleteRunId, setConfirmDeleteRunId] = useState<number | null>(null);
+  const [deletingRunId, setDeletingRunId] = useState<number | null>(null);
   const [containerWidth, setContainerWidth] = useState(0);
 
   useEffect(() => {
@@ -297,19 +300,29 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
               {runs.map((run) => {
                 const active = run.Sim_ID === selectedRunId;
                 return (
-                  <Pressable
+                  <View
                     key={run.Sim_ID}
-                    onPress={() => setSelectedRunId(run.Sim_ID)}
                     style={active ? { borderColor: palette.blue, backgroundColor: palette.blueTint } : undefined}
-                    className={`rounded-xl border px-3.5 py-2 ${active ? '' : 'border-venflo-border bg-white'}`}
+                    className={`flex-row items-center gap-2 rounded-xl border px-3.5 py-2 ${active ? '' : 'border-venflo-border bg-white'}`}
                   >
-                    <AppText variant="body-semibold" className="text-[12px]">
-                      {run.Sim_EventPhase}
-                    </AppText>
-                    <AppText tone="soft" className="text-[10px]">
-                      {formatDateTime(run.Sim_RunAt, prefs)}
-                    </AppText>
-                  </Pressable>
+                    <Pressable onPress={() => setSelectedRunId(run.Sim_ID)}>
+                      <AppText variant="body-semibold" className="text-[12px]">
+                        {run.Sim_EventPhase}
+                      </AppText>
+                      <AppText tone="soft" className="text-[10px]">
+                        {formatDateTime(run.Sim_RunAt, prefs)}
+                      </AppText>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setConfirmDeleteRunId(run.Sim_ID)}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Delete ${run.Sim_EventPhase} run`}
+                      className="h-6 w-6 items-center justify-center rounded-full bg-venflo-gray-100"
+                    >
+                      <IconX size={12} color={colors.textSoft} />
+                    </Pressable>
+                  </View>
                 );
               })}
             </ScrollView>
@@ -683,6 +696,69 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
           </>
         )}
       </ScrollView>
+
+      <Modal visible={confirmDeleteRunId != null} transparent animationType="fade" onRequestClose={() => setConfirmDeleteRunId(null)}>
+        <View className="flex-1 items-center justify-center px-4" style={{ backgroundColor: 'rgba(0,0,0,0.4)' }}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setConfirmDeleteRunId(null)}
+            accessibilityRole="button"
+            accessibilityLabel="Close dialog"
+          />
+          <View
+            className="w-full max-w-[380px] rounded-2xl border border-venflo-border bg-white p-4"
+            style={{
+              elevation: 8,
+              shadowColor: '#0E1740',
+              shadowOpacity: 0.18,
+              shadowRadius: 18,
+              shadowOffset: { width: 0, height: 8 },
+            }}
+          >
+            <AppText variant="display-semibold" className="text-[15px]">
+              Delete saved run?
+            </AppText>
+            <AppText tone="soft" className="mt-2 text-[12px] leading-relaxed">
+              This will permanently remove this simulation run, its heat map, and its playback recording from your account.
+            </AppText>
+            <View className="mt-4 flex-row justify-end gap-2">
+              <Pressable
+                disabled={deletingRunId != null}
+                onPress={() => setConfirmDeleteRunId(null)}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel"
+                className="rounded-lg border border-venflo-border bg-white px-4 py-2.5"
+              >
+                <AppText variant="body-semibold" className="text-[12px]">Cancel</AppText>
+              </Pressable>
+              <Pressable
+                disabled={deletingRunId != null}
+                onPress={async () => {
+                  if (confirmDeleteRunId == null) return;
+                  const targetId = confirmDeleteRunId;
+                  setDeletingRunId(targetId);
+                  try {
+                    await dispatch(deleteRun({ projId: projectId, runId: targetId })).unwrap();
+                    setConfirmDeleteRunId(null);
+                  } catch (err) {
+                    setBanner({ tone: 'error', message: typeof err === 'string' ? err : 'Could not delete simulation run.' });
+                  } finally {
+                    setDeletingRunId(null);
+                  }
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Delete run"
+                style={{ backgroundColor: colors.red }}
+                className="rounded-lg px-4 py-2.5"
+              >
+                <AppText variant="body-semibold" className="text-[12px] text-white">
+                  {deletingRunId != null ? 'Deleting…' : 'Delete'}
+                </AppText>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </ProjectShell>
   );
 }

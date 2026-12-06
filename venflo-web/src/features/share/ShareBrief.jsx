@@ -278,34 +278,130 @@ export default function ShareBrief() {
           <div className="mt-6 h-9 w-48 animate-pulse rounded bg-venflo-gray-100" />
         </div>
       ) : !link ? (
-        <section className="rounded-xl border border-venflo-border bg-white p-6" data-tour="share-publish">
-          <h2 className="text-[15px] font-bold text-venflo-gray-900">Publish the share layout</h2>
-          <p className="mt-1 max-w-xl text-[13px] leading-relaxed text-venflo-text-soft">
-            Publishing creates one public link and the printable poster that carries it. Nobody can
-            reach this venue&apos;s shared layout until you do.
-          </p>
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[1fr_340px]">
+          <div className="space-y-5">
+            <section className="rounded-[18px] border border-venflo-border bg-white px-6 py-5" data-tour="share-publish">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-[15px] font-bold text-venflo-gray-900">Publish the share layout</h2>
+                <span className="rounded-md bg-venflo-gray-50 px-2.5 py-1 text-[11px] font-semibold text-venflo-text-soft">
+                  Read-only · No account needed
+                </span>
+              </div>
+              <p className="mt-1.5 max-w-xl text-[13px] leading-relaxed text-venflo-text-soft">
+                Publishing creates one public link and the printable entrance poster that carries it.
+                Nobody can reach this venue&apos;s shared layout until you publish.
+              </p>
 
-          <PasscodeChoice
-            enabled={usePasscode}
-            onToggle={setUsePasscode}
-            value={passcode}
-            onChange={(next) => setPasscode(digitsOnly(next))}
-          />
+              <div className="mt-4 rounded-xl border border-venflo-border bg-[#F8FAFC] px-4 py-3.5">
+                <PasscodeChoice
+                  enabled={usePasscode}
+                  onToggle={setUsePasscode}
+                  value={passcode}
+                  onChange={(next) => setPasscode(digitsOnly(next))}
+                />
+              </div>
 
-          <button
-            onClick={generate}
-            data-tour="share-publish-btn"
-            disabled={busy || (usePasscode && !isValidPasscode(passcode))}
-            className="mt-6 rounded-lg bg-venflo-blue px-6 py-2.5 text-[13px] font-bold text-white transition-colors hover:bg-venflo-blue-light disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {busy ? 'Publishing…' : 'Publish layout link'}
-          </button>
-          {usePasscode && !isValidPasscode(passcode) && (
-            <p className="mt-2 text-[11.5px] text-venflo-text-soft">
-              Enter 4–10 digits (numbers only), or turn the passcode off.
+              <div className="mt-5 flex flex-wrap items-center gap-3">
+                <button
+                  onClick={generate}
+                  data-tour="share-publish-btn"
+                  disabled={busy || (usePasscode && !isValidPasscode(passcode))}
+                  className="rounded-lg bg-venflo-blue px-6 py-2.5 text-[13px] font-bold text-white transition-colors hover:bg-venflo-blue-light disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {busy ? 'Publishing…' : 'Publish layout link'}
+                </button>
+                {usePasscode && !isValidPasscode(passcode) && (
+                  <p className="text-[11.5px] text-venflo-text-soft">
+                    Enter 4–10 digits (numbers only), or turn the passcode off.
+                  </p>
+                )}
+              </div>
+            </section>
+
+            <section className="rounded-[18px] border border-venflo-border bg-white px-6 py-5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="text-[15px] font-bold text-venflo-gray-900">What viewers see</h2>
+                <span className="text-[11.5px] text-venflo-text-soft">
+                  Live data from {venueName}
+                </span>
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="rounded-xl border border-venflo-border bg-[#FAFBFD] p-3.5">
+                  <div className="flex items-center gap-2 text-[12.5px] font-bold text-venflo-gray-900">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-md bg-venflo-navy-tint text-[11px] font-bold text-venflo-blue">1</span>
+                    Interactive floor plan
+                  </div>
+                  <p className="mt-1.5 text-[12px] leading-relaxed text-venflo-text-soft">
+                    Pan-and-zoom venue drawing with lettered exit doors (A, B, C…) for quick on-site walkthroughs.
+                  </p>
+                </div>
+                <div className="rounded-xl border border-venflo-border bg-[#FAFBFD] p-3.5">
+                  <div className="flex items-center gap-2 text-[12.5px] font-bold text-venflo-gray-900">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-md bg-venflo-navy-tint text-[11px] font-bold text-venflo-blue">2</span>
+                    Occupancy &amp; exit capacity
+                  </div>
+                  <p className="mt-1.5 text-[12px] leading-relaxed text-venflo-text-soft">
+                    Expected headcount ({project?.Proj_Occupancy ?? '—'}) compared against the RA 9514 allowable maximum.
+                  </p>
+                </div>
+                <div className="rounded-xl border border-venflo-border bg-[#FAFBFD] p-3.5">
+                  <div className="flex items-center gap-2 text-[12.5px] font-bold text-venflo-gray-900">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-md bg-venflo-navy-tint text-[11px] font-bold text-venflo-blue">3</span>
+                    RA 9514 compliance status
+                  </div>
+                  <p className="mt-1.5 text-[12px] leading-relaxed text-venflo-text-soft">
+                    {project?.Proj_SafetyScore != null
+                      ? `Current safety score: ${Math.round(project.Proj_SafetyScore)}%. Updates automatically when re-checked.`
+                      : 'Shows the latest safety score and verification timestamp once a check runs.'}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-venflo-border bg-[#FAFBFD] p-3.5">
+                  <div className="flex items-center gap-2 text-[12.5px] font-bold text-venflo-gray-900">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-md bg-venflo-navy-tint text-[11px] font-bold text-venflo-blue">4</span>
+                    Always up to date
+                  </div>
+                  <p className="mt-1.5 text-[12px] leading-relaxed text-venflo-text-soft">
+                    Edit your layout or rotate the passcode anytime without reprinting your entrance QR poster.
+                  </p>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <aside className="rounded-[18px] border border-venflo-border bg-white p-5">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-[14px] font-bold text-venflo-gray-900">Entrance poster preview</h2>
+              <span className="rounded-full bg-venflo-gray-100 px-2 py-0.5 text-[10px] font-semibold text-venflo-text-soft">
+                Draft
+              </span>
+            </div>
+            <p className="mt-1 text-[12px] text-venflo-text-soft">
+              Generated automatically with a scannable QR code once you publish.
             </p>
-          )}
-        </section>
+
+            <div className="mt-4 rounded-xl border border-dashed border-venflo-gray-300 bg-[#F8FAFC] p-5 text-center">
+              <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-venflo-blue">
+                VenFlo · RA 9514
+              </div>
+              <div className="mt-1 truncate text-[13.5px] font-bold text-venflo-gray-900">
+                {venueName}
+              </div>
+              <div className="mx-auto mt-4 flex h-32 w-32 flex-col items-center justify-center rounded-xl border border-venflo-border bg-white text-venflo-text-soft shadow-xs">
+                <svg width="34" height="34" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect x="3" y="3" width="7" height="7" rx="1.2" stroke="currentColor" strokeWidth="1.6" />
+                  <rect x="14" y="3" width="7" height="7" rx="1.2" stroke="currentColor" strokeWidth="1.6" />
+                  <rect x="3" y="14" width="7" height="7" rx="1.2" stroke="currentColor" strokeWidth="1.6" />
+                  <path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 20h2M20 14v2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                </svg>
+                <span className="mt-2 text-[10.5px] font-semibold">QR activates on publish</span>
+              </div>
+              <div className="mt-3 text-[11px] text-venflo-text-soft">
+                {usePasscode ? 'Passcode gate enabled' : 'Open access via link or QR'}
+              </div>
+            </div>
+          </aside>
+        </div>
       ) : (
         <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[1fr_340px]">
           <div className="space-y-5">

@@ -393,6 +393,8 @@ export const simulationApi = {
   getAnalytics: (runId, { includeTimesteps } = {}) =>
     apiFetch(`/simulation/runs/${runId}/analytics${includeTimesteps ? '?include_timesteps=true' : ''}`),
 
+  remove: (runId) => apiFetch(`/simulation/runs/${runId}`, { method: 'DELETE' }),
+
   exportCsv: (runId) => apiFetchRaw(`/simulation/runs/${runId}/export?format=csv`),
 };
 

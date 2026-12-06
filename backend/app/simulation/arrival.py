@@ -71,12 +71,38 @@ def standing_destinations(space, doors, w, h, seats, count, seed):
 
 
 def entry_positions(space, entrance, w, h):
+    """Doorway threshold entry slots just inside the body-clear walkable boundary."""
     if space is None:
         return []
-    bx, by = door_point(entrance, w, h, inset=1.6)
-    return [(bx + dx, by + dy) for dy in (-0.9, -0.3, 0.3, 0.9)
-            for dx in (-0.9, -0.3, 0.3, 0.9)
-            if space.contains(Point(bx + dx, by + dy))]
+    cx, cy = opening_inside(entrance, w, h, 0.0)
+    nx, ny = entrance.get("normal") or {
+        "top": (0.0, 1.0),
+        "bottom": (0.0, -1.0),
+        "left": (1.0, 0.0),
+        "right": (-1.0, 0.0),
+    }[entrance.get("wall", "bottom")]
+    tx, ty = -ny, nx
+    half_w = max(0.3, min(0.9, float(entrance.get("width") or 1.2) * 0.5 - 0.15))
+    laterals = sorted(
+        {0.0, -half_w * 0.5, half_w * 0.5, -half_w, half_w},
+        key=lambda v: (abs(v), v),
+    )
+    points = [
+        (cx + tx * along + nx * depth, cy + ty * along + ny * depth)
+        for depth in (0.45, 0.65, 0.85)
+        for along in laterals
+        if space.contains(Point(cx + tx * along + nx * depth, cy + ty * along + ny * depth))
+    ]
+    if points:
+        return points
+    # Fallback slightly deeper only if an obstacle crowds the immediate threshold.
+    bx, by = door_point(entrance, w, h, inset=0.6)
+    return [
+        (bx + dx, by + dy)
+        for dy in (-0.3, 0.0, 0.3)
+        for dx in (-0.3, 0.0, 0.3)
+        if space.contains(Point(bx + dx, by + dy))
+    ]
 
 
 def arrival_counts(requested, admitted, seated, standing, lost=0, no_target=0):

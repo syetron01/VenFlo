@@ -180,6 +180,9 @@ export const simulationApi = {
     apiFetch<SimulationAnalytics>(
       `/simulation/runs/${runId}/analytics${includeTimesteps ? '?include_timesteps=true' : ''}`
     ),
+
+  remove: (runId: number) =>
+    apiFetch<void>(`/simulation/runs/${runId}`, { method: 'DELETE' }),
 };
 
 export const reportsApi = {

@@ -15,6 +15,9 @@ export default function EditProjectModal({ project, venueTypes = [], onCancel, o
     project.Vntyp_ID != null ? String(project.Vntyp_ID) : '',
   );
   const [venueName, setVenueName] = useState(project.Proj_VenueName || '');
+  const [occupancy, setOccupancy] = useState(
+    project.Proj_Occupancy != null ? String(project.Proj_Occupancy) : '',
+  );
   const [eventDate, setEventDate] = useState(project.Proj_EventDate || '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -29,6 +32,17 @@ export default function EditProjectModal({ project, venueTypes = [], onCancel, o
   }, [onCancel, busy]);
 
   const nameOk = name.trim().length > 0;
+  const selectedVenueType = venueTypes.find((vt) => String(vt.VenuT_ID) === venueTypeId) || null;
+  const maxOccupancy = selectedVenueType?.VenuT_MaxCapacity ?? 5000;
+  const occNum = occupancy === '' ? null : Number(occupancy);
+  const occupancyOk = occNum === null || (Number.isInteger(occNum) && occNum >= 1 && occNum <= maxOccupancy);
+  const occupancyError = occNum !== null && (!Number.isInteger(occNum) || occNum < 1)
+    ? 'Expected guests must be a whole number of at least 1.'
+    : occNum !== null && occNum > maxOccupancy
+      ? (selectedVenueType?.VenuT_MaxCapacity != null
+        ? `Expected guests (${occNum}) exceeds ${selectedVenueType.VenuT_Name}'s maximum capacity of ${maxOccupancy}.`
+        : `Expected guests cannot exceed ${maxOccupancy}.`)
+      : '';
   // A project can reference a venue template the planner's library no longer
   // lists; without this option the select would silently show the first
   // template instead of the one the project actually uses. Held back until
@@ -39,7 +53,7 @@ export default function EditProjectModal({ project, venueTypes = [], onCancel, o
     !venueTypes.some((vt) => String(vt.VenuT_ID) === venueTypeId);
 
   const save = async () => {
-    if (!nameOk) return;
+    if (!nameOk || !occupancyOk) return;
     setBusy(true);
     setError('');
     try {
@@ -47,6 +61,7 @@ export default function EditProjectModal({ project, venueTypes = [], onCancel, o
         Proj_Name: name.trim(),
         Vntyp_ID: venueTypeId ? Number(venueTypeId) : null,
         Proj_VenueName: venueName.trim() || null,
+        Proj_Occupancy: occNum,
         Proj_EventDate: eventDate || null,
       });
     } catch (err) {
@@ -118,6 +133,20 @@ export default function EditProjectModal({ project, venueTypes = [], onCancel, o
 
           <label className="block">
             <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.05em] text-venflo-text-soft">
+              Expected guests
+            </span>
+            <input type="number" min="1" max={maxOccupancy} step="1" value={occupancy}
+                   onChange={(e) => setOccupancy(e.target.value)} className={inputClass}
+                   placeholder="e.g. 100" />
+            <span className="mt-1 block text-[11px] text-venflo-text-soft">
+              {selectedVenueType?.VenuT_MaxCapacity != null
+                ? `Maximum capacity for ${selectedVenueType.VenuT_Name}: ${maxOccupancy}.`
+                : 'Maximum allowed occupancy: 5000.'}
+            </span>
+          </label>
+
+          <label className="block">
+            <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-[0.05em] text-venflo-text-soft">
               Event date
             </span>
             <input type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} className={inputClass} />
@@ -125,7 +154,7 @@ export default function EditProjectModal({ project, venueTypes = [], onCancel, o
         </div>
 
         <div className="mt-6 flex flex-wrap items-center gap-2">
-          <button onClick={save} disabled={busy || !nameOk}
+          <button onClick={save} disabled={busy || !nameOk || !occupancyOk}
                   className="rounded-lg bg-venflo-blue px-5 py-2.5 text-[13px] font-bold text-white hover:bg-venflo-blue-light disabled:opacity-50">
             {busy ? 'Saving…' : 'Save changes'}
           </button>
@@ -135,6 +164,9 @@ export default function EditProjectModal({ project, venueTypes = [], onCancel, o
           </button>
           {!nameOk && (
             <span className="text-[12px] font-semibold text-venflo-accent">Give the project a name.</span>
+          )}
+          {nameOk && occupancyError && (
+            <span className="text-[12px] font-semibold text-venflo-red">{occupancyError}</span>
           )}
         </div>
       </div>

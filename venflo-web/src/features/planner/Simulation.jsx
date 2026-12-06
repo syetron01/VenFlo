@@ -13,7 +13,7 @@ import BlueprintVenue from '../canvas/BlueprintVenue';
 import { fetchPlacementsAsync } from '../../store/projectSlice';
 import {
   createRunAsync, fetchCapabilitiesAsync, fetchRunsAsync, fetchAnalyticsAsync,
-  cancelRunAsync, jobStatusUpdated, ACTIVE_JOB_STATUSES,
+  deleteRunAsync, cancelRunAsync, jobStatusUpdated, ACTIVE_JOB_STATUSES,
 } from '../../store/simulationSlice';
 import { simulationApi } from '../../api/endpoints';
 import { isOfflineError, OFFLINE_MESSAGE } from '../../api/client';
@@ -115,6 +115,8 @@ export default function Simulation() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyFilter, setHistoryFilter] = useState('all');
   const [loadingRunId, setLoadingRunId] = useState(null);
+  const [confirmDeleteRunId, setConfirmDeleteRunId] = useState(null);
+  const [deletingRunId, setDeletingRunId] = useState(null);
   const [arrivalPositions, setArrivalPositions] = useState(null);
   const [runIdByScenario, setRunIdByScenario] = useState({});
   const [preparedRunId, setPreparedRunId] = useState(null);
@@ -316,6 +318,7 @@ export default function Simulation() {
       setArrivalPositions(null);
       setRunIdByScenario({});
       setHistoryOpen(false);
+      setConfirmDeleteRunId(null);
       setLoadingRunId(null);
       setPlaying(false);
       setStepIndex(0);
@@ -719,6 +722,38 @@ export default function Simulation() {
       setConfirmRerunOpen(true);
     } finally {
       setLoadingRunId(null);
+    }
+  };
+
+  const deleteHistoryRun = async (historyRun) => {
+    if (!historyRun || isRunning || deletingRunId != null) return;
+    const runId = historyRun.Sim_ID;
+    setDeletingRunId(runId);
+    setRunError('');
+    try {
+      await dispatch(deleteRunAsync({ projId: Number(id), runId })).unwrap();
+      setConfirmDeleteRunId(null);
+      if (String(preparedRunId) === String(runId)) {
+        setPreparedRunId(null);
+        setStepIndex(0);
+        setPlayheadSeconds(null);
+        setPlaying(false);
+      }
+      setRunIdByScenario((prev) => {
+        const next = { ...prev };
+        for (const [k, v] of Object.entries(next)) {
+          if (String(v) === String(runId)) delete next[k];
+        }
+        return next;
+      });
+      if (canonicalScenario(historyRun.Sim_EventPhase) === 'Arrival & Settling') {
+        setArrivalPositions(null);
+      }
+      toast.success('Simulation run deleted.');
+    } catch (err) {
+      setRunError(typeof err === 'string' ? err : err?.message || 'Could not delete simulation run.');
+    } finally {
+      setDeletingRunId(null);
     }
   };
 
@@ -1218,7 +1253,12 @@ export default function Simulation() {
                           <span>Est. {cap?.occupancy ?? '—'}</span>
                         )}
                         <span>·</span>
-                        <span>Max {cap?.max_simulated_people || 600}</span>
+                        <span>
+                          Max {cap?.max_simulated_people || 600}
+                          {cap?.venue_max_capacity != null && cap.venue_max_capacity < (cap.solver_max_simulated_people || 600)
+                            ? ' (venue limit)'
+                            : ''}
+                        </span>
                       </div>
                     </div>
                     <input id="sim-population" type="number" min="1" max={cap?.max_simulated_people || 600} step="1"
@@ -1441,7 +1481,8 @@ export default function Simulation() {
                 </div>
               ) : filteredHistoryRuns.map((item) => {
                 const isViewing = String(item.Sim_ID) === String(preparedRunId);
-                const isBusy = loadingRunId === item.Sim_ID;
+                const isBusy = loadingRunId === item.Sim_ID || deletingRunId === item.Sim_ID;
+                const confirmingDelete = String(confirmDeleteRunId) === String(item.Sim_ID);
                 const canon = canonicalScenario(item.Sim_EventPhase);
                 const canRerun = Boolean(canon && scenarios.some((s) => s.name === canon));
                 return (
@@ -1472,27 +1513,63 @@ export default function Simulation() {
                           {formatRunTimestamp(item.Sim_RunAt)}
                         </div>
                       </div>
-                    </div>
-                    <div className="mt-2.5 flex items-center gap-2">
                       <button
                         type="button"
                         disabled={isBusy || isRunning}
-                        onClick={() => loadHistoryRun(item)}
-                        className="flex-1 rounded-lg bg-venflo-blue text-white px-3 py-1.5 text-[11.5px] font-semibold hover:bg-venflo-blue-light cursor-pointer disabled:opacity-50"
+                        aria-label={`Delete ${item.Sim_EventPhase} run`}
+                        onClick={() => setConfirmDeleteRunId(confirmingDelete ? null : item.Sim_ID)}
+                        className="w-7 h-7 rounded-lg border border-transparent text-venflo-text-soft hover:border-[#F3D3D3] hover:bg-venflo-red-tint hover:text-venflo-red flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0"
+                        title="Delete run"
                       >
-                        {isBusy ? 'Loading…' : isViewing ? 'Reload Playback' : 'View / Play'}
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                          <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
                       </button>
-                      {canRerun && (
+                    </div>
+                    {confirmingDelete ? (
+                      <div className="mt-2.5 rounded-lg border border-[#F3D3D3] bg-venflo-red-tint/60 p-2.5 flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-venflo-red">Delete this saved run?</span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => setConfirmDeleteRunId(null)}
+                            className="rounded-md border border-venflo-border bg-white px-2.5 py-1 text-[11px] font-semibold text-venflo-text hover:bg-venflo-bg cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => deleteHistoryRun(item)}
+                            className="rounded-md bg-venflo-red border border-venflo-red px-2.5 py-1 text-[11px] font-semibold text-white hover:opacity-90 cursor-pointer disabled:opacity-50"
+                          >
+                            {deletingRunId === item.Sim_ID ? 'Deleting…' : 'Delete'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="mt-2.5 flex items-center gap-2">
                         <button
                           type="button"
                           disabled={isBusy || isRunning}
-                          onClick={() => rerunHistoryRun(item)}
-                          className="rounded-lg border border-venflo-border bg-white px-3 py-1.5 text-[11.5px] font-semibold text-venflo-text hover:bg-venflo-bg cursor-pointer disabled:opacity-50"
+                          onClick={() => loadHistoryRun(item)}
+                          className="flex-1 rounded-lg bg-venflo-blue text-white px-3 py-1.5 text-[11.5px] font-semibold hover:bg-venflo-blue-light cursor-pointer disabled:opacity-50"
                         >
-                          Re-run
+                          {loadingRunId === item.Sim_ID ? 'Loading…' : isViewing ? 'Reload Playback' : 'View / Play'}
                         </button>
-                      )}
-                    </div>
+                        {canRerun && (
+                          <button
+                            type="button"
+                            disabled={isBusy || isRunning}
+                            onClick={() => rerunHistoryRun(item)}
+                            className="rounded-lg border border-venflo-border bg-white px-3 py-1.5 text-[11.5px] font-semibold text-venflo-text hover:bg-venflo-bg cursor-pointer disabled:opacity-50"
+                          >
+                            Re-run
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}

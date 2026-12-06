@@ -158,6 +158,18 @@ export const exportRunAsync = createAsyncThunk(
   }
 );
 
+export const deleteRunAsync = createAsyncThunk(
+  'simulation/deleteRunAsync',
+  async ({ projId, runId }, { rejectWithValue }) => {
+    try {
+      await simulationApi.remove(runId);
+      return { projId, runId };
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
 /* ---------- Analytics payload → slice shape ---------- */
 
 function payloadToAnalytics(data) {
@@ -308,6 +320,17 @@ const simulationSlice = createSlice({
       .addCase(fetchAnalyticsAsync.rejected, (state, action) => {
         state.status = 'failed';
         state.error = action.payload || 'Failed to load flow analytics';
+      })
+      // deleteRunAsync
+      .addCase(deleteRunAsync.fulfilled, (state, action) => {
+        const { projId, runId } = action.payload;
+        if (Array.isArray(state.runs[projId])) {
+          state.runs[projId] = state.runs[projId].filter((r) => String(r.Sim_ID) !== String(runId));
+        }
+        delete state.analytics[runId];
+        if (String(state.currentRunId) === String(runId)) {
+          state.currentRunId = null;
+        }
       });
   },
 });

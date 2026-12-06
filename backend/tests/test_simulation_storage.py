@@ -37,3 +37,34 @@ def test_load_run_payload_restores_timesteps_from_db_fallback_without_local_file
     without_ts = storage.load_run_payload(999, fallback=fallback, include_timesteps=False)
     assert "timesteps" not in without_ts
     assert "timesteps_gz" not in without_ts
+
+
+def test_delete_simulation_run_removes_db_row_and_local_cache(tmp_path, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from app.simulation import router
+
+    monkeypatch.setattr(storage, "STORAGE_DIR", tmp_path)
+    cached = tmp_path / "run_77.json"
+    cached.write_text('{"phase": "Evacuation"}', encoding="utf-8")
+
+    fake_run = SimpleNamespace(Sim_ID=77)
+    deleted = []
+    committed = []
+
+    async def owned_run(run_id, user_id, db):
+        assert run_id == 77
+        return fake_run
+
+    class FakeDB:
+        async def delete(self, obj):
+            deleted.append(obj)
+
+        async def commit(self):
+            committed.append(True)
+
+    monkeypatch.setattr(router, "get_owned_run", owned_run)
+    asyncio.run(router.delete_simulation_run(77, current_user=SimpleNamespace(User_ID=1), db=FakeDB()))
+    assert deleted == [fake_run]
+    assert committed == [True]
+    assert not cached.exists()

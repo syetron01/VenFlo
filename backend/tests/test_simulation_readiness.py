@@ -218,3 +218,55 @@ def test_body_clear_passage_allows_evacuation():
     evac = scenarios(inputs)["Evacuation"]
     assert evac["ready"] is True
     assert evac["blockers"] == []
+
+
+def test_capabilities_and_simulation_enforce_venue_max_capacity(monkeypatch):
+    inputs = {
+        **deepcopy(INPUTS),
+        "placements": [],
+        "venue_max_capacity": 120,
+        "venue_type_name": "Function Room",
+        "project": object(),
+    }
+    caps = router._build_capabilities(inputs)
+    assert caps["max_simulated_people"] == 120
+    assert caps["venue_max_capacity"] == 120
+
+    async def load(*args):
+        return inputs
+
+    async def owned(*args):
+        return inputs["project"]
+
+    def forbidden(*args):
+        pytest.fail("Simulation above venue max capacity must not run or persist")
+
+    monkeypatch.setattr(router, "_load_simulation_inputs", load)
+    monkeypatch.setattr(router, "get_owned_project", owned)
+    monkeypatch.setattr(router, "_run_engine", forbidden)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(router.create_simulation(
+            14, SimulationCreate(Sim_EventPhase="Evacuation", Sim_Occupancy=200),
+            current_user=SimpleNamespace(User_ID=1), db=SimpleNamespace(add=forbidden)))
+    assert exc.value.status_code == 422
+    assert "Function Room" in exc.value.detail
+    assert "120" in exc.value.detail
+
+
+def test_project_schema_and_capacity_helper_reject_excessive_occupancy():
+    from pydantic import ValidationError
+    from app.projects.router import _validate_venue_capacity
+    from app.schemas import ProjectCreate, ProjectUpdate
+
+    with pytest.raises(ValidationError):
+        ProjectCreate(Proj_Name="Huge", Proj_Occupancy=100000)
+    with pytest.raises(ValidationError):
+        ProjectUpdate(Proj_Occupancy=100000)
+
+    vt = SimpleNamespace(Vntyp_Name="Boardroom", Vntyp_MaxCapacity=30)
+    _validate_venue_capacity(30, vt)
+    with pytest.raises(HTTPException) as exc:
+        _validate_venue_capacity(31, vt)
+    assert exc.value.status_code == 422
+    assert "Boardroom" in exc.value.detail
+    assert "30" in exc.value.detail

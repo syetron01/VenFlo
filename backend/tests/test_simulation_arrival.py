@@ -237,3 +237,19 @@ def test_project_wall_hugging_desk_stays_at_desk():
     assert abs(sp[0] - 7.5) < 0.5
     assert sp[1] > 13.5
     assert abs(q_slots[0][0] - 7.5) < 0.5 and q_slots[0][1] > 13.5
+
+
+def test_entry_positions_spawn_at_doorway_threshold_not_deep_inside():
+    from shapely.geometry import box
+    from app.simulation.arrival import entry_positions
+    from app.venue_geometry import opening_center
+
+    w, h = 20.0, 15.0
+    entrance = {"id": "d1", "type": "entrance", "wall": "bottom", "position": 10.0, "width": 1.2}
+    space = arrival_space(box(0, 0, w, h), entrance, w, h)
+    pts = entry_positions(space, entrance, w, h)
+    assert pts
+    cx, cy = opening_center(entrance, w, h)
+    # Every threshold spawn sits within 0.9m of the doorway (0.45m..0.85m inside), not 1.6m+ inside.
+    assert all(0.35 <= cy - y <= 0.90 for _x, y in pts)
+    assert all(abs(x - cx) <= 0.50 for x, _y in pts)

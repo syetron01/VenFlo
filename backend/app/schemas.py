@@ -111,7 +111,7 @@ class ProjectCreate(BaseModel):
     Vntyp_ID: Optional[int] = None
     Proj_VenueName: Optional[str] = None
     Proj_EventDate: Optional[date] = None
-    Proj_Occupancy: Optional[int] = None
+    Proj_Occupancy: Optional[int] = Field(None, ge=0, le=5000)
     # RA 9514 occupancy classification — picks the occupant load factor.
     Proj_OccupancyClass: Optional[str] = None
     Proj_OccupancyClassConfirmed: Optional[bool] = False
@@ -135,7 +135,7 @@ class ProjectUpdate(BaseModel):
     Proj_VenueName: Optional[str] = Field(None, max_length=200)
     Proj_EventDate: Optional[date] = None
     Proj_Status: Optional[str] = None
-    Proj_Occupancy: Optional[int] = None
+    Proj_Occupancy: Optional[int] = Field(None, ge=0, le=5000)
     Proj_OccupancyClass: Optional[str] = None
     Proj_OccupancyClassConfirmed: Optional[bool] = None
     Proj_CustomDimensions: Optional[dict] = None

@@ -68,3 +68,12 @@ def load_run_payload(sim_id: int, fallback: dict | None = None, *, include_times
     if isinstance(fallback, dict) and fallback:
         return _hydrate_db_fallback(fallback, include_timesteps=include_timesteps)
     return {}
+
+
+def delete_run_payload(sim_id: int) -> None:
+    """Remove any cached local JSON file for a deleted simulation run."""
+    path = STORAGE_DIR / f"run_{sim_id}.json"
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass

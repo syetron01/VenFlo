@@ -18,6 +18,10 @@ vi.mock('../../api/endpoints', async (importOriginal) => {
       ...actual.adminApi,
       rollbackRule: vi.fn(),
       commitRules: vi.fn(),
+      ruleMetrics: vi.fn(),
+      ruleVerification: vi.fn(),
+      createRule: vi.fn(),
+      deleteRule: vi.fn(),
     },
     complianceApi: {
       ...actual.complianceApi,
@@ -63,6 +67,23 @@ describe('FireCodeRules rollback', () => {
     vi.clearAllMocks();
     vi.spyOn(toast, 'success').mockImplementation(() => 'ok');
     vi.spyOn(toast, 'error').mockImplementation(() => 'err');
+    adminApi.ruleMetrics.mockResolvedValue([
+      {
+        metric: 'Min_Wall_Clearance',
+        label: 'Minimum Asset-to-Wall Clearance',
+        unit: 'meters',
+        operator: '>=',
+        default_value: 0.5,
+        description: 'Minimum clear distance from placed assets to perimeter walls.',
+      },
+    ]);
+    adminApi.ruleVerification.mockResolvedValue({
+      edition: 'RA 9514 — 2019 RIRR',
+      url: 'https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/',
+      lastVerifiedAt: new Date().toISOString(),
+      reviewIntervalDays: 90,
+      effectiveStatus: 'verified',
+    });
   });
 
   it('rolls back only the rule(s) with a previous version and re-fetches rules', async () => {
@@ -107,5 +128,55 @@ describe('FireCodeRules rollback', () => {
     expect(toast.error).toHaveBeenCalled();
     expect(screen.getByRole('dialog', { name: 'Rollback to Previous Version' })).toBeInTheDocument();
     expect(complianceApi.listRules).not.toHaveBeenCalled();
+  });
+
+  it('creates a custom rule via + Add Rule and allows removing custom rules', async () => {
+    const customRule = {
+      Frcode_ID: 99,
+      Frcode_Title: 'Perimeter Wall Clearance',
+      Frcode_Section: '§10.2.8.X',
+      Frcode_Metric: 'Min_Wall_Clearance',
+      Frcode_CurrentValue: 0.75,
+      Frcode_Unit: 'meters',
+      Frcode_Version: 1,
+      Frcode_Category: 'Egress',
+    };
+    adminApi.createRule.mockResolvedValue(customRule);
+    adminApi.deleteRule.mockResolvedValue(null);
+    complianceApi.listRules.mockResolvedValue([customRule]);
+
+    renderFireCodeRules([customRule]);
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Rule' }));
+    const dialog = screen.getByRole('dialog', { name: 'Add Fire Code Rule' });
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create Rule' }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/required/i);
+
+    fireEvent.change(within(dialog).getByLabelText(/Rule Title/i), {
+      target: { value: 'Perimeter Wall Clearance' },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/RA 9514 Section/i), {
+      target: { value: '§10.2.8.X' },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/Threshold Value/i), {
+      target: { value: '0.75' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create Rule' }));
+
+    await waitFor(() => {
+      expect(adminApi.createRule).toHaveBeenCalledWith({
+        title: 'Perimeter Wall Clearance',
+        section: '§10.2.8.X',
+        category: 'Egress',
+        metric: 'Min_Wall_Clearance',
+        value: 0.75,
+        compliance_level: 'mandatory',
+        description: null,
+      });
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(adminApi.deleteRule).toHaveBeenCalledWith(99));
   });
 });

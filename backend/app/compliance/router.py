@@ -32,6 +32,7 @@ from sqlalchemy.exc import InvalidRequestError
 from app.compliance.audit import collect_audit_data
 from app.compliance.audit_pdf import build_audit_pdf
 from app.compliance.space_syntax import analyze_space_syntax
+from app.compliance.custom_rules import CUSTOM_METRIC_KEYS, evaluate_custom_rules
 from app.models import (User, FireCodeRule, ComplianceViolation, Project, VenueType,
                         AssetPlacement, Asset, FireCodeArticle)
 from app.schemas import FireCodeRuleOut, ViolationOut, NlpQueryRequest, NlpQueryResponse
@@ -795,8 +796,14 @@ async def _load_engine_inputs(proj_id, db, project=None):
     windows = geometry["windows"]
 
     rules_result = await db.execute(select(FireCodeRule).where(FireCodeRule.Frcode_IsActive == True))
+    all_active_rules = rules_result.scalars().all()
     occ_class = normalize_occupancy_class(project.Proj_OccupancyClass)
-    rules = _rules_for_class(rules_result.scalars().all(), occ_class)
+    rules = _rules_for_class(all_active_rules, occ_class)
+    custom_rules = [
+        r for r in all_active_rules
+        if r.Frcode_Metric in CUSTOM_METRIC_KEYS
+        and (r.Frcode_OccupancyClass is None or r.Frcode_OccupancyClass == occ_class)
+    ]
 
     placements_result = await db.execute(
         select(
@@ -851,6 +858,7 @@ async def _load_engine_inputs(proj_id, db, project=None):
         "geometry_source": geometry["geometry_source"],
         "geometry_limitations": geometry["geometry_limitations"],
         "rules": rules,
+        "custom_rules": custom_rules,
         "placements": placements,
         # Kept as its own key so a hypothetical layout can be scored with a
         # different headcount without inventing a fake Project row.
@@ -1479,6 +1487,18 @@ def _evaluate(proj_id, inputs):
     checks.append({"rule_id": "d3", "metric": "Seating_Row_Spacing", "title": "Seating Row Spacing",
                    "status": "warn" if row_fails else "pass",
                    "detail": f"{row_fails} tight row gap(s)" if row_fails else "Row spacing meets the minimum recommendation."})
+
+    # ---- Custom Admin-Defined Rules ----
+    evaluate_custom_rules(
+        inputs.get("custom_rules") or [],
+        floor=floor,
+        placements=placements,
+        exit_doors=exit_doors,
+        width=W,
+        height=H,
+        emit=emit,
+        checks=checks,
+    )
 
     # ---- Score ----
     critical = sum(1 for v in violations if v["Vltn_Severity"] == "critical")

@@ -9,7 +9,7 @@ from uuid import uuid4
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, update, delete, or_
 from typing import Literal
@@ -33,9 +33,113 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 _health_bearer = HTTPBearer(auto_error=False)
 
 
+from app.compliance.custom_rules import BUILTIN_METRICS, CUSTOM_METRIC_MAP, CUSTOM_METRIC_REGISTRY
+# ========================================================================
 # ========================================================================
 # SCHEMAS
 # ========================================================================
+class RuleCreateBody(BaseModel):
+    title: str = Field(..., min_length=2, max_length=200)
+    section: str = Field(..., min_length=2, max_length=100)
+    category: str = Field(..., min_length=2, max_length=100)
+    metric: str
+    value: float = Field(..., gt=0, allow_inf_nan=False)
+    compliance_level: Literal["mandatory", "advisory"] = "mandatory"
+    description: str | None = None
+    occupancy_class: str | None = None
+
+
+@router.get("/rules/metrics")
+async def list_custom_rule_metrics(current_user: User = Depends(require_admin)):
+    """Return measurable 2D metrics supported by the declarative compliance engine."""
+    return CUSTOM_METRIC_REGISTRY
+
+
+@router.post("/rules", status_code=201)
+async def create_custom_rule(
+    body: RuleCreateBody,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    spec = CUSTOM_METRIC_MAP.get(body.metric)
+    if not spec:
+        raise HTTPException(status_code=422, detail=f"Unsupported rule metric: {body.metric}")
+
+    rule = FireCodeRule(
+        Frcode_Title=body.title.strip(),
+        Frcode_Section=body.section.strip(),
+        Frcode_Category=body.category.strip(),
+        Frcode_Metric=body.metric,
+        Frcode_Value=float(body.value),
+        Frcode_Unit=spec["unit"],
+        Frcode_Operator=spec["operator"],
+        Frcode_Description=(body.description or spec["description"]).strip(),
+        Frcode_ComplianceLevel=body.compliance_level,
+        Frcode_Version=1,
+        Frcode_UpdatedBy=current_user.User_ID,
+        Frcode_UpdatedAt=datetime.now(timezone.utc),
+        Frcode_IsActive=True,
+        Frcode_OccupancyClass=body.occupancy_class.strip() if body.occupancy_class and body.occupancy_class.strip() else None,
+    )
+    db.add(rule)
+    await db.flush()
+    write_log(
+        db,
+        severity="warning",
+        module="Fire Code Module",
+        event=f"Custom fire code rule '{rule.Frcode_Title}' added ({rule.Frcode_Value} {rule.Frcode_Unit})",
+        source=current_user.User_ID,
+        detail=f"{rule.Frcode_Section} · {rule.Frcode_Metric}",
+    )
+    await notify_regulatory_update(
+        db,
+        [f"{rule.Frcode_Title}: added ({rule.Frcode_Value} {rule.Frcode_Unit or ''})"],
+    )
+    await db.commit()
+    await db.refresh(rule)
+    await rules_watchers.changed()
+    return {
+        "Frcode_ID": rule.Frcode_ID,
+        "Frcode_Title": rule.Frcode_Title,
+        "Frcode_Section": rule.Frcode_Section,
+        "Frcode_Category": rule.Frcode_Category,
+        "Frcode_Metric": rule.Frcode_Metric,
+        "Frcode_CurrentValue": float(rule.Frcode_Value),
+        "Frcode_Unit": rule.Frcode_Unit,
+        "Frcode_Operator": rule.Frcode_Operator,
+        "Frcode_Description": rule.Frcode_Description,
+        "Frcode_ComplianceLevel": rule.Frcode_ComplianceLevel,
+        "Frcode_Version": rule.Frcode_Version,
+    }
+
+
+@router.delete("/rules/{rule_id}", status_code=204)
+async def deactivate_custom_rule(
+    rule_id: int,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(select(FireCodeRule).where(FireCodeRule.Frcode_ID == rule_id))
+    rule = result.scalar_one_or_none()
+    if not rule:
+        raise HTTPException(status_code=404, detail="Rule not found")
+    if rule.Frcode_Metric in BUILTIN_METRICS:
+        raise HTTPException(status_code=400, detail="Core RA 9514 rules cannot be removed; edit their threshold instead.")
+
+    rule.Frcode_IsActive = False
+    rule.Frcode_UpdatedBy = current_user.User_ID
+    rule.Frcode_UpdatedAt = datetime.now(timezone.utc)
+    write_log(
+        db,
+        severity="warning",
+        module="Fire Code Module",
+        event=f"Custom fire code rule '{rule.Frcode_Title}' deactivated",
+        source=current_user.User_ID,
+    )
+    await db.commit()
+    await rules_watchers.changed()
+
+
 class AdminUserUpdate(BaseModel):
     User_Status: Literal["active", "blocked", "flagged"] | None = None
     User_Type: Literal["planner", "admin"] | None = None
@@ -443,12 +547,12 @@ async def gemini_usage(
 # FIRE CODE RULE VERSIONING (commit / rollback)
 # ========================================================================
 class RuleCommitBody(BaseModel):
-    new_value: float
+    new_value: float = Field(..., gt=0, allow_inf_nan=False)
 
 
 class RuleUpdateItem(BaseModel):
     rule_id: int
-    new_value: float
+    new_value: float = Field(..., gt=0, allow_inf_nan=False)
 
 
 class RulesBulkCommitBody(BaseModel):
@@ -591,6 +695,40 @@ async def rollback_rule(
     }
 
 
+@router.get("/rules/history")
+async def all_rules_history(
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return real archived rule versions across all Fire Code rules."""
+    result = await db.execute(
+        select(FireCodeRuleVersion, FireCodeRule, User)
+        .join(FireCodeRule, FireCodeRuleVersion.Frcode_ID == FireCodeRule.Frcode_ID)
+        .outerjoin(User, FireCodeRuleVersion.FrcV_UpdatedBy == User.User_ID)
+        .order_by(FireCodeRuleVersion.FrcV_UpdatedAt.desc(), FireCodeRuleVersion.FrcV_ID.desc())
+        .limit(100)
+    )
+    rows = []
+    for v, rule, editor in result.all():
+        editor_name = (
+            f"{editor.User_FirstName} {editor.User_LastName}".strip()
+            if editor
+            else "System Administrator"
+        )
+        rows.append({
+            "FrcV_ID": v.FrcV_ID,
+            "Frcode_ID": rule.Frcode_ID,
+            "Frcode_Title": rule.Frcode_Title,
+            "Frcode_Unit": rule.Frcode_Unit,
+            "FrcV_Version": v.FrcV_Version,
+            "FrcV_Value": float(v.FrcV_Value),
+            "FrcV_UpdatedBy": v.FrcV_UpdatedBy,
+            "FrcV_EditorName": editor_name,
+            "FrcV_UpdatedAt": v.FrcV_UpdatedAt.isoformat() if v.FrcV_UpdatedAt else None,
+        })
+    return rows
+
+
 @router.get("/rules/{rule_id}/history")
 async def rule_history(
     rule_id: int,
@@ -607,6 +745,7 @@ async def rule_history(
         {
             "FrcV_Version": v.FrcV_Version,
             "FrcV_Value": float(v.FrcV_Value),
+            "FrcV_UpdatedBy": v.FrcV_UpdatedBy,
             "FrcV_UpdatedAt": v.FrcV_UpdatedAt.isoformat() if v.FrcV_UpdatedAt else None,
         }
         for v in versions

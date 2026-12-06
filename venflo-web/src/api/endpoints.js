@@ -468,6 +468,14 @@ export const adminApi = {
 
   ruleHistory: (ruleId) => apiFetch(`/admin/rules/${ruleId}/history`),
 
+  allRuleHistory: () => apiFetch('/admin/rules/history'),
+
+  ruleMetrics: () => apiFetch('/admin/rules/metrics'),
+
+  createRule: (data) => apiFetch('/admin/rules', { method: 'POST', body: data }),
+
+  deleteRule: (ruleId) => apiFetch(`/admin/rules/${ruleId}`, { method: 'DELETE' }),
+
   ruleVerification: () => apiFetch('/admin/rules/verification'),
 
   updateRuleVerification: (data) =>

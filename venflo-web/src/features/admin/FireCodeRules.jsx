@@ -4,7 +4,7 @@ import { fetchRules } from '../../store/complianceSlice';
 import { commitRulesAsync, fetchPlatformHealth, rollbackRuleAsync } from '../../store/adminSlice';
 import { fetchNotifications } from '../../store/notificationSlice';
 import { adminApi } from '../../api/endpoints';
-import { formatDate } from '../../utils/datetime';
+import { formatDate, formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import TablePagination, { pageSlice } from '../../components/TablePagination';
 import { toast } from '../../utils/toast';
@@ -22,7 +22,25 @@ export default function FireCodeRules() {
   const [showCommitModal, setShowCommitModal] = useState(false);
   const [showRollbackModal, setShowRollbackModal] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
-  const [historyPage,setHistoryPage]=useState(1);
+  const [historyRows, setHistoryRows] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+  const [historyPage, setHistoryPage] = useState(1);
+  const [invalidDrafts, setInvalidDrafts] = useState({});
+  const [ruleMetrics, setRuleMetrics] = useState([]);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [addForm, setAddForm] = useState({
+    title: '',
+    section: '',
+    category: 'Egress',
+    metric: 'Min_Wall_Clearance',
+    value: '0.5',
+    compliance_level: 'mandatory',
+    description: '',
+  });
+  const [addingRule, setAddingRule] = useState(false);
+  const [addError, setAddError] = useState('');
+  const [removingRuleId, setRemovingRuleId] = useState(null);
   const [committing, setCommitting] = useState(false);
   const [commitError, setCommitError] = useState('');
   const [rollingBack, setRollingBack] = useState(false);
@@ -46,6 +64,11 @@ export default function FireCodeRules() {
       .finally(() => {
         if (active) setVerificationLoading(false);
       });
+    adminApi.ruleMetrics()
+      .then((metrics) => {
+        if (active && Array.isArray(metrics)) setRuleMetrics(metrics);
+      })
+      .catch(() => {});
     return () => { active = false; };
   }, []);
 
@@ -102,15 +125,40 @@ export default function FireCodeRules() {
     setDrafts({ ...drafts, [rule.Frcode_ID]: rawValue });
     const val = parseFloat(rawValue);
     const next = { ...stagedChanges };
-    if (Number.isFinite(val) && val !== rule.Frcode_CurrentValue) next[rule.Frcode_ID] = val;
-    else delete next[rule.Frcode_ID];
+    const nextInvalid = { ...invalidDrafts };
+    if (rawValue.trim() === '' || !Number.isFinite(val) || val <= 0) {
+      nextInvalid[rule.Frcode_ID] = 'Must be > 0';
+      delete next[rule.Frcode_ID];
+    } else {
+      delete nextInvalid[rule.Frcode_ID];
+      if (val !== rule.Frcode_CurrentValue) next[rule.Frcode_ID] = val;
+      else delete next[rule.Frcode_ID];
+    }
+    setInvalidDrafts(nextInvalid);
     setStagedChanges(next);
   };
 
   const handleDiscard = () => {
     setStagedChanges({});
     setDrafts({});
+    setInvalidDrafts({});
     setCommitError('');
+  };
+
+  const openHistoryModal = async () => {
+    setShowHistoryModal(true);
+    setHistoryPage(1);
+    setHistoryLoading(true);
+    setHistoryError('');
+    try {
+      const rows = await adminApi.allRuleHistory();
+      setHistoryRows(Array.isArray(rows) ? rows : []);
+    } catch (err) {
+      setHistoryError(typeof err === 'string' ? err : err?.message || 'Could not load version history.');
+      setHistoryRows([]);
+    } finally {
+      setHistoryLoading(false);
+    }
   };
 
   /* Commit every staged rule in one atomic request, then re-read the rules so
@@ -190,9 +238,89 @@ export default function FireCodeRules() {
   };
 
   const formatUnit = (rule) => {
-    const map = { meters: 'm', 'sqm/person': 'p/m²', 'sq.m': 'm²' };
+    const map = { meters: 'm', 'sqm/person': 'm²/person', 'sq.m': 'm²' };
     return map[rule.Frcode_Unit] || rule.Frcode_Unit || '';
   };
+
+  const openAddModal = () => {
+    const first = ruleMetrics[0];
+    setAddForm({
+      title: '',
+      section: '',
+      category: 'Egress',
+      metric: first?.metric || 'Min_Wall_Clearance',
+      value: String(first?.default_value ?? 0.5),
+      compliance_level: 'mandatory',
+      description: '',
+    });
+    setAddError('');
+    setShowAddModal(true);
+  };
+
+  const handleMetricSelect = (metricKey) => {
+    const spec = ruleMetrics.find((m) => m.metric === metricKey);
+    setAddForm((prev) => ({
+      ...prev,
+      metric: metricKey,
+      value: String(spec?.default_value ?? prev.value ?? 1),
+      compliance_level: metricKey === 'Advisory_Checklist' ? 'advisory' : prev.compliance_level,
+    }));
+  };
+
+  const handleCreateRule = async (e) => {
+    e.preventDefault();
+    if (addingRule) return;
+    if (!addForm.title.trim() || !addForm.section.trim()) {
+      setAddError('Rule title and RA 9514 section citation are required.');
+      return;
+    }
+    const numVal = addForm.metric === 'Advisory_Checklist' ? 1 : parseFloat(addForm.value);
+    if (!Number.isFinite(numVal) || numVal <= 0) {
+      setAddError('Threshold value must be greater than 0.');
+      return;
+    }
+    setAddingRule(true);
+    setAddError('');
+    try {
+      await adminApi.createRule({
+        title: addForm.title.trim(),
+        section: addForm.section.trim(),
+        category: addForm.category,
+        metric: addForm.metric,
+        value: numVal,
+        compliance_level: addForm.compliance_level,
+        description: addForm.description.trim() || null,
+      });
+      await dispatch(fetchRules());
+      dispatch(fetchNotifications());
+      setShowAddModal(false);
+      toast.success(`Added rule "${addForm.title.trim()}".`);
+    } catch (err) {
+      setAddError(typeof err === 'string' ? err : err?.message || 'Could not create rule.');
+    } finally {
+      setAddingRule(false);
+    }
+  };
+
+  const handleRemoveCustomRule = async (rule) => {
+    if (removingRuleId !== null) return;
+    setRemovingRuleId(rule.Frcode_ID);
+    try {
+      await adminApi.deleteRule(rule.Frcode_ID);
+      await dispatch(fetchRules());
+      toast.success(`Removed custom rule "${rule.Frcode_Title}".`);
+    } catch (err) {
+      toast.error(typeof err === 'string' ? err : err?.message || 'Could not remove rule.');
+    } finally {
+      setRemovingRuleId(null);
+    }
+  };
+
+  const latestUpdatedAt = fireCodeRules
+    .map((r) => r.Frcode_LastUpdated)
+    .filter(Boolean)
+    .sort((a, b) => Date.parse(b) - Date.parse(a))[0] || null;
+  const hasInvalidDrafts = Object.keys(invalidDrafts).length > 0;
 
   return (
     <div className="space-y-5">
@@ -202,7 +330,9 @@ export default function FireCodeRules() {
           <div>
             <div className="flex items-center gap-3 flex-wrap">
               <h1 className="text-[22px] font-bold text-venflo-gray-900" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Fire Code Rules Management</h1>
-              <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-venflo-navy-tint text-venflo-blue">RA 9514 Ruleset v4.2</span>
+              <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-venflo-navy-tint text-venflo-blue">
+                {verification?.edition || 'RA 9514 — 2019 RIRR'}
+              </span>
             </div>
             <p className="text-[13px] text-venflo-text-soft mt-0.5">Configure occupancy, clearance, and egress thresholds enforced across every live project.</p>
           </div>
@@ -215,7 +345,14 @@ export default function FireCodeRules() {
             >
               BFP RA 9514 Website ↗
             </a>
-            <button onClick={() => setShowHistoryModal(true)}
+            <button
+              type="button"
+              onClick={openAddModal}
+              className="rounded-full bg-venflo-blue px-4 py-2.5 text-[12px] font-semibold text-white transition-colors hover:bg-venflo-blue-light focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45"
+            >
+              + Add Rule
+            </button>
+            <button onClick={openHistoryModal}
               className="rounded-full bg-venflo-blue px-4 py-2.5 text-[12px] font-semibold text-white transition-colors hover:bg-venflo-blue-light focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
               View History
             </button>
@@ -321,26 +458,64 @@ export default function FireCodeRules() {
           <div className="space-y-4">
             {fireCodeRules.map((rule) => {
               const isChanged = stagedChanges[rule.Frcode_ID] !== undefined;
+              const isCustomRule = ruleMetrics.some((m) => m.metric === rule.Frcode_Metric) ||
+                ['Min_Wall_Clearance', 'Min_Exit_Count', 'Total_Exit_Width_Min', 'Max_Floor_Coverage_Pct', 'Min_Stage_Exit_Distance', 'Max_Asset_Count', 'Advisory_Checklist'].includes(rule.Frcode_Metric);
+              const isChecklist = rule.Frcode_Metric === 'Advisory_Checklist';
               return (
                 <div key={rule.Frcode_ID} className="flex items-center justify-between gap-3 pb-4 border-b border-venflo-border last:border-b-0 last:pb-0">
                   <div className="flex-1 min-w-0">
-                    <p className="text-[13.5px] font-semibold text-venflo-gray-900">{rule.Frcode_Title}</p>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-[13.5px] font-semibold text-venflo-gray-900">{rule.Frcode_Title}</p>
+                      {isCustomRule && (
+                        <span className="rounded-full bg-venflo-navy-tint px-2 py-0.5 text-[10px] font-bold text-venflo-blue">
+                          {isChecklist ? 'Checklist' : 'Custom'}
+                        </span>
+                      )}
+                    </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-venflo-text-soft">
                       <span>{rule.Frcode_Section}</span>
+                      {isCustomRule && (
+                        <button
+                          type="button"
+                          disabled={removingRuleId === rule.Frcode_ID}
+                          onClick={() => handleRemoveCustomRule(rule)}
+                          className="font-semibold text-venflo-red hover:underline disabled:opacity-50"
+                        >
+                          {removingRuleId === rule.Frcode_ID ? 'Removing…' : 'Remove'}
+                        </button>
+                      )}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 flex-shrink-0">
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={drafts[rule.Frcode_ID] ?? String(rule.Frcode_CurrentValue)}
-                      onChange={(e) => handleValueChange(rule, e.target.value)}
-                      className={`w-20 px-3 py-2 border rounded-lg text-[13px] text-right font-semibold outline-none transition-colors ${
-                        isChanged ? 'border-venflo-accent bg-venflo-accent-light text-venflo-accent' : 'border-venflo-border text-venflo-gray-900'
-                      }`}
-                    />
-                    <span className="text-[11.5px] font-semibold text-venflo-text-soft w-10">{formatUnit(rule)}</span>
-                  </div>
+                  {isChecklist ? (
+                    <span className="rounded-full bg-venflo-gray-100 px-3 py-1 text-[11px] font-semibold text-venflo-gray-700">
+                      Manual Check
+                    </span>
+                  ) : (
+                    <div className="flex flex-col items-end flex-shrink-0">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          value={drafts[rule.Frcode_ID] ?? String(rule.Frcode_CurrentValue)}
+                          onChange={(e) => handleValueChange(rule, e.target.value)}
+                          className={`w-20 px-3 py-2 border rounded-lg text-[13px] text-right font-semibold outline-none transition-colors ${
+                            invalidDrafts[rule.Frcode_ID]
+                              ? 'border-venflo-red bg-venflo-red-tint text-venflo-red'
+                              : isChanged
+                                ? 'border-venflo-accent bg-venflo-accent-light text-venflo-accent'
+                                : 'border-venflo-border text-venflo-gray-900'
+                          }`}
+                        />
+                        <span className="text-[11.5px] font-semibold text-venflo-text-soft w-16 whitespace-nowrap">{formatUnit(rule)}</span>
+                      </div>
+                      {invalidDrafts[rule.Frcode_ID] && (
+                        <span className="mt-1 text-[10.5px] font-semibold text-venflo-red">
+                          {invalidDrafts[rule.Frcode_ID]}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -382,15 +557,15 @@ export default function FireCodeRules() {
           )}
 
           <div className="flex justify-end gap-3 pt-4 border-t border-venflo-border mt-4">
-            <button onClick={handleDiscard} disabled={changedRules.length === 0}
+            <button onClick={handleDiscard} disabled={changedRules.length === 0 && !hasInvalidDrafts}
               className={`px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold transition-colors ${
-                changedRules.length > 0 ? 'text-venflo-text hover:bg-[#F7F8FC]' : 'text-venflo-gray-300 cursor-not-allowed'
+                changedRules.length > 0 || hasInvalidDrafts ? 'text-venflo-text hover:bg-[#F7F8FC]' : 'text-venflo-gray-300 cursor-not-allowed'
               }`}>
               Discard Changes
             </button>
-            <button onClick={() => setShowCommitModal(true)} disabled={changedRules.length === 0}
+            <button onClick={() => setShowCommitModal(true)} disabled={changedRules.length === 0 || hasInvalidDrafts}
               className={`px-5 py-2 rounded-lg text-[12px] font-bold transition-colors ${
-                changedRules.length > 0 ? 'bg-venflo-blue text-white hover:bg-venflo-blue-light' : 'bg-venflo-blue/50 text-white/70 cursor-not-allowed'
+                changedRules.length > 0 && !hasInvalidDrafts ? 'bg-venflo-blue text-white hover:bg-venflo-blue-light' : 'bg-venflo-blue/50 text-white/70 cursor-not-allowed'
               }`}>
               Commit Changes
             </button>
@@ -400,7 +575,10 @@ export default function FireCodeRules() {
       </div>
 
       <p className="text-center text-[11.5px] text-venflo-text-soft">
-        Last committed by <strong className="text-venflo-gray-900">System Administrator</strong> on Jul 2, 2026, 3:20 PM — {fireCodeRules.length} active rules currently enforced.
+        {latestUpdatedAt
+          ? <>Last updated <strong className="text-venflo-gray-900">{formatDateTime(latestUpdatedAt, dtPrefs)}</strong> — </>
+          : null}
+        {fireCodeRules.length} active rule{fireCodeRules.length === 1 ? '' : 's'} currently enforced.
       </p>
 
       {/* Commit modal */}
@@ -514,42 +692,242 @@ export default function FireCodeRules() {
         </div>
       )}
 
+      {/* Add Custom Rule modal */}
+      {showAddModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: 'rgba(14,23,64,0.55)' }}
+          onClick={() => { if (!addingRule) setShowAddModal(false); }}
+        >
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="add-rule-modal-title"
+            onSubmit={handleCreateRule}
+            className="w-full max-w-[520px] max-h-[90vh] overflow-auto rounded-xl bg-white"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-venflo-border p-5">
+              <div>
+                <h3 id="add-rule-modal-title" className="text-[15px] font-bold text-venflo-gray-900">
+                  Add Fire Code Rule
+                </h3>
+                <p className="mt-0.5 text-[11.5px] text-venflo-text-soft">
+                  Backed by the deterministic 2D compliance engine — evaluated on every layout check.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close add rule modal"
+                disabled={addingRule}
+                onClick={() => setShowAddModal(false)}
+                className="text-venflo-text-soft hover:text-venflo-gray-900"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-4 p-5 text-[13px]">
+              <div>
+                <label htmlFor="add-rule-title" className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-venflo-text-soft">
+                  Rule Title *
+                </label>
+                <input
+                  id="add-rule-title"
+                  type="text"
+                  value={addForm.title}
+                  onChange={(e) => setAddForm({ ...addForm, title: e.target.value })}
+                  placeholder="e.g. Minimum Stage-to-Exit Clearance"
+                  className="w-full rounded-lg border border-venflo-border px-3.5 py-2 text-[13px] outline-none focus:border-venflo-blue"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="add-rule-section" className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-venflo-text-soft">
+                    RA 9514 Section *
+                  </label>
+                  <input
+                    id="add-rule-section"
+                    type="text"
+                    value={addForm.section}
+                    onChange={(e) => setAddForm({ ...addForm, section: e.target.value })}
+                    placeholder="e.g. §10.2.8.2.E"
+                    className="w-full rounded-lg border border-venflo-border px-3.5 py-2 text-[13px] outline-none focus:border-venflo-blue"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="add-rule-category" className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-venflo-text-soft">
+                    Category
+                  </label>
+                  <select
+                    id="add-rule-category"
+                    value={addForm.category}
+                    onChange={(e) => setAddForm({ ...addForm, category: e.target.value })}
+                    className="w-full rounded-lg border border-venflo-border px-3 py-2 text-[13px] outline-none focus:border-venflo-blue"
+                  >
+                    <option value="Egress">Egress</option>
+                    <option value="Occupancy">Occupancy</option>
+                    <option value="Building Design">Building Design</option>
+                    <option value="Fire Systems">Fire Systems</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="add-rule-metric" className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-venflo-text-soft">
+                  Measured Metric
+                </label>
+                <select
+                  id="add-rule-metric"
+                  value={addForm.metric}
+                  onChange={(e) => handleMetricSelect(e.target.value)}
+                  className="w-full rounded-lg border border-venflo-border px-3 py-2 text-[13px] outline-none focus:border-venflo-blue"
+                >
+                  {(ruleMetrics.length > 0
+                    ? ruleMetrics
+                    : [{ metric: 'Min_Wall_Clearance', label: 'Minimum Asset-to-Wall Clearance', unit: 'meters', operator: '>=', description: 'Minimum clear distance from placed assets to perimeter walls.' }]
+                  ).map((m) => (
+                    <option key={m.metric} value={m.metric}>
+                      {m.label} ({m.operator === 'info' ? 'Checklist' : `${m.operator} ${m.unit}`})
+                    </option>
+                  ))}
+                </select>
+                {(() => {
+                  const selected = ruleMetrics.find((m) => m.metric === addForm.metric);
+                  return selected ? (
+                    <p className="mt-1 text-[11.5px] text-venflo-text-soft">{selected.description}</p>
+                  ) : null;
+                })()}
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {addForm.metric !== 'Advisory_Checklist' && (
+                  <div>
+                    <label htmlFor="add-rule-value" className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-venflo-text-soft">
+                      Threshold Value ({ruleMetrics.find((m) => m.metric === addForm.metric)?.unit || 'units'})
+                    </label>
+                    <input
+                      id="add-rule-value"
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      value={addForm.value}
+                      onChange={(e) => setAddForm({ ...addForm, value: e.target.value })}
+                      className="w-full rounded-lg border border-venflo-border px-3.5 py-2 text-[13px] outline-none focus:border-venflo-blue"
+                    />
+                  </div>
+                )}
+                <div>
+                  <label htmlFor="add-rule-level" className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-venflo-text-soft">
+                    Enforcement Level
+                  </label>
+                  <select
+                    id="add-rule-level"
+                    value={addForm.compliance_level}
+                    onChange={(e) => setAddForm({ ...addForm, compliance_level: e.target.value })}
+                    className="w-full rounded-lg border border-venflo-border px-3 py-2 text-[13px] outline-none focus:border-venflo-blue"
+                  >
+                    <option value="mandatory">Mandatory (Critical)</option>
+                    <option value="advisory">Advisory (Warning)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="add-rule-desc" className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-venflo-text-soft">
+                  Description (Optional)
+                </label>
+                <textarea
+                  id="add-rule-desc"
+                  rows={2}
+                  value={addForm.description}
+                  onChange={(e) => setAddForm({ ...addForm, description: e.target.value })}
+                  placeholder="Optional guidance shown to planners..."
+                  className="w-full rounded-lg border border-venflo-border px-3.5 py-2 text-[13px] outline-none focus:border-venflo-blue"
+                />
+              </div>
+
+              {addError && (
+                <p role="alert" className="text-[12px] font-semibold text-venflo-red">
+                  {addError}
+                </p>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2.5 border-t border-venflo-border p-5">
+              <button
+                type="button"
+                disabled={addingRule}
+                onClick={() => setShowAddModal(false)}
+                className="rounded-lg border border-venflo-border px-4 py-2 text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={addingRule}
+                className="rounded-lg bg-venflo-blue px-4 py-2 text-[12px] font-bold text-white hover:bg-venflo-blue-light disabled:opacity-50"
+              >
+                {addingRule ? 'Adding…' : 'Create Rule'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Version History modal */}
       {showHistoryModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(14,23,64,0.55)' }} onClick={() => setShowHistoryModal(false)}>
-          <div className="bg-white rounded-xl w-[560px] max-h-[80vh] overflow-auto" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(14,23,64,0.55)' }} onClick={() => setShowHistoryModal(false)}>
+          <div role="dialog" aria-modal="true" className="bg-white rounded-xl w-full max-w-[640px] max-h-[80vh] overflow-auto" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between p-5 border-b border-venflo-border">
-              <h3 className="text-[15px] font-bold text-venflo-gray-900">Version History</h3>
-              <button onClick={() => setShowHistoryModal(false)} className="text-venflo-text-soft">✕</button>
+              <div>
+                <h3 className="text-[15px] font-bold text-venflo-gray-900">Version History</h3>
+                <p className="text-[11.5px] text-venflo-text-soft mt-0.5">Archived rule thresholds recorded prior to each committed edit.</p>
+              </div>
+              <button type="button" aria-label="Close version history" onClick={() => setShowHistoryModal(false)} className="text-venflo-text-soft hover:text-venflo-gray-900">✕</button>
             </div>
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-[11px] font-bold text-venflo-text-soft uppercase tracking-wider bg-[#FBFBFD] border-b border-venflo-border">
-                  <th className="px-4 py-2.5">Version</th>
-                  <th className="px-4 py-2.5">Date</th>
-                  <th className="px-4 py-2.5">Editor</th>
-                  <th className="px-4 py-2.5">Summary</th>
-                </tr>
-              </thead>
-              <tbody>
-                {pageSlice(fireCodeRules, historyPage).map((rule, i) => (
-                  <tr key={rule.Frcode_ID} className="border-b border-venflo-border last:border-b-0">
-                    <td className="px-4 py-3">
-                      <span className="flex items-center gap-2">
-                        <span className="text-[12.5px] font-bold text-venflo-gray-900">v{rule.Frcode_Version}.{i}</span>
-                        {i === 0 && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-venflo-green-tint text-venflo-green">current</span>}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-[12.5px] text-venflo-text-soft">{rule.Frcode_LastUpdated ? formatDate(rule.Frcode_LastUpdated, dtPrefs) : '—'}</td>
-                    <td className="px-4 py-3 text-[12.5px] text-venflo-text-soft">System Administrator</td>
-                    <td className="px-4 py-3 text-[12.5px] text-venflo-gray-900">{rule.Frcode_Description?.slice(0, 60)}…</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <TablePagination page={historyPage} total={fireCodeRules.length} onPageChange={setHistoryPage} />
+            {historyLoading ? (
+              <p className="py-10 text-center text-[13px] text-venflo-text-soft">Loading version history…</p>
+            ) : historyError ? (
+              <p role="alert" className="p-5 text-[12.5px] text-venflo-red">{historyError}</p>
+            ) : historyRows.length === 0 ? (
+              <p className="py-10 text-center text-[13px] text-venflo-text-soft">No rule edits have been committed yet.</p>
+            ) : (
+              <>
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-left text-[11px] font-bold text-venflo-text-soft uppercase tracking-wider bg-[#FBFBFD] border-b border-venflo-border">
+                      <th className="px-4 py-2.5">Rule</th>
+                      <th className="px-4 py-2.5">Archived</th>
+                      <th className="px-4 py-2.5">Previous Value</th>
+                      <th className="px-4 py-2.5">Editor</th>
+                      <th className="px-4 py-2.5">Date</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pageSlice(historyRows, historyPage).map((row) => (
+                      <tr key={row.FrcV_ID} className="border-b border-venflo-border last:border-b-0">
+                        <td className="px-4 py-3 text-[12.5px] font-semibold text-venflo-gray-900">{row.Frcode_Title}</td>
+                        <td className="px-4 py-3">
+                          <span className="text-[12px] font-bold px-2 py-0.5 rounded-full bg-venflo-navy-tint text-venflo-blue">v{row.FrcV_Version}</span>
+                        </td>
+                        <td className="px-4 py-3 text-[12.5px] font-semibold tabular-nums text-venflo-gray-900">
+                          {row.FrcV_Value} {formatUnit(row)}
+                        </td>
+                        <td className="px-4 py-3 text-[12px] text-venflo-text-soft">{row.FrcV_EditorName}</td>
+                        <td className="px-4 py-3 text-[12px] text-venflo-text-soft whitespace-nowrap">
+                          {row.FrcV_UpdatedAt ? formatDateTime(row.FrcV_UpdatedAt, dtPrefs) : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <TablePagination page={historyPage} total={historyRows.length} onPageChange={setHistoryPage} />
+              </>
+            )}
             <div className="p-5 border-t border-venflo-border flex justify-end">
-              <button onClick={() => setShowHistoryModal(false)} className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC]">Close</button>
+              <button type="button" onClick={() => setShowHistoryModal(false)} className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC]">Close</button>
             </div>
           </div>
         </div>

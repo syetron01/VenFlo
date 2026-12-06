@@ -223,9 +223,7 @@ const adminSlice = createSlice({
       })
       .addCase(fetchLogs.fulfilled, (state, action) => {
         state.status = 'succeeded';
-        if (action.payload.length > 0) {
-          state.systemLogs = action.payload;
-        }
+        state.systemLogs = action.payload;
       })
       .addCase(fetchLogs.rejected, (state, action) => {
         state.status = 'failed';

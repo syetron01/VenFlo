@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 
@@ -43,21 +42,6 @@ function IconCalendar({ size = 18 }) {
   );
 }
 
-function IconGauge({ size = 18 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path
-        d="M4.5 16.5a8.5 8.5 0 1115 0"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-      />
-      <path d="M12 13l4-4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-      <circle cx="12" cy="13" r="1.5" fill="currentColor" />
-    </svg>
-  );
-}
-
 function StatusBadge({ usage }) {
   if (!usage) return null;
   if (!usage.configured) {
@@ -84,86 +68,20 @@ function StatusBadge({ usage }) {
   );
 }
 
-function QuotaProgress({ used, limit, label, unit }) {
-  const pct = Math.min(100, Math.round((used / limit) * 100));
-  const remaining = Math.max(0, limit - used);
-  const barTone =
-    pct >= 90 ? 'bg-venflo-red' : pct >= 75 ? 'bg-venflo-accent' : 'bg-venflo-blue';
-  const textTone =
-    pct >= 90 ? 'text-venflo-red' : pct >= 75 ? 'text-[#9A6700]' : 'text-venflo-blue-dark';
-
-  return (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between gap-2 text-[12px]">
-        <span className="font-medium text-venflo-gray-700">{label}</span>
-        <span className={`font-semibold tabular-nums ${textTone}`}>
-          {formatCount(remaining)} {unit} left
-        </span>
-      </div>
-      <div className="h-2 w-full overflow-hidden rounded-full bg-venflo-gray-100">
-        <div
-          className={`h-full rounded-full transition-all duration-300 ${barTone}`}
-          style={{ width: `${pct}%` }}
-        />
-      </div>
-      <div className="flex items-center justify-between text-[11px] tabular-nums text-venflo-text-soft">
-        <span>{formatCount(used)} / {formatCount(limit)} used</span>
-        <span>{pct}%</span>
-      </div>
-    </div>
-  );
-}
-
 export default function GeminiUsageCard({
   usage,
   status,
   error,
   onRefresh,
-  onSaveLimits,
   tourId = null,
 }) {
   const dtPrefs = useDateTimePrefs();
-  const [editingLimits, setEditingLimits] = useState(false);
-  const [dailyInput, setDailyInput] = useState('');
-  const [monthlyInput, setMonthlyInput] = useState('');
-  const [savingLimits, setSavingLimits] = useState(false);
-  const [saveLimitsError, setSaveLimitsError] = useState('');
 
   const loading = status === 'loading';
   const today = usage?.consumed?.today;
   const month = usage?.consumed?.month;
   const allTime = usage?.consumed?.allTime;
   const byFeature = usage?.consumed?.byFeatureMonth || [];
-  const dailyLimit = usage?.limits?.dailyRequests ?? null;
-  const monthlyLimit = usage?.limits?.monthlyTokens ?? null;
-  const hasAnyLimit = dailyLimit != null || monthlyLimit != null;
-
-  const openEditor = () => {
-    setDailyInput(dailyLimit != null ? String(dailyLimit) : '');
-    setMonthlyInput(monthlyLimit != null ? String(monthlyLimit) : '');
-    setSaveLimitsError('');
-    setEditingLimits(true);
-  };
-
-  const handleSave = async (e) => {
-    e.preventDefault();
-    if (!onSaveLimits) return;
-    const parsedDaily = dailyInput.trim() ? Math.max(0, parseInt(dailyInput, 10) || 0) : null;
-    const parsedMonthly = monthlyInput.trim() ? Math.max(0, parseInt(monthlyInput, 10) || 0) : null;
-    setSavingLimits(true);
-    setSaveLimitsError('');
-    try {
-      await onSaveLimits({
-        geminiDailyRequestLimit: parsedDaily && parsedDaily > 0 ? parsedDaily : null,
-        geminiMonthlyTokenLimit: parsedMonthly && parsedMonthly > 0 ? parsedMonthly : null,
-      });
-      setEditingLimits(false);
-    } catch (err) {
-      setSaveLimitsError(typeof err === 'string' ? err : err?.message || 'Failed to save quota limits.');
-    } finally {
-      setSavingLimits(false);
-    }
-  };
 
   return (
     <section aria-label="Gemini API Usage" className="space-y-3" data-tour={tourId || undefined}>
@@ -194,116 +112,38 @@ export default function GeminiUsageCard({
           </p>
         </div>
 
-        {(onSaveLimits || onRefresh) && (
+        {onRefresh && (
           <div className="flex items-center gap-2">
-            {onSaveLimits && (
-              <button
-                type="button"
-                onClick={() => (editingLimits ? setEditingLimits(false) : openEditor())}
-                className="inline-flex h-9 items-center rounded-lg border border-venflo-border bg-white px-3.5 text-[12px] font-semibold text-venflo-gray-700 transition-colors hover:bg-venflo-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue focus-visible:ring-offset-2"
-              >
-                {editingLimits ? 'Close' : hasAnyLimit ? 'Edit Limits' : 'Set Quota Limits'}
-              </button>
-            )}
-            {onRefresh && (
-              <button
-                type="button"
-                onClick={onRefresh}
-                disabled={loading}
-                aria-busy={loading}
-                className={`inline-flex h-9 items-center gap-2 rounded-lg px-4 text-[12px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue focus-visible:ring-offset-2 ${
-                  loading
-                    ? 'cursor-not-allowed bg-venflo-gray-200 text-venflo-gray-500'
-                    : 'bg-venflo-blue text-white hover:bg-venflo-blue-light active:bg-venflo-blue-dark'
-                }`}
-              >
-                {loading && (
-                  <span
-                    aria-hidden="true"
-                    className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current/30 border-t-current"
-                  />
-                )}
-                {loading ? 'Refreshing…' : 'Refresh'}
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={loading}
+              aria-busy={loading}
+              className={`inline-flex h-9 items-center gap-2 rounded-lg px-4 text-[12px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue focus-visible:ring-offset-2 ${
+                loading
+                  ? 'cursor-not-allowed bg-venflo-gray-200 text-venflo-gray-500'
+                  : 'bg-venflo-blue text-white hover:bg-venflo-blue-light active:bg-venflo-blue-dark'
+              }`}
+            >
+              {loading && (
+                <span
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current/30 border-t-current"
+                />
+              )}
+              {loading ? 'Refreshing…' : 'Refresh'}
+            </button>
           </div>
         )}
       </div>
-
-      {/* Inline quota configuration drawer */}
-      {editingLimits && (
-        <form
-          onSubmit={handleSave}
-          className="rounded-[16px] border border-venflo-border bg-white p-5"
-          style={{ boxShadow: CARD_SHADOW }}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <div>
-              <p className="text-[13.5px] font-bold text-venflo-blue-dark">Configure Quota Caps</p>
-              <p className="text-[12px] text-venflo-text-soft">
-                Set your Google AI Studio daily request or monthly token cap to track remaining budget. Leave blank to clear.
-              </p>
-            </div>
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:items-end">
-            <div>
-              <label className="mb-1 block font-['IBM_Plex_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.06em] text-venflo-gray-700">
-                Daily Request Limit
-              </label>
-              <input
-                type="number"
-                min="1"
-                placeholder="e.g. 1500"
-                value={dailyInput}
-                onChange={(e) => setDailyInput(e.target.value)}
-                className="w-full rounded-lg border border-venflo-border bg-white px-3 py-2 text-[13px] outline-none focus:border-venflo-blue"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block font-['IBM_Plex_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.06em] text-venflo-gray-700">
-                Monthly Token Limit
-              </label>
-              <input
-                type="number"
-                min="1"
-                placeholder="e.g. 1000000"
-                value={monthlyInput}
-                onChange={(e) => setMonthlyInput(e.target.value)}
-                className="w-full rounded-lg border border-venflo-border bg-white px-3 py-2 text-[13px] outline-none focus:border-venflo-blue"
-              />
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="submit"
-                disabled={savingLimits}
-                className="inline-flex h-9 items-center rounded-lg bg-venflo-blue px-4 text-[12px] font-semibold text-white hover:bg-venflo-blue-light disabled:opacity-60"
-              >
-                {savingLimits ? 'Saving…' : 'Save Limits'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setEditingLimits(false)}
-                className="inline-flex h-9 items-center rounded-lg border border-venflo-border px-3.5 text-[12px] font-semibold text-venflo-gray-700 hover:bg-venflo-gray-50"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-          {saveLimitsError && (
-            <p className="mt-3 text-[12px] font-medium text-venflo-red" role="alert">
-              {saveLimitsError}
-            </p>
-          )}
-        </form>
-      )}
 
       {error && !usage ? (
         <div className="rounded-[16px] border border-[#F3C9C9] bg-venflo-red-tint p-4 text-[13px] text-venflo-red">
           {error}
         </div>
       ) : !usage ? (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-          {[0, 1, 2].map((idx) => (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          {[0, 1].map((idx) => (
             <div
               key={idx}
               className="animate-pulse space-y-3 rounded-[20px] border border-venflo-border bg-white p-5"
@@ -319,7 +159,13 @@ export default function GeminiUsageCard({
           ))}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <div className="space-y-3">
+          {usage.rateLimitedRecently && (
+            <div className="rounded-lg border border-[#F3C9C9] bg-venflo-red-tint px-3.5 py-2.5 text-[12px] font-semibold text-venflo-red">
+              Quota exhausted (HTTP 429) in the last hour.
+            </div>
+          )}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           {/* Card 1: Consumed Today */}
           <div
             className="flex flex-col justify-between rounded-[20px] border border-venflo-border bg-white p-5"
@@ -414,83 +260,10 @@ export default function GeminiUsageCard({
               )}
             </div>
           </div>
-
-          {/* Card 3: Remaining Quota */}
-          <div
-            className="flex flex-col justify-between rounded-[20px] border border-venflo-border bg-white p-5"
-            style={{ boxShadow: CARD_SHADOW }}
-          >
-            <div>
-              <div className="flex items-center gap-3">
-                <span
-                  className={`flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg ${
-                    usage.rateLimitedRecently
-                      ? 'bg-venflo-red-tint text-venflo-red'
-                      : hasAnyLimit
-                        ? 'bg-venflo-green-tint text-venflo-green'
-                        : 'bg-venflo-gray-100 text-venflo-gray-700'
-                  }`}
-                >
-                  <IconGauge />
-                </span>
-                <div>
-                  <p className="font-['IBM_Plex_Mono'] text-[10px] font-semibold uppercase tracking-[0.06em] text-venflo-text-soft">
-                    Quota
-                  </p>
-                  <p className="text-[15px] font-bold text-venflo-blue-dark">Remaining Budget</p>
-                </div>
-              </div>
-
-              {usage.rateLimitedRecently && (
-                <div className="mt-3 rounded-lg border border-[#F3C9C9] bg-venflo-red-tint px-3 py-2 text-[12px] font-semibold text-venflo-red">
-                  Quota exhausted (HTTP 429) in the last hour.
-                </div>
-              )}
-
-              {hasAnyLimit ? (
-                <div className="mt-4 space-y-3">
-                  {dailyLimit != null && (
-                    <QuotaProgress
-                      used={today?.requests || 0}
-                      limit={dailyLimit}
-                      label="Daily Requests"
-                      unit="requests"
-                    />
-                  )}
-                  {monthlyLimit != null && (
-                    <QuotaProgress
-                      used={month?.totalTokens || 0}
-                      limit={monthlyLimit}
-                      label="Monthly Tokens"
-                      unit="tokens"
-                    />
-                  )}
-                </div>
-              ) : (
-                <div className="mt-4 rounded-xl border border-dashed border-venflo-border bg-venflo-gray-50/70 p-3.5">
-                  <p className="text-[12.5px] font-semibold text-venflo-blue-dark">
-                    No quota cap configured
-                  </p>
-                  <p className="mt-1 text-[11.5px] leading-relaxed text-venflo-text-soft">
-                    Google&apos;s API key does not expose remaining credits directly.
-                  </p>
-                  {onSaveLimits && (
-                    <button
-                      type="button"
-                      onClick={openEditor}
-                      className="mt-2.5 text-[12px] font-semibold text-venflo-blue hover:underline"
-                    >
-                      Configure Quota Cap →
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {error && (
-              <p className="mt-3 text-[11.5px] text-venflo-red">Refresh failed: {error}</p>
-            )}
           </div>
+          {error && (
+            <p className="text-[11.5px] text-venflo-red">Refresh failed: {error}</p>
+          )}
         </div>
       )}
     </section>

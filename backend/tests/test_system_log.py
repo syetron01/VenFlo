@@ -61,3 +61,17 @@ class TestWriteLog:
 
         assert db.added[0].SysLog_Subject is None
         assert db.added[0].SysLog_Source == 7
+
+    def test_system_event_allows_none_source(self):
+        db = FakeDB()
+        write_log(
+            db,
+            severity="critical",
+            module="API Server",
+            event="Unhandled server error",
+            detail="GET /projects (RuntimeError)",
+        )
+
+        assert db.added[0].SysLog_Source is None
+        assert db.added[0].SysLog_Module == "API Server"
+        assert db.added[0].SysLog_Severity == "critical"

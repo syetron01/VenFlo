@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from app.config import settings
+from app.system_log import write_system_log_standalone
 from app.venue_types import StructureValidationError
 
 
@@ -147,6 +148,23 @@ async def structure_validation_exception_handler(request: Request, exc: Structur
     return JSONResponse(
         status_code=422,
         content={"detail": exc.detail, "error_node_id": exc.error_node_id},
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+    client_ip = request.client.host if request.client else None
+    await write_system_log_standalone(
+        severity="critical",
+        module="API Server",
+        event="Unhandled server error",
+        detail=f"{request.method} {request.url.path} ({type(exc).__name__})",
+        ip=client_ip,
+    )
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error."},
     )
 
 

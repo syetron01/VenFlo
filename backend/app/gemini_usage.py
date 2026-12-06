@@ -78,6 +78,28 @@ async def record_gemini_usage(
                     GemU_DurationMs=max(0, int(duration_ms)),
                 )
             )
+            if status == "rate_limited" or http_status == 429:
+                from app.system_log import write_log
+
+                write_log(
+                    session,
+                    severity="critical",
+                    module="Gemini AI",
+                    event="Gemini API rate limit (HTTP 429)",
+                    detail=f"{feature}/{operation} ({model})",
+                    subject=resolved_user_id,
+                )
+            elif status != "success":
+                from app.system_log import write_log
+
+                write_log(
+                    session,
+                    severity="error",
+                    module="Gemini AI",
+                    event=f"Gemini API call failed ({status})",
+                    detail=f"{feature}/{operation} ({model})",
+                    subject=resolved_user_id,
+                )
             await session.commit()
     except Exception as exc:  # pragma: no cover - never break user calls on telemetry
         logger.debug("Could not record Gemini usage: %s", exc)

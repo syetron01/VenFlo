@@ -189,12 +189,13 @@ async def list_logs(
             SystemLog.SysLog_Source == user_id,
             SystemLog.SysLog_Subject == user_id,
         ))
+    now_utc = datetime.now(timezone.utc)
     if date_range == "today":
-        query = query.where(SystemLog.SysLog_Timestamp >= datetime.now().replace(hour=0, minute=0, second=0))
+        query = query.where(SystemLog.SysLog_Timestamp >= now_utc.replace(hour=0, minute=0, second=0, microsecond=0))
     elif date_range == "7d":
-        query = query.where(SystemLog.SysLog_Timestamp >= datetime.now() - timedelta(days=7))
+        query = query.where(SystemLog.SysLog_Timestamp >= now_utc - timedelta(days=7))
     elif date_range == "30d":
-        query = query.where(SystemLog.SysLog_Timestamp >= datetime.now() - timedelta(days=30))
+        query = query.where(SystemLog.SysLog_Timestamp >= now_utc - timedelta(days=30))
     result = await db.execute(query.order_by(SystemLog.SysLog_Timestamp.desc()).limit(200))
     logs = result.scalars().all()
     return [_log_to_response(l) for l in logs]
@@ -223,6 +224,13 @@ async def flush_logs(
     db: AsyncSession = Depends(get_db),
 ):
     await db.execute(delete(SystemLog))
+    write_log(
+        db,
+        severity="warning",
+        module="System Logs",
+        event="System logs flushed",
+        source=current_user.User_ID,
+    )
     await db.commit()
     return {"detail": "All system logs flushed."}
 
@@ -268,8 +276,19 @@ async def get_admin_settings(current_user: User = Depends(require_admin)):
 async def update_admin_settings(
     body: AdminSettingsBody,
     current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
 ):
     _admin_settings_store.update(body.settings)
+    changed_keys = ", ".join(sorted(body.settings.keys())) if body.settings else "none"
+    write_log(
+        db,
+        severity="info",
+        module="Admin Settings",
+        event="Admin settings updated",
+        source=current_user.User_ID,
+        detail=f"Keys: {changed_keys}",
+    )
+    await db.commit()
     return _admin_settings_store
 
 

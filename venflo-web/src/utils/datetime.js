@@ -20,8 +20,6 @@ export const TIMEZONE_OPTIONS = [
   { value: 'Asia/Manila', label: 'GMT+8 Manila / Cebu' },
   { value: 'Asia/Singapore', label: 'GMT+8 Singapore' },
   { value: 'Asia/Tokyo', label: 'GMT+9 Tokyo' },
-  { value: 'Europe/London', label: 'GMT+0 London' },
-  { value: 'America/New_York', label: 'GMT-5 New York' },
 ];
 
 export const DATE_FORMAT_OPTIONS = ['Mon D, YYYY', 'DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'];

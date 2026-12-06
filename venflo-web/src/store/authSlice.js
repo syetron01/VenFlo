@@ -63,6 +63,19 @@ export const loginUser = createAsyncThunk(
       if (err?.blockedInfo) {
         return rejectWithValue({ message: err.message, blockedInfo: err.blockedInfo });
       }
+      if (/account has been disabled|user-disabled/i.test(err?.message || '')) {
+        try {
+          const status = await authApi.blockStatus(email.trim());
+          if (status?.blocked && status?.block) {
+            return rejectWithValue({
+              message: status.block.message || err.message,
+              blockedInfo: status.block,
+            });
+          }
+        } catch {
+          // Fall back to original Firebase error message.
+        }
+      }
       return rejectWithValue(err.message);
     }
   }

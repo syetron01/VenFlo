@@ -132,10 +132,14 @@ async def update_user(
                   detail=" · ".join(detail_parts))
         fb_auth = get_firebase_auth_module()
         if fb_auth is not None:
-            def _sync_fb_status(uid: str, disabled: bool) -> None:
-                fb_auth.update_user(uid, disabled=disabled)
-                if disabled:
+            def _sync_fb_status(uid: str, is_blocked: bool) -> None:
+                if is_blocked:
+                    # Revoke active refresh tokens without setting disabled=True so
+                    # the backend's /auth/login can still return full suspension details
+                    # (reason, duration, notes) and auto-expire timed blocks.
                     fb_auth.revoke_refresh_tokens(uid)
+                else:
+                    fb_auth.update_user(uid, disabled=False)
 
             try:
                 await anyio.to_thread.run_sync(

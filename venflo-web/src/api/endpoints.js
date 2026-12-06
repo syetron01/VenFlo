@@ -29,6 +29,9 @@ export const authApi = {
       body: { id_token: idToken ?? null, firebase_uid: firebaseUid ?? null },
     }),
 
+  blockStatus: (email) =>
+    apiFetch('/auth/block-status', { method: 'POST', body: { email } }),
+
 
 
   register: ({ firstName, lastName, email, firebase_uid, idToken }) =>

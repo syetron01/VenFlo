@@ -158,6 +158,28 @@ async def register(
     return _user_to_response(user)
 
 
+class BlockStatusBody(BaseModel):
+    email: EmailStr
+
+
+@router.post("/block-status")
+async def get_block_status(
+    body: BlockStatusBody,
+    db: AsyncSession = Depends(get_db),
+):
+    """Return suspension details if the email belongs to a currently blocked account."""
+    result = await db.execute(
+        select(User).where(func.lower(User.User_Email) == str(body.email).strip().lower())
+    )
+    user = result.scalar_one_or_none()
+    if not user:
+        return {"blocked": False, "block": None}
+    blocked = await check_or_expire_block(user, db)
+    if blocked is None:
+        return {"blocked": False, "block": None}
+    return {"blocked": True, "block": blocked}
+
+
 # ---- Login ----
 @router.post("/login", response_model=DevLoginResponse)
 async def login(

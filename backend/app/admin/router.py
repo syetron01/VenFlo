@@ -43,6 +43,7 @@ class AdminUserUpdate(BaseModel):
     block_reason: str | None = None
     block_duration_hours: int | None = None
     block_notes: str | None = None
+    unblock_reason: str | None = None
 
 
 class AdminUserCreate(BaseModel):
@@ -125,6 +126,8 @@ async def update_user(
             user.User_BlockedAt = None
             user.User_BlockedUntil = None
             user.User_BlockedBy = None
+            if body.unblock_reason and body.unblock_reason.strip():
+                detail_parts.append(f"Note: {body.unblock_reason.strip()[:500]}")
 
         write_log(db, severity="warning" if body.User_Status in ("blocked", "flagged") else "info",
                   module="Manage Accounts", event=f"Account {verb} — '{user.User_Email}'",

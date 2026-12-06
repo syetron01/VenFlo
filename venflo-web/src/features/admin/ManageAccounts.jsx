@@ -27,6 +27,13 @@ const BLOCK_REASON_PRESETS = [
   'Pending compliance investigation',
 ];
 
+const UNBLOCK_REASON_PRESETS = [
+  'Appeal approved',
+  'Issue resolved',
+  'Blocked in error',
+  'Early reinstatement',
+];
+
 export default function ManageAccounts() {
   const dispatch = useDispatch();
   const { users, currentUser } = useSelector((state) => state.auth);
@@ -46,6 +53,9 @@ export default function ManageAccounts() {
   const [blockNotes, setBlockNotes] = useState('');
   const [blockError, setBlockError] = useState('');
   const [blocking, setBlocking] = useState(false);
+  const [unblockTargets, setUnblockTargets] = useState([]);
+  const [unblockReason, setUnblockReason] = useState('');
+  const [unblocking, setUnblocking] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [busyBulk, setBusyBulk] = useState(false);
 
@@ -54,13 +64,15 @@ export default function ManageAccounts() {
       if (e.key !== 'Escape') return;
       if (blockTargets.length > 0 && !blocking) {
         setBlockTargets([]);
+      } else if (unblockTargets.length > 0 && !unblocking) {
+        setUnblockTargets([]);
       } else if (auditUser) {
         setAuditUser(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [auditUser, blockTargets.length, blocking]);
+  }, [auditUser, blockTargets.length, blocking, unblockTargets.length, unblocking]);
 
   // Only Event Planner accounts are managed here.
   const plannerAccounts = users.filter(
@@ -181,6 +193,46 @@ export default function ManageAccounts() {
     }
   };
 
+  const openUnblockModal = (accounts) => {
+    const list = (Array.isArray(accounts) ? accounts : [accounts]).filter(Boolean);
+    if (list.length === 0) return;
+    setUnblockTargets(list);
+    setUnblockReason('');
+  };
+
+  const handleConfirmUnblock = async (e) => {
+    e.preventDefault();
+    if (unblocking || unblockTargets.length === 0) return;
+    setUnblocking(true);
+    try {
+      const payload = {
+        User_Status: 'active',
+        unblock_reason: unblockReason.trim() || null,
+      };
+      const results = await Promise.allSettled(
+        unblockTargets.map((u) =>
+          dispatch(updateUserAsync({ userId: u.User_ID, data: payload })).unwrap()
+        )
+      );
+      const ok = results.filter((r) => r.status === 'fulfilled').length;
+      const failed = results.length - ok;
+      if (ok > 0) {
+        toast.success(
+          ok === 1
+            ? `Unblocked ${unblockTargets[0].User_FirstName} ${unblockTargets[0].User_LastName}.`
+            : `Unblocked ${ok} accounts.`
+        );
+      }
+      if (failed > 0) {
+        toast.error(`${failed} account unblock${failed === 1 ? '' : 's'} failed.`);
+      }
+      setUnblockTargets([]);
+      setSelectedIds([]);
+    } finally {
+      setUnblocking(false);
+    }
+  };
+
   const handleBulkStatus = async (targetStatus) => {
     if (busyBulk || selectedIds.length === 0) return;
     if (targetStatus === 'blocked') {
@@ -194,10 +246,17 @@ export default function ManageAccounts() {
       openBlockModal(targets);
       return;
     }
-    const targets = selectedIds.filter((id) => {
-      const u = plannerAccounts.find((x) => x.User_ID === id);
-      return u && u.User_Status !== 'active';
-    });
+    const blockedSelected = selectedIds
+      .map((id) => plannerAccounts.find((x) => x.User_ID === id))
+      .filter((u) => u && u.User_Status === 'blocked');
+    const flaggedSelected = selectedIds
+      .map((id) => plannerAccounts.find((x) => x.User_ID === id))
+      .filter((u) => u && u.User_Status === 'flagged');
+    if (blockedSelected.length > 0 && flaggedSelected.length === 0) {
+      openUnblockModal(blockedSelected);
+      return;
+    }
+    const targets = [...blockedSelected, ...flaggedSelected].map((u) => u.User_ID);
     if (targets.length === 0) {
       setSelectedIds([]);
       return;
@@ -428,9 +487,7 @@ export default function ManageAccounts() {
                         {u.User_Status === 'blocked' ? (
                           <button
                             type="button"
-                            onClick={() =>
-                              handleUpdateUser(u.User_ID, { User_Status: 'active' }, 'Account unblocked.')
-                            }
+                            onClick={() => openUnblockModal(u)}
                             className="rounded-full bg-venflo-green-tint px-3 py-1 text-[11px] font-semibold text-venflo-green hover:underline"
                           >
                             Unblock
@@ -616,6 +673,128 @@ export default function ManageAccounts() {
                 className="rounded-lg bg-venflo-red px-4 py-2 text-[12px] font-bold text-white hover:opacity-90 disabled:opacity-50"
               >
                 {blocking ? 'Blocking...' : 'Confirm Block'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Unblock Account modal */}
+      {unblockTargets.length > 0 && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: 'rgba(14,23,64,0.55)' }}
+          onClick={() => { if (!unblocking) setUnblockTargets([]); }}
+        >
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="unblock-account-modal-title"
+            onSubmit={handleConfirmUnblock}
+            className="w-full max-w-[460px] overflow-hidden rounded-xl bg-white"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-venflo-border p-5">
+              <div>
+                <h3 id="unblock-account-modal-title" className="text-[15px] font-bold text-venflo-green">
+                  {unblockTargets.length === 1 ? 'Unblock Account' : `Unblock ${unblockTargets.length} Accounts`}
+                </h3>
+                <p className="mt-0.5 text-[12px] text-venflo-text-soft">
+                  {unblockTargets.length === 1
+                    ? `${unblockTargets[0].User_FirstName} ${unblockTargets[0].User_LastName} (${unblockTargets[0].User_Email})`
+                    : `${unblockTargets.length} suspended Event Planner accounts`}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close unblock modal"
+                disabled={unblocking}
+                onClick={() => setUnblockTargets([])}
+                className="text-venflo-text-soft hover:text-venflo-gray-900"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-4 p-5 text-[13px]">
+              {unblockTargets.length === 1 && (
+                <div className="rounded-xl border border-venflo-border bg-venflo-gray-50 p-3.5 space-y-2">
+                  <p className="font-['IBM_Plex_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.06em] text-venflo-text-soft">
+                    Current Suspension
+                  </p>
+                  <p className="font-semibold text-venflo-blue-dark">
+                    {unblockTargets[0].User_BlockReason || 'No reason recorded.'}
+                  </p>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11.5px] text-venflo-text-soft">
+                    <span>
+                      Duration:{' '}
+                      <strong className="text-venflo-gray-900">
+                        {unblockTargets[0].User_BlockedUntil
+                          ? `Until ${formatDateTime(unblockTargets[0].User_BlockedUntil, dtPrefs)}`
+                          : 'Permanent'}
+                      </strong>
+                    </span>
+                    {unblockTargets[0].User_BlockedAt && (
+                      <span>
+                        Blocked on:{' '}
+                        <strong className="text-venflo-gray-900">
+                          {formatDate(unblockTargets[0].User_BlockedAt, dtPrefs)}
+                        </strong>
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="unblock-reason-input"
+                  className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-venflo-text-soft"
+                >
+                  Reason for Lifting Suspension (Optional)
+                </label>
+                <div className="mb-2 flex flex-wrap gap-1.5">
+                  {UNBLOCK_REASON_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setUnblockReason(preset)}
+                      className="rounded-full border border-venflo-border bg-venflo-gray-50 px-2.5 py-1 text-[11px] font-medium text-venflo-gray-700 hover:bg-venflo-green-tint hover:text-venflo-green"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  id="unblock-reason-input"
+                  type="text"
+                  value={unblockReason}
+                  onChange={(e) => setUnblockReason(e.target.value)}
+                  placeholder="Optional note recorded in the account's audit trail..."
+                  className="w-full rounded-lg border border-venflo-border px-3.5 py-2.5 text-[13px] outline-none focus:border-venflo-green"
+                />
+              </div>
+
+              <p className="text-[12px] text-venflo-text-soft">
+                This account will immediately be able to sign in and access VenFlo again.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2.5 border-t border-venflo-border p-5">
+              <button
+                type="button"
+                disabled={unblocking}
+                onClick={() => setUnblockTargets([])}
+                className="rounded-lg border border-venflo-border px-4 py-2 text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={unblocking}
+                className="rounded-lg bg-venflo-green px-4 py-2 text-[12px] font-bold text-white hover:opacity-90 disabled:opacity-50"
+              >
+                {unblocking ? 'Unblocking...' : 'Confirm Unblock'}
               </button>
             </div>
           </form>

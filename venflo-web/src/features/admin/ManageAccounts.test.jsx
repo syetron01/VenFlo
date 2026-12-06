@@ -143,4 +143,35 @@ describe('ManageAccounts', () => {
       updateSpy.mockRestore();
     }
   });
+
+  it('opens Unblock Account modal and submits optional unblock reason', async () => {
+    const updateSpy = vi.spyOn(authSlice, 'updateUserAsync').mockReturnValue(() => {
+      const p = Promise.resolve();
+      p.unwrap = () => Promise.resolve();
+      return p;
+    });
+
+    try {
+      renderManageAccounts();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Unblock' }));
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(screen.getByText('Current Suspension')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Appeal approved' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm Unblock' }));
+
+      await waitFor(() => {
+        expect(updateSpy).toHaveBeenCalledWith({
+          userId: 4,
+          data: {
+            User_Status: 'active',
+            unblock_reason: 'Appeal approved',
+          },
+        });
+      });
+    } finally {
+      updateSpy.mockRestore();
+    }
+  });
 });

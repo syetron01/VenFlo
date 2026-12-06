@@ -9,12 +9,10 @@ import {
   fetchLogs,
   fetchPlatformHealth,
   fetchGeminiUsage,
-  updateAdminSettingsAsync,
 } from '../../store/adminSlice';
 import PlatformHealthOverview from './PlatformHealthOverview';
 import GeminiUsageCard from './GeminiUsageCard';
 import { countLogsFromToday, eventsTodayLabel } from '../../utils/adminMetrics';
-import { toast } from '../../utils/toast';
 
 function LivePill({ children, tone = 'green' }) {
   const tones = {
@@ -182,23 +180,12 @@ export default function AdminDashboard() {
         </div>
       </div>
 
-      {/* Gemini API Usage — consumed requests/tokens and optional remaining quota */}
+      {/* Gemini API Usage — consumed requests and tokens */}
       <GeminiUsageCard
         tourId="admin-gemini"
         usage={geminiUsage}
         status={geminiUsageStatus}
         error={geminiUsageError}
-        onSaveLimits={async (limits) => {
-          try {
-            await dispatch(updateAdminSettingsAsync(limits)).unwrap();
-            await dispatch(fetchGeminiUsage());
-            toast.success('Gemini quota limits updated.');
-          } catch (err) {
-            const msg = typeof err === 'string' ? err : err?.message || 'Failed to update quota limits.';
-            toast.error(msg);
-            throw err;
-          }
-        }}
       />
 
       {/* Recent Critical Logs */}

@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 
 from fastapi import HTTPException
 from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Asset, AssetPlacement, Project, ProjectVersion, VenueType
 from app.system_log import write_log

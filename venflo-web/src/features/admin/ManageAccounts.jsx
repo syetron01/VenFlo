@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
+import { useSearchParams } from 'react-router-dom';
 import { fetchUsers, updateUserAsync } from '../../store/authSlice';
 import { fetchUserLogs, fetchUserGeminiUsage } from '../../store/adminSlice';
 import { adminApi } from '../../api/endpoints';
@@ -15,7 +16,8 @@ export default function ManageAccounts() {
   const { users, currentUser } = useSelector((state) => state.auth);
   const { userLogs, userLogsStatus, userGeminiUsage, userGeminiUsageStatus } = useSelector((state) => state.admin);
   const dtPrefs = useDateTimePrefs();
-  const [search, setSearch] = useState('');
+  const [searchParams] = useSearchParams();
+  const [search, setSearch] = useState(() => searchParams.get('search') || '');
   const [statusFilter, setStatusFilter] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
   const [selectedIds, setSelectedIds] = useState([]);

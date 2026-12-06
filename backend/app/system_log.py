@@ -6,9 +6,13 @@ administrator blocking a planner shows up in the planner's trail even though
 the administrator is the source.
 """
 
+import logging
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import SystemLog
+
+logger = logging.getLogger("venflo.system_log")
 
 # How the dashboard presents each project creation path. The API receives the
 # short ids; the log reads as the planner saw it.
@@ -45,3 +49,33 @@ def write_log(
         SysLog_Subject=subject,
         SysLog_IPAddress=ip,
     ))
+
+
+async def write_system_log_standalone(
+    *,
+    severity: str,
+    module: str,
+    event: str,
+    source: int | None = None,
+    subject: int | None = None,
+    detail: str | None = None,
+    ip: str | None = None,
+) -> None:
+    """Persist a system log entry in an independent best-effort session."""
+    try:
+        from app.database import AsyncSessionLocal
+
+        async with AsyncSessionLocal() as session:
+            write_log(
+                session,
+                severity=severity,
+                module=module,
+                event=event,
+                source=source,
+                subject=subject,
+                detail=detail,
+                ip=ip,
+            )
+            await session.commit()
+    except Exception as exc:  # pragma: no cover - never break callers on logging
+        logger.debug("Could not persist standalone system log: %s", exc)

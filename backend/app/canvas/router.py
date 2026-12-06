@@ -26,6 +26,7 @@ from app.schemas import (
 from app.auth.middleware import get_current_user, require_admin, require_premium
 from app.canvas.arrange_worker import layout_snapshot, run_layout_calculation
 from app.ownership import get_owned_project
+from app.system_log import write_log
 from app.venue_types import (
     VenueTypeValidationError, duplicate_payload, validate_venue_type,
     StructureValidationError, _extract_error_node_id,
@@ -106,6 +107,14 @@ async def create_asset(
         Asset_CreatedBy=current_user.User_ID,
     )
     db.add(asset)
+    write_log(
+        db,
+        severity="info",
+        module="Display Management",
+        event=f"Asset created — '{asset.Asset_Name}'",
+        source=current_user.User_ID,
+        detail=f"Category: {asset.Asset_Category}, Size: {asset.Asset_Width}×{asset.Asset_Length}m",
+    )
     await db.commit()
     await db.refresh(asset)
     return _asset_to_response(asset)
@@ -124,6 +133,13 @@ async def update_asset(
         raise HTTPException(status_code=404, detail="Asset not found")
     for key, val in data.model_dump(exclude_unset=True).items():
         setattr(asset, key, val)
+    write_log(
+        db,
+        severity="info",
+        module="Display Management",
+        event=f"Asset updated — '{asset.Asset_Name}'",
+        source=current_user.User_ID,
+    )
     await db.commit()
     await db.refresh(asset)
     return _asset_to_response(asset)
@@ -142,7 +158,15 @@ async def delete_asset(
     in_use = await db.execute(select(AssetPlacement.AsstP_ID).where(AssetPlacement.Asset_ID == asset_id).limit(1))
     if in_use.scalar_one_or_none() is not None:
         raise HTTPException(status_code=409, detail="This asset is used in a project. Remove its placements before deleting it.")
+    asset_name = asset.Asset_Name
     await db.delete(asset)
+    write_log(
+        db,
+        severity="warning",
+        module="Display Management",
+        event=f"Asset deleted — '{asset_name}'",
+        source=current_user.User_ID,
+    )
     await db.commit()
 
 
@@ -233,6 +257,14 @@ async def create_venue_type(
         Vntyp_CreatedBy=current_user.User_ID,
     )
     db.add(vt)
+    write_log(
+        db,
+        severity="info",
+        module="Display Management",
+        event=f"Venue type created — '{vt.Vntyp_Name}'",
+        source=current_user.User_ID,
+        detail=f"Shape: {vt.Vntyp_Shape}, Max capacity: {vt.Vntyp_MaxCapacity}",
+    )
     await db.commit()
     await db.refresh(vt)
     return _venue_type_to_response(vt)
@@ -253,6 +285,13 @@ async def duplicate_venue_type(
     payload = duplicate_payload(source)
     clone = VenueType(**payload, Vntyp_CreatedBy=current_user.User_ID)
     db.add(clone)
+    write_log(
+        db,
+        severity="info",
+        module="Display Management",
+        event=f"Venue type duplicated — '{clone.Vntyp_Name}'",
+        source=current_user.User_ID,
+    )
     await db.commit()
     await db.refresh(clone)
     return _venue_type_to_response(clone)
@@ -293,6 +332,13 @@ async def update_venue_type(
     vt.Vntyp_StructuralData = structure
     vt.Vntyp_Shape = shape
     vt.Vntyp_MaxCapacity = capacity
+    write_log(
+        db,
+        severity="info",
+        module="Display Management",
+        event=f"Venue type updated — '{vt.Vntyp_Name}'",
+        source=current_user.User_ID,
+    )
     await db.commit()
     await db.refresh(vt)
     return _venue_type_to_response(vt)
@@ -309,7 +355,15 @@ async def delete_venue_type(
     vt = result.scalar_one_or_none()
     if not vt:
         raise HTTPException(status_code=404, detail="Venue type not found")
+    vt_name = vt.Vntyp_Name
     await db.delete(vt)
+    write_log(
+        db,
+        severity="warning",
+        module="Display Management",
+        event=f"Venue type deleted — '{vt_name}'",
+        source=current_user.User_ID,
+    )
     await db.commit()
 
 

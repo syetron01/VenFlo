@@ -21,6 +21,7 @@ from uuid import uuid4
 import anyio
 
 from app.simulation.storage import STORAGE_DIR
+from app.system_log import write_system_log_standalone
 
 logger = logging.getLogger("simulation.jobs")
 ACTIVE = ("queued", "running", "cancelling", "saving")
@@ -250,6 +251,13 @@ class JobManager:
                         await self._update(job_id, status="timed_out", finished_at=utc_now(), elapsed_s=elapsed,
                             error=f"Calculation exceeded {self.wall_seconds:g} seconds during {job['stage']}. "
                                   "The worker was stopped. Copy the simulation debug report for investigation.")
+                        await write_system_log_standalone(
+                            severity="error",
+                            module="Simulation",
+                            event="Simulation job timed out",
+                            detail=f"Project {project}, job {job_id}, stage {job['stage']} ({elapsed}s)",
+                            subject=owner,
+                        )
                         return
                     progress_path = directory / "progress.json"
                     if progress_path.exists():
@@ -265,6 +273,13 @@ class JobManager:
                     failure = await anyio.to_thread.run_sync(lambda: read_json(failure_path))
                     await self._update(job_id, status="failed", finished_at=utc_now(),
                                        error=failure["message"], failure=failure, elapsed_s=elapsed)
+                    await write_system_log_standalone(
+                        severity="error",
+                        module="Simulation",
+                        event="Simulation job failed",
+                        detail=f"Project {project}, job {job_id}: {str(failure.get('message') or '')[:180]}",
+                        subject=owner,
+                    )
                     return
                 if process.returncode != 0:
                     raise RuntimeError(f"Simulation worker exited with code {process.returncode}.")
@@ -299,11 +314,18 @@ class JobManager:
             await self._update(job_id, status="interrupted", finished_at=utc_now(),
                                error="The server stopped before this run finished. Start a new run.")
             raise
-        except Exception:
+        except Exception as exc:
             await self._stop(process)
             logger.exception("Simulation job %s failed", job_id)
             await self._update(job_id, status="failed", finished_at=utc_now(),
                                error="The simulation could not finish. Copy the debug report and check the server logs.")
+            await write_system_log_standalone(
+                severity="error",
+                module="Simulation",
+                event="Simulation job crashed",
+                detail=f"Project {project}, job {job_id} ({type(exc).__name__})",
+                subject=owner,
+            )
         finally:
             lease.cancel()
             with suppress(asyncio.CancelledError):

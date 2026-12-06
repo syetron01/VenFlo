@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { render, screen } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 import GeminiUsageCard from './GeminiUsageCard';
@@ -67,8 +67,8 @@ const BASE_USAGE = {
 };
 
 describe('GeminiUsageCard', () => {
-  it('displays consumed requests, tokens, and unavailable remaining notice when no limits are set', () => {
-    renderCard({ usage: BASE_USAGE, status: 'succeeded', error: null, onRefresh: vi.fn() });
+  it('displays consumed requests and tokens without quota budgeting UI', () => {
+    renderCard({ usage: BASE_USAGE, status: 'succeeded', error: null });
 
     expect(screen.getByText('Gemini API Usage')).toBeInTheDocument();
     expect(screen.getByText('gemini-3.7-flash')).toBeInTheDocument();
@@ -76,21 +76,9 @@ describe('GeminiUsageCard', () => {
     expect(screen.getByText('7')).toBeInTheDocument();
     expect(screen.getByText(/2,000 tokens/)).toBeInTheDocument();
     expect(screen.getByText('16.5k')).toBeInTheDocument();
-    expect(screen.getByText('No quota cap configured')).toBeInTheDocument();
     expect(screen.getByText('Assistant: 30')).toBeInTheDocument();
-  });
-
-  it('displays remaining requests and tokens when quota limits are configured', () => {
-    const withLimits = {
-      ...BASE_USAGE,
-      quotaSource: 'configured',
-      limits: { dailyRequests: 100, monthlyTokens: 50000 },
-      remaining: { dailyRequests: 93, monthlyTokens: 33500 },
-    };
-    renderCard({ usage: withLimits, status: 'succeeded', error: null, onRefresh: vi.fn() });
-
-    expect(screen.getByText('93 requests left')).toBeInTheDocument();
-    expect(screen.getByText('33,500 tokens left')).toBeInTheDocument();
+    expect(screen.queryByText('Remaining Budget')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /quota limits/i })).not.toBeInTheDocument();
   });
 
   it('shows Quota Reached badge when rateLimitedRecently is true', () => {
@@ -98,56 +86,15 @@ describe('GeminiUsageCard', () => {
       usage: { ...BASE_USAGE, rateLimitedRecently: true },
       status: 'succeeded',
       error: null,
-      onRefresh: vi.fn(),
     });
 
     expect(screen.getByText('Quota Reached (429)')).toBeInTheDocument();
     expect(screen.getByText('Quota exhausted (HTTP 429) in the last hour.')).toBeInTheDocument();
   });
 
-  it('allows saving quota limits from the inline editor', () => {
-    const onSaveLimits = vi.fn().mockResolvedValue(undefined);
-    renderCard({
-      usage: BASE_USAGE,
-      status: 'succeeded',
-      error: null,
-      onRefresh: vi.fn(),
-      onSaveLimits,
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: 'Set Quota Limits' }));
-    fireEvent.change(screen.getByPlaceholderText('e.g. 1500'), { target: { value: '500' } });
-    fireEvent.change(screen.getByPlaceholderText('e.g. 1000000'), { target: { value: '250000' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save Limits' }));
-
-    expect(onSaveLimits).toHaveBeenCalledWith({
-      geminiDailyRequestLimit: 500,
-      geminiMonthlyTokenLimit: 250000,
-    });
-  });
-
   it('omits the Refresh button when onRefresh is not provided', () => {
     renderCard({ usage: BASE_USAGE, status: 'succeeded', error: null });
 
     expect(screen.queryByRole('button', { name: /refresh/i })).not.toBeInTheDocument();
-  });
-
-  it('keeps the quota editor open and shows an error when saving fails', async () => {
-    const onSaveLimits = vi.fn().mockRejectedValue(new Error('Network down'));
-    renderCard({
-      usage: BASE_USAGE,
-      status: 'succeeded',
-      error: null,
-      onSaveLimits,
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: 'Set Quota Limits' }));
-    fireEvent.change(screen.getByPlaceholderText('e.g. 1500'), { target: { value: '500' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save Limits' }));
-
-    await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent('Network down');
-    });
-    expect(screen.getByRole('button', { name: 'Save Limits' })).toBeInTheDocument();
   });
 });

@@ -231,6 +231,14 @@ async def login(
     if not user:
         raise HTTPException(status_code=404, detail="Account not found. Please register first.")
     if user.User_Status == "blocked":
+        write_log(
+            db,
+            severity="warning",
+            module="Security",
+            event=f"Blocked login attempt — '{user.User_Email}'",
+            subject=user.User_ID,
+        )
+        await db.commit()
         raise HTTPException(status_code=403, detail="Account is blocked.")
 
     if user.User_Type == "admin":
@@ -268,10 +276,26 @@ async def dev_login(
     if not user:
         raise HTTPException(status_code=404, detail="Account not found. Please register first.")
     if user.User_Status == "blocked":
+        write_log(
+            db,
+            severity="warning",
+            module="Security",
+            event=f"Blocked login attempt — '{user.User_Email}'",
+            subject=user.User_ID,
+        )
+        await db.commit()
         raise HTTPException(status_code=403, detail="Account is blocked.")
 
     if user.User_Type == "admin":
         if not password_matches(body.password):
+            write_log(
+                db,
+                severity="warning",
+                module="Security",
+                event=f"Failed admin password — '{user.User_Email}'",
+                subject=user.User_ID,
+            )
+            await db.commit()
             raise HTTPException(status_code=401, detail="Incorrect email or password.")
         return DevLoginResponse(
             requires_2fa=True,
@@ -308,6 +332,14 @@ async def verify_time_code(
         )
 
     if body.code.strip() not in accepted_time_codes():
+        write_log(
+            db,
+            severity="warning",
+            module="Security",
+            event=f"Failed admin 2FA verification — '{user.User_Email}'",
+            subject=user.User_ID,
+        )
+        await db.commit()
         raise HTTPException(
             status_code=401,
             detail="That code is incorrect or has expired.",

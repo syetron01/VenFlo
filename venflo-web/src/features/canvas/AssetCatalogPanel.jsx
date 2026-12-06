@@ -22,6 +22,8 @@ function AssetCatalogPanel({
   assetSearch,
   onSearchChange,
   standardAssets,
+  isFree,
+  onProAssetClick,
   draggingPaletteAssetRef,
   lastDropSnapKeyRef,
   blankDragImageRef,
@@ -58,11 +60,18 @@ function AssetCatalogPanel({
             <div key={cat} className="mb-4">
               <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mt-3.5 mb-1.5">{cat}</p>
               <div className="grid grid-cols-2 gap-2">
-                {items.map((asset) => (
+                {items.map((asset) => {
+                  const locked = isFree && asset.Asset_IsPro;
+                  return (
                   <button
                     key={asset.Asset_ID}
                     draggable
                     onDragStart={(e) => {
+                      if (locked) {
+                        e.preventDefault();
+                        onProAssetClick?.(asset);
+                        return;
+                      }
                       draggingPaletteAssetRef.current = asset;
                       lastDropSnapKeyRef.current = null;
                       if (blankDragImageRef.current) {
@@ -72,14 +81,26 @@ function AssetCatalogPanel({
                       e.dataTransfer.effectAllowed = 'copy';
                     }}
                     onDragEnd={onDragEnd}
-                    onClick={() => onPlaceAsset(asset)}
-                    title={`Drag ${asset.Asset_Name} onto the plan, or click to place it in the centre`}
-                    className="border border-venflo-border rounded-lg p-2.5 flex flex-col items-center gap-1.5 cursor-grab active:cursor-grabbing text-center hover:border-venflo-blue hover:bg-venflo-navy-tint transition-colors focus-visible:ring-2 focus-visible:ring-venflo-blue outline-none"
+                    onClick={() => (locked ? onProAssetClick?.(asset) : onPlaceAsset(asset))}
+                    aria-label={locked ? `${asset.Asset_Name} — Pro asset, upgrade to place` : asset.Asset_Name}
+                    title={locked
+                      ? `${asset.Asset_Name} is a Pro asset. Upgrade to Premium to place it.`
+                      : `Drag ${asset.Asset_Name} onto the plan, or click to place it in the centre`}
+                    className="relative border border-venflo-border rounded-lg p-2.5 flex flex-col items-center gap-1.5 cursor-grab active:cursor-grabbing text-center hover:border-venflo-blue hover:bg-venflo-navy-tint transition-colors focus-visible:ring-2 focus-visible:ring-venflo-blue outline-none"
                   >
-                    <AssetThumbnail asset={asset} className="w-[32px] h-[32px]" />
-                    <span className="text-[10.5px] font-semibold leading-tight text-venflo-text">{asset.Asset_Name}</span>
+                    {asset.Asset_IsPro && (
+                      <span
+                        className="absolute right-1 top-1 rounded-full bg-venflo-accent px-1.5 py-[1px] font-['JetBrains_Mono'] text-[8.5px] font-bold uppercase tracking-[0.08em] text-venflo-blue-dark ring-1 ring-venflo-accent/60"
+                        aria-hidden="true"
+                      >
+                        Pro
+                      </span>
+                    )}
+                    <AssetThumbnail asset={asset} className={`w-[32px] h-[32px] ${locked ? 'opacity-55' : ''}`} />
+                    <span className={`text-[10.5px] font-semibold leading-tight ${locked ? 'text-venflo-text-soft' : 'text-venflo-text'}`}>{asset.Asset_Name}</span>
                   </button>
-                ))}
+                  );
+                })}
               </div>
             </div>
           ))}

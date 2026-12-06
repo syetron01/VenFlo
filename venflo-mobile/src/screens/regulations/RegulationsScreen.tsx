@@ -25,6 +25,7 @@ import {
   IconBookmark,
   IconCheck,
   IconChevronDown,
+  IconChevronRight,
   IconChevronUp,
   IconExport,
   IconFilter,
@@ -120,6 +121,8 @@ export default function RegulationsScreen({ navigation, route }: Props) {
   }, [articles, search, chapter]);
 
   const selectedProject = projects.find((p) => p.Proj_ID === projectId);
+  const pinnedArticles = visibleArticles.filter((a) => a.FrcA_IsPinned);
+  const restArticles = visibleArticles.filter((a) => !a.FrcA_IsPinned);
 
   const thresholdText = (article: FireCodeArticleOut): string | null => {
     if (article.FrcA_Threshold == null) return null;
@@ -360,7 +363,7 @@ export default function RegulationsScreen({ navigation, route }: Props) {
           </View>
 
           <FlatList
-            data={visibleArticles}
+            data={restArticles}
             keyExtractor={(a) => String(a.FrcA_ID)}
             contentContainerStyle={{
               paddingHorizontal: 20,
@@ -370,6 +373,7 @@ export default function RegulationsScreen({ navigation, route }: Props) {
               backgroundColor: PAGE_BG,
             }}
             ListHeaderComponent={
+              <View style={{ gap: 14 }}>
               <View style={{ backgroundColor: palette.blue, borderRadius: 18, padding: 16, gap: 12 }}>
                 <AppText variant="body-semibold" style={{ fontSize: 16, color: '#FFFFFF' }}>
                   Check a project against these rules
@@ -512,9 +516,70 @@ export default function RegulationsScreen({ navigation, route }: Props) {
                   </>
                 )}
               </View>
+
+              {pinnedArticles.length > 0 ? (
+                <View
+                  style={{
+                    backgroundColor: '#FFFFFF',
+                    borderRadius: 18,
+                    padding: 16,
+                    gap: 10,
+                    borderWidth: 1,
+                    borderColor: '#F0D9A8',
+                    shadowColor: '#0F172A',
+                    shadowOpacity: 0.06,
+                    shadowRadius: 2,
+                    shadowOffset: { width: 0, height: 1 },
+                    elevation: 1,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <IconBookmark size={16} color={palette.blue} />
+                      <AppText variant="body-semibold" style={{ fontSize: 14, color: TEXT_PRIMARY }}>
+                        Pinned
+                      </AppText>
+                    </View>
+                    <View style={{ backgroundColor: '#EEF1FB', borderRadius: 999, paddingVertical: 2, paddingHorizontal: 9 }}>
+                      <AppText variant="body-semibold" style={{ fontSize: 11, color: palette.blue }}>
+                        {pinnedArticles.length}
+                      </AppText>
+                    </View>
+                  </View>
+                  {pinnedArticles.map((item) => (
+                    <TouchableOpacity
+                      key={item.FrcA_ID}
+                      onPress={() => navigation.navigate('FireCodeArticle', { articleId: item.FrcA_ID, projectId })}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Open pinned ${item.FrcA_Title}`}
+                      style={{
+                        minHeight: 48,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 10,
+                        borderTopWidth: 1,
+                        borderTopColor: DIVIDER,
+                        paddingTop: 10,
+                      }}
+                    >
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <AppText variant="body-semibold" style={{ fontSize: 11, letterSpacing: 0.24, color: TEXT_SECONDARY }}>
+                          {item.FrcA_Section}
+                        </AppText>
+                        <AppText variant="body-semibold" numberOfLines={1} style={{ fontSize: 14, lineHeight: 19, color: TEXT_PRIMARY }}>
+                          {item.FrcA_Title}
+                        </AppText>
+                      </View>
+                      <IconChevronRight size={16} color={TEXT_SECONDARY} />
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              ) : null}
+              </View>
             }
             ListEmptyComponent={
-              articlesStatus === 'loading' ? null : (
+              articlesStatus === 'loading' || pinnedArticles.length > 0 ? null : (
                 <EmptyState
                   title="No references match"
                   body={articles.length === 0 ? 'Fire code references could not be loaded.' : 'Try a different search or chapter filter.'}

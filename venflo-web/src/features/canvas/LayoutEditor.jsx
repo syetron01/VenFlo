@@ -113,6 +113,7 @@ export default function LayoutEditor() {
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [showAssetNames, setShowAssetNames] = useState(false);
   const [showClearModal, setShowClearModal] = useState(false);
+  const [proUpsellAsset, setProUpsellAsset] = useState(null);
   const [showSaveVersion, setShowSaveVersion] = useState(false);
   const [showVersionHistory, setShowVersionHistory] = useState(false);
   const [versionToast, setVersionToast] = useState('');
@@ -232,10 +233,9 @@ export default function LayoutEditor() {
   }, [pickMode, rightTab, inspectorOpen, dispatch]);
   const turnSeq = useSelector((s) => s.assistant.turnSeq);
   const lastTurn = useSelector((s) => s.assistant.lastTurn);
-  // Pro Asset Library and the Layout Assistant are both premium. The API
-  // already filters Pro assets out for a free account; filtering again here
-  // keeps the palette correct if a stale list is still in the store from a
-  // session that was premium.
+  // Pro Asset Library and the Layout Assistant are both premium. Pro assets
+  // stay visible in the catalogue so a Free planner can see what the upgrade
+  // unlocks; clicking one opens the upgrade dialog instead of placing it.
   const isFree = currentUser?.User_Tier === 'free';
 
   /* ---- Blueprint state: resolved geometry (project custom > template > default) ----
@@ -857,6 +857,10 @@ export default function LayoutEditor() {
   /** Add an asset at a specific point in metres (from a drop), or centred. */
   const handleDropFromPalette = async (asset, atX, atY) => {
     if (historyBusyRef.current) return;
+    if (isFree && asset.Asset_IsPro) {
+      setProUpsellAsset(asset);
+      return;
+    }
     const resolved = resolveDropPlacement(asset, atX, atY);
     if (!resolved.valid) {
       setGeometryNotice('No clear space here—move nearby items or resize first.');
@@ -1770,10 +1774,9 @@ export default function LayoutEditor() {
     const query = assetSearch.toLowerCase();
     return assets.filter(
       (a) =>
-        (!isFree || !a.Asset_IsPro) &&
         (!query || a.Asset_Name.toLowerCase().includes(query) || a.Asset_Category.toLowerCase().includes(query))
     );
-  }, [assets, assetSearch, isFree]);
+  }, [assets, assetSearch]);
   const handleCloseLayers = useCallback(() => setLayersOpen(false), []);
   const handleToggleLayer = useCallback((name) => {
     setHiddenLayers((prev) => ({ ...prev, [name]: !prev[name] }));
@@ -1790,9 +1793,11 @@ export default function LayoutEditor() {
   catalogActionsRef.current = {
     onDragEnd: () => { draggingPaletteAssetRef.current = null; clearDropPreview(); },
     onPlaceAsset: (asset) => handleDropFromPalette(asset),
+    onProAssetClick: (asset) => setProUpsellAsset(asset),
   };
   const handleCatalogDragEnd = useCallback(() => catalogActionsRef.current?.onDragEnd(), []);
   const handleCatalogPlaceAsset = useCallback((asset) => catalogActionsRef.current?.onPlaceAsset(asset), []);
+  const handleCatalogProAsset = useCallback((asset) => catalogActionsRef.current?.onProAssetClick(asset), []);
   const scaleBar = getCanvasScale(zoom, canvasSize.w, SCALE);
 
   if (!project) {
@@ -2423,6 +2428,8 @@ export default function LayoutEditor() {
             assetSearch={assetSearch}
             onSearchChange={setAssetSearch}
             standardAssets={standardAssets}
+            isFree={isFree}
+            onProAssetClick={handleCatalogProAsset}
             draggingPaletteAssetRef={draggingPaletteAssetRef}
             lastDropSnapKeyRef={lastDropSnapKeyRef}
             blankDragImageRef={blankDragImageRef}
@@ -2636,6 +2643,49 @@ export default function LayoutEditor() {
           />
         </div>
       </DraggableFloatingWidget>
+
+      {/* ===== PRO ASSET UPGRADE MODAL ===== */}
+      {proUpsellAsset && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(19,32,87,0.45)' }}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pro-upsell-title"
+            data-testid="pro-asset-upgrade-modal"
+            className="w-full max-w-[400px] rounded-2xl bg-white p-6 shadow-[0_20px_50px_rgba(10,15,40,0.25)]"
+          >
+            <div className="mb-3.5 flex h-11 w-11 items-center justify-center rounded-full bg-venflo-accent/20">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9L12 3z" stroke="#9A5B00" strokeWidth="1.7" strokeLinejoin="round" />
+              </svg>
+            </div>
+            <h2 id="pro-upsell-title" className="text-[16px] font-bold text-venflo-gray-900">
+              Unlock Pro assets
+            </h2>
+            <p className="mt-2 text-[13px] leading-relaxed text-venflo-text-soft">
+              <strong className="font-semibold text-venflo-gray-800">{proUpsellAsset.Asset_Name}</strong>{' '}
+              is part of the Pro Asset Library. Upgrade to Premium to place it on this floor plan —
+              your current layout and compliance checks stay exactly as they are.
+            </p>
+            <div className="mt-5 flex flex-wrap justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setProUpsellAsset(null)}
+                className="rounded-lg border border-venflo-border bg-white px-3.5 py-2 text-xs font-semibold text-venflo-text hover:bg-[#F7F8FC]"
+              >
+                Not now
+              </button>
+              <Link
+                to="/planner/settings/billing"
+                onClick={() => setProUpsellAsset(null)}
+                className="rounded-lg bg-venflo-blue px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-venflo-blue-light"
+              >
+                Manage Billing
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ===== CLEAR CANVAS MODAL ===== */}
       {showClearModal && (

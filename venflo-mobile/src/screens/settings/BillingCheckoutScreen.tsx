@@ -332,8 +332,14 @@ export default function BillingCheckoutScreen() {
                   </AppText>
                 </View>
 
+                {plan.description ? (
+                  <AppText style={{ marginTop: 4, fontSize: 12.5, color: '#64748B' }}>
+                    {plan.description}
+                  </AppText>
+                ) : null}
+
                 <View className="mt-3 gap-1 border-t border-[#E2E8F0] pt-2.5">
-                  {plan.features.slice(0, 3).map((feat) => (
+                  {plan.features.map((feat) => (
                     <AppText key={feat} style={{ fontSize: 12.5, color: '#475569' }}>
                       ✓ {feat}
                     </AppText>
@@ -353,7 +359,51 @@ export default function BillingCheckoutScreen() {
 
       {/* STEP 2: PAYMENT METHOD & CREDENTIALS */}
       {step === 2 && (
-        <View className="rounded-2xl bg-white p-4 shadow-sm" style={{ gap: 14 }}>
+        <View style={{ gap: 14 }}>
+          {/* Order Summary — mirrors the web checkout's receipt panel. */}
+          <View className="rounded-2xl bg-white p-4 shadow-sm">
+            <View className="flex-row items-center justify-between">
+              <AppText variant="body-bold" style={{ fontSize: 15, color: '#0F172A' }}>
+                Order Summary
+              </AppText>
+              <TouchableOpacity onPress={() => setStep(1)}>
+                <AppText variant="body-semibold" style={{ fontSize: 12.5, color: palette.blue }}>
+                  Change plan
+                </AppText>
+              </TouchableOpacity>
+            </View>
+
+            <View className="mt-3 gap-2.5">
+              <View className="flex-row justify-between">
+                <AppText style={{ fontSize: 13, color: '#64748B' }}>Plan</AppText>
+                <AppText variant="body-semibold" style={{ fontSize: 13, color: '#0F172A' }}>
+                  {selectedPlan.name}
+                </AppText>
+              </View>
+              <View className="flex-row justify-between">
+                <AppText style={{ fontSize: 13, color: '#64748B' }}>Billing cycle</AppText>
+                <AppText variant="body-semibold" style={{ fontSize: 13, color: '#0F172A', textTransform: 'capitalize' }}>
+                  {selectedPlan.billing_cycle}
+                </AppText>
+              </View>
+              <View className="flex-row justify-between">
+                <AppText style={{ fontSize: 13, color: '#64748B' }}>Payment method</AppText>
+                <AppText variant="body-semibold" style={{ fontSize: 13, color: '#0F172A' }}>
+                  {methods.find((m) => m.id === selectedMethod)?.label || METHOD_SHORT[selectedMethod] || selectedMethod}
+                </AppText>
+              </View>
+              <View className="flex-row justify-between border-t border-[#E2E8F0] pt-2.5">
+                <AppText variant="body-semibold" style={{ fontSize: 13.5, color: '#0F172A' }}>
+                  Total due today
+                </AppText>
+                <AppText variant="body-bold" style={{ fontSize: 16, color: '#0F172A' }}>
+                  {formatPeso(selectedPlan.amount_centavos)}
+                </AppText>
+              </View>
+            </View>
+          </View>
+
+          <View className="rounded-2xl bg-white p-4 shadow-sm" style={{ gap: 14 }}>
           <View className="flex-row items-center justify-between">
             <AppText variant="body-bold" style={{ fontSize: 15, color: '#0F172A' }}>
               Payment Method
@@ -533,6 +583,7 @@ export default function BillingCheckoutScreen() {
               />
             </View>
           </View>
+        </View>
         </View>
       )}
 

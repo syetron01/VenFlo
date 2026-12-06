@@ -11,6 +11,7 @@ const TOKEN_KEY = 'venflo_token';
 const AUTH_MODE_KEY = 'venflo_auth_mode';
 
 export const OFFLINE_MESSAGE = 'No internet connection. Please check your network and try again.';
+export const SERVER_UNREACHABLE_MESSAGE = 'Unable to reach the VenFlo backend server. The service may be down or restarting.';
 
 const networkListeners = new Set();
 let networkOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -55,6 +56,16 @@ function createOfflineError(cause) {
   return error;
 }
 
+function createServerUnreachableError(cause) {
+  const error = new Error(SERVER_UNREACHABLE_MESSAGE);
+  error.isOffline = false;
+  error.isServerUnreachable = true;
+  error.code = 'SERVER_UNREACHABLE';
+  error.status = 503;
+  if (cause) error.cause = cause;
+  return error;
+}
+
 async function performFetch(url, init) {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     setNetworkOffline(true);
@@ -68,8 +79,12 @@ async function performFetch(url, init) {
     if (error?.name === 'AbortError' || error?.name === 'TimeoutError') {
       throw error;
     }
-    setNetworkOffline(true);
-    throw createOfflineError(error);
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setNetworkOffline(true);
+      throw createOfflineError(error);
+    }
+    setNetworkOffline(false);
+    throw createServerUnreachableError(error);
   }
 }
 
@@ -212,7 +227,11 @@ export async function apiFetch(path, options = {}) {
   }
 
   if (!response.ok) {
-    const detail = data?.detail || `Request failed with status ${response.status}`;
+    const isGatewayDown = response.status === 502 || response.status === 503 || response.status === 504;
+    const detail = data?.detail
+      || (isGatewayDown
+        ? `Backend service is currently unavailable (HTTP ${response.status}).`
+        : `Request failed with status ${response.status}`);
     const error = new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
     error.status = response.status;
     error.data = data;

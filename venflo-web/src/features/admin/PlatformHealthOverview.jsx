@@ -205,6 +205,21 @@ export default function PlatformHealthOverview({ report, status, error, onRefres
   const hasReport = Boolean(report);
   const refreshFailed = status === 'failed' && hasReport;
   const stale = hasReport && !refreshFailed && isStale(report, now);
+  const isOfflineFailure = Boolean(error && /no internet connection/i.test(error));
+
+  const displayedChecks = hasReport
+    ? report.checks.map((check) => {
+        if (refreshFailed && !isOfflineFailure && check.id === 'api') {
+          return {
+            ...check,
+            status: 'unavailable',
+            durationMs: 0,
+            message: error || 'The backend API could not be reached.',
+          };
+        }
+        return check;
+      })
+    : [];
 
   const hasFreshError = Boolean(error) && !hasReport;
   const buttonLabel = loading ? 'Checking…' : (refreshFailed || hasFreshError ? 'Retry' : 'Refresh');
@@ -306,7 +321,7 @@ export default function PlatformHealthOverview({ report, status, error, onRefres
       {/* Check cards */}
       {hasReport && (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
-          {report.checks.map((check) => (
+          {displayedChecks.map((check) => (
             <CheckCard key={check.id} check={check} />
           ))}
         </div>

@@ -6,20 +6,23 @@ Prefix: /admin — all guarded with require_admin.
 import json
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, update, delete, or_
 from app.models import User, SystemLog, FireCodeRule, FireCodeRuleVersion
 from app.auth.middleware import get_current_user, get_firebase_auth_module, require_admin
+from app.auth.security import read_session
 from app.config import settings
 from app.gemini_usage import get_gemini_usage_summary, get_user_gemini_usage_summary
 from app.notifications.service import notify_regulatory_update
 from app.platform_health import run_platform_health_checks
 from app.system_log import write_log
 from app.realtime import rules_watchers
-from database import get_db
+from database import AsyncSessionLocal, get_db
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+_health_bearer = HTTPBearer(auto_error=False)
 
 
 # ========================================================================
@@ -295,11 +298,30 @@ async def update_admin_settings(
 # ========================================================================
 # PLATFORM HEALTH (admin diagnostics)
 # ========================================================================
+async def _require_admin_for_health(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_health_bearer),
+) -> int:
+    """Verify admin access for /admin/health without requiring PostgreSQL.
+
+    Signed 2FA admin session JWTs are verified in memory so /admin/health can
+    still return a structured report (with Database=unavailable) when the
+    database itself is unreachable.
+    """
+    if credentials is None or not credentials.credentials:
+        raise HTTPException(status_code=401, detail="Not authenticated.")
+    session_uid = read_session(credentials.credentials)
+    if session_uid is not None:
+        return session_uid
+    async with AsyncSessionLocal() as db:
+        user = await get_current_user(credentials=credentials, db=db)
+        await require_admin(current_user=user)
+        return user.User_ID
+
+
 @router.get("/health")
 async def platform_health(
     response: Response,
-    current_user: User = Depends(require_admin),
-    db: AsyncSession = Depends(get_db),
+    _admin_id: int = Depends(_require_admin_for_health),
 ):
     """Detailed, read-only platform health for the System Command Center.
 
@@ -308,7 +330,8 @@ async def platform_health(
     degraded/unavailable results instead of treating them as request errors.
     """
     response.headers["Cache-Control"] = "no-store"
-    return await run_platform_health_checks(db)
+    async with AsyncSessionLocal() as db:
+        return await run_platform_health_checks(db)
 
 
 @router.get("/users/{user_id}/gemini-usage")

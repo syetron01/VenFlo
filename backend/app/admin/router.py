@@ -13,7 +13,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, update, delete, or_
 from typing import Literal
-from app.models import User, SystemLog, FireCodeRule, FireCodeRuleVersion, FireCodeSourceVerification
+from app.models import User, SystemLog, FireCodeRule, FireCodeRuleVersion, FireCodeSourceVerification, FireCodeArticle
 from app.auth.middleware import (
     build_blocked_payload,
     get_current_user,
@@ -43,8 +43,8 @@ class RuleCreateBody(BaseModel):
     section: str = Field(..., min_length=2, max_length=100)
     category: str = Field(..., min_length=2, max_length=100)
     metric: str
-    value: float = Field(..., gt=0, allow_inf_nan=False)
-    compliance_level: Literal["mandatory", "advisory"] = "mandatory"
+    value: float = Field(..., gt=0, le=999999, allow_inf_nan=False)
+    compliance_level: Literal["mandatory", "advisory", "recommended"] = "mandatory"
     description: str | None = None
     occupancy_class: str | None = None
 
@@ -65,16 +65,30 @@ async def create_custom_rule(
     if not spec:
         raise HTTPException(status_code=422, detail=f"Unsupported rule metric: {body.metric}")
 
+    title = body.title.strip()
+    section = body.section.strip()
+    category = body.category.strip()
+    if len(title) < 2 or len(section) < 2 or len(category) < 2:
+        raise HTTPException(status_code=422, detail="Title, section, and category must each be at least 2 characters.")
+
+    # FireCodeRule and FireCodeArticle enforce CHECK constraints for operators
+    # ('>=', '<=', '=', '>', '<') and levels ('mandatory', 'recommended').
+    db_operator = None if spec["operator"] == "info" else spec["operator"]
+    db_compliance_level = (
+        "recommended" if body.compliance_level in ("advisory", "recommended") else "mandatory"
+    )
+    desc_text = (body.description or spec["description"]).strip()
+
     rule = FireCodeRule(
-        Frcode_Title=body.title.strip(),
-        Frcode_Section=body.section.strip(),
-        Frcode_Category=body.category.strip(),
+        Frcode_Title=title,
+        Frcode_Section=section,
+        Frcode_Category=category,
         Frcode_Metric=body.metric,
         Frcode_Value=float(body.value),
         Frcode_Unit=spec["unit"],
-        Frcode_Operator=spec["operator"],
-        Frcode_Description=(body.description or spec["description"]).strip(),
-        Frcode_ComplianceLevel=body.compliance_level,
+        Frcode_Operator=db_operator,
+        Frcode_Description=desc_text,
+        Frcode_ComplianceLevel=db_compliance_level,
         Frcode_Version=1,
         Frcode_UpdatedBy=current_user.User_ID,
         Frcode_UpdatedAt=datetime.now(timezone.utc),
@@ -83,6 +97,24 @@ async def create_custom_rule(
     )
     db.add(rule)
     await db.flush()
+    db.add(FireCodeArticle(
+        Frcode_ID=rule.Frcode_ID,
+        FrcA_Chapter=rule.Frcode_Category,
+        FrcA_Section=rule.Frcode_Section,
+        FrcA_Title=rule.Frcode_Title,
+        FrcA_PlainText=desc_text,
+        FrcA_Compliance=db_compliance_level,
+        FrcA_RuleTag="Checklist" if rule.Frcode_Metric == "Advisory_Checklist" else "Custom Rule",
+        FrcA_Metric=None if rule.Frcode_Metric == "Advisory_Checklist" else rule.Frcode_Metric,
+        FrcA_Why=desc_text,
+        FrcA_HowChecked=(
+            "Manual inspection item — VenFlo does not evaluate this automatically."
+            if rule.Frcode_Metric == "Advisory_Checklist"
+            else spec["description"]
+        ),
+        FrcA_Verification="confirmed" if db_compliance_level == "mandatory" else "design-rule",
+        FrcA_Order=200,
+    ))
     write_log(
         db,
         severity="warning",
@@ -93,7 +125,14 @@ async def create_custom_rule(
     )
     await notify_regulatory_update(
         db,
-        [f"{rule.Frcode_Title}: added ({rule.Frcode_Value} {rule.Frcode_Unit or ''})"],
+        [{
+            "rule_id": rule.Frcode_ID,
+            "title": rule.Frcode_Title,
+            "unit": None if rule.Frcode_Metric == "Advisory_Checklist" else rule.Frcode_Unit,
+            "old": None,
+            "new": float(rule.Frcode_Value),
+            "action": "added",
+        }],
     )
     await db.commit()
     await db.refresh(rule)
@@ -129,12 +168,24 @@ async def deactivate_custom_rule(
     rule.Frcode_IsActive = False
     rule.Frcode_UpdatedBy = current_user.User_ID
     rule.Frcode_UpdatedAt = datetime.now(timezone.utc)
+    await db.execute(delete(FireCodeArticle).where(FireCodeArticle.Frcode_ID == rule_id))
     write_log(
         db,
         severity="warning",
         module="Fire Code Module",
         event=f"Custom fire code rule '{rule.Frcode_Title}' deactivated",
         source=current_user.User_ID,
+    )
+    await notify_regulatory_update(
+        db,
+        [{
+            "rule_id": rule.Frcode_ID,
+            "title": rule.Frcode_Title,
+            "unit": rule.Frcode_Unit,
+            "old": float(rule.Frcode_Value),
+            "new": None,
+            "action": "removed",
+        }],
     )
     await db.commit()
     await rules_watchers.changed()

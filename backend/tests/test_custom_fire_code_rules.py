@@ -1,15 +1,21 @@
 """Rigorous tests for declarative custom Fire Code rules and engine evaluation."""
 
+import asyncio
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 from pydantic import ValidationError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.admin.router import RuleCreateBody  # noqa: E402
+from app.admin.router import (  # noqa: E402
+    RuleCreateBody,
+    create_custom_rule,
+    deactivate_custom_rule,
+)
 from app.compliance.custom_rules import (  # noqa: E402
     BUILTIN_METRICS,
     CUSTOM_METRIC_KEYS,
@@ -17,6 +23,8 @@ from app.compliance.custom_rules import (  # noqa: E402
     evaluate_custom_rules,
 )
 from app.compliance.router import evaluate_layout  # noqa: E402
+from app.kb.router import list_articles  # noqa: E402
+from app.models import FireCodeArticle, FireCodeRule, Notification, SystemLog  # noqa: E402
 from app.venue_geometry import structural_floor  # noqa: E402
 
 
@@ -217,3 +225,182 @@ class TestEndToEndLayoutEvaluation:
         assert len(custom_v) == 1
         assert summary["obstructions"] >= 1
         assert any(c["metric"] == "Min_Exit_Count" and c["status"] == "fail" for c in summary["checks"])
+
+
+class _RouteFakeResult:
+    def __init__(self, rows):
+        self._rows = list(rows)
+
+    def scalars(self):
+        return self
+
+    def all(self):
+        return list(self._rows)
+
+    def scalar_one_or_none(self):
+        return self._rows[0] if self._rows else None
+
+
+class _RouteFakeDB:
+    def __init__(self, *, planners=None, rule=None, articles=None):
+        self.planners = list(planners or [])
+        self.rule = rule
+        self.articles = list(articles or [])
+        self.added = []
+        self.executed = []
+        self.committed = False
+
+    def add(self, obj):
+        if isinstance(obj, FireCodeRule) and getattr(obj, "Frcode_ID", None) is None:
+            obj.Frcode_ID = 777
+        self.added.append(obj)
+
+    async def flush(self):
+        return None
+
+    async def refresh(self, _obj):
+        return None
+
+    async def commit(self):
+        self.committed = True
+
+    async def execute(self, stmt):
+        self.executed.append(stmt)
+        text = str(stmt)
+        if "DELETE" in text.upper():
+            return _RouteFakeResult([])
+        if "FROM firecodearticle" in text or "FireCodeArticle" in repr(stmt):
+            return _RouteFakeResult(self.articles)
+        if "FROM firecoderule" in text:
+            return _RouteFakeResult([self.rule] if self.rule else [])
+        return _RouteFakeResult(self.planners)
+
+
+class TestAdminCustomRuleEndpoints:
+    def test_create_custom_rule_notifies_planners_and_creates_article(self, monkeypatch):
+        monkeypatch.setattr("app.admin.router.rules_watchers.changed", lambda: _async_noop())
+        planner = SimpleNamespace(User_ID=25, User_Status="active", User_Type="planner")
+        admin = SimpleNamespace(User_ID=1, User_Type="admin")
+        db = _RouteFakeDB(planners=[planner])
+
+        res = asyncio.run(create_custom_rule(
+            RuleCreateBody(
+                title="Minimum Multiple Assembly Exits (Live Test)",
+                section="RA 9514 RIRR 2019 § 10.2.5.2.H",
+                category="Egress",
+                metric="Min_Exit_Count",
+                value=3,
+                compliance_level="advisory",
+                description="Live test rule",
+            ),
+            current_user=admin,
+            db=db,
+        ))
+
+        assert res["Frcode_ID"] == 777
+        assert res["Frcode_ComplianceLevel"] == "recommended"
+        assert db.committed is True
+
+        rules = [o for o in db.added if isinstance(o, FireCodeRule)]
+        articles = [o for o in db.added if isinstance(o, FireCodeArticle)]
+        logs = [o for o in db.added if isinstance(o, SystemLog)]
+        notifs = [o for o in db.added if isinstance(o, Notification)]
+        assert len(rules) == 1
+        assert rules[0].Frcode_Operator == ">="
+        assert rules[0].Frcode_ComplianceLevel == "recommended"
+        assert len(articles) == 1
+        assert articles[0].FrcA_Metric == "Min_Exit_Count"
+        assert articles[0].FrcA_Compliance == "recommended"
+        assert len(logs) == 1
+        assert len(notifs) == 1
+        assert "added (3 count)" in notifs[0].Notif_Message
+
+    def test_create_advisory_checklist_satisfies_postgres_constraints(self, monkeypatch):
+        monkeypatch.setattr("app.admin.router.rules_watchers.changed", lambda: _async_noop())
+        admin = SimpleNamespace(User_ID=1, User_Type="admin")
+        db = _RouteFakeDB(planners=[SimpleNamespace(User_ID=25)])
+
+        res = asyncio.run(create_custom_rule(
+            RuleCreateBody(
+                title="Post-Event Fire Watch Log",
+                section="RA 9514 § 10.2.9",
+                category="Fire Systems",
+                metric="Advisory_Checklist",
+                value=1,
+                compliance_level="advisory",
+            ),
+            current_user=admin,
+            db=db,
+        ))
+
+        assert res["Frcode_Operator"] is None
+        assert res["Frcode_ComplianceLevel"] == "recommended"
+        article = next(o for o in db.added if isinstance(o, FireCodeArticle))
+        assert article.FrcA_Metric is None
+
+    def test_deactivate_custom_rule_cleans_up_and_blocks_builtin(self, monkeypatch):
+        monkeypatch.setattr("app.admin.router.rules_watchers.changed", lambda: _async_noop())
+        admin = SimpleNamespace(User_ID=1, User_Type="admin")
+
+        custom_rule = FireCodeRule(
+            Frcode_ID=88,
+            Frcode_Title="Custom Test",
+            Frcode_Metric="Min_Exit_Count",
+            Frcode_Value=3.0,
+            Frcode_Unit="count",
+            Frcode_IsActive=True,
+            Frcode_UpdatedBy=1,
+        )
+        db = _RouteFakeDB(planners=[SimpleNamespace(User_ID=25)], rule=custom_rule)
+        asyncio.run(deactivate_custom_rule(88, current_user=admin, db=db))
+        assert custom_rule.Frcode_IsActive is False
+        assert db.committed is True
+        notifs = [o for o in db.added if isinstance(o, Notification)]
+        assert len(notifs) == 1
+        assert "removed" in notifs[0].Notif_Message
+
+        builtin_rule = FireCodeRule(
+            Frcode_ID=1,
+            Frcode_Title="Exit Width",
+            Frcode_Metric="Exit_Width_Min",
+            Frcode_Value=0.91,
+            Frcode_IsActive=True,
+            Frcode_UpdatedBy=1,
+        )
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(deactivate_custom_rule(1, current_user=admin, db=_RouteFakeDB(rule=builtin_rule)))
+        assert exc.value.status_code == 400
+
+    def test_kb_articles_excludes_deactivated_custom_rules(self):
+        active_article = SimpleNamespace(
+            FrcA_ID=1,
+            Frcode_ID=10,
+            FrcA_Chapter="Egress",
+            FrcA_Section="§10.2.1",
+            FrcA_Title="Active Rule",
+            FrcA_PlainText="Desc",
+            FrcA_Compliance="mandatory",
+            FrcA_RuleTag="Custom Rule",
+            FrcA_IsPinned=False,
+            FrcA_Metric="Min_Exit_Count",
+            FrcA_Why="Desc",
+            FrcA_HowChecked="Desc",
+            FrcA_Verification="confirmed",
+            FrcA_SourceUrl=None,
+            FrcA_Order=200,
+            rule=SimpleNamespace(Frcode_IsActive=True, Frcode_Value=3, Frcode_Unit="count", Frcode_Operator=">=", Frcode_Version=1),
+        )
+        inactive_article = SimpleNamespace(**{**active_article.__dict__, "FrcA_ID": 2, "FrcA_Title": "Deactivated Rule"})
+        inactive_article.rule = SimpleNamespace(Frcode_IsActive=False, Frcode_Value=3, Frcode_Unit="count", Frcode_Operator=">=", Frcode_Version=1)
+
+        out = asyncio.run(list_articles(
+            search=None,
+            chapter=None,
+            current_user=SimpleNamespace(User_ID=25),
+            db=_RouteFakeDB(articles=[active_article, inactive_article]),
+        ))
+        assert [a["FrcA_Title"] for a in out] == ["Active Rule"]
+
+
+async def _async_noop():
+    return None

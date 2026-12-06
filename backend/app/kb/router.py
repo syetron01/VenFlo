@@ -108,7 +108,11 @@ async def list_articles(
     result = await db.execute(
         query.order_by(FireCodeArticle.FrcA_Order, FireCodeArticle.FrcA_Title)
     )
-    return [_article_to_response(a) for a in result.scalars().all()]
+    return [
+        _article_to_response(a)
+        for a in result.scalars().all()
+        if not (a.rule is not None and not a.rule.Frcode_IsActive)
+    ]
 
 
 @router.put("/articles/{article_id}/pin", response_model=FireCodeArticleOut)

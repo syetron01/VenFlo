@@ -135,8 +135,15 @@ def _fmt(value) -> str:
     return f"{float(value):g}"
 
 
-def format_change(change: dict) -> str:
+def format_change(change: dict | str) -> str:
+    if isinstance(change, str):
+        return change
     unit = f" {change['unit']}" if change.get("unit") else ""
+    action = change.get("action")
+    if action == "added" or (change.get("old") is None and change.get("new") is not None):
+        return f"{change['title']}: added ({_fmt(change['new'])}{unit})"
+    if action == "removed" or (change.get("new") is None and change.get("old") is not None):
+        return f"{change['title']}: removed"
     return (f"{change['title']} {_fmt(change['old'])}{unit} "
             f"→ {_fmt(change['new'])}{unit}")
 

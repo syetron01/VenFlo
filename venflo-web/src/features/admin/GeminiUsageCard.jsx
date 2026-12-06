@@ -127,6 +127,7 @@ export default function GeminiUsageCard({
   const [dailyInput, setDailyInput] = useState('');
   const [monthlyInput, setMonthlyInput] = useState('');
   const [savingLimits, setSavingLimits] = useState(false);
+  const [saveLimitsError, setSaveLimitsError] = useState('');
 
   const loading = status === 'loading';
   const today = usage?.consumed?.today;
@@ -140,6 +141,7 @@ export default function GeminiUsageCard({
   const openEditor = () => {
     setDailyInput(dailyLimit != null ? String(dailyLimit) : '');
     setMonthlyInput(monthlyLimit != null ? String(monthlyLimit) : '');
+    setSaveLimitsError('');
     setEditingLimits(true);
   };
 
@@ -149,12 +151,15 @@ export default function GeminiUsageCard({
     const parsedDaily = dailyInput.trim() ? Math.max(0, parseInt(dailyInput, 10) || 0) : null;
     const parsedMonthly = monthlyInput.trim() ? Math.max(0, parseInt(monthlyInput, 10) || 0) : null;
     setSavingLimits(true);
+    setSaveLimitsError('');
     try {
       await onSaveLimits({
         geminiDailyRequestLimit: parsedDaily && parsedDaily > 0 ? parsedDaily : null,
         geminiMonthlyTokenLimit: parsedMonthly && parsedMonthly > 0 ? parsedMonthly : null,
       });
       setEditingLimits(false);
+    } catch (err) {
+      setSaveLimitsError(typeof err === 'string' ? err : err?.message || 'Failed to save quota limits.');
     } finally {
       setSavingLimits(false);
     }
@@ -189,36 +194,40 @@ export default function GeminiUsageCard({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          {onSaveLimits && (
-            <button
-              type="button"
-              onClick={() => (editingLimits ? setEditingLimits(false) : openEditor())}
-              className="inline-flex h-9 items-center rounded-lg border border-venflo-border bg-white px-3.5 text-[12px] font-semibold text-venflo-gray-700 transition-colors hover:bg-venflo-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue focus-visible:ring-offset-2"
-            >
-              {editingLimits ? 'Close' : hasAnyLimit ? 'Edit Limits' : 'Set Quota Limits'}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={loading}
-            aria-busy={loading}
-            className={`inline-flex h-9 items-center gap-2 rounded-lg px-4 text-[12px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue focus-visible:ring-offset-2 ${
-              loading
-                ? 'cursor-not-allowed bg-venflo-gray-200 text-venflo-gray-500'
-                : 'bg-venflo-blue text-white hover:bg-venflo-blue-light active:bg-venflo-blue-dark'
-            }`}
-          >
-            {loading && (
-              <span
-                aria-hidden="true"
-                className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current/30 border-t-current"
-              />
+        {(onSaveLimits || onRefresh) && (
+          <div className="flex items-center gap-2">
+            {onSaveLimits && (
+              <button
+                type="button"
+                onClick={() => (editingLimits ? setEditingLimits(false) : openEditor())}
+                className="inline-flex h-9 items-center rounded-lg border border-venflo-border bg-white px-3.5 text-[12px] font-semibold text-venflo-gray-700 transition-colors hover:bg-venflo-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue focus-visible:ring-offset-2"
+              >
+                {editingLimits ? 'Close' : hasAnyLimit ? 'Edit Limits' : 'Set Quota Limits'}
+              </button>
             )}
-            {loading ? 'Refreshing…' : 'Refresh'}
-          </button>
-        </div>
+            {onRefresh && (
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={loading}
+                aria-busy={loading}
+                className={`inline-flex h-9 items-center gap-2 rounded-lg px-4 text-[12px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue focus-visible:ring-offset-2 ${
+                  loading
+                    ? 'cursor-not-allowed bg-venflo-gray-200 text-venflo-gray-500'
+                    : 'bg-venflo-blue text-white hover:bg-venflo-blue-light active:bg-venflo-blue-dark'
+                }`}
+              >
+                {loading && (
+                  <span
+                    aria-hidden="true"
+                    className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current/30 border-t-current"
+                  />
+                )}
+                {loading ? 'Refreshing…' : 'Refresh'}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Inline quota configuration drawer */}
@@ -280,6 +289,11 @@ export default function GeminiUsageCard({
               </button>
             </div>
           </div>
+          {saveLimitsError && (
+            <p className="mt-3 text-[12px] font-medium text-venflo-red" role="alert">
+              {saveLimitsError}
+            </p>
+          )}
         </form>
       )}
 

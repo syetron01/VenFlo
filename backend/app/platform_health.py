@@ -1,20 +1,20 @@
 """Read-only platform health probes for the admin diagnostics screen.
 
-Three real probes run per request:
+Four real probes run per request:
 
-  1. ``api``             — event-loop scheduling delay (``asyncio.sleep(0)`` round trip).
-  2. ``database``        — a read-only ``SELECT 1`` on the request's session.
-  3. ``fire_code_rules`` — active Fire Code rules grouped by category.
+  1. ``api``             — Backend (DigitalOcean) event-loop scheduling delay.
+  2. ``frontend``        — Frontend (Vercel) HTTP reachability when FRONTEND_URL is set.
+  3. ``database``        — Database (Supabase) read-only ``SELECT 1`` on the session.
+  4. ``fire_code_rules`` — active Fire Code rules grouped by category.
 
 Status meanings:
 
   healthy      Every probe completed and passed. No action needed.
   degraded     The platform is serving and the database responds, but a non-critical
-               capability is impaired: no active Fire Code rules are loaded, or the
-               rules probe failed or timed out. Compliance checking cannot be trusted
-               against the current rule set.
-  unavailable  A critical dependency failed or timed out: API responsiveness or database
-               connectivity. Project, layout, and compliance operations cannot be trusted.
+               capability is impaired: no active Fire Code rules are loaded, the
+               frontend probe degraded, or a provider reports a major incident.
+  unavailable  A critical dependency failed or timed out: API responsiveness,
+               frontend reachability (when configured), or database connectivity.
 
 The API probe runs inside the API process, so it proves the current request is being
 served and measures event-loop responsiveness. It cannot detect a dead worker that is
@@ -38,25 +38,35 @@ import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 
+import httpx
 from sqlalchemy import func, select, text
 
+from app.config import settings
 from app.models import FireCodeRule
 
 logger = logging.getLogger("venflo.platform_health")
 
-# Worst-case total is 18 s (2 + 8 + 8). The web client waits 20 s for
+# Worst-case total is 18 s (2 + 4 + 6 + 6). The web client waits 20 s for
 # /admin/health (PLATFORM_HEALTH_CLIENT_TIMEOUT_MS in venflo-web), so a
-# slow-but-successful run is never aborted mid-probe. Render (Singapore) talks
-# to the Supabase Tokyo pooler, so the database probes allow for a cold
-# connection. Keep this budget in step with the client constant.
+# slow-but-successful run is never aborted mid-probe.
 DEFAULT_TIMEOUTS: dict[str, float] = {
     "api": 2.0,
-    "database": 8.0,
-    "fire_code_rules": 8.0,
+    "frontend": 4.0,
+    "database": 6.0,
+    "fire_code_rules": 6.0,
 }
 
 API_LAG_DEGRADED_MS = 250.0
 API_LAG_UNAVAILABLE_MS = 1000.0
+FRONTEND_SLOW_MS = 2500.0
+
+PROVIDER_STATUS_URLS: dict[str, str] = {
+    "DigitalOcean": "https://status.digitalocean.com/api/v2/status.json",
+    "Vercel": "https://www.vercel-status.com/api/v2/status.json",
+    "Supabase": "https://status.supabase.com/api/v2/status.json",
+}
+PROVIDER_STATUS_TTL_S = 60.0
+_provider_status_cache: dict[str, tuple[float, dict | None]] = {}
 
 NOT_MEASURED: list[dict[str, str]] = [
     {
@@ -110,9 +120,94 @@ def classify_api_lag(lag_ms: float) -> tuple[str, str]:
     return "healthy", f"Requests are being served; event loop responded in {lag_ms:.1f} ms."
 
 
+def detect_backend_provider() -> str:
+    return settings.BACKEND_HOST_PROVIDER.strip() or "DigitalOcean"
+
+
+def detect_frontend_provider() -> str:
+    return settings.FRONTEND_HOST_PROVIDER.strip() or "Vercel"
+
+
+def detect_database_provider() -> str:
+    explicit = settings.DATABASE_HOST_PROVIDER.strip()
+    if explicit:
+        return explicit
+    if "supabase" in (settings.DATABASE_URL or "").lower():
+        return "Supabase"
+    return "PostgreSQL"
+
+
+async def fetch_provider_status(provider: str) -> dict | None:
+    """Best-effort cached lookup of a provider's public Statuspage v2 JSON feed."""
+    if not settings.ENABLE_PROVIDER_STATUS_FEEDS:
+        return None
+    url = PROVIDER_STATUS_URLS.get(provider)
+    if not url:
+        return None
+
+    now = time.monotonic()
+    cached = _provider_status_cache.get(provider)
+    if cached and (now - cached[0]) < PROVIDER_STATUS_TTL_S:
+        return cached[1]
+
+    result: dict | None = None
+    try:
+        async with httpx.AsyncClient(timeout=2.0, follow_redirects=True) as client:
+            resp = await client.get(url)
+            if resp.status_code == 200:
+                payload = resp.json()
+                status_block = payload.get("status") if isinstance(payload, dict) else None
+                if isinstance(status_block, dict):
+                    result = {
+                        "indicator": str(status_block.get("indicator") or "none"),
+                        "description": str(status_block.get("description") or "All Systems Operational"),
+                    }
+    except Exception:
+        logger.debug("Provider status feed %r unavailable", provider, exc_info=True)
+        result = None
+
+    _provider_status_cache[provider] = (now, result)
+    return result
+
+
 async def check_api() -> ProbeResult:
     status, message = classify_api_lag(await measure_event_loop_lag_ms())
     return status, message, None
+
+
+async def check_frontend(frontend_url: str | None = None) -> ProbeResult:
+    target = (frontend_url if frontend_url is not None else settings.FRONTEND_URL).strip()
+    provider = detect_frontend_provider()
+    if not target:
+        return (
+            "healthy",
+            f"No FRONTEND_URL configured; set FRONTEND_URL to probe the {provider} app.",
+            {"provider": provider, "configured": False},
+        )
+
+    started = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=3.5, follow_redirects=True) as client:
+            resp = await client.head(target)
+            if resp.status_code == 405:
+                resp = await client.get(target)
+    except httpx.TimeoutException:
+        return "unavailable", f"{provider} frontend did not respond in time.", {"provider": provider, "configured": True}
+    except Exception:
+        logger.exception("Frontend probe failed")
+        return "unavailable", f"Could not reach the {provider} frontend.", {"provider": provider, "configured": True}
+
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    details = {
+        "provider": provider,
+        "configured": True,
+        "httpStatus": resp.status_code,
+    }
+    if resp.status_code >= 500 or resp.status_code >= 400:
+        return "degraded", f"{provider} frontend returned HTTP {resp.status_code}.", details
+    if elapsed_ms >= FRONTEND_SLOW_MS:
+        return "degraded", f"{provider} frontend responded slowly ({elapsed_ms:.0f} ms).", details
+    return "healthy", f"{provider} frontend is online (HTTP {resp.status_code}).", details
 
 
 async def check_database(db) -> ProbeResult:
@@ -196,13 +291,35 @@ async def run_check(
     return entry
 
 
+def _attach_provider_metadata(
+    entry: dict,
+    provider: str,
+    provider_status: dict | None,
+    extra: dict | None = None,
+) -> None:
+    details = dict(entry.get("details") or {})
+    details.setdefault("provider", provider)
+    if extra:
+        for key, value in extra.items():
+            if value:
+                details.setdefault(key, value)
+    if provider_status:
+        details["providerStatus"] = provider_status
+        indicator = provider_status.get("indicator")
+        if entry["status"] == "healthy" and indicator in ("major", "critical"):
+            entry["status"] = "degraded"
+            desc = provider_status.get("description") or "Provider incident reported"
+            entry["message"] = f"{entry['message']} ({provider}: {desc})"
+    entry["details"] = details
+
+
 async def run_platform_health_checks(
     db,
     *,
     timeouts: dict[str, float] | None = None,
     probes: dict[str, Callable[[], object]] | None = None,
 ) -> dict:
-    """Run the three probes and build the admin health report.
+    """Run the four probes and build the admin health report.
 
     ``probes`` overrides individual probes (used by tests); ``timeouts`` overrides the
     defaults per check id.
@@ -210,13 +327,36 @@ async def run_platform_health_checks(
     resolved_timeouts = {**DEFAULT_TIMEOUTS, **(timeouts or {})}
     overrides = probes or {}
 
-    api_check = await run_check(
+    backend_provider = detect_backend_provider()
+    frontend_provider = detect_frontend_provider()
+    database_provider = detect_database_provider()
+
+    api_task = run_check(
         "api",
         "API Availability",
         overrides.get("api", check_api),
         timeout=resolved_timeouts["api"],
         failure_status="unavailable",
     )
+    frontend_task = run_check(
+        "frontend",
+        "Frontend Availability",
+        overrides.get("frontend", check_frontend),
+        timeout=resolved_timeouts["frontend"],
+        failure_status="unavailable",
+    )
+
+    if overrides:
+        api_check, frontend_check = await asyncio.gather(api_task, frontend_task)
+        backend_feed = frontend_feed = database_feed = None
+    else:
+        api_check, frontend_check, backend_feed, frontend_feed, database_feed = await asyncio.gather(
+            api_task,
+            frontend_task,
+            fetch_provider_status(backend_provider),
+            fetch_provider_status(frontend_provider),
+            fetch_provider_status(database_provider),
+        )
 
     database_probe = overrides.get("database") or (lambda: check_database(db))
     database_check = await run_check(
@@ -248,7 +388,16 @@ async def run_platform_health_checks(
             failure_status="degraded",
         )
 
-    checks = [api_check, database_check, rules_check]
+    _attach_provider_metadata(
+        api_check,
+        backend_provider,
+        backend_feed,
+        {"region": settings.BACKEND_HOST_REGION.strip()},
+    )
+    _attach_provider_metadata(frontend_check, frontend_provider, frontend_feed)
+    _attach_provider_metadata(database_check, database_provider, database_feed)
+
+    checks = [api_check, frontend_check, database_check, rules_check]
     return {
         "status": derive_overall(checks),
         "checkedAt": _now_iso(),

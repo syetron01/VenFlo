@@ -10,11 +10,28 @@ import {
 } from '../../components/icons/Icons';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
-import { healthTone, isStale, summaryText } from '../../utils/platformHealth';
-import { checkImpact, checkSentence, checkStatusWord, checkTitle } from './healthPresentation';
+import { formatDuration, healthTone, isStale, summaryText } from '../../utils/platformHealth';
+import {
+  checkImpact,
+  checkProvider,
+  checkProviderNotice,
+  checkSentence,
+  checkStatusWord,
+  checkTitle,
+} from './healthPresentation';
+
+function IconGlobe({ size = 20 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.6" />
+      <path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 010 18M12 3a14 14 0 000 18" stroke="currentColor" strokeWidth="1.5" />
+    </svg>
+  );
+}
 
 const CHECK_ICONS = {
   api: IconMonitor,
+  frontend: IconGlobe,
   database: IconDatabase,
   fire_code_rules: IconFireExtinguisher,
 };
@@ -40,20 +57,41 @@ function CheckCard({ check }) {
   const tone = healthTone(check.status);
   const CardIcon = CHECK_ICONS[check.id] || IconMonitor;
   const impact = checkImpact(check);
+  const provider = checkProvider(check);
+  const providerNotice = checkProviderNotice(check);
 
   return (
     <div className="flex flex-col rounded-[20px] border border-venflo-border bg-white p-5 shadow-[0_1px_2px_rgba(15,40,100,0.04),0_8px_24px_rgba(15,40,100,0.04)]">
-      <div className="flex items-center gap-3">
-        <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-venflo-gray-100 text-venflo-gray-700">
-          <CardIcon size={20} />
-        </span>
-        <p className="text-[15px] font-bold text-venflo-blue-dark">{checkTitle(check)}</p>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-venflo-gray-100 text-venflo-gray-700">
+            <CardIcon size={20} />
+          </span>
+          <p className="text-[15px] font-bold text-venflo-blue-dark truncate">{checkTitle(check)}</p>
+        </div>
+        {provider && (
+          <span className="flex-shrink-0 rounded-md border border-venflo-border bg-venflo-gray-50 px-2 py-0.5 font-['IBM_Plex_Mono'] text-[10.5px] font-medium text-venflo-gray-700">
+            {provider}
+          </span>
+        )}
       </div>
-      <div className="flex items-center gap-2 mt-4">
-        <StatusIcon status={check.status} />
-        <p className={`text-[13px] font-semibold ${TONE_TEXT[tone]}`}>{checkStatusWord(check)}</p>
+      <div className="flex items-center justify-between gap-2 mt-4">
+        <div className="flex items-center gap-2">
+          <StatusIcon status={check.status} />
+          <p className={`text-[13px] font-semibold ${TONE_TEXT[tone]}`}>{checkStatusWord(check)}</p>
+        </div>
+        {typeof check.durationMs === 'number' && check.durationMs > 0 && (
+          <span className="font-['IBM_Plex_Mono'] text-[11px] text-venflo-text-soft tabular-nums">
+            {formatDuration(check.durationMs)}
+          </span>
+        )}
       </div>
       <p className="mt-2 flex-1 text-[12.5px] leading-relaxed text-venflo-gray-700">{checkSentence(check)}</p>
+      {providerNotice && (
+        <p className="mt-2 rounded-lg bg-venflo-accent-light/70 px-2.5 py-1.5 text-[11.5px] font-medium text-[#8A5A00]">
+          Provider status: {providerNotice.description}
+        </p>
+      )}
       {impact && (
         <div className="mt-3 pt-3 border-t border-venflo-border">
           <p className="text-[12px] text-venflo-gray-700 leading-relaxed">{impact.copy}</p>
@@ -128,7 +166,7 @@ export default function PlatformHealthOverview({ report, status, error, onRefres
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
           <h2 className="text-[20px] font-bold text-venflo-blue-dark" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>Platform Health</h2>
-          <p className="text-[12.5px] text-venflo-text-soft mt-1">Admin-only, read-only checks of the API, database, and Fire Code rule loading.</p>
+          <p className="text-[12.5px] text-venflo-text-soft mt-1">Admin-only, read-only checks of the DigitalOcean backend, Vercel frontend, Supabase database, and Fire Code rule loading.</p>
         </div>
         {onRefresh && (
           <button
@@ -198,7 +236,7 @@ export default function PlatformHealthOverview({ report, status, error, onRefres
 
       {/* Check cards */}
       {hasReport && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
           {report.checks.map((check) => (
             <CheckCard key={check.id} check={check} />
           ))}
@@ -206,7 +244,8 @@ export default function PlatformHealthOverview({ report, status, error, onRefres
       )}
 
       {loading && !hasReport && !hasFreshError && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+          <SkeletonCard />
           <SkeletonCard />
           <SkeletonCard />
           <SkeletonCard />

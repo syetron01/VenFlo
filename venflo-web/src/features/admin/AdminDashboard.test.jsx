@@ -1,16 +1,20 @@
-import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 import { MemoryRouter } from 'react-router-dom';
 import AdminDashboard from './AdminDashboard';
+import * as adminSlice from '../../store/adminSlice';
+import * as authSlice from '../../store/authSlice';
+import * as complianceSlice from '../../store/complianceSlice';
 
 const HEALTH_REPORT = {
   status: 'healthy',
   checkedAt: new Date().toISOString(),
   checks: [
-    { id: 'api', label: 'API Availability', status: 'healthy', durationMs: 1, message: 'Requests are being served.' },
-    { id: 'database', label: 'Database Connectivity', status: 'healthy', durationMs: 2, message: 'Read-only ping succeeded.' },
+    { id: 'api', label: 'API Availability', status: 'healthy', durationMs: 1, message: 'Requests are being served.', details: { provider: 'DigitalOcean' } },
+    { id: 'frontend', label: 'Frontend Availability', status: 'healthy', durationMs: 12, message: 'Vercel frontend is online (HTTP 200).', details: { provider: 'Vercel' } },
+    { id: 'database', label: 'Database Connectivity', status: 'healthy', durationMs: 2, message: 'Read-only ping succeeded.', details: { provider: 'Supabase' } },
     { id: 'fire_code_rules', label: 'Fire Code Rule Loading', status: 'healthy', durationMs: 3, message: '8 active rules loaded.', details: { activeRuleCount: 8 } },
   ],
   notMeasured: [],
@@ -81,5 +85,48 @@ describe('AdminDashboard labels', () => {
 
     expect(screen.getByText('Needs review')).toBeInTheDocument();
     expect(screen.queryByText('Clear')).not.toBeInTheDocument();
+  });
+
+  it('renders only one Refresh button for all dashboard sections and refreshes everything on click', async () => {
+    const healthSpy = vi.spyOn(adminSlice, 'fetchPlatformHealth').mockReturnValue({ type: 'test/health' });
+    const geminiSpy = vi.spyOn(adminSlice, 'fetchGeminiUsage').mockReturnValue({ type: 'test/gemini' });
+    const logsSpy = vi.spyOn(adminSlice, 'fetchLogs').mockReturnValue({ type: 'test/logs' });
+    const usersSpy = vi.spyOn(authSlice, 'fetchUsers').mockReturnValue({ type: 'test/users' });
+    const rulesSpy = vi.spyOn(complianceSlice, 'fetchRules').mockReturnValue({ type: 'test/rules' });
+
+    try {
+      renderDashboard();
+
+      const refreshButtons = screen.getAllByRole('button', { name: /refresh/i });
+      expect(refreshButtons).toHaveLength(1);
+
+      fireEvent.click(refreshButtons[0]);
+
+      await waitFor(() => {
+        expect(healthSpy).toHaveBeenCalledTimes(1);
+        expect(geminiSpy).toHaveBeenCalledTimes(1);
+        expect(logsSpy).toHaveBeenCalledTimes(1);
+        expect(usersSpy).toHaveBeenCalledTimes(1);
+        expect(rulesSpy).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      healthSpy.mockRestore();
+      geminiSpy.mockRestore();
+      logsSpy.mockRestore();
+      usersSpy.mockRestore();
+      rulesSpy.mockRestore();
+    }
+  });
+
+  it('opens and closes the Log Details modal with Escape', () => {
+    renderDashboard({
+      systemLogs: [log(1, 'critical', new Date().toISOString(), 'Server Panic')],
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'View Details' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

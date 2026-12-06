@@ -7,20 +7,23 @@
  */
 
 const CHECK_TITLES = {
-  api: 'API',
+  api: 'Backend',
+  frontend: 'Frontend',
   database: 'Database',
   fire_code_rules: 'Fire Code Rules',
 };
 
 const HEALTHY_WORDS = {
   api: 'Reachable',
+  frontend: 'Online',
   database: 'Connected',
   fire_code_rules: 'Ready',
 };
 
 const HEALTHY_SENTENCES = {
-  api: 'The API is responding to requests.',
-  database: 'The API can read from the platform database.',
+  api: 'The backend API is responding to requests.',
+  frontend: 'The web frontend is online and serving requests.',
+  database: 'The backend can read from the platform database.',
 };
 
 export function checkTitle(check) {
@@ -36,6 +39,9 @@ export function checkStatusWord(check) {
 
 export function checkSentence(check) {
   if (check.status !== 'healthy') return check.message;
+  if (check.id === 'frontend' && check.details?.configured === false) {
+    return check.message;
+  }
   if (check.id === 'fire_code_rules') {
     const count = check.details?.activeRuleCount;
     if (typeof count === 'number') {
@@ -46,9 +52,30 @@ export function checkSentence(check) {
   return HEALTHY_SENTENCES[check.id] || check.message;
 }
 
+export function checkProvider(check) {
+  const provider = check.details?.provider;
+  if (!provider) return null;
+  const region = check.details?.region;
+  return region ? `${provider} · ${region}` : provider;
+}
+
+export function checkProviderNotice(check) {
+  const ps = check.details?.providerStatus;
+  if (!ps || !ps.indicator || ps.indicator === 'none') return null;
+  return {
+    indicator: ps.indicator,
+    description: ps.description || 'Provider incident reported',
+  };
+}
+
 const IMPACTS = {
   api: {
-    copy: 'Admin and planner requests may fail or slow down until the API responds.',
+    copy: 'Admin and planner requests may fail or slow down until the backend responds.',
+    to: '/admin/logs',
+    linkLabel: 'Check System Logs',
+  },
+  frontend: {
+    copy: 'Planners and admins may be unable to load the web app until the frontend responds.',
     to: '/admin/logs',
     linkLabel: 'Check System Logs',
   },

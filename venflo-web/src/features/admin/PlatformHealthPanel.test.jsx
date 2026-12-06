@@ -18,6 +18,15 @@ const HEALTHY_CHECKS = [
     status: 'healthy',
     durationMs: 0.8,
     message: 'Requests are being served; event loop responded in 0.8 ms.',
+    details: { provider: 'DigitalOcean' },
+  },
+  {
+    id: 'frontend',
+    label: 'Frontend Availability',
+    status: 'healthy',
+    durationMs: 18.0,
+    message: 'Vercel frontend is online (HTTP 200).',
+    details: { provider: 'Vercel' },
   },
   {
     id: 'database',
@@ -25,6 +34,7 @@ const HEALTHY_CHECKS = [
     status: 'healthy',
     durationMs: 7.2,
     message: 'Read-only ping (SELECT 1) succeeded.',
+    details: { provider: 'Supabase' },
   },
   {
     id: 'fire_code_rules',
@@ -64,8 +74,12 @@ describe('PlatformHealthPanel — diagnostics detail', () => {
 
     expect(screen.getByRole('button', { name: /run diagnostics/i })).toBeInTheDocument();
     expect(screen.getByText('API Availability')).toBeInTheDocument();
+    expect(screen.getByText('Frontend Availability')).toBeInTheDocument();
     expect(screen.getByText('Database Connectivity')).toBeInTheDocument();
     expect(screen.getByText('Fire Code Rule Loading')).toBeInTheDocument();
+    expect(screen.getByText('DigitalOcean')).toBeInTheDocument();
+    expect(screen.getByText('Vercel')).toBeInTheDocument();
+    expect(screen.getByText('Supabase')).toBeInTheDocument();
     expect(screen.getByText('1 ms')).toBeInTheDocument();
     expect(screen.getByText('7 ms')).toBeInTheDocument();
     expect(screen.getByText(/Egress: 2/)).toBeInTheDocument();

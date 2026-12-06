@@ -12,6 +12,15 @@ const CHECKS = [
     status: 'healthy',
     durationMs: 0.8,
     message: 'Requests are being served; event loop responded in 0.8 ms.',
+    details: { provider: 'DigitalOcean' },
+  },
+  {
+    id: 'frontend',
+    label: 'Frontend Availability',
+    status: 'healthy',
+    durationMs: 24.5,
+    message: 'Vercel frontend is online (HTTP 200).',
+    details: { provider: 'Vercel', configured: true, httpStatus: 200 },
   },
   {
     id: 'database',
@@ -19,6 +28,7 @@ const CHECKS = [
     status: 'healthy',
     durationMs: 7.2,
     message: 'Read-only ping (SELECT 1) succeeded.',
+    details: { provider: 'Supabase' },
   },
   {
     id: 'fire_code_rules',
@@ -60,13 +70,18 @@ describe('PlatformHealthOverview — healthy', () => {
   it('shows the plain-language summary and one sentence per check', () => {
     renderOverview({ report: makeReport(), status: 'succeeded', error: null, onRefresh: vi.fn() });
 
-    expect(screen.getByText('Healthy · 3 of 3 checks passed')).toBeInTheDocument();
+    expect(screen.getByText('Healthy · 4 of 4 checks passed')).toBeInTheDocument();
     expect(screen.getByText(/last checked/i)).toBeInTheDocument();
 
-    expect(screen.getByText('API')).toBeInTheDocument();
+    expect(screen.getByText('Backend')).toBeInTheDocument();
+    expect(screen.getByText('Frontend')).toBeInTheDocument();
     expect(screen.getByText('Database')).toBeInTheDocument();
     expect(screen.getByText('Fire Code Rules')).toBeInTheDocument();
+    expect(screen.getByText('DigitalOcean')).toBeInTheDocument();
+    expect(screen.getByText('Vercel')).toBeInTheDocument();
+    expect(screen.getByText('Supabase')).toBeInTheDocument();
     expect(screen.getByText('Reachable')).toBeInTheDocument();
+    expect(screen.getByText('Online')).toBeInTheDocument();
     expect(screen.getByText('Connected')).toBeInTheDocument();
     expect(screen.getByText('Ready')).toBeInTheDocument();
     expect(screen.getByText('8 active rules loaded for compliance checks.')).toBeInTheDocument();
@@ -94,14 +109,15 @@ describe('PlatformHealthOverview — failing checks', () => {
     checks: [
       CHECKS[0],
       CHECKS[1],
-      { ...CHECKS[2], status: 'degraded', message: 'No active Fire Code rules are loaded; compliance checks cannot run.' },
+      CHECKS[2],
+      { ...CHECKS[3], status: 'degraded', message: 'No active Fire Code rules are loaded; compliance checks cannot run.' },
     ],
   });
 
   it('explains affected work and links to Fire Code Rules when the rule check degrades', () => {
     renderOverview({ report: degradedReport, status: 'succeeded', error: null, onRefresh: vi.fn() });
 
-    expect(screen.getByText('Degraded · 2 of 3 checks passed')).toBeInTheDocument();
+    expect(screen.getByText('Degraded · 3 of 4 checks passed')).toBeInTheDocument();
     expect(screen.getByText('Degraded')).toBeInTheDocument();
     expect(screen.getByText(/compliance checks may run without the current rule set/i)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /review fire code rules/i })).toHaveAttribute('href', '/admin/fire-code-rules');
@@ -112,13 +128,14 @@ describe('PlatformHealthOverview — failing checks', () => {
       status: 'unavailable',
       checks: [
         CHECKS[0],
-        { ...CHECKS[1], status: 'unavailable', message: 'Probe did not complete within 8 seconds.' },
-        { ...CHECKS[2], status: 'unavailable', message: 'Skipped because the database probe did not succeed.' },
+        CHECKS[1],
+        { ...CHECKS[2], status: 'unavailable', message: 'Probe did not complete within 6 seconds.' },
+        { ...CHECKS[3], status: 'unavailable', message: 'Skipped because the database probe did not succeed.' },
       ],
     });
     renderOverview({ report, status: 'succeeded', error: null, onRefresh: vi.fn() });
 
-    expect(screen.getByText('Unavailable · 1 of 3 checks passed')).toBeInTheDocument();
+    expect(screen.getByText('Unavailable · 2 of 4 checks passed')).toBeInTheDocument();
     expect(screen.getByText(/projects, layouts, and compliance checks cannot load/i)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /check system logs/i })).toHaveAttribute('href', '/admin/logs');
     expect(screen.getAllByText('Unavailable').length).toBeGreaterThanOrEqual(2);
@@ -156,9 +173,9 @@ describe('PlatformHealthOverview — loading and error states', () => {
     expect(screen.getByText(/last refresh failed/i)).toBeInTheDocument();
     // The healthy summary only exists inside the "last result" sentence, not as
     // a standalone current status line.
-    expect(screen.queryByText('Healthy · 3 of 3 checks passed')).not.toBeInTheDocument();
+    expect(screen.queryByText('Healthy · 4 of 4 checks passed')).not.toBeInTheDocument();
     // The last known cards stay visible.
-    expect(screen.getByText('API')).toBeInTheDocument();
+    expect(screen.getByText('Backend')).toBeInTheDocument();
   });
 
   it('flags stale data with its age', () => {

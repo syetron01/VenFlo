@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 import GeminiUsageCard from './GeminiUsageCard';
@@ -124,5 +124,30 @@ describe('GeminiUsageCard', () => {
       geminiDailyRequestLimit: 500,
       geminiMonthlyTokenLimit: 250000,
     });
+  });
+
+  it('omits the Refresh button when onRefresh is not provided', () => {
+    renderCard({ usage: BASE_USAGE, status: 'succeeded', error: null });
+
+    expect(screen.queryByRole('button', { name: /refresh/i })).not.toBeInTheDocument();
+  });
+
+  it('keeps the quota editor open and shows an error when saving fails', async () => {
+    const onSaveLimits = vi.fn().mockRejectedValue(new Error('Network down'));
+    renderCard({
+      usage: BASE_USAGE,
+      status: 'succeeded',
+      error: null,
+      onSaveLimits,
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Set Quota Limits' }));
+    fireEvent.change(screen.getByPlaceholderText('e.g. 1500'), { target: { value: '500' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Limits' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Network down');
+    });
+    expect(screen.getByRole('button', { name: 'Save Limits' })).toBeInTheDocument();
   });
 });

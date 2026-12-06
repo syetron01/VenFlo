@@ -26,12 +26,18 @@ function StatusPill({ status }) {
 
 function CheckRow({ check }) {
   const categories = check.details?.categories || {};
+  const provider = check.details?.provider;
   return (
     <div className="flex items-start gap-3">
       <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 mt-1 ${TONE_DOT[healthTone(check.status)]}`} />
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 flex-wrap">
           <p className="text-[13.5px] font-semibold text-venflo-gray-900">{check.label}</p>
+          {provider && (
+            <span className="rounded border border-venflo-border bg-venflo-gray-50 px-1.5 py-0.5 font-['IBM_Plex_Mono'] text-[10.5px] font-medium text-venflo-gray-700">
+              {provider}
+            </span>
+          )}
           <span className="text-[11px] font-semibold text-venflo-text-soft">{formatDuration(check.durationMs)}</span>
         </div>
         <p className="text-[11.5px] text-venflo-text-soft mt-0.5">{check.message}</p>

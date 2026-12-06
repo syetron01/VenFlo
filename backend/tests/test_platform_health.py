@@ -21,8 +21,10 @@ from fastapi import HTTPException  # noqa: E402
 from app.auth.middleware import require_admin  # noqa: E402
 from app.platform_health import (  # noqa: E402
     DEFAULT_TIMEOUTS,
+    _attach_provider_metadata,
     check_database,
     check_fire_code_rules,
+    check_frontend,
     classify_api_lag,
     classify_rule_counts,
     derive_overall,
@@ -56,6 +58,10 @@ async def ok_api():
     return "healthy", "Requests are being served; event loop responded in 0.1 ms.", None
 
 
+async def ok_frontend():
+    return "healthy", "Vercel frontend is online (HTTP 200).", {"provider": "Vercel", "configured": True, "httpStatus": 200}
+
+
 async def ok_database():
     return "healthy", "Read-only ping (SELECT 1) succeeded.", None
 
@@ -69,7 +75,12 @@ async def ok_rules():
 
 
 def healthy_probes():
-    return {"api": ok_api, "database": ok_database, "fire_code_rules": ok_rules}
+    return {
+        "api": ok_api,
+        "frontend": ok_frontend,
+        "database": ok_database,
+        "fire_code_rules": ok_rules,
+    }
 
 
 class TestClassifiers:
@@ -138,7 +149,13 @@ class TestHealthyReport:
         assert report["status"] == "healthy"
         datetime.fromisoformat(report["checkedAt"])
 
-        assert [c["id"] for c in report["checks"]] == ["api", "database", "fire_code_rules"]
+        assert [c["id"] for c in report["checks"]] == ["api", "frontend", "database", "fire_code_rules"]
+        api_check = next(c for c in report["checks"] if c["id"] == "api")
+        frontend_check = next(c for c in report["checks"] if c["id"] == "frontend")
+        db_check = next(c for c in report["checks"] if c["id"] == "database")
+        assert api_check["details"]["provider"] == "DigitalOcean"
+        assert frontend_check["details"]["provider"] == "Vercel"
+        assert db_check["details"]["provider"] in {"Supabase", "PostgreSQL"}
         for check in report["checks"]:
             assert check["status"] == "healthy"
             assert isinstance(check["durationMs"], (int, float))
@@ -169,7 +186,8 @@ class TestDegraded:
 
         report = run_report(probes={**healthy_probes(), "fire_code_rules": empty_rules})
         assert report["status"] == "degraded"
-        assert report["checks"][1]["status"] == "healthy"
+        database = next(c for c in report["checks"] if c["id"] == "database")
+        assert database["status"] == "healthy"
 
     def test_rules_timeout_is_degraded_not_unavailable(self):
         async def slow_rules():
@@ -239,6 +257,26 @@ class TestErrorHygiene:
         assert "supersecret" not in dumped
         assert "postgresql://" not in dumped
         assert "RuntimeError" not in dumped
+
+
+class TestFrontendAndProviderStatus:
+    def test_unconfigured_frontend_url_reports_healthy_with_guidance(self):
+        status, message, details = asyncio.run(check_frontend(""))
+        assert status == "healthy"
+        assert "FRONTEND_URL" in message
+        assert details == {"provider": "Vercel", "configured": False}
+
+    def test_major_provider_incident_degrades_healthy_check(self):
+        entry = {"id": "api", "status": "healthy", "message": "Requests are being served."}
+        _attach_provider_metadata(
+            entry,
+            "DigitalOcean",
+            {"indicator": "major", "description": "Major Service Outage"},
+        )
+        assert entry["status"] == "degraded"
+        assert entry["details"]["provider"] == "DigitalOcean"
+        assert entry["details"]["providerStatus"]["indicator"] == "major"
+        assert "Major Service Outage" in entry["message"]
 
 
 class TestAdminAccess:

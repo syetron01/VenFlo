@@ -43,6 +43,14 @@ class Settings(BaseSettings):
     ENV: str = "development"
     DEBUG: bool = True
 
+    # Infrastructure status metadata for Admin Platform Health
+    BACKEND_HOST_PROVIDER: str = "DigitalOcean"
+    BACKEND_HOST_REGION: str = ""
+    FRONTEND_URL: str = ""
+    FRONTEND_HOST_PROVIDER: str = "Vercel"
+    DATABASE_HOST_PROVIDER: str = ""
+    ENABLE_PROVIDER_STATUS_FEEDS: bool = True
+
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"

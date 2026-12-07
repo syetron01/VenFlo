@@ -163,6 +163,19 @@ export const resumeLatestRun = createAsyncThunk('simulation/resumeLatestRun', as
   if (job && ACTIVE_JOB_STATUSES.has(job.status)) dispatch(createRun({ projId, jobId: job.id }));
 });
 
+export const cancelRun = createAsyncThunk(
+  'simulation/cancelRun',
+  async ({ projId, jobId }: { projId: number; jobId: string }, { dispatch, rejectWithValue }) => {
+    try {
+      const job = await simulationApi.cancelJob(projId, jobId);
+      dispatch(jobUpdated({ projId, job }));
+      return job;
+    } catch (err) {
+      return rejectWithValue((err as Error).message);
+    }
+  }
+);
+
 export const deleteRun = createAsyncThunk(
   'simulation/deleteRun',
   async ({ projId, runId }: { projId: number; runId: number }, { rejectWithValue }) => {
@@ -297,6 +310,7 @@ const simulationSlice = createSlice({
         state.error = (action.payload as string) || 'Simulation failed';
         state.createStatusByProject[action.meta.arg.projId] = 'failed';
         state.createErrorsByProject[action.meta.arg.projId] = state.error;
+        state.jobsByProject[action.meta.arg.projId] = null;
       })
       .addCase(deleteRun.fulfilled, (state, action) => {
         const { projId, runId } = action.payload;

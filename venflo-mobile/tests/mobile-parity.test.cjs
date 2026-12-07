@@ -396,6 +396,31 @@ test('mobile simulation releases loading when the worker fails', async () => {
   assert.match(state.createErrorsByProject[8], /time limit/);
 });
 
+test('mobile simulation can cancel a running background job', async () => {
+  const job = { id: 'run-3', status: 'running', stage: 'simulating' };
+  let polls = 0;
+  const pollGate = deferred();
+  const data = simulationStore({
+    create: async () => job,
+    job: async () => {
+      polls += 1;
+      if (polls === 1) await pollGate.promise;
+      return { ...job, status: 'cancelled' };
+    },
+    cancelJob: async () => ({ ...job, status: 'cancelling' }),
+  }, { setTimeout: (callback) => setImmediate(callback), clearTimeout: clearImmediate });
+  const running = data.store.dispatch(data.createRun({ projId: 9, config: {} }));
+  await new Promise((resolve) => setImmediate(resolve));
+  await data.store.dispatch(data.cancelRun({ projId: 9, jobId: 'run-3' }));
+  assert.equal(data.store.getState().simulation.jobsByProject[9].status, 'cancelling');
+  pollGate.resolve();
+  await running;
+  const state = data.store.getState().simulation;
+  assert.equal(state.createStatusByProject[9], 'failed');
+  assert.equal(state.createErrorsByProject[9], 'Simulation cancelled.');
+  assert.equal(state.jobsByProject[9], null);
+});
+
 test('mobile playback uses recorded times and stops after the last visible movement', () => {
   const playback = load('src/screens/simulation/playbackTimeline.ts');
   const timesteps = { frames: [[1, 1], [2, 2], [2, 2], [2, 2]], frame_times: [0.1, 1.7, 5.2, 8.9], dt: 0.1, stride: 5 };

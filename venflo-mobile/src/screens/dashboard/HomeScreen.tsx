@@ -13,7 +13,6 @@ import MetricCard from '../../components/MetricCard';
 import SectionHeader from '../../components/SectionHeader';
 import {
   IconAlertCircle,
-  IconGear,
   IconProjects,
   IconShield,
   IconWarning,
@@ -181,38 +180,22 @@ export default function HomeScreen() {
               {currentUser?.User_FirstName || 'there'}
             </AppText>
           </View>
-          <View className="flex-row items-center" style={{ gap: 10 }}>
-            <View
-              style={{
-                width: 52,
-                height: 52,
-                borderRadius: 26,
-                overflow: 'hidden',
-                backgroundColor: palette.blueTint,
-              }}
-            >
-              <PlannerAvatar avatarId={currentUser?.User_Avatar} size={52} />
-            </View>
-            <Pressable
-              onPress={openSettings}
-              accessibilityRole="button"
-              accessibilityLabel="Open settings"
-              hitSlop={6}
-              style={({ pressed }) => ({
-                width: 44,
-                height: 44,
-                borderRadius: 22,
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: '#FFFFFF',
-                borderWidth: 1,
-                borderColor: '#E2E5EE',
-                opacity: pressed ? 0.72 : 1,
-              })}
-            >
-              <IconGear size={22} color={palette.blue} />
-            </Pressable>
-          </View>
+          <Pressable
+            onPress={openSettings}
+            accessibilityRole="button"
+            accessibilityLabel="Open settings"
+            hitSlop={6}
+            style={({ pressed }) => ({
+              width: 52,
+              height: 52,
+              borderRadius: 26,
+              overflow: 'hidden',
+              backgroundColor: palette.blueTint,
+              opacity: pressed ? 0.72 : 1,
+            })}
+          >
+            <PlannerAvatar avatarId={currentUser?.User_Avatar} size={52} />
+          </Pressable>
         </View>
 
         {/* Overview — the same three figures, labels and order as the web dashboard. */}

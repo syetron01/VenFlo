@@ -190,6 +190,12 @@ export const simulationApi = {
   job: (projId: number, jobId: string) =>
     apiFetch<SimulationJob>(`/simulation/projects/${projId}/jobs/${jobId}`, { timeoutMs: 15_000 }),
 
+  cancelJob: (projId: number, jobId: string) =>
+    apiFetch<SimulationJob>(`/simulation/projects/${projId}/jobs/${jobId}/cancel`, {
+      method: 'POST',
+      timeoutMs: 15_000,
+    }),
+
   setJobNotify: (projId: number, jobId: string, notifyOnComplete: boolean) =>
     apiFetch<SimulationJob>(`/simulation/projects/${projId}/jobs/${jobId}/notify`, {
       method: 'PATCH',

@@ -213,7 +213,7 @@ def test_upload_snap_method_and_delete_photo(monkeypatch):
         Capture_OverallConfidence="High", Capture_Diagnostics=None,
     )
     saved_photos = {}
-    img = np.full((600, 800, 3), 180, dtype=np.uint8)
+    img = np.full((720, 960, 3), 180, dtype=np.uint8)
     ok, buf = cv2.imencode(".jpg", img)
     assert ok
     jpeg_bytes = buf.tobytes()
@@ -234,6 +234,7 @@ def test_upload_snap_method_and_delete_photo(monkeypatch):
     monkeypatch.setattr(routes, "get_owned_project", AsyncMock(return_value=SimpleNamespace(Proj_ID=1)))
     monkeypatch.setattr(routes, "_get_capture", AsyncMock(return_value=capture))
     monkeypatch.setattr(routes, "_photos_for", fake_photos_for)
+    monkeypatch.setattr(routes, "validate_venue_photo", AsyncMock(return_value={"is_venue": True}))
     monkeypatch.setattr(routes.storage, "save", lambda pid, c, ct, data: f"/capture/media/project-{pid}/capture/{c.lower()}.jpg")
     monkeypatch.setattr(routes.storage, "delete", lambda pid, c: None)
 
@@ -262,7 +263,7 @@ def test_upload_snap_method_and_delete_photo(monkeypatch):
 def test_upload_accepts_octet_stream_and_image_jpg_alias(monkeypatch):
     from app.capture import storage
 
-    img = np.full((600, 800, 3), 180, dtype=np.uint8)
+    img = np.full((720, 960, 3), 180, dtype=np.uint8)
     ok, buf = cv2.imencode(".jpg", img)
     assert ok
     jpeg_bytes = buf.tobytes()
@@ -295,6 +296,7 @@ def test_upload_accepts_octet_stream_and_image_jpg_alias(monkeypatch):
     monkeypatch.setattr(routes, "get_owned_project", AsyncMock(return_value=SimpleNamespace(Proj_ID=1)))
     monkeypatch.setattr(routes, "_get_capture", AsyncMock(return_value=capture))
     monkeypatch.setattr(routes, "_photos_for", fake_photos_for)
+    monkeypatch.setattr(routes, "validate_venue_photo", AsyncMock(return_value={"is_venue": True}))
     monkeypatch.setattr(routes.storage, "save", lambda pid, c, ct, data: f"/capture/media/project-{pid}/capture/{c.lower()}.jpg")
 
     app = FastAPI()
@@ -309,3 +311,45 @@ def test_upload_accepts_octet_stream_and_image_jpg_alias(monkeypatch):
     )
     assert res.status_code == 200
     assert "Front-Left" in res.json()["capture"]["captured_corners"]
+
+
+def test_upload_rejects_unusable_and_non_venue_images_with_422(monkeypatch):
+    def forbidden_save(*_args, **_kwargs):
+        pytest.fail("Rejected uploads must not be saved to storage")
+
+    monkeypatch.setattr(routes, "get_owned_project", AsyncMock(return_value=SimpleNamespace(Proj_ID=1)))
+    monkeypatch.setattr(routes.storage, "save", forbidden_save)
+
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1)
+    app.dependency_overrides[routes.get_db] = lambda: AsyncMock()
+    client = TestClient(app)
+
+    # 1. Unusable (too dark) image fails assess_quality -> 422
+    dark = np.full((720, 960, 3), 5, dtype=np.uint8)
+    ok, buf = cv2.imencode(".jpg", dark)
+    assert ok
+    res_dark = client.post(
+        "/capture/projects/1/photos/Front-Left",
+        files={"file": ("dark.jpg", buf.tobytes(), "image/jpeg")},
+    )
+    assert res_dark.status_code == 422
+    assert "dark" in res_dark.json()["detail"].lower()
+
+    # 2. Good quality image that fails venue-scene validation -> 422
+    bright = np.full((720, 960, 3), 180, dtype=np.uint8)
+    ok, buf2 = cv2.imencode(".jpg", bright)
+    assert ok
+
+    async def reject_non_venue(_mime, _data, _corner):
+        return {"is_venue": False, "confidence": "high", "reason": "Shows a portrait selfie rather than a room."}
+
+    monkeypatch.setattr(routes, "validate_venue_photo", reject_non_venue)
+    res_non_venue = client.post(
+        "/capture/projects/1/photos/Front-Left",
+        files={"file": ("selfie.jpg", buf2.tobytes(), "image/jpeg")},
+    )
+    assert res_non_venue.status_code == 422
+    assert "Not a valid venue photo" in res_non_venue.json()["detail"]
+    assert "portrait selfie" in res_non_venue.json()["detail"]

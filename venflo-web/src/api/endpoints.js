@@ -21,6 +21,9 @@ export const authApi = {
 
   twoFactorInfo: () => apiFetch('/auth/2fa/info'),
 
+  changeAdminPassword: (data) =>
+    apiFetch('/auth/admin/change-password', { method: 'POST', body: data }),
+
   config: () => apiFetch('/auth/config'),
 
   login: ({ idToken, firebaseUid } = {}) =>
@@ -29,12 +32,22 @@ export const authApi = {
       body: { id_token: idToken ?? null, firebase_uid: firebaseUid ?? null },
     }),
 
+  blockStatus: (email) =>
+    apiFetch('/auth/block-status', { method: 'POST', body: { email } }),
 
 
-  register: ({ firstName, lastName, email, firebase_uid, idToken }) =>
+
+  register: ({ firstName, lastName, email, firebase_uid, idToken, termsVersion }) =>
     apiFetch('/auth/register', {
       method: 'POST',
-      body: { firebase_uid: firebase_uid ?? null, id_token: idToken ?? null, first_name: firstName, last_name: lastName, email },
+      body: {
+        firebase_uid: firebase_uid ?? null,
+        id_token: idToken ?? null,
+        first_name: firstName,
+        last_name: lastName,
+        email,
+        terms_version: termsVersion ?? null,
+      },
     }),
 
   getMe: () => apiFetch('/auth/me'),
@@ -161,7 +174,8 @@ export const canvasApi = {
 // COMPLIANCE
 // ================================================================
 export const complianceApi = {
-  listRules: () => apiFetch('/compliance/rules'),
+  listRules: (activeOnly = true) =>
+    apiFetch(activeOnly ? '/compliance/rules' : '/compliance/rules?active_only=false'),
 
   // Occupancy classifications with their live load factors. Served by the API
   // rather than hardcoded, so the list can never offer a classification the
@@ -464,6 +478,25 @@ export const adminApi = {
   rollbackRule: (ruleId) => apiFetch(`/admin/rules/${ruleId}/rollback`, { method: 'POST' }),
 
   ruleHistory: (ruleId) => apiFetch(`/admin/rules/${ruleId}/history`),
+
+  allRuleHistory: () => apiFetch('/admin/rules/history'),
+
+  ruleMetrics: () => apiFetch('/admin/rules/metrics'),
+
+  createRule: (data) => apiFetch('/admin/rules', { method: 'POST', body: data }),
+
+  deleteRule: (ruleId) => apiFetch(`/admin/rules/${ruleId}`, { method: 'DELETE' }),
+
+  setRuleStatus: (ruleId, data) =>
+    apiFetch(`/admin/rules/${ruleId}/status`, { method: 'PATCH', body: data }),
+
+  updateRuleMetadata: (ruleId, data) =>
+    apiFetch(`/admin/rules/${ruleId}/metadata`, { method: 'PATCH', body: data }),
+
+  ruleVerification: () => apiFetch('/admin/rules/verification'),
+
+  updateRuleVerification: (data) =>
+    apiFetch('/admin/rules/verification', { method: 'PUT', body: data }),
 };
 
 // ================================================================
@@ -524,4 +557,13 @@ export const shareApi = {
       method: 'POST',
       body: { passcode: passcode || null },
     }),
+};
+
+// ================================================================
+// LEGAL (Terms & Conditions, Privacy Policy)
+// ================================================================
+export const legalApi = {
+  getTerms: () => apiFetch('/legal/terms'),
+  getPrivacy: () => apiFetch('/legal/privacy'),
+  getDocuments: () => apiFetch('/legal/documents'),
 };

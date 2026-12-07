@@ -32,6 +32,13 @@ class User(Base):
     User_Tier           = Column("User_Tier", String(20), nullable=False, default="free", quote=False)
     User_Company        = Column("User_Company", String(150), nullable=True, quote=False)
     User_Status         = Column("User_Status", String(20), nullable=False, default="active", quote=False)
+    User_BlockReason    = Column("User_BlockReason", Text, nullable=True, quote=False)
+    User_BlockNotes     = Column("User_BlockNotes", Text, nullable=True, quote=False)
+    User_BlockedAt      = Column("User_BlockedAt", DateTime(timezone=True), nullable=True, quote=False)
+    User_BlockedUntil   = Column("User_BlockedUntil", DateTime(timezone=True), nullable=True, quote=False)
+    User_BlockedBy      = Column("User_BlockedBy", Integer, ForeignKey('User.User_ID', ondelete="SET NULL"), nullable=True, quote=False)
+    User_TermsVersion   = Column("User_TermsVersion", String(32), nullable=True, quote=False)
+    User_TermsAcceptedAt = Column("User_TermsAcceptedAt", DateTime(timezone=True), nullable=True, quote=False)
     User_2FAEnabled     = Column("User_2FAEnabled", Boolean, nullable=False, default=False, quote=False)
     User_Avatar         = Column("User_Avatar", Text, nullable=True, quote=False)
     User_CreatedAt      = Column("User_CreatedAt", DateTime(timezone=True), server_default=func.now(), quote=False)
@@ -156,6 +163,7 @@ class AssetPlacement(Base):
     AsstP_Width         = Column("AsstP_Width", Float, nullable=True, quote=False)
     AsstP_Height        = Column("AsstP_Height", Float, nullable=True, quote=False)
     AsstP_Label         = Column("AsstP_Label", String(150), nullable=True, quote=False)
+    AsstP_Config        = Column("AsstP_Config", JSONB, nullable=True, quote=False)
     AsstP_UpdatedAt     = Column("AsstP_UpdatedAt", DateTime(timezone=True), server_default=func.now(), quote=False)
     AsstP_Geometry      = Column("AsstP_Geometry", Geometry("POINT", 4326), nullable=True, quote=False)
 
@@ -271,6 +279,19 @@ class FireCodeRuleVersion(Base):
     rule = relationship("FireCodeRule", back_populates="versions")
 
     __table_args__ = (UniqueConstraint("Frcode_ID", "FrcV_Version"),)
+
+
+class FireCodeSourceVerification(Base):
+    __tablename__ = "firecodesourceverification"
+
+    FrcSrc_ID                 = Column("FrcSrc_ID", Integer, primary_key=True, quote=False)
+    FrcSrc_Edition            = Column("FrcSrc_Edition", String(120), nullable=False, default="RA 9514 — 2019 RIRR", quote=False)
+    FrcSrc_Url                = Column("FrcSrc_Url", String(500), nullable=False, default="https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/", quote=False)
+    FrcSrc_LastVerifiedAt     = Column("FrcSrc_LastVerifiedAt", DateTime(timezone=True), server_default=func.now(), nullable=False, quote=False)
+    FrcSrc_VerifiedBy         = Column("FrcSrc_VerifiedBy", Integer, ForeignKey('User.User_ID', ondelete="SET NULL"), nullable=True, quote=False)
+    FrcSrc_ReviewIntervalDays = Column("FrcSrc_ReviewIntervalDays", Integer, nullable=False, default=90, quote=False)
+    FrcSrc_Status             = Column("FrcSrc_Status", String(20), nullable=False, default="verified", quote=False)
+    FrcSrc_Note               = Column("FrcSrc_Note", Text, nullable=True, quote=False)
 
 
 # ============================================================================
@@ -654,6 +675,24 @@ class GeminiUsageLog(Base):
     GemU_TotalTokens      = Column("GemU_TotalTokens", Integer, nullable=False, default=0, quote=False)
     GemU_DurationMs       = Column("GemU_DurationMs", Integer, nullable=False, default=0, quote=False)
     GemU_CreatedAt        = Column("GemU_CreatedAt", DateTime(timezone=True), server_default=func.now(), quote=False)
+
+
+# ============================================================================
+# 27. USER MODERATION STRIKES
+# ============================================================================
+class UserStrike(Base):
+    __tablename__ = "userstrike"
+
+    Strike_ID        = Column("Strike_ID", Integer, primary_key=True, autoincrement=True, quote=False)
+    User_ID          = Column("User_ID", Integer, ForeignKey('User.User_ID', ondelete="CASCADE"), nullable=False, quote=False)
+    Strike_Trigger   = Column("Strike_Trigger", String(64), nullable=False, quote=False)
+    Strike_Reason    = Column("Strike_Reason", Text, nullable=False, quote=False)
+    Strike_Action    = Column("Strike_Action", String(32), nullable=False, quote=False)
+    Strike_Detail    = Column("Strike_Detail", Text, nullable=True, quote=False)
+    Strike_CreatedAt = Column("Strike_CreatedAt", DateTime(timezone=True), server_default=func.now(), quote=False)
+    Strike_ExpiresAt = Column("Strike_ExpiresAt", DateTime(timezone=True), nullable=False, quote=False)
+    Strike_ClearedAt = Column("Strike_ClearedAt", DateTime(timezone=True), nullable=True, quote=False)
+    Strike_ClearedBy = Column("Strike_ClearedBy", Integer, ForeignKey('User.User_ID', ondelete="SET NULL"), nullable=True, quote=False)
 
 
 

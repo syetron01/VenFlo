@@ -1,51 +1,58 @@
-import { Suspense, lazy, useEffect } from 'react';
+import { Suspense, useEffect } from 'react';
 import { Routes, Route, Navigate, useNavigate, Link } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
-import { fetchProfile, logout } from './store/authSlice';
+import { clearAccountBlocked, fetchProfile, logout, setAccountBlocked } from './store/authSlice';
 import { fetchMaintenanceStatus } from './store/adminSlice';
-import { getToken, setTokenProvider, setUnauthorizedHandler } from './api/client';
+import {
+  getToken,
+  setAccountBlockedHandler,
+  setTokenProvider,
+  setUnauthorizedHandler,
+} from './api/client';
 import { getFreshFirebaseToken } from './config/firebase';
+import { lazyWithRetry } from './utils/chunkRecovery';
 import ErrorBoundary from './components/ErrorBoundary';
 import ThemeSync from './components/ThemeSync';
 import ToastViewport from './components/ToastViewport';
 import PlannerLayout from './layouts/PlannerLayout';
 import AdminLayout from './layouts/AdminLayout';
 import { ProtectedRoute, PublicRoute } from './features/auth/RouteGuards';
+import AccountBlockedModal from './features/auth/AccountBlockedModal';
 
-const Landing = lazy(() => import('./features/auth/Landing'));
-const Login = lazy(() => import('./features/auth/Login'));
-const Register = lazy(() => import('./features/auth/Register'));
-const TwoFA = lazy(() => import('./features/auth/TwoFA'));
-const Dashboard = lazy(() => import('./features/planner/Dashboard'));
-const ProjectList = lazy(() => import('./features/planner/ProjectList'));
-const UploadVenue = lazy(() => import('./features/planner/UploadVenue'));
-const ReviewConfirm = lazy(() => import('./features/planner/ReviewConfirm'));
-const LayoutEditor = lazy(() => import('./features/canvas/LayoutEditor'));
-const ConstraintAnalysis = lazy(() => import('./features/compliance/ConstraintAnalysis'));
-const Simulation = lazy(() => import('./features/planner/Simulation'));
-const FlowAnalytics = lazy(() => import('./features/planner/FlowAnalytics'));
-const Reports = lazy(() => import('./features/planner/Reports'));
-const RegulationsFireCode = lazy(() => import('./features/kb/RegulationsFireCode'));
-const RegulationsComplianceGuidelines = lazy(() => import('./features/kb/RegulationsComplianceGuidelines'));
-const Notifications = lazy(() => import('./features/planner/Notifications'));
-const AccountSettings = lazy(() => import('./features/planner/AccountSettings'));
-const BillingOverview = lazy(() => import('./features/planner/BillingOverview'));
-const BillingCheckout = lazy(() => import('./features/planner/BillingCheckout'));
-const Preferences = lazy(() => import('./features/planner/Preferences'));
-const ShareBrief = lazy(() => import('./features/share/ShareBrief'));
-const ResponderBrief = lazy(() => import('./features/share/ResponderBrief'));
-const AdminDashboard = lazy(() => import('./features/admin/AdminDashboard'));
-const SystemLogs = lazy(() => import('./features/admin/SystemLogs'));
-const ManageAccounts = lazy(() => import('./features/admin/ManageAccounts'));
-const DisplayManagement = lazy(() => import('./features/admin/DisplayManagement'));
-const FireCodeRules = lazy(() => import('./features/admin/FireCodeRules'));
-const AdminSettings = lazy(() => import('./features/admin/AdminSettings'));
-const AdminProfile = lazy(() => import('./features/admin/AdminProfile'));
+const Landing = lazyWithRetry(() => import('./features/auth/Landing'));
+const Login = lazyWithRetry(() => import('./features/auth/Login'));
+const Register = lazyWithRetry(() => import('./features/auth/Register'));
+const TwoFA = lazyWithRetry(() => import('./features/auth/TwoFA'));
+const Dashboard = lazyWithRetry(() => import('./features/planner/Dashboard'));
+const ProjectList = lazyWithRetry(() => import('./features/planner/ProjectList'));
+const UploadVenue = lazyWithRetry(() => import('./features/planner/UploadVenue'));
+const ReviewConfirm = lazyWithRetry(() => import('./features/planner/ReviewConfirm'));
+const LayoutEditor = lazyWithRetry(() => import('./features/canvas/LayoutEditor'));
+const ConstraintAnalysis = lazyWithRetry(() => import('./features/compliance/ConstraintAnalysis'));
+const Simulation = lazyWithRetry(() => import('./features/planner/Simulation'));
+const FlowAnalytics = lazyWithRetry(() => import('./features/planner/FlowAnalytics'));
+const Reports = lazyWithRetry(() => import('./features/planner/Reports'));
+const RegulationsFireCode = lazyWithRetry(() => import('./features/kb/RegulationsFireCode'));
+const RegulationsComplianceGuidelines = lazyWithRetry(() => import('./features/kb/RegulationsComplianceGuidelines'));
+const Notifications = lazyWithRetry(() => import('./features/planner/Notifications'));
+const AccountSettings = lazyWithRetry(() => import('./features/planner/AccountSettings'));
+const BillingOverview = lazyWithRetry(() => import('./features/planner/BillingOverview'));
+const BillingCheckout = lazyWithRetry(() => import('./features/planner/BillingCheckout'));
+const Preferences = lazyWithRetry(() => import('./features/planner/Preferences'));
+const ShareBrief = lazyWithRetry(() => import('./features/share/ShareBrief'));
+const ResponderBrief = lazyWithRetry(() => import('./features/share/ResponderBrief'));
+const AdminDashboard = lazyWithRetry(() => import('./features/admin/AdminDashboard'));
+const SystemLogs = lazyWithRetry(() => import('./features/admin/SystemLogs'));
+const ManageAccounts = lazyWithRetry(() => import('./features/admin/ManageAccounts'));
+const DisplayManagement = lazyWithRetry(() => import('./features/admin/DisplayManagement'));
+const FireCodeRules = lazyWithRetry(() => import('./features/admin/FireCodeRules'));
+const AdminProfile = lazyWithRetry(() => import('./features/admin/AdminProfile'));
 
 export default function App() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const currentUser = useSelector((state) => state.auth?.currentUser);
+  const blockedInfo = useSelector((state) => state.auth?.blockedInfo);
   const maintenanceMode = useSelector((state) => Boolean(state.admin?.adminSettings?.maintenanceMode));
 
   // Restore session on refresh — if a token exists, fetch the user profile.
@@ -74,13 +81,26 @@ export default function App() {
       dispatch(logout());
       navigate('/login', { replace: true });
     });
-    return () => setUnauthorizedHandler(null);
+    setAccountBlockedHandler((info) => {
+      dispatch(setAccountBlocked(info));
+    });
+    return () => {
+      setUnauthorizedHandler(null);
+      setAccountBlockedHandler(null);
+    };
   }, [dispatch, navigate]);
+
+  const handleConfirmBlocked = () => {
+    dispatch(logout());
+    dispatch(clearAccountBlocked());
+    navigate('/login', { replace: true });
+  };
 
   return (
     <ErrorBoundary>
     <ThemeSync />
     <ToastViewport />
+    <AccountBlockedModal blockedInfo={blockedInfo} onConfirm={handleConfirmBlocked} />
     {maintenanceMode && (
       <div
         role="status"
@@ -91,11 +111,6 @@ export default function App() {
             ? 'Maintenance mode is active — planner access is currently blocked.'
             : 'Scheduled maintenance is in progress. Planner access is temporarily unavailable.'}
         </span>
-        {currentUser?.User_Type === 'admin' && (
-          <Link to="/admin/settings" className="underline hover:text-amber-950">
-            Manage in Settings
-          </Link>
-        )}
       </div>
     )}
     <Suspense fallback={<div className="flex min-h-[40vh] items-center justify-center text-sm text-venflo-text-soft">Loading…</div>}>
@@ -142,7 +157,6 @@ export default function App() {
         <Route path="accounts" element={<ManageAccounts />} />
         <Route path="display-management" element={<DisplayManagement />} />
         <Route path="fire-code-rules" element={<FireCodeRules />} />
-        <Route path="settings" element={<AdminSettings />} />
         <Route path="profile" element={<AdminProfile />} />
       </Route>
 

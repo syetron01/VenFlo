@@ -132,6 +132,50 @@ class TestRegulatoryMessage:
         _, message = regulatory_message([change(old=1.1000000000000001, new=2.0)])
         assert "1.1 meters" in message
 
+    def test_added_and_removed_custom_rule_entries_format_cleanly(self):
+        _, added_msg = regulatory_message([{
+            "rule_id": 10,
+            "title": "Minimum Multiple Assembly Exits",
+            "unit": "count",
+            "old": None,
+            "new": 3.0,
+            "action": "added",
+        }])
+        assert "Minimum Multiple Assembly Exits: added (3 count)" in added_msg
+
+        _, removed_msg = regulatory_message([{
+            "rule_id": 10,
+            "title": "Minimum Multiple Assembly Exits",
+            "unit": "count",
+            "old": 3.0,
+            "new": None,
+            "action": "removed",
+        }])
+        assert "Minimum Multiple Assembly Exits: removed" in removed_msg
+
+        _, str_msg = regulatory_message(["Fallback notice"])
+        assert "Fallback notice" in str_msg
+
+        _, archived_msg = regulatory_message([{
+            "rule_id": 2,
+            "title": "Minimum Exit Width",
+            "unit": "meters",
+            "old": 0.91,
+            "new": None,
+            "action": "archived",
+        }])
+        assert "Minimum Exit Width: archived" in archived_msg
+
+        _, restored_msg = regulatory_message([{
+            "rule_id": 2,
+            "title": "Minimum Exit Width",
+            "unit": "meters",
+            "old": None,
+            "new": 0.91,
+            "action": "restored",
+        }])
+        assert "Minimum Exit Width: restored (0.91 meters)" in restored_msg
+
 
 class _FakeResult:
     def __init__(self, rows):

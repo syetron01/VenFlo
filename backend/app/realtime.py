@@ -184,10 +184,32 @@ class RulesWatchers:
 
     def __init__(self):
         self.clients = set()
+        self.user_clients: dict[int, set] = {}
+
+    def register(self, user_id: int, queue):
+        self.clients.add(queue)
+        self.user_clients.setdefault(user_id, set()).add(queue)
+
+    def unregister(self, user_id: int | None, queue):
+        self.clients.discard(queue)
+        if user_id is not None and user_id in self.user_clients:
+            self.user_clients[user_id].discard(queue)
+            if not self.user_clients[user_id]:
+                self.user_clients.pop(user_id, None)
 
     async def broadcast(self, version):
         event = {"type": "rules.changed", "version": version, "updated_at": time.time()}
         for queue in list(self.clients):
+            if queue.full():
+                with suppress(asyncio.QueueEmpty):
+                    queue.get_nowait()
+            with suppress(asyncio.QueueFull):
+                queue.put_nowait(event)
+
+    async def notify_account_blocked(self, user_id: int, block_payload: dict):
+        """Push an immediate account-blocked notice to a user's active sockets."""
+        event = {"type": "account.blocked", "user_id": user_id, "block": block_payload}
+        for queue in list(self.user_clients.get(user_id, ())):
             if queue.full():
                 with suppress(asyncio.QueueEmpty):
                     queue.get_nowait()
@@ -213,6 +235,7 @@ async def rules_events(socket: WebSocket):
     await socket.accept()
     queue = asyncio.Queue(maxsize=16)
     tasks = []
+    connected_user_id: int | None = None
     try:
         # Same handshake as the project stream: the token travels in the first
         # message, never in the URL.
@@ -220,9 +243,10 @@ async def rules_events(socket: WebSocket):
         if auth.get("type") != "auth" or not isinstance(auth.get("token"), str):
             raise HTTPException(401)
         async with connected_session() as db:
-            await get_current_user(
+            authed_user = await get_current_user(
                 HTTPAuthorizationCredentials(scheme="Bearer", credentials=auth["token"]), db)
-        rules_watchers.clients.add(queue)
+            connected_user_id = authed_user.User_ID
+        rules_watchers.register(connected_user_id, queue)
 
         async def send():
             while True:
@@ -251,7 +275,7 @@ async def rules_events(socket: WebSocket):
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        rules_watchers.clients.discard(queue)
+        rules_watchers.unregister(connected_user_id, queue)
 
 
 async def publish_mutation(request, response):

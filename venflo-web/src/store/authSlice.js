@@ -15,6 +15,7 @@ const initialState = {
   is2FARequired: false,
   challengeToken: null,
   remember: false,
+  blockedInfo: null,
   users: [],        // hydrated by fetchUsers (admin screens)
   status: 'idle',      // 'idle' | 'loading' | 'succeeded' | 'failed'
   error: null,
@@ -27,6 +28,7 @@ function acceptSignIn(state, user) {
   state.isAuthenticated = true;
   state.challengeToken = null;
   state.remember = false;
+  state.blockedInfo = null;
 }
 
 /* ---------- Async thunks (real API) ---------- */
@@ -58,6 +60,22 @@ export const loginUser = createAsyncThunk(
       setToken(data.token, { remember, mode: tokenMode });
       return { requires2fa: false, user: data.user };
     } catch (err) {
+      if (err?.blockedInfo) {
+        return rejectWithValue({ message: err.message, blockedInfo: err.blockedInfo });
+      }
+      if (/account has been disabled|user-disabled/i.test(err?.message || '')) {
+        try {
+          const status = await authApi.blockStatus(email.trim());
+          if (status?.blocked && status?.block) {
+            return rejectWithValue({
+              message: status.block.message || err.message,
+              blockedInfo: status.block,
+            });
+          }
+        } catch {
+          // Fall back to original Firebase error message.
+        }
+      }
       return rejectWithValue(err.message);
     }
   }
@@ -75,6 +93,9 @@ export const verify2FA = createAsyncThunk(
       setToken(data.token, { remember, mode: 'session' });
       return data.user;
     } catch (err) {
+      if (err?.blockedInfo) {
+        return rejectWithValue({ message: err.message, blockedInfo: err.blockedInfo });
+      }
       return rejectWithValue(err.message);
     }
   }
@@ -82,7 +103,7 @@ export const verify2FA = createAsyncThunk(
 
 export const registerUser = createAsyncThunk(
   'auth/registerUser',
-  async ({ firstName, lastName, email, password = '' }, { rejectWithValue }) => {
+  async ({ firstName, lastName, email, password = '', termsVersion = null }, { rejectWithValue }) => {
     try {
       if (isFirebaseConfigured) {
         const displayName = `${firstName} ${lastName}`.trim();
@@ -94,6 +115,7 @@ export const registerUser = createAsyncThunk(
             email,
             firebase_uid: fbUser.uid,
             idToken,
+            termsVersion,
           });
           setToken(idToken, { remember: true, mode: 'firebase' });
           return user;
@@ -104,10 +126,13 @@ export const registerUser = createAsyncThunk(
       }
       // Dev mode: generate a deterministic Firebase UID client-side.
       const firebase_uid = `dev-uid-${Date.now()}`;
-      const user = await authApi.register({ firstName, lastName, email, firebase_uid });
+      const user = await authApi.register({ firstName, lastName, email, firebase_uid, termsVersion });
       setToken(firebase_uid, { remember: true, mode: 'session' });
       return user;
     } catch (err) {
+      if (err?.blockedInfo) {
+        return rejectWithValue({ message: err.message, blockedInfo: err.blockedInfo });
+      }
       return rejectWithValue(err.message);
     }
   }
@@ -120,6 +145,9 @@ export const fetchProfile = createAsyncThunk(
       const user = await authApi.getMe();
       return user;
     } catch (err) {
+      if (err?.blockedInfo) {
+        return rejectWithValue({ message: err.message, blockedInfo: err.blockedInfo });
+      }
       return rejectWithValue(err.message);
     }
   }
@@ -131,6 +159,9 @@ export const fetchUsers = createAsyncThunk(
     try {
       return await adminApi.listUsers(params || {});
     } catch (err) {
+      if (err?.blockedInfo) {
+        return rejectWithValue({ message: err.message, blockedInfo: err.blockedInfo });
+      }
       return rejectWithValue(err.message);
     }
   }
@@ -142,6 +173,9 @@ export const updateUserAsync = createAsyncThunk(
     try {
       return await adminApi.updateUser(userId, data);
     } catch (err) {
+      if (err?.blockedInfo) {
+        return rejectWithValue({ message: err.message, blockedInfo: err.blockedInfo });
+      }
       return rejectWithValue(err.message);
     }
   }
@@ -153,6 +187,9 @@ export const updateProfileAsync = createAsyncThunk(
     try {
       return await authApi.updateProfile(data);
     } catch (err) {
+      if (err?.blockedInfo) {
+        return rejectWithValue({ message: err.message, blockedInfo: err.blockedInfo });
+      }
       return rejectWithValue(err.message);
     }
   }
@@ -164,6 +201,9 @@ export const updatePreferencesAsync = createAsyncThunk(
     try {
       return await authApi.updatePreferences(prefs);
     } catch (err) {
+      if (err?.blockedInfo) {
+        return rejectWithValue({ message: err.message, blockedInfo: err.blockedInfo });
+      }
       return rejectWithValue(err.message);
     }
   }
@@ -176,6 +216,9 @@ export const upgradeTierAsync = createAsyncThunk(
       const data = await authApi.upgradeTier();
       return data;
     } catch (err) {
+      if (err?.blockedInfo) {
+        return rejectWithValue({ message: err.message, blockedInfo: err.blockedInfo });
+      }
       return rejectWithValue(err.message);
     }
   }
@@ -219,6 +262,12 @@ const authSlice = createSlice({
       state.currentUser = { ...newUser };
       state.isAuthenticated = true;
       state.is2FAVerified = true;
+    },
+    setAccountBlocked(state, action) {
+      state.blockedInfo = action.payload;
+    },
+    clearAccountBlocked(state) {
+      state.blockedInfo = null;
     },
     logout(state) {
       state.currentUser = null;
@@ -399,6 +448,7 @@ const authSlice = createSlice({
 
 export const {
   login, register, logout,
+  setAccountBlocked, clearAccountBlocked,
   updateProfile, changePassword, updatePreferences,
   upgradeTier, setUserTier,
   blockUser, flagUser, deleteUser, revokeAllSessions,

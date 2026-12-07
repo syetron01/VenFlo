@@ -22,6 +22,33 @@ CREATION_MODE_LABELS = {
     "capture": "Snap-a-Photos",
 }
 
+SYSTEM_INFRA_MODULES = ("API Server", "Platform Health")
+AI_ENGINE_MODULES = ("Gemini AI", "Simulation", "Venue Capture")
+SECURITY_ADMIN_MODULES = (
+    "Security",
+    "Manage Accounts",
+    "Fire Code Module",
+    "Display Management",
+    "Admin Settings",
+    "System Logs",
+)
+OPERATIONAL_MODULES = SYSTEM_INFRA_MODULES + AI_ENGINE_MODULES + SECURITY_ADMIN_MODULES
+ROUTINE_USER_MODULES = ("Account", "Projects", "Sharing", "Billing")
+
+
+def client_ip_from_request(request) -> str | None:
+    """Extract client IP from X-Forwarded-For or request.client.host."""
+    if request is None:
+        return None
+    forwarded = request.headers.get("x-forwarded-for") if hasattr(request, "headers") else None
+    if forwarded:
+        first = forwarded.split(",")[0].strip()
+        if first:
+            return first[:45]
+    client = getattr(request, "client", None)
+    host = getattr(client, "host", None) if client else None
+    return host[:45] if host else None
+
 
 def creation_mode_label(mode: str | None) -> str | None:
     return CREATION_MODE_LABELS.get(mode)
@@ -63,7 +90,7 @@ async def write_system_log_standalone(
 ) -> None:
     """Persist a system log entry in an independent best-effort session."""
     try:
-        from app.database import AsyncSessionLocal
+        from database import AsyncSessionLocal
 
         async with AsyncSessionLocal() as session:
             write_log(

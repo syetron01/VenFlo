@@ -3,7 +3,6 @@ import {
   IconDocument,
   IconGrid,
   IconMonitor,
-  IconSettings,
   IconShield,
   IconUser,
 } from '../components/icons/Icons';
@@ -16,7 +15,6 @@ const NAV = [
   { to: '/admin/accounts', label: 'Manage Accounts', icon: IconUser },
   { to: '/admin/fire-code-rules', label: 'Fire Code Rules', icon: IconShield },
   { to: '/admin/display-management', label: 'Display Management', icon: IconMonitor },
-  { to: '/admin/settings', label: 'Settings', icon: IconSettings },
 ];
 
 function IconChevrons({ direction = 'left', size = 18 }) {
@@ -119,12 +117,10 @@ export default function AdminSidebar({
           data-tour="admin-profile"
         >
           <span className="pl-avatar" style={{ color: '#FFFFFF', fontSize: 12, fontWeight: 700 }}>
-            {initials}
+            SA
           </span>
           <span className="pl-user-meta">
-            <span className="pl-user-name">
-              {currentUser?.User_FirstName} {currentUser?.User_LastName}
-            </span>
+            <span className="pl-user-name">System Admin</span>
             <span className="pl-user-email">{currentUser?.User_Email}</span>
           </span>
         </button>

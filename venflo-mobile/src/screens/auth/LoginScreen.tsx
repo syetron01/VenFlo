@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { TouchableOpacity, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { TextInput, TouchableOpacity, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { AuthStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
@@ -10,15 +10,12 @@ import FormField from '../../components/FormField';
 import PrimaryButton from '../../components/PrimaryButton';
 import AppText from '../../components/AppText';
 import Banner from '../../components/Banner';
+import AccountBlockedModal from '../../components/AccountBlockedModal';
+import type { BlockedAccountInfo } from '../../api/types';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'Login'>;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-const FACTS = [
-  { term: 'Governing code', value: 'RA 9514 · RIRR 2019' },
-  { term: 'Sheet', value: 'A-01 / ACCESS', sheet: true },
-];
 
 const DEMO_ACCOUNTS = [
   { label: 'Maria Santos', tag: 'Premium', email: 'planner@venflo.com', password: 'password123' },
@@ -28,6 +25,7 @@ const DEMO_ACCOUNTS = [
 export default function LoginScreen({ navigation }: Props) {
   const dispatch = useAppDispatch();
   const busy = useAppSelector((state) => state.auth.status) === 'loading';
+  const passwordRef = useRef<TextInput>(null);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -35,6 +33,7 @@ export default function LoginScreen({ navigation }: Props) {
   const [serverError, setServerError] = useState('');
   const [resetMessage, setResetMessage] = useState('');
   const [resetBusy, setResetBusy] = useState(false);
+  const [loginBlockedInfo, setLoginBlockedInfo] = useState<BlockedAccountInfo | null>(null);
 
   const validate = () => {
     const next: { email?: string; password?: string } = {};
@@ -59,10 +58,16 @@ export default function LoginScreen({ navigation }: Props) {
 
     try {
       await dispatch(loginUser({ email: email.trim(), password })).unwrap();
-      // RootNavigator switches to the App tabs automatically once
-      // isAuthenticated flips true — nothing to navigate to here.
     } catch (err) {
-      const message = extractError(err, 'We could not sign you in. Try again.');
+      const blocked = (err as { blockedInfo?: BlockedAccountInfo } | null)?.blockedInfo;
+      if (blocked) {
+        setLoginBlockedInfo(blocked);
+        return;
+      }
+      const message =
+        typeof err === 'object' && err !== null && 'message' in err && typeof (err as { message?: unknown }).message === 'string'
+          ? (err as { message: string }).message
+          : extractError(err, 'We could not sign you in. Try again.');
       setServerError(message);
       if (/not a valid email/i.test(message)) {
         setErrors({ email: message });
@@ -105,23 +110,12 @@ export default function LoginScreen({ navigation }: Props) {
 
   return (
     <AuthShell
-      eyebrow="Sign in"
-      sheet="Access"
-      title="Pick up where the review left off."
-      deck="Your floor plans, their open violations, and every simulation run are on the sheet exactly as you left them."
-      facts={FACTS}
-      onBrandPress={() => navigation.navigate('Landing')}
+      title="Welcome back"
+      subtitle="Sign in to open your venues, floor plans, and safety checks."
+      onBack={() => navigation.navigate('Landing')}
+      actionLabel="Sign up"
+      onActionPress={() => navigation.navigate('Register')}
     >
-      <AppText variant="display" className="text-[20px] text-venflo-text">
-        Log in
-      </AppText>
-      <AppText tone="soft" className="mb-5 mt-1 text-[12.5px]">
-        No account yet?{' '}
-        <AppText variant="body-semibold" tone="blue" onPress={() => navigation.navigate('Register')}>
-          Create one
-        </AppText>
-      </AppText>
-
       {serverError ? <Banner tone="error" message={serverError} onDismiss={() => setServerError('')} /> : null}
       {resetMessage ? <Banner tone="info" message={resetMessage} onDismiss={() => setResetMessage('')} /> : null}
 
@@ -130,6 +124,9 @@ export default function LoginScreen({ navigation }: Props) {
         keyboardType="email-address"
         autoCapitalize="none"
         autoComplete="email"
+        returnKeyType="next"
+        submitBehavior="submit"
+        onSubmitEditing={() => passwordRef.current?.focus()}
         placeholder="you@company.com"
         value={email}
         onChangeText={(text) => {
@@ -139,10 +136,14 @@ export default function LoginScreen({ navigation }: Props) {
         }}
         error={errors.email}
       />
+
       <FormField
+        ref={passwordRef}
         label="Password"
         secureTextEntry
         autoComplete="current-password"
+        returnKeyType="done"
+        onSubmitEditing={handleSubmit}
         placeholder="••••••••"
         value={password}
         onChangeText={(text) => {
@@ -153,26 +154,26 @@ export default function LoginScreen({ navigation }: Props) {
         error={errors.password}
       />
 
-      <View className="mb-3 items-end">
+      <View className="mb-4 items-end">
         <TouchableOpacity onPress={handleResetPassword} disabled={resetBusy} hitSlop={8}>
-          <AppText variant="body-semibold" tone="blue" className="text-[12px]">
+          <AppText variant="body-semibold" tone="blue" className="text-[12.5px]">
             {resetBusy ? 'Sending reset link…' : 'Forgot password?'}
           </AppText>
         </TouchableOpacity>
       </View>
 
-      <PrimaryButton label="Log in" busy={busy} onPress={handleSubmit} className="mt-1" />
+      <PrimaryButton label="Log in" busy={busy} onPress={handleSubmit} className="h-[52px] rounded-2xl" />
 
-      <View className="mt-5 border-t border-venflo-border pt-4">
-        <AppText variant="mono" tone="soft" className="mb-2 text-[10px] uppercase tracking-wider">
-          Demo accounts
+      <View className="mt-6 border-t border-venflo-border pt-4">
+        <AppText variant="mono" tone="soft" className="mb-2.5 text-[10px] uppercase tracking-wider">
+          Quick demo sign-in
         </AppText>
         <View className="flex-row flex-wrap gap-2">
           {DEMO_ACCOUNTS.map((acct) => (
             <TouchableOpacity
               key={acct.email}
               onPress={() => applyDemo(acct)}
-              className="flex-row items-center gap-1.5 rounded-full border border-venflo-border bg-venflo-gray-50 px-3 py-1.5"
+              className="flex-row items-center gap-1.5 rounded-full border border-venflo-border bg-venflo-gray-50 px-3.5 py-2"
             >
               <AppText variant="body-semibold" className="text-[12px] text-venflo-text">
                 {acct.label}
@@ -184,6 +185,11 @@ export default function LoginScreen({ navigation }: Props) {
           ))}
         </View>
       </View>
+      <AccountBlockedModal
+        blockedInfo={loginBlockedInfo}
+        mode="login"
+        onConfirm={() => setLoginBlockedInfo(null)}
+      />
     </AuthShell>
   );
 }

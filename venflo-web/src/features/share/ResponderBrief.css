@@ -1035,12 +1035,20 @@
   border-color: transparent;
 }
 
-.rb-find-results {
+.rb-find-panel {
   position: absolute;
   z-index: 20;
+  top: calc(100% + 6px);
   left: 0;
   right: 0;
-  margin-top: 6px;
+}
+
+.rb-find-results {
+  position: static;
+  z-index: auto;
+  left: auto;
+  right: auto;
+  margin-top: 0;
   padding: 4px;
   border: 1px solid var(--rb-line);
   border-radius: 12px;
@@ -1064,35 +1072,81 @@
 }
 
 .rb-find-hit:hover { background: var(--rb-panel-2); }
-.rb-find-hit[aria-pressed='true'] { background: #EEF0F9; font-weight: 600; }
 
-.rb-find-hit:focus-visible,
-.rb-find-clear:focus-visible {
+.rb-find-hit:focus-visible {
   outline: 2px solid #1A2B6D;
   outline-offset: 1px;
 }
 
 .rb-find-empty {
-  margin-top: 6px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--rb-line);
+  border-radius: 12px;
+  background: var(--rb-panel);
+  box-shadow: 0 12px 28px -14px rgba(17, 26, 46, 0.35);
   font-size: 12.5px;
   color: var(--rb-text-2);
 }
 
-.rb-find-clear {
-  margin-top: 8px;
-  min-height: 44px;
-  padding: 0 12px;
+/* --- Active search chips --------------------------------------------------
+   Every submitted search stays on screen as its own chip. The chip bar sits
+   below the toolbar so adding or removing tags never reflows the search field,
+   Labels toggle or help button. */
+
+.rb-tagbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 0 0 10px;
+}
+
+.rb-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 0 4px 0 12px;
   border: 1px solid var(--rb-line);
   border-radius: 999px;
-  background: var(--rb-panel);
-  color: var(--rb-text-2);
+  background: #EEF0F9;
+  color: var(--rb-text);
   font-family: var(--rb-body);
   font-size: 12.5px;
   font-weight: 600;
+}
+
+.rb-tag-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rb-tag-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--rb-text-2);
+  font-size: 17px;
+  line-height: 1;
   cursor: pointer;
 }
 
-.rb-find-clear:hover { background: var(--rb-panel-2); }
+.rb-tag-x:hover { background: rgba(17, 26, 46, 0.09); color: var(--rb-text); }
+
+.rb-tag-x:focus-visible {
+  outline: 2px solid #1A2B6D;
+  outline-offset: 1px;
+}
 
 /* --- Page split: details left, plan right ----------------------------------
    The plan is the reason the page exists, so on a desktop it gets every pixel

@@ -32,6 +32,17 @@ export default function ComplianceAuditPanel({ project, isFree, generating, onGe
         issued solely by the Bureau of Fire Protection following mandatory on-site physical inspection.
       </div>
 
+      {summary?.disabled_rules?.length > 0 && (
+        <div
+          role="status"
+          className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-[12px] leading-relaxed text-amber-950"
+        >
+          <b>Partial ruleset notice:</b> {summary.disabled_rules.length} built-in RA 9514{' '}
+          {summary.disabled_rules.length === 1 ? 'rule is' : 'rules are'} currently archived by an administrator and not
+          evaluated ({summary.disabled_rules.map((r) => r.title || r.metric).join(', ')}).
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Evaluated layout */}
         <section className="rounded-xl border border-venflo-border bg-white p-4">

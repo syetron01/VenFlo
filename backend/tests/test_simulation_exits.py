@@ -115,3 +115,61 @@ def test_evacuees_route_around_obstacle_with_sub_body_wall_gap():
     assert result["metrics"]["exited_count"] == 4
     assert result["metrics"]["not_evacuated_count"] == 0
     assert result["metrics"]["evacuation_complete"] is True
+
+
+def test_evacuee_escapes_sub_clearance_gap_between_thin_obstacle_and_booth():
+    # Reproduces Black Nue's Conference (Project 119) Booth H + Fire Ext. 0.6555 m
+    # gap: SFM wall repulsion prevents passing through the gap, so routing must
+    # bridge the sub-clearance pinch and route around Booth H instead of oscillating.
+    inputs = {
+        "width": 20.0, "height": 15.0, "occupancy": 1,
+        "doors": [
+            {"id": "d1", "wall": "top", "position": 10.0, "width": 1.2, "type": "entrance",
+             "usable": True, "segment": [10.6, 15.0, 9.4, 15.0]},
+            {"id": "d2", "wall": "bottom", "position": 15.0, "width": 0.91, "type": "exit",
+             "usable": True, "segment": [14.545, 0.0, 15.455, 0.0]},
+        ],
+        "placements": [
+            {"id": 983, "x": 16.949, "y": 12.289, "w": 1.775, "h": 2.016, "rotation": 270.0,
+             "name": "Booth", "seats": 4, "role": "seating"},
+            {"id": 985, "x": 19.5, "y": 13.85, "w": 0.4, "h": 0.3, "rotation": 0.0,
+             "name": "Fire Extinguisher Station", "seats": 0, "role": "barrier"},
+        ],
+    }
+    result = adapter.run_simulation(inputs, {
+        **CONFIG,
+        "initial_positions": [[19.22, 13.58]],
+        "seed": 42,
+    })
+    assert result["metrics"]["exited_count"] == 1
+    assert result["metrics"]["not_evacuated_count"] == 0
+    assert result["metrics"]["evacuation_complete"] is True
+
+
+def test_evacuee_escapes_corner_equilibrium_with_pre_movement_delay():
+    # Reproduces a slow evacuee hitting an SFM corner-repulsion equilibrium at
+    # Booth G's top-left corner while also exercising pre_movement_delay_s release.
+    inputs = {
+        "width": 20.0, "height": 15.0, "occupancy": 1,
+        "doors": [
+            {"id": "d1", "wall": "top", "position": 10.0, "width": 1.2, "type": "entrance",
+             "usable": True, "segment": [10.6, 15.0, 9.4, 15.0]},
+            {"id": "d2", "wall": "bottom", "position": 15.0, "width": 0.91, "type": "exit",
+             "usable": True, "segment": [14.545, 0.0, 15.455, 0.0]},
+        ],
+        "placements": [
+            {"id": 982, "x": 1.5, "y": 12.289, "w": 1.775, "h": 2.016, "rotation": 270.0,
+             "name": "Booth", "seats": 4, "role": "seating"},
+        ],
+    }
+    result = adapter.run_simulation(inputs, {
+        **CONFIG,
+        "initial_positions": [[1.04, 14.57]],
+        "pre_movement_delay_s": 2.0,
+        "desired_speed_mps": 1.05,
+        "speed_std_mps": 0.0,
+        "seed": 42,
+    })
+    assert result["metrics"]["exited_count"] == 1
+    assert result["metrics"]["not_evacuated_count"] == 0
+    assert result["metrics"]["evacuation_complete"] is True

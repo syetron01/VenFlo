@@ -18,6 +18,7 @@ import {
   outlinePoints, openingSegment, structurePolygons, footprintPoints,
 } from '../../utils/venueGeometry';
 import { resolveArtwork } from '../../utils/assetArtwork';
+import { computeDynamicLayout, getDynamicAssetSpec, normalizeDynamicConfig } from './dynamicAssets';
 
 const WALL = '#26323f';      /* the editor's wall slate */
 const EXIT = 'var(--color-venflo-green)';
@@ -30,17 +31,35 @@ const TINY_AREA = 0.25;      /* m² — below this an item is a dot at card size
 const pointsAttr = (points) => points.map(([x, y]) => `${x},${y}`).join(' ');
 
 function Item({ placement, assets }) {
-  const asset = assets.find((a) => String(a.Asset_ID) === String(placement.Asset_ID));
+  const asset = assets.find((a) => String(a.Asset_ID) === String(placement.AsstP_AssetID ?? placement.Asset_ID));
   const w = placement.AsstP_Width ?? asset?.Asset_Dimensions?.width ?? 1;
   const h = placement.AsstP_Height ?? asset?.Asset_Dimensions?.height ?? 1;
   const rotation = Number(placement.AsstP_Rotation) || 0;
 
+  const cx = Number(placement.AsstP_X || 0) + w / 2;
+  const cy = Number(placement.AsstP_Y || 0) + h / 2;
+  const dynamic = getDynamicAssetSpec(asset);
+  if (dynamic) {
+    const scale = 25;
+    const { table, chairs } = computeDynamicLayout(dynamic.kind, w * scale, h * scale, normalizeDynamicConfig(asset, placement.AsstP_Config));
+    return (
+      <g transform={`translate(${cx} ${cy}) rotate(${rotation}) translate(${-w / 2} ${-h / 2}) scale(${1 / scale})`}>
+        {chairs.map((c, idx) => (
+          <g key={idx} transform={`translate(${c.x} ${c.y}) rotate(${c.rotation})`}>
+            <rect x={-c.w / 2} y={-c.h / 2} width={c.w} height={c.h} rx={2} fill="#E2E8F0" stroke="#64748B" strokeWidth={0.9} />
+            <rect x={-c.w / 2} y={c.h / 2 - Math.max(2, c.h * 0.28)} width={c.w} height={Math.max(2, c.h * 0.28)} rx={1.5} fill="#475569" />
+          </g>
+        ))}
+        {table.kind === 'round' || table.kind === 'oval'
+          ? <ellipse cx={table.cx} cy={table.cy} rx={table.rx} ry={table.ry} fill="#F3E8D9" stroke={asset?.Asset_Color || '#8B5A2B'} strokeWidth={1.6} />
+          : <rect x={table.x} y={table.y} width={table.w} height={table.h} rx={4} fill="#F3E8D9" stroke={asset?.Asset_Color || '#8B5A2B'} strokeWidth={1.6} />}
+      </g>
+    );
+  }
+
   /* Same symbol the editor draws. `resolveArtwork` is pure — it reads the
      shared catalogue, not the DOM — so it is safe inside this component. */
   const artwork = resolveArtwork(asset || {});
-
-  const cx = Number(placement.AsstP_X || 0) + w / 2;
-  const cy = Number(placement.AsstP_Y || 0) + h / 2;
 
   if (artwork?.src) {
     return (

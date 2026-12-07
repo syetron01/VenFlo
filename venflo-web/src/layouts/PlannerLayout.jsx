@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Outlet, NavLink, useNavigate, useLocation, useMatch } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
-import { logout } from '../store/authSlice';
+import { logout, setAccountBlocked } from '../store/authSlice';
+import { clearToken } from '../api/client';
 import { fetchProjects } from '../store/projectSlice';
 import { fetchAssets, fetchVenueTypes } from '../store/assetSlice';
 import { fetchRules } from '../store/complianceSlice';
@@ -180,7 +181,18 @@ export default function PlannerLayout() {
   /* A threshold changed by an administrator is news for every open tab, not
      just the one that happens to reload. Subscribe once for the whole planner
      and re-read the rules when the server says the ruleset moved. */
-  useEffect(() => connectRules(() => dispatch(fetchRules())), [dispatch]);
+  useEffect(
+    () =>
+      connectRules(
+        () => dispatch(fetchRules()),
+        undefined,
+        (blockInfo) => {
+          clearToken();
+          dispatch(setAccountBlocked(blockInfo));
+        }
+      ),
+    [dispatch]
+  );
 
   /* Build workflow tile routes using the current project ID */
   const workflowTiles = [

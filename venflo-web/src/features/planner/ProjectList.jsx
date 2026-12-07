@@ -23,8 +23,9 @@ import { toast } from '../../utils/toast';
 
 /* ---------------------------------------------------------------- helpers */
 
-const CLEAR = 80;
-const WATCH = 60;
+const CLEAR = 75;
+const WATCH = 50;
+const PAGE_SIZE = 10;
 
 const band = (score) =>
   score == null ? 'unchecked' : score >= CLEAR ? 'clear' : score >= WATCH ? 'watch' : 'fail';
@@ -36,10 +37,17 @@ const BAND_TEXT = {
   unchecked: 'text-venflo-text-soft',
 };
 
+/* Three tiers, fixed by the spec: 75–100 green, 50–75 yellow, 0–49 red. */
+const BAND_BAR = {
+  clear: 'linear-gradient(90deg, #34A853 0%, #0F6B43 100%)',
+  watch: 'linear-gradient(90deg, #F5B83D 0%, #E8920C 100%)',
+  fail: 'linear-gradient(90deg, #E5675A 0%, #B42318 100%)',
+};
+
 const BAND_WORD = {
-  clear: 'Clear',
-  watch: 'Watch',
-  fail: 'Violations',
+  clear: 'Passed',
+  watch: 'Needs review',
+  fail: 'Critical',
   unchecked: 'Not measured',
 };
 
@@ -76,6 +84,27 @@ const SORTS = [
 const GRID_STYLE = {
   gridTemplateColumns: '140px minmax(180px, 1.5fr) 72px minmax(180px, 1.4fr) 140px 220px 96px',
 };
+
+/* Numbered pager: first, last and the current page's neighbours stay visible,
+   with an ellipsis standing in for each skipped run. */
+function pageNumberList(current, total) {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+
+  const pages = new Set([1, total, current - 1, current, current + 1]);
+  if (current <= 3) [2, 3, 4].forEach((p) => pages.add(p));
+  if (current >= total - 2) [total - 3, total - 2, total - 1].forEach((p) => pages.add(p));
+
+  const sorted = [...pages].filter((p) => p >= 1 && p <= total).sort((a, b) => a - b);
+  const result = [];
+  let previous = 0;
+  for (const page of sorted) {
+    if (page - previous === 2) result.push(previous + 1);
+    else if (page - previous > 2) result.push('ellipsis');
+    result.push(page);
+    previous = page;
+  }
+  return result;
+}
 
 /** Rank worst-first. An unmeasured venue outranks a passing one. */
 const risk = (p) => (p.Proj_ComplianceScore == null ? 70 : p.Proj_ComplianceScore);
@@ -192,6 +221,7 @@ export default function ProjectList() {
   const [editing, setEditing] = useState(null);      // project open in the edit modal
   const [viewingVersions, setViewingVersions] = useState(null); // project open in the version modal
   const [error, setError] = useState('');
+  const [page, setPage] = useState(1);
 
   useEffect(() => {
     dispatch(fetchProjects());
@@ -250,6 +280,18 @@ export default function ProjectList() {
     }
     return sorted;
   }, [userProjects, filterStatus, search, sort]);
+
+  /* Ten projects per page. A filter, a search or a new sort starts over on the
+     first page, and a deletion that shortens the list clamps the current page
+     instead of leaving the table blank. */
+  useEffect(() => { setPage(1); }, [filterStatus, search, sort]);
+  const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  const safePage = Math.min(page, pageCount);
+  useEffect(() => {
+    if (page > pageCount) setPage(pageCount);
+  }, [page, pageCount]);
+  const pageStart = (safePage - 1) * PAGE_SIZE;
+  const pageItems = visible.slice(pageStart, pageStart + PAGE_SIZE);
 
   const loading = fetchStatus === 'loading' && projects.length === 0;
   const filtering = Boolean(filterStatus || search.trim());
@@ -426,7 +468,7 @@ export default function ProjectList() {
                   <div className="text-right font-['JetBrains_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">More</div>
                 </div>
 
-                {visible.map((p) => (
+                {pageItems.map((p) => (
                   <div
                     key={p.Proj_ID}
                     className={`grid items-center gap-5 border-t border-venflo-border px-4 py-3.5 transition-colors hover:bg-venflo-blue-tint/30 ${pending === p.Proj_ID ? 'opacity-50' : ''}`}
@@ -454,7 +496,7 @@ export default function ProjectList() {
 
           {/* Mobile: the same record, stacked. */}
           <div className="space-y-3 md:hidden">
-            {visible.map((p) => (
+            {pageItems.map((p) => (
               <div key={p.Proj_ID}
                    className={`rounded-[20px] border border-venflo-border bg-white p-4 shadow-[0_1px_2px_rgba(15,40,100,0.05),0_8px_24px_rgba(15,40,100,0.05)] ${pending === p.Proj_ID ? 'opacity-50' : ''}`}>
                 <div className="flex items-start justify-between gap-3">
@@ -475,17 +517,78 @@ export default function ProjectList() {
             ))}
           </div>
 
-          <p className="mt-3 text-[11px] text-venflo-text-soft">
-            Showing {visible.length} of {userProjects.length}
-            {filtering && (
-              <>
-                {' · '}
-                <button onClick={clearFilters} className="rounded font-semibold text-venflo-blue hover:underline focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
-                  clear filters
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-[11px] text-venflo-text-soft">
+              Showing {pageStart + 1}–{Math.min(pageStart + PAGE_SIZE, visible.length)} of {visible.length}
+              {filtering && ` matching · ${userProjects.length} total`}
+              {filtering && (
+                <>
+                  {' · '}
+                  <button onClick={clearFilters} className="rounded font-semibold text-venflo-blue hover:underline focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
+                    clear filters
+                  </button>
+                </>
+              )}
+            </p>
+
+            {visible.length > 0 && (
+              <nav
+                aria-label="Projects pagination"
+                data-testid="projects-pagination"
+                className="ml-auto flex flex-wrap items-center justify-end gap-1.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  disabled={safePage <= 1}
+                  aria-label="Previous page"
+                  data-testid="projects-prev-page"
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-venflo-border text-[15px] font-semibold text-venflo-blue-dark transition-colors hover:bg-venflo-blue-tint disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45"
+                >
+                  ‹
                 </button>
-              </>
+
+                {pageNumberList(safePage, pageCount).map((entry, index) => (
+                  entry === 'ellipsis' ? (
+                    <span
+                      key={`ellipsis-${index}`}
+                      aria-hidden="true"
+                      className="flex h-9 w-9 items-center justify-center text-[13px] font-semibold text-venflo-text-soft"
+                    >
+                      …
+                    </span>
+                  ) : (
+                    <button
+                      key={entry}
+                      type="button"
+                      onClick={() => setPage(entry)}
+                      aria-label={`Page ${entry}`}
+                      aria-current={entry === safePage ? 'page' : undefined}
+                      data-testid={`projects-page-${entry}`}
+                      className={`flex h-9 min-w-9 items-center justify-center rounded-full px-2.5 text-[12.5px] font-semibold tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 ${
+                        entry === safePage
+                          ? 'bg-venflo-blue text-white shadow-[0_4px_12px_color-mix(in_srgb,var(--color-venflo-blue)_30%,transparent)]'
+                          : 'border border-venflo-border text-venflo-blue-dark hover:bg-venflo-blue-tint'
+                      }`}
+                    >
+                      {entry}
+                    </button>
+                  )
+                ))}
+
+                <button
+                  type="button"
+                  onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
+                  disabled={safePage >= pageCount}
+                  aria-label="Next page"
+                  data-testid="projects-next-page"
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-venflo-border text-[15px] font-semibold text-venflo-blue-dark transition-colors hover:bg-venflo-blue-tint disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45"
+                >
+                  ›
+                </button>
+              </nav>
             )}
-          </p>
+          </div>
         </>
       )}
 
@@ -599,7 +702,7 @@ function ComplianceCell({ score, checkedAt }) {
           <div className="h-full rounded-full"
                style={{
                  width: `${Math.max(2, Math.min(100, score))}%`,
-                 backgroundImage: 'linear-gradient(90deg, #F5B83D 0%, #E8920C 100%)',
+                 backgroundImage: BAND_BAR[tone],
                }} />
         )}
       </div>

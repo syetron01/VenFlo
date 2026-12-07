@@ -17,6 +17,7 @@ import {
   checkServiceLink,
   checkStatusWord,
   checkTitle,
+  formatRelativeAgo,
 } from './healthPresentation';
 
 function LogoDigitalOcean({ size = 22 }) {
@@ -98,7 +99,7 @@ function StatusIcon({ status }) {
   return <Icon size={15} className={TONE_TEXT[healthTone(status)]} />;
 }
 
-function CheckCard({ check }) {
+function CheckCard({ check, now }) {
   const tone = healthTone(check.status);
   const brand = CHECK_BRAND[check.id] || CHECK_BRAND.api;
   const BrandLogo = brand.Icon;
@@ -106,9 +107,20 @@ function CheckCard({ check }) {
   const provider = checkProvider(check);
   const providerNotice = checkProviderNotice(check);
   const serviceLink = checkServiceLink(check);
+  const verifiedAgo =
+    check.id === 'fire_code_rules' ? formatRelativeAgo(check.details?.lastVerifiedAt, now) : null;
+
+  const handleCardClick = (e) => {
+    if (!serviceLink) return;
+    if (e.target.closest('a, button')) return;
+    window.open(serviceLink.href, '_blank', 'noopener,noreferrer');
+  };
 
   return (
-    <div className="group relative flex flex-col rounded-[20px] border border-venflo-border bg-white p-5 shadow-[0_1px_2px_rgba(15,40,100,0.04),0_8px_24px_rgba(15,40,100,0.04)] transition-all duration-150 hover:border-venflo-blue/40 hover:shadow-[0_4px_16px_rgba(15,40,100,0.08)]">
+    <div
+      onClick={handleCardClick}
+      className={`group relative flex flex-col rounded-[20px] border border-venflo-border bg-white p-5 shadow-[0_1px_2px_rgba(15,40,100,0.04),0_8px_24px_rgba(15,40,100,0.04)] transition-all duration-150 hover:border-venflo-blue/40 hover:shadow-[0_4px_16px_rgba(15,40,100,0.08)]${serviceLink ? ' cursor-pointer' : ''}`}
+    >
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-3 min-w-0">
           <span className={`flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl ${brand.bg}`}>
@@ -149,10 +161,18 @@ function CheckCard({ check }) {
           <StatusIcon status={check.status} />
           <p className={`text-[13px] font-semibold ${TONE_TEXT[tone]}`}>{checkStatusWord(check)}</p>
         </div>
-        {typeof check.durationMs === 'number' && check.durationMs > 0 && (
-          <span className="font-['IBM_Plex_Mono'] text-[11px] text-venflo-text-soft tabular-nums">
-            {formatDuration(check.durationMs)}
-          </span>
+        {check.id === 'fire_code_rules' ? (
+          verifiedAgo && (
+            <span className="font-['IBM_Plex_Mono'] text-[11px] text-venflo-text-soft tabular-nums">
+              {verifiedAgo}
+            </span>
+          )
+        ) : (
+          typeof check.durationMs === 'number' && check.durationMs > 0 && (
+            <span className="font-['IBM_Plex_Mono'] text-[11px] text-venflo-text-soft tabular-nums">
+              {formatDuration(check.durationMs)}
+            </span>
+          )
         )}
       </div>
       <p className="mt-2 flex-1 text-[12.5px] leading-relaxed text-venflo-gray-700">{checkSentence(check)}</p>
@@ -322,7 +342,7 @@ export default function PlatformHealthOverview({ report, status, error, onRefres
       {hasReport && (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
           {displayedChecks.map((check) => (
-            <CheckCard key={check.id} check={check} />
+            <CheckCard key={check.id} check={check} now={now} />
           ))}
         </div>
       )}

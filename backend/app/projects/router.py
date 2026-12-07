@@ -73,6 +73,40 @@ async def list_projects(
     )
 
 
+async def _enforce_free_project_cap(
+    current_user: User,
+    db: AsyncSession,
+    *,
+    action: str = "create_project",
+) -> None:
+    """Enforce Free-tier active project limit (archived & soft-deleted projects don't count)."""
+    if current_user.User_Tier != "free" or current_user.User_Type == "admin":
+        return
+    count_q = select(func.count()).select_from(
+        select(Project).where(
+            Project.Owner_ID == current_user.User_ID,
+            Project.Proj_DeletedAt.is_(None),
+            Project.Proj_Status != "archived",
+        ).subquery()
+    )
+    active_count = (await db.execute(count_q)).scalar() or 0
+    if active_count >= FREE_TIER_LIMIT:
+        if action == "duplicate_project":
+            from app.moderation.quotas import note_tier_bypass_attempt
+
+            await note_tier_bypass_attempt(
+                db,
+                current_user,
+                action="project_duplicate_cap",
+                detail=f"Attempted duplicate with {active_count} active projects on Free tier",
+            )
+        raise HTTPException(
+            status_code=402,
+            detail=f"Free tier limited to {FREE_TIER_LIMIT} active projects. "
+                   f"Upgrade to premium for unlimited projects.",
+        )
+
+
 # ---- Create ----
 @router.post("", response_model=ProjectOut, status_code=201)
 async def create_project(
@@ -80,22 +114,7 @@ async def create_project(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    # Free tier: at most FREE_TIER_LIMIT active projects. Soft-deleted ones
-    # do not count, so deleting a project frees the slot.
-    if current_user.User_Tier == "free":
-        count_q = select(func.count()).select_from(
-            select(Project).where(
-                Project.Owner_ID == current_user.User_ID,
-                Project.Proj_DeletedAt.is_(None),
-            ).subquery()
-        )
-        active_count = (await db.execute(count_q)).scalar() or 0
-        if active_count >= FREE_TIER_LIMIT:
-            raise HTTPException(
-                status_code=402,
-                detail=f"Free tier limited to {FREE_TIER_LIMIT} active projects. "
-                       f"Upgrade to premium for unlimited projects.",
-            )
+    await _enforce_free_project_cap(current_user, db, action="create_project")
 
     # Validate the venue type before inserting. A dangling Vntyp_ID used to
     # surface as an unhandled ForeignKeyViolationError — a 500 that told the
@@ -237,6 +256,7 @@ async def duplicate_project(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    await _enforce_free_project_cap(current_user, db, action="duplicate_project")
     source = await _get_owned_project(proj_id, current_user.User_ID, db)
     clone = Project(
         Owner_ID=current_user.User_ID,

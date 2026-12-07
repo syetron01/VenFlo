@@ -31,8 +31,8 @@ from app.models import (Asset, AssetPlacement, FireCodeRule, FlowAnalyticsReport
 from app.notifications.service import notify_simulation_complete
 from app.ownership import get_owned_project, get_owned_run
 from app.schemas import SimulationCreate, SimulationRunOut
-from app.simulation.engine import (DWELL_DEFAULT, LEGACY_PHASE_ALIASES, SCENARIOS,
-                                  SCENARIO_BUCKETS, SERVICE_FOOD, V0,
+from app.simulation.engine import (DWELL_DEFAULT, LEGACY_PHASE_ALIASES, MAX_SEATS_PER_ASSET,
+                                  SCENARIOS, SCENARIO_BUCKETS, SERVICE_FOOD, V0,
                                   SERVICE_REGISTRATION, build_seats, _obb_corners,
                                   parse_behavior_rules, placement_behavior,
                                   resolve_scenario, resolve_zone_anchors,
@@ -160,6 +160,7 @@ async def _load_simulation_inputs(proj_id, db, project=None, include_artwork=Fal
             AssetPlacement.AsstP_Height,
             AssetPlacement.AsstP_Rotation,
             AssetPlacement.AsstP_Label,
+            AssetPlacement.AsstP_Config,
             Asset.Asset_Width,
             Asset.Asset_Length,
             Asset.Asset_Category,
@@ -192,6 +193,24 @@ async def _load_simulation_inputs(proj_id, db, project=None, include_artwork=Fal
         # Asset_BehaviorRules (KB Table 10) is what turns a placement from a
         # bare obstacle into seating — a 10-seat round table used to be a wall.
         behavior = parse_behavior_rules(row.Asset_BehaviorRules, row.Asset_Name)
+        cfg = row.AsstP_Config
+        if isinstance(cfg, str):
+            try:
+                cfg = json.loads(cfg)
+            except (TypeError, ValueError):
+                cfg = None
+        if isinstance(cfg, dict) and "chairs" in cfg:
+            try:
+                dyn_seats = max(0, min(int(cfg.get("chairs") or 0), MAX_SEATS_PER_ASSET))
+            except (TypeError, ValueError):
+                dyn_seats = 0
+            behavior["seats"] = dyn_seats
+            if dyn_seats > 0:
+                behavior["type"] = "seating"
+                behavior["zone"] = None
+            elif behavior["type"] == "seating":
+                behavior["type"] = "barrier"
+                behavior["zone"] = None
         placements.append({
             "id": row.AsstP_ID,
             "asset_id": row.Asset_ID,
@@ -203,6 +222,7 @@ async def _load_simulation_inputs(proj_id, db, project=None, include_artwork=Fal
             # the compliance engine measures, so flow and verdicts agree.
             "rotation": float(row.AsstP_Rotation or 0),
             "label": row.AsstP_Label or row.Asset_Name,
+            "config": cfg if isinstance(cfg, dict) else None,
             "category": row.Asset_Category,
             "name": row.Asset_Name,
             # Carried for the exported canvas (flow_canvas.py): footprints
@@ -596,6 +616,9 @@ async def create_simulation(
     db: AsyncSession = Depends(get_db),
 ):
     """Compatibility endpoint; the web client uses the reconnectable job API."""
+    from app.moderation.quotas import check_simulation_fair_use
+
+    await check_simulation_fair_use(db, current_user)
     inputs, config = await _prepare_simulation(proj_id, data, current_user, db)
     job = await _submit_prepared_job(proj_id, current_user.User_ID, inputs, config)
     # Keep the original response contract for older clients, but execute in
@@ -763,6 +786,9 @@ async def start_simulation_job(
     proj_id: int, data: SimulationCreate,
     current_user: User = Depends(require_premium), db: AsyncSession = Depends(get_db),
 ):
+    from app.moderation.quotas import check_simulation_fair_use
+
+    await check_simulation_fair_use(db, current_user)
     inputs, config = await _prepare_simulation(proj_id, data, current_user, db)
     return await _submit_prepared_job(proj_id, current_user.User_ID, inputs, config,
                                       notify_on_complete=data.Sim_NotifyOnComplete)

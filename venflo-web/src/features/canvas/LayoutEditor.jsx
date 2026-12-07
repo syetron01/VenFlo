@@ -33,6 +33,7 @@ import useEditorLoading from './useEditorLoading';
 import EditorLoadingScreen from './EditorLoadingScreen';
 import usePlacementAutosave from './usePlacementAutosave';
 import { getCachedVenueStructure, getCachedViewport, setCachedViewport, getCachedEditorTab, setCachedEditorTab, getCachedAiConversation, setCachedAiConversation } from './editorCache';
+import { getDynamicAssetSpec, normalizeDynamicConfig } from './dynamicAssets';
 
 const SCALE = CANVAS_SCALE;
 const EMPTY_PLACEMENTS = [];
@@ -113,6 +114,7 @@ export default function LayoutEditor() {
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [showAssetNames, setShowAssetNames] = useState(false);
   const [showClearModal, setShowClearModal] = useState(false);
+  const [proUpsellAsset, setProUpsellAsset] = useState(null);
   const [showSaveVersion, setShowSaveVersion] = useState(false);
   const [showVersionHistory, setShowVersionHistory] = useState(false);
   const [versionToast, setVersionToast] = useState('');
@@ -232,10 +234,9 @@ export default function LayoutEditor() {
   }, [pickMode, rightTab, inspectorOpen, dispatch]);
   const turnSeq = useSelector((s) => s.assistant.turnSeq);
   const lastTurn = useSelector((s) => s.assistant.lastTurn);
-  // Pro Asset Library and the Layout Assistant are both premium. The API
-  // already filters Pro assets out for a free account; filtering again here
-  // keeps the palette correct if a stale list is still in the store from a
-  // session that was premium.
+  // Pro Asset Library and the Layout Assistant are both premium. Pro assets
+  // stay visible in the catalogue so a Free planner can see what the upgrade
+  // unlocks; clicking one opens the upgrade dialog instead of placing it.
   const isFree = currentUser?.User_Tier === 'free';
 
   /* ---- Blueprint state: resolved geometry (project custom > template > default) ----
@@ -302,10 +303,11 @@ export default function LayoutEditor() {
       await Promise.all([...pendingDropJobs.current]).catch(()=>{});
     }
   },livePlacementId);
+  const samePlacementVal=(a,b)=>Object.is(a,b)||(Boolean(a&&b)&&typeof a==='object'&&typeof b==='object'&&JSON.stringify(a)===JSON.stringify(b));
   const queuePlacementChange=(placementId,updates)=>{
     const resolvedId=livePlacementId(placementId);
     const original=placementsRef.current.find(p=>String(p.AsstP_ID)===String(resolvedId)||String(p.AsstP_ID)===String(placementId));
-    if(!original||Object.keys(updates).every(key=>Object.is(original[key],updates[key])))return;
+    if(!original||Object.keys(updates).every(key=>samePlacementVal(original[key],updates[key])))return;
     const targetId=original.AsstP_ID;
     placementSave.queue.enqueue(targetId,updates,{...original,AsstP_Rotation:original.AsstP_Rotation??0});
     placementsRef.current=placementsRef.current.map(p=>String(p.AsstP_ID)===String(targetId)?{...p,...updates}:p);
@@ -857,6 +859,10 @@ export default function LayoutEditor() {
   /** Add an asset at a specific point in metres (from a drop), or centred. */
   const handleDropFromPalette = async (asset, atX, atY) => {
     if (historyBusyRef.current) return;
+    if (isFree && asset.Asset_IsPro) {
+      setProUpsellAsset(asset);
+      return;
+    }
     const resolved = resolveDropPlacement(asset, atX, atY);
     if (!resolved.valid) {
       setGeometryNotice('No clear space here—move nearby items or resize first.');
@@ -873,6 +879,7 @@ export default function LayoutEditor() {
     let request;
     try {
       if(!await venue.flush())return;
+      const dynSpec = getDynamicAssetSpec(asset);
       request = dispatch(addPlacementAsync({
         projectId: Number(id),
         placement: {
@@ -880,6 +887,7 @@ export default function LayoutEditor() {
           AsstP_X: x, AsstP_Y: y, AsstP_Rotation: 0,
           AsstP_Width: wM, AsstP_Height: hM,
           AsstP_Label: asset.Asset_Name,
+          ...(dynSpec ? { AsstP_Config: normalizeDynamicConfig(asset, null) } : {}),
         },
       }));
       pendingDropJobs.current.add(request);
@@ -1770,10 +1778,9 @@ export default function LayoutEditor() {
     const query = assetSearch.toLowerCase();
     return assets.filter(
       (a) =>
-        (!isFree || !a.Asset_IsPro) &&
         (!query || a.Asset_Name.toLowerCase().includes(query) || a.Asset_Category.toLowerCase().includes(query))
     );
-  }, [assets, assetSearch, isFree]);
+  }, [assets, assetSearch]);
   const handleCloseLayers = useCallback(() => setLayersOpen(false), []);
   const handleToggleLayer = useCallback((name) => {
     setHiddenLayers((prev) => ({ ...prev, [name]: !prev[name] }));
@@ -1790,9 +1797,11 @@ export default function LayoutEditor() {
   catalogActionsRef.current = {
     onDragEnd: () => { draggingPaletteAssetRef.current = null; clearDropPreview(); },
     onPlaceAsset: (asset) => handleDropFromPalette(asset),
+    onProAssetClick: (asset) => setProUpsellAsset(asset),
   };
   const handleCatalogDragEnd = useCallback(() => catalogActionsRef.current?.onDragEnd(), []);
   const handleCatalogPlaceAsset = useCallback((asset) => catalogActionsRef.current?.onPlaceAsset(asset), []);
+  const handleCatalogProAsset = useCallback((asset) => catalogActionsRef.current?.onProAssetClick(asset), []);
   const scaleBar = getCanvasScale(zoom, canvasSize.w, SCALE);
 
   if (!project) {
@@ -2423,6 +2432,8 @@ export default function LayoutEditor() {
             assetSearch={assetSearch}
             onSearchChange={setAssetSearch}
             standardAssets={standardAssets}
+            isFree={isFree}
+            onProAssetClick={handleCatalogProAsset}
             draggingPaletteAssetRef={draggingPaletteAssetRef}
             lastDropSnapKeyRef={lastDropSnapKeyRef}
             blankDragImageRef={blankDragImageRef}
@@ -2443,6 +2454,22 @@ export default function LayoutEditor() {
               ) : selectedPlacement && selectedAsset ? (() => {
                 const dimLocked = isDimensionLocked(selectedPlacement);
                 const posLocked = isPositionLocked(selectedPlacement);
+                const dynamicSpec = getDynamicAssetSpec(selectedAsset);
+                const dynamicConfig = dynamicSpec ? normalizeDynamicConfig(selectedAsset, selectedPlacement.AsstP_Config) : null;
+                const updateDynamicConfig = (patch) => {
+                  if (!dynamicSpec || !dynamicConfig) return;
+                  const nextCfg = normalizeDynamicConfig(selectedAsset, { ...dynamicConfig, ...patch });
+                  if (JSON.stringify(dynamicConfig) === JSON.stringify(nextCfg)) return;
+                  commitPlacement(selectedId, { AsstP_Config: nextCfg });
+                  pushHistory({
+                    type: 'update',
+                    changes: [{
+                      placementId: selectedId,
+                      before: { AsstP_Config: dynamicConfig },
+                      after: { AsstP_Config: nextCfg },
+                    }],
+                  });
+                };
                 return (
                 <div>
                   {/* Asset header */}
@@ -2460,6 +2487,89 @@ export default function LayoutEditor() {
                   <input type="text" value={selectedPlacement.AsstP_Label || ''}
                     onChange={(e) => commitPlacement(selectedId, { AsstP_Label: e.target.value })}
                     className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue mb-4" />
+
+                  {dynamicSpec && dynamicConfig && (
+                    <div className="mb-4 rounded-xl border border-venflo-border bg-[#F8F9FC] p-3">
+                      <div className="flex items-center justify-between mb-2">
+                        <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Seating</p>
+                        <span className="text-[11px] font-semibold text-venflo-blue">
+                          {dynamicConfig.chairs} {dynamicConfig.chairs === 1 ? 'chair' : 'chairs'}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 mb-2.5">
+                        <button
+                          type="button"
+                          aria-label="Decrease chairs"
+                          disabled={historyBusy || dynamicConfig.chairs <= 0}
+                          onClick={() => updateDynamicConfig({ chairs: Math.max(0, dynamicConfig.chairs - 1) })}
+                          className="w-9 h-9 rounded-lg border border-venflo-border bg-white text-venflo-text font-bold text-base flex items-center justify-center hover:bg-venflo-navy-tint disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+                        >
+                          −
+                        </button>
+                        <input
+                          type="number"
+                          aria-label="Chair count"
+                          min={0}
+                          max={dynamicSpec.maxChairs}
+                          step={1}
+                          disabled={historyBusy}
+                          value={dynamicConfig.chairs}
+                          onChange={(e) => {
+                            const parsed = parseInt(e.target.value, 10);
+                            updateDynamicConfig({ chairs: Number.isFinite(parsed) ? parsed : 0 });
+                          }}
+                          className="flex-1 min-w-0 h-9 border border-venflo-border rounded-lg px-2.5 text-center text-[13px] font-semibold text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue"
+                        />
+                        <button
+                          type="button"
+                          aria-label="Increase chairs"
+                          disabled={historyBusy || dynamicConfig.chairs >= dynamicSpec.maxChairs}
+                          onClick={() => updateDynamicConfig({ chairs: Math.min(dynamicSpec.maxChairs, dynamicConfig.chairs + 1) })}
+                          className="w-9 h-9 rounded-lg border border-venflo-border bg-white text-venflo-text font-bold text-base flex items-center justify-center hover:bg-venflo-navy-tint disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+                        >
+                          +
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {dynamicSpec.presets.map((count) => {
+                          const active = dynamicConfig.chairs === count;
+                          return (
+                            <button
+                              key={count}
+                              type="button"
+                              disabled={historyBusy}
+                              onClick={() => updateDynamicConfig({ chairs: count })}
+                              className={`px-2.5 py-1 rounded-md text-[11.5px] font-semibold border transition-colors ${
+                                active
+                                  ? 'bg-venflo-blue text-white border-venflo-blue'
+                                  : 'bg-white text-venflo-text border-venflo-border hover:bg-venflo-navy-tint'
+                              }`}
+                            >
+                              {count}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {dynamicSpec.supportsHeadChairs && (
+                        <label className="flex items-start gap-2 mt-2.5 pt-2.5 border-t border-venflo-border cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(dynamicConfig.headChairs)}
+                            disabled={historyBusy}
+                            onChange={(e) => updateDynamicConfig({ headChairs: e.target.checked })}
+                            className="mt-0.5 w-3.5 h-3.5 rounded accent-venflo-blue cursor-pointer"
+                          />
+                          <span className="leading-tight">
+                            <span className="block text-[12px] font-semibold text-venflo-text">Include head chairs</span>
+                            <span className="block text-[10.5px] text-venflo-text-soft">1 chair on each short end (2+ chairs)</span>
+                          </span>
+                        </label>
+                      )}
+                    </div>
+                  )}
 
                   <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-1.5">Dimensions</p>
                   <label className="flex items-center gap-2 mb-2 px-2.5 py-2 rounded-lg border border-venflo-border bg-[#F8F9FC] cursor-pointer select-none">
@@ -2636,6 +2746,49 @@ export default function LayoutEditor() {
           />
         </div>
       </DraggableFloatingWidget>
+
+      {/* ===== PRO ASSET UPGRADE MODAL ===== */}
+      {proUpsellAsset && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(19,32,87,0.45)' }}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pro-upsell-title"
+            data-testid="pro-asset-upgrade-modal"
+            className="w-full max-w-[400px] rounded-2xl bg-white p-6 shadow-[0_20px_50px_rgba(10,15,40,0.25)]"
+          >
+            <div className="mb-3.5 flex h-11 w-11 items-center justify-center rounded-full bg-venflo-accent/20">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9L12 3z" stroke="#9A5B00" strokeWidth="1.7" strokeLinejoin="round" />
+              </svg>
+            </div>
+            <h2 id="pro-upsell-title" className="text-[16px] font-bold text-venflo-gray-900">
+              Unlock Pro assets
+            </h2>
+            <p className="mt-2 text-[13px] leading-relaxed text-venflo-text-soft">
+              <strong className="font-semibold text-venflo-gray-800">{proUpsellAsset.Asset_Name}</strong>{' '}
+              is part of the Pro Asset Library. Upgrade to Premium to place it on this floor plan —
+              your current layout and compliance checks stay exactly as they are.
+            </p>
+            <div className="mt-5 flex flex-wrap justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setProUpsellAsset(null)}
+                className="rounded-lg border border-venflo-border bg-white px-3.5 py-2 text-xs font-semibold text-venflo-text hover:bg-[#F7F8FC]"
+              >
+                Not now
+              </button>
+              <Link
+                to="/planner/settings/billing"
+                onClick={() => setProUpsellAsset(null)}
+                className="rounded-lg bg-venflo-blue px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-venflo-blue-light"
+              >
+                Manage Billing
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ===== CLEAR CANVAS MODAL ===== */}
       {showClearModal && (

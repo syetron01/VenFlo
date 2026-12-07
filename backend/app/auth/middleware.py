@@ -14,6 +14,7 @@ Usage:
 import os
 import json
 import logging
+from datetime import datetime, timezone
 from pathlib import Path
 import anyio
 from fastapi import Depends, HTTPException, status, Request
@@ -149,6 +150,55 @@ def verify_firebase_token(token: str, check_revoked: bool = True) -> dict:
 security = HTTPBearer(auto_error=False)
 
 
+def build_blocked_payload(user: User) -> dict:
+    blocked_at = getattr(user, "User_BlockedAt", None)
+    blocked_until = getattr(user, "User_BlockedUntil", None)
+    reason = getattr(user, "User_BlockReason", None)
+    notes = getattr(user, "User_BlockNotes", None)
+    return {
+        "code": "ACCOUNT_BLOCKED",
+        "message": "Your account has been suspended.",
+        "reason": reason or "Access suspended by an administrator.",
+        "notes": notes,
+        "blockedAt": blocked_at.isoformat() if blocked_at else None,
+        "blockedUntil": blocked_until.isoformat() if blocked_until else None,
+        "isPermanent": blocked_until is None,
+    }
+
+
+async def check_or_expire_block(user: User, db: AsyncSession) -> dict | None:
+    """Return a structured block payload if the user is still blocked.
+
+    If a timed block has expired, automatically restore the account to active.
+    """
+    if user.User_Status != "blocked":
+        return None
+    blocked_until = getattr(user, "User_BlockedUntil", None)
+    if blocked_until is not None:
+        now_utc = datetime.now(timezone.utc)
+        until_utc = blocked_until.replace(tzinfo=timezone.utc) if blocked_until.tzinfo is None else blocked_until
+        if until_utc <= now_utc:
+            from app.system_log import write_log
+
+            user.User_Status = "active"
+            user.User_BlockReason = None
+            user.User_BlockNotes = None
+            user.User_BlockedAt = None
+            user.User_BlockedUntil = None
+            user.User_BlockedBy = None
+            write_log(
+                db,
+                severity="info",
+                module="Manage Accounts",
+                event=f"Account block expired — '{user.User_Email}'",
+                subject=user.User_ID,
+                detail="Timed suspension expired; account restored to active.",
+            )
+            await db.commit()
+            return None
+    return build_blocked_payload(user)
+
+
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(security),
     db: AsyncSession = Depends(get_db),
@@ -211,8 +261,17 @@ async def get_current_user(
             detail="Invalid or expired token",
         )
 
-    if user.User_Status == "blocked":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is blocked")
+    blocked = await check_or_expire_block(user, db)
+    if blocked is not None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=blocked)
+
+    if user.User_Tier == "premium" and user.User_Type != "admin":
+        try:
+            from app.billing.expiry import reconcile_subscription_expiry
+
+            await reconcile_subscription_expiry(user, db)
+        except Exception as exc:
+            logger.debug("Subscription expiry check skipped: %s", exc)
 
     if request is not None:
         request.state.current_user = user

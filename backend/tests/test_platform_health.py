@@ -9,7 +9,7 @@ Run with:  .venv/Scripts/python.exe -m pytest tests/test_platform_health.py -v
 import asyncio
 import json
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -28,6 +28,7 @@ from app.platform_health import (  # noqa: E402
     classify_api_lag,
     classify_rule_counts,
     derive_overall,
+    evaluate_source_verification,
     run_platform_health_checks,
 )
 
@@ -277,6 +278,18 @@ class TestFrontendAndProviderStatus:
         assert entry["details"]["provider"] == "DigitalOcean"
         assert entry["details"]["providerStatus"]["indicator"] == "major"
         assert "Major Service Outage" in entry["message"]
+
+    def test_source_verification_states(self):
+        now = datetime(2026, 12, 7, tzinfo=timezone.utc)
+        assert evaluate_source_verification("verified", now - timedelta(days=10), 90, now=now) == ("verified", None)
+
+        outdated_status, outdated_msg = evaluate_source_verification("outdated", now, 90, now=now)
+        assert outdated_status == "outdated"
+        assert "outdated" in outdated_msg.lower()
+
+        due_status, due_msg = evaluate_source_verification("verified", now - timedelta(days=91), 90, now=now)
+        assert due_status == "review_due"
+        assert "90 days" in due_msg
 
 
 class TestAdminAccess:

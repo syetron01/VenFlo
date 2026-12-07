@@ -12,7 +12,7 @@ import { getToken } from '../api/client';
  * the current version on reconnect so a commit made while the socket was down
  * is not missed.
  */
-export function connectRules(onChange, status = () => {}) {
+export function connectRules(onChange, status = () => {}, onAccountBlocked = null) {
   let stopped = false;
   let socket;
   let retry;
@@ -36,6 +36,13 @@ export function connectRules(onChange, status = () => {}) {
     socket.onmessage = ({ data }) => {
       try {
         const event = JSON.parse(data);
+        if (event.type === 'account.blocked' && event.block) {
+          stopped = true;
+          clearTimeout(retry);
+          socket?.close();
+          if (onAccountBlocked) onAccountBlocked(event.block);
+          return;
+        }
         if (event.type !== 'rules.changed') return;
         if (typeof event.version === 'number' && event.version <= lastVersion) return;
         lastVersion = event.version ?? lastVersion;

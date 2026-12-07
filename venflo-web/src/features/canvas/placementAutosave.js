@@ -7,9 +7,10 @@ export function createPlacementAutosave({write,beforeWrite=async()=>{},delay=100
   const cancelTimer=()=>{if(timer!==null)clearTimeout(timer);timer=null;};
   const seed=(id,row)=>{if(!saved.has(id))saved.set(id,{...row});};
   const schedule=()=>{cancelTimer();if(pending.size)timer=setTimeout(()=>{timer=null;flush(false).catch(()=>{});},Math.max(0,delay-(Date.now()-lastEdit)));};
+  const sameVal=(a,b)=>Object.is(a,b)||(Boolean(a&&b)&&typeof a==='object'&&typeof b==='object'&&JSON.stringify(a)===JSON.stringify(b));
   const enqueue=(id,updates,row={})=>{
     cancelled.delete(id);seed(id,row);const next={...pending.get(id),...updates},baseline={...saved.get(id),...inflight.get(id)};
-    for(const key of Object.keys(next))if(Object.is(next[key],baseline[key]))delete next[key];
+    for(const key of Object.keys(next))if(sameVal(next[key],baseline[key]))delete next[key];
     if(Object.keys(next).length)pending.set(id,next);else pending.delete(id);
     error=null;lastEdit=Date.now();schedule();publish();
   };

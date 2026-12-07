@@ -15,8 +15,6 @@ const STATUS_STYLE = {
 /* Card vocabulary shared by every panel on this page, so the hero, the two
    middle cards and the history all sit on the same rounding and shadow. */
 const CARD = 'rounded-[20px] border border-venflo-border bg-white p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,40,100,0.05),0_10px_28px_-20px_rgba(15,40,100,0.20)]';
-const PRIMARY_BTN =
-  'inline-flex items-center justify-center rounded-lg bg-venflo-blue px-4 py-2.5 text-[12.5px] font-bold text-white transition-colors hover:bg-venflo-blue-light focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue focus-visible:ring-offset-2';
 
 /* A value that reads as "nothing here" is muted, so an empty field never looks
    like a filled one. */
@@ -159,12 +157,6 @@ export default function BillingOverview() {
             View your current subscription status, billing account details, and payment history.
           </p>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          <Link to="/planner/settings/billing/checkout" className={PRIMARY_BTN}>
-            {isFree ? 'Upgrade to Premium' : 'Change / Renew Plan'}
-          </Link>
-        </div>
       </div>
 
       {banner && (
@@ -252,17 +244,24 @@ export default function BillingOverview() {
                 Upgrade to Premium
               </Link>
             ) : (
-              subscription &&
-              !subscription.Sub_CancelAtPeriodEnd && (
-                <button
-                  type="button"
-                  onClick={handleCancelRenewal}
-                  disabled={cancelling}
-                  className="inline-flex w-full items-center justify-center rounded-full border border-white/25 bg-white/10 px-5 py-2.5 text-[12.5px] font-semibold text-white transition-colors hover:bg-white/20 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-venflo-blue-dark min-[480px]:w-auto"
+              <>
+                <Link
+                  to="/planner/settings/billing/checkout"
+                  className="inline-flex w-full items-center justify-center rounded-full bg-white px-5 py-2.5 text-[12.5px] font-bold text-venflo-blue shadow-[0_8px_20px_-8px_rgba(11,20,69,0.55)] transition-colors hover:bg-white/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-venflo-blue-dark min-[480px]:w-auto"
                 >
-                  {cancelling ? 'Updating…' : 'Cancel Renewal'}
-                </button>
-              )
+                  Change Plan
+                </Link>
+                {subscription && !subscription.Sub_CancelAtPeriodEnd && (
+                  <button
+                    type="button"
+                    onClick={handleCancelRenewal}
+                    disabled={cancelling}
+                    className="inline-flex w-full items-center justify-center px-2 py-1 text-[11.5px] font-semibold text-white/70 underline underline-offset-2 transition-colors hover:text-white disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-venflo-blue-dark min-[480px]:w-auto"
+                  >
+                    {cancelling ? 'Updating…' : 'Cancel Renewal'}
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>

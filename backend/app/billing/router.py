@@ -100,6 +100,10 @@ async def billing_status(
     db: AsyncSession = Depends(get_db),
 ):
     """Return the current user's tier, active subscription, and recent transactions."""
+    from app.billing.expiry import reconcile_subscription_expiry
+
+    expiry_state = await reconcile_subscription_expiry(current_user, db)
+
     sub_result = await db.execute(
         select(Subscription)
         .where(Subscription.User_ID == current_user.User_ID)
@@ -123,6 +127,7 @@ async def billing_status(
         "sandbox": provider.name == "mock",
         "subscription": _sub_to_dict(latest_sub) if latest_sub else None,
         "transactions": [_tx_to_dict(tx) for tx in transactions],
+        "grace_period": expiry_state if expiry_state and expiry_state.get("state") == "grace_period" else None,
     }
 
 

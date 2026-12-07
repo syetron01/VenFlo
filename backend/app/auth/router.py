@@ -5,7 +5,7 @@ Prefix: /auth
 
 import json
 from datetime import datetime, timezone
-from fastapi import APIRouter, Body, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, EmailStr
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +15,7 @@ from app.schemas import (
     UserOut, UserUpdate, PreferencesUpdate,
 )
 from app.auth.middleware import (
+    check_or_expire_block,
     get_current_user,
     get_firebase_auth_module,
     is_firebase_configured,
@@ -23,11 +24,13 @@ from app.auth.middleware import (
     verify_firebase_token,
 )
 from app.auth.security import (
-    accepted_time_codes, issue_challenge, issue_session,
+    accepted_time_codes, hash_admin_password, issue_challenge, issue_session,
     password_matches, read_challenge,
 )
+from app.auth.throttle import auth_throttle, block_status_throttle
 from app.config import settings
-from app.system_log import write_log
+from app.legal import CURRENT_TERMS_VERSION
+from app.system_log import client_ip_from_request, write_log
 from database import get_db
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -41,6 +44,7 @@ class RegisterBody(BaseModel):
     first_name: str
     last_name: str
     email: EmailStr
+    terms_version: str | None = None
 
 
 class LoginBody(BaseModel):
@@ -129,6 +133,8 @@ async def register(
     if existing_uid.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="Firebase account already registered")
 
+    accepted_terms_version = (body.terms_version or "").strip() or CURRENT_TERMS_VERSION
+    now_utc = datetime.now(timezone.utc)
     user = User(
         User_FirebaseUID=firebase_uid,
         User_FirstName=body.first_name.strip(),
@@ -137,7 +143,9 @@ async def register(
         User_Type="planner",
         User_Tier="free",
         User_Status="active",
-        User_LastLogin=datetime.now(timezone.utc),
+        User_TermsVersion=accepted_terms_version,
+        User_TermsAcceptedAt=now_utc,
+        User_LastLogin=now_utc,
         User_Preferences={
             "language": "en", "timezone": "Asia/Manila",
             "dateFormat": "Mon D, YYYY", "units": "metric",
@@ -157,9 +165,36 @@ async def register(
     return _user_to_response(user)
 
 
+class BlockStatusBody(BaseModel):
+    email: EmailStr
+
+
+@router.post("/block-status")
+async def get_block_status(
+    body: BlockStatusBody,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Return suspension details if the email belongs to a currently blocked account."""
+    ip = client_ip_from_request(request) or "unknown"
+    block_status_throttle.check("block-status", ip)
+    block_status_throttle.record_failure("block-status", ip)
+    result = await db.execute(
+        select(User).where(func.lower(User.User_Email) == str(body.email).strip().lower())
+    )
+    user = result.scalar_one_or_none()
+    if not user:
+        return {"blocked": False, "block": None}
+    blocked = await check_or_expire_block(user, db)
+    if blocked is None:
+        return {"blocked": False, "block": None}
+    return {"blocked": True, "block": blocked}
+
+
 # ---- Login ----
 @router.post("/login", response_model=DevLoginResponse)
 async def login(
+    request: Request,
     body: LoginBody | None = Body(default=None),
     credentials: HTTPAuthorizationCredentials | None = Depends(security),
     db: AsyncSession = Depends(get_db),
@@ -230,16 +265,18 @@ async def login(
 
     if not user:
         raise HTTPException(status_code=404, detail="Account not found. Please register first.")
-    if user.User_Status == "blocked":
+    blocked = await check_or_expire_block(user, db)
+    if blocked is not None:
         write_log(
             db,
             severity="warning",
             module="Security",
             event=f"Blocked login attempt — '{user.User_Email}'",
             subject=user.User_ID,
+            ip=client_ip_from_request(request),
         )
         await db.commit()
-        raise HTTPException(status_code=403, detail="Account is blocked.")
+        raise HTTPException(status_code=403, detail=blocked)
 
     if user.User_Type == "admin":
         await db.commit()
@@ -259,6 +296,7 @@ async def login(
 @router.post("/dev-login", response_model=DevLoginResponse)
 async def dev_login(
     body: DevLoginBody,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ):
     """Sign in without Firebase in local development.
@@ -275,28 +313,40 @@ async def dev_login(
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=404, detail="Account not found. Please register first.")
-    if user.User_Status == "blocked":
+    blocked = await check_or_expire_block(user, db)
+    if blocked is not None:
         write_log(
             db,
             severity="warning",
             module="Security",
             event=f"Blocked login attempt — '{user.User_Email}'",
             subject=user.User_ID,
+            ip=client_ip_from_request(request),
         )
         await db.commit()
-        raise HTTPException(status_code=403, detail="Account is blocked.")
+        raise HTTPException(status_code=403, detail=blocked)
 
     if user.User_Type == "admin":
-        if not password_matches(body.password):
+        ip = client_ip_from_request(request) or "unknown"
+        email_key = user.User_Email.lower()
+        auth_throttle.check("admin-login-ip", ip)
+        auth_throttle.check("admin-login-email", email_key)
+        stored_hash = parse_json(user.User_Preferences).get("admin_password_hash")
+        if not password_matches(body.password, stored_hash):
+            auth_throttle.record_failure("admin-login-ip", ip)
+            auth_throttle.record_failure("admin-login-email", email_key)
             write_log(
                 db,
                 severity="warning",
                 module="Security",
                 event=f"Failed admin password — '{user.User_Email}'",
                 subject=user.User_ID,
+                ip=client_ip_from_request(request),
             )
             await db.commit()
             raise HTTPException(status_code=401, detail="Incorrect email or password.")
+        auth_throttle.record_success("admin-login-ip", ip)
+        auth_throttle.record_success("admin-login-email", email_key)
         return DevLoginResponse(
             requires_2fa=True,
             challenge_token=issue_challenge(user.User_ID),
@@ -313,6 +363,7 @@ async def dev_login(
 @router.post("/2fa/verify", response_model=TokenResponse)
 async def verify_time_code(
     body: TwoFAVerifyBody,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ):
     """Second step for admin sign-in: validate the current clock code."""
@@ -331,13 +382,19 @@ async def verify_time_code(
             detail="This sign-in attempt expired. Enter your password again.",
         )
 
+    ip = client_ip_from_request(request) or "unknown"
+    auth_throttle.check("admin-2fa-ip", ip)
+    auth_throttle.check("admin-2fa-user", str(user.User_ID))
     if body.code.strip() not in accepted_time_codes():
+        auth_throttle.record_failure("admin-2fa-ip", ip)
+        auth_throttle.record_failure("admin-2fa-user", str(user.User_ID))
         write_log(
             db,
             severity="warning",
             module="Security",
             event=f"Failed admin 2FA verification — '{user.User_Email}'",
             subject=user.User_ID,
+            ip=client_ip_from_request(request),
         )
         await db.commit()
         raise HTTPException(
@@ -345,6 +402,8 @@ async def verify_time_code(
             detail="That code is incorrect or has expired.",
         )
 
+    auth_throttle.record_success("admin-2fa-ip", ip)
+    auth_throttle.record_success("admin-2fa-user", str(user.User_ID))
     user.User_LastLogin = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(user)
@@ -364,6 +423,65 @@ async def two_factor_info(current_user: User = Depends(require_admin)):
         "rule": "hour + minutes + day, 12-hour clock without AM/PM",
         "example": "3:56 on Nov 3 is 3563",
     }
+
+
+class AdminPasswordChangeBody(BaseModel):
+    current_password: str | None = None
+    new_password: str | None = None
+    firebase_updated: bool = False
+
+
+@router.post("/admin/change-password")
+async def change_admin_password(
+    body: AdminPasswordChangeBody,
+    request: Request,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Change the System Admin password (dev mode) or record audit log after Firebase update."""
+    if is_firebase_configured() and body.firebase_updated:
+        write_log(
+            db,
+            severity="warning",
+            module="Security",
+            event="System Admin password changed",
+            source=current_user.User_ID,
+            subject=current_user.User_ID,
+            ip=client_ip_from_request(request),
+        )
+        await db.commit()
+        return {"status": "ok"}
+
+    current_pw = body.current_password or ""
+    new_pw = body.new_password or ""
+    if not current_pw or not new_pw:
+        raise HTTPException(status_code=422, detail="Current and new passwords are required.")
+    if len(new_pw) < 8 or not any(c.isalpha() for c in new_pw) or not any(c.isdigit() for c in new_pw):
+        raise HTTPException(
+            status_code=422,
+            detail="New password must be at least 8 characters and include a letter and a number.",
+        )
+    if new_pw == current_pw:
+        raise HTTPException(status_code=422, detail="New password must be different from the current password.")
+
+    prefs = dict(parse_json(current_user.User_Preferences))
+    stored_hash = prefs.get("admin_password_hash")
+    if not password_matches(current_pw, stored_hash):
+        raise HTTPException(status_code=401, detail="Current password is incorrect.")
+
+    prefs["admin_password_hash"] = hash_admin_password(new_pw)
+    current_user.User_Preferences = prefs
+    write_log(
+        db,
+        severity="warning",
+        module="Security",
+        event="System Admin password changed",
+        source=current_user.User_ID,
+        subject=current_user.User_ID,
+        ip=client_ip_from_request(request),
+    )
+    await db.commit()
+    return {"status": "ok"}
 
 
 # ---- Profile ----
@@ -522,6 +640,12 @@ def parse_json(value, default=None):
         return default if default is not None else {}
 
 
+def _public_preferences(raw) -> dict:
+    prefs = dict(parse_json(raw))
+    prefs.pop("admin_password_hash", None)
+    return prefs
+
+
 def _user_to_response(user: User) -> dict:
     """Convert ORM User to dict matching mockData.js shape."""
     return {
@@ -534,9 +658,15 @@ def _user_to_response(user: User) -> dict:
         "User_Tier": user.User_Tier,
         "User_Company": user.User_Company,
         "User_Status": user.User_Status,
+        "User_TermsVersion": getattr(user, "User_TermsVersion", None),
+        "User_TermsAcceptedAt": (
+            user.User_TermsAcceptedAt.isoformat()
+            if getattr(user, "User_TermsAcceptedAt", None)
+            else None
+        ),
         "User_2FAEnabled": user.User_2FAEnabled,
         "User_Avatar": user.User_Avatar,
         "User_CreatedAt": user.User_CreatedAt.isoformat() if user.User_CreatedAt else None,
         "User_LastLogin": user.User_LastLogin.isoformat() if user.User_LastLogin else None,
-        "User_Preferences": parse_json(user.User_Preferences),
+        "User_Preferences": _public_preferences(user.User_Preferences),
     }

@@ -9,6 +9,7 @@ import type {
   AssetOut,
   AutoResolveApplyResult,
   AutoResolvePlan,
+  BlockedAccountInfo,
   ComplianceCheckResponse,
   ComplianceCheckSummary,
   DevLoginResponse,
@@ -16,6 +17,8 @@ import type {
   FireCodeRuleOut,
   GuidelineItemOut,
   GuidelineStageOut,
+  LegalDocument,
+  LegalDocumentsBundle,
   NlpChatTurn,
   NlpQueryResult,
   NotificationApplyResult,
@@ -53,9 +56,23 @@ export const authApi = {
       body: { id_token: params.idToken ?? null, firebase_uid: params.firebaseUid ?? null },
     }),
 
-  config: () => apiFetch<{ firebase_enabled: boolean; dev_login_enabled: boolean }>('/auth/config'),
+  config: () =>
+    apiFetch<{ firebase_enabled: boolean; dev_login_enabled: boolean; maintenance_mode?: boolean }>('/auth/config'),
 
-  register: (params: { firstName: string; lastName: string; email: string; firebase_uid?: string; idToken?: string }) =>
+  blockStatus: (email: string) =>
+    apiFetch<{ blocked: boolean; block: BlockedAccountInfo | null }>('/auth/block-status', {
+      method: 'POST',
+      body: { email },
+    }),
+
+  register: (params: {
+    firstName: string;
+    lastName: string;
+    email: string;
+    firebase_uid?: string;
+    idToken?: string;
+    termsVersion?: string | null;
+  }) =>
     apiFetch<UserOut>('/auth/register', {
       method: 'POST',
       body: {
@@ -64,6 +81,7 @@ export const authApi = {
         first_name: params.firstName,
         last_name: params.lastName,
         email: params.email,
+        terms_version: params.termsVersion ?? null,
       },
     }),
 
@@ -76,6 +94,12 @@ export const authApi = {
     apiFetch<UserPreferences>('/auth/me/preferences', { method: 'PUT', body: data }),
 
   upgradeTier: () => apiFetch<{ detail: string; tier: string }>('/auth/me/upgrade-tier', { method: 'POST' }),
+};
+
+export const legalApi = {
+  getTerms: () => apiFetch<LegalDocument>('/legal/terms'),
+  getPrivacy: () => apiFetch<LegalDocument>('/legal/privacy'),
+  getDocuments: () => apiFetch<LegalDocumentsBundle>('/legal/documents'),
 };
 
 export const projectApi = {

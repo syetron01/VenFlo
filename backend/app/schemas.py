@@ -33,6 +33,8 @@ class UserOut(BaseModel):
     User_Tier: str        # "free" | "premium"
     User_Company: Optional[str] = None
     User_Status: str      # "active" | "blocked" | "flagged"
+    User_TermsVersion: Optional[str] = None
+    User_TermsAcceptedAt: Optional[datetime] = None
     User_2FAEnabled: bool = False
     User_Avatar: Optional[str] = None
     User_CreatedAt: Optional[datetime] = None
@@ -338,6 +340,7 @@ class PlacementCreate(BaseModel):
     AsstP_Width: Optional[float] = None
     AsstP_Height: Optional[float] = None
     AsstP_Label: Optional[str] = None
+    AsstP_Config: Optional[dict] = None
 
 
 class PlacementUpdate(BaseModel):
@@ -347,6 +350,7 @@ class PlacementUpdate(BaseModel):
     AsstP_Width: Optional[float] = None
     AsstP_Height: Optional[float] = None
     AsstP_Label: Optional[str] = None
+    AsstP_Config: Optional[dict] = None
 
 
 class PlacementOut(BaseModel):
@@ -359,6 +363,7 @@ class PlacementOut(BaseModel):
     AsstP_Width: Optional[float] = None
     AsstP_Height: Optional[float] = None
     AsstP_Label: Optional[str] = None
+    AsstP_Config: Optional[dict] = None
     AsstP_UpdatedAt: Optional[datetime] = None
 
     class Config:

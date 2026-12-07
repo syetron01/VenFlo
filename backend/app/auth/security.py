@@ -12,7 +12,9 @@ the database.
 """
 
 from datetime import datetime, timedelta, timezone
+import hashlib
 import hmac
+import secrets
 
 from jose import JWTError, jwt
 
@@ -38,10 +40,35 @@ def _signing_key() -> str:
     return settings.ADMIN_PASSWORD
 
 
-def password_matches(candidate: str | None) -> bool:
-    """Constant-time comparison against the configured admin password."""
+_PBKDF2_PREFIX = "pbkdf2_sha256"
+_PBKDF2_ITERATIONS = 200_000
+
+
+def hash_admin_password(password: str) -> str:
+    """Hash an admin password with PBKDF2-HMAC-SHA256 for dev-mode storage."""
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt.encode("utf-8"), _PBKDF2_ITERATIONS
+    ).hex()
+    return f"{_PBKDF2_PREFIX}${_PBKDF2_ITERATIONS}${salt}${digest}"
+
+
+def password_matches(candidate: str | None, stored_hash: str | None = None) -> bool:
+    """Constant-time comparison against stored hash (if set) or configured ADMIN_PASSWORD."""
     if not candidate:
         return False
+    if stored_hash and stored_hash.startswith(f"{_PBKDF2_PREFIX}$"):
+        parts = stored_hash.split("$")
+        if len(parts) == 4:
+            try:
+                iterations = int(parts[1])
+                salt, expected = parts[2], parts[3]
+                actual = hashlib.pbkdf2_hmac(
+                    "sha256", candidate.encode("utf-8"), salt.encode("utf-8"), iterations
+                ).hex()
+                return hmac.compare_digest(actual, expected)
+            except (ValueError, TypeError):
+                return False
     return hmac.compare_digest(candidate, settings.ADMIN_PASSWORD)
 
 

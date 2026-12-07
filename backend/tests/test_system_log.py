@@ -11,9 +11,22 @@ Run with:  .venv/Scripts/python.exe -m pytest tests/ -v
 import sys
 from pathlib import Path
 
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.system_log import creation_mode_label, write_log  # noqa: E402
+from app.platform_health import record_health_transition, reset_health_transition_state  # noqa: E402
+from app.system_log import (  # noqa: E402
+    AI_ENGINE_MODULES,
+    OPERATIONAL_MODULES,
+    ROUTINE_USER_MODULES,
+    SECURITY_ADMIN_MODULES,
+    SYSTEM_INFRA_MODULES,
+    client_ip_from_request,
+    creation_mode_label,
+    write_log,
+)
 from app.models import SystemLog  # noqa: E402
 
 
@@ -75,3 +88,41 @@ class TestWriteLog:
         assert db.added[0].SysLog_Source is None
         assert db.added[0].SysLog_Module == "API Server"
         assert db.added[0].SysLog_Severity == "critical"
+
+
+class TestOperationalCategorization:
+    def test_operational_and_routine_modules_do_not_overlap(self):
+        assert set(SYSTEM_INFRA_MODULES).isdisjoint(ROUTINE_USER_MODULES)
+        assert set(AI_ENGINE_MODULES).isdisjoint(ROUTINE_USER_MODULES)
+        assert set(SECURITY_ADMIN_MODULES).isdisjoint(ROUTINE_USER_MODULES)
+        assert set(OPERATIONAL_MODULES) == (
+            set(SYSTEM_INFRA_MODULES) | set(AI_ENGINE_MODULES) | set(SECURITY_ADMIN_MODULES)
+        )
+
+    def test_client_ip_prefers_x_forwarded_for(self):
+        req = SimpleNamespace(
+            headers={"x-forwarded-for": "203.0.113.9, 10.0.0.1"},
+            client=SimpleNamespace(host="127.0.0.1"),
+        )
+        assert client_ip_from_request(req) == "203.0.113.9"
+
+        direct_req = SimpleNamespace(headers={}, client=SimpleNamespace(host="10.0.0.4"))
+        assert client_ip_from_request(direct_req) == "10.0.0.4"
+
+    def test_health_transition_deduplicates_repeated_degraded_reports(self):
+        import asyncio
+
+        reset_health_transition_state()
+        report = {
+            "status": "degraded",
+            "checks": [{"id": "fire_code_rules", "status": "degraded"}],
+        }
+        with patch("app.system_log.write_system_log_standalone", new=AsyncMock()) as writer:
+            asyncio.run(record_health_transition(report))
+            asyncio.run(record_health_transition(report))
+            assert writer.await_count == 1
+
+            asyncio.run(record_health_transition({"status": "healthy", "checks": []}))
+            asyncio.run(record_health_transition(report))
+            assert writer.await_count == 2
+        reset_health_transition_state()

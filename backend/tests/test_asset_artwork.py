@@ -63,7 +63,7 @@ def test_unknown_keys_are_rejected_and_custom_artwork_can_be_removed():
     with pytest.raises(ValidationError):
         AssetUpdate(Asset_ArtworkKey='unknown')
     assert AssetUpdate(Asset_ArtworkImage=None).model_dump(exclude_unset=True) == {'Asset_ArtworkImage': None}
-    assert len(ARTWORK_KEYS) == 13
+    assert len(ARTWORK_KEYS) == 17
 
 
 def test_old_create_payloads_remain_valid():
@@ -217,3 +217,14 @@ def test_prepare_upload_is_admin_only_and_reports_unsafe_content_without_echoing
     assert 'SECRET_PAYLOAD' not in response.text and unsafe not in response.text
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(User_Type='planner', User_ID=2)
     assert client.post('/canvas/artwork', json={'Asset_ArtworkImage': image}).status_code == 403
+
+
+@pytest.mark.parametrize('key', [
+    'dynamic-round-table',
+    'dynamic-rectangular-table',
+    'dynamic-square-table',
+    'dynamic-oval-table',
+])
+def test_dynamic_asset_artwork_keys_are_accepted(key):
+    updated = AssetUpdate(Asset_ArtworkKey=key)
+    assert updated.Asset_ArtworkKey == key

@@ -7,6 +7,8 @@ ARTWORK_KEYS = {
     "cocktail-table", "stage-small", "stage-large", "exhibition-booth",
     "registration-desk", "buffet-station", "exit-sign", "extinguisher",
     "direction-sign",
+    "dynamic-round-table", "dynamic-rectangular-table",
+    "dynamic-square-table", "dynamic-oval-table",
 }
 
 

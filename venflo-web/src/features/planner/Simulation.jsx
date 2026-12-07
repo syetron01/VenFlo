@@ -1052,7 +1052,7 @@ export default function Simulation() {
                         <Group key={p.AsstP_ID} x={p.AsstP_X * scale} y={p.AsstP_Y * scale} listening={false}>
                           {/* Rotation about the asset centre — the crowd engine
                               now routes around the same footprint. */}
-                          <AssetFootprint asset={asset} width={w} height={h} rotation={p.AsstP_Rotation || 0}
+                          <AssetFootprint asset={asset} width={w} height={h} config={p.AsstP_Config ?? null} rotation={p.AsstP_Rotation || 0}
                             showLabel={false}>
                             {affectedAssets.has(String(p.AsstP_ID)) && (
                               <Rect width={w} height={h} stroke={layoutBlocked ? '#D33B3B' : '#805000'} strokeWidth={2} dash={[5, 3]} listening={false} />

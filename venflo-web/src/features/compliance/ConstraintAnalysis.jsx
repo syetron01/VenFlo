@@ -654,6 +654,18 @@ export default function ConstraintAnalysis() {
         </div>
       </div>
 
+      {/* ===== DISABLED BUILT-IN RULES DISCLOSURE ===== */}
+      {summary?.disabled_rules?.length > 0 && (
+        <div
+          role="status"
+          className="mb-3.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-[12px] leading-relaxed text-amber-950"
+        >
+          <b>Partial ruleset notice:</b> {summary.disabled_rules.length} built-in RA 9514{' '}
+          {summary.disabled_rules.length === 1 ? 'rule is' : 'rules are'} currently archived by an administrator and not
+          evaluated ({summary.disabled_rules.map((r) => r.title || r.metric).join(', ')}).
+        </div>
+      )}
+
       {/* ===== SETTINGS & ACTIONS BAR ===== */}
       <div className="mb-3.5 rounded-xl border border-venflo-border bg-white p-4 space-y-3.5" data-tour="compliance-inputs">
         {/* Top row: Occupancy parameters + Safety Compliance Score */}
@@ -1151,7 +1163,7 @@ export default function ConstraintAnalysis() {
                         }}>
                         {/* Rotation turns the asset about its own centre — the
                             same shape the rule engine now measures. */}
-                        <AssetFootprint asset={asset} width={w} height={h} selected={isSel}
+                        <AssetFootprint asset={asset} width={w} height={h} config={p.AsstP_Config ?? null} selected={isSel}
                           rotation={p.AsstP_Rotation || 0} showLabel={false} />
                       </Group>
                     );

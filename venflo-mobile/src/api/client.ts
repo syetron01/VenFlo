@@ -12,7 +12,7 @@ import * as SecureStore from 'expo-secure-store';
 import { File, Paths } from 'expo-file-system';
 import { fetch as expoFetch } from 'expo/fetch';
 import { API_BASE } from './config';
-import type { ApiError } from './types';
+import type { ApiError, BlockedAccountInfo } from './types';
 import { logDebug, logErrorAndShip, registerDebugTokenReader } from '../utils/debugLog';
 
 const TOKEN_KEY = 'venflo_token';
@@ -21,6 +21,11 @@ const AUTH_MODE_KEY = 'venflo_auth_mode';
 let onUnauthorized: (() => void) | null = null;
 export function setUnauthorizedHandler(fn: (() => void) | null) {
   onUnauthorized = fn;
+}
+
+let onAccountBlocked: ((info: BlockedAccountInfo) => void) | null = null;
+export function setAccountBlockedHandler(fn: ((info: BlockedAccountInfo) => void) | null) {
+  onAccountBlocked = fn;
 }
 
 let tokenProvider: (() => Promise<string | null>) | null = null;
@@ -157,6 +162,27 @@ export async function apiFetch<T = unknown>(path: string, options: FetchOptions 
   }
 
   if (!response.ok) {
+    const rawDetail = (data as { detail?: unknown } | null)?.detail;
+    if (
+      response.status === 403 &&
+      rawDetail &&
+      typeof rawDetail === 'object' &&
+      (rawDetail as BlockedAccountInfo).code === 'ACCOUNT_BLOCKED'
+    ) {
+      const blockedInfo = rawDetail as BlockedAccountInfo;
+      const isLoginAttempt = path.startsWith('/auth/login') || path.startsWith('/auth/dev-login');
+      if (!isLoginAttempt) {
+        clearToken();
+        if (onAccountBlocked) onAccountBlocked(blockedInfo);
+      }
+      const blockedErr = new Error(blockedInfo.message || 'Account is blocked.') as ApiError & {
+        blockedInfo?: BlockedAccountInfo;
+      };
+      blockedErr.status = response.status;
+      blockedErr.data = data;
+      blockedErr.blockedInfo = blockedInfo;
+      throw blockedErr;
+    }
     const apiErr = buildError(response.status, data);
     if (!path.startsWith('/capture/client-logs')) {
       logErrorAndShip('apiFetch.http', apiErr, { method, path, status: response.status, durationMs });

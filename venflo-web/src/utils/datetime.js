@@ -14,6 +14,7 @@ export const DEFAULT_DATE_TIME_PREFS = {
   // The written form is the default the register has always rendered; the
   // numeric orders are deliberate choices.
   dateFormat: 'Mon D, YYYY',
+  timeFormat: '12h',
 };
 
 export const TIMEZONE_OPTIONS = [
@@ -68,12 +69,14 @@ export function formatDateLong(value, prefs) {
   }).format(d);
 }
 
-/** Time in the chosen timezone: "3:20 PM". */
+/** Time in the chosen timezone: "3:20 PM" or "15:20". */
 export function formatTime(value, prefs) {
   const d = toDate(value);
   if (!d) return '';
   return new Intl.DateTimeFormat('en-US', {
-    hour: 'numeric', minute: '2-digit', hour12: true,
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: prefs?.timeFormat !== '24h',
     timeZone: prefs?.timezone || DEFAULT_DATE_TIME_PREFS.timezone,
   }).format(d);
 }
@@ -85,13 +88,13 @@ export function formatDateTime(value, prefs) {
   return `${formatDate(value, prefs)}, ${formatTime(value, prefs)}`;
 }
 
-/** Admin topbar clock: "Thu, Jul 2, 3:20 PM". */
+/** Admin topbar clock: "Thu, Jul 2, 2026, 3:20 PM" or "Thu, 2026-07-02, 15:20". */
 export function formatClock(value, prefs) {
   const d = toDate(value);
   if (!d) return '';
-  return new Intl.DateTimeFormat('en-US', {
-    weekday: 'short', month: 'short', day: 'numeric',
-    hour: '2-digit', minute: '2-digit',
+  const weekday = new Intl.DateTimeFormat('en-US', {
+    weekday: 'short',
     timeZone: prefs?.timezone || DEFAULT_DATE_TIME_PREFS.timezone,
   }).format(d);
+  return `${weekday}, ${formatDate(d, prefs)}, ${formatTime(d, prefs)}`;
 }

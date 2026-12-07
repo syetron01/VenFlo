@@ -11,6 +11,7 @@ from app.auth.middleware import require_premium
 from app.capture import blueprint as bp, storage
 from app.capture.blueprint_quality import assess_blueprint
 from app.capture.gemini import MODEL, CaptureFailed, CaptureUnavailable, extract_blueprint, generate_blueprint_layout,repair_blueprint_layout
+from app.system_log import write_system_log_standalone
 from app.capture.router import _capture_response, _get_capture, _photos_for
 from app.capture.session_state import reset_capture
 from app.models import Asset, AssetPlacement, User, VenueCapture
@@ -168,8 +169,22 @@ async def analyze(proj_id: int, body: dict, user: User = Depends(planner), db: A
         raw = await extract_blueprint(data)
         drawing, dimensions, issues = bp.clean_detection(raw, draft["width"], draft["height"])
     except CaptureUnavailable:
+        await write_system_log_standalone(
+            severity="error",
+            module="Venue Capture",
+            event="Blueprint AI unavailable (503)",
+            detail=f"Project {proj_id}",
+            subject=user.User_ID,
+        )
         raise HTTPException(503, "Blueprint AI is unavailable. Retry later or trace this image manually.") from None
     except CaptureFailed:
+        await write_system_log_standalone(
+            severity="error",
+            module="Venue Capture",
+            event="Blueprint analysis failed (502)",
+            detail=f"Project {proj_id}",
+            subject=user.User_ID,
+        )
         raise HTTPException(502, "Blueprint analysis failed. Retry or trace this image manually.") from None
     except (ValueError, KeyError, TypeError, IndexError) as exc:
         if isinstance(exc, ValueError): invalid(exc)
@@ -231,8 +246,22 @@ async def generate(proj_id: int, body: dict, user: User = Depends(planner), db: 
             raw_assets = initial_result.get("detected_assets") or []
         detected_assets = bp.sanitize_detected_assets(raw_assets, geometry["width"], geometry["height"])
     except CaptureUnavailable:
+        await write_system_log_standalone(
+            severity="error",
+            module="Venue Capture",
+            event="Blueprint geometry AI unavailable (503)",
+            detail=f"Project {proj_id}",
+            subject=user.User_ID,
+        )
         raise HTTPException(503,"Gemini is unavailable. Please try again shortly.") from None
     except CaptureFailed:
+        await write_system_log_standalone(
+            severity="error",
+            module="Venue Capture",
+            event="Blueprint geometry analysis failed (502)",
+            detail=f"Project {proj_id}",
+            subject=user.User_ID,
+        )
         raise HTTPException(502,"Gemini could not analyze this image. Retry or upload a clearer blueprint.") from None
     except (ValueError,TypeError,KeyError) as exc:
         if isinstance(exc,ValueError): invalid(exc)

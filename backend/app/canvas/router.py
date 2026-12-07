@@ -383,6 +383,38 @@ async def list_placements(
     return [_placement_to_response(p) for p in result.scalars().all()]
 
 
+async def _enforce_asset_entitlement(
+    asset_ids: list[int],
+    current_user: User,
+    db: AsyncSession,
+) -> None:
+    """Block Free-tier users from placing Pro assets directly via API."""
+    if current_user.User_Tier == "premium" or current_user.User_Type == "admin":
+        return
+    unique_ids = sorted({int(aid) for aid in asset_ids if aid is not None})
+    if not unique_ids:
+        return
+    res = await db.execute(
+        select(Asset.Asset_ID, Asset.Asset_Name)
+        .where(Asset.Asset_ID.in_(unique_ids), Asset.Asset_IsPro.is_(True))
+    )
+    pro_assets = res.all()
+    if pro_assets:
+        from app.moderation.quotas import note_tier_bypass_attempt
+
+        names = ", ".join(row.Asset_Name for row in pro_assets[:3])
+        await note_tier_bypass_attempt(
+            db,
+            current_user,
+            action="pro_asset_placement",
+            detail=f"Attempted to place Pro asset(s): {names}",
+        )
+        raise HTTPException(
+            status_code=402,
+            detail="Premium subscription required to place Pro Asset Library items.",
+        )
+
+
 @router.post("/projects/{proj_id}/placements", response_model=PlacementOut, status_code=201)
 async def add_placement(
     proj_id: int,
@@ -391,6 +423,7 @@ async def add_placement(
     db: AsyncSession = Depends(get_db),
 ):
     project=await get_owned_project(proj_id, current_user.User_ID, db)
+    await _enforce_asset_entitlement([data.Asset_ID], current_user, db)
     await _validate_architectural_placement(project,data.model_dump(),db)
     placement = AssetPlacement(
         Proj_ID=proj_id,
@@ -401,6 +434,7 @@ async def add_placement(
         AsstP_Width=data.AsstP_Width,
         AsstP_Height=data.AsstP_Height,
         AsstP_Label=data.AsstP_Label,
+        AsstP_Config=data.AsstP_Config,
     )
     db.add(placement)
     await db.commit()
@@ -535,6 +569,9 @@ async def add_placements_batch(
     project = await get_owned_project(proj_id, current_user.User_ID, db)
     if not body.placements:
         return []
+    await _enforce_asset_entitlement(
+        [item.Asset_ID for item in body.placements], current_user, db
+    )
     await _validate_architectural_placements(
         project, [item.model_dump() for item in body.placements], db
     )
@@ -548,6 +585,7 @@ async def add_placements_batch(
             AsstP_Width=data.AsstP_Width,
             AsstP_Height=data.AsstP_Height,
             AsstP_Label=data.AsstP_Label,
+            AsstP_Config=data.AsstP_Config,
         )
         for data in body.placements
     ]
@@ -964,5 +1002,6 @@ def _placement_to_response(p: AssetPlacement) -> dict:
         "AsstP_Width": float(p.AsstP_Width) if p.AsstP_Width is not None else None,
         "AsstP_Height": float(p.AsstP_Height) if p.AsstP_Height is not None else None,
         "AsstP_Label": p.AsstP_Label,
+        "AsstP_Config": _parse_json(getattr(p, "AsstP_Config", None), None),
         "AsstP_UpdatedAt": p.AsstP_UpdatedAt.isoformat() if p.AsstP_UpdatedAt else None,
     }

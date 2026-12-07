@@ -5,19 +5,27 @@ Prefix: /admin — all guarded with require_admin.
 
 import json
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, update, delete, or_
-from app.models import User, SystemLog, FireCodeRule, FireCodeRuleVersion
-from app.auth.middleware import get_current_user, get_firebase_auth_module, require_admin
+from typing import Literal
+from app.models import User, SystemLog, FireCodeRule, FireCodeRuleVersion, FireCodeSourceVerification, FireCodeArticle
+from app.auth.middleware import (
+    build_blocked_payload,
+    get_current_user,
+    get_firebase_auth_module,
+    require_admin,
+)
 from app.auth.security import read_session
 from app.config import settings
 from app.gemini_usage import get_gemini_usage_summary, get_user_gemini_usage_summary
 from app.notifications.service import notify_regulatory_update
 from app.platform_health import run_platform_health_checks
-from app.system_log import write_log
+from app.system_log import OPERATIONAL_MODULES, write_log
 from app.realtime import rules_watchers
 from database import AsyncSessionLocal, get_db
 
@@ -25,20 +33,368 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 _health_bearer = HTTPBearer(auto_error=False)
 
 
+from app.compliance.custom_rules import BUILTIN_METRICS, CUSTOM_METRIC_MAP, CUSTOM_METRIC_REGISTRY
+# ========================================================================
 # ========================================================================
 # SCHEMAS
 # ========================================================================
+class RuleCreateBody(BaseModel):
+    title: str = Field(..., min_length=2, max_length=200)
+    section: str = Field(..., min_length=2, max_length=100)
+    category: str = Field(..., min_length=2, max_length=100)
+    metric: str
+    value: float = Field(..., gt=0, le=999999, allow_inf_nan=False)
+    compliance_level: Literal["mandatory", "advisory", "recommended"] = "mandatory"
+    description: str | None = None
+    occupancy_class: str | None = None
+
+
+@router.get("/rules/metrics")
+async def list_custom_rule_metrics(current_user: User = Depends(require_admin)):
+    """Return measurable 2D metrics supported by the declarative compliance engine."""
+    return CUSTOM_METRIC_REGISTRY
+
+
+@router.post("/rules", status_code=201)
+async def create_custom_rule(
+    body: RuleCreateBody,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    spec = CUSTOM_METRIC_MAP.get(body.metric)
+    if not spec:
+        raise HTTPException(status_code=422, detail=f"Unsupported rule metric: {body.metric}")
+
+    title = body.title.strip()
+    section = body.section.strip()
+    category = body.category.strip()
+    if len(title) < 2 or len(section) < 2 or len(category) < 2:
+        raise HTTPException(status_code=422, detail="Title, section, and category must each be at least 2 characters.")
+
+    # FireCodeRule and FireCodeArticle enforce CHECK constraints for operators
+    # ('>=', '<=', '=', '>', '<') and levels ('mandatory', 'recommended').
+    db_operator = None if spec["operator"] == "info" else spec["operator"]
+    db_compliance_level = (
+        "recommended" if body.compliance_level in ("advisory", "recommended") else "mandatory"
+    )
+    desc_text = (body.description or spec["description"]).strip()
+
+    rule = FireCodeRule(
+        Frcode_Title=title,
+        Frcode_Section=section,
+        Frcode_Category=category,
+        Frcode_Metric=body.metric,
+        Frcode_Value=float(body.value),
+        Frcode_Unit=spec["unit"],
+        Frcode_Operator=db_operator,
+        Frcode_Description=desc_text,
+        Frcode_ComplianceLevel=db_compliance_level,
+        Frcode_Version=1,
+        Frcode_UpdatedBy=current_user.User_ID,
+        Frcode_UpdatedAt=datetime.now(timezone.utc),
+        Frcode_IsActive=True,
+        Frcode_OccupancyClass=body.occupancy_class.strip() if body.occupancy_class and body.occupancy_class.strip() else None,
+    )
+    db.add(rule)
+    await db.flush()
+    db.add(FireCodeArticle(
+        Frcode_ID=rule.Frcode_ID,
+        FrcA_Chapter=rule.Frcode_Category,
+        FrcA_Section=rule.Frcode_Section,
+        FrcA_Title=rule.Frcode_Title,
+        FrcA_PlainText=desc_text,
+        FrcA_Compliance=db_compliance_level,
+        FrcA_RuleTag="Checklist" if rule.Frcode_Metric == "Advisory_Checklist" else "Custom Rule",
+        FrcA_Metric=None if rule.Frcode_Metric == "Advisory_Checklist" else rule.Frcode_Metric,
+        FrcA_Why=desc_text,
+        FrcA_HowChecked=(
+            "Manual inspection item — VenFlo does not evaluate this automatically."
+            if rule.Frcode_Metric == "Advisory_Checklist"
+            else spec["description"]
+        ),
+        FrcA_Verification="confirmed" if db_compliance_level == "mandatory" else "design-rule",
+        FrcA_Order=200,
+    ))
+    write_log(
+        db,
+        severity="warning",
+        module="Fire Code Module",
+        event=f"Custom fire code rule '{rule.Frcode_Title}' added ({rule.Frcode_Value} {rule.Frcode_Unit})",
+        source=current_user.User_ID,
+        detail=f"{rule.Frcode_Section} · {rule.Frcode_Metric}",
+    )
+    await notify_regulatory_update(
+        db,
+        [{
+            "rule_id": rule.Frcode_ID,
+            "title": rule.Frcode_Title,
+            "unit": None if rule.Frcode_Metric == "Advisory_Checklist" else rule.Frcode_Unit,
+            "old": None,
+            "new": float(rule.Frcode_Value),
+            "action": "added",
+        }],
+    )
+    await db.commit()
+    await db.refresh(rule)
+    await rules_watchers.changed()
+    return {
+        "Frcode_ID": rule.Frcode_ID,
+        "Frcode_Title": rule.Frcode_Title,
+        "Frcode_Section": rule.Frcode_Section,
+        "Frcode_Category": rule.Frcode_Category,
+        "Frcode_Metric": rule.Frcode_Metric,
+        "Frcode_CurrentValue": float(rule.Frcode_Value),
+        "Frcode_Unit": rule.Frcode_Unit,
+        "Frcode_Operator": rule.Frcode_Operator,
+        "Frcode_Description": rule.Frcode_Description,
+        "Frcode_ComplianceLevel": rule.Frcode_ComplianceLevel,
+        "Frcode_Version": rule.Frcode_Version,
+    }
+
+
+@router.delete("/rules/{rule_id}", status_code=204)
+async def deactivate_custom_rule(
+    rule_id: int,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(select(FireCodeRule).where(FireCodeRule.Frcode_ID == rule_id))
+    rule = result.scalar_one_or_none()
+    if not rule:
+        raise HTTPException(status_code=404, detail="Rule not found")
+    if rule.Frcode_Metric in BUILTIN_METRICS:
+        raise HTTPException(status_code=400, detail="Core RA 9514 rules cannot be removed; edit their threshold instead.")
+
+    rule.Frcode_IsActive = False
+    rule.Frcode_UpdatedBy = current_user.User_ID
+    rule.Frcode_UpdatedAt = datetime.now(timezone.utc)
+    await db.execute(delete(FireCodeArticle).where(FireCodeArticle.Frcode_ID == rule_id))
+    write_log(
+        db,
+        severity="warning",
+        module="Fire Code Module",
+        event=f"Custom fire code rule '{rule.Frcode_Title}' deactivated",
+        source=current_user.User_ID,
+    )
+    await notify_regulatory_update(
+        db,
+        [{
+            "rule_id": rule.Frcode_ID,
+            "title": rule.Frcode_Title,
+            "unit": rule.Frcode_Unit,
+            "old": float(rule.Frcode_Value),
+            "new": None,
+            "action": "removed",
+        }],
+    )
+    await db.commit()
+    await rules_watchers.changed()
+
+
+class RuleStatusBody(BaseModel):
+    is_active: bool
+    reason: str | None = Field(None, max_length=300)
+
+
+@router.patch("/rules/{rule_id}/status")
+async def set_rule_active_status(
+    rule_id: int,
+    body: RuleStatusBody,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Archive (soft-deactivate) or restore a Fire Code rule without deleting history."""
+    result = await db.execute(select(FireCodeRule).where(FireCodeRule.Frcode_ID == rule_id))
+    rule = result.scalar_one_or_none()
+    if not rule:
+        raise HTTPException(status_code=404, detail="Rule not found")
+
+    if bool(rule.Frcode_IsActive) == body.is_active:
+        return {
+            "Frcode_ID": rule.Frcode_ID,
+            "Frcode_Title": rule.Frcode_Title,
+            "Frcode_Metric": rule.Frcode_Metric,
+            "Frcode_IsActive": bool(rule.Frcode_IsActive),
+            "Frcode_CurrentValue": float(rule.Frcode_Value),
+            "Frcode_Version": rule.Frcode_Version,
+        }
+
+    reason = (body.reason or "").strip()
+    if not body.is_active:
+        if len(reason) < 5:
+            raise HTTPException(
+                status_code=422,
+                detail="Provide a brief reason (at least 5 characters) when archiving a rule.",
+            )
+        if rule.Frcode_Metric == "Occupant_Load_Factor":
+            remaining_res = await db.execute(
+                select(func.count(FireCodeRule.Frcode_ID)).where(
+                    FireCodeRule.Frcode_Metric == "Occupant_Load_Factor",
+                    FireCodeRule.Frcode_IsActive == True,
+                    FireCodeRule.Frcode_ID != rule_id,
+                )
+            )
+            remaining = remaining_res.scalar() or 0
+            if remaining < 1:
+                raise HTTPException(
+                    status_code=400,
+                    detail="At least one Occupant Load Factor rule must remain active so occupancy classifications stay available.",
+                )
+
+        rule.Frcode_IsActive = False
+        rule.Frcode_UpdatedBy = current_user.User_ID
+        rule.Frcode_UpdatedAt = datetime.now(timezone.utc)
+        write_log(
+            db,
+            severity="warning",
+            module="Fire Code Module",
+            event=f"Fire code rule '{rule.Frcode_Title}' archived",
+            source=current_user.User_ID,
+            detail=reason,
+        )
+        await notify_regulatory_update(
+            db,
+            [{
+                "rule_id": rule.Frcode_ID,
+                "title": rule.Frcode_Title,
+                "unit": rule.Frcode_Unit,
+                "old": float(rule.Frcode_Value),
+                "new": None,
+                "action": "archived",
+            }],
+        )
+    else:
+        rule.Frcode_IsActive = True
+        rule.Frcode_UpdatedBy = current_user.User_ID
+        rule.Frcode_UpdatedAt = datetime.now(timezone.utc)
+        write_log(
+            db,
+            severity="warning",
+            module="Fire Code Module",
+            event=f"Fire code rule '{rule.Frcode_Title}' restored",
+            source=current_user.User_ID,
+            detail=reason or None,
+        )
+        await notify_regulatory_update(
+            db,
+            [{
+                "rule_id": rule.Frcode_ID,
+                "title": rule.Frcode_Title,
+                "unit": rule.Frcode_Unit,
+                "old": None,
+                "new": float(rule.Frcode_Value),
+                "action": "restored",
+            }],
+        )
+
+    await db.commit()
+    await db.refresh(rule)
+    await rules_watchers.changed()
+    return {
+        "Frcode_ID": rule.Frcode_ID,
+        "Frcode_Title": rule.Frcode_Title,
+        "Frcode_Metric": rule.Frcode_Metric,
+        "Frcode_IsActive": bool(rule.Frcode_IsActive),
+        "Frcode_CurrentValue": float(rule.Frcode_Value),
+        "Frcode_Version": rule.Frcode_Version,
+    }
+
+
+class RuleMetadataBody(BaseModel):
+    title: str = Field(..., min_length=2, max_length=200)
+    section: str = Field(..., min_length=2, max_length=100)
+    description: str | None = Field(None, max_length=2000)
+
+
+@router.patch("/rules/{rule_id}/metadata")
+async def update_rule_metadata(
+    rule_id: int,
+    body: RuleMetadataBody,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Update a rule's title, statutory section citation, and description.
+
+    Keeps Frcode_Metric immutable so compliance engine calculations stay intact,
+    and syncs linked FireCodeArticle rows so Planner references match.
+    """
+    result = await db.execute(select(FireCodeRule).where(FireCodeRule.Frcode_ID == rule_id))
+    rule = result.scalar_one_or_none()
+    if not rule:
+        raise HTTPException(status_code=404, detail="Rule not found")
+
+    title = body.title.strip()
+    section = body.section.strip()
+    description = body.description.strip() if body.description and body.description.strip() else None
+    if len(title) < 2 or len(section) < 2:
+        raise HTTPException(status_code=422, detail="Title and RA 9514 section must each be at least 2 characters.")
+
+    old_title = rule.Frcode_Title
+    old_section = rule.Frcode_Section
+    old_desc = rule.Frcode_Description
+    if title == old_title and section == old_section and description == old_desc:
+        return {
+            "Frcode_ID": rule.Frcode_ID,
+            "Frcode_Title": rule.Frcode_Title,
+            "Frcode_Section": rule.Frcode_Section,
+            "Frcode_Description": rule.Frcode_Description,
+            "Frcode_Metric": rule.Frcode_Metric,
+            "Frcode_CurrentValue": float(rule.Frcode_Value),
+            "Frcode_Version": rule.Frcode_Version,
+        }
+
+    rule.Frcode_Title = title
+    rule.Frcode_Section = section
+    rule.Frcode_Description = description
+    rule.Frcode_UpdatedBy = current_user.User_ID
+    rule.Frcode_UpdatedAt = datetime.now(timezone.utc)
+
+    article_values = {"FrcA_Title": title, "FrcA_Section": section}
+    if description is not None:
+        article_values["FrcA_PlainText"] = description
+    await db.execute(
+        update(FireCodeArticle)
+        .where(FireCodeArticle.Frcode_ID == rule_id)
+        .values(**article_values)
+    )
+
+    write_log(
+        db,
+        severity="info",
+        module="Fire Code Module",
+        event=f"Fire code rule details updated: '{title}'",
+        source=current_user.User_ID,
+        detail=f"{old_title} ({old_section}) → {title} ({section})",
+    )
+    await db.commit()
+    await db.refresh(rule)
+    await rules_watchers.changed()
+    return {
+        "Frcode_ID": rule.Frcode_ID,
+        "Frcode_Title": rule.Frcode_Title,
+        "Frcode_Section": rule.Frcode_Section,
+        "Frcode_Description": rule.Frcode_Description,
+        "Frcode_Metric": rule.Frcode_Metric,
+        "Frcode_CurrentValue": float(rule.Frcode_Value),
+        "Frcode_Version": rule.Frcode_Version,
+    }
+
+
 class AdminUserUpdate(BaseModel):
-    User_Status: str | None = None   # active | blocked | flagged
-    User_Type: str | None = None     # planner | admin
-    User_Tier: str | None = None     # free | premium
+    User_Status: Literal["active", "blocked", "flagged"] | None = None
+    User_Type: Literal["planner", "admin"] | None = None
+    User_Tier: Literal["free", "premium"] | None = None
+    block_reason: str | None = None
+    block_duration_hours: int | None = None
+    block_notes: str | None = None
+    unblock_reason: str | None = None
 
 
 class AdminUserCreate(BaseModel):
     first_name: str
     last_name: str
     email: EmailStr
-    role: str = "planner"            # planner | admin
+    role: Literal["planner", "admin"] = "planner"
 
 
 class AdminSettingsBody(BaseModel):
@@ -81,22 +437,66 @@ async def update_user(
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+    if user.User_ID == current_user.User_ID:
+        if body.User_Status in ("blocked", "flagged"):
+            raise HTTPException(status_code=400, detail="You cannot block or flag your own account.")
+        if body.User_Type is not None and body.User_Type != "admin":
+            raise HTTPException(status_code=400, detail="You cannot demote your own admin account.")
+    just_blocked = False
     if body.User_Status is not None and body.User_Status != user.User_Status:
         old_status = user.User_Status
         user.User_Status = body.User_Status
         verb = {"active": "marked active", "blocked": "blocked", "flagged": "flagged"}.get(
             body.User_Status, f"set to {body.User_Status}")
+
+        detail_parts = [f"Status {old_status} → {body.User_Status}"]
+        if body.User_Status == "blocked":
+            just_blocked = True
+            now_utc = datetime.now(timezone.utc)
+            user.User_BlockReason = (body.block_reason or "").strip()[:500] or "Suspended by an administrator."
+            user.User_BlockNotes = (body.block_notes or "").strip()[:1000] or None
+            user.User_BlockedAt = now_utc
+            user.User_BlockedBy = current_user.User_ID
+            if body.block_duration_hours is not None and body.block_duration_hours > 0:
+                user.User_BlockedUntil = now_utc + timedelta(hours=int(body.block_duration_hours))
+                detail_parts.append(f"Duration: {int(body.block_duration_hours)}h")
+            else:
+                user.User_BlockedUntil = None
+                detail_parts.append("Duration: Permanent")
+            detail_parts.append(f"Reason: {user.User_BlockReason}")
+        elif body.User_Status == "active":
+            from app.moderation.service import clear_active_strikes
+
+            user.User_BlockReason = None
+            user.User_BlockNotes = None
+            user.User_BlockedAt = None
+            user.User_BlockedUntil = None
+            user.User_BlockedBy = None
+            cleared_count = await clear_active_strikes(db, user.User_ID, cleared_by=current_user.User_ID)
+            if cleared_count:
+                detail_parts.append(f"Cleared {cleared_count} active strike(s)")
+            if body.unblock_reason and body.unblock_reason.strip():
+                detail_parts.append(f"Note: {body.unblock_reason.strip()[:500]}")
+
         write_log(db, severity="warning" if body.User_Status in ("blocked", "flagged") else "info",
                   module="Manage Accounts", event=f"Account {verb} — '{user.User_Email}'",
                   source=current_user.User_ID, subject=user.User_ID,
-                  detail=f"Status {old_status} → {body.User_Status}")
+                  detail=" · ".join(detail_parts))
         fb_auth = get_firebase_auth_module()
         if fb_auth is not None:
-            try:
-                is_blocked = body.User_Status == "blocked"
-                fb_auth.update_user(user.User_FirebaseUID, disabled=is_blocked)
+            def _sync_fb_status(uid: str, is_blocked: bool) -> None:
                 if is_blocked:
-                    fb_auth.revoke_refresh_tokens(user.User_FirebaseUID)
+                    # Revoke active refresh tokens without setting disabled=True so
+                    # the backend's /auth/login can still return full suspension details
+                    # (reason, duration, notes) and auto-expire timed blocks.
+                    fb_auth.revoke_refresh_tokens(uid)
+                else:
+                    fb_auth.update_user(uid, disabled=False)
+
+            try:
+                await anyio.to_thread.run_sync(
+                    _sync_fb_status, user.User_FirebaseUID, body.User_Status == "blocked"
+                )
             except Exception:
                 # Best-effort sync: DB status remains authoritative if the Firebase user is not provisioned yet.
                 pass
@@ -118,6 +518,8 @@ async def update_user(
                   detail=f"Tier {old_tier} → {body.User_Tier}")
     await db.commit()
     await db.refresh(user)
+    if just_blocked:
+        await rules_watchers.notify_account_blocked(user.User_ID, build_blocked_payload(user))
     return _user_to_response(user)
 
 
@@ -125,7 +527,7 @@ def _provision_firebase_uid(email: str, first_name: str, last_name: str) -> str:
     """Create or look up the Firebase Auth user when Firebase Admin SDK is configured."""
     fb_auth = get_firebase_auth_module()
     if fb_auth is None:
-        return f"invite-{int(datetime.now().timestamp())}"
+        return f"invite-{uuid4().hex[:12]}"
     try:
         return fb_auth.get_user_by_email(str(email)).uid
     except Exception:
@@ -143,19 +545,23 @@ async def create_user(
     current_user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    existing = await db.execute(select(User).where(User.User_Email == str(body.email)))
+    normalized_email = str(body.email).strip().lower()
+    existing = await db.execute(select(User).where(func.lower(User.User_Email) == normalized_email))
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="Email already registered")
 
+    firebase_uid = await anyio.to_thread.run_sync(
+        _provision_firebase_uid, normalized_email, body.first_name, body.last_name
+    )
     user = User(
-        User_FirebaseUID=_provision_firebase_uid(body.email, body.first_name, body.last_name),
-        User_FirstName=body.first_name,
-        User_LastName=body.last_name,
-        User_Email=str(body.email),
+        User_FirebaseUID=firebase_uid,
+        User_FirstName=body.first_name.strip(),
+        User_LastName=body.last_name.strip(),
+        User_Email=normalized_email,
         User_Type=body.role,
         User_Tier="free",
         User_Status="active",
-        User_Preferences="{}",
+        User_Preferences={},
     )
     db.add(user)
     # Flush so the new row has an ID the log can point at as its subject.
@@ -166,6 +572,23 @@ async def create_user(
     await db.commit()
     await db.refresh(user)
     return _user_to_response(user)
+
+
+@router.get("/users/{user_id}/strikes")
+async def get_user_strikes(
+    user_id: int,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return moderation strike history and active strike count for a user."""
+    from app.moderation.service import count_active_strikes, list_user_strikes
+
+    exists = await db.execute(select(User.User_ID).where(User.User_ID == user_id))
+    if exists.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    strikes = await list_user_strikes(db, user_id)
+    active_count = await count_active_strikes(db, user_id)
+    return {"user_id": user_id, "active_strikes": active_count, "strikes": strikes}
 
 
 # ========================================================================
@@ -192,6 +615,19 @@ async def list_logs(
             SystemLog.SysLog_Source == user_id,
             SystemLog.SysLog_Subject == user_id,
         ))
+    else:
+        # System Logs console: operational events only (routine planner activity
+        # stays in Manage Accounts -> Audit Trail).
+        query = (
+            query.where(or_(
+                SystemLog.SysLog_Module.in_(OPERATIONAL_MODULES),
+                SystemLog.SysLog_Severity.in_(("error", "critical")),
+            ))
+            .where(SystemLog.SysLog_Event != "Safety rule set version acknowledged")
+            .where(SystemLog.SysLog_Event != "Regulatory update applied")
+            .where(~SystemLog.SysLog_Event.like("Role changed for %"))
+            .where(~SystemLog.SysLog_Event.like("Tier changed for %"))
+        )
     now_utc = datetime.now(timezone.utc)
     if date_range == "today":
         query = query.where(SystemLog.SysLog_Timestamp >= now_utc.replace(hour=0, minute=0, second=0, microsecond=0))
@@ -371,12 +807,12 @@ async def gemini_usage(
 # FIRE CODE RULE VERSIONING (commit / rollback)
 # ========================================================================
 class RuleCommitBody(BaseModel):
-    new_value: float
+    new_value: float = Field(..., gt=0, allow_inf_nan=False)
 
 
 class RuleUpdateItem(BaseModel):
     rule_id: int
-    new_value: float
+    new_value: float = Field(..., gt=0, allow_inf_nan=False)
 
 
 class RulesBulkCommitBody(BaseModel):
@@ -451,6 +887,118 @@ async def commit_rules(
     return {"rules": committed, "changes": changes, "notified": notified}
 
 
+class RuleVerificationBody(BaseModel):
+    status: Literal["verified", "outdated"] | None = None
+    edition: str | None = None
+    review_interval_days: int | None = None
+    note: str | None = None
+
+
+def _verification_to_response(ver: FireCodeSourceVerification) -> dict:
+    from app.platform_health import evaluate_source_verification
+
+    effective_status, warning = evaluate_source_verification(
+        ver.FrcSrc_Status,
+        ver.FrcSrc_LastVerifiedAt,
+        ver.FrcSrc_ReviewIntervalDays or 90,
+    )
+    return {
+        "edition": ver.FrcSrc_Edition,
+        "url": ver.FrcSrc_Url,
+        "lastVerifiedAt": ver.FrcSrc_LastVerifiedAt.isoformat() if ver.FrcSrc_LastVerifiedAt else None,
+        "verifiedBy": ver.FrcSrc_VerifiedBy,
+        "reviewIntervalDays": ver.FrcSrc_ReviewIntervalDays,
+        "status": ver.FrcSrc_Status,
+        "effectiveStatus": effective_status,
+        "warning": warning,
+        "note": ver.FrcSrc_Note,
+    }
+
+
+@router.get("/rules/verification")
+async def get_rule_verification(
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(FireCodeSourceVerification).where(FireCodeSourceVerification.FrcSrc_ID == 1)
+    )
+    ver = result.scalar_one_or_none()
+    if ver is None:
+        ver = FireCodeSourceVerification(
+            FrcSrc_ID=1,
+            FrcSrc_Edition="RA 9514 — 2019 RIRR",
+            FrcSrc_Url="https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/",
+            FrcSrc_LastVerifiedAt=datetime.now(timezone.utc),
+            FrcSrc_ReviewIntervalDays=90,
+            FrcSrc_Status="verified",
+        )
+        db.add(ver)
+        await db.commit()
+        await db.refresh(ver)
+    return _verification_to_response(ver)
+
+
+@router.put("/rules/verification")
+async def update_rule_verification(
+    body: RuleVerificationBody,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(FireCodeSourceVerification).where(FireCodeSourceVerification.FrcSrc_ID == 1)
+    )
+    ver = result.scalar_one_or_none()
+    if ver is None:
+        ver = FireCodeSourceVerification(FrcSrc_ID=1)
+        db.add(ver)
+
+    if body.status is not None:
+        ver.FrcSrc_Status = body.status
+    elif ver.FrcSrc_Status is None:
+        ver.FrcSrc_Status = "verified"
+
+    if body.edition is not None and body.edition.strip():
+        ver.FrcSrc_Edition = body.edition.strip()[:120]
+    if body.review_interval_days is not None:
+        ver.FrcSrc_ReviewIntervalDays = max(1, min(365, int(body.review_interval_days)))
+    if body.note is not None:
+        ver.FrcSrc_Note = body.note.strip() if body.note.strip() else None
+
+    if body.status == "verified":
+        ver.FrcSrc_LastVerifiedAt = datetime.now(timezone.utc)
+        ver.FrcSrc_VerifiedBy = current_user.User_ID
+        write_log(
+            db,
+            severity="info",
+            module="Fire Code Module",
+            event=f"Fire code rules verified against BFP ({ver.FrcSrc_Edition})",
+            source=current_user.User_ID,
+            detail=f"Reminder every {ver.FrcSrc_ReviewIntervalDays} days",
+        )
+    elif body.status == "outdated":
+        write_log(
+            db,
+            severity="warning",
+            module="Fire Code Module",
+            event="Fire code rules flagged outdated against BFP",
+            source=current_user.User_ID,
+            detail=ver.FrcSrc_Note,
+        )
+    elif body.review_interval_days is not None:
+        write_log(
+            db,
+            severity="info",
+            module="Fire Code Module",
+            event=f"BFP verification reminder set to {ver.FrcSrc_ReviewIntervalDays} days",
+            source=current_user.User_ID,
+        )
+
+    await db.commit()
+    await db.refresh(ver)
+    return _verification_to_response(ver)
+
+
 @router.put("/rules/{rule_id}")
 async def commit_rule(
     rule_id: int,
@@ -519,6 +1067,40 @@ async def rollback_rule(
     }
 
 
+@router.get("/rules/history")
+async def all_rules_history(
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return real archived rule versions across all Fire Code rules."""
+    result = await db.execute(
+        select(FireCodeRuleVersion, FireCodeRule, User)
+        .join(FireCodeRule, FireCodeRuleVersion.Frcode_ID == FireCodeRule.Frcode_ID)
+        .outerjoin(User, FireCodeRuleVersion.FrcV_UpdatedBy == User.User_ID)
+        .order_by(FireCodeRuleVersion.FrcV_UpdatedAt.desc(), FireCodeRuleVersion.FrcV_ID.desc())
+        .limit(100)
+    )
+    rows = []
+    for v, rule, editor in result.all():
+        editor_name = (
+            f"{editor.User_FirstName} {editor.User_LastName}".strip()
+            if editor
+            else "System Administrator"
+        )
+        rows.append({
+            "FrcV_ID": v.FrcV_ID,
+            "Frcode_ID": rule.Frcode_ID,
+            "Frcode_Title": rule.Frcode_Title,
+            "Frcode_Unit": rule.Frcode_Unit,
+            "FrcV_Version": v.FrcV_Version,
+            "FrcV_Value": float(v.FrcV_Value),
+            "FrcV_UpdatedBy": v.FrcV_UpdatedBy,
+            "FrcV_EditorName": editor_name,
+            "FrcV_UpdatedAt": v.FrcV_UpdatedAt.isoformat() if v.FrcV_UpdatedAt else None,
+        })
+    return rows
+
+
 @router.get("/rules/{rule_id}/history")
 async def rule_history(
     rule_id: int,
@@ -535,6 +1117,7 @@ async def rule_history(
         {
             "FrcV_Version": v.FrcV_Version,
             "FrcV_Value": float(v.FrcV_Value),
+            "FrcV_UpdatedBy": v.FrcV_UpdatedBy,
             "FrcV_UpdatedAt": v.FrcV_UpdatedAt.isoformat() if v.FrcV_UpdatedAt else None,
         }
         for v in versions
@@ -555,6 +1138,12 @@ def _user_to_response(u: User) -> dict:
         "User_Tier": u.User_Tier,
         "User_Company": u.User_Company,
         "User_Status": u.User_Status,
+        "User_BlockReason": getattr(u, "User_BlockReason", None),
+        "User_BlockNotes": getattr(u, "User_BlockNotes", None),
+        "User_BlockedAt": u.User_BlockedAt.isoformat() if getattr(u, "User_BlockedAt", None) else None,
+        "User_BlockedUntil": u.User_BlockedUntil.isoformat() if getattr(u, "User_BlockedUntil", None) else None,
+        "User_TermsVersion": getattr(u, "User_TermsVersion", None),
+        "User_TermsAcceptedAt": u.User_TermsAcceptedAt.isoformat() if getattr(u, "User_TermsAcceptedAt", None) else None,
         "User_2FAEnabled": u.User_2FAEnabled,
         "User_Avatar": u.User_Avatar,
         "User_CreatedAt": u.User_CreatedAt.isoformat() if u.User_CreatedAt else None,

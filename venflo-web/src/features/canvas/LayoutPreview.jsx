@@ -101,7 +101,7 @@ export default function LayoutPreview({
                 return (
                   <Group key={p.AsstP_ID} listening={false}
                     x={p.AsstP_X * scale} y={p.AsstP_Y * scale}>
-                    <AssetFootprint asset={asset} width={wPx} height={hPx} selected={isNew}
+                    <AssetFootprint asset={asset} width={wPx} height={hPx} config={p.AsstP_Config ?? null} selected={isNew}
                       rotation={p.AsstP_Rotation || 0} label={p.AsstP_Label || asset?.Asset_Name || ''} />
                   </Group>
                 );

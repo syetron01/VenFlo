@@ -30,7 +30,7 @@ const initialState: AuthState = {
 
 export const loginUser = createAsyncThunk(
   'auth/loginUser',
-  async (params: { email: string; password?: string }, { rejectWithValue }) => {
+  async (params: { email: string; password?: string; remember?: boolean }, { rejectWithValue }) => {
     try {
       let data;
       let mode: 'firebase' | 'session' = 'session';
@@ -51,7 +51,7 @@ export const loginUser = createAsyncThunk(
       if (data.requires_2fa || !data.token) {
         throw new Error('Admin accounts must complete sign-in in the web app.');
       }
-      await setToken(data.token, mode);
+      await setToken(data.token, mode, params.remember ?? true);
       return data.user;
     } catch (err) {
       const typed = err as Error & { blockedInfo?: BlockedAccountInfo };

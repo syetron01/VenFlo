@@ -28,7 +28,6 @@ import {
   IconChevronRight,
   IconChevronUp,
   IconExport,
-  IconFilter,
   IconRefresh,
   IconSearch,
   IconX,
@@ -61,11 +60,25 @@ const STATUS_STYLE: Record<string, { label: string; bg: string; fg: string }> = 
   todo: { label: 'Not started', bg: '#E2E8F0', fg: '#334155' },
 };
 
+const OWNER_COLOR: Record<string, string> = {
+  Planner: '#1A2B6D',
+  'Venue engineer': '#B87A14',
+  BFP: '#D33B3B',
+};
+
+type GuidelineFilter = 'all' | 'open' | 'done';
+
+const GUIDELINE_FILTERS: { value: GuidelineFilter; label: string }[] = [
+  { value: 'all', label: 'Everything' },
+  { value: 'open', label: 'Outstanding' },
+  { value: 'done', label: 'Done' },
+];
+
 export default function RegulationsScreen({ navigation, route }: Props) {
   const dispatch = useAppDispatch();
   const { palette } = useTheme();
   const tabBarHeight = useBottomTabBarHeight();
-  const { articles, guidelines, factors, articlesStatus, error } = useAppSelector((state) => state.kb);
+  const { articles, guidelines, factors, articlesStatus, guidelinesStatus, error } = useAppSelector((state) => state.kb);
   const projects = useAppSelector(state => state.projects.projects);
   const [selectedProjectId, setSelectedProjectId] = useState<number | undefined>();
   const projectId = selectedProjectId ?? [...projects].sort((a, b) =>
@@ -76,7 +89,8 @@ export default function RegulationsScreen({ navigation, route }: Props) {
   const [segment, setSegment] = useState<Segment>('references');
   const [search, setSearch] = useState('');
   const [chapter, setChapter] = useState('all');
-  const [chapterMenuOpen, setChapterMenuOpen] = useState(false);
+  const [guidelineSearch, setGuidelineSearch] = useState('');
+  const [guidelineFilter, setGuidelineFilter] = useState<GuidelineFilter>('all');
   const [showOccupancy, setShowOccupancy] = useState(false);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [downloadingChecklist, setDownloadingChecklist] = useState(false);
@@ -104,8 +118,16 @@ export default function RegulationsScreen({ navigation, route }: Props) {
   }, [focusRuleId, articles, navigation, projectId]);
 
   const chapters = useMemo(() => {
-    const unique = Array.from(new Set(articles.map((a) => a.FrcA_Chapter))).sort();
-    return [{ value: 'all', label: 'All chapters' }, ...unique.map((c) => ({ value: c, label: c }))] as ChipOption<string>[];
+    // Keep the API's curated chapter order, exactly as the web tab strip does.
+    const unique = Array.from(new Set(articles.map((a) => a.FrcA_Chapter)));
+    return [
+      { value: 'all', label: 'All chapters', count: articles.length },
+      ...unique.map((name) => ({
+        value: name,
+        label: name,
+        count: articles.filter((a) => a.FrcA_Chapter === name).length,
+      })),
+    ];
   }, [articles]);
 
   const visibleArticles = useMemo(() => {
@@ -123,6 +145,42 @@ export default function RegulationsScreen({ navigation, route }: Props) {
   const selectedProject = projects.find((p) => p.Proj_ID === projectId);
   const pinnedArticles = visibleArticles.filter((a) => a.FrcA_IsPinned);
   const restArticles = visibleArticles.filter((a) => !a.FrcA_IsPinned);
+
+  /* ---- Compliance guidelines: search, filters, progress ---- */
+  const allGuidelineItems = useMemo(
+    () => guidelines.flatMap((stage) => stage.items.map((item) => ({ ...item, stage }))),
+    [guidelines]
+  );
+  const guidelineDone = allGuidelineItems.filter((item) => item.CmpI_Done).length;
+  const guidelineTotal = allGuidelineItems.length;
+  const guidelineProgress = guidelineTotal === 0 ? 0 : Math.round((guidelineDone / guidelineTotal) * 100);
+  const completedStages = guidelines.filter((stage) => stage.CmpG_Status === 'complete').length;
+
+  const guidelineTabs = GUIDELINE_FILTERS.map((filter) => ({
+    ...filter,
+    count:
+      filter.value === 'all'
+        ? guidelineTotal
+        : filter.value === 'open'
+          ? guidelineTotal - guidelineDone
+          : guidelineDone,
+  }));
+
+  const visibleGuidelines = useMemo(() => {
+    const needle = guidelineSearch.trim().toLowerCase();
+    return guidelines
+      .map((stage) => {
+        const items = stage.items.filter((item) => {
+          if (guidelineFilter === 'open' && item.CmpI_Done) return false;
+          if (guidelineFilter === 'done' && !item.CmpI_Done) return false;
+          if (!needle) return true;
+          return [item.CmpI_Text, item.CmpI_Detail, item.CmpI_Owner, stage.CmpG_Stage]
+            .some((value) => value && value.toLowerCase().includes(needle));
+        });
+        return { ...stage, visibleItems: items };
+      })
+      .filter((stage) => stage.visibleItems.length > 0);
+  }, [guidelines, guidelineFilter, guidelineSearch]);
 
   const thresholdText = (article: FireCodeArticleOut): string | null => {
     if (article.FrcA_Threshold == null) return null;
@@ -244,94 +302,67 @@ export default function RegulationsScreen({ navigation, route }: Props) {
           })}
         </View>
 
-        {error ? <Banner tone="error" message={error} /> : null}
-      </View>
-
-      {segment === 'references' ? (
-        <>
-          <View style={{ paddingHorizontal: 20, paddingTop: 14, gap: 10 }}>
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <View
-                style={{
-                  flex: 1,
-                  height: 48,
-                  borderRadius: 14,
-                  borderWidth: 1,
-                  borderColor: BORDER,
-                  backgroundColor: '#FFFFFF',
-                  paddingHorizontal: 14,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                }}
-              >
-                <IconSearch size={20} color={TEXT_SECONDARY} />
-                <TextInput
-                  value={search}
-                  onChangeText={setSearch}
-                  placeholder="Search sections, titles, rule text"
-                  placeholderTextColor="#94A3B8"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  returnKeyType="search"
-                  accessibilityLabel="Search fire code references"
-                  style={{ flex: 1, marginLeft: 10, fontFamily: 'Inter_400Regular', fontSize: 14, color: TEXT_PRIMARY }}
-                />
-                {search ? (
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    accessibilityLabel="Clear search"
-                    onPress={() => setSearch('')}
-                    hitSlop={8}
-                  >
-                    <IconX size={16} color={TEXT_SECONDARY} />
-                  </TouchableOpacity>
-                ) : null}
+        {/* One project control shared by Fire Codes and Guidelines. */}
+        {projects.length > 0 ? (
+          <View>
+            <TouchableOpacity
+              onPress={() => setProjectMenuOpen((open) => !open)}
+              accessibilityRole="button"
+              accessibilityLabel="Select a project"
+              accessibilityState={{ expanded: projectMenuOpen }}
+              style={{
+                minHeight: 48,
+                borderRadius: 14,
+                borderWidth: 1,
+                borderColor: projectMenuOpen ? palette.blue : BORDER,
+                backgroundColor: '#FFFFFF',
+                paddingHorizontal: 14,
+                paddingVertical: 8,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+              }}
+            >
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <AppText variant="mono" tone="soft" style={{ fontSize: 9.5, letterSpacing: 1.2, textTransform: 'uppercase' }}>
+                  Measuring against
+                </AppText>
+                <AppText
+                  variant="body-semibold"
+                  numberOfLines={1}
+                  style={{ marginTop: 1, fontSize: 14, color: TEXT_PRIMARY }}
+                >
+                  {selectedProject?.Proj_Name ?? 'Select a project'}
+                </AppText>
               </View>
+              <IconChevronDown size={16} color={TEXT_SECONDARY} />
+            </TouchableOpacity>
 
-              <TouchableOpacity
-                onPress={() => setChapterMenuOpen((open) => !open)}
-                accessibilityRole="button"
-                accessibilityLabel="Filter by chapter"
-                accessibilityState={{ expanded: chapterMenuOpen }}
-                style={{
-                  width: 48,
-                  height: 48,
-                  borderRadius: 14,
-                  borderWidth: 1,
-                  borderColor: chapter !== 'all' || chapterMenuOpen ? palette.blue : BORDER,
-                  backgroundColor: chapter !== 'all' || chapterMenuOpen ? '#EEF1FB' : '#FFFFFF',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <IconFilter size={20} color={palette.blue} />
-              </TouchableOpacity>
-            </View>
-
-            {chapterMenuOpen && (
+            {projectMenuOpen ? (
               <View
                 style={{
+                  marginTop: 6,
                   borderRadius: 14,
                   borderWidth: 1,
                   borderColor: BORDER,
                   backgroundColor: '#FFFFFF',
                   overflow: 'hidden',
                   shadowColor: '#0F172A',
-                  shadowOpacity: 0.06,
-                  shadowRadius: 2,
-                  shadowOffset: { width: 0, height: 1 },
-                  elevation: 1,
+                  shadowOpacity: 0.08,
+                  shadowRadius: 8,
+                  shadowOffset: { width: 0, height: 4 },
+                  elevation: 3,
                 }}
               >
-                <ScrollView style={{ maxHeight: 260 }} nestedScrollEnabled>
-                  {chapters.map((option, index) => {
-                    const selected = chapter === option.value;
+                <ScrollView style={{ maxHeight: 220 }} nestedScrollEnabled>
+                  {projects.map((project, index) => {
+                    const selected = project.Proj_ID === projectId;
                     return (
                       <TouchableOpacity
-                        key={option.value}
+                        key={project.Proj_ID}
                         onPress={() => {
-                          setChapter(option.value);
-                          setChapterMenuOpen(false);
+                          setSelectedProjectId(project.Proj_ID);
+                          setProjectMenuOpen(false);
                         }}
                         accessibilityRole="button"
                         accessibilityState={{ selected }}
@@ -351,7 +382,7 @@ export default function RegulationsScreen({ navigation, route }: Props) {
                           style={{ flex: 1, fontSize: 14, color: selected ? palette.blue : TEXT_PRIMARY }}
                           numberOfLines={1}
                         >
-                          {option.label}
+                          {project.Proj_Name}
                         </AppText>
                         {selected ? <IconCheck size={16} color={palette.blue} /> : null}
                       </TouchableOpacity>
@@ -359,7 +390,102 @@ export default function RegulationsScreen({ navigation, route }: Props) {
                   })}
                 </ScrollView>
               </View>
-            )}
+            ) : null}
+          </View>
+        ) : null}
+
+        {error ? <Banner tone="error" message={error} /> : null}
+      </View>
+
+      {segment === 'references' ? (
+        <>
+          <View style={{ paddingHorizontal: 20, paddingTop: 12, gap: 8 }}>
+            <View
+              style={{
+                height: 48,
+                borderRadius: 14,
+                borderWidth: 1,
+                borderColor: BORDER,
+                backgroundColor: '#FFFFFF',
+                paddingHorizontal: 14,
+                flexDirection: 'row',
+                alignItems: 'center',
+              }}
+            >
+              <IconSearch size={20} color={TEXT_SECONDARY} />
+              <TextInput
+                value={search}
+                onChangeText={setSearch}
+                placeholder="Search sections, titles, rule text"
+                placeholderTextColor="#94A3B8"
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="search"
+                accessibilityLabel="Search fire code references"
+                style={{ flex: 1, marginLeft: 10, fontFamily: 'Inter_400Regular', fontSize: 14, color: TEXT_PRIMARY }}
+              />
+              {search ? (
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear search"
+                  onPress={() => setSearch('')}
+                  hitSlop={8}
+                >
+                  <IconX size={16} color={TEXT_SECONDARY} />
+                </TouchableOpacity>
+              ) : null}
+            </View>
+
+            {/* Chapter names, in the same curated order as the web tab strip. */}
+            {chapters.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={{ marginHorizontal: -20 }}
+                contentContainerStyle={{
+                  paddingHorizontal: 20,
+                  gap: 4,
+                  borderBottomWidth: 1,
+                  borderBottomColor: BORDER,
+                }}
+              >
+                {chapters.map((option) => {
+                  const selected = chapter === option.value;
+                  return (
+                    <TouchableOpacity
+                      key={option.value}
+                      onPress={() => setChapter(option.value)}
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected }}
+                      accessibilityLabel={`${option.label}, ${option.count} references`}
+                      style={{
+                        minHeight: 40,
+                        paddingHorizontal: 10,
+                        paddingVertical: 9,
+                        borderBottomWidth: 2,
+                        borderBottomColor: selected ? palette.blue : 'transparent',
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      <AppText
+                        variant={selected ? 'body-semibold' : 'body-medium'}
+                        style={{ fontSize: 12.5, color: selected ? palette.blue : TEXT_SECONDARY }}
+                      >
+                        {option.label}
+                      </AppText>
+                      <AppText
+                        variant="mono"
+                        style={{ fontSize: 10.5, color: selected ? palette.blue : '#94A3B8' }}
+                      >
+                        {option.count}
+                      </AppText>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
           </View>
 
           <FlatList
@@ -380,88 +506,12 @@ export default function RegulationsScreen({ navigation, route }: Props) {
                 </AppText>
 
                 {projects.length ? (
-                  <View>
-                    <TouchableOpacity
-                      onPress={() => setProjectMenuOpen((open) => !open)}
-                      accessibilityRole="button"
-                      accessibilityState={{ expanded: projectMenuOpen }}
-                      accessibilityLabel="Select a project to check"
-                      style={{
-                        height: 48,
-                        borderRadius: 12,
-                        borderWidth: 1,
-                        borderColor: '#CBD5E1',
-                        backgroundColor: '#FFFFFF',
-                        paddingHorizontal: 14,
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 8,
-                      }}
-                    >
-                      <AppText
-                        style={{ flex: 1, fontFamily: 'Inter_500Medium', fontSize: 15, color: TEXT_PRIMARY }}
-                        numberOfLines={1}
-                      >
-                        {selectedProject?.Proj_Name ?? 'Select a project'}
-                      </AppText>
-                      <IconChevronDown size={16} color={TEXT_SECONDARY} />
-                    </TouchableOpacity>
-
-                    {projectMenuOpen && (
-                      <View
-                        style={{
-                          marginTop: 6,
-                          borderRadius: 12,
-                          borderWidth: 1,
-                          borderColor: BORDER,
-                          backgroundColor: '#FFFFFF',
-                          overflow: 'hidden',
-                          shadowColor: '#0F172A',
-                          shadowOpacity: 0.08,
-                          shadowRadius: 8,
-                          shadowOffset: { width: 0, height: 4 },
-                          elevation: 3,
-                        }}
-                      >
-                        <ScrollView style={{ maxHeight: 220 }} nestedScrollEnabled>
-                          {projects.map((project, index) => {
-                            const selected = String(project.Proj_ID) === String(projectId ?? '');
-                            return (
-                              <TouchableOpacity
-                                key={project.Proj_ID}
-                                onPress={() => {
-                                  setSelectedProjectId(project.Proj_ID);
-                                  setProjectMenuOpen(false);
-                                }}
-                                accessibilityRole="button"
-                                accessibilityState={{ selected }}
-                                style={{
-                                  minHeight: 44,
-                                  flexDirection: 'row',
-                                  alignItems: 'center',
-                                  justifyContent: 'space-between',
-                                  paddingHorizontal: 14,
-                                  borderTopWidth: index === 0 ? 0 : 1,
-                                  borderTopColor: DIVIDER,
-                                  backgroundColor: selected ? '#EEF1FB' : undefined,
-                                }}
-                              >
-                                <AppText
-                                  variant={selected ? 'body-semibold' : 'body'}
-                                  style={{ flex: 1, fontSize: 14, color: selected ? palette.blue : TEXT_PRIMARY }}
-                                  numberOfLines={1}
-                                >
-                                  {project.Proj_Name}
-                                </AppText>
-                                {selected ? <IconCheck size={16} color={palette.blue} /> : null}
-                              </TouchableOpacity>
-                            );
-                          })}
-                        </ScrollView>
-                      </View>
-                    )}
-                  </View>
+                  <AppText
+                    style={{ fontSize: 12.5, lineHeight: 18, color: LIGHT_TEXT }}
+                    numberOfLines={2}
+                  >
+                    Measuring against {selectedProject?.Proj_Name ?? 'the selected project'}.
+                  </AppText>
                 ) : (
                   <AppText style={{ fontSize: 13, color: LIGHT_TEXT }}>
                     Create a project to see its layout checks here.
@@ -565,7 +615,7 @@ export default function RegulationsScreen({ navigation, route }: Props) {
                     >
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <AppText variant="body-semibold" style={{ fontSize: 11, letterSpacing: 0.24, color: TEXT_SECONDARY }}>
-                          {item.FrcA_Section}
+                          {item.FrcA_Chapter} · {item.FrcA_Section}
                         </AppText>
                         <AppText variant="body-semibold" numberOfLines={1} style={{ fontSize: 14, lineHeight: 19, color: TEXT_PRIMARY }}>
                           {item.FrcA_Title}
@@ -687,7 +737,7 @@ export default function RegulationsScreen({ navigation, route }: Props) {
                   <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <AppText variant="body-semibold" style={{ fontSize: 12, letterSpacing: 0.24, color: TEXT_SECONDARY }}>
-                        {item.FrcA_Section}
+                        {item.FrcA_Chapter} · {item.FrcA_Section}
                       </AppText>
                       <AppText variant="body-semibold" style={{ marginTop: 2, fontSize: 17, lineHeight: 22, color: TEXT_PRIMARY }}>
                         {item.FrcA_Title}
@@ -768,9 +818,86 @@ export default function RegulationsScreen({ navigation, route }: Props) {
           />
         </>
       ) : (
-        <FlatList
-          data={guidelines}
-          keyExtractor={(s) => String(s.CmpG_ID)}
+        <>
+          <View style={{ paddingHorizontal: 20, paddingTop: 12, gap: 8 }}>
+            <View
+              style={{
+                height: 48,
+                borderRadius: 14,
+                borderWidth: 1,
+                borderColor: BORDER,
+                backgroundColor: '#FFFFFF',
+                paddingHorizontal: 14,
+                flexDirection: 'row',
+                alignItems: 'center',
+              }}
+            >
+              <IconSearch size={20} color={TEXT_SECONDARY} />
+              <TextInput
+                value={guidelineSearch}
+                onChangeText={setGuidelineSearch}
+                placeholder={'Search steps — “extinguisher”, “FSEC”, “assembly point”'}
+                placeholderTextColor="#94A3B8"
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="search"
+                accessibilityLabel="Search the compliance checklist"
+                style={{ flex: 1, marginLeft: 10, fontFamily: 'Inter_400Regular', fontSize: 14, color: TEXT_PRIMARY }}
+              />
+              {guidelineSearch ? (
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear search"
+                  onPress={() => setGuidelineSearch('')}
+                  hitSlop={8}
+                >
+                  <IconX size={16} color={TEXT_SECONDARY} />
+                </TouchableOpacity>
+              ) : null}
+            </View>
+
+            <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: BORDER }}>
+              {guidelineTabs.map((tab) => {
+                const selected = guidelineFilter === tab.value;
+                return (
+                  <TouchableOpacity
+                    key={tab.value}
+                    onPress={() => setGuidelineFilter(tab.value)}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected }}
+                    accessibilityLabel={`${tab.label}, ${tab.count} steps`}
+                    style={{
+                      minHeight: 40,
+                      paddingHorizontal: 12,
+                      paddingVertical: 9,
+                      borderBottomWidth: 2,
+                      borderBottomColor: selected ? palette.blue : 'transparent',
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                    }}
+                  >
+                    <AppText
+                      variant={selected ? 'body-semibold' : 'body-medium'}
+                      style={{ fontSize: 12.5, color: selected ? palette.blue : TEXT_SECONDARY }}
+                    >
+                      {tab.label}
+                    </AppText>
+                    <AppText
+                      variant="mono"
+                      style={{ fontSize: 10.5, color: selected ? palette.blue : '#94A3B8' }}
+                    >
+                      {tab.count}
+                    </AppText>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+
+          <FlatList
+            data={visibleGuidelines}
+            keyExtractor={(s) => String(s.CmpG_ID)}
           contentContainerStyle={{
             paddingHorizontal: 20,
             paddingTop: 14,
@@ -787,6 +914,53 @@ export default function RegulationsScreen({ navigation, route }: Props) {
                   onDismiss={() => setChecklistBanner(null)}
                 />
               ) : null}
+
+              {/* Filing progress, one segment per stage — same read as the web card. */}
+              <View style={{ backgroundColor: palette.blue, borderRadius: 18, padding: 16, gap: 10 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 10 }}>
+                  <AppText variant="mono" style={{ fontSize: 9.5, letterSpacing: 1.4, textTransform: 'uppercase', color: 'rgba(255,255,255,0.75)' }}>
+                    Filing progress
+                  </AppText>
+                  <AppText variant="mono" style={{ fontSize: 11, color: 'rgba(255,255,255,0.75)' }}>
+                    <AppText variant="mono-medium" style={{ fontSize: 11, color: '#FFFFFF' }}>{guidelineDone}</AppText>
+                    /{guidelineTotal} steps
+                  </AppText>
+                </View>
+
+                <View
+                  accessibilityRole="progressbar"
+                  accessibilityLabel="Checklist progress"
+                  accessibilityValue={{ min: 0, max: 100, now: guidelineProgress }}
+                  style={{ flexDirection: 'row', gap: 4 }}
+                >
+                  {guidelines.length === 0 ? (
+                    <View style={{ flex: 1, height: 8, borderRadius: 4, backgroundColor: 'rgba(255,255,255,0.2)' }} />
+                  ) : (
+                    guidelines.map((stage) => {
+                      const stageDone = stage.items.filter((item) => item.CmpI_Done).length;
+                      const pct = stage.items.length === 0 ? 0 : (stageDone / stage.items.length) * 100;
+                      const color = pct === 100 ? '#4ADE80' : pct > 0 ? '#FBBF24' : 'rgba(255,255,255,0.28)';
+                      return (
+                        <View
+                          key={stage.CmpG_ID}
+                          style={{ flex: 1, height: 8, borderRadius: 4, backgroundColor: 'rgba(255,255,255,0.2)', overflow: 'hidden' }}
+                        >
+                          <View style={{ width: `${Math.max(pct, pct > 0 ? 12 : 0)}%`, height: 8, borderRadius: 4, backgroundColor: color }} />
+                        </View>
+                      );
+                    })
+                  )}
+                </View>
+
+                <AppText style={{ fontSize: 11.5, lineHeight: 17, color: 'rgba(255,255,255,0.8)' }}>
+                  {guidelineTotal === 0
+                    ? 'No steps loaded yet.'
+                    : guidelineDone === guidelineTotal
+                      ? 'Every stage is closed out — export the audit and file it.'
+                      : `${completedStages} of ${guidelines.length} stages closed out.`}
+                </AppText>
+              </View>
+
               <View
                 style={{
                   backgroundColor: '#FFFFFF',
@@ -830,41 +1004,29 @@ export default function RegulationsScreen({ navigation, route }: Props) {
                   </TouchableOpacity>
                 </View>
 
-                {projects.length > 0 ? (
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-                    {projects.map((p) => {
-                      const active = String(p.Proj_ID) === String(projectId ?? '');
-                      return (
-                        <TouchableOpacity
-                          key={p.Proj_ID}
-                          onPress={() => setSelectedProjectId(p.Proj_ID)}
-                          accessibilityRole="button"
-                          accessibilityState={{ selected: active }}
-                          style={{
-                            paddingVertical: 6,
-                            paddingHorizontal: 12,
-                            borderRadius: 999,
-                            backgroundColor: active ? '#EEF1FB' : PAGE_BG,
-                            borderWidth: 1,
-                            borderColor: active ? palette.blue : BORDER,
-                          }}
-                        >
-                          <AppText
-                            variant={active ? 'body-semibold' : 'body-medium'}
-                            style={{ fontSize: 12, color: active ? palette.blue : TEXT_PRIMARY }}
-                            numberOfLines={1}
-                          >
-                            {p.Proj_Name}
-                          </AppText>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </ScrollView>
-                ) : null}
               </View>
             </View>
           }
-          ListEmptyComponent={<EmptyState title="No guidelines" body="The BFP filing checklist could not be loaded." />}
+          ListEmptyComponent={
+            guidelinesStatus === 'loading' ? null : (
+              <EmptyState
+                title={
+                  guidelines.length === 0
+                    ? 'No guidelines'
+                    : guidelineFilter === 'open'
+                      ? 'Nothing outstanding'
+                      : 'Nothing matches that'
+                }
+                body={
+                  guidelines.length === 0
+                    ? 'The BFP filing checklist could not be loaded.'
+                    : guidelineFilter === 'open'
+                      ? 'Every step on the checklist is ticked off. Export the audit and file it.'
+                      : `No step mentions “${guidelineSearch}”. Try a shorter term.`
+                }
+              />
+            )
+          }
           renderItem={({ item: stage }) => {
             const done = stage.items.filter((i) => i.CmpI_Done).length;
             const pct = stage.items.length ? (done / stage.items.length) * 100 : 0;
@@ -925,7 +1087,7 @@ export default function RegulationsScreen({ navigation, route }: Props) {
                 </View>
 
                 <View>
-                  {stage.items.map((item) => (
+                  {stage.visibleItems.map((item) => (
                     <TouchableOpacity
                       key={item.CmpI_ID}
                       onPress={() => dispatch(toggleGuidelineItem({ stageId: stage.CmpG_ID, itemId: item.CmpI_ID, projId: projectId ?? null }))}
@@ -965,6 +1127,29 @@ export default function RegulationsScreen({ navigation, route }: Props) {
                             {item.CmpI_Detail}
                           </AppText>
                         ) : null}
+                        {item.CmpI_Owner ? (
+                          <View style={{ marginTop: 6, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                            <View
+                              style={{
+                                width: 6,
+                                height: 6,
+                                borderRadius: 3,
+                                backgroundColor: OWNER_COLOR[item.CmpI_Owner] || '#6B7280',
+                              }}
+                            />
+                            <AppText
+                              variant="mono"
+                              style={{
+                                fontSize: 9.5,
+                                letterSpacing: 0.9,
+                                textTransform: 'uppercase',
+                                color: OWNER_COLOR[item.CmpI_Owner] || '#6B7280',
+                              }}
+                            >
+                              {item.CmpI_Owner}
+                            </AppText>
+                          </View>
+                        ) : null}
                         {item.FrcA_Title ? (
                           <View
                             style={{
@@ -999,6 +1184,7 @@ export default function RegulationsScreen({ navigation, route }: Props) {
             );
           }}
         />
+        </>
       )}
     </SafeAreaView>
   );

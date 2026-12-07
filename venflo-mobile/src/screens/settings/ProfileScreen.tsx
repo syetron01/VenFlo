@@ -15,6 +15,7 @@ import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { updateProfileAsync } from '../../store/authSlice';
 import AppText from '../../components/AppText';
 import Banner from '../../components/Banner';
+import LegalModal from '../../components/LegalModal';
 import PlannerAvatar, { plannerAvatars, findPlannerAvatar } from '../../components/PlannerAvatar';
 import { IconArrowLeft, IconCheck } from '../../components/icons/Icons';
 import { formatDate } from '../../utils/datetime';
@@ -132,6 +133,7 @@ export default function ProfileScreen() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
+  const [legalDoc, setLegalDoc] = useState<'terms' | 'privacy' | null>(null);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -402,6 +404,56 @@ export default function ProfileScreen() {
               </AppText>
             </InfoRow>
           </View>
+
+          <View style={[CARD_STYLE, { padding: 16, gap: 12 }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <AppText variant="body-semibold" style={{ fontSize: 14, color: TEXT_PRIMARY }}>
+                Terms &amp; Policies
+              </AppText>
+              {currentUser?.User_TermsVersion ? (
+                <AppText variant="mono" tone="soft" style={{ fontSize: 11 }}>
+                  Accepted {currentUser.User_TermsVersion}
+                </AppText>
+              ) : null}
+            </View>
+
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              <TouchableOpacity
+                onPress={() => setLegalDoc('terms')}
+                accessibilityRole="button"
+                accessibilityLabel="Open Terms & Conditions"
+                style={{
+                  borderWidth: 1,
+                  borderColor: '#E2E5EE',
+                  backgroundColor: '#FFFFFF',
+                  borderRadius: 8,
+                  paddingHorizontal: 12,
+                  paddingVertical: 7,
+                }}
+              >
+                <AppText variant="body-semibold" style={{ fontSize: 12, color: '#0E1740' }}>
+                  Terms &amp; Conditions
+                </AppText>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setLegalDoc('privacy')}
+                accessibilityRole="button"
+                accessibilityLabel="Open Privacy Policy"
+                style={{
+                  borderWidth: 1,
+                  borderColor: '#E2E5EE',
+                  backgroundColor: '#FFFFFF',
+                  borderRadius: 8,
+                  paddingHorizontal: 12,
+                  paddingVertical: 7,
+                }}
+              >
+                <AppText variant="body-semibold" style={{ fontSize: 12, color: TEXT_SECONDARY }}>
+                  Privacy Policy
+                </AppText>
+              </TouchableOpacity>
+            </View>
+          </View>
         </View>
 
         <View style={{ marginHorizontal: 4 }}>
@@ -410,6 +462,8 @@ export default function ProfileScreen() {
           </AppText>
         </View>
       </ScrollView>
+
+      <LegalModal doc={legalDoc} onClose={() => setLegalDoc(null)} />
     </SafeAreaView>
   );
 }

@@ -78,7 +78,6 @@ export default function BillingCheckoutScreen() {
   const [billingName, setBillingName] = useState('');
   const [billingEmail, setBillingEmail] = useState('');
   const [company, setCompany] = useState('');
-  const [showBillingExtra, setShowBillingExtra] = useState(false);
 
   const [cardHolder, setCardHolder] = useState('');
   const [cardNumber, setCardNumber] = useState('');
@@ -483,20 +482,61 @@ export default function BillingCheckoutScreen() {
           )}
 
           {(selectedMethod === 'gcash' || selectedMethod === 'maya') && (
-            <View style={{ gap: 10 }}>
-              <TextInput
-                value={walletMobile}
-                onChangeText={setWalletMobile}
-                keyboardType="phone-pad"
-                placeholder={`${METHOD_SHORT[selectedMethod]} Mobile Number (09171234567)`}
-                style={inputStyle}
-              />
-              <TextInput
-                value={walletName}
-                onChangeText={setWalletName}
-                placeholder="Account Name"
-                style={inputStyle}
-              />
+            <View style={{ gap: 12 }}>
+              <View style={{ gap: 6 }}>
+                <AppText variant="body-semibold" style={{ fontSize: 11.5, letterSpacing: 0.4, textTransform: 'uppercase', color: '#64748B' }}>
+                  Mobile number <AppText tone="red">*</AppText>
+                </AppText>
+                <View
+                  style={{
+                    height: 46,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    borderWidth: 1,
+                    borderColor: '#DCE1EE',
+                    borderRadius: 10,
+                    backgroundColor: '#FFFFFF',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <View style={{ paddingHorizontal: 12, borderRightWidth: 1, borderRightColor: '#E2E8F0' }}>
+                    <AppText variant="body-semibold" style={{ fontSize: 13, color: '#64748B' }}>
+                      +63
+                    </AppText>
+                  </View>
+                  <TextInput
+                    value={walletMobile}
+                    onChangeText={setWalletMobile}
+                    keyboardType="phone-pad"
+                    accessibilityLabel={`${METHOD_SHORT[selectedMethod]} mobile number`}
+                    placeholder="917 123 4567"
+                    placeholderTextColor="#94A3B8"
+                    style={{
+                      flex: 1,
+                      paddingHorizontal: 12,
+                      fontSize: 13.5,
+                      color: '#0F172A',
+                    }}
+                  />
+                </View>
+                <AppText tone="soft" style={{ fontSize: 11 }}>
+                  Enter the 10-digit {METHOD_SHORT[selectedMethod]} number registered to this account.
+                </AppText>
+              </View>
+
+              <View style={{ gap: 6 }}>
+                <AppText variant="body-semibold" style={{ fontSize: 11.5, letterSpacing: 0.4, textTransform: 'uppercase', color: '#64748B' }}>
+                  Account name <AppText tone="red">*</AppText>
+                </AppText>
+                <TextInput
+                  value={walletName}
+                  onChangeText={setWalletName}
+                  accessibilityLabel={`${METHOD_SHORT[selectedMethod]} account name`}
+                  placeholder="Name on the account"
+                  placeholderTextColor="#94A3B8"
+                  style={inputStyle}
+                />
+              </View>
             </View>
           )}
 
@@ -538,32 +578,55 @@ export default function BillingCheckoutScreen() {
             </View>
           )}
 
-          <View className="border-t border-[#EEF1F6] pt-3">
-            <View className="flex-row items-center justify-between">
-              <AppText style={{ fontSize: 12.5, color: '#64748B', flex: 1 }} numberOfLines={1}>
-                Receipt to {billingEmail || 'your email'}
+          {/* Billing details — always visible, matching the web checkout. */}
+          <View style={{ borderTopWidth: 1, borderTopColor: '#EEF1F6', paddingTop: 12, gap: 12 }}>
+            <AppText variant="body-bold" style={{ fontSize: 13, color: '#0F172A' }}>
+              Billing details
+            </AppText>
+
+            <View style={{ gap: 6 }}>
+              <AppText variant="body-semibold" style={{ fontSize: 11.5, letterSpacing: 0.4, textTransform: 'uppercase', color: '#64748B' }}>
+                Full name
               </AppText>
-              <TouchableOpacity onPress={() => setShowBillingExtra((v) => !v)}>
-                <AppText variant="body-semibold" style={{ fontSize: 12.5, color: palette.blue }}>
-                  {showBillingExtra ? 'Hide' : 'Edit'}
-                </AppText>
-              </TouchableOpacity>
+              <TextInput
+                value={billingName}
+                onChangeText={setBillingName}
+                accessibilityLabel="Billing full name"
+                placeholder="Full name"
+                placeholderTextColor="#94A3B8"
+                style={inputStyle}
+              />
             </View>
 
-            {showBillingExtra && (
-              <View className="mt-2.5" style={{ gap: 8 }}>
-                <TextInput value={billingName} onChangeText={setBillingName} placeholder="Full Name" style={inputStyle} />
-                <TextInput
-                  value={billingEmail}
-                  onChangeText={setBillingEmail}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  placeholder="Receipt Email"
-                  style={inputStyle}
-                />
-                <TextInput value={company} onChangeText={setCompany} placeholder="Company (optional)" style={inputStyle} />
-              </View>
-            )}
+            <View style={{ gap: 6 }}>
+              <AppText variant="body-semibold" style={{ fontSize: 11.5, letterSpacing: 0.4, textTransform: 'uppercase', color: '#64748B' }}>
+                Email for receipt
+              </AppText>
+              <TextInput
+                value={billingEmail}
+                onChangeText={setBillingEmail}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                accessibilityLabel="Email for receipt"
+                placeholder="Receipt email"
+                placeholderTextColor="#94A3B8"
+                style={inputStyle}
+              />
+            </View>
+
+            <View style={{ gap: 6 }}>
+              <AppText variant="body-semibold" style={{ fontSize: 11.5, letterSpacing: 0.4, textTransform: 'uppercase', color: '#64748B' }}>
+                Company (optional)
+              </AppText>
+              <TextInput
+                value={company}
+                onChangeText={setCompany}
+                accessibilityLabel="Company, optional"
+                placeholder="Company (optional)"
+                placeholderTextColor="#94A3B8"
+                style={inputStyle}
+              />
+            </View>
           </View>
 
           <View className="flex-row gap-2.5">

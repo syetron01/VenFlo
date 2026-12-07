@@ -15,7 +15,7 @@ import EditorCanvasStage from './EditorCanvasStage';
 import AssetCatalogPanel from './AssetCatalogPanel';
 import EditorLayersPanel from './EditorLayersPanel';
 import AssetPlacementChat from './AssetPlacementChat';
-import layoutAiBot from '../../assets/layoutAIbot.svg';
+import layoutAiBot from '../../assets/AIfirecodebot.png';
 import SaveVersionModal from '../planner/SaveVersionModal';
 import VersionHistoryModal from '../planner/VersionHistoryModal';
 import { resolveVenueGeometry, fitsVenue, nearestValidPlacement, pointInOutline, hasAssetCollision } from '../../utils/venueGeometry';

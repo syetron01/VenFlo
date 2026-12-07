@@ -9,8 +9,10 @@ import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchProjects, type Project } from '../../store/projectSlice';
 import EmptyState from '../../components/EmptyState';
 import AppText from '../../components/AppText';
-import { IconCheck, IconChevronDown, IconChevronRight, IconSearch, IconUser, IconX } from '../../components/icons/Icons';
+import { IconCalendar, IconCheck, IconChevronDown, IconChevronRight, IconSearch, IconUser, IconX } from '../../components/icons/Icons';
 import { useTheme } from '../../theme/ThemeProvider';
+import { formatDate } from '../../utils/datetime';
+import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import { SORT_OPTIONS, sortProjects, type SortKey } from './projectSort';
 
 type Props = NativeStackScreenProps<ProjectStackParamList, 'ProjectList'>;
@@ -301,6 +303,7 @@ function ProjectCard({
   onOpenVersions: () => void;
 }) {
   const { palette } = useTheme();
+  const prefs = useDateTimePrefs();
 
   const rawStatus = (project.Proj_Status || '').toLowerCase();
   const isDraft = rawStatus === 'draft';
@@ -308,6 +311,9 @@ function ProjectCard({
   const statusLabel = rawStatus ? rawStatus.charAt(0).toUpperCase() + rawStatus.slice(1) : 'Project';
   const pillBg = isDraft ? '#FEF3C7' : isActive ? '#E4E9FA' : '#E2E8F0';
   const pillColor = isDraft ? '#92400E' : isActive ? palette.blue : TEXT_SECONDARY;
+
+  const formattedEventDate = project.Proj_EventDate ? formatDate(project.Proj_EventDate, prefs) : null;
+  const eventDateLabel = formattedEventDate && formattedEventDate !== '—' ? formattedEventDate : 'No date set';
 
   const score = project.Proj_ComplianceScore;
   const measured = score != null;
@@ -360,16 +366,24 @@ function ProjectCard({
         {project.Proj_VenueName || 'No venue named'}
       </AppText>
 
-      {project.Proj_Occupancy != null ? (
-        <View className="mt-1.5 flex-row items-center gap-1.5">
-          <IconUser size={14} color={TEXT_SECONDARY} />
+      <View className="mt-1.5 flex-row flex-wrap items-center" style={{ columnGap: 14, rowGap: 4 }}>
+        {project.Proj_Occupancy != null ? (
+          <View className="flex-row items-center gap-1.5">
+            <IconUser size={14} color={TEXT_SECONDARY} />
+            <AppText className="text-[12px]" style={{ color: TEXT_SECONDARY }}>
+              {project.Proj_Occupancy} occupants
+            </AppText>
+          </View>
+        ) : null}
+        <View className="flex-row items-center gap-1.5">
+          <IconCalendar size={14} color={TEXT_SECONDARY} />
           <AppText className="text-[12px]" style={{ color: TEXT_SECONDARY }}>
-            {project.Proj_Occupancy} occupants
+            {eventDateLabel}
           </AppText>
         </View>
-      ) : null}
+      </View>
 
-      <View style={{ height: 1, backgroundColor: '#EEF1F6', marginVertical: 2 }} />
+      <View style={{ height: 1, backgroundColor: '#EEF1F6', marginTop: 8, marginBottom: 2 }} />
 
       <View className="mt-2 flex-row items-center justify-between" style={{ gap: 8 }}>
         <View className="flex-row items-center" style={{ gap: 8, flexShrink: 1 }}>

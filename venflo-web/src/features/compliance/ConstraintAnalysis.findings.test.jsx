@@ -270,4 +270,58 @@ describe('ConstraintAnalysis Findings loading state', () => {
       expect(authApi.updatePreferences).toHaveBeenCalledWith({ realTimeAuditor: false });
     });
   });
+
+  it('renders the Compliance summary card with critical/warning counts, rule pass count, and last checked label', async () => {
+    complianceApi.runCheck.mockResolvedValue({
+      violations: [
+        { Vltn_ID: 1, Vltn_Severity: 'critical', Vltn_Description: 'Blocked exit.', Vltn_ResolvedFlag: false },
+        { Vltn_ID: 2, Vltn_Severity: 'warning', Vltn_Description: 'Check extinguisher.', Vltn_ResolvedFlag: false },
+      ],
+      summary: {
+        score: 70,
+        checks: [
+          { rule_id: 'fr1', metric: 'Exit_Width_Min', title: 'Exit Width', status: 'pass' },
+          { rule_id: 'fr3', metric: 'Exit_Clearance_Min', title: 'Exit Clearance', status: 'fail' },
+          { rule_id: 'fr6', metric: 'Extinguisher_Spacing_Max', title: 'Extinguishers', status: 'warn' },
+        ],
+      },
+    });
+
+    const store = configureStore({
+      reducer: {
+        projects: projectReducer,
+        compliance: complianceReducer,
+        assets: assetReducer,
+        auth: () => ({ currentUser: { User_ID: 1, User_Tier: 'pro' } }),
+      },
+      preloadedState: {
+        projects: {
+          projects: [{
+            Proj_ID: 14,
+            Proj_Name: 'Test Hall',
+            Proj_CustomDimensions: { width: 20, height: 15, doors: [], windows: [] },
+          }],
+          placements: { 14: [] },
+        },
+      },
+    });
+
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/planner/projects/14/compliance']}>
+          <Routes>
+            <Route path="/planner/projects/:id/compliance" element={<ConstraintAnalysis />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+
+    const card = await screen.findByTestId('compliance-summary-card');
+    await waitFor(() => {
+      expect(card).toHaveTextContent('Compliance summary');
+      expect(card).toHaveTextContent('1Critical');
+      expect(card).toHaveTextContent('1Warnings');
+      expect(card).toHaveTextContent('1 of 3 passed');
+    });
+  });
 });

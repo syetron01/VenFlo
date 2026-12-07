@@ -629,6 +629,14 @@ export default function ConstraintAnalysis() {
   const score = incomplete ? 0 : summary?.score ?? 100;
   const occupantLoad = summary?.occupant_load ?? project.Proj_Occupancy ?? 0;
   const activeViolations = projectViolations.filter((v) => !v.CmpV_Resolved);
+  const criticalCount = activeViolations.filter((v) => v.CmpV_Severity === 'critical').length;
+  const warningCount = activeViolations.filter((v) => v.CmpV_Severity === 'warning').length;
+  const hasSummaryChecks = Array.isArray(summary?.checks);
+  const passedChecks = hasSummaryChecks
+    ? summary.checks.filter((c) => c.status === 'pass').length
+    : summary?.passed ?? null;
+  const totalChecks = hasSummaryChecks ? summary.checks.length : summary?.total ?? null;
+  const summaryTotal = criticalCount + warningCount + (passedChecks ?? 0);
   const clearanceIds = clearanceRuleIds(fireCodeRules);
   const traceColor = traceReview?.check?.status === 'fail' ? '#D33B3B'
     : traceReview?.check?.status === 'warn' ? '#9A6B00' : '#1E8E5A';
@@ -1340,6 +1348,49 @@ export default function ConstraintAnalysis() {
         </div>
 
         <aside className="w-full xl:w-[320px] xl:min-w-[320px] flex flex-col gap-3.5" aria-label="Current findings" data-tour="compliance-findings">
+          <div className="bg-white border border-venflo-border rounded-xl p-4" data-testid="compliance-summary-card">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-[14px] font-bold text-venflo-text">Compliance summary</h2>
+                <p className="mt-0.5 text-[11px] text-venflo-text-soft">
+                  {lastCheckedAt ? `Last checked ${formatDateTime(lastCheckedAt, dtPrefs)}` : 'Never checked'}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-2.5 grid grid-cols-2 gap-2">
+              <div className="rounded-lg bg-venflo-bg p-2.5">
+                <div className="text-[9.5px] font-semibold uppercase tracking-[0.08em] text-venflo-text-soft">Findings</div>
+                <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                  <span className="inline-flex items-baseline gap-1">
+                    <span className="text-[12.5px] font-bold tabular-nums text-[#D33B3B]">{criticalCount}</span>
+                    <span className="text-[10.5px] text-venflo-text-soft">Critical</span>
+                  </span>
+                  <span className="inline-flex items-baseline gap-1">
+                    <span className="text-[12.5px] font-bold tabular-nums text-[#9A6B00]">{warningCount}</span>
+                    <span className="text-[10.5px] text-venflo-text-soft">Warnings</span>
+                  </span>
+                </div>
+              </div>
+              <div className="rounded-lg bg-venflo-bg p-2.5">
+                <div className="text-[9.5px] font-semibold uppercase tracking-[0.08em] text-venflo-text-soft">Rules</div>
+                <div className="mt-1 text-[12.5px] font-bold tabular-nums text-[#1E8E5A]">
+                  {passedChecks ?? '—'} of {totalChecks ?? '—'} passed
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-2.5 flex h-1.5 w-full overflow-hidden rounded-full bg-venflo-border/70" aria-hidden="true">
+              {summaryTotal > 0 && (
+                <>
+                  {criticalCount > 0 && <div style={{ flexGrow: criticalCount, backgroundColor: '#D33B3B' }} />}
+                  {warningCount > 0 && <div style={{ flexGrow: warningCount, backgroundColor: '#E0A82E' }} />}
+                  {(passedChecks ?? 0) > 0 && <div style={{ flexGrow: passedChecks, backgroundColor: '#1E8E5A' }} />}
+                </>
+              )}
+            </div>
+          </div>
+
           <div className="bg-white border border-venflo-border rounded-xl p-4 sm:p-5">
             <div className="mb-3 flex items-start justify-between gap-3">
               <div>

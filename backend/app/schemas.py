@@ -338,6 +338,7 @@ class PlacementCreate(BaseModel):
     AsstP_Width: Optional[float] = None
     AsstP_Height: Optional[float] = None
     AsstP_Label: Optional[str] = None
+    AsstP_Config: Optional[dict] = None
 
 
 class PlacementUpdate(BaseModel):
@@ -347,6 +348,7 @@ class PlacementUpdate(BaseModel):
     AsstP_Width: Optional[float] = None
     AsstP_Height: Optional[float] = None
     AsstP_Label: Optional[str] = None
+    AsstP_Config: Optional[dict] = None
 
 
 class PlacementOut(BaseModel):
@@ -359,6 +361,7 @@ class PlacementOut(BaseModel):
     AsstP_Width: Optional[float] = None
     AsstP_Height: Optional[float] = None
     AsstP_Label: Optional[str] = None
+    AsstP_Config: Optional[dict] = None
     AsstP_UpdatedAt: Optional[datetime] = None
 
     class Config:

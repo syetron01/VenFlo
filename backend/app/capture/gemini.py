@@ -870,3 +870,30 @@ async def detect_references(photos, on_photo=None):
     sizes in app/capture/references.py.
     """
     return await _analyze_photos(photos, _detect_one, on_photo)
+
+
+VENUE_CHECK_PROMPT = """\
+Inspect this photograph uploaded for a venue floor-plan capture ({corner} wall).
+Decide whether this is a real photograph of an indoor room, event space, hall, \
+or architectural interior showing walls, floor, ceiling, doorways, or venue \
+features — rather than a selfie/portrait, pet, food, meme, outdoor street/nature, \
+document/text screenshot, or unrelated close-up object.
+
+Return ONLY valid JSON with no extra text:
+{{"is_venue": true, "confidence": "high", "reason": "short one-sentence explanation"}}"""
+
+
+async def validate_venue_photo(mime: str, data: bytes, corner: str) -> dict:
+    """Verify with Gemini vision that an uploaded photo depicts an indoor venue."""
+    key = _key()
+    prompt = VENUE_CHECK_PROMPT.format(corner=corner)
+    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+        payload = await _generate_json(client, key, prompt, mime, data, f"venue-check:{corner}")
+    if not isinstance(payload, dict):
+        return {"is_venue": True, "confidence": "low", "reason": ""}
+    is_venue = payload.get("is_venue")
+    if not isinstance(is_venue, bool):
+        is_venue = True
+    reason = str(payload.get("reason") or "").strip()[:240]
+    confidence = str(payload.get("confidence") or "").strip().lower() or "medium"
+    return {"is_venue": is_venue, "confidence": confidence, "reason": reason}

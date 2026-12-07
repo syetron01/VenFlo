@@ -1,5 +1,6 @@
 import { memo, useMemo } from 'react';
 import AssetThumbnail from '../../components/AssetThumbnail';
+import { DYNAMIC_ASSET_CATEGORY } from './dynamicAssets';
 
 function IconSearch() {
   return (
@@ -37,7 +38,8 @@ function AssetCatalogPanel({
       if (!map.has(cat)) map.set(cat, []);
       map.get(cat).push(asset);
     }
-    return [...map.entries()];
+    const rank = (cat) => (cat === DYNAMIC_ASSET_CATEGORY ? 0 : cat === 'Furniture & Seating' ? 1 : 2);
+    return [...map.entries()].sort(([a], [b]) => rank(a) - rank(b));
   }, [standardAssets]);
 
   return (
@@ -58,7 +60,12 @@ function AssetCatalogPanel({
 
           {groupedCategories.map(([cat, items]) => (
             <div key={cat} className="mb-4">
-              <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mt-3.5 mb-1.5">{cat}</p>
+              <div className="mt-3.5 mb-1.5 flex items-center justify-between gap-2">
+                <p className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">{cat}</p>
+                {cat === DYNAMIC_ASSET_CATEGORY && (
+                  <span className="rounded-full bg-venflo-blue-tint px-1.5 py-0.5 text-[9.5px] font-semibold text-venflo-blue">Custom chairs</span>
+                )}
+              </div>
               <div className="grid grid-cols-2 gap-2">
                 {items.map((asset) => {
                   const locked = isFree && asset.Asset_IsPro;

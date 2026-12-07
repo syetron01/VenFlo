@@ -150,6 +150,7 @@ function PlacementNode({
           asset={asset}
           width={wPx}
           height={hPx}
+          config={placement.AsstP_Config}
           selected={isSelected}
           hovered={false}
           invalid={isInvalid}

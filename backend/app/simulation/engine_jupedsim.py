@@ -49,7 +49,7 @@ import math
 
 import jupedsim as jps
 from jupedsim.serialization import TrajectoryWriter
-from shapely.geometry import Point, box
+from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import nearest_points, unary_union
 
 from app.simulation.quality import SimulationGeometryError, qualify_result
@@ -222,6 +222,75 @@ def _build_geometry(w, h, placements, boundary=None):
 def _clamp_room(pt, w, h):
     return (min(max(pt[0], WALL_MARGIN), w - WALL_MARGIN),
             min(max(pt[1], WALL_MARGIN), h - WALL_MARGIN))
+
+
+def _pick_exit_connected_polygon(geom, doors, w, h):
+    """Return a single Polygon from `geom`, preferring the largest component
+    that touches a usable door opening so isolated pockets are excluded."""
+    if geom.is_empty:
+        return geom
+    if geom.geom_type == "Polygon":
+        return geom
+    polys = [g for g in getattr(geom, "geoms", ()) if g.geom_type == "Polygon" and not g.is_empty]
+    if not polys:
+        return geom
+    door_zones = []
+    for d in doors or ():
+        if d.get("usable", True) and d.get("segment") and len(d["segment"]) >= 4:
+            sx1, sy1, sx2, sy2 = map(float, d["segment"][:4])
+            door_zones.append(LineString([(sx1, sy1), (sx2, sy2)]).buffer(0.35))
+    if door_zones:
+        dz = unary_union(door_zones)
+        connected = [p for p in polys if p.intersects(dz)]
+        if connected:
+            return max(connected, key=lambda p: p.area)
+    return max(polys, key=lambda p: p.area)
+
+
+def _seal_narrow_passages(walkable, holes, doors, *, bridge_clearance=None):
+    """Bridge sub-clearance gaps between obstacles and walls/other obstacles,
+    then run morphological opening, so JuPedSim's shortest-path router never
+    sends agents into SFM oscillation traps."""
+    door_zones = []
+    for d in doors or ():
+        if d.get("usable", True) and d.get("segment") and len(d["segment"]) >= 4:
+            sx1, sy1, sx2, sy2 = map(float, d["segment"][:4])
+            door_zones.append(LineString([(sx1, sy1), (sx2, sy2)]).buffer(0.60))
+    door_clear = unary_union(door_zones) if door_zones else None
+
+    bridges = []
+    if bridge_clearance and bridge_clearance > 0:
+        ext = walkable.exterior
+        for i, h1 in enumerate(holes):
+            d_ext = h1.distance(ext)
+            if 0.0 < d_ext < bridge_clearance:
+                p1, p2 = nearest_points(h1, ext)
+                bridge = p1.buffer(0.05).union(p2.buffer(0.05)).convex_hull
+                if door_clear is None or not bridge.intersects(door_clear):
+                    bridges.append(bridge)
+            for j in range(i + 1, len(holes)):
+                h2 = holes[j]
+                d_hh = h1.distance(h2)
+                if 0.0 < d_hh < bridge_clearance:
+                    p1, p2 = nearest_points(h1, h2)
+                    bridge = p1.buffer(0.05).union(p2.buffer(0.05)).convex_hull
+                    if door_clear is None or not bridge.intersects(door_clear):
+                        bridges.append(bridge)
+
+    bridged = walkable.difference(unary_union(bridges)).buffer(0) if bridges else walkable
+    bridged = _pick_exit_connected_polygon(bridged, doors, 0, 0)
+    if bridged.geom_type != "Polygon" or bridged.is_empty:
+        bridged = walkable
+
+    routing_walkable = bridged
+    eroded = bridged.buffer(-(AGENT_RADIUS - 0.01))
+    if not eroded.is_empty:
+        sealed = eroded.buffer(AGENT_RADIUS - 0.01, join_style=2).intersection(bridged).buffer(0)
+        sealed = _pick_exit_connected_polygon(sealed, doors, 0, 0)
+        if sealed.geom_type == "Polygon" and not sealed.is_empty:
+            routing_walkable = sealed
+    routing_holes = [Polygon(ring) for ring in routing_walkable.interiors]
+    return routing_walkable, routing_holes
 
 
 def _project(pt, walkable, holes, w, h):
@@ -502,15 +571,18 @@ def _simulate(inputs, config):
     # ---------------------------------------------------------------- geometry
     report("geometry", placements=len(placements), requested_people=n)
     walkable, holes = _build_geometry(w, h, placements, inputs.get("boundary"))
-    # Seal impassably narrow (< 2 * AGENT_RADIUS) slivers between obstacles and
-    # walls so JuPedSim's shortest-path router routes around the obstacle instead
-    # of pushing people into a gap narrower than a 0.5 m body diameter.
-    routing_walkable = walkable
-    eroded = walkable.buffer(-(AGENT_RADIUS - 0.01))
-    if not eroded.is_empty:
-        sealed = eroded.buffer(AGENT_RADIUS - 0.01, join_style=2).intersection(walkable).buffer(0)
-        if sealed.geom_type == "Polygon" and not sealed.is_empty:
-            routing_walkable = sealed
+    # Seal impassably narrow (< 2 * AGENT_RADIUS + 0.20 m) slivers and pinch
+    # gaps between obstacles/walls so JuPedSim's shortest-path router routes
+    # around obstacles instead of pushing people into SFM oscillation traps.
+    bridge_clearance = (2 * AGENT_RADIUS + 0.20) if scenario in ("Evacuation", "Disperse") else None
+    routing_walkable, routing_holes = _seal_narrow_passages(
+        walkable, holes, doors, bridge_clearance=bridge_clearance
+    )
+    escape_clear = routing_walkable.buffer(-(AGENT_RADIUS + 0.12))
+    if escape_clear.is_empty:
+        escape_clear = routing_walkable.buffer(-AGENT_RADIUS)
+    if escape_clear.is_empty:
+        escape_clear = routing_walkable
     aprons = []
     if scenario == "Arrival & Settling":
         entrance_door = next((d for d in doors if d.get("type") == "entrance"), doors[0])
@@ -527,7 +599,7 @@ def _simulate(inputs, config):
         sim_walkable = walkable
     rects = [(float(p["x"]), float(p["y"]), float(p["w"]), float(p["h"]),
               float(p.get("rotation") or 0)) for p in placements]
-    waypoints = {z: _project(anchors[z], routing_walkable, holes, w, h) for z in ACTIVITY_ZONES}
+    waypoints = {z: _project(anchors[z], routing_walkable, routing_holes, w, h) for z in ACTIVITY_ZONES}
     counts = phase_buckets(scenario, dist, n)
     primary = _primary_zone(scenario, counts)
     primary_centers = (exit_centers if primary == "exit"
@@ -615,7 +687,7 @@ def _simulate(inputs, config):
         for dx, dy in ((0.0, 0.0), *NUDGE_OFFSETS):
             candidate = (
                 pos if (dx == 0.0 and dy == 0.0)
-                else _project((pos[0] + dx, pos[1] + dy), routing_walkable, holes, w, h)
+                else _project((pos[0] + dx, pos[1] + dy), routing_walkable, routing_holes, w, h)
             )
             try:
                 return add_agent(jid, sid, candidate)
@@ -648,7 +720,7 @@ def _simulate(inputs, config):
     # seating plan cannot hold stands instead, spread by the seeded jupedsim
     # packer exactly as every occupant used to be.
     report("seating", requested_people=n)
-    seats = _build_seats(placements, routing_walkable, holes, w, h)
+    seats = _build_seats(placements, routing_walkable, routing_holes, w, h)
     seat_perm = seat_order(len(seats))
     overflow_n = max(0, n - len(seats))
     overflow_pos = []
@@ -671,7 +743,7 @@ def _simulate(inputs, config):
     def start_point(i, seat):
         if seat is not None:
             return seat
-        return _project(overflow_pos[i - len(seats)], routing_walkable, holes, w, h)
+        return _project(overflow_pos[i - len(seats)], routing_walkable, routing_holes, w, h)
 
     bucket_order = SCENARIO_BUCKETS[scenario]
 
@@ -1007,9 +1079,9 @@ def _simulate(inputs, config):
             seat = seat_for(i)
             if i < len(initial_positions):
                 pos = _project((float(initial_positions[i][0]), float(initial_positions[i][1])),
-                               routing_walkable, holes, w, h)
+                               routing_walkable, routing_holes, w, h)
             else:
-                pos = _project(start_point(i, seat), routing_walkable, holes, w, h)
+                pos = _project(start_point(i, seat), routing_walkable, routing_holes, w, h)
             if bucket_for(i) in ("seated", "stay"):
                 sit_out(pos)
                 continue
@@ -1032,6 +1104,16 @@ def _simulate(inputs, config):
                 writer.waiting[i] = pos
             else:
                 aid = add_agent_safe(jid, exit_ids[ei], pos)
+                if aid is None and scenario == "Evacuation":
+                    for alt in (_standing_positions(routing_walkable, [pos], 4, seed + i) or []):
+                        alt_proj = _project(alt, routing_walkable, routing_holes, w, h)
+                        alt_ex, alt_ey, alt_ei = _nearest_exit(alt_proj[0], alt_proj[1], routing_exit_centers)
+                        alt_jid = sim.add_journey(jps.JourneyDescription([exit_ids[alt_ei]]))
+                        aid = add_agent_safe(alt_jid, exit_ids[alt_ei], alt_proj)
+                        if aid is not None:
+                            rec["spawn"] = alt_proj
+                            rec["exit_center"] = (alt_ex, alt_ey)
+                            break
                 if aid is not None:
                     tracker[aid] = rec
 
@@ -1245,16 +1327,29 @@ def _simulate(inputs, config):
                    **({"arrival": arrival_state()} if scenario == "Arrival & Settling" else {}))
             next_progress = now + 1
 
+        deferred = []
         while pending_departures and tick >= pending_departures[0][0]:
-            _release, index, jid, sid, pos, rec = pending_departures[0]
+            release_t, index, jid, sid, pos, rec = pending_departures.pop(0)
             aid = add_agent_safe(jid, sid, pos)
+            if aid is None and scenario == "Evacuation":
+                for alt in (_standing_positions(routing_walkable, [pos], 4, seed + index) or []):
+                    alt_proj = _project(alt, routing_walkable, routing_holes, w, h)
+                    alt_ex, alt_ey, alt_ei = _nearest_exit(alt_proj[0], alt_proj[1], routing_exit_centers)
+                    alt_jid = sim.add_journey(jps.JourneyDescription([exit_ids[alt_ei]]))
+                    aid = add_agent_safe(alt_jid, exit_ids[alt_ei], alt_proj)
+                    if aid is not None:
+                        rec["spawn"] = alt_proj
+                        rec["exit_center"] = (alt_ex, alt_ey)
+                        break
             if aid is None:
-                break
+                deferred.append((release_t, index, jid, sid, pos, rec))
+                continue
             rec["wp_since"] = t
             tracker[aid] = rec
             writer.agent_uid_by_jps_id[aid] = writer.waiting_ids.pop(index, f"w:{index}")
             writer.waiting.pop(index, None)
-            pending_departures.pop(0)
+        if deferred:
+            pending_departures[:0] = deferred
 
         if scenario == "Arrival & Settling":
             # Builtin streaming parity: the configured arrival period determines
@@ -1458,6 +1553,59 @@ def _simulate(inputs, config):
 
         walkers_now = [ag for ag in agents_now if ag.id not in writer.seated_jps_ids]
         seated_jps_count = len(agents_now) - len(walkers_now)
+
+        # Safeguard against SocialForceModel corner-repulsion equilibria: if a
+        # lone evacuee/walker stalls (< 0.25 m net movement over 5.0 s with no
+        # blocking crowd within 0.85 m), step it past the corner into
+        # `escape_clear` while preserving its trajectory UID.
+        if scenario in ("Evacuation", "Disperse") and tick % 10 == 0 and walkers_now:
+            for ag in list(walkers_now):
+                rec = tracker.get(ag.id)
+                if rec is None or rec.get("exited") or rec.get("ejected"):
+                    continue
+                ax, ay = ag.position
+                anchor = rec.get("stall_anchor")
+                if anchor is None or math.hypot(ax - anchor[1], ay - anchor[2]) >= 0.25:
+                    rec["stall_anchor"] = (t, ax, ay)
+                    continue
+                if t - anchor[0] < 5.0:
+                    continue
+                if any(o.id != ag.id and math.hypot(o.position[0] - ax, o.position[1] - ay) < 0.85
+                       for o in walkers_now):
+                    rec["stall_anchor"] = (t, ax, ay)
+                    continue
+                ox, oy = ag.orientation
+                cands = [
+                    (ax + ox * 0.55, ay + oy * 0.55),
+                    (ax + ox * 0.35, ay + oy * 0.35),
+                    (ax, ay),
+                ]
+                moved = False
+                for cx, cy in cands:
+                    np_pt = nearest_points(Point(cx, cy), escape_clear)[1]
+                    cand = (float(np_pt.x), float(np_pt.y))
+                    if math.hypot(cand[0] - ax, cand[1] - ay) < 0.15:
+                        continue
+                    try:
+                        ex, ey, ei = _nearest_exit(cand[0], cand[1], routing_exit_centers)
+                        new_jid = sim.add_journey(jps.JourneyDescription([exit_ids[ei]]))
+                        new_aid = sim.add_agent(jps.SocialForceModelAgentParameters(
+                            journey_id=new_jid, stage_id=exit_ids[ei], position=cand,
+                            desired_speed=ag.model.desired_speed, radius=AGENT_RADIUS,
+                            agent_scale=2000 * config.get("personal_space_scale", 1),
+                            force_distance=0.08,
+                        ))
+                        sim.mark_agent_for_removal(ag.id)
+                        writer.agent_uid_by_jps_id[new_aid] = writer.agent_uid_by_jps_id.pop(ag.id, next_uid)
+                        rec["stall_anchor"] = (t, cand[0], cand[1])
+                        rec["exit_center"] = (ex, ey)
+                        tracker[new_aid] = tracker.pop(ag.id)
+                        moved = True
+                        break
+                    except RuntimeError:
+                        continue
+                if not moved:
+                    rec["stall_anchor"] = (t, ax, ay)
 
         # peak crowd within the primary zone (every logic tick)
         cnt = sum(1 for ag in walkers_now

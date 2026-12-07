@@ -822,6 +822,7 @@ async def _load_engine_inputs(proj_id, db, project=None):
             AssetPlacement.AsstP_Height,
             AssetPlacement.AsstP_Rotation,
             AssetPlacement.AsstP_Label,
+            AssetPlacement.AsstP_Config,
             Asset.Asset_Width,
             Asset.Asset_Length,
             Asset.Asset_Category,
@@ -846,6 +847,7 @@ async def _load_engine_inputs(proj_id, db, project=None):
             # never been turned.
             "rotation": float(p.AsstP_Rotation or 0),
             "label": p.AsstP_Label or p.Asset_Name,
+            "config": p.AsstP_Config,
             "category": p.Asset_Category,
             "name": p.Asset_Name,
         })

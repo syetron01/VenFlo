@@ -82,6 +82,7 @@ def build_snapshot(project, inputs, summary, status):
                 "width": float(p["w"]),
                 "height": float(p["h"]),
                 "label": p["label"],
+                "config": p.get("config"),
             }
             for p in inputs["placements"]
         ],
@@ -557,6 +558,7 @@ async def restore_version(project, version_number, db, actor_id):
             AsstP_Width=float(p["width"]) if p.get("width") is not None else None,
             AsstP_Height=float(p["height"]) if p.get("height") is not None else None,
             AsstP_Label=p.get("label"),
+            AsstP_Config=p.get("config"),
         ))
 
     await db.flush()

@@ -161,6 +161,7 @@ class AssetPlacement(Base):
     AsstP_Width         = Column("AsstP_Width", Float, nullable=True, quote=False)
     AsstP_Height        = Column("AsstP_Height", Float, nullable=True, quote=False)
     AsstP_Label         = Column("AsstP_Label", String(150), nullable=True, quote=False)
+    AsstP_Config        = Column("AsstP_Config", JSONB, nullable=True, quote=False)
     AsstP_UpdatedAt     = Column("AsstP_UpdatedAt", DateTime(timezone=True), server_default=func.now(), quote=False)
     AsstP_Geometry      = Column("AsstP_Geometry", Geometry("POINT", 4326), nullable=True, quote=False)
 

@@ -53,7 +53,7 @@ from app.capture.field_log import write_field_log
 from app.capture.doorways import apply_doorways, locate_doorways
 from app.capture.gemini import (CORNER_ORDER, CaptureFailed, CaptureUnavailable,
                                 classify_room, detect_references, estimate_reference,
-                                segment_walls)
+                                segment_walls, validate_venue_photo)
 from app.system_log import write_system_log_standalone
 from app.capture.measure import CORNER_TARGETS, MAX_DIMENSION_M, MIN_DIMENSION_M, estimate_room
 from app.capture.progress import photo_progress, with_capture_progress
@@ -459,6 +459,29 @@ async def upload_photo(
     except Exception as exc:
         logger.warning("capture upload: assess_quality failed for project %s corner %s", proj_id, corner, exc_info=True)
         raise HTTPException(422, f"Could not read that image: {exc}")
+
+    if not quality.get("usable"):
+        reasons = quality.get("warnings") or [
+            "Photo failed quality checks (too dark, overexposed, or low resolution)."
+        ]
+        raise HTTPException(422, " ".join(reasons))
+
+    try:
+        scene = await validate_venue_photo(content_type, data, corner)
+    except CaptureUnavailable:
+        scene = None
+    except CaptureFailed as exc:
+        logger.warning(
+            "capture upload: venue validation failed for project %s corner %s: %s",
+            proj_id, corner, exc,
+        )
+        scene = None
+    if scene and scene.get("is_venue") is False:
+        reason = (scene.get("reason") or "This image does not appear to show an indoor venue or room.").strip()
+        raise HTTPException(
+            422,
+            f"Not a valid venue photo: {reason} Please upload a clear photo of the room's walls and floor.",
+        )
 
     capture = await _get_capture(proj_id, db, create=True, photos_only=True, lock=True)
     if method in ("Snap", "Upload"):

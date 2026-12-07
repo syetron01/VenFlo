@@ -163,6 +163,7 @@ export const addPlacementAsync = createAsyncThunk(
         AsstP_Width: placement.AsstP_Width,
         AsstP_Height: placement.AsstP_Height,
         AsstP_Label: placement.AsstP_Label,
+        ...(placement.AsstP_Config !== undefined ? { AsstP_Config: placement.AsstP_Config } : {}),
       });
       return { projectId, placement: normalizePlacement(created) };
     } catch (err) {
@@ -207,6 +208,7 @@ export const addPlacementsBatchAsync = createAsyncThunk(
         AsstP_Width: placement.AsstP_Width,
         AsstP_Height: placement.AsstP_Height,
         AsstP_Label: placement.AsstP_Label,
+        ...(placement.AsstP_Config !== undefined ? { AsstP_Config: placement.AsstP_Config } : {}),
       }));
       const created =
         payloads.length > 1 && typeof canvasApi.addPlacementsBatch === 'function'

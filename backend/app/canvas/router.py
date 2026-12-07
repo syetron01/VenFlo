@@ -401,6 +401,7 @@ async def add_placement(
         AsstP_Width=data.AsstP_Width,
         AsstP_Height=data.AsstP_Height,
         AsstP_Label=data.AsstP_Label,
+        AsstP_Config=data.AsstP_Config,
     )
     db.add(placement)
     await db.commit()
@@ -548,6 +549,7 @@ async def add_placements_batch(
             AsstP_Width=data.AsstP_Width,
             AsstP_Height=data.AsstP_Height,
             AsstP_Label=data.AsstP_Label,
+            AsstP_Config=data.AsstP_Config,
         )
         for data in body.placements
     ]
@@ -964,5 +966,6 @@ def _placement_to_response(p: AssetPlacement) -> dict:
         "AsstP_Width": float(p.AsstP_Width) if p.AsstP_Width is not None else None,
         "AsstP_Height": float(p.AsstP_Height) if p.AsstP_Height is not None else None,
         "AsstP_Label": p.AsstP_Label,
+        "AsstP_Config": _parse_json(getattr(p, "AsstP_Config", None), None),
         "AsstP_UpdatedAt": p.AsstP_UpdatedAt.isoformat() if p.AsstP_UpdatedAt else None,
     }

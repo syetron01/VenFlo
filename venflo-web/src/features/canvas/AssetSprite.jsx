@@ -1,12 +1,15 @@
 import { memo, useEffect, useState } from 'react';
 import { Group, Image as KonvaImage, Rect, Text } from 'react-konva';
 import { loadArtwork, resolveArtwork } from '../../utils/assetArtwork';
+import { isDynamicAsset } from './dynamicAssets';
+import DynamicAssetSprite from './DynamicAssetSprite';
 
 /** Draw inside the parent's existing rotation/drag group. Units are pixels.
  * The hit area and selected outline always use the physical footprint.
  */
-function AssetSprite({ asset, width, height, selected = false, invalid = false, hovered = false, label = '', showLabel = true, muted = false, stretchArtwork = false }) {
-  const artwork = resolveArtwork(asset);
+function AssetSprite({ asset, width, height, config = null, selected = false, invalid = false, hovered = false, label = '', showLabel = true, muted = false, stretchArtwork = false }) {
+  const dynamic = isDynamicAsset(asset);
+  const artwork = dynamic ? null : resolveArtwork(asset);
   const src = artwork?.src;
   const [loaded, setLoaded] = useState(null);
   useEffect(() => {
@@ -23,7 +26,8 @@ function AssetSprite({ asset, width, height, selected = false, invalid = false, 
   return (
     <Group>
       <Rect width={width} height={height} fill="transparent" perfectDrawEnabled={false} />
-      {img ? <KonvaImage image={img} x={(width - iw) / 2} y={(height - ih) / 2}
+      {dynamic ? <DynamicAssetSprite asset={asset} width={width} height={height} config={config} muted={muted} />
+        : img ? <KonvaImage image={img} x={(width - iw) / 2} y={(height - ih) / 2}
         width={iw} height={ih} opacity={muted ? 0.7 : 1} perfectDrawEnabled={false} listening={false} />
         : <Rect width={width} height={height} fill={color + '1F'} stroke="#536274" strokeWidth={1} cornerRadius={2} perfectDrawEnabled={false} listening={false} />}
       {hovered && !selected && !invalid && <Rect width={width} height={height} stroke="#3366D7" strokeWidth={1.5} opacity={0.75} perfectDrawEnabled={false} listening={false} />}

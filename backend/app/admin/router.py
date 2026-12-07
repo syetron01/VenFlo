@@ -887,6 +887,118 @@ async def commit_rules(
     return {"rules": committed, "changes": changes, "notified": notified}
 
 
+class RuleVerificationBody(BaseModel):
+    status: Literal["verified", "outdated"] | None = None
+    edition: str | None = None
+    review_interval_days: int | None = None
+    note: str | None = None
+
+
+def _verification_to_response(ver: FireCodeSourceVerification) -> dict:
+    from app.platform_health import evaluate_source_verification
+
+    effective_status, warning = evaluate_source_verification(
+        ver.FrcSrc_Status,
+        ver.FrcSrc_LastVerifiedAt,
+        ver.FrcSrc_ReviewIntervalDays or 90,
+    )
+    return {
+        "edition": ver.FrcSrc_Edition,
+        "url": ver.FrcSrc_Url,
+        "lastVerifiedAt": ver.FrcSrc_LastVerifiedAt.isoformat() if ver.FrcSrc_LastVerifiedAt else None,
+        "verifiedBy": ver.FrcSrc_VerifiedBy,
+        "reviewIntervalDays": ver.FrcSrc_ReviewIntervalDays,
+        "status": ver.FrcSrc_Status,
+        "effectiveStatus": effective_status,
+        "warning": warning,
+        "note": ver.FrcSrc_Note,
+    }
+
+
+@router.get("/rules/verification")
+async def get_rule_verification(
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(FireCodeSourceVerification).where(FireCodeSourceVerification.FrcSrc_ID == 1)
+    )
+    ver = result.scalar_one_or_none()
+    if ver is None:
+        ver = FireCodeSourceVerification(
+            FrcSrc_ID=1,
+            FrcSrc_Edition="RA 9514 — 2019 RIRR",
+            FrcSrc_Url="https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/",
+            FrcSrc_LastVerifiedAt=datetime.now(timezone.utc),
+            FrcSrc_ReviewIntervalDays=90,
+            FrcSrc_Status="verified",
+        )
+        db.add(ver)
+        await db.commit()
+        await db.refresh(ver)
+    return _verification_to_response(ver)
+
+
+@router.put("/rules/verification")
+async def update_rule_verification(
+    body: RuleVerificationBody,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(FireCodeSourceVerification).where(FireCodeSourceVerification.FrcSrc_ID == 1)
+    )
+    ver = result.scalar_one_or_none()
+    if ver is None:
+        ver = FireCodeSourceVerification(FrcSrc_ID=1)
+        db.add(ver)
+
+    if body.status is not None:
+        ver.FrcSrc_Status = body.status
+    elif ver.FrcSrc_Status is None:
+        ver.FrcSrc_Status = "verified"
+
+    if body.edition is not None and body.edition.strip():
+        ver.FrcSrc_Edition = body.edition.strip()[:120]
+    if body.review_interval_days is not None:
+        ver.FrcSrc_ReviewIntervalDays = max(1, min(365, int(body.review_interval_days)))
+    if body.note is not None:
+        ver.FrcSrc_Note = body.note.strip() if body.note.strip() else None
+
+    if body.status == "verified":
+        ver.FrcSrc_LastVerifiedAt = datetime.now(timezone.utc)
+        ver.FrcSrc_VerifiedBy = current_user.User_ID
+        write_log(
+            db,
+            severity="info",
+            module="Fire Code Module",
+            event=f"Fire code rules verified against BFP ({ver.FrcSrc_Edition})",
+            source=current_user.User_ID,
+            detail=f"Reminder every {ver.FrcSrc_ReviewIntervalDays} days",
+        )
+    elif body.status == "outdated":
+        write_log(
+            db,
+            severity="warning",
+            module="Fire Code Module",
+            event="Fire code rules flagged outdated against BFP",
+            source=current_user.User_ID,
+            detail=ver.FrcSrc_Note,
+        )
+    elif body.review_interval_days is not None:
+        write_log(
+            db,
+            severity="info",
+            module="Fire Code Module",
+            event=f"BFP verification reminder set to {ver.FrcSrc_ReviewIntervalDays} days",
+            source=current_user.User_ID,
+        )
+
+    await db.commit()
+    await db.refresh(ver)
+    return _verification_to_response(ver)
+
+
 @router.put("/rules/{rule_id}")
 async def commit_rule(
     rule_id: int,
@@ -1010,118 +1122,6 @@ async def rule_history(
         }
         for v in versions
     ]
-
-
-class RuleVerificationBody(BaseModel):
-    status: Literal["verified", "outdated"] | None = None
-    edition: str | None = None
-    review_interval_days: int | None = None
-    note: str | None = None
-
-
-def _verification_to_response(ver: FireCodeSourceVerification) -> dict:
-    from app.platform_health import evaluate_source_verification
-
-    effective_status, warning = evaluate_source_verification(
-        ver.FrcSrc_Status,
-        ver.FrcSrc_LastVerifiedAt,
-        ver.FrcSrc_ReviewIntervalDays or 90,
-    )
-    return {
-        "edition": ver.FrcSrc_Edition,
-        "url": ver.FrcSrc_Url,
-        "lastVerifiedAt": ver.FrcSrc_LastVerifiedAt.isoformat() if ver.FrcSrc_LastVerifiedAt else None,
-        "verifiedBy": ver.FrcSrc_VerifiedBy,
-        "reviewIntervalDays": ver.FrcSrc_ReviewIntervalDays,
-        "status": ver.FrcSrc_Status,
-        "effectiveStatus": effective_status,
-        "warning": warning,
-        "note": ver.FrcSrc_Note,
-    }
-
-
-@router.get("/rules/verification")
-async def get_rule_verification(
-    current_user: User = Depends(require_admin),
-    db: AsyncSession = Depends(get_db),
-):
-    result = await db.execute(
-        select(FireCodeSourceVerification).where(FireCodeSourceVerification.FrcSrc_ID == 1)
-    )
-    ver = result.scalar_one_or_none()
-    if ver is None:
-        ver = FireCodeSourceVerification(
-            FrcSrc_ID=1,
-            FrcSrc_Edition="RA 9514 — 2019 RIRR",
-            FrcSrc_Url="https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/",
-            FrcSrc_LastVerifiedAt=datetime.now(timezone.utc),
-            FrcSrc_ReviewIntervalDays=90,
-            FrcSrc_Status="verified",
-        )
-        db.add(ver)
-        await db.commit()
-        await db.refresh(ver)
-    return _verification_to_response(ver)
-
-
-@router.put("/rules/verification")
-async def update_rule_verification(
-    body: RuleVerificationBody,
-    current_user: User = Depends(require_admin),
-    db: AsyncSession = Depends(get_db),
-):
-    result = await db.execute(
-        select(FireCodeSourceVerification).where(FireCodeSourceVerification.FrcSrc_ID == 1)
-    )
-    ver = result.scalar_one_or_none()
-    if ver is None:
-        ver = FireCodeSourceVerification(FrcSrc_ID=1)
-        db.add(ver)
-
-    if body.status is not None:
-        ver.FrcSrc_Status = body.status
-    elif ver.FrcSrc_Status is None:
-        ver.FrcSrc_Status = "verified"
-
-    if body.edition is not None and body.edition.strip():
-        ver.FrcSrc_Edition = body.edition.strip()[:120]
-    if body.review_interval_days is not None:
-        ver.FrcSrc_ReviewIntervalDays = max(1, min(365, int(body.review_interval_days)))
-    if body.note is not None:
-        ver.FrcSrc_Note = body.note.strip() if body.note.strip() else None
-
-    if body.status == "verified":
-        ver.FrcSrc_LastVerifiedAt = datetime.now(timezone.utc)
-        ver.FrcSrc_VerifiedBy = current_user.User_ID
-        write_log(
-            db,
-            severity="info",
-            module="Fire Code Module",
-            event=f"Fire code rules verified against BFP ({ver.FrcSrc_Edition})",
-            source=current_user.User_ID,
-            detail=f"Reminder every {ver.FrcSrc_ReviewIntervalDays} days",
-        )
-    elif body.status == "outdated":
-        write_log(
-            db,
-            severity="warning",
-            module="Fire Code Module",
-            event="Fire code rules flagged outdated against BFP",
-            source=current_user.User_ID,
-            detail=ver.FrcSrc_Note,
-        )
-    elif body.review_interval_days is not None:
-        write_log(
-            db,
-            severity="info",
-            module="Fire Code Module",
-            event=f"BFP verification reminder set to {ver.FrcSrc_ReviewIntervalDays} days",
-            source=current_user.User_ID,
-        )
-
-    await db.commit()
-    await db.refresh(ver)
-    return _verification_to_response(ver)
 
 
 # ========================================================================

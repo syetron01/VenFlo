@@ -37,6 +37,8 @@ class User(Base):
     User_BlockedAt      = Column("User_BlockedAt", DateTime(timezone=True), nullable=True, quote=False)
     User_BlockedUntil   = Column("User_BlockedUntil", DateTime(timezone=True), nullable=True, quote=False)
     User_BlockedBy      = Column("User_BlockedBy", Integer, ForeignKey('User.User_ID', ondelete="SET NULL"), nullable=True, quote=False)
+    User_TermsVersion   = Column("User_TermsVersion", String(32), nullable=True, quote=False)
+    User_TermsAcceptedAt = Column("User_TermsAcceptedAt", DateTime(timezone=True), nullable=True, quote=False)
     User_2FAEnabled     = Column("User_2FAEnabled", Boolean, nullable=False, default=False, quote=False)
     User_Avatar         = Column("User_Avatar", Text, nullable=True, quote=False)
     User_CreatedAt      = Column("User_CreatedAt", DateTime(timezone=True), server_default=func.now(), quote=False)
@@ -673,6 +675,24 @@ class GeminiUsageLog(Base):
     GemU_TotalTokens      = Column("GemU_TotalTokens", Integer, nullable=False, default=0, quote=False)
     GemU_DurationMs       = Column("GemU_DurationMs", Integer, nullable=False, default=0, quote=False)
     GemU_CreatedAt        = Column("GemU_CreatedAt", DateTime(timezone=True), server_default=func.now(), quote=False)
+
+
+# ============================================================================
+# 27. USER MODERATION STRIKES
+# ============================================================================
+class UserStrike(Base):
+    __tablename__ = "userstrike"
+
+    Strike_ID        = Column("Strike_ID", Integer, primary_key=True, autoincrement=True, quote=False)
+    User_ID          = Column("User_ID", Integer, ForeignKey('User.User_ID', ondelete="CASCADE"), nullable=False, quote=False)
+    Strike_Trigger   = Column("Strike_Trigger", String(64), nullable=False, quote=False)
+    Strike_Reason    = Column("Strike_Reason", Text, nullable=False, quote=False)
+    Strike_Action    = Column("Strike_Action", String(32), nullable=False, quote=False)
+    Strike_Detail    = Column("Strike_Detail", Text, nullable=True, quote=False)
+    Strike_CreatedAt = Column("Strike_CreatedAt", DateTime(timezone=True), server_default=func.now(), quote=False)
+    Strike_ExpiresAt = Column("Strike_ExpiresAt", DateTime(timezone=True), nullable=False, quote=False)
+    Strike_ClearedAt = Column("Strike_ClearedAt", DateTime(timezone=True), nullable=True, quote=False)
+    Strike_ClearedBy = Column("Strike_ClearedBy", Integer, ForeignKey('User.User_ID', ondelete="SET NULL"), nullable=True, quote=False)
 
 
 

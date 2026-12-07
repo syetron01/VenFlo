@@ -781,6 +781,7 @@ def layout_from_inputs(inputs):
         if placement.get("structural") or str(placement.get("id", "")).startswith(("column-", "partition-")):
             continue
         placements.append({
+            "id": placement.get("id"),
             "x": placement.get("x"),
             "y": placement.get("y"),
             "w": placement.get("w"),
@@ -791,5 +792,7 @@ def layout_from_inputs(inputs):
             "color": placement.get("color"),
             "artwork_key": placement.get("artwork_key"),
             "artwork_image": placement.get("artwork_image"),
+            "config": placement.get("config"),
+            "seats": placement.get("seats"),
         })
     return {"geometry": geometry, "placements": placements}

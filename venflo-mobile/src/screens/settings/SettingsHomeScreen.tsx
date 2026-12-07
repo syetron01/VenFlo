@@ -6,6 +6,7 @@ import { useNavigation, type NavigationProp } from '@react-navigation/native';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { logout } from '../../store/authSlice';
 import AppText from '../../components/AppText';
+import LegalModal from '../../components/LegalModal';
 import PrimaryButton from '../../components/PrimaryButton';
 import {
   IconChevronRight,
@@ -118,6 +119,7 @@ export default function SettingsHomeScreen() {
   const currentUser = useAppSelector((state) => state.auth.currentUser);
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
+  const [legalDoc, setLegalDoc] = useState<'terms' | 'privacy' | null>(null);
   // The app root owns the shared update controller and foreground checks.
   const update = useAppUpdate();
 
@@ -284,6 +286,26 @@ export default function SettingsHomeScreen() {
               disabled={!update.enabled || update.isChecking || update.isDownloading}
               iconColor={palette.blue}
             />
+            <View style={{ height: 1, backgroundColor: DIVIDER, marginHorizontal: 16 }} />
+            <SettingRow
+              Icon={IconSliders}
+              title="Terms & Conditions"
+              description={
+                currentUser?.User_TermsVersion
+                  ? `Accepted ${currentUser.User_TermsVersion} · View policy & account rules`
+                  : 'View platform policy, strike ladder, and billing terms'
+              }
+              onPress={() => setLegalDoc('terms')}
+              iconColor={palette.blue}
+            />
+            <View style={{ height: 1, backgroundColor: DIVIDER, marginHorizontal: 16 }} />
+            <SettingRow
+              Icon={IconUserProfile}
+              title="Privacy Policy"
+              description="How VenFlo collects, uses, and protects your data"
+              onPress={() => setLegalDoc('privacy')}
+              iconColor={palette.blue}
+            />
           </View>
 
           <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', marginLeft: 4 }}>
@@ -346,6 +368,7 @@ export default function SettingsHomeScreen() {
           </AppText>
         </TouchableOpacity>
       </ScrollView>
+      <LegalModal doc={legalDoc} onClose={() => setLegalDoc(null)} />
     </SafeAreaView>
   );
 }

@@ -7,13 +7,14 @@ import {
   firebaseSignUp,
   isFirebaseConfigured,
 } from '../config/firebase';
-import type { UserOut, UserPreferences } from '../api/types';
+import type { BlockedAccountInfo, UserOut, UserPreferences } from '../api/types';
 
 interface AuthState {
   currentUser: UserOut | null;
   isAuthenticated: boolean;
   /** True once the SecureStore token has been checked on launch. */
   bootstrapped: boolean;
+  blockedInfo: BlockedAccountInfo | null;
   status: 'idle' | 'loading' | 'succeeded' | 'failed';
   error: string | null;
 }
@@ -22,6 +23,7 @@ const initialState: AuthState = {
   currentUser: null,
   isAuthenticated: false,
   bootstrapped: false,
+  blockedInfo: null,
   status: 'idle',
   error: null,
 };
@@ -52,14 +54,34 @@ export const loginUser = createAsyncThunk(
       await setToken(data.token, mode);
       return data.user;
     } catch (err) {
-      return rejectWithValue((err as Error).message);
+      const typed = err as Error & { blockedInfo?: BlockedAccountInfo };
+      if (typed?.blockedInfo) {
+        return rejectWithValue({ message: typed.message, blockedInfo: typed.blockedInfo });
+      }
+      if (/account has been disabled|user-disabled/i.test(typed?.message || '')) {
+        try {
+          const status = await authApi.blockStatus(params.email.trim());
+          if (status?.blocked && status?.block) {
+            return rejectWithValue({
+              message: status.block.message || typed.message,
+              blockedInfo: status.block,
+            });
+          }
+        } catch {
+          // Fall back to original Firebase error message.
+        }
+      }
+      return rejectWithValue(typed.message);
     }
   }
 );
 
 export const registerUser = createAsyncThunk(
   'auth/registerUser',
-  async (params: { firstName: string; lastName: string; email: string; password?: string }, { rejectWithValue }) => {
+  async (
+    params: { firstName: string; lastName: string; email: string; password?: string; termsVersion?: string | null },
+    { rejectWithValue }
+  ) => {
     try {
       if (isFirebaseConfigured) {
         const displayName = `${params.firstName} ${params.lastName}`.trim();
@@ -71,6 +93,7 @@ export const registerUser = createAsyncThunk(
             email: params.email,
             firebase_uid: fbUser.uid,
             idToken,
+            termsVersion: params.termsVersion,
           });
           await setToken(idToken, 'firebase');
           return user;
@@ -150,6 +173,12 @@ const authSlice = createSlice({
         state.currentUser.User_Tier = action.payload;
       }
     },
+    setAccountBlocked(state, action: PayloadAction<BlockedAccountInfo>) {
+      state.blockedInfo = action.payload;
+    },
+    clearAccountBlocked(state) {
+      state.blockedInfo = null;
+    },
   },
   extraReducers: (builder) => {
     builder
@@ -164,7 +193,8 @@ const authSlice = createSlice({
       })
       .addCase(loginUser.rejected, (state, action) => {
         state.status = 'failed';
-        state.error = (action.payload as string) || 'Login failed';
+        const payload = action.payload as string | { message?: string } | undefined;
+        state.error = (typeof payload === 'string' ? payload : payload?.message) || 'Login failed';
       })
       .addCase(registerUser.pending, (state) => {
         state.status = 'loading';
@@ -209,5 +239,5 @@ const authSlice = createSlice({
   },
 });
 
-export const { logout, setBootstrapped, setUserTier } = authSlice.actions;
+export const { logout, setBootstrapped, setUserTier, setAccountBlocked, clearAccountBlocked } = authSlice.actions;
 export default authSlice.reducer;

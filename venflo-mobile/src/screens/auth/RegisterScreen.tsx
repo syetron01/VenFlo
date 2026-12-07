@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { Switch, View } from 'react-native';
+import { Switch, TextInput, View } from 'react-native';
 import type { AuthStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { registerUser } from '../../store/authSlice';
@@ -9,17 +9,13 @@ import FormField from '../../components/FormField';
 import PrimaryButton from '../../components/PrimaryButton';
 import AppText from '../../components/AppText';
 import Banner from '../../components/Banner';
+import LegalModal, { useLegalDocuments } from '../../components/LegalModal';
 import { useTheme } from '../../theme/ThemeProvider';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'Register'>;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIN_PASSWORD = 8;
-
-const FACTS = [
-  { term: 'Governing code', value: 'RA 9514 · RIRR 2019' },
-  { term: 'Sheet', value: 'A-02 / ENROLMENT', sheet: true },
-];
 
 interface Values {
   firstName: string;
@@ -36,8 +32,15 @@ export default function RegisterScreen({ navigation }: Props) {
   const busy = useAppSelector((state) => state.auth.status) === 'loading';
   const { palette } = useTheme();
 
+  const lastNameRef = useRef<TextInput>(null);
+  const emailRef = useRef<TextInput>(null);
+  const passwordRef = useRef<TextInput>(null);
+  const confirmRef = useRef<TextInput>(null);
+
   const [values, setValues] = useState<Values>({ firstName: '', lastName: '', email: '', password: '', confirm: '' });
   const [agreed, setAgreed] = useState(false);
+  const [legalDoc, setLegalDoc] = useState<'terms' | 'privacy' | null>(null);
+  const { termsVersion } = useLegalDocuments();
   const [errors, setErrors] = useState<Errors>({});
   const [serverError, setServerError] = useState('');
 
@@ -74,6 +77,7 @@ export default function RegisterScreen({ navigation }: Props) {
           lastName: values.lastName.trim(),
           email: values.email.trim(),
           password: values.password,
+          termsVersion,
         })
       ).unwrap();
     } catch (err) {
@@ -85,98 +89,136 @@ export default function RegisterScreen({ navigation }: Props) {
     }
   };
 
+  const passwordValid = values.password.length >= MIN_PASSWORD;
   const matches = values.confirm.length > 0 && values.confirm === values.password;
 
   return (
     <AuthShell
-      eyebrow="Create account"
-      sheet="Enrolment"
-      title="Draw the room. VenFlo measures it."
-      deck="Place tables, booths, and stages on a scaled plan. Every move is re-checked against the seven fire-code rules the engine enforces, and each flag lands on the spot that caused it."
-      facts={FACTS}
-      onBrandPress={() => navigation.navigate('Landing')}
+      title="Create your account"
+      subtitle="Start capturing venues and checking RA 9514 safety in minutes."
+      onBack={() => navigation.navigate('Landing')}
+      actionLabel="Log in"
+      onActionPress={() => navigation.navigate('Login')}
     >
-      <AppText variant="display" className="text-[20px] text-venflo-text">
-        Create your account
-      </AppText>
-        <AppText tone="soft" className="mb-5 mt-1 text-[12.5px]">
-          Already registered?{' '}
-          <AppText variant="body-semibold" tone="blue" onPress={() => navigation.navigate('Login')}>
-            Log in
-          </AppText>
+      {serverError ? <Banner tone="error" message={serverError} onDismiss={() => setServerError('')} /> : null}
+
+      <View className="flex-row gap-3">
+        <View className="flex-1">
+          <FormField
+            label="First name"
+            autoComplete="given-name"
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => lastNameRef.current?.focus()}
+            value={values.firstName}
+            onChangeText={set('firstName')}
+            error={errors.firstName}
+          />
+        </View>
+        <View className="flex-1">
+          <FormField
+            ref={lastNameRef}
+            label="Last name"
+            autoComplete="family-name"
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => emailRef.current?.focus()}
+            value={values.lastName}
+            onChangeText={set('lastName')}
+            error={errors.lastName}
+          />
+        </View>
+      </View>
+
+      <FormField
+        ref={emailRef}
+        label="Work email"
+        keyboardType="email-address"
+        autoCapitalize="none"
+        autoComplete="email"
+        returnKeyType="next"
+        submitBehavior="submit"
+        onSubmitEditing={() => passwordRef.current?.focus()}
+        placeholder="you@company.com"
+        value={values.email}
+        onChangeText={set('email')}
+        error={errors.email}
+      />
+      <FormField
+        ref={passwordRef}
+        label="Password"
+        secureTextEntry
+        autoComplete="new-password"
+        returnKeyType="next"
+        submitBehavior="submit"
+        onSubmitEditing={() => confirmRef.current?.focus()}
+        placeholder={`${MIN_PASSWORD}+ characters`}
+        value={values.password}
+        onChangeText={set('password')}
+        error={errors.password}
+      />
+      {passwordValid && !errors.password ? (
+        <AppText tone="green" className="-mt-2 mb-3 text-[11.5px]">
+          At least {MIN_PASSWORD} characters ✓
         </AppText>
+      ) : null}
 
-        {serverError ? <Banner tone="error" message={serverError} onDismiss={() => setServerError('')} /> : null}
+      <FormField
+        ref={confirmRef}
+        label="Confirm password"
+        secureTextEntry
+        autoComplete="new-password"
+        returnKeyType="done"
+        onSubmitEditing={handleSubmit}
+        value={values.confirm}
+        onChangeText={set('confirm')}
+        error={errors.confirm}
+      />
+      {matches ? (
+        <AppText tone="green" className="-mt-2 mb-3.5 text-[11.5px]">
+          Passwords match ✓
+        </AppText>
+      ) : null}
 
-        <View className="flex-row gap-3">
-          <View className="flex-1">
-            <FormField
-              label="First name"
-              autoComplete="given-name"
-              value={values.firstName}
-              onChangeText={set('firstName')}
-              error={errors.firstName}
-            />
-          </View>
-          <View className="flex-1">
-            <FormField
-              label="Last name"
-              autoComplete="family-name"
-              value={values.lastName}
-              onChangeText={set('lastName')}
-              error={errors.lastName}
-            />
-          </View>
-        </View>
-
-        <FormField
-          label="Work email"
-          keyboardType="email-address"
-          autoCapitalize="none"
-          autoComplete="email"
-          placeholder="you@company.com"
-          value={values.email}
-          onChangeText={set('email')}
-          error={errors.email}
-        />
-        <FormField
-          label="Password"
-          secureTextEntry
-          autoComplete="new-password"
-          placeholder={`${MIN_PASSWORD} characters or more`}
-          value={values.password}
-          onChangeText={set('password')}
-          error={errors.password}
-        />
-        <FormField
-          label="Confirm password"
-          secureTextEntry
-          autoComplete="new-password"
-          value={values.confirm}
-          onChangeText={set('confirm')}
-          error={errors.confirm}
-        />
-        {matches ? (
-          <AppText tone="green" className="-mt-3 mb-4 text-[12px]">
-            Both entries match.
+      <View className="mb-2 flex-row items-center justify-between rounded-2xl border border-venflo-border bg-venflo-gray-50 px-3.5 py-3">
+        <AppText className="mr-3 flex-1 text-[12.5px] leading-snug text-venflo-text">
+          I agree to the{' '}
+          <AppText
+            variant="body-semibold"
+            style={{ color: palette.blue, textDecorationLine: 'underline' }}
+            onPress={() => setLegalDoc('terms')}
+          >
+            Terms &amp; Conditions
+          </AppText>{' '}
+          and{' '}
+          <AppText
+            variant="body-semibold"
+            style={{ color: palette.blue, textDecorationLine: 'underline' }}
+            onPress={() => setLegalDoc('privacy')}
+          >
+            Privacy Policy
           </AppText>
-        ) : null}
+          .
+        </AppText>
+        <Switch
+          value={agreed}
+          onValueChange={(next) => {
+            setAgreed(next);
+            if (next && errors.terms) setErrors((prev) => ({ ...prev, terms: undefined }));
+          }}
+          trackColor={{ true: palette.blue, false: '#CDD1DC' }}
+        />
+      </View>
+      {errors.terms ? (
+        <AppText tone="red" className="mb-3.5 text-[12px]">
+          {errors.terms}
+        </AppText>
+      ) : (
+        <View className="mb-3.5" />
+      )}
 
-        <View className="mb-2 flex-row items-center justify-between rounded-xl border border-venflo-border bg-venflo-gray-50 px-3.5 py-3">
-          <AppText className="mr-3 flex-1 text-[12.5px] leading-snug">
-            I agree to the Terms of Service and Privacy Policy.
-          </AppText>
-          <Switch value={agreed} onValueChange={setAgreed} trackColor={{ true: palette.blue, false: '#CDD1DC' }} />
-        </View>
-        {errors.terms ? (
-          <AppText tone="red" className="mb-4 text-[12px]">
-            {errors.terms}
-          </AppText>
-        ) : (
-          <View className="mb-4" />
-        )}
-
-        <PrimaryButton label="Create account" busy={busy} onPress={handleSubmit} />
+      <PrimaryButton label="Create account" busy={busy} onPress={handleSubmit} className="h-[52px] rounded-2xl" />
+      <LegalModal doc={legalDoc} onClose={() => setLegalDoc(null)} />
     </AuthShell>
   );
 }

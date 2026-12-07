@@ -1,895 +1,494 @@
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { Image, KeyboardAvoidingView, Platform, ScrollView, TextInput, TouchableOpacity, View } from 'react-native';
+import {
+  FlatList,
+  Image,
+  StyleSheet,
+  TouchableOpacity,
+  View,
+  useWindowDimensions,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Circle, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 import type { AuthStackParamList } from '../../navigation/types';
 import AppText from '../../components/AppText';
-import FormField from '../../components/FormField';
-import {
-  BrandLogo,
-  IconArrowRight,
-  IconBox,
-  IconBuilding,
-  IconChart,
-  IconCheck,
-  IconDocument,
-  IconGrid,
-  IconLayout,
-  IconMenu,
-  IconShieldCheck,
-  IconUpload,
-  IconX,
-} from '../../components/icons/Icons';
+import { BrandLogo, IconArrowRight } from '../../components/icons/Icons';
 import { useTheme } from '../../theme/ThemeProvider';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'Landing'>;
 
 const eventHallImage = require('../../../assets/event-hall-editorial.jpg');
 
-const PILLARS = [
+interface SlideItem {
+  key: 'capture' | 'safety' | 'flow';
+  eyebrow: string;
+  title: string;
+  body: string;
+}
+
+const SLIDES: SlideItem[] = [
   {
-    icon: IconLayout,
-    title: 'Design with the room in mind',
-    body: 'Turn a venue into a working plan, then place equipment where the space — and the flow — make sense.',
+    key: 'capture',
+    eyebrow: '01 · AI VENUE CAPTURE',
+    title: 'Turn any venue into a 2D plan.',
+    body: 'Snap 4 walls or a printed blueprint on site to generate a scaled floor plan in seconds.',
   },
   {
-    icon: IconShieldCheck,
-    title: 'Check safety as you go',
-    body: 'Exits, aisles, and clearances are measured against your plan while you are still deciding.',
+    key: 'safety',
+    eyebrow: '02 · LIVE RA 9514 CHECKS',
+    title: 'Check safety as you plan.',
+    body: 'Exits, aisle widths, and travel distances are verified against RA 9514 before setup begins.',
+  },
+  {
+    key: 'flow',
+    eyebrow: '03 · CROWD & REPORTS',
+    title: 'Simulate flow. Share with your team.',
+    body: 'Spot bottlenecks early with evacuation heatmaps and export ready-to-review PDF reports.',
   },
 ];
 
-const CHALLENGES = [
-  {
-    icon: IconBuilding,
-    title: 'Complex Venue Layouts',
-    body: 'Making the best use of the space you have — every corner, wall, and opening.',
-    chips: ['13.00 m', 'Door'],
-  },
-  {
-    icon: IconBox,
-    title: 'Equipment Organization',
-    body: 'Arranging tables, chairs, stages, booths, and other resources without creating dead space.',
-    chips: ['Table', 'Booth', 'Stage', 'Aisle'],
-  },
-  {
-    icon: IconShieldCheck,
-    title: 'Safety Considerations',
-    body: 'Accounting for emergency exits, accessible pathways, and clear escape routes.',
-    chips: ['Exit A', 'Exit B', '1.50 m clear'],
-  },
-  {
-    icon: IconChart,
-    title: 'Crowd Movement',
-    body: 'Understanding where attendees may crowd, queue, and slow each other down.',
-    chips: ['Bottleneck', 'Crowd heat'],
-  },
-];
+function SlideVisual({
+  slideKey,
+  cardWidth,
+  cardHeight,
+  accent,
+}: {
+  slideKey: SlideItem['key'];
+  cardWidth: number;
+  cardHeight: number;
+  accent: string;
+}) {
+  if (slideKey === 'capture') {
+    return (
+      <View
+        style={[styles.visualCard, { width: cardWidth, height: cardHeight }]}
+        className="overflow-hidden rounded-[24px] border border-white/15 bg-[#0A132C]"
+      >
+        <Image source={eventHallImage} style={StyleSheet.absoluteFill} resizeMode="cover" />
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(6, 12, 30, 0.34)' }]} />
 
-const STEPS = [
-  { icon: IconLayout, title: 'Create Your Project', body: 'Start a project and select your event venue.' },
-  { icon: IconUpload, title: 'Capture Your Venue', body: 'Upload or capture venue images and provide the venue information.' },
-  { icon: IconGrid, title: 'Design Your Layout', body: 'Arrange equipment and use AI-assisted placement recommendations.' },
-  { icon: IconShieldCheck, title: 'Evaluate Safety', body: 'Review exits, pathways, and applicable safety requirements.' },
-  { icon: IconChart, title: 'Simulate and Analyze', body: 'Explore crowd movement, heatmaps, and evacuation analysis.' },
-  { icon: IconDocument, title: 'Generate Reports', body: 'Review your results and generate reports for the team.' },
-];
+        {/* Viewfinder corner brackets */}
+        <View style={[styles.bracket, styles.bracketTL, { borderColor: accent }]} />
+        <View style={[styles.bracket, styles.bracketTR, { borderColor: accent }]} />
+        <View style={[styles.bracket, styles.bracketBL, { borderColor: accent }]} />
+        <View style={[styles.bracket, styles.bracketBR, { borderColor: accent }]} />
 
-const PLANS = [
-  {
-    name: 'Free',
-    tag: 'For getting started',
-    description: 'Draw and check a venue before committing to a layout.',
-    price: '₱0',
-    cadence: 'forever',
-    action: 'Start for free',
-    target: 'Login' as const,
-    features: [
-      'Up to 2 active projects',
-      'Standard floor plan and asset tools',
-      'Live fire-code checks and violation details',
-      'Fire Code knowledge base',
-    ],
-    featured: false,
-  },
-  {
-    name: 'Premium',
-    tag: 'For full event planning',
-    description: 'Capture, simulate, and prepare a report from the same plan.',
-    price: '₱499',
-    cadence: '/ month',
-    sample: true,
-    action: 'Create an account',
-    target: 'Register' as const,
-    features: [
-      'Unlimited active projects and Pro assets',
-      'AI venue capture and layout assistance',
-      'Crowd simulation and flow analytics',
-      'Preliminary RA 9514 report export',
-    ],
-    featured: true,
-  },
-];
+        <View className="flex-1 justify-between p-4">
+          <View className="flex-row items-center justify-between">
+            <View className="flex-row items-center gap-1.5 rounded-full bg-black/55 px-3 py-1">
+              <View className="h-2 w-2 rounded-full bg-[#4ADE80]" />
+              <AppText variant="body-semibold" className="text-[10.5px] text-white">
+                4-Wall Capture
+              </AppText>
+            </View>
+            <View className="rounded-full bg-black/55 px-3 py-1">
+              <AppText variant="mono" className="text-[10.5px]" style={{ color: accent }}>
+                18.4 m × 12.6 m
+              </AppText>
+            </View>
+          </View>
 
-const INCLUDED = ['RA 9514 checks', 'Standard asset library', 'Fire Code knowledge base'];
-const CONTACT_POINTS = [
-  'Share the venue and the type of event you are planning.',
-  'Tell us where the layout or safety review feels stuck.',
-  'We will follow up with the right next step.',
-];
-const EVENT_TYPES = ['Conference', 'Trade exhibition', 'Corporate event', 'Other indoor event'];
-const NAV_LINKS = [
-  { key: 'home', label: 'Home' },
-  { key: 'challenges', label: 'Challenges' },
-  { key: 'how-it-works', label: 'How It Works' },
-  { key: 'pricing', label: 'Pricing' },
-  { key: 'contact', label: 'Contact' },
-] as const;
+          <View className="self-start rounded-xl border border-white/15 bg-[#070E24]/85 px-3 py-2">
+            <AppText className="text-[10px] uppercase tracking-[0.1em] text-white/60">
+              Auto-calibrated
+            </AppText>
+            <AppText variant="body-semibold" className="mt-0.5 text-[12px] text-white">
+              231.8 m² · 2 Exits detected
+            </AppText>
+          </View>
+        </View>
+      </View>
+    );
+  }
 
-function Eyebrow({ children, color }: { children: string; color?: string }) {
+  if (slideKey === 'safety') {
+    return (
+      <View
+        style={[styles.visualCard, { width: cardWidth, height: cardHeight }]}
+        className="overflow-hidden rounded-[24px] border border-white/15 bg-[#0A132C] p-4"
+      >
+        <View className="flex-row items-center justify-between">
+          <View className="rounded-full bg-white/10 px-3 py-1">
+            <AppText variant="body-semibold" className="text-[10.5px] text-white">
+              RA 9514 · RIRR 2019
+            </AppText>
+          </View>
+          <View className="rounded-full bg-[#16A34A]/25 px-3 py-1">
+            <AppText variant="body-semibold" className="text-[10.5px] text-[#86EFAC]">
+              96% Compliant
+            </AppText>
+          </View>
+        </View>
+
+        <View className="flex-1 items-center justify-center">
+          <Svg width="100%" height="100%" viewBox="0 0 280 155">
+            {/* Outer venue shell */}
+            <Rect
+              x={22}
+              y={14}
+              width={236}
+              height={126}
+              rx={6}
+              fill="rgba(56,189,248,0.06)"
+              stroke="#60A5FA"
+              strokeWidth={2}
+            />
+            {/* Stage */}
+            <Rect
+              x={96}
+              y={22}
+              width={88}
+              height={22}
+              rx={3}
+              fill="rgba(147,197,253,0.22)"
+              stroke="#93C5FD"
+              strokeWidth={1.2}
+            />
+            <SvgText x={140} y={36} fill="#E0F2FE" fontSize={9} fontWeight="600" textAnchor="middle">
+              STAGE
+            </SvgText>
+
+            {/* Tables */}
+            {[52, 104, 176, 228].map((cx) =>
+              [70, 108].map((cy) => (
+                <Circle
+                  key={`t-${cx}-${cy}`}
+                  cx={cx}
+                  cy={cy}
+                  r={11}
+                  fill="rgba(255,255,255,0.12)"
+                  stroke="rgba(255,255,255,0.35)"
+                  strokeWidth={1}
+                />
+              ))
+            )}
+
+            {/* Clear center egress aisle */}
+            <Line
+              x1={140}
+              y1={50}
+              x2={140}
+              y2={136}
+              stroke="#4ADE80"
+              strokeWidth={2}
+              strokeDasharray="4 4"
+            />
+            <Rect x={115} y={82} width={50} height={16} rx={8} fill="#064E3B" />
+            <SvgText x={140} y={93} fill="#86EFAC" fontSize={8.5} fontWeight="700" textAnchor="middle">
+              1.80 m OK
+            </SvgText>
+
+            {/* Exit markers */}
+            <Rect x={122} y={134} width={36} height={12} rx={3} fill="#16A34A" />
+            <SvgText x={140} y={143} fill="#FFFFFF" fontSize={7.5} fontWeight="700" textAnchor="middle">
+              EXIT A
+            </SvgText>
+            <Rect x={244} y={62} width={22} height={24} rx={3} fill="#16A34A" />
+            <SvgText x={255} y={77} fill="#FFFFFF" fontSize={7} fontWeight="700" textAnchor="middle">
+              EXIT
+            </SvgText>
+          </Svg>
+        </View>
+      </View>
+    );
+  }
+
   return (
-    <AppText
-      className="text-[9.5px] font-semibold uppercase tracking-[0.14em]"
-      style={color ? { color } : undefined}
+    <View
+      style={[styles.visualCard, { width: cardWidth, height: cardHeight }]}
+      className="overflow-hidden rounded-[24px] border border-white/15 bg-[#0A132C] p-4"
     >
-      {children}
-    </AppText>
+      <View className="flex-row items-center justify-between">
+        <View className="rounded-full bg-white/10 px-3 py-1">
+          <AppText variant="body-semibold" className="text-[10.5px] text-white">
+            Evacuation Simulation
+          </AppText>
+        </View>
+        <View className="rounded-full bg-[#38BDF8]/20 px-3 py-1">
+          <AppText variant="mono" className="text-[10.5px]" style={{ color: accent }}>
+            42s clear
+          </AppText>
+        </View>
+      </View>
+
+      <View className="flex-1 items-center justify-center">
+        <Svg width="100%" height="100%" viewBox="0 0 280 155">
+          <Rect
+            x={22}
+            y={14}
+            width={236}
+            height={126}
+            rx={6}
+            fill="rgba(15,23,42,0.7)"
+            stroke="rgba(255,255,255,0.22)"
+            strokeWidth={1.5}
+          />
+          {/* Heatmap density zones */}
+          <Circle cx={140} cy={112} r={28} fill="rgba(245,158,11,0.28)" />
+          <Circle cx={140} cy={116} r={16} fill="rgba(239,68,68,0.34)" />
+          <Circle cx={84} cy={70} r={22} fill="rgba(56,189,248,0.22)" />
+          <Circle cx={196} cy={70} r={22} fill="rgba(56,189,248,0.22)" />
+
+          {/* Flow paths toward exits */}
+          <Path
+            d="M 80 56 Q 112 86 138 134"
+            fill="none"
+            stroke="#38BDF8"
+            strokeWidth={2.2}
+            strokeLinecap="round"
+          />
+          <Path
+            d="M 200 56 Q 168 86 142 134"
+            fill="none"
+            stroke="#38BDF8"
+            strokeWidth={2.2}
+            strokeLinecap="round"
+          />
+          <Path
+            d="M 200 72 L 252 72"
+            fill="none"
+            stroke="#4ADE80"
+            strokeWidth={2.2}
+            strokeLinecap="round"
+          />
+
+          {/* Crowd agent dots */}
+          {[
+            [74, 52],
+            [92, 64],
+            [116, 86],
+            [132, 104],
+            [148, 104],
+            [166, 84],
+            [188, 62],
+            [208, 56],
+            [218, 72],
+            [236, 72],
+          ].map(([cx, cy], idx) => (
+            <Circle key={`ag-${idx}`} cx={cx} cy={cy} r={3.5} fill="#E0F2FE" />
+          ))}
+        </Svg>
+      </View>
+
+      <View className="flex-row items-center justify-between rounded-xl bg-white/5 px-3 py-2">
+        <AppText className="text-[11px] text-white/75">240 guests · 2 exits active</AppText>
+        <AppText variant="body-semibold" className="text-[11px]" style={{ color: accent }}>
+          PDF Ready
+        </AppText>
+      </View>
+    </View>
   );
 }
 
 export default function LandingScreen({ navigation }: Props) {
   const insets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
   const { palette } = useTheme();
-  const [eventType, setEventType] = useState('');
-  const [submitted, setSubmitted] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const scrollRef = useRef<ScrollView>(null);
-  const lightContentYRef = useRef(0);
-  const sectionYRef = useRef<Record<string, number>>({});
+  const listRef = useRef<FlatList<SlideItem>>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
 
-  const scrollToSection = (key: string) => {
-    setMenuOpen(false);
-    if (key === 'home') {
-      scrollRef.current?.scrollTo({ y: 0, animated: true });
-      return;
-    }
-    const localY = sectionYRef.current[key];
-    if (localY != null) {
-      scrollRef.current?.scrollTo({
-        y: Math.max(0, lightContentYRef.current + localY - 12),
-        animated: true,
-      });
-    }
+  const horizontalPadding = 24;
+  const cardWidth = Math.max(260, width - horizontalPadding * 2);
+  const cardHeight = Math.max(190, Math.min(280, Math.round(height * 0.34)));
+
+  const handleMomentumEnd = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const idx = Math.round(e.nativeEvent.contentOffset.x / Math.max(1, width));
+      if (idx >= 0 && idx < SLIDES.length) {
+        setActiveIndex(idx);
+      }
+    },
+    [width]
+  );
+
+  const jumpToSlide = (idx: number) => {
+    setActiveIndex(idx);
+    listRef.current?.scrollToIndex({ index: idx, animated: true });
   };
 
   return (
-    <View className="flex-1 bg-venflo-bg">
+    <View className="flex-1" style={{ backgroundColor: palette.blueDark }}>
       <StatusBar style="light" />
-      <KeyboardAvoidingView className="flex-1" behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      {/* ---------- Sticky Top Navbar ---------- */}
+
+      {/* Subtle architectural glow */}
       <View
+        pointerEvents="none"
         style={{
-          backgroundColor: palette.blueDark,
-          paddingTop: insets.top + 8,
-          borderBottomWidth: 1,
-          borderBottomColor: 'rgba(255, 255, 255, 0.1)',
-          zIndex: 20,
+          position: 'absolute',
+          right: -90,
+          top: -70,
+          width: 240,
+          height: 240,
+          borderRadius: 120,
+          backgroundColor: palette.blue,
+          opacity: 0.45,
         }}
+      />
+
+      {/* ---------- Minimal Native Header ---------- */}
+      <View
+        className="flex-row items-center justify-between px-6"
+        style={{ paddingTop: insets.top + 12, paddingBottom: 8 }}
       >
-        <View className="flex-row items-center justify-between px-5 pb-3">
-          <TouchableOpacity
-            onPress={() => scrollToSection('home')}
-            accessibilityRole="button"
-            accessibilityLabel="VenFlo home"
-            className="flex-row items-center gap-2.5"
-          >
-            <View className="h-9 w-9 items-center justify-center rounded-[10px] bg-white/10">
-              <BrandLogo size={19} color="#FFFFFF" />
-            </View>
-            <AppText variant="display" className="text-[19px] tracking-[0.02em] text-white">
-              VenFlo
-            </AppText>
-          </TouchableOpacity>
-
-          <View className="flex-row items-center gap-2">
-            <TouchableOpacity
-              onPress={() => {
-                setMenuOpen(false);
-                navigation.navigate('Login');
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Get Started"
-              className="flex-row items-center gap-1.5 rounded-full px-3.5 py-2"
-              style={{ backgroundColor: palette.blueTint }}
-            >
-              <AppText variant="body-bold" className="text-[11.5px]" style={{ color: palette.blueDark }}>
-                Get Started
-              </AppText>
-              <IconArrowRight size={13} color={palette.blueDark} />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => setMenuOpen((prev) => !prev)}
-              accessibilityRole="button"
-              accessibilityLabel={menuOpen ? 'Close menu' : 'Open menu'}
-              accessibilityState={{ expanded: menuOpen }}
-              className="h-9 w-9 items-center justify-center rounded-[10px] border border-white/15 bg-white/5"
-            >
-              {menuOpen ? <IconX size={17} color="#FFFFFF" /> : <IconMenu size={17} color="#FFFFFF" />}
-            </TouchableOpacity>
+        <View className="flex-row items-center gap-2.5">
+          <View className="h-9 w-9 items-center justify-center rounded-[10px] bg-white/10">
+            <BrandLogo size={19} color="#FFFFFF" />
           </View>
+          <AppText variant="display" className="text-[20px] tracking-[0.02em] text-white">
+            VenFlo
+          </AppText>
         </View>
 
-        {menuOpen ? (
-          <View
-            className="border-t border-white/10 px-5 pb-4 pt-2.5"
-            style={{ backgroundColor: palette.blueDark }}
-          >
-            <View className="gap-1">
-              {NAV_LINKS.map((item) => (
-                <TouchableOpacity
-                  key={item.key}
-                  onPress={() => scrollToSection(item.key)}
-                  accessibilityRole="button"
-                  accessibilityLabel={item.label}
-                  className="rounded-lg px-2.5 py-2.5"
-                >
-                  <AppText variant="body-semibold" className="text-[13.5px] text-white/90">
-                    {item.label}
-                  </AppText>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <View className="mt-3 flex-row gap-2.5 border-t border-white/10 pt-3">
-              <TouchableOpacity
-                onPress={() => {
-                  setMenuOpen(false);
-                  navigation.navigate('Login');
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Sign in"
-                className="flex-1 items-center rounded-full border border-white/25 py-2.5"
-              >
-                <AppText variant="body-semibold" className="text-[12.5px] text-white">
-                  Sign in
-                </AppText>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => {
-                  setMenuOpen(false);
-                  navigation.navigate('Register');
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Create an account"
-                className="flex-1 items-center rounded-full py-2.5"
-                style={{ backgroundColor: palette.blueTint }}
-              >
-                <AppText variant="body-bold" className="text-[12.5px]" style={{ color: palette.blueDark }}>
-                  Create account
-                </AppText>
-              </TouchableOpacity>
-            </View>
-          </View>
-        ) : null}
+        <TouchableOpacity
+          onPress={() => navigation.navigate('Login')}
+          accessibilityRole="button"
+          accessibilityLabel="Sign in"
+          className="rounded-full border border-white/20 bg-white/5 px-4 py-1.5"
+        >
+          <AppText variant="body-semibold" className="text-[12.5px] text-white">
+            Sign in
+          </AppText>
+        </TouchableOpacity>
       </View>
 
-      <ScrollView
-        ref={scrollRef}
-        className="flex-1"
-        contentContainerStyle={{ paddingBottom: 40, backgroundColor: '#F5F6FA' }}
-        style={{ backgroundColor: palette.blueDark }}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-      >
-        {/* ---------- Hero ---------- */}
-        <View
-          className="overflow-hidden px-6 pb-12"
-          style={{ backgroundColor: palette.blueDark, paddingTop: 18 }}
-        >
-          <View
-            pointerEvents="none"
-            style={{
-              position: 'absolute', right: -80, top: -100, width: 260, height: 260,
-              borderRadius: 130, backgroundColor: palette.blue, opacity: 0.5,
-            }}
-          />
-          <View
-            pointerEvents="none"
-            style={{
-              position: 'absolute', left: -90, top: 220, width: 210, height: 210,
-              borderRadius: 105, backgroundColor: palette.blueLight, opacity: 0.35,
-            }}
-          />
+      {/* ---------- Swipeable Onboarding Carousel ---------- */}
+      <View className="flex-1 justify-center">
+        <FlatList
+          ref={listRef}
+          data={SLIDES}
+          keyExtractor={(item) => item.key}
+          horizontal
+          pagingEnabled
+          showsHorizontalScrollIndicator={false}
+          onMomentumScrollEnd={handleMomentumEnd}
+          getItemLayout={(_, index) => ({ length: width, offset: width * index, index })}
+          renderItem={({ item }) => (
+            <View style={{ width, paddingHorizontal: horizontalPadding }} className="justify-center">
+              <SlideVisual
+                slideKey={item.key}
+                cardWidth={cardWidth}
+                cardHeight={cardHeight}
+                accent={palette.blueTint}
+              />
 
-          <View className="mt-2 flex-row items-center gap-2 self-start rounded-full border border-white/15 bg-white/5 px-3 py-1.5">
-            <View className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: palette.blueTint }} />
-            <AppText className="text-[9px] font-semibold uppercase tracking-[0.12em] text-white/70">
-              Built for event planners and venue teams
-            </AppText>
-          </View>
-
-          <AppText variant="display" className="mt-5 text-[38px] leading-[41px] text-white">
-            Plan Better Events.
-          </AppText>
-          <AppText variant="display" className="text-[38px] leading-[41px]" style={{ color: palette.blueTint }}>
-            Design Safer Spaces.
-          </AppText>
-
-          <AppText className="mt-4 text-[13.5px] leading-relaxed text-white/65">
-            From venue layouts to safety compliance, VenFlo helps event planners organize
-            equipment, optimize event spaces, and evaluate crowd movement — all in one platform.
-          </AppText>
-
-          <View className="mt-7 gap-2.5">
-            <TouchableOpacity
-              onPress={() => navigation.navigate('Login')}
-              accessibilityRole="button"
-              accessibilityLabel="Start a Project"
-              className="flex-row items-center justify-center gap-2 rounded-full px-5 py-3.5"
-              style={{ backgroundColor: palette.blueTint }}
-            >
-              <AppText variant="body-bold" className="text-[13.5px]" style={{ color: palette.blueDark }}>
-                Start a Project
+              <AppText
+                className="mt-6 text-[10px] font-semibold uppercase tracking-[0.14em]"
+                style={{ color: palette.blueTint }}
+              >
+                {item.eyebrow}
               </AppText>
-              <IconArrowRight size={15} color={palette.blueDark} />
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => navigation.navigate('Register')}
-              accessibilityRole="button"
-              accessibilityLabel="Create an account"
-              className="items-center rounded-full border border-white/25 px-5 py-3.5"
-            >
-              <AppText variant="body-semibold" className="text-[13.5px] text-white">
-                Create an account
+              <AppText variant="display" className="mt-2 text-[28px] leading-[33px] text-white">
+                {item.title}
               </AppText>
-            </TouchableOpacity>
-          </View>
-
-          <AppText className="mt-4 text-[10.5px] text-white/45">
-            One workspace for layout, equipment, safety, and flow.
-          </AppText>
-        </View>
-
-        {/* ---------- Light content ---------- */}
-        <View
-          className="rounded-t-[32px] bg-venflo-bg px-5 pb-12 pt-7"
-          onLayout={(event) => {
-            lightContentYRef.current = event.nativeEvent.layout.y;
-          }}
-        >
-          {/* Why VenFlo */}
-          <View>
-            <Eyebrow color={palette.blue}>Why VenFlo</Eyebrow>
-            <AppText variant="display" className="mt-2 text-[23px] leading-[28px] text-venflo-blue-dark">
-              Everything You Need to Plan with Confidence.
-            </AppText>
-            <AppText className="mt-2 text-[12px] leading-relaxed text-venflo-text-soft">
-              Event planning involves more than arranging tables and chairs. VenFlo brings layout
-              design, equipment organization, and safety analysis together to help you make better
-              planning decisions.
-            </AppText>
-
-            <View className="mt-4 overflow-hidden rounded-[24px] border border-venflo-border bg-venflo-blue-dark">
-              <View className="relative">
-                <Image source={eventHallImage} style={{ width: '100%', height: 190 }} resizeMode="cover" />
-                <View
-                  className="absolute left-3 top-3 rounded-full px-3 py-1"
-                  style={{ backgroundColor: 'rgba(6,10,20,0.55)' }}
-                >
-                  <AppText className="text-[9px] font-semibold uppercase tracking-[0.12em] text-white">
-                    One workspace
-                  </AppText>
-                </View>
-                <View
-                  className="absolute right-3 top-3 rounded-full px-3 py-1"
-                  style={{ backgroundColor: 'rgba(6,10,20,0.55)' }}
-                >
-                  <AppText className="text-[9px] font-semibold text-white">Exits connected · 4</AppText>
-                </View>
-              </View>
-              <View className="p-4">
-                <AppText className="text-[9px] font-semibold uppercase tracking-[0.14em]" style={{ color: palette.blueTint }}>
-                  The whole plan
-                </AppText>
-                <AppText variant="display" className="mt-1.5 text-[18px] leading-[23px] text-white">
-                  Layout, equipment, and safety — finally in the same place.
-                </AppText>
-                <AppText className="mt-2 text-[11.5px] leading-relaxed text-white/65">
-                  No more juggling a floor plan, a checklist, and a separate code review. VenFlo
-                  keeps every decision connected to the space it affects.
-                </AppText>
-              </View>
-            </View>
-
-            <View className="mt-3 gap-3">
-              {PILLARS.map((pillar) => {
-                const PillarIcon = pillar.icon;
-                return (
-                  <View key={pillar.title} className="rounded-2xl border border-venflo-border bg-white p-4">
-                    <View
-                      className="mb-2.5 h-9 w-9 items-center justify-center rounded-[10px]"
-                      style={{ backgroundColor: palette.blueTint }}
-                    >
-                      <PillarIcon size={18} color={palette.blue} />
-                    </View>
-                    <AppText variant="body-bold" className="text-[13px] text-venflo-text">
-                      {pillar.title}
-                    </AppText>
-                    <AppText className="mt-1 text-[11.5px] leading-relaxed text-venflo-text-soft">
-                      {pillar.body}
-                    </AppText>
-                  </View>
-                );
-              })}
-            </View>
-
-            <View
-              className="mt-3 rounded-2xl p-4"
-              style={{ backgroundColor: palette.blueDark }}
-            >
-              <AppText className="text-[9px] font-semibold uppercase tracking-[0.14em] text-white/45">
-                Every change
-              </AppText>
-              <AppText variant="display" className="mt-0.5 text-[22px] leading-[26px] text-white">
-                Re-checked
-              </AppText>
-              <AppText className="mt-1.5 text-[11px] leading-relaxed text-white/60">
-                Aisle widths, exit clearances, and travel distances re-run automatically.
+              <AppText className="mt-2.5 text-[14px] leading-[21px] text-white/70">
+                {item.body}
               </AppText>
             </View>
-          </View>
+          )}
+        />
 
-          {/* Planning challenges */}
-          <View
-            className="mt-8"
-            onLayout={(event) => {
-              sectionYRef.current.challenges = event.nativeEvent.layout.y;
-            }}
-          >
-            <Eyebrow color={palette.blue}>The planning reality</Eyebrow>
-            <AppText variant="display" className="mt-2 text-[23px] leading-[28px] text-venflo-blue-dark">
-              Every Event Comes with Planning Challenges.
-            </AppText>
-            <AppText className="mt-2 text-[12px] leading-relaxed text-venflo-text-soft">
-              The room is only part of the job. The way you fill it changes how people move, how the
-              event feels, and how prepared you are for the unexpected.
-            </AppText>
-
-            <View className="mt-4 gap-3">
-              {CHALLENGES.map((item, index) => {
-                const ChallengeIcon = item.icon;
-                return (
-                  <View key={item.title} className="rounded-2xl border border-venflo-border bg-white p-4">
-                    <View className="flex-row items-center justify-between">
-                      <View
-                        className="h-9 w-9 items-center justify-center rounded-[10px]"
-                        style={{ backgroundColor: palette.blueTint }}
-                      >
-                        <ChallengeIcon size={18} color={palette.blue} />
-                      </View>
-                      <AppText className="text-[9px] font-semibold tracking-[0.12em] text-venflo-text-soft">
-                        {String(index + 1).padStart(2, '0')}
-                      </AppText>
-                    </View>
-                    <AppText variant="body-bold" className="mt-2.5 text-[13px] text-venflo-text">
-                      {item.title}
-                    </AppText>
-                    <AppText className="mt-1 text-[11.5px] leading-relaxed text-venflo-text-soft">
-                      {item.body}
-                    </AppText>
-                    <View className="mt-3 flex-row flex-wrap gap-1.5">
-                      {item.chips.map((chip) => (
-                        <View
-                          key={chip}
-                          className="rounded-full border border-venflo-border px-2.5 py-1"
-                          style={{ backgroundColor: palette.blueTint }}
-                        >
-                          <AppText className="text-[9px] font-semibold" style={{ color: palette.blue }}>
-                            {chip}
-                          </AppText>
-                        </View>
-                      ))}
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
-          </View>
-
-          {/* Flow analytics preview */}
-          <View className="mt-8 rounded-[24px] border border-venflo-border bg-white p-4">
-            <View className="flex-row items-center justify-between">
-              <Eyebrow color="#6B7280">Flow analytics preview</Eyebrow>
-              <View className="rounded-full px-2.5 py-1" style={{ backgroundColor: palette.blueTint }}>
-                <AppText className="text-[9px] font-semibold uppercase tracking-[0.1em]" style={{ color: palette.blue }}>
-                  Peak hour
-                </AppText>
-              </View>
-            </View>
-
-            <View
-              className="relative mt-3 overflow-hidden rounded-2xl border border-venflo-border"
-              style={{ aspectRatio: 16 / 9, backgroundColor: palette.blueTint }}
-            >
-              <View
+        {/* Pagination Dots */}
+        <View className="mt-5 flex-row items-center justify-center gap-2">
+          {SLIDES.map((s, idx) => {
+            const active = idx === activeIndex;
+            return (
+              <TouchableOpacity
+                key={s.key}
+                onPress={() => jumpToSlide(idx)}
+                accessibilityRole="button"
+                accessibilityLabel={`Go to slide ${idx + 1}`}
+                hitSlop={8}
                 style={{
-                  position: 'absolute', left: 16, top: 14, right: 16, bottom: 14,
-                  borderWidth: 1.5, borderColor: palette.blue, borderRadius: 8, opacity: 0.5,
+                  width: active ? 24 : 8,
+                  height: 8,
+                  borderRadius: 4,
+                  backgroundColor: active ? palette.blueTint : 'rgba(255,255,255,0.25)',
                 }}
               />
-              <View style={{ position: 'absolute', left: '38%', top: '18%', width: 44, height: 44, borderRadius: 22, backgroundColor: '#E8920C', opacity: 0.32 }} />
-              <View style={{ position: 'absolute', right: '17%', bottom: '15%', width: 60, height: 60, borderRadius: 30, backgroundColor: '#D33B3B', opacity: 0.28 }} />
-              <View style={{ position: 'absolute', left: '18%', bottom: '24%', width: 34, height: 34, borderRadius: 17, backgroundColor: '#1E8E5A', opacity: 0.3 }} />
-              <View style={{ position: 'absolute', left: '22%', top: '38%', width: 9, height: 9, borderRadius: 2, backgroundColor: palette.blue, opacity: 0.55 }} />
-              <View style={{ position: 'absolute', left: '52%', top: '46%', width: 9, height: 9, borderRadius: 2, backgroundColor: palette.blue, opacity: 0.55 }} />
-              <View style={{ position: 'absolute', right: '30%', top: '30%', width: 9, height: 9, borderRadius: 2, backgroundColor: palette.blue, opacity: 0.55 }} />
-              <View style={{ position: 'absolute', left: '36%', bottom: '20%', width: 9, height: 9, borderRadius: 2, backgroundColor: palette.blue, opacity: 0.55 }} />
-            </View>
-
-            <View className="mt-3 flex-row items-center gap-4">
-              {[
-                { label: 'Clear', color: '#1E8E5A' },
-                { label: 'Busy', color: '#E0A82E' },
-                { label: 'Congested', color: '#D33B3B' },
-              ].map((legend) => (
-                <View key={legend.label} className="flex-row items-center gap-1.5">
-                  <View className="h-2 w-2 rounded-full" style={{ backgroundColor: legend.color }} />
-                  <AppText className="text-[9.5px] text-venflo-text-soft">{legend.label}</AppText>
-                </View>
-              ))}
-            </View>
-            <AppText className="mt-2 text-[10.5px] leading-relaxed text-venflo-text-soft">
-              Crowd density by zone during the busiest phase — illustrative preview.
-            </AppText>
-          </View>
-
-          {/* How it works */}
-          <View
-            className="mt-8"
-            onLayout={(event) => {
-              sectionYRef.current['how-it-works'] = event.nativeEvent.layout.y;
-            }}
-          >
-            <Eyebrow color={palette.blue}>How it works</Eyebrow>
-            <AppText variant="display" className="mt-2 text-[23px] leading-[28px] text-venflo-blue-dark">
-              From Venue to Event-Ready in a Few Steps.
-            </AppText>
-            <AppText className="mt-2 text-[12px] leading-relaxed text-venflo-text-soft">
-              A clear path from an empty room to a plan you can review, share, and act on — without
-              losing the details along the way.
-            </AppText>
-
-            <View className="mt-4 flex-row flex-wrap justify-between">
-              {STEPS.map((step, index) => {
-                const StepIcon = step.icon;
-                return (
-                  <View
-                    key={step.title}
-                    className="mb-3 rounded-2xl border border-venflo-border bg-white p-3.5"
-                    style={{ width: '48.5%' }}
-                  >
-                    <View className="flex-row items-center justify-between">
-                      <AppText className="text-[9px] font-semibold tracking-[0.12em] text-venflo-text-soft">
-                        {String(index + 1).padStart(2, '0')}
-                      </AppText>
-                      <View
-                        className="h-8 w-8 items-center justify-center rounded-[9px]"
-                        style={{ backgroundColor: palette.blueTint }}
-                      >
-                        <StepIcon size={16} color={palette.blue} />
-                      </View>
-                    </View>
-                    <AppText variant="body-bold" className="mt-2.5 text-[12px] leading-tight text-venflo-text">
-                      {step.title}
-                    </AppText>
-                    <AppText className="mt-1 text-[10.5px] leading-snug text-venflo-text-soft">
-                      {step.body}
-                    </AppText>
-                  </View>
-                );
-              })}
-            </View>
-          </View>
-
-          {/* Compliance trust card */}
-          <View className="mt-5 rounded-[24px] border border-venflo-border bg-white p-5">
-            <View
-              className="mb-3 h-10 w-10 items-center justify-center rounded-[12px]"
-              style={{ backgroundColor: palette.blueTint }}
-            >
-              <IconShieldCheck size={20} color={palette.blue} />
-            </View>
-            <Eyebrow color="#6B7280">Compliance in the loop</Eyebrow>
-            <AppText variant="display" className="mt-1.5 text-[19px] leading-[24px] text-venflo-blue-dark">
-              Every layout measured against RA 9514.
-            </AppText>
-            <AppText className="mt-2 text-[11.5px] leading-relaxed text-venflo-text-soft">
-              Aisle widths, exit clearance, occupant load, and travel distance are checked by a
-              deterministic rule engine — explainable, reviewable, never a black-box verdict.
-            </AppText>
-            <View className="mt-3 flex-row flex-wrap gap-2">
-              <View className="rounded-full border border-venflo-border px-3 py-1.5">
-                <AppText className="text-[9.5px] font-semibold text-venflo-text-soft">RA 9514 · RIRR 2019</AppText>
-              </View>
-              <View className="rounded-full border border-venflo-border px-3 py-1.5">
-                <AppText className="text-[9.5px] font-semibold text-venflo-text-soft">NFPA 101 reference</AppText>
-              </View>
-            </View>
-          </View>
-
-          {/* Pricing */}
-          <View
-            className="mt-8"
-            onLayout={(event) => {
-              sectionYRef.current.pricing = event.nativeEvent.layout.y;
-            }}
-          >
-            <Eyebrow color={palette.blue}>Pricing</Eyebrow>
-            <AppText variant="display" className="mt-2 text-[23px] leading-[28px] text-venflo-blue-dark">
-              Plans That Grow with Your Events.
-            </AppText>
-            <AppText className="mt-2 text-[12px] leading-relaxed text-venflo-text-soft">
-              Start with the layout. Add venue capture, simulation, auto-fix, and reporting when
-              your events call for them.
-            </AppText>
-            <View className="mt-3 flex-row items-center gap-2 self-start rounded-full border border-venflo-border px-3 py-1.5">
-              <View className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: palette.blue }} />
-              <AppText className="text-[9px] font-semibold text-venflo-text-soft">
-                Free to start · Upgrade only when you need more
-              </AppText>
-            </View>
-
-            <View className="mt-4 gap-3">
-              {PLANS.map((plan) => (
-                <View
-                  key={plan.name}
-                  className="rounded-[24px] border bg-white p-5"
-                  style={plan.featured ? { borderColor: palette.blue, borderWidth: 2 } : { borderColor: '#E2E5EE' }}
-                >
-                  <View className="flex-row items-start justify-between">
-                    <View className="flex-1 pr-3">
-                      <Eyebrow color="#6B7280">{plan.tag}</Eyebrow>
-                      <AppText variant="display" className="mt-1 text-[21px] text-venflo-blue-dark">
-                        {plan.name}
-                      </AppText>
-                      <AppText className="mt-1 text-[11.5px] leading-relaxed text-venflo-text-soft">
-                        {plan.description}
-                      </AppText>
-                    </View>
-                    <View className="items-end">
-                      <AppText variant="display" className="text-[26px] leading-[30px] text-venflo-blue-dark">
-                        {plan.price}
-                      </AppText>
-                      <AppText className="text-[10px] text-venflo-text-soft">{plan.cadence}</AppText>
-                      {plan.sample ? (
-                        <AppText className="mt-0.5 text-[8.5px] text-venflo-text-soft">sample price</AppText>
-                      ) : null}
-                    </View>
-                  </View>
-
-                  <TouchableOpacity
-                    onPress={() => navigation.navigate(plan.target)}
-                    accessibilityRole="button"
-                    accessibilityLabel={plan.action}
-                    className="mt-4 flex-row items-center justify-center gap-1.5 rounded-full px-4 py-3"
-                    style={
-                      plan.featured
-                        ? { backgroundColor: palette.blue }
-                        : { borderWidth: 1, borderColor: palette.blue }
-                    }
-                  >
-                    <AppText
-                      variant="body-bold"
-                      className="text-[12.5px]"
-                      style={{ color: plan.featured ? '#FFFFFF' : palette.blue }}
-                    >
-                      {plan.action}
-                    </AppText>
-                    <IconArrowRight size={14} color={plan.featured ? '#FFFFFF' : palette.blue} />
-                  </TouchableOpacity>
-
-                  <AppText className="mt-4 text-[9px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
-                    {plan.featured ? 'Everything in Free, plus' : 'What you get'}
-                  </AppText>
-                  <View className="mt-2 gap-2">
-                    {plan.features.map((feature) => (
-                      <View key={feature} className="flex-row items-start gap-2">
-                        <IconCheck size={13} color={palette.blue} />
-                        <AppText className="flex-1 text-[11.5px] leading-snug text-venflo-text">
-                          {feature}
-                        </AppText>
-                      </View>
-                    ))}
-                  </View>
-                </View>
-              ))}
-            </View>
-
-            <View className="mt-3 rounded-2xl border border-venflo-border bg-white p-4">
-              <Eyebrow color="#6B7280">Both plans include</Eyebrow>
-              <View className="mt-2 gap-2">
-                {INCLUDED.map((item) => (
-                  <View key={item} className="flex-row items-center gap-2">
-                    <IconCheck size={13} color={palette.blue} />
-                    <AppText className="text-[11.5px] text-venflo-text">{item}</AppText>
-                  </View>
-                ))}
-              </View>
-            </View>
-
-            <AppText className="mt-3 text-[10px] leading-relaxed text-venflo-text-soft">
-              Sample price for design preview only. Online billing and self-service Premium upgrades
-              are not available yet; creating an account starts on Free.
-            </AppText>
-          </View>
-
-          {/* Contact */}
-          <View
-            className="mt-8"
-            onLayout={(event) => {
-              sectionYRef.current.contact = event.nativeEvent.layout.y;
-            }}
-          >
-            <Eyebrow color={palette.blue}>Contact</Eyebrow>
-            <AppText variant="display" className="mt-2 text-[23px] leading-[28px] text-venflo-blue-dark">
-              Let's Plan Something Better.
-            </AppText>
-            <AppText className="mt-2 text-[12px] leading-relaxed text-venflo-text-soft">
-              Planning a conference, exhibition, or another indoor event? Tell us about the venue
-              and the questions you need answered before the layout is final.
-            </AppText>
-
-            <View className="mt-3 gap-2">
-              {CONTACT_POINTS.map((point, index) => (
-                <View key={point} className="flex-row items-center gap-2.5">
-                  <View
-                    className="h-5 w-5 items-center justify-center rounded-full"
-                    style={{ backgroundColor: palette.blueTint }}
-                  >
-                    <IconCheck size={11} color={palette.blue} />
-                  </View>
-                  <AppText className="flex-1 text-[11.5px] leading-relaxed text-venflo-text">
-                    {point}
-                  </AppText>
-                  <AppText className="text-[9px] text-venflo-text-soft">0{index + 1}</AppText>
-                </View>
-              ))}
-            </View>
-
-            <View className="mt-4 rounded-[24px] border border-venflo-border bg-white p-4">
-              <FormField label="Name" autoComplete="name" placeholder="Your name" />
-              <FormField
-                label="Email"
-                keyboardType="email-address"
-                autoCapitalize="none"
-                autoComplete="email"
-                placeholder="you@company.com"
-              />
-
-              <AppText className="mb-1.5 text-[12px] font-semibold text-venflo-text-soft">Event type</AppText>
-              <View className="mb-4 flex-row flex-wrap gap-1.5">
-                {EVENT_TYPES.map((type) => {
-                  const selected = eventType === type;
-                  return (
-                    <TouchableOpacity
-                      key={type}
-                      onPress={() => setEventType(type)}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected }}
-                      className="rounded-full border px-3 py-1.5"
-                      style={
-                        selected
-                          ? { borderColor: palette.blue, backgroundColor: palette.blueTint }
-                          : { borderColor: '#E2E5EE', backgroundColor: '#FFFFFF' }
-                      }
-                    >
-                      <AppText
-                        className="text-[10.5px] font-semibold"
-                        style={{ color: selected ? palette.blue : '#6B7280' }}
-                      >
-                        {type}
-                      </AppText>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              <AppText className="mb-1.5 text-[12px] font-semibold text-venflo-text-soft">
-                How can we help?
-              </AppText>
-              <TextInput
-                multiline
-                numberOfLines={4}
-                placeholder="Tell us about the venue, the layout, or the safety question on your mind."
-                placeholderTextColor="#9AA1B2"
-                textAlignVertical="top"
-                style={{ minHeight: 104, borderColor: '#E2E5EE' }}
-                className="mb-4 rounded-xl border bg-white px-3.5 py-3 font-body text-[13px] text-venflo-text"
-              />
-
-              <TouchableOpacity
-                onPress={() => setSubmitted(true)}
-                accessibilityRole="button"
-                accessibilityLabel="Send Message"
-                className="flex-row items-center justify-center gap-2 rounded-full px-4 py-3"
-                style={{ backgroundColor: palette.blue }}
-              >
-                <AppText variant="body-bold" className="text-[12.5px] text-white">
-                  Send Message
-                </AppText>
-                <IconArrowRight size={14} color="#FFFFFF" />
-              </TouchableOpacity>
-
-              <AppText className="mt-3 text-[9.5px] leading-relaxed text-venflo-text-soft">
-                {submitted
-                  ? 'Thank you — the form is working. Live message delivery is not connected yet.'
-                  : 'This contact form is a preview and is not connected to a mailbox yet.'}
-              </AppText>
-            </View>
-          </View>
-
-          {/* Footer */}
-          <View className="mt-8 overflow-hidden rounded-[24px] p-5" style={{ backgroundColor: palette.blueDark }}>
-            <View className="flex-row items-center gap-2.5">
-              <View className="h-9 w-9 items-center justify-center rounded-[10px] bg-white/10">
-                <BrandLogo size={19} color="#FFFFFF" />
-              </View>
-              <AppText variant="display" className="text-[18px] text-white">
-                VenFlo
-              </AppText>
-            </View>
-            <AppText className="mt-3 text-[11.5px] leading-relaxed text-white/60">
-              Plan better events and design safer spaces with layout design, equipment
-              organization, and safety analysis in one workspace.
-            </AppText>
-            <View className="mt-3 self-start rounded-full border border-white/15 px-3 py-1.5">
-              <AppText className="text-[9px] font-semibold text-white/70">RA 9514 · RIRR 2019</AppText>
-            </View>
-
-            <View className="mt-5 flex-row flex-wrap gap-x-10 gap-y-5">
-              <View>
-                <AppText className="text-[9px] font-semibold uppercase tracking-[0.12em] text-white/40">Product</AppText>
-                {[
-                  { key: 'challenges', label: 'Challenges' },
-                  { key: 'how-it-works', label: 'How It Works' },
-                  { key: 'pricing', label: 'Pricing' },
-                  { key: 'contact', label: 'Contact' },
-                ].map((item) => (
-                  <TouchableOpacity key={item.key} onPress={() => scrollToSection(item.key)} accessibilityRole="button">
-                    <AppText className="mt-1.5 text-[11px] text-white/70">{item.label}</AppText>
-                  </TouchableOpacity>
-                ))}
-              </View>
-              <View>
-                <AppText className="text-[9px] font-semibold uppercase tracking-[0.12em] text-white/40">Platform</AppText>
-                {['Floor Planning', 'Safety Compliance', 'Crowd Simulation', 'Safety Reports'].map((label) => (
-                  <AppText key={label} className="mt-1.5 text-[11px] text-white/70">{label}</AppText>
-                ))}
-              </View>
-              <View>
-                <AppText className="text-[9px] font-semibold uppercase tracking-[0.12em] text-white/40">Account</AppText>
-                <TouchableOpacity onPress={() => navigation.navigate('Login')} accessibilityRole="button">
-                  <AppText className="mt-1.5 text-[11px] text-white/80">Get Started</AppText>
-                </TouchableOpacity>
-                <TouchableOpacity onPress={() => navigation.navigate('Register')} accessibilityRole="button">
-                  <AppText className="mt-1.5 text-[11px] text-white/80">Create Account</AppText>
-                </TouchableOpacity>
-                <AppText className="mt-1.5 text-[10px] text-white/45">University of Cebu · 2026</AppText>
-              </View>
-            </View>
-
-            <View className="mt-5 border-t border-white/10 pt-3">
-              <AppText className="text-[9px] text-white/45">© 2026 VenFlo · SlugCats. All rights reserved.</AppText>
-              <AppText className="mt-1 text-[9px] leading-relaxed text-white/40">
-                Preliminary checks only. Final approval rests with the authority having jurisdiction.
-              </AppText>
-            </View>
-          </View>
+            );
+          })}
         </View>
-      </ScrollView>
-      </KeyboardAvoidingView>
+      </View>
+
+      {/* ---------- Fixed Bottom Thumb-Zone Action Dock ---------- */}
+      <View
+        className="px-6 pt-3"
+        style={{ paddingBottom: Math.max(insets.bottom, 16) + 12 }}
+      >
+        <TouchableOpacity
+          onPress={() => navigation.navigate('Register')}
+          accessibilityRole="button"
+          accessibilityLabel="Create Account"
+          className="h-[52px] flex-row items-center justify-center gap-2 rounded-2xl"
+          style={{ backgroundColor: palette.blueTint }}
+        >
+          <AppText variant="body-bold" className="text-[15px]" style={{ color: palette.blueDark }}>
+            Create Account
+          </AppText>
+          <IconArrowRight size={16} color={palette.blueDark} />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          onPress={() => navigation.navigate('Login')}
+          accessibilityRole="button"
+          accessibilityLabel="I already have an account"
+          className="mt-2.5 h-[48px] items-center justify-center rounded-2xl border border-white/20 bg-white/5"
+        >
+          <AppText variant="body-semibold" className="text-[14px] text-white">
+            Sign in to existing account
+          </AppText>
+        </TouchableOpacity>
+
+        <AppText className="mt-3 text-center text-[11px] text-white/45">
+          RA 9514 · RIRR 2019 · Syncs with VenFlo Web
+        </AppText>
+      </View>
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  visualCard: {
+    shadowColor: '#000000',
+    shadowOpacity: 0.28,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 6,
+  },
+  bracket: {
+    position: 'absolute',
+    width: 18,
+    height: 18,
+  },
+  bracketTL: {
+    top: 12,
+    left: 12,
+    borderTopWidth: 2,
+    borderLeftWidth: 2,
+    borderTopLeftRadius: 5,
+  },
+  bracketTR: {
+    top: 12,
+    right: 12,
+    borderTopWidth: 2,
+    borderRightWidth: 2,
+    borderTopRightRadius: 5,
+  },
+  bracketBL: {
+    bottom: 12,
+    left: 12,
+    borderBottomWidth: 2,
+    borderLeftWidth: 2,
+    borderBottomLeftRadius: 5,
+  },
+  bracketBR: {
+    bottom: 12,
+    right: 12,
+    borderBottomWidth: 2,
+    borderRightWidth: 2,
+    borderBottomRightRadius: 5,
+  },
+});

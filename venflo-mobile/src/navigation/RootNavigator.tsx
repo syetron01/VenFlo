@@ -3,8 +3,9 @@ import { DefaultTheme, NavigationContainer, useNavigationContainerRef } from '@r
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { ActivityIndicator, View } from 'react-native';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
-import { fetchProfile, logout, setBootstrapped } from '../store/authSlice';
-import { getToken, setTokenProvider, setUnauthorizedHandler } from '../api/client';
+import { clearAccountBlocked, fetchProfile, logout, setAccountBlocked, setBootstrapped } from '../store/authSlice';
+import { getToken, setAccountBlockedHandler, setTokenProvider, setUnauthorizedHandler } from '../api/client';
+import AccountBlockedModal from '../components/AccountBlockedModal';
 import { getFreshFirebaseToken } from '../config/firebase';
 import { LANDSCAPE_ROUTES, lockPortrait } from '../utils/orientation';
 import { useTheme } from '../theme/ThemeProvider';
@@ -33,14 +34,18 @@ const linking = {
 
 export default function RootNavigator() {
   const dispatch = useAppDispatch();
-  const { isAuthenticated, bootstrapped } = useAppSelector((state) => state.auth);
+  const { isAuthenticated, bootstrapped, blockedInfo } = useAppSelector((state) => state.auth);
   const { palette } = useTheme();
   const navigationRef = useNavigationContainerRef();
 
   useEffect(() => {
     setTokenProvider(getFreshFirebaseToken);
     setUnauthorizedHandler(() => dispatch(logout()));
-    return () => setTokenProvider(null);
+    setAccountBlockedHandler((info) => dispatch(setAccountBlocked(info)));
+    return () => {
+      setTokenProvider(null);
+      setAccountBlockedHandler(null);
+    };
   }, [dispatch]);
 
   useEffect(() => {
@@ -97,6 +102,14 @@ export default function RootNavigator() {
         )}
         <Stack.Screen name="ShareViewer" component={ShareViewerScreen} />
       </Stack.Navigator>
+      <AccountBlockedModal
+        blockedInfo={blockedInfo}
+        mode="session"
+        onConfirm={() => {
+          dispatch(clearAccountBlocked());
+          dispatch(logout());
+        }}
+      />
     </NavigationContainer>
   );
 }

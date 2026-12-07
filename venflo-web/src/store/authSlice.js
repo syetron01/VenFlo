@@ -103,7 +103,7 @@ export const verify2FA = createAsyncThunk(
 
 export const registerUser = createAsyncThunk(
   'auth/registerUser',
-  async ({ firstName, lastName, email, password = '' }, { rejectWithValue }) => {
+  async ({ firstName, lastName, email, password = '', termsVersion = null }, { rejectWithValue }) => {
     try {
       if (isFirebaseConfigured) {
         const displayName = `${firstName} ${lastName}`.trim();
@@ -115,6 +115,7 @@ export const registerUser = createAsyncThunk(
             email,
             firebase_uid: fbUser.uid,
             idToken,
+            termsVersion,
           });
           setToken(idToken, { remember: true, mode: 'firebase' });
           return user;
@@ -125,7 +126,7 @@ export const registerUser = createAsyncThunk(
       }
       // Dev mode: generate a deterministic Firebase UID client-side.
       const firebase_uid = `dev-uid-${Date.now()}`;
-      const user = await authApi.register({ firstName, lastName, email, firebase_uid });
+      const user = await authApi.register({ firstName, lastName, email, firebase_uid, termsVersion });
       setToken(firebase_uid, { remember: true, mode: 'session' });
       return user;
     } catch (err) {

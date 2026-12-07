@@ -1,8 +1,11 @@
+import { useState } from 'react';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
+import LegalModal from '../../components/LegalModal';
 
 export default function AccountBlockedModal({ blockedInfo, onConfirm, mode = 'session' }) {
   const dtPrefs = useDateTimePrefs();
+  const [showTerms, setShowTerms] = useState(false);
 
   if (!blockedInfo) return null;
 
@@ -113,12 +116,21 @@ export default function AccountBlockedModal({ blockedInfo, onConfirm, mode = 'se
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-venflo-border px-6 py-4">
-          <a
-            href={appealHref}
-            className="inline-flex items-center rounded-lg border border-venflo-border bg-white px-3.5 py-2 text-[12px] font-semibold !text-[#0F2864] no-underline transition-colors hover:bg-venflo-blue-tint"
-          >
-            Request Review
-          </a>
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={appealHref}
+              className="inline-flex items-center rounded-lg border border-venflo-border bg-white px-3.5 py-2 text-[12px] font-semibold !text-[#0F2864] no-underline transition-colors hover:bg-venflo-blue-tint"
+            >
+              Request Review
+            </a>
+            <button
+              type="button"
+              onClick={() => setShowTerms(true)}
+              className="inline-flex items-center rounded-lg border border-venflo-border bg-white px-3 py-2 text-[12px] font-semibold text-venflo-text-soft transition-colors hover:bg-venflo-gray-50 hover:text-venflo-blue-dark"
+            >
+              Terms &amp; Conditions
+            </button>
+          </div>
           <button
             type="button"
             onClick={onConfirm}
@@ -128,6 +140,7 @@ export default function AccountBlockedModal({ blockedInfo, onConfirm, mode = 'se
           </button>
         </div>
       </div>
+      {showTerms && <LegalModal doc="terms" onClose={() => setShowTerms(false)} />}
     </div>
   );
 }

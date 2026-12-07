@@ -465,11 +465,16 @@ async def update_user(
                 detail_parts.append("Duration: Permanent")
             detail_parts.append(f"Reason: {user.User_BlockReason}")
         elif body.User_Status == "active":
+            from app.moderation.service import clear_active_strikes
+
             user.User_BlockReason = None
             user.User_BlockNotes = None
             user.User_BlockedAt = None
             user.User_BlockedUntil = None
             user.User_BlockedBy = None
+            cleared_count = await clear_active_strikes(db, user.User_ID, cleared_by=current_user.User_ID)
+            if cleared_count:
+                detail_parts.append(f"Cleared {cleared_count} active strike(s)")
             if body.unblock_reason and body.unblock_reason.strip():
                 detail_parts.append(f"Note: {body.unblock_reason.strip()[:500]}")
 
@@ -566,9 +571,24 @@ async def create_user(
               source=current_user.User_ID, subject=user.User_ID)
     await db.commit()
     await db.refresh(user)
-    if just_blocked:
-        await rules_watchers.notify_account_blocked(user.User_ID, build_blocked_payload(user))
     return _user_to_response(user)
+
+
+@router.get("/users/{user_id}/strikes")
+async def get_user_strikes(
+    user_id: int,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return moderation strike history and active strike count for a user."""
+    from app.moderation.service import count_active_strikes, list_user_strikes
+
+    exists = await db.execute(select(User.User_ID).where(User.User_ID == user_id))
+    if exists.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    strikes = await list_user_strikes(db, user_id)
+    active_count = await count_active_strikes(db, user_id)
+    return {"user_id": user_id, "active_strikes": active_count, "strikes": strikes}
 
 
 # ========================================================================
@@ -1122,6 +1142,8 @@ def _user_to_response(u: User) -> dict:
         "User_BlockNotes": getattr(u, "User_BlockNotes", None),
         "User_BlockedAt": u.User_BlockedAt.isoformat() if getattr(u, "User_BlockedAt", None) else None,
         "User_BlockedUntil": u.User_BlockedUntil.isoformat() if getattr(u, "User_BlockedUntil", None) else None,
+        "User_TermsVersion": getattr(u, "User_TermsVersion", None),
+        "User_TermsAcceptedAt": u.User_TermsAcceptedAt.isoformat() if getattr(u, "User_TermsAcceptedAt", None) else None,
         "User_2FAEnabled": u.User_2FAEnabled,
         "User_Avatar": u.User_Avatar,
         "User_CreatedAt": u.User_CreatedAt.isoformat() if u.User_CreatedAt else None,

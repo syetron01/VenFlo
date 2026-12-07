@@ -90,7 +90,7 @@ async def write_system_log_standalone(
 ) -> None:
     """Persist a system log entry in an independent best-effort session."""
     try:
-        from app.database import AsyncSessionLocal
+        from database import AsyncSessionLocal
 
         async with AsyncSessionLocal() as session:
             write_log(

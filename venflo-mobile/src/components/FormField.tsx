@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { forwardRef, useState } from 'react';
 import { Pressable, TextInput, View, type TextInputProps } from 'react-native';
 import AppText from './AppText';
 import { useTheme } from '../theme/ThemeProvider';
@@ -8,24 +8,34 @@ interface FormFieldProps extends TextInputProps {
   error?: string;
 }
 
-export default function FormField({ label, error, onFocus, onBlur, secureTextEntry, ...inputProps }: FormFieldProps) {
+const FormField = forwardRef<TextInput, FormFieldProps>(function FormField(
+  { label, error, onFocus, onBlur, secureTextEntry, ...inputProps },
+  ref
+) {
   const { palette } = useTheme();
   const [focused, setFocused] = useState(false);
   const [revealed, setRevealed] = useState(false);
 
   const isPassword = Boolean(secureTextEntry);
   const borderColor = error ? '#D33B3B' : focused ? palette.blue : '#E2E5EE';
+  const backgroundColor = focused ? '#FFFFFF' : '#F8FAFC';
 
   return (
-    <View className="mb-4">
+    <View className="mb-3.5">
       <AppText variant="body-semibold" tone="soft" className="mb-1.5 text-[12px]">
         {label}
       </AppText>
       <View style={{ position: 'relative', justifyContent: 'center' }}>
         <TextInput
+          ref={ref}
           placeholderTextColor="#9AA1B2"
-          style={{ borderColor, paddingRight: isPassword ? 64 : undefined }}
-          className="rounded-xl border bg-white px-3.5 py-3 font-body text-[14px] text-venflo-text"
+          style={{
+            borderColor,
+            backgroundColor,
+            height: 48,
+            paddingRight: isPassword ? 64 : 14,
+          }}
+          className="rounded-2xl border px-3.5 font-body text-[14.5px] text-venflo-text"
           secureTextEntry={isPassword ? !revealed : false}
           onFocus={(e) => {
             setFocused(true);
@@ -58,4 +68,6 @@ export default function FormField({ label, error, onFocus, onBlur, secureTextEnt
       ) : null}
     </View>
   );
-}
+});
+
+export default FormField;

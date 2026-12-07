@@ -398,7 +398,23 @@ export default function ManageAccounts() {
           <table className="w-full text-left">
             <thead>
               <tr className="bg-[#F4F8FF] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
-                <th className="px-6 py-3 w-12">#</th>
+                <th className="pl-5 pr-2 py-3 w-10">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all accounts on page"
+                    checked={paged.length > 0 && paged.every((u) => selectedIds.includes(u.User_ID))}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        setSelectedIds((prev) => Array.from(new Set([...prev, ...paged.map((u) => u.User_ID)])));
+                      } else {
+                        const pageIds = new Set(paged.map((u) => u.User_ID));
+                        setSelectedIds((prev) => prev.filter((id) => !pageIds.has(id)));
+                      }
+                    }}
+                    className="h-4 w-4 rounded border-venflo-border text-venflo-blue focus:ring-venflo-blue"
+                  />
+                </th>
+                <th className="px-4 py-3 w-10">#</th>
                 <th className="px-6 py-3">Account</th>
                 <th className="px-6 py-3">Tier</th>
                 <th className="px-6 py-3">Status</th>
@@ -416,7 +432,16 @@ export default function ManageAccounts() {
                     className="border-t border-venflo-border transition-colors hover:bg-[#F5F9FF]"
                     style={u.User_Status === 'flagged' ? { background: '#FFFBF4' } : undefined}
                   >
-                    <td className="px-6 py-3.5 text-[12.5px] font-semibold text-venflo-text-soft tabular-nums">
+                    <td className="pl-5 pr-2 py-3.5">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${u.User_FirstName} ${u.User_LastName}`}
+                        checked={selectedIds.includes(u.User_ID)}
+                        onChange={() => toggleSelect(u.User_ID)}
+                        className="h-4 w-4 rounded border-venflo-border text-venflo-blue focus:ring-venflo-blue"
+                      />
+                    </td>
+                    <td className="px-4 py-3.5 text-[12.5px] font-semibold text-venflo-text-soft tabular-nums">
                       {rowNumber}
                     </td>
                     <td className="px-6 py-3.5">

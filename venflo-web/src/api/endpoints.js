@@ -37,10 +37,17 @@ export const authApi = {
 
 
 
-  register: ({ firstName, lastName, email, firebase_uid, idToken }) =>
+  register: ({ firstName, lastName, email, firebase_uid, idToken, termsVersion }) =>
     apiFetch('/auth/register', {
       method: 'POST',
-      body: { firebase_uid: firebase_uid ?? null, id_token: idToken ?? null, first_name: firstName, last_name: lastName, email },
+      body: {
+        firebase_uid: firebase_uid ?? null,
+        id_token: idToken ?? null,
+        first_name: firstName,
+        last_name: lastName,
+        email,
+        terms_version: termsVersion ?? null,
+      },
     }),
 
   getMe: () => apiFetch('/auth/me'),
@@ -550,4 +557,13 @@ export const shareApi = {
       method: 'POST',
       body: { passcode: passcode || null },
     }),
+};
+
+// ================================================================
+// LEGAL (Terms & Conditions, Privacy Policy)
+// ================================================================
+export const legalApi = {
+  getTerms: () => apiFetch('/legal/terms'),
+  getPrivacy: () => apiFetch('/legal/privacy'),
+  getDocuments: () => apiFetch('/legal/documents'),
 };

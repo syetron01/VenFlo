@@ -377,6 +377,9 @@ async def assistant_chat(
     db: AsyncSession = Depends(get_db),
 ):
     user_id = int(current_user.User_ID)
+    from app.moderation.quotas import check_gemini_fair_use
+
+    await check_gemini_fair_use(db, current_user)
     project = await get_owned_project(proj_id, user_id, db)
     inputs = await _load_engine_inputs(proj_id, db)
     # A project created through AI-Assisted with no Venue Type has no room yet.

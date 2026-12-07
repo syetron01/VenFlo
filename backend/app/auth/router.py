@@ -27,7 +27,9 @@ from app.auth.security import (
     accepted_time_codes, hash_admin_password, issue_challenge, issue_session,
     password_matches, read_challenge,
 )
+from app.auth.throttle import auth_throttle, block_status_throttle
 from app.config import settings
+from app.legal import CURRENT_TERMS_VERSION
 from app.system_log import client_ip_from_request, write_log
 from database import get_db
 
@@ -42,6 +44,7 @@ class RegisterBody(BaseModel):
     first_name: str
     last_name: str
     email: EmailStr
+    terms_version: str | None = None
 
 
 class LoginBody(BaseModel):
@@ -130,6 +133,8 @@ async def register(
     if existing_uid.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="Firebase account already registered")
 
+    accepted_terms_version = (body.terms_version or "").strip() or CURRENT_TERMS_VERSION
+    now_utc = datetime.now(timezone.utc)
     user = User(
         User_FirebaseUID=firebase_uid,
         User_FirstName=body.first_name.strip(),
@@ -138,7 +143,9 @@ async def register(
         User_Type="planner",
         User_Tier="free",
         User_Status="active",
-        User_LastLogin=datetime.now(timezone.utc),
+        User_TermsVersion=accepted_terms_version,
+        User_TermsAcceptedAt=now_utc,
+        User_LastLogin=now_utc,
         User_Preferences={
             "language": "en", "timezone": "Asia/Manila",
             "dateFormat": "Mon D, YYYY", "units": "metric",
@@ -165,9 +172,13 @@ class BlockStatusBody(BaseModel):
 @router.post("/block-status")
 async def get_block_status(
     body: BlockStatusBody,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ):
     """Return suspension details if the email belongs to a currently blocked account."""
+    ip = client_ip_from_request(request) or "unknown"
+    block_status_throttle.check("block-status", ip)
+    block_status_throttle.record_failure("block-status", ip)
     result = await db.execute(
         select(User).where(func.lower(User.User_Email) == str(body.email).strip().lower())
     )
@@ -316,8 +327,14 @@ async def dev_login(
         raise HTTPException(status_code=403, detail=blocked)
 
     if user.User_Type == "admin":
+        ip = client_ip_from_request(request) or "unknown"
+        email_key = user.User_Email.lower()
+        auth_throttle.check("admin-login-ip", ip)
+        auth_throttle.check("admin-login-email", email_key)
         stored_hash = parse_json(user.User_Preferences).get("admin_password_hash")
         if not password_matches(body.password, stored_hash):
+            auth_throttle.record_failure("admin-login-ip", ip)
+            auth_throttle.record_failure("admin-login-email", email_key)
             write_log(
                 db,
                 severity="warning",
@@ -328,6 +345,8 @@ async def dev_login(
             )
             await db.commit()
             raise HTTPException(status_code=401, detail="Incorrect email or password.")
+        auth_throttle.record_success("admin-login-ip", ip)
+        auth_throttle.record_success("admin-login-email", email_key)
         return DevLoginResponse(
             requires_2fa=True,
             challenge_token=issue_challenge(user.User_ID),
@@ -363,7 +382,12 @@ async def verify_time_code(
             detail="This sign-in attempt expired. Enter your password again.",
         )
 
+    ip = client_ip_from_request(request) or "unknown"
+    auth_throttle.check("admin-2fa-ip", ip)
+    auth_throttle.check("admin-2fa-user", str(user.User_ID))
     if body.code.strip() not in accepted_time_codes():
+        auth_throttle.record_failure("admin-2fa-ip", ip)
+        auth_throttle.record_failure("admin-2fa-user", str(user.User_ID))
         write_log(
             db,
             severity="warning",
@@ -378,6 +402,8 @@ async def verify_time_code(
             detail="That code is incorrect or has expired.",
         )
 
+    auth_throttle.record_success("admin-2fa-ip", ip)
+    auth_throttle.record_success("admin-2fa-user", str(user.User_ID))
     user.User_LastLogin = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(user)
@@ -632,6 +658,12 @@ def _user_to_response(user: User) -> dict:
         "User_Tier": user.User_Tier,
         "User_Company": user.User_Company,
         "User_Status": user.User_Status,
+        "User_TermsVersion": getattr(user, "User_TermsVersion", None),
+        "User_TermsAcceptedAt": (
+            user.User_TermsAcceptedAt.isoformat()
+            if getattr(user, "User_TermsAcceptedAt", None)
+            else None
+        ),
         "User_2FAEnabled": user.User_2FAEnabled,
         "User_Avatar": user.User_Avatar,
         "User_CreatedAt": user.User_CreatedAt.isoformat() if user.User_CreatedAt else None,

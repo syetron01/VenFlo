@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import LegalModal from '../../components/LegalModal';
 import { useSelector, useDispatch } from 'react-redux';
 import { Link } from 'react-router-dom';
 import { updateProfileAsync } from '../../store/authSlice';
@@ -165,10 +166,12 @@ function AvatarPickerModal({ selectedId, onSelect, onConfirm, onCancel }) {
   );
 }
 
+const EMPTY_PROJECTS = [];
+
 export default function AccountSettings() {
   const dispatch = useDispatch();
   const { currentUser } = useSelector((state) => state.auth);
-  const { projects } = useSelector((state) => state.projects);
+  const projects = useSelector((state) => state.projects?.projects) ?? EMPTY_PROJECTS;
   const isFree = currentUser?.User_Tier === 'free';
   const prefs = useDateTimePrefs();
 
@@ -203,6 +206,7 @@ export default function AccountSettings() {
   const [avatarId, setAvatarId] = useState(findPlannerAvatar(currentUser?.User_Avatar)?.id || plannerAvatars[0].id);
   const [saving, setSaving] = useState(false);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
+  const [legalDoc, setLegalDoc] = useState(null);
   const [avatarDraft, setAvatarDraft] = useState(avatarId);
 
   /* Original values for Discard */
@@ -464,6 +468,32 @@ export default function AccountSettings() {
             </dd>
           </div>
         </dl>
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-venflo-border pt-4">
+          <div className="text-[12px] text-venflo-text-soft">
+            <span className="font-semibold text-venflo-gray-900">Terms &amp; Policies</span>
+            {currentUser?.User_TermsVersion ? (
+              <span className="ml-2 font-['IBM_Plex_Mono'] text-[11px] text-venflo-text-soft">
+                Accepted {currentUser.User_TermsVersion}
+              </span>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setLegalDoc('terms')}
+              className="rounded-lg border border-venflo-border bg-white px-3 py-1.5 text-[12px] font-semibold text-venflo-blue-dark hover:bg-venflo-gray-50"
+            >
+              Terms &amp; Conditions
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalDoc('privacy')}
+              className="rounded-lg border border-venflo-border bg-white px-3 py-1.5 text-[12px] font-semibold text-venflo-text-soft hover:bg-venflo-gray-50 hover:text-venflo-blue-dark"
+            >
+              Privacy Policy
+            </button>
+          </div>
+        </div>
       </section>
 
       {/* Footer Bar */}
@@ -492,6 +522,7 @@ export default function AccountSettings() {
           onCancel={closeAvatarModal}
         />
       )}
+      {legalDoc && <LegalModal doc={legalDoc} onClose={() => setLegalDoc(null)} />}
     </div>
   );
 }

@@ -265,6 +265,14 @@ async def get_current_user(
     if blocked is not None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=blocked)
 
+    if user.User_Tier == "premium" and user.User_Type != "admin":
+        try:
+            from app.billing.expiry import reconcile_subscription_expiry
+
+            await reconcile_subscription_expiry(user, db)
+        except Exception as exc:
+            logger.debug("Subscription expiry check skipped: %s", exc)
+
     if request is not None:
         request.state.current_user = user
     from app.gemini_usage import set_gemini_user_id

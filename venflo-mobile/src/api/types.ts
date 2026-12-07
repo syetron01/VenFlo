@@ -34,11 +34,46 @@ export interface UserOut {
   User_Tier: 'free' | 'premium';
   User_Company?: string | null;
   User_Status: 'active' | 'blocked' | 'flagged';
+  User_TermsVersion?: string | null;
+  User_TermsAcceptedAt?: string | null;
   User_2FAEnabled: boolean;
   User_Avatar?: string | null;
   User_CreatedAt?: string | null;
   User_LastLogin?: string | null;
   User_Preferences: UserPreferences;
+}
+
+export interface BlockedAccountInfo {
+  code?: string;
+  message?: string;
+  reason?: string;
+  notes?: string | null;
+  blockedAt?: string | null;
+  blockedUntil?: string | null;
+  isPermanent?: boolean;
+}
+
+export interface LegalSection {
+  heading: string;
+  body: string;
+}
+
+export interface LegalDocument {
+  key: 'terms' | 'privacy';
+  version: string;
+  title: string;
+  updated: string;
+  appealEmail?: string;
+  intro: string;
+  sections: LegalSection[];
+}
+
+export interface LegalDocumentsBundle {
+  terms_version: string;
+  privacy_version: string;
+  appeal_email: string;
+  terms: LegalDocument;
+  privacy: LegalDocument;
 }
 
 export interface Door {

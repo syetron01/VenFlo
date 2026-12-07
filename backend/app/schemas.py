@@ -33,6 +33,8 @@ class UserOut(BaseModel):
     User_Tier: str        # "free" | "premium"
     User_Company: Optional[str] = None
     User_Status: str      # "active" | "blocked" | "flagged"
+    User_TermsVersion: Optional[str] = None
+    User_TermsAcceptedAt: Optional[datetime] = None
     User_2FAEnabled: bool = False
     User_Avatar: Optional[str] = None
     User_CreatedAt: Optional[datetime] = None

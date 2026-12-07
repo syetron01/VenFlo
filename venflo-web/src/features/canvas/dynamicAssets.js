@@ -32,7 +32,7 @@ export const DYNAMIC_ASSET_SPECS = {
 };
 
 export function getDynamicAssetSpec(asset) {
-  const key = asset?.Asset_ArtworkKey;
+  const key = asset?.Asset_ArtworkKey || asset?.artwork_key;
   if (!key) return null;
   return DYNAMIC_ASSET_SPECS[key] || null;
 }

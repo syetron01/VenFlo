@@ -31,6 +31,7 @@ from app.capture.blueprint_router import router as blueprint_router
 from app.assistant.router import router as assistant_router
 from app.reports.router import router as reports_router
 from app.billing.router import router as billing_router
+from app.legal.router import router as legal_router
 from app.realtime import router as realtime_router, publish_mutation
 
 logger = logging.getLogger("venflo")
@@ -132,6 +133,7 @@ app.include_router(blueprint_router)
 app.include_router(assistant_router)
 app.include_router(reports_router)
 app.include_router(billing_router)
+app.include_router(legal_router)
 app.include_router(realtime_router)
 
 

@@ -1163,7 +1163,7 @@ export default function ConstraintAnalysis() {
                         }}>
                         {/* Rotation turns the asset about its own centre — the
                             same shape the rule engine now measures. */}
-                        <AssetFootprint asset={asset} width={w} height={h} selected={isSel}
+                        <AssetFootprint asset={asset} width={w} height={h} config={p.AsstP_Config ?? null} selected={isSel}
                           rotation={p.AsstP_Rotation || 0} showLabel={false} />
                       </Group>
                     );

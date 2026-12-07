@@ -161,7 +161,7 @@ export default function FlowSnapshotCanvas({
                   <Group key={p.AsstP_ID ?? index} x={(p.x ?? p.AsstP_X) * scale} y={(p.y ?? p.AsstP_Y) * scale} listening={false}>
                     {/* Rotation about the asset centre — what the simulation
                         engine treated as an obstacle when the run was made. */}
-                    <AssetFootprint asset={asset} width={w} height={h} muted={heatmapOn}
+                    <AssetFootprint asset={asset} width={w} height={h} config={p.AsstP_Config ?? p.config ?? null} muted={heatmapOn}
                       rotation={p.rotation ?? p.AsstP_Rotation ?? 0} showLabel={false} />
                   </Group>
                 );

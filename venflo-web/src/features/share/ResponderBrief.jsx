@@ -796,7 +796,7 @@ function PlanCanvas({ venue, exits, layout }) {
                     {/* Turned about its centre, as the planner drew it — a
                         viewer reading the plan needs the same shape. */}
                     <AssetFootprint asset={{ ...p, artwork_image: layout.artwork?.[p.asset_id] }} width={w} height={h}
-                      rotation={p.rotation || 0} label={p.label || p.name || ''} showLabel={labelsOn} />
+                      config={p.AsstP_Config ?? p.config ?? null} rotation={p.rotation || 0} label={p.label || p.name || ''} showLabel={labelsOn} />
                   </Group>
                 );
               })}

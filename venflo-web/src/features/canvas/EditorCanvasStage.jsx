@@ -182,7 +182,7 @@ function EditorCanvasStage({
                 />
                 <Group x={item.to[0] * scale} y={item.to[1] * scale} opacity={0.85}>
                   <Rect width={wPx} height={hPx} stroke="#0284C7" strokeWidth={2} dash={[5, 3]} cornerRadius={4} fill="rgba(2, 132, 199, 0.15)" perfectDrawEnabled={false} />
-                  <AssetSprite asset={assetDef} width={wPx} height={hPx} showLabel={false} stretchArtwork />
+                  <AssetSprite asset={assetDef} width={wPx} height={hPx} config={existing?.AsstP_Config ?? null} showLabel={false} stretchArtwork />
                 </Group>
               </Group>
             );
@@ -234,7 +234,7 @@ function EditorCanvasStage({
                     fill="rgba(2, 132, 199, 0.15)"
                     perfectDrawEnabled={false}
                   />
-                  <AssetSprite asset={assetDef} width={wPx} height={hPx} showLabel={false} stretchArtwork />
+                  <AssetSprite asset={assetDef} width={wPx} height={hPx} config={existing?.AsstP_Config ?? null} showLabel={false} stretchArtwork />
                 </Group>
               </Group>
             );

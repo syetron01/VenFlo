@@ -11,6 +11,8 @@ import PrimaryButton from '../../components/PrimaryButton';
 import AppText from '../../components/AppText';
 import Banner from '../../components/Banner';
 import AccountBlockedModal from '../../components/AccountBlockedModal';
+import { IconCheck } from '../../components/icons/Icons';
+import { useTheme } from '../../theme/ThemeProvider';
 import type { BlockedAccountInfo } from '../../api/types';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'Login'>;
@@ -25,13 +27,15 @@ const DEMO_ACCOUNTS = [
 export default function LoginScreen({ navigation }: Props) {
   const dispatch = useAppDispatch();
   const busy = useAppSelector((state) => state.auth.status) === 'loading';
+  const { palette } = useTheme();
   const passwordRef = useRef<TextInput>(null);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [remember, setRemember] = useState(false);
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
   const [serverError, setServerError] = useState('');
-  const [resetMessage, setResetMessage] = useState('');
+  const [resetStatus, setResetStatus] = useState<{ tone: 'success' | 'info' | 'error'; message: string } | null>(null);
   const [resetBusy, setResetBusy] = useState(false);
   const [loginBlockedInfo, setLoginBlockedInfo] = useState<BlockedAccountInfo | null>(null);
 
@@ -51,13 +55,13 @@ export default function LoginScreen({ navigation }: Props) {
 
   const handleSubmit = async () => {
     setServerError('');
-    setResetMessage('');
+    setResetStatus(null);
     const found = validate();
     setErrors(found);
     if (Object.keys(found).length) return;
 
     try {
-      await dispatch(loginUser({ email: email.trim(), password })).unwrap();
+      await dispatch(loginUser({ email: email.trim(), password, remember })).unwrap();
     } catch (err) {
       const blocked = (err as { blockedInfo?: BlockedAccountInfo } | null)?.blockedInfo;
       if (blocked) {
@@ -79,22 +83,31 @@ export default function LoginScreen({ navigation }: Props) {
 
   const handleResetPassword = async () => {
     setServerError('');
-    setResetMessage('');
+    setResetStatus(null);
     const target = email.trim();
     if (!target || !EMAIL_RE.test(target)) {
       setErrors((prev) => ({ ...prev, email: 'Enter your email address first.' }));
       return;
     }
     if (!isFirebaseConfigured) {
-      setResetMessage('Password reset activates when EXPO_PUBLIC_FIREBASE_* is configured.');
+      setResetStatus({
+        tone: 'info',
+        message: 'Password reset activates when EXPO_PUBLIC_FIREBASE_* is configured.',
+      });
       return;
     }
     setResetBusy(true);
     try {
       await firebaseResetPassword(target);
-      setResetMessage(`If an account exists for ${target}, a password reset link has been sent.`);
+      setResetStatus({
+        tone: 'success',
+        message: `If an account exists for ${target}, a password reset link has been sent.`,
+      });
     } catch (err) {
-      setServerError(extractError(err, 'Could not send reset email.'));
+      setResetStatus({
+        tone: 'error',
+        message: extractError(err, 'Could not send reset email.'),
+      });
     } finally {
       setResetBusy(false);
     }
@@ -103,7 +116,7 @@ export default function LoginScreen({ navigation }: Props) {
   const applyDemo = (acct: (typeof DEMO_ACCOUNTS)[number]) => {
     setErrors({});
     setServerError('');
-    setResetMessage('');
+    setResetStatus(null);
     setEmail(acct.email);
     setPassword(acct.password);
   };
@@ -117,7 +130,6 @@ export default function LoginScreen({ navigation }: Props) {
       onActionPress={() => navigation.navigate('Register')}
     >
       {serverError ? <Banner tone="error" message={serverError} onDismiss={() => setServerError('')} /> : null}
-      {resetMessage ? <Banner tone="info" message={resetMessage} onDismiss={() => setResetMessage('')} /> : null}
 
       <FormField
         label="Email"
@@ -132,10 +144,28 @@ export default function LoginScreen({ navigation }: Props) {
         onChangeText={(text) => {
           setEmail(text);
           if (serverError) setServerError('');
+          if (resetStatus) setResetStatus(null);
           if (errors.email) setErrors((prev) => ({ ...prev, email: undefined }));
         }}
         error={errors.email}
       />
+
+      {/* Password reset lives directly under the email it sends to, so the
+          planner does not have to discover it again below the password. */}
+      <PrimaryButton
+        variant="secondary"
+        label={resetBusy ? 'Sending reset link…' : 'Send reset email'}
+        busy={resetBusy}
+        onPress={handleResetPassword}
+        className="-mt-1 mb-3 h-[46px] rounded-xl"
+      />
+      {resetStatus ? (
+        <Banner
+          tone={resetStatus.tone}
+          message={resetStatus.message}
+          onDismiss={() => setResetStatus(null)}
+        />
+      ) : null}
 
       <FormField
         ref={passwordRef}
@@ -154,13 +184,33 @@ export default function LoginScreen({ navigation }: Props) {
         error={errors.password}
       />
 
-      <View className="mb-4 items-end">
-        <TouchableOpacity onPress={handleResetPassword} disabled={resetBusy} hitSlop={8}>
-          <AppText variant="body-semibold" tone="blue" className="text-[12.5px]">
-            {resetBusy ? 'Sending reset link…' : 'Forgot password?'}
-          </AppText>
-        </TouchableOpacity>
-      </View>
+      <TouchableOpacity
+        onPress={() => setRemember((value) => !value)}
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: remember }}
+        accessibilityLabel="Keep me signed in on this device"
+        activeOpacity={0.8}
+        className="mb-5 flex-row items-center"
+        style={{ gap: 10 }}
+      >
+        <View
+          style={{
+            width: 20,
+            height: 20,
+            borderRadius: 5,
+            borderWidth: remember ? 0 : 1.5,
+            borderColor: '#CBD5E1',
+            backgroundColor: remember ? palette.blue : '#FFFFFF',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          {remember ? <IconCheck size={13} color="#FFFFFF" /> : null}
+        </View>
+        <AppText className="flex-1 text-[12.5px] leading-snug" style={{ color: '#334155' }}>
+          Keep me signed in on this device
+        </AppText>
+      </TouchableOpacity>
 
       <PrimaryButton label="Log in" busy={busy} onPress={handleSubmit} className="h-[52px] rounded-2xl" />
 

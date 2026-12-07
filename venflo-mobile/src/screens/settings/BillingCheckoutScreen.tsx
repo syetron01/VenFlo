@@ -145,8 +145,14 @@ export default function BillingCheckoutScreen() {
       };
     }
     if (selectedMethod === 'gcash' || selectedMethod === 'maya') {
+      const compact = walletMobile.replace(/[\s-]+/g, '');
+      const normalizedMobile = /^9\d{9}$/.test(compact)
+        ? `+63${compact}`
+        : /^639\d{9}$/.test(compact)
+          ? `+${compact}`
+          : compact;
       return {
-        mobile_number: walletMobile.trim(),
+        mobile_number: normalizedMobile,
         account_name: walletName.trim(),
       };
     }

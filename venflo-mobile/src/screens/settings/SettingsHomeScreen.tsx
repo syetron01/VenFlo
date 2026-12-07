@@ -9,6 +9,7 @@ import AppText from '../../components/AppText';
 import LegalModal from '../../components/LegalModal';
 import PrimaryButton from '../../components/PrimaryButton';
 import {
+  IconArrowLeft,
   IconChevronRight,
   IconLogout,
   IconRefresh,
@@ -19,7 +20,7 @@ import type { IconProps } from '../../components/icons/Icons';
 import PlannerAvatar, { findPlannerAvatar } from '../../components/PlannerAvatar';
 import { useAppUpdate } from '../../utils/useAppUpdate';
 import { useTheme } from '../../theme/ThemeProvider';
-import type { SettingsStackParamList } from '../../navigation/types';
+import type { RootStackParamList, SettingsStackParamList } from '../../navigation/types';
 
 const PAGE_BG = '#F3F5FA';
 const TEXT_PRIMARY = '#0F172A';
@@ -174,20 +175,39 @@ export default function SettingsHomeScreen() {
     update.checkNow();
   };
 
+  const goBackHome = () => {
+    const parent = navigation.getParent<NavigationProp<RootStackParamList>>();
+    if (parent?.canGoBack()) {
+      parent.goBack();
+    } else {
+      parent?.navigate('App', { screen: 'HomeTab' });
+    }
+  };
+
   return (
     <SafeAreaView className="flex-1" style={{ backgroundColor: PAGE_BG }} edges={['top']}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 20 }}>
+        <TouchableOpacity
+          onPress={goBackHome}
+          accessibilityRole="button"
+          accessibilityLabel="Back to home"
+          hitSlop={8}
+          style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginLeft: -8 }}
+        >
+          <IconArrowLeft size={24} color={palette.blue} />
+        </TouchableOpacity>
+        <AppText variant="display" style={{ marginLeft: 6, fontSize: 24, color: TEXT_PRIMARY }}>
+          Settings
+        </AppText>
+      </View>
+
       <ScrollView
         className="flex-1"
-        contentContainerStyle={{ padding: 20, paddingBottom: insets.bottom + 16, gap: 14 }}
+        contentContainerStyle={{ padding: 20, paddingTop: 10, paddingBottom: insets.bottom + 16, gap: 14 }}
       >
-        <View>
-          <AppText variant="display" style={{ fontSize: 28, lineHeight: 32, color: TEXT_PRIMARY }}>
-            Settings
-          </AppText>
-          <AppText style={{ marginTop: 2, fontSize: 14, color: TEXT_SECONDARY }}>
-            Manage your profile and app preferences.
-          </AppText>
-        </View>
+        <AppText style={{ fontSize: 14, color: TEXT_SECONDARY }}>
+          Manage your profile and app preferences.
+        </AppText>
 
         <View style={[CARD_STYLE, { padding: 16 }]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>

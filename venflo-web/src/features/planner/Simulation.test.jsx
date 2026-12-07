@@ -191,6 +191,21 @@ describe('Background simulation jobs', () => {
     expect(screen.getByTitle('Play')).toBeDisabled();
   });
 
+  it('allows stopping a running simulation from the setup panel so the user can switch scenarios', async () => {
+    simulationApi.create.mockResolvedValue(runningJob);
+    simulationApi.cancelJob.mockResolvedValue({ ...runningJob, status: 'cancelling' });
+    simulationApi.job.mockResolvedValue({ ...runningJob, status: 'cancelled' });
+    renderSimulation();
+    await enterArrivalSetup();
+    fireEvent.click(screen.getByRole('button', { name: 'Run Simulation' }));
+    const scenarioSelect = screen.getByLabelText('Scenario');
+    await waitFor(() => expect(scenarioSelect).toBeDisabled());
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop simulation' }));
+    expect(await screen.findByRole('alert', {}, { timeout: 4000 })).toHaveTextContent('Simulation cancelled.');
+    expect(simulationApi.cancelJob).toHaveBeenCalledWith(14, 'job-123');
+    expect(scenarioSelect).toBeEnabled();
+  });
+
   it('reconnects to a running job after mounting without starting another calculation', async () => {
     simulationApi.latestJob.mockResolvedValue(runningJob);
     simulationApi.job.mockResolvedValue({ ...runningJob, status: 'completed', stage: 'completed', run_id: 200 });

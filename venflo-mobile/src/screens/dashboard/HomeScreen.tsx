@@ -9,7 +9,6 @@ import { fetchNotifications } from '../../store/notificationSlice';
 import AppText from '../../components/AppText';
 import EmptyState from '../../components/EmptyState';
 import PlannerAvatar from '../../components/PlannerAvatar';
-import { IconGear } from '../../components/icons/Icons';
 import { useTheme } from '../../theme/ThemeProvider';
 import type { AppTabParamList, RootStackParamList } from '../../navigation/types';
 
@@ -100,38 +99,22 @@ export default function HomeScreen() {
               {currentUser?.User_FirstName || 'there'}
             </AppText>
           </View>
-          <View className="flex-row items-center" style={{ gap: 10 }}>
-            <View
-              style={{
-                width: 52,
-                height: 52,
-                borderRadius: 26,
-                overflow: 'hidden',
-                backgroundColor: palette.blueTint,
-              }}
-            >
-              <PlannerAvatar avatarId={currentUser?.User_Avatar} size={52} />
-            </View>
-            <Pressable
-              onPress={openSettings}
-              accessibilityRole="button"
-              accessibilityLabel="Open settings"
-              hitSlop={6}
-              style={({ pressed }) => ({
-                width: 44,
-                height: 44,
-                borderRadius: 22,
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: '#FFFFFF',
-                borderWidth: 1,
-                borderColor: '#E2E5EE',
-                opacity: pressed ? 0.72 : 1,
-              })}
-            >
-              <IconGear size={22} color={palette.blue} />
-            </Pressable>
-          </View>
+          <Pressable
+            onPress={openSettings}
+            accessibilityRole="button"
+            accessibilityLabel="Open settings"
+            hitSlop={6}
+            style={({ pressed }) => ({
+              width: 52,
+              height: 52,
+              borderRadius: 26,
+              overflow: 'hidden',
+              backgroundColor: palette.blueTint,
+              opacity: pressed ? 0.72 : 1,
+            })}
+          >
+            <PlannerAvatar avatarId={currentUser?.User_Avatar} size={52} />
+          </Pressable>
         </View>
 
         <View className="rounded-[24px] p-5" style={{ backgroundColor: palette.blue }}>

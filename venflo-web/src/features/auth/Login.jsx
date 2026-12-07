@@ -30,7 +30,7 @@ const DEMO_ACCOUNTS = [
     password: 'password123',
   },
   {
-    label: 'Carlos Reyes',
+    label: 'System Admin',
     tag: 'Admin · 2FA',
     email: 'admin@venflo.com',
     password: '',

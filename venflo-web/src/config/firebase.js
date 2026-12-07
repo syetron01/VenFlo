@@ -1,14 +1,17 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAnalytics, isSupported as isAnalyticsSupported } from 'firebase/analytics';
 import {
+  EmailAuthProvider,
   browserLocalPersistence,
   browserSessionPersistence,
   createUserWithEmailAndPassword,
   getAuth,
+  reauthenticateWithCredential,
   sendPasswordResetEmail,
   setPersistence,
   signInWithEmailAndPassword,
   signOut,
+  updatePassword,
   updateProfile,
 } from 'firebase/auth';
 
@@ -70,6 +73,8 @@ export function formatFirebaseAuthError(err) {
       return 'An account with this email already exists.';
     case 'auth/weak-password':
       return 'Password must be at least 6 characters.';
+    case 'auth/requires-recent-login':
+      return 'Please sign out and sign in again before changing your password.';
     case 'auth/too-many-requests':
       return 'Too many sign-in attempts. Please wait a moment or reset your password.';
     case 'auth/operation-not-allowed':
@@ -118,6 +123,31 @@ export async function firebaseResetPassword(email) {
   try {
     await sendPasswordResetEmail(auth, email);
   } catch (err) {
+    throw new Error(formatFirebaseAuthError(err));
+  }
+}
+
+export async function firebaseChangePassword(currentPassword, newPassword) {
+  const auth = getFirebaseAuth();
+  if (!auth) throw new Error('Firebase is not configured.');
+  const user = auth.currentUser;
+  if (!user?.email) {
+    throw new Error('Your sign-in session has expired. Please sign out and sign in again.');
+  }
+  try {
+    const credential = EmailAuthProvider.credential(user.email, currentPassword);
+    await reauthenticateWithCredential(user, credential);
+    await updatePassword(user, newPassword);
+  } catch (err) {
+    const code = err?.code || '';
+    if (
+      code === 'auth/wrong-password' ||
+      code === 'auth/invalid-credential' ||
+      code === 'auth/invalid-login-credentials' ||
+      /INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD/i.test(err?.message || '')
+    ) {
+      throw new Error('Current password is incorrect.');
+    }
     throw new Error(formatFirebaseAuthError(err));
   }
 }

@@ -24,7 +24,7 @@ from app.auth.middleware import (
     verify_firebase_token,
 )
 from app.auth.security import (
-    accepted_time_codes, issue_challenge, issue_session,
+    accepted_time_codes, hash_admin_password, issue_challenge, issue_session,
     password_matches, read_challenge,
 )
 from app.config import settings
@@ -316,7 +316,8 @@ async def dev_login(
         raise HTTPException(status_code=403, detail=blocked)
 
     if user.User_Type == "admin":
-        if not password_matches(body.password):
+        stored_hash = parse_json(user.User_Preferences).get("admin_password_hash")
+        if not password_matches(body.password, stored_hash):
             write_log(
                 db,
                 severity="warning",
@@ -396,6 +397,65 @@ async def two_factor_info(current_user: User = Depends(require_admin)):
         "rule": "hour + minutes + day, 12-hour clock without AM/PM",
         "example": "3:56 on Nov 3 is 3563",
     }
+
+
+class AdminPasswordChangeBody(BaseModel):
+    current_password: str | None = None
+    new_password: str | None = None
+    firebase_updated: bool = False
+
+
+@router.post("/admin/change-password")
+async def change_admin_password(
+    body: AdminPasswordChangeBody,
+    request: Request,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Change the System Admin password (dev mode) or record audit log after Firebase update."""
+    if is_firebase_configured() and body.firebase_updated:
+        write_log(
+            db,
+            severity="warning",
+            module="Security",
+            event="System Admin password changed",
+            source=current_user.User_ID,
+            subject=current_user.User_ID,
+            ip=client_ip_from_request(request),
+        )
+        await db.commit()
+        return {"status": "ok"}
+
+    current_pw = body.current_password or ""
+    new_pw = body.new_password or ""
+    if not current_pw or not new_pw:
+        raise HTTPException(status_code=422, detail="Current and new passwords are required.")
+    if len(new_pw) < 8 or not any(c.isalpha() for c in new_pw) or not any(c.isdigit() for c in new_pw):
+        raise HTTPException(
+            status_code=422,
+            detail="New password must be at least 8 characters and include a letter and a number.",
+        )
+    if new_pw == current_pw:
+        raise HTTPException(status_code=422, detail="New password must be different from the current password.")
+
+    prefs = dict(parse_json(current_user.User_Preferences))
+    stored_hash = prefs.get("admin_password_hash")
+    if not password_matches(current_pw, stored_hash):
+        raise HTTPException(status_code=401, detail="Current password is incorrect.")
+
+    prefs["admin_password_hash"] = hash_admin_password(new_pw)
+    current_user.User_Preferences = prefs
+    write_log(
+        db,
+        severity="warning",
+        module="Security",
+        event="System Admin password changed",
+        source=current_user.User_ID,
+        subject=current_user.User_ID,
+        ip=client_ip_from_request(request),
+    )
+    await db.commit()
+    return {"status": "ok"}
 
 
 # ---- Profile ----
@@ -554,6 +614,12 @@ def parse_json(value, default=None):
         return default if default is not None else {}
 
 
+def _public_preferences(raw) -> dict:
+    prefs = dict(parse_json(raw))
+    prefs.pop("admin_password_hash", None)
+    return prefs
+
+
 def _user_to_response(user: User) -> dict:
     """Convert ORM User to dict matching mockData.js shape."""
     return {
@@ -570,5 +636,5 @@ def _user_to_response(user: User) -> dict:
         "User_Avatar": user.User_Avatar,
         "User_CreatedAt": user.User_CreatedAt.isoformat() if user.User_CreatedAt else None,
         "User_LastLogin": user.User_LastLogin.isoformat() if user.User_LastLogin else None,
-        "User_Preferences": parse_json(user.User_Preferences),
+        "User_Preferences": _public_preferences(user.User_Preferences),
     }

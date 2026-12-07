@@ -1,7 +1,31 @@
-import { expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import AdminTwoFactor from './AdminTwoFactor';
+import { authApi } from '../../api/endpoints';
+import { firebaseChangePassword } from '../../config/firebase';
+import { toast } from '../../utils/toast';
+
+vi.mock('../../config/firebase', () => ({
+  isFirebaseConfigured: true,
+  firebaseChangePassword: vi.fn(),
+}));
+
+vi.mock('../../api/endpoints', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    authApi: {
+      ...actual.authApi,
+      changeAdminPassword: vi.fn(),
+    },
+  };
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.spyOn(toast, 'success').mockImplementation(() => 'ok');
+});
 
 it('presents the challenge as a sent one-time code', () => {
   render(<AdminTwoFactor challenge signIn destination="ad•••@venflo.com" onVerified={vi.fn()} onCancel={vi.fn()} />);
@@ -38,19 +62,51 @@ it('clears the field and confirms a resend', () => {
   expect(screen.getByLabelText('Verification code')).toHaveValue('');
 });
 
-it('keeps the derivation on the signed-in admin panel only', () => {
-  const info = {
-    rule: 'hour + minutes + day, 12-hour clock without AM/PM',
-    example: '3:56 on Nov 3 is 3563',
-  };
-  render(<MemoryRouter><AdminTwoFactor info={info} /></MemoryRouter>);
+it('renders Change Admin Password form on the signed-in admin panel and validates inputs', async () => {
+  render(<MemoryRouter><AdminTwoFactor /></MemoryRouter>);
   expect(screen.getByRole('heading', { name: 'Admin sign-in security' })).toBeInTheDocument();
-  expect(screen.getByText(/hour \+ minutes \+ day/i)).toBeInTheDocument();
-  expect(screen.getByText(/ADMIN_PASSWORD/)).toBeInTheDocument();
+  expect(screen.getByText('2FA Enabled')).toBeInTheDocument();
+  expect(screen.getByText('Change Admin Password')).toBeInTheDocument();
   expect(screen.queryByLabelText('Verification code')).toBeNull();
+
+  // Empty submission
+  fireEvent.click(screen.getByRole('button', { name: 'Update Password' }));
+  expect(screen.getByRole('alert')).toHaveTextContent(/Enter your current password/i);
+
+  // Weak password
+  fireEvent.change(screen.getByLabelText('Current Password'), { target: { value: 'OldPass123!' } });
+  fireEvent.change(screen.getByLabelText('New Password'), { target: { value: 'short' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Update Password' }));
+  expect(screen.getByRole('alert')).toHaveTextContent(/at least 8 characters/i);
+
+  // Mismatch
+  fireEvent.change(screen.getByLabelText('New Password'), { target: { value: 'NewPass2026!' } });
+  fireEvent.change(screen.getByLabelText('Confirm New Password'), { target: { value: 'Different1!' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Update Password' }));
+  expect(screen.getByRole('alert')).toHaveTextContent(/do not match/i);
+  expect(authApi.changeAdminPassword).not.toHaveBeenCalled();
 });
 
-it('falls back to a generic note when the admin-only info is unavailable', () => {
+it('submits a valid password update and clears fields on success', async () => {
+  firebaseChangePassword.mockResolvedValue(undefined);
+  authApi.changeAdminPassword.mockResolvedValue({ status: 'ok' });
   render(<MemoryRouter><AdminTwoFactor /></MemoryRouter>);
-  expect(screen.getByText(/requires the server-configured password/i)).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText('Current Password'), { target: { value: 'OldPass123!' } });
+  fireEvent.change(screen.getByLabelText('New Password'), { target: { value: 'NewPass2026!' } });
+  fireEvent.change(screen.getByLabelText('Confirm New Password'), { target: { value: 'NewPass2026!' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Update Password' }));
+
+  await waitFor(() => {
+    expect(firebaseChangePassword).toHaveBeenCalledWith('OldPass123!', 'NewPass2026!');
+  });
+  await waitFor(() => {
+    expect(authApi.changeAdminPassword).toHaveBeenCalledWith({
+      firebase_updated: true,
+    });
+  });
+  expect(toast.success).toHaveBeenCalledWith('Admin password updated successfully.');
+  expect(screen.getByLabelText('Current Password')).toHaveValue('');
+  expect(screen.getByLabelText('New Password')).toHaveValue('');
+  expect(screen.getByLabelText('Confirm New Password')).toHaveValue('');
 });

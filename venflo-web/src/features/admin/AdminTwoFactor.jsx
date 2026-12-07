@@ -1,5 +1,8 @@
 import { useId, useState } from 'react';
 import { IconShield, IconCheck } from '../../components/icons/Icons';
+import { authApi } from '../../api/endpoints';
+import { firebaseChangePassword, isFirebaseConfigured } from '../../config/firebase';
+import { toast } from '../../utils/toast';
 import './adminTwoFactor.css';
 
 /**
@@ -25,9 +28,62 @@ export default function AdminTwoFactor({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPasswords, setShowPasswords] = useState(false);
+  const [pwError, setPwError] = useState('');
+  const [savingPw, setSavingPw] = useState(false);
+
   const id = useId();
   const codeId = `${id}-code`;
   const errorId = `${id}-error`;
+
+  async function handleChangePassword(event) {
+    event.preventDefault();
+    if (savingPw) return;
+    setPwError('');
+
+    if (!currentPassword) {
+      setPwError('Enter your current password.');
+      return;
+    }
+    if (newPassword.length < 8 || !/[a-zA-Z]/.test(newPassword) || !/\d/.test(newPassword)) {
+      setPwError('New password must be at least 8 characters and include a letter and a number.');
+      return;
+    }
+    if (newPassword === currentPassword) {
+      setPwError('New password must be different from your current password.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPwError('New password and confirmation do not match.');
+      return;
+    }
+
+    setSavingPw(true);
+    try {
+      if (isFirebaseConfigured) {
+        await firebaseChangePassword(currentPassword, newPassword);
+        await authApi.changeAdminPassword({ firebase_updated: true }).catch(() => {});
+      } else {
+        await authApi.changeAdminPassword({
+          current_password: currentPassword,
+          new_password: newPassword,
+          firebase_updated: false,
+        });
+      }
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      toast.success('Admin password updated successfully.');
+    } catch (err) {
+      setPwError(typeof err === 'string' ? err : err?.message || 'Could not update password.');
+    } finally {
+      setSavingPw(false);
+    }
+  }
 
   async function verify(event) {
     event.preventDefault();
@@ -59,25 +115,94 @@ export default function AdminTwoFactor({
         <header className="atf-header">
           <div className="atf-title-row">
             <IconShield size={22} />
-            <h2 id={`${id}-title`}>Admin sign-in security</h2>
+            <div>
+              <h2 id={`${id}-title`}>Admin sign-in security</h2>
+              <p className="text-[11.5px] text-venflo-text-soft mt-0.5 mb-0">
+                Two-factor authentication active · Password + one-time verification code at every sign-in
+              </p>
+            </div>
           </div>
-          <span className="atf-badge">Enabled</span>
+          <span className="atf-badge">2FA Enabled</span>
         </header>
-        <div className="atf-overview">
-          <div>
-            <p className="atf-state">Password + one-time code</p>
-            <h3>Two checks at every admin sign-in</h3>
-            <p>
-              The admin account requires the server-configured password, then a
-              one-time code.
-              {info ? <> The code is {info.rule}. {info.example}.</> : null}
-            </p>
-            <p className="atf-aside-title">
-              The password is set with the <code>ADMIN_PASSWORD</code> environment
-              variable on the server. Change it there and redeploy.
-            </p>
+
+        <form onSubmit={handleChangePassword} noValidate className="p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-[14px] font-bold text-venflo-blue-dark">Change Admin Password</p>
+              <p className="text-[11.5px] text-venflo-text-soft mt-0.5">
+                Use at least 8 characters with a mix of letters and numbers.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowPasswords((v) => !v)}
+              className="text-[11.5px] font-semibold text-venflo-blue hover:underline"
+            >
+              {showPasswords ? 'Hide passwords' : 'Show passwords'}
+            </button>
           </div>
-        </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label htmlFor={`${id}-cur-pw`} className="block text-[11px] font-bold uppercase tracking-wider text-venflo-text-soft mb-1.5">
+                Current Password
+              </label>
+              <input
+                id={`${id}-cur-pw`}
+                type={showPasswords ? 'text' : 'password'}
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(e) => { setCurrentPassword(e.target.value); setPwError(''); }}
+                placeholder="Enter current password"
+                className="w-full px-3.5 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/20 text-venflo-gray-900"
+              />
+            </div>
+            <div>
+              <label htmlFor={`${id}-new-pw`} className="block text-[11px] font-bold uppercase tracking-wider text-venflo-text-soft mb-1.5">
+                New Password
+              </label>
+              <input
+                id={`${id}-new-pw`}
+                type={showPasswords ? 'text' : 'password'}
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={(e) => { setNewPassword(e.target.value); setPwError(''); }}
+                placeholder="At least 8 chars"
+                className="w-full px-3.5 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/20 text-venflo-gray-900"
+              />
+            </div>
+            <div>
+              <label htmlFor={`${id}-cfm-pw`} className="block text-[11px] font-bold uppercase tracking-wider text-venflo-text-soft mb-1.5">
+                Confirm New Password
+              </label>
+              <input
+                id={`${id}-cfm-pw`}
+                type={showPasswords ? 'text' : 'password'}
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => { setConfirmPassword(e.target.value); setPwError(''); }}
+                placeholder="Re-enter new password"
+                className="w-full px-3.5 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/20 text-venflo-gray-900"
+              />
+            </div>
+          </div>
+
+          {pwError && (
+            <p role="alert" className="text-[12px] font-semibold text-venflo-red">
+              {pwError}
+            </p>
+          )}
+
+          <div className="flex justify-end border-t border-venflo-border pt-4">
+            <button
+              type="submit"
+              disabled={savingPw}
+              className="px-5 py-2 bg-venflo-blue text-white rounded-lg text-[12.5px] font-bold hover:bg-venflo-blue-light transition-colors disabled:opacity-50"
+            >
+              {savingPw ? 'Updating…' : 'Update Password'}
+            </button>
+          </div>
+        </form>
       </section>
     );
   }

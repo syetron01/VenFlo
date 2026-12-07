@@ -46,6 +46,8 @@ export default function ManageAccounts() {
   const [selectedIds, setSelectedIds] = useState([]);
   const [page, setPage] = useState(1);
   const [auditUser, setAuditUser] = useState(null);
+  const [auditFilter, setAuditFilter] = useState('all');
+  const [auditSearch, setAuditSearch] = useState('');
   const [blockTargets, setBlockTargets] = useState([]);
   const [blockDuration, setBlockDuration] = useState('168');
   const [customDays, setCustomDays] = useState('14');
@@ -284,8 +286,16 @@ export default function ManageAccounts() {
      global log list, so admin actions on this account are included. */
   const openAudit = (u) => {
     setAuditUser(u);
+    setAuditFilter('all');
+    setAuditSearch('');
     dispatch(fetchUserLogs(u.User_ID));
     dispatch(fetchUserGeminiUsage(u.User_ID));
+  };
+
+  const refreshAudit = () => {
+    if (!auditUser) return;
+    dispatch(fetchUserLogs(auditUser.User_ID));
+    dispatch(fetchUserGeminiUsage(auditUser.User_ID));
   };
 
   return (
@@ -802,170 +812,363 @@ export default function ManageAccounts() {
       )}
 
       {/* Audit Trail modal */}
-      {auditUser && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: 'rgba(14,23,64,0.55)' }}
-          onClick={() => setAuditUser(null)}
-        >
+      {auditUser && (() => {
+        const currentAuditUser = users.find((u) => u.User_ID === auditUser.User_ID) || auditUser;
+        const isBlocked = currentAuditUser.User_Status === 'blocked';
+        const isFlagged = currentAuditUser.User_Status === 'flagged';
+        const isPremium = currentAuditUser.User_Tier === 'premium';
+
+        const classifyLog = (log) => {
+          const mod = (log.SysL_Module || '').toLowerCase();
+          if (
+            mod.includes('security') ||
+            mod.includes('manage accounts') ||
+            mod.includes('admin') ||
+            log.SysL_Severity === 'critical' ||
+            log.SysL_Severity === 'error'
+          ) {
+            return 'security';
+          }
+          if (mod.includes('project') || mod.includes('capture') || mod.includes('simulation') || mod.includes('gemini')) {
+            return 'projects';
+          }
+          return 'account';
+        };
+
+        const counts = {
+          all: userLogs.length,
+          security: userLogs.filter((l) => classifyLog(l) === 'security').length,
+          projects: userLogs.filter((l) => classifyLog(l) === 'projects').length,
+          account: userLogs.filter((l) => classifyLog(l) === 'account').length,
+        };
+
+        const q = auditSearch.trim().toLowerCase();
+        const filteredAuditLogs = userLogs.filter((log) => {
+          if (auditFilter !== 'all' && classifyLog(log) !== auditFilter) return false;
+          if (!q) return true;
+          return [log.SysL_Event, log.SysL_Detail, log.SysL_Module, log.SysL_IP]
+            .some((field) => field && String(field).toLowerCase().includes(q));
+        });
+
+        const hasGeminiUsage =
+          Number(userGeminiUsage?.allTime?.requests || 0) > 0 ||
+          Number(userGeminiUsage?.allTime?.totalTokens || 0) > 0;
+
+        return (
           <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="audit-trail-modal-title"
-            className="bg-white rounded-xl w-full max-w-[480px] max-h-[80vh] overflow-auto"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4"
+            style={{ background: 'rgba(14,23,64,0.55)' }}
+            onClick={() => setAuditUser(null)}
           >
-            <div className="p-5 border-b border-venflo-border flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-venflo-navy-tint text-venflo-blue flex items-center justify-center text-[13px] font-bold flex-shrink-0">
-                {getInitials(auditUser)}
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="audit-trail-modal-title"
+              className="flex w-full max-w-[680px] max-h-[85vh] flex-col overflow-hidden rounded-xl bg-white shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header with account identity, badges, and quick moderation */}
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-venflo-border p-5">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full bg-venflo-navy-tint text-[14px] font-bold text-venflo-blue">
+                    {getInitials(currentAuditUser)}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 id="audit-trail-modal-title" className="truncate text-[15.5px] font-bold text-venflo-gray-900">
+                        {currentAuditUser.User_FirstName} {currentAuditUser.User_LastName}
+                      </h3>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                          isBlocked
+                            ? 'bg-venflo-red-tint text-venflo-red'
+                            : isFlagged
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-venflo-green-tint text-venflo-green'
+                        }`}
+                      >
+                        {currentAuditUser.User_Status}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                          isPremium
+                            ? 'bg-venflo-navy-tint text-venflo-blue'
+                            : 'bg-venflo-gray-100 text-venflo-gray-700'
+                        }`}
+                      >
+                        {isPremium ? 'Premium' : 'Free'}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 truncate text-[12px] text-venflo-text-soft">
+                      {currentAuditUser.User_Email}
+                    </p>
+                    <p className="mt-1 text-[11px] text-venflo-text-soft">
+                      Joined {currentAuditUser.User_CreatedAt ? formatDate(currentAuditUser.User_CreatedAt, dtPrefs) : '—'}
+                      {' · '}
+                      Last login {currentAuditUser.User_LastLogin ? formatDate(currentAuditUser.User_LastLogin, dtPrefs) : '—'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  {isFlagged && (
+                    <button
+                      type="button"
+                      onClick={() => handleUpdateUser(currentAuditUser.User_ID, { User_Status: 'active' }, 'Account approved.')}
+                      className="rounded-lg bg-venflo-green-tint px-3 py-1.5 text-[11.5px] font-bold text-venflo-green hover:underline"
+                    >
+                      Approve
+                    </button>
+                  )}
+                  {isBlocked ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuditUser(null);
+                        openUnblockModal(currentAuditUser);
+                      }}
+                      className="rounded-lg bg-venflo-green-tint px-3 py-1.5 text-[11.5px] font-bold text-venflo-green hover:underline"
+                    >
+                      Unblock
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuditUser(null);
+                        openBlockModal(currentAuditUser);
+                      }}
+                      className="rounded-lg bg-venflo-red-tint px-3 py-1.5 text-[11.5px] font-bold text-venflo-red hover:underline"
+                    >
+                      Block
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Close audit trail"
+                    onClick={() => setAuditUser(null)}
+                    className="ml-1 rounded-md p-1 text-venflo-text-soft hover:bg-venflo-gray-100 hover:text-venflo-gray-900"
+                  >
+                    ✕
+                  </button>
+                </div>
               </div>
-              <div className="flex-1 min-w-0">
-                <h3 id="audit-trail-modal-title" className="text-[15px] font-bold text-venflo-gray-900 truncate">
-                  {auditUser.User_FirstName} {auditUser.User_LastName}
-                </h3>
-                <p className="text-[11.5px] text-venflo-text-soft truncate">{auditUser.User_Email}</p>
-              </div>
-              <button
-                type="button"
-                aria-label="Close audit trail"
-                onClick={() => setAuditUser(null)}
-                className="text-venflo-text-soft hover:text-venflo-gray-900"
-              >
-                ✕
-              </button>
-            </div>
-            <div className="p-5 space-y-4">
-              {/* Gemini API usage consumed by this user */}
-              <div className="rounded-xl border border-venflo-border bg-venflo-gray-50/70 p-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="font-['IBM_Plex_Mono'] text-[10px] font-semibold uppercase tracking-[0.06em] text-venflo-gray-700">
-                    Gemini API Consumption
-                  </p>
-                  {userGeminiUsage?.lastCallAt && (
-                    <span className="text-[11px] text-venflo-text-soft">
-                      Last call {formatDateTime(userGeminiUsage.lastCallAt, dtPrefs)}
+
+              {/* Scrollable body */}
+              <div className="flex-1 space-y-4 overflow-y-auto p-5">
+                {/* Active suspension summary if blocked */}
+                {isBlocked && (
+                  <div className="rounded-xl border border-venflo-red/25 bg-venflo-red-tint/60 p-3.5 text-[12px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-bold text-venflo-red">
+                      <span>Account Suspended</span>
+                      <span className="text-[11px] font-semibold">
+                        {currentAuditUser.User_BlockedUntil
+                          ? `Until ${formatDateTime(currentAuditUser.User_BlockedUntil, dtPrefs)}`
+                          : 'Permanent suspension'}
+                      </span>
+                    </div>
+                    {currentAuditUser.User_BlockReason && (
+                      <p className="mt-1 text-venflo-gray-900">
+                        <span className="font-semibold">Reason:</span> {currentAuditUser.User_BlockReason}
+                      </p>
+                    )}
+                    {currentAuditUser.User_BlockNotes && (
+                      <p className="mt-0.5 text-venflo-text-soft">{currentAuditUser.User_BlockNotes}</p>
+                    )}
+                  </div>
+                )}
+
+                {/* Compact Gemini API Consumption summary */}
+                <div className="rounded-xl border border-venflo-border bg-venflo-gray-50/70 px-3.5 py-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="font-['IBM_Plex_Mono'] text-[10px] font-semibold uppercase tracking-[0.06em] text-venflo-gray-700">
+                      Gemini API Consumption
                     </span>
+                    {userGeminiUsageStatus === 'loading' ? (
+                      <span className="text-[11.5px] text-venflo-text-soft">Loading usage…</span>
+                    ) : userGeminiUsageStatus === 'failed' ? (
+                      <span className="text-[11.5px] text-venflo-red">Could not load usage</span>
+                    ) : userGeminiUsage ? (
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] tabular-nums">
+                        <span>
+                          <strong className="text-venflo-blue-dark">{Number(userGeminiUsage.today?.requests || 0).toLocaleString()} req</strong>{' '}
+                          <span className="text-venflo-text-soft">today ({Number(userGeminiUsage.today?.totalTokens || 0).toLocaleString()} tok)</span>
+                        </span>
+                        <span>
+                          <strong className="text-venflo-blue-dark">{Number(userGeminiUsage.month?.requests || 0).toLocaleString()} req</strong>{' '}
+                          <span className="text-venflo-text-soft">month</span>
+                        </span>
+                        <span>
+                          <strong className="text-venflo-blue-dark">{Number(userGeminiUsage.allTime?.requests || 0).toLocaleString()} req</strong>{' '}
+                          <span className="text-venflo-text-soft">all-time ({Number(userGeminiUsage.allTime?.totalTokens || 0).toLocaleString()} tok)</span>
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="text-[11.5px] text-venflo-text-soft">No usage recorded</span>
+                    )}
+                  </div>
+                  {hasGeminiUsage && (userGeminiUsage?.byFeature || []).length > 0 && (
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-venflo-border/70 pt-2">
+                      {userGeminiUsage.byFeature.map((f) => (
+                        <span
+                          key={f.feature}
+                          className="rounded-md border border-venflo-border bg-white px-2 py-0.5 text-[10.5px] font-medium text-venflo-gray-700"
+                        >
+                          {f.feature}: {Number(f.requests || 0).toLocaleString()} req ({Number(f.totalTokens || 0).toLocaleString()} tok)
+                        </span>
+                      ))}
+                      {userGeminiUsage?.lastCallAt && (
+                        <span className="ml-auto text-[10.5px] text-venflo-text-soft">
+                          Last call {formatDateTime(userGeminiUsage.lastCallAt, dtPrefs)}
+                        </span>
+                      )}
+                    </div>
                   )}
                 </div>
 
-                {userGeminiUsageStatus === 'loading' ? (
-                  <p className="mt-2 text-[12px] text-venflo-text-soft">Loading Gemini usage…</p>
-                ) : userGeminiUsageStatus === 'failed' ? (
-                  <p className="mt-2 text-[12px] text-venflo-red">Could not load Gemini usage.</p>
-                ) : userGeminiUsage ? (
-                  <div className="mt-2.5 space-y-2.5">
-                    <div className="grid grid-cols-3 gap-2">
-                      <div className="rounded-lg border border-venflo-border bg-white px-2.5 py-2">
-                        <p className="text-[10.5px] text-venflo-text-soft">Today</p>
-                        <p className="mt-0.5 text-[14px] font-bold tabular-nums text-venflo-blue-dark">
-                          {Number(userGeminiUsage.today?.requests || 0).toLocaleString()} req
-                        </p>
-                        <p className="text-[10.5px] tabular-nums text-venflo-text-soft">
-                          {Number(userGeminiUsage.today?.totalTokens || 0).toLocaleString()} tok
-                        </p>
-                      </div>
-                      <div className="rounded-lg border border-venflo-border bg-white px-2.5 py-2">
-                        <p className="text-[10.5px] text-venflo-text-soft">This Month</p>
-                        <p className="mt-0.5 text-[14px] font-bold tabular-nums text-venflo-blue-dark">
-                          {Number(userGeminiUsage.month?.requests || 0).toLocaleString()} req
-                        </p>
-                        <p className="text-[10.5px] tabular-nums text-venflo-text-soft">
-                          {Number(userGeminiUsage.month?.totalTokens || 0).toLocaleString()} tok
-                        </p>
-                      </div>
-                      <div className="rounded-lg border border-venflo-border bg-white px-2.5 py-2">
-                        <p className="text-[10.5px] text-venflo-text-soft">All-Time</p>
-                        <p className="mt-0.5 text-[14px] font-bold tabular-nums text-venflo-blue-dark">
-                          {Number(userGeminiUsage.allTime?.requests || 0).toLocaleString()} req
-                        </p>
-                        <p className="text-[10.5px] tabular-nums text-venflo-text-soft">
-                          {Number(userGeminiUsage.allTime?.totalTokens || 0).toLocaleString()} tok
-                        </p>
-                      </div>
-                    </div>
+                {/* Activity filter & search toolbar */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filter audit events">
+                    {[
+                      { key: 'all', label: `All (${counts.all})` },
+                      { key: 'security', label: `Security & Admin (${counts.security})` },
+                      { key: 'projects', label: `Projects (${counts.projects})` },
+                      { key: 'account', label: `Account (${counts.account})` },
+                    ].map((tab) => (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={auditFilter === tab.key}
+                        onClick={() => setAuditFilter(tab.key)}
+                        className={`rounded-lg px-2.5 py-1 text-[11.5px] font-semibold transition-colors ${
+                          auditFilter === tab.key
+                            ? 'bg-venflo-blue text-white'
+                            : 'border border-venflo-border bg-white text-venflo-text-soft hover:text-venflo-gray-900'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="search"
+                    value={auditSearch}
+                    onChange={(e) => setAuditSearch(e.target.value)}
+                    placeholder="Filter events or details…"
+                    aria-label="Filter audit events"
+                    className="w-full sm:w-52 rounded-lg border border-venflo-border px-3 py-1.5 text-[12px] outline-none focus:border-venflo-blue"
+                  />
+                </div>
 
-                    {(userGeminiUsage.byFeature || []).length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {userGeminiUsage.byFeature.map((f) => (
+                {/* Timeline */}
+                {userLogsStatus === 'loading' ? (
+                  <p className="py-8 text-center text-[12.5px] text-venflo-text-soft">Loading the audit trail…</p>
+                ) : userLogsStatus === 'failed' ? (
+                  <p role="alert" className="rounded-lg border border-venflo-red/30 bg-venflo-red-tint p-3 text-[12px] text-venflo-red">
+                    Could not load the audit trail. Try refreshing.
+                  </p>
+                ) : filteredAuditLogs.length > 0 ? (
+                  <div className="relative space-y-3 pl-5 before:absolute before:left-[5px] before:top-2 before:bottom-2 before:w-px before:bg-venflo-border">
+                    {filteredAuditLogs.map((log) => {
+                      const isCrit = log.SysL_Severity === 'critical' || log.SysL_Severity === 'error';
+                      const isWarn = log.SysL_Severity === 'warning';
+                      return (
+                        <div key={log.SysL_ID} className="relative rounded-lg border border-venflo-border bg-white px-3.5 py-2.5">
                           <span
-                            key={f.feature}
-                            className="rounded-md border border-venflo-border bg-white px-2 py-0.5 text-[11px] font-medium text-venflo-gray-700"
-                          >
-                            {f.feature}: {Number(f.requests || 0).toLocaleString()} req ({Number(f.totalTokens || 0).toLocaleString()} tok)
-                          </span>
-                        ))}
-                      </div>
-                    )}
+                            aria-hidden="true"
+                            className={`absolute -left-5 top-3.5 h-2.5 w-2.5 rounded-full ring-2 ring-white ${
+                              isCrit ? 'bg-venflo-red' : isWarn ? 'bg-venflo-accent' : 'bg-venflo-green'
+                            }`}
+                          />
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-[13px] font-semibold text-venflo-gray-900">{log.SysL_Event}</p>
+                            <div className="flex items-center gap-1.5">
+                              {log.SysL_Module && (
+                                <span className="rounded-md bg-venflo-gray-100 px-2 py-0.5 text-[10px] font-semibold text-venflo-gray-700">
+                                  {log.SysL_Module}
+                                </span>
+                              )}
+                              {(isCrit || isWarn) && (
+                                <span
+                                  className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                    isCrit ? 'bg-venflo-red-tint text-venflo-red' : 'bg-amber-100 text-amber-800'
+                                  }`}
+                                >
+                                  {log.SysL_Severity}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          {log.SysL_Detail && (
+                            <p className="mt-1 text-[12px] leading-relaxed text-venflo-gray-700">{log.SysL_Detail}</p>
+                          )}
+                          <p className="mt-1 text-[11px] text-venflo-text-soft">
+                            {formatDateTime(log.SysL_CreatedAt, dtPrefs)}
+                            {log.SysL_IP ? ` · IP ${log.SysL_IP}` : ''}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : userLogs.length > 0 ? (
+                  <div className="rounded-xl border border-dashed border-venflo-border py-8 text-center">
+                    <p className="text-[12.5px] text-venflo-text-soft">No audit events match your filter.</p>
+                    <button
+                      type="button"
+                      onClick={() => { setAuditFilter('all'); setAuditSearch(''); }}
+                      className="mt-1.5 text-[12px] font-semibold text-venflo-blue hover:underline"
+                    >
+                      Clear filters
+                    </button>
                   </div>
                 ) : (
-                  <p className="mt-2 text-[12px] text-venflo-text-soft">No Gemini API usage recorded.</p>
+                  <div className="relative space-y-3 pl-5 before:absolute before:left-[5px] before:top-2 before:bottom-2 before:w-px before:bg-venflo-border">
+                    <div className="relative rounded-lg border border-venflo-border bg-white px-3.5 py-2.5">
+                      <span className="absolute -left-5 top-3.5 h-2.5 w-2.5 rounded-full bg-venflo-green ring-2 ring-white" />
+                      <p className="text-[13px] font-semibold text-venflo-gray-900">
+                        Status: {currentAuditUser.User_Status === 'active' ? 'Active' : currentAuditUser.User_Status}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-venflo-text-soft">Current account state</p>
+                    </div>
+                    <div className="relative rounded-lg border border-venflo-border bg-white px-3.5 py-2.5">
+                      <span className="absolute -left-5 top-3.5 h-2.5 w-2.5 rounded-full bg-venflo-blue ring-2 ring-white" />
+                      <p className="text-[13px] font-semibold text-venflo-gray-900">Account created</p>
+                      <p className="mt-0.5 text-[11px] text-venflo-text-soft">
+                        {currentAuditUser.User_CreatedAt ? formatDate(currentAuditUser.User_CreatedAt, dtPrefs) : '—'}
+                      </p>
+                    </div>
+                  </div>
                 )}
               </div>
 
-              {userLogsStatus === 'loading' ? (
-                <p className="py-6 text-center text-[12.5px] text-venflo-text-soft">Loading the audit trail…</p>
-              ) : userLogs.length > 0 ? (
-                userLogs.map((log) => (
-                  <div key={log.SysL_ID} className="flex gap-3">
-                    <span
-                      className={`w-2.5 h-2.5 rounded-full mt-1 flex-shrink-0 ${
-                        log.SysL_Severity === 'critical' || log.SysL_Severity === 'error'
-                          ? 'bg-venflo-red'
-                          : log.SysL_Severity === 'warning'
-                            ? 'bg-venflo-accent'
-                            : 'bg-venflo-green'
-                      }`}
-                    />
-                    <div className="min-w-0">
-                      <p className="text-[13px] text-venflo-gray-900">{log.SysL_Event}</p>
-                      {log.SysL_Detail && (
-                        <p className="text-[11.5px] text-venflo-gray-700 mt-0.5">{log.SysL_Detail}</p>
-                      )}
-                      <p className="text-[11px] text-venflo-text-soft mt-0.5">
-                        {formatDateTime(log.SysL_CreatedAt, dtPrefs)} · {log.SysL_Module}
-                        {log.SysL_IP ? ` · ${log.SysL_IP}` : ''}
-                      </p>
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <>
-                  {userLogsStatus === 'failed' && (
-                    <p className="text-[11.5px] text-venflo-red">Could not load the audit trail.</p>
-                  )}
-                  <div className="flex gap-3">
-                    <span className="w-2.5 h-2.5 rounded-full bg-venflo-green mt-1 flex-shrink-0" />
-                    <div>
-                      <p className="text-[13px] text-venflo-gray-900">
-                        Status: {auditUser.User_Status === 'active' ? 'Active' : auditUser.User_Status}
-                      </p>
-                      <p className="text-[11px] text-venflo-text-soft mt-0.5">Current account state</p>
-                    </div>
-                  </div>
-                  <div className="flex gap-3">
-                    <span className="w-2.5 h-2.5 rounded-full bg-venflo-blue mt-1 flex-shrink-0" />
-                    <div>
-                      <p className="text-[13px] text-venflo-gray-900">Account created</p>
-                      <p className="text-[11px] text-venflo-text-soft mt-0.5">
-                        {auditUser.User_CreatedAt ? formatDate(auditUser.User_CreatedAt, dtPrefs) : '—'}
-                      </p>
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-            <div className="p-5 border-t border-venflo-border flex justify-end">
-              <button
-                type="button"
-                onClick={() => setAuditUser(null)}
-                className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC]"
-              >
-                Close
-              </button>
+              {/* Footer */}
+              <div className="flex items-center justify-between gap-3 border-t border-venflo-border bg-[#FBFBFD] px-5 py-3.5">
+                <span className="text-[11.5px] text-venflo-text-soft">
+                  Showing {filteredAuditLogs.length} of {userLogs.length} event{userLogs.length === 1 ? '' : 's'}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={refreshAudit}
+                    disabled={userLogsStatus === 'loading'}
+                    className="rounded-lg border border-venflo-border bg-white px-3.5 py-1.5 text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC] disabled:opacity-50"
+                  >
+                    Refresh
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAuditUser(null)}
+                    className="rounded-lg bg-venflo-blue px-4 py-1.5 text-[12px] font-bold text-white hover:bg-venflo-blue-light"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

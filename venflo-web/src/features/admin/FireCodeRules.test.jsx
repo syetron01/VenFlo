@@ -23,6 +23,7 @@ vi.mock('../../api/endpoints', async (importOriginal) => {
       createRule: vi.fn(),
       deleteRule: vi.fn(),
       setRuleStatus: vi.fn(),
+      updateRuleMetadata: vi.fn(),
     },
     complianceApi: {
       ...actual.complianceApi,
@@ -244,5 +245,64 @@ describe('FireCodeRules rollback', () => {
     await waitFor(() => {
       expect(adminApi.setRuleStatus).toHaveBeenCalledWith(3, { is_active: true });
     });
+  });
+
+  it('edits rule title, section, and description via Edit Details while keeping metric locked', async () => {
+    const rules = [
+      {
+        Frcode_ID: 7,
+        Frcode_Title: 'Dead-End Corridor Limit',
+        Frcode_Section: 'RA 9514 RIRR 2019 § 10.2.5.2.E',
+        Frcode_Metric: 'DeadEnd_Corridor_Max',
+        Frcode_CurrentValue: 6,
+        Frcode_Unit: 'meters',
+        Frcode_Description: 'Old description',
+        Frcode_Version: 1,
+        Frcode_IsActive: true,
+      },
+    ];
+    adminApi.updateRuleMetadata.mockResolvedValue({
+      ...rules[0],
+      Frcode_Title: 'Dead-End Corridor Limit (Updated)',
+      Frcode_Section: 'RA 9514 RIRR 2026 § 10.3.1',
+    });
+    complianceApi.listRules
+      .mockResolvedValueOnce(rules)
+      .mockResolvedValueOnce([
+        {
+          ...rules[0],
+          Frcode_Title: 'Dead-End Corridor Limit (Updated)',
+          Frcode_Section: 'RA 9514 RIRR 2026 § 10.3.1',
+        },
+      ]);
+
+    renderFireCodeRules(rules);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Details' }));
+    const dialog = screen.getByRole('dialog', { name: 'Edit Rule Details' });
+    expect(within(dialog).getByText('DeadEnd_Corridor_Max')).toBeInTheDocument();
+
+    fireEvent.change(within(dialog).getByLabelText(/Rule Title/i), {
+      target: { value: 'Dead-End Corridor Limit (Updated)' },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/RA 9514 Section/i), {
+      target: { value: 'RA 9514 RIRR 2026 § 10.3.1' },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/Description/i), {
+      target: { value: 'Clarified corridor limit.' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Details' }));
+
+    await waitFor(() => {
+      expect(adminApi.updateRuleMetadata).toHaveBeenCalledWith(7, {
+        title: 'Dead-End Corridor Limit (Updated)',
+        section: 'RA 9514 RIRR 2026 § 10.3.1',
+        description: 'Clarified corridor limit.',
+      });
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Edit Rule Details' })).not.toBeInTheDocument();
+    });
+    expect(toast.success).toHaveBeenCalledWith('Updated details for "Dead-End Corridor Limit (Updated)".');
   });
 });

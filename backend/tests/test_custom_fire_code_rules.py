@@ -13,10 +13,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.admin.router import (  # noqa: E402
     RuleCreateBody,
+    RuleMetadataBody,
     RuleStatusBody,
     create_custom_rule,
     deactivate_custom_rule,
     set_rule_active_status,
+    update_rule_metadata,
 )
 from app.compliance.custom_rules import (  # noqa: E402
     BUILTIN_METRICS,
@@ -520,6 +522,47 @@ class TestAdminCustomRuleEndpoints:
         assert len(summary["disabled_rules"]) == 1
         assert summary["disabled_rules"][0]["metric"] == "Exit_Clearance_Min"
         assert any("Built-in rule disabled by administrator: Exit Clearance Zone" in line for line in summary["geometry_limitations"])
+
+    def test_update_rule_metadata_updates_rule_logs_and_syncs_article(self, monkeypatch):
+        monkeypatch.setattr("app.admin.router.rules_watchers.changed", lambda: _async_noop())
+        admin = SimpleNamespace(User_ID=1, User_Type="admin")
+        rule = FireCodeRule(
+            Frcode_ID=7,
+            Frcode_Title="Dead-End Corridor Limit",
+            Frcode_Section="RA 9514 RIRR 2019 § 10.2.5.2.E",
+            Frcode_Metric="DeadEnd_Corridor_Max",
+            Frcode_Value=6.0,
+            Frcode_Description="Original description",
+            Frcode_IsActive=True,
+            Frcode_Version=1,
+            Frcode_UpdatedBy=1,
+        )
+        db = _RouteFakeDB(rule=rule)
+        res = asyncio.run(update_rule_metadata(
+            7,
+            RuleMetadataBody(
+                title="Dead-End Corridor Limit (Assembly)",
+                section="RA 9514 RIRR 2026 § 10.3.1.2",
+                description="Updated dead-end corridor guidance.",
+            ),
+            current_user=admin,
+            db=db,
+        ))
+        assert res["Frcode_Title"] == "Dead-End Corridor Limit (Assembly)"
+        assert res["Frcode_Section"] == "RA 9514 RIRR 2026 § 10.3.1.2"
+        assert res["Frcode_Metric"] == "DeadEnd_Corridor_Max"
+        assert db.committed is True
+        assert any("UPDATE firecodearticle" in str(s).lower() or "firecodearticle" in str(s).lower() for s in db.executed)
+        assert any(isinstance(o, SystemLog) and "details updated" in o.SysLog_Event for o in db.added)
+
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(update_rule_metadata(
+                7,
+                RuleMetadataBody(title="   ", section="§10.2", description=None),
+                current_user=admin,
+                db=_RouteFakeDB(rule=rule),
+            ))
+        assert exc.value.status_code == 422
 
 
 async def _async_noop():

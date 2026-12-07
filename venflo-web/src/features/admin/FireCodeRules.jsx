@@ -48,6 +48,10 @@ export default function FireCodeRules() {
   const [archiving, setArchiving] = useState(false);
   const [archiveError, setArchiveError] = useState('');
   const [restoringRuleId, setRestoringRuleId] = useState(null);
+  const [editTarget, setEditTarget] = useState(null);
+  const [editForm, setEditForm] = useState({ title: '', section: '', description: '' });
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState('');
   const [committing, setCommitting] = useState(false);
   const [commitError, setCommitError] = useState('');
   const [rollingBack, setRollingBack] = useState(false);
@@ -393,6 +397,43 @@ export default function FireCodeRules() {
     }
   };
 
+  const openEditModal = (rule) => {
+    setEditTarget(rule);
+    setEditForm({
+      title: rule.Frcode_Title || '',
+      section: rule.Frcode_Section || '',
+      description: rule.Frcode_Description || '',
+    });
+    setEditError('');
+  };
+
+  const handleSaveMetadata = async (e) => {
+    e.preventDefault();
+    if (!editTarget || savingEdit) return;
+    const title = editForm.title.trim();
+    const section = editForm.section.trim();
+    if (title.length < 2 || section.length < 2) {
+      setEditError('Rule title and RA 9514 section must each be at least 2 characters.');
+      return;
+    }
+    setSavingEdit(true);
+    setEditError('');
+    try {
+      await adminApi.updateRuleMetadata(editTarget.Frcode_ID, {
+        title,
+        section,
+        description: editForm.description.trim() || null,
+      });
+      await dispatch(fetchRules());
+      toast.success(`Updated details for "${title}".`);
+      setEditTarget(null);
+    } catch (err) {
+      setEditError(typeof err === 'string' ? err : err?.message || 'Could not update rule details.');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
   const handleRemoveCustomRule = async (rule) => {
     if (removingRuleId !== null) return;
     setRemovingRuleId(rule.Frcode_ID);
@@ -566,60 +607,88 @@ export default function FireCodeRules() {
                         </span>
                       )}
                     </div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-venflo-text-soft">
+                    <div className="mt-0.5 text-[11px] text-venflo-text-soft">
                       <span>{rule.Frcode_Section}</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    {isChecklist ? (
+                      <span className="rounded-full bg-venflo-gray-100 px-3 py-1 text-[11px] font-semibold text-venflo-gray-700">
+                        Manual Check
+                      </span>
+                    ) : (
+                      <div className="flex flex-col items-end">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min="0.01"
+                            step="0.01"
+                            value={drafts[rule.Frcode_ID] ?? String(rule.Frcode_CurrentValue)}
+                            onChange={(e) => handleValueChange(rule, e.target.value)}
+                            className={`w-20 px-3 py-2 border rounded-lg text-[13px] text-right font-semibold outline-none transition-colors ${
+                              invalidDrafts[rule.Frcode_ID]
+                                ? 'border-venflo-red bg-venflo-red-tint text-venflo-red'
+                                : isChanged
+                                  ? 'border-venflo-accent bg-venflo-accent-light text-venflo-accent'
+                                  : 'border-venflo-border text-venflo-gray-900'
+                            }`}
+                          />
+                          <span className="text-[11.5px] font-semibold text-venflo-text-soft w-16 whitespace-nowrap">{formatUnit(rule)}</span>
+                        </div>
+                        {invalidDrafts[rule.Frcode_ID] && (
+                          <span className="mt-1 text-[10.5px] font-semibold text-venflo-red">
+                            {invalidDrafts[rule.Frcode_ID]}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        aria-label="Edit Details"
+                        title="Edit Details"
+                        onClick={() => openEditModal(rule)}
+                        className="rounded-lg p-1.5 text-venflo-text-soft transition-colors hover:bg-venflo-blue-tint hover:text-venflo-blue"
+                      >
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M12 20h9" />
+                          <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4 12.5-12.5z" />
+                        </svg>
+                      </button>
                       {isCustomRule ? (
                         <button
                           type="button"
+                          aria-label="Remove"
+                          title="Remove custom rule"
                           disabled={removingRuleId === rule.Frcode_ID}
                           onClick={() => handleRemoveCustomRule(rule)}
-                          className="font-semibold text-venflo-red hover:underline disabled:opacity-50"
+                          className="rounded-lg p-1.5 text-venflo-text-soft transition-colors hover:bg-venflo-red-tint hover:text-venflo-red disabled:opacity-50"
                         >
-                          {removingRuleId === rule.Frcode_ID ? 'Removing…' : 'Remove'}
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <polyline points="3 6 5 6 21 6" />
+                            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                            <path d="M10 11v6M14 11v6" />
+                            <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+                          </svg>
                         </button>
                       ) : (
                         <button
                           type="button"
+                          aria-label="Archive"
                           disabled={isLastLoadFactor}
                           title={isLastLoadFactor ? 'At least one Occupant Load Factor rule must remain active.' : 'Archive this built-in rule (can be restored anytime)'}
                           onClick={() => openArchiveModal(rule)}
-                          className="font-semibold text-venflo-text-soft hover:text-venflo-red hover:underline disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-venflo-text-soft disabled:hover:no-underline"
+                          className="rounded-lg p-1.5 text-venflo-text-soft transition-colors hover:bg-venflo-red-tint hover:text-venflo-red disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:text-venflo-text-soft"
                         >
-                          Archive
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <polyline points="21 8 21 21 3 21 3 8" />
+                            <rect x="1" y="3" width="22" height="5" />
+                            <line x1="10" y1="12" x2="14" y2="12" />
+                          </svg>
                         </button>
                       )}
                     </div>
                   </div>
-                  {isChecklist ? (
-                    <span className="rounded-full bg-venflo-gray-100 px-3 py-1 text-[11px] font-semibold text-venflo-gray-700">
-                      Manual Check
-                    </span>
-                  ) : (
-                    <div className="flex flex-col items-end flex-shrink-0">
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="number"
-                          min="0.01"
-                          step="0.01"
-                          value={drafts[rule.Frcode_ID] ?? String(rule.Frcode_CurrentValue)}
-                          onChange={(e) => handleValueChange(rule, e.target.value)}
-                          className={`w-20 px-3 py-2 border rounded-lg text-[13px] text-right font-semibold outline-none transition-colors ${
-                            invalidDrafts[rule.Frcode_ID]
-                              ? 'border-venflo-red bg-venflo-red-tint text-venflo-red'
-                              : isChanged
-                                ? 'border-venflo-accent bg-venflo-accent-light text-venflo-accent'
-                                : 'border-venflo-border text-venflo-gray-900'
-                          }`}
-                        />
-                        <span className="text-[11.5px] font-semibold text-venflo-text-soft w-16 whitespace-nowrap">{formatUnit(rule)}</span>
-                      </div>
-                      {invalidDrafts[rule.Frcode_ID] && (
-                        <span className="mt-1 text-[10.5px] font-semibold text-venflo-red">
-                          {invalidDrafts[rule.Frcode_ID]}
-                        </span>
-                      )}
-                    </div>
-                  )}
                 </div>
               );
             });
@@ -1024,6 +1093,103 @@ export default function FireCodeRules() {
                 className="rounded-lg bg-venflo-blue px-4 py-2 text-[12px] font-bold text-white hover:bg-venflo-blue-light disabled:opacity-50"
               >
                 {addingRule ? 'Adding…' : 'Create Rule'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Rule Details modal */}
+      {editTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: 'rgba(14,23,64,0.55)' }}
+          onClick={() => !savingEdit && setEditTarget(null)}
+        >
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-label="Edit Rule Details"
+            onSubmit={handleSaveMetadata}
+            className="w-full max-w-[480px] rounded-xl bg-white"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-venflo-border p-5">
+              <div>
+                <h3 className="text-[15px] font-bold text-venflo-gray-900">Edit Rule Details</h3>
+                <p className="mt-0.5 text-[11.5px] text-venflo-text-soft">
+                  Metric: <span className="font-mono font-semibold text-venflo-gray-700">{editTarget.Frcode_Metric}</span> (locked to preserve engine checks)
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close edit details"
+                disabled={savingEdit}
+                onClick={() => setEditTarget(null)}
+                className="text-venflo-text-soft hover:text-venflo-gray-900"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="space-y-3.5 p-5">
+              <div>
+                <label htmlFor="edit-rule-title" className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-venflo-text-soft">
+                  Rule Title *
+                </label>
+                <input
+                  id="edit-rule-title"
+                  type="text"
+                  value={editForm.title}
+                  onChange={(e) => { setEditForm({ ...editForm, title: e.target.value }); setEditError(''); }}
+                  className="w-full rounded-lg border border-venflo-border px-3.5 py-2 text-[13px] outline-none focus:border-venflo-blue"
+                />
+              </div>
+              <div>
+                <label htmlFor="edit-rule-section" className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-venflo-text-soft">
+                  RA 9514 Section *
+                </label>
+                <input
+                  id="edit-rule-section"
+                  type="text"
+                  value={editForm.section}
+                  onChange={(e) => { setEditForm({ ...editForm, section: e.target.value }); setEditError(''); }}
+                  className="w-full rounded-lg border border-venflo-border px-3.5 py-2 text-[13px] outline-none focus:border-venflo-blue"
+                />
+              </div>
+              <div>
+                <label htmlFor="edit-rule-desc" className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-venflo-text-soft">
+                  Description (Optional)
+                </label>
+                <textarea
+                  id="edit-rule-desc"
+                  rows={3}
+                  value={editForm.description}
+                  onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
+                  placeholder="Optional guidance shown to planners..."
+                  className="w-full rounded-lg border border-venflo-border px-3.5 py-2 text-[13px] outline-none focus:border-venflo-blue"
+                />
+              </div>
+              {editError && (
+                <p role="alert" className="text-[12px] font-semibold text-venflo-red">
+                  {editError}
+                </p>
+              )}
+            </div>
+            <div className="flex justify-end gap-2.5 border-t border-venflo-border p-5">
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={() => setEditTarget(null)}
+                className="rounded-lg border border-venflo-border px-4 py-2 text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingEdit}
+                className="rounded-lg bg-venflo-blue px-4 py-2 text-[12px] font-bold text-white hover:bg-venflo-blue-light disabled:opacity-50"
+              >
+                {savingEdit ? 'Saving…' : 'Save Details'}
               </button>
             </div>
           </form>

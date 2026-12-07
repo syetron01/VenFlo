@@ -46,7 +46,6 @@ const SystemLogs = lazyWithRetry(() => import('./features/admin/SystemLogs'));
 const ManageAccounts = lazyWithRetry(() => import('./features/admin/ManageAccounts'));
 const DisplayManagement = lazyWithRetry(() => import('./features/admin/DisplayManagement'));
 const FireCodeRules = lazyWithRetry(() => import('./features/admin/FireCodeRules'));
-const AdminSettings = lazyWithRetry(() => import('./features/admin/AdminSettings'));
 const AdminProfile = lazyWithRetry(() => import('./features/admin/AdminProfile'));
 
 export default function App() {
@@ -112,11 +111,6 @@ export default function App() {
             ? 'Maintenance mode is active — planner access is currently blocked.'
             : 'Scheduled maintenance is in progress. Planner access is temporarily unavailable.'}
         </span>
-        {currentUser?.User_Type === 'admin' && (
-          <Link to="/admin/settings" className="underline hover:text-amber-950">
-            Manage in Settings
-          </Link>
-        )}
       </div>
     )}
     <Suspense fallback={<div className="flex min-h-[40vh] items-center justify-center text-sm text-venflo-text-soft">Loading…</div>}>
@@ -163,7 +157,6 @@ export default function App() {
         <Route path="accounts" element={<ManageAccounts />} />
         <Route path="display-management" element={<DisplayManagement />} />
         <Route path="fire-code-rules" element={<FireCodeRules />} />
-        <Route path="settings" element={<AdminSettings />} />
         <Route path="profile" element={<AdminProfile />} />
       </Route>
 

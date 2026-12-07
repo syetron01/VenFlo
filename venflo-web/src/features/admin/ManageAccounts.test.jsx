@@ -45,16 +45,16 @@ const USERS = [
   },
 ];
 
-function renderManageAccounts() {
+function renderManageAccounts({ userLogs = [], userGeminiUsage = null } = {}) {
   const store = configureStore({
     reducer: {
       auth: (state = { users: USERS, currentUser: USERS[0] }) => state,
       admin: (
         state = {
-          userLogs: [],
-          userLogsStatus: 'idle',
-          userGeminiUsage: null,
-          userGeminiUsageStatus: 'idle',
+          userLogs,
+          userLogsStatus: 'succeeded',
+          userGeminiUsage,
+          userGeminiUsageStatus: 'succeeded',
         }
       ) => state,
     },
@@ -173,5 +173,53 @@ describe('ManageAccounts', () => {
     } finally {
       updateSpy.mockRestore();
     }
+  });
+
+  it('renders practical Audit Trail modal with category filters, search, and account context', async () => {
+    const logs = [
+      {
+        SysL_ID: 1,
+        SysL_Event: 'Project created — Custom',
+        SysL_Detail: "'Christmas Party'",
+        SysL_Module: 'Projects',
+        SysL_Severity: 'info',
+        SysL_CreatedAt: '2026-12-07T07:00:00Z',
+      },
+      {
+        SysL_ID: 2,
+        SysL_Event: 'Failed login attempts detected',
+        SysL_Detail: '3 invalid attempts',
+        SysL_Module: 'Security',
+        SysL_Severity: 'warning',
+        SysL_CreatedAt: '2026-12-07T07:10:00Z',
+      },
+    ];
+    const gemini = {
+      today: { requests: 2, totalTokens: 450 },
+      month: { requests: 5, totalTokens: 1200 },
+      allTime: { requests: 5, totalTokens: 1200 },
+      byFeature: [{ feature: 'Layout AI', requests: 5, totalTokens: 1200 }],
+    };
+
+    renderManageAccounts({ userLogs: logs, userGeminiUsage: gemini });
+
+    const auditButtons = screen.getAllByRole('button', { name: 'Audit Trail' });
+    fireEvent.click(auditButtons[0]);
+
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('Jane Planner');
+    expect(dialog).toHaveTextContent('2 req today (450 tok)');
+    expect(dialog).toHaveTextContent('Showing 2 of 2 events');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Security & Admin (1)' }));
+    expect(dialog).toHaveTextContent('Failed login attempts detected');
+    expect(dialog).not.toHaveTextContent('Project created — Custom');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'All (2)' }));
+    fireEvent.change(screen.getByPlaceholderText(/Filter events or details/i), {
+      target: { value: 'Christmas' },
+    });
+    expect(dialog).toHaveTextContent('Project created — Custom');
+    expect(dialog).not.toHaveTextContent('Failed login attempts detected');
   });
 });

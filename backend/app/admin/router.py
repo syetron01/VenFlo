@@ -300,6 +300,86 @@ async def set_rule_active_status(
     }
 
 
+class RuleMetadataBody(BaseModel):
+    title: str = Field(..., min_length=2, max_length=200)
+    section: str = Field(..., min_length=2, max_length=100)
+    description: str | None = Field(None, max_length=2000)
+
+
+@router.patch("/rules/{rule_id}/metadata")
+async def update_rule_metadata(
+    rule_id: int,
+    body: RuleMetadataBody,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Update a rule's title, statutory section citation, and description.
+
+    Keeps Frcode_Metric immutable so compliance engine calculations stay intact,
+    and syncs linked FireCodeArticle rows so Planner references match.
+    """
+    result = await db.execute(select(FireCodeRule).where(FireCodeRule.Frcode_ID == rule_id))
+    rule = result.scalar_one_or_none()
+    if not rule:
+        raise HTTPException(status_code=404, detail="Rule not found")
+
+    title = body.title.strip()
+    section = body.section.strip()
+    description = body.description.strip() if body.description and body.description.strip() else None
+    if len(title) < 2 or len(section) < 2:
+        raise HTTPException(status_code=422, detail="Title and RA 9514 section must each be at least 2 characters.")
+
+    old_title = rule.Frcode_Title
+    old_section = rule.Frcode_Section
+    old_desc = rule.Frcode_Description
+    if title == old_title and section == old_section and description == old_desc:
+        return {
+            "Frcode_ID": rule.Frcode_ID,
+            "Frcode_Title": rule.Frcode_Title,
+            "Frcode_Section": rule.Frcode_Section,
+            "Frcode_Description": rule.Frcode_Description,
+            "Frcode_Metric": rule.Frcode_Metric,
+            "Frcode_CurrentValue": float(rule.Frcode_Value),
+            "Frcode_Version": rule.Frcode_Version,
+        }
+
+    rule.Frcode_Title = title
+    rule.Frcode_Section = section
+    rule.Frcode_Description = description
+    rule.Frcode_UpdatedBy = current_user.User_ID
+    rule.Frcode_UpdatedAt = datetime.now(timezone.utc)
+
+    article_values = {"FrcA_Title": title, "FrcA_Section": section}
+    if description is not None:
+        article_values["FrcA_PlainText"] = description
+    await db.execute(
+        update(FireCodeArticle)
+        .where(FireCodeArticle.Frcode_ID == rule_id)
+        .values(**article_values)
+    )
+
+    write_log(
+        db,
+        severity="info",
+        module="Fire Code Module",
+        event=f"Fire code rule details updated: '{title}'",
+        source=current_user.User_ID,
+        detail=f"{old_title} ({old_section}) → {title} ({section})",
+    )
+    await db.commit()
+    await db.refresh(rule)
+    await rules_watchers.changed()
+    return {
+        "Frcode_ID": rule.Frcode_ID,
+        "Frcode_Title": rule.Frcode_Title,
+        "Frcode_Section": rule.Frcode_Section,
+        "Frcode_Description": rule.Frcode_Description,
+        "Frcode_Metric": rule.Frcode_Metric,
+        "Frcode_CurrentValue": float(rule.Frcode_Value),
+        "Frcode_Version": rule.Frcode_Version,
+    }
+
+
 class AdminUserUpdate(BaseModel):
     User_Status: Literal["active", "blocked", "flagged"] | None = None
     User_Type: Literal["planner", "admin"] | None = None

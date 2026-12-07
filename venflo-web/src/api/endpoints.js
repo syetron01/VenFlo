@@ -21,6 +21,9 @@ export const authApi = {
 
   twoFactorInfo: () => apiFetch('/auth/2fa/info'),
 
+  changeAdminPassword: (data) =>
+    apiFetch('/auth/admin/change-password', { method: 'POST', body: data }),
+
   config: () => apiFetch('/auth/config'),
 
   login: ({ idToken, firebaseUid } = {}) =>
@@ -479,6 +482,9 @@ export const adminApi = {
 
   setRuleStatus: (ruleId, data) =>
     apiFetch(`/admin/rules/${ruleId}/status`, { method: 'PATCH', body: data }),
+
+  updateRuleMetadata: (ruleId, data) =>
+    apiFetch(`/admin/rules/${ruleId}/metadata`, { method: 'PATCH', body: data }),
 
   ruleVerification: () => apiFetch('/admin/rules/verification'),
 

@@ -153,15 +153,15 @@ export default function StatisticsPanel({ project, venueType, isFree, generating
           {/* left column */}
           <div className="flex flex-col gap-4">
             <div>
-              <dt className="font-['JetBrains_Mono'] text-[10px] font-bold uppercase tracking-[0.12em] text-venflo-navy-tint">Event date</dt>
+              <dt className="font-['JetBrains_Mono'] text-[11px] font-bold uppercase tracking-[0.1em] text-white">Event date</dt>
               <dd className="mt-1 text-[13.5px] font-normal leading-snug text-white/90">{project.Proj_EventDate || 'Not scheduled'}</dd>
             </div>
             <div>
-              <dt className="font-['JetBrains_Mono'] text-[10px] font-bold uppercase tracking-[0.12em] text-venflo-navy-tint">Dimensions</dt>
+              <dt className="font-['JetBrains_Mono'] text-[11px] font-bold uppercase tracking-[0.1em] text-white">Dimensions</dt>
               <dd className="mt-1 text-[13.5px] font-normal leading-snug text-white/90">{dimensions(project, venueType)}</dd>
             </div>
             <div>
-              <dt className="font-['JetBrains_Mono'] text-[10px] font-bold uppercase tracking-[0.12em] text-venflo-navy-tint">Occupancy Classification</dt>
+              <dt className="font-['JetBrains_Mono'] text-[11px] font-bold uppercase tracking-[0.1em] text-white">Occupancy Classification</dt>
               <dd className="mt-1 text-[13.5px] font-normal leading-snug text-white/90">
                 {OCCUPANCY_LABELS[project.Proj_OccupancyClass] || (project.Proj_OccupancyClass ? project.Proj_OccupancyClass : 'Not assessed')}
               </dd>
@@ -171,17 +171,17 @@ export default function StatisticsPanel({ project, venueType, isFree, generating
           {/* right column */}
           <div className="flex flex-col gap-4">
             <div>
-              <dt className="font-['JetBrains_Mono'] text-[10px] font-bold uppercase tracking-[0.12em] text-venflo-navy-tint">Occupancy</dt>
+              <dt className="font-['JetBrains_Mono'] text-[11px] font-bold uppercase tracking-[0.1em] text-white">Occupancy</dt>
               <dd className="mt-1 text-[13.5px] font-normal leading-snug text-white/90">
                 {project.Proj_Occupancy != null ? `${project.Proj_Occupancy} persons` : 'Not set'}
               </dd>
             </div>
             <div>
-              <dt className="font-['JetBrains_Mono'] text-[10px] font-bold uppercase tracking-[0.12em] text-venflo-navy-tint">Latest version</dt>
+              <dt className="font-['JetBrains_Mono'] text-[11px] font-bold uppercase tracking-[0.1em] text-white">Latest version</dt>
               <dd className="mt-1 text-[13.5px] font-normal leading-snug text-white/90">v{project.Proj_Version}</dd>
             </div>
             <div>
-              <dt className="font-['JetBrains_Mono'] text-[10px] font-bold uppercase tracking-[0.12em] text-venflo-navy-tint">Last checked</dt>
+              <dt className="font-['JetBrains_Mono'] text-[11px] font-bold uppercase tracking-[0.1em] text-white">Last checked</dt>
               <dd className="mt-1 text-[13.5px] font-normal leading-snug text-white/90">
                 {project.Proj_LastCheckedAt ? formatDate(project.Proj_LastCheckedAt, prefs) : 'Never checked'}
               </dd>

@@ -42,6 +42,7 @@ type DateFilter = 'all' | 'today' | '7d' | '30d';
 
 /* The four dropdowns the web notification bar carries, with the same wording. */
 const READ_OPTIONS: { value: ReadFilter; label: string }[] = [
+  { value: 'all', label: 'All' },
   { value: 'unread', label: 'Unread' },
   { value: 'read', label: 'Read' },
 ];

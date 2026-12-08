@@ -34,34 +34,74 @@ function ScoreTrend({ versions }) {
       </p>
     );
   }
-  const W = 360;
-  const H = 90;
-  const PAD = 12;
+  const W = 720;
+  const H = 180;
+  const LEFT = 34;
+  const RIGHT = 12;
+  const TOP = 16;
+  const BOTTOM = 14;
+  const plotW = W - LEFT - RIGHT;
+  const plotH = H - TOP - BOTTOM;
   const x = (i) => (measured.length === 1
-    ? W / 2
-    : PAD + (i / (measured.length - 1)) * (W - PAD * 2));
-  const y = (score) => H - PAD - (score / 100) * (H - PAD * 2);
+    ? LEFT + plotW / 2
+    : LEFT + (i / (measured.length - 1)) * plotW);
+  const y = (score) => TOP + (1 - score / 100) * plotH;
   const points = measured.map((v, i) => `${x(i)},${y(v.safetyCompliance)}`).join(' ');
-  const last = measured[measured.length - 1];
+  const ticks = [0, 25, 50, 75, 100];
 
   return (
     <div>
-      <svg viewBox={`0 0 ${W} ${H}`} width="100%" height="90" role="img" aria-label="Compliance score trend">
-        <line x1={PAD} y1={y(100)} x2={W - PAD} y2={y(100)} stroke="#E2E5EE" strokeWidth="1" />
-        <line x1={PAD} y1={y(50)} x2={W - PAD} y2={y(50)} stroke="#E2E5EE" strokeWidth="1" strokeDasharray="3 3" />
-        <line x1={PAD} y1={y(0)} x2={W - PAD} y2={y(0)} stroke="#E2E5EE" strokeWidth="1" />
+      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label="Compliance score trend">
+        {ticks.map((tick) => (
+          <g key={tick}>
+            <line
+              x1={LEFT}
+              y1={y(tick)}
+              x2={W - RIGHT}
+              y2={y(tick)}
+              strokeWidth="1"
+              className="stroke-venflo-border"
+            />
+            <text
+              x={LEFT - 6}
+              y={y(tick) + 3}
+              textAnchor="end"
+              fontSize="9"
+              className="fill-venflo-text-soft"
+            >
+              {tick}
+            </text>
+          </g>
+        ))}
         {measured.length > 1 && (
-          <polyline points={points} fill="none" stroke="#1A2B6D" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          <polyline
+            points={points}
+            fill="none"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="stroke-venflo-blue"
+          />
         )}
         {measured.map((v, i) => (
-          <circle key={v.version} cx={x(i)} cy={y(v.safetyCompliance)} r="3" fill="#1A2B6D" />
+          <g key={v.version}>
+            <circle cx={x(i)} cy={y(v.safetyCompliance)} r="3" className="fill-venflo-blue" />
+            <text
+              x={x(i)}
+              y={Math.max(TOP + 8, y(v.safetyCompliance) - 8)}
+              textAnchor="middle"
+              fontSize="9"
+              fontWeight="600"
+              className="fill-venflo-blue"
+            >
+              v{v.version}
+            </text>
+          </g>
         ))}
       </svg>
-      <div className="flex items-center justify-between text-[10.5px] text-venflo-text-soft font-semibold">
-        <span>v{measured[0].version}</span>
-        <span>compliance score (0–100)</span>
-        <span>{measured.length > 1 ? `v${last.version}` : ''}</span>
-      </div>
+      <p className="mt-1 text-center text-[10.5px] font-semibold text-venflo-text-soft">
+        compliance score (0–100)
+      </p>
     </div>
   );
 }
@@ -130,33 +170,30 @@ export default function StatisticsPanel({ project, venueType, isFree, generating
               {OCCUPANCY_LABELS[project.Proj_OccupancyClass] || (project.Proj_OccupancyClass ? project.Proj_OccupancyClass : 'Not assessed')}
             </dd>
           </div>
+          <div className="sm:col-span-3 grid grid-cols-1 gap-x-8 gap-y-4 sm:grid-cols-2">
+            <div>
+              <dt className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-venflo-navy-tint/80">Latest version</dt>
+              <dd className="mt-1 text-[13.5px] font-semibold text-white">v{project.Proj_Version}</dd>
+            </div>
+            <div>
+              <dt className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-venflo-navy-tint/80">Last checked</dt>
+              <dd className="mt-1 text-[13.5px] font-semibold text-white">
+                {project.Proj_LastCheckedAt ? formatDate(project.Proj_LastCheckedAt, prefs) : 'Never checked'}
+              </dd>
+            </div>
+          </div>
         </dl>
       </section>
 
       {/* ── Block B: latest version, last checked, and the score trend ── */}
       <section className="rounded-[16px] border border-venflo-border bg-white p-6">
-        <dl className="grid grid-cols-1 gap-x-8 gap-y-4 sm:grid-cols-2">
-          <div>
-            <dt className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-venflo-text-soft">Latest version</dt>
-            <dd className="mt-1 text-[13.5px] font-semibold text-venflo-gray-900">v{project.Proj_Version}</dd>
-          </div>
-          <div>
-            <dt className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-venflo-text-soft">Last checked</dt>
-            <dd className="mt-1 text-[13.5px] font-semibold text-venflo-gray-900">
-              {project.Proj_LastCheckedAt ? formatDate(project.Proj_LastCheckedAt, prefs) : 'Never checked'}
-            </dd>
-          </div>
-        </dl>
-
-        <div className="mt-6">
-          <h2 className="text-[13px] font-bold text-venflo-text">Compliance-Score Trend</h2>
-          <div className="mt-4">
-            {loading ? (
-              <div className="h-[110px] animate-pulse rounded bg-venflo-gray-100" />
-            ) : (
-              <ScoreTrend versions={stats || []} />
-            )}
-          </div>
+        <h2 className="text-[13px] font-bold text-venflo-text">Compliance-Score Trend</h2>
+        <div className="mt-4">
+          {loading ? (
+            <div className="h-[180px] animate-pulse rounded bg-venflo-gray-100" />
+          ) : (
+            <ScoreTrend versions={stats || []} />
+          )}
         </div>
       </section>
 

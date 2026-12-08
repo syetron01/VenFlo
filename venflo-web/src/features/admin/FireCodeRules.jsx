@@ -1312,7 +1312,6 @@ export default function FireCodeRules() {
                       <th className="px-4 py-2.5">Rule</th>
                       <th className="px-4 py-2.5">Archived</th>
                       <th className="px-4 py-2.5">Previous Value</th>
-                      <th className="px-4 py-2.5">Editor</th>
                       <th className="px-4 py-2.5">Date</th>
                     </tr>
                   </thead>
@@ -1326,7 +1325,6 @@ export default function FireCodeRules() {
                         <td className="px-4 py-3 text-[12.5px] font-semibold tabular-nums text-venflo-gray-900">
                           {row.FrcV_Value} {formatUnit(row)}
                         </td>
-                        <td className="px-4 py-3 text-[12px] text-venflo-text-soft">{row.FrcV_EditorName}</td>
                         <td className="px-4 py-3 text-[12px] text-venflo-text-soft whitespace-nowrap">
                           {row.FrcV_UpdatedAt ? formatDateTime(row.FrcV_UpdatedAt, dtPrefs) : '—'}
                         </td>

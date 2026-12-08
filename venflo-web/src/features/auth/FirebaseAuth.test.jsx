@@ -68,7 +68,7 @@ it('demo account chips populate demo credentials without bypassing authenticatio
   expect(screen.getByLabelText('Email')).toHaveValue('planner@venflo.com');
   expect(screen.getByLabelText('Password')).toHaveValue('password123');
 
-  fireEvent.click(screen.getByRole('button', { name: /Carlos Reyes/i }));
+  fireEvent.click(screen.getByRole('button', { name: /System Admin/i }));
   expect(screen.getByLabelText('Email')).toHaveValue('admin@venflo.com');
   expect(screen.getByLabelText('Password')).toHaveValue('');
 });
@@ -88,7 +88,7 @@ it('signs in planners via Firebase ID token and stores firebase auth mode', asyn
 });
 
 it('requires clock 2FA after Firebase sign-in for admin accounts', async () => {
-  firebaseMocks.firebaseSignIn.mockResolvedValue({ idToken: 'admin-fb-tok', user: { uid: 'firebase-uid-carlos' } });
+  firebaseMocks.firebaseSignIn.mockResolvedValue({ idToken: 'admin-fb-tok', user: { uid: 'firebase-uid-admin' } });
   authApi.login.mockResolvedValue({ requires_2fa: true, challenge_token: 'chal-fb', user: admin });
   authApi.verify2FA.mockResolvedValue({ token: 'admin-session-jwt', user: admin });
 

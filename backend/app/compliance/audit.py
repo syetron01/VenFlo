@@ -168,8 +168,9 @@ def assemble_audit_data(project, inputs, violations, summary=None, evacuation=No
         "Portable fire extinguishers evaluated for 15 m outer ceiling walk distance (§10.2.6.9 para G.2 Tables 7-8); physical UL ratings, hazard classification, and mounting heights (§10.2.6.9 para E.9) require on-site verification.",
     ]
     unchecked_requirements = [
-        "Fire detection, alarm, and communication systems (FDAS: smoke/heat detectors, manual pull stations, alarm notification) under RA 9514 RIRR 2019 §10.2.6.6.",
-        "Automatic fire suppression / sprinkler hydraulic calculations, pipe sizing, and head coverage under RA 9514 RIRR 2019 §10.2.6.7.",
+        *[f"[TRIGGERED BY VENUE/OCCUPANCY] {msg}" for msg in (summary.get("triggered_systems") or [])],
+        "Fire detection, alarm, and communication systems (FDAS: smoke/heat detectors, manual pull stations, alarm notification) under RA 9514 RIRR 2019 §10.2.6.6 & §10.2.8.8 para D.1.",
+        "Automatic fire suppression / sprinkler hydraulic calculations, pipe sizing, and head coverage under RA 9514 RIRR 2019 §10.2.6.7 & §10.2.8.8 para E.",
         "Emergency lighting levels (minimum 10.7 lux at floor level) and 1.5-hour emergency power backup under RA 9514 RIRR 2019 §10.2.5.11 (paras A.3 & C.2).",
         "Exit sign illumination (0.005 lumens/cm², 150 mm letter height), directional signage, and posted photo-luminescent evacuation diagrams under RA 9514 RIRR 2019 §10.2.5.12 & §10.2.5.13.",
         "Door swing direction (>= 50 persons outward swing, max 178 mm projection when open), panic hardware (<= 7 kgf, 2/3 door width), and self-closing devices under RA 9514 RIRR 2019 §10.2.5.3 (paras B, F, G) & §10.2.8.2 para G.",

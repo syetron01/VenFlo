@@ -125,6 +125,22 @@ The engine evaluates **11 checks** in sequence. Each check produces a status (`P
 - **What it checks**: Groups axis-aligned chair/seating items in the same room into horizontal rows (within `0.5 m` vertical alignment), sorts rows top-to-bottom, and measures the clear front-to-back aisle accessway from one row's bottom edge to the next row's top edge (`§10.2.8.2 para H.1.a`).
 - **Outcome**: Any positive clear gap `< 0.305 m` (`305 mm`) emits an **advisory warning** pinned at the horizontal midpoint between the two rows.
 
+### Step 11 — Egress Capacity & Exit Distribution (`d4`)
+- **What it checks**: Verifies combined clear exit width at `5.0 mm/person` (`§10.2.5.2 para C Table 1`), that the widest/main exit accommodates at least `1/2` of the occupant load (`§10.2.8.2 para C.1`), and that remaining exits combined accommodate at least `2/3` (`§10.2.8.2 para C.2`).
+- **Outcome**: Any shortfall emits a **critical breach**. Missing headcount (`0`) reports **Needs Verification**.
+
+### Step 12 — Exit Door Swing Direction (`d5`)
+- **What it checks**: Inspects each designated exit/entrance door's `swing` attribute (`§10.2.5.3 para B.1`).
+- **Outcome**: Any door marked `inward` when serving `≥ 50` persons emits a **critical breach**; doors missing swing metadata report **Needs Verification**.
+
+### Step 13 — Occupancy & Area Fire Protection Triggers (`d6`)
+- **What it checks**: Evaluates statutory MEP triggers based on `occupancy` and `floor_area`:
+  - `≥ 150` occupants: automatic sprinklers if bar with live entertainment, dance hall, discotheque, or festival seating (`§10.2.8.8 para E.1`).
+  - `> 300` occupants: automatic FDAS (`§10.2.8.8 para D.1`) and approved, supervised automatic sprinklers (`§10.2.8.8 para E.2`).
+  - `> 1,394 m²`: automatic sprinklers for exhibition/display spaces (`§10.2.8.15 para C`).
+  - `> 1,000` occupants: wet standpipes (`§10.2.6.8 para B.1`).
+- **Outcome**: Reports **Needs Verification** listing each triggered requirement and surfaces them in the Preliminary RA 9514 Audit PDF.
+
 ---
 
 ## 4. Space Syntax Analysis (Advisory Metrics)

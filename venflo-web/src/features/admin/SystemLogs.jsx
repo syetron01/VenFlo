@@ -32,7 +32,9 @@ function matchesPillar(log, pillar) {
 const sourceLabel = (users, id) => {
   if (!id || id === 'system') return 'System';
   const user = users.find((item) => item.User_ID === id);
-  return user ? `${user.User_FirstName} ${user.User_LastName}` : String(id);
+  if (!user) return String(id);
+  if (user.User_Type === 'admin' || user.User_Role === 'admin') return 'System Admin';
+  return `${user.User_FirstName} ${user.User_LastName}`;
 };
 
 const SEVERITY_BADGE = {

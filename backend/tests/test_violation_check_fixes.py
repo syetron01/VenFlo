@@ -167,6 +167,55 @@ def test_d2_nearest_edge_separation_measurement():
     assert "11.0m" in d2["detail"]
 
 
+def test_d4_egress_capacity_and_main_other_distribution():
+    """d4 enforces 5.0 mm/person total width (§10.2.5.2 para C) plus 1/2 main & 2/3 other (§10.2.8.2 para C)."""
+    # 400 occupants -> req total = 2.00m, main >= 1.00m, other >= 1.333m.
+    # Two 0.91m doors = 1.82m (< 2.00m) -> fail.
+    narrow_doors = [
+        {"id": "d1", "wall": "bottom", "position": 4.0, "width": 0.91, "type": "exit", "swing": "outward"},
+        {"id": "d2", "wall": "top", "position": 16.0, "width": 0.91, "type": "exit", "swing": "outward"},
+    ]
+    v_fail, s_fail = _evaluate(1, _base_inputs(doors=narrow_doors, occupancy=400))
+    assert next(c for c in s_fail["checks"] if c["rule_id"] == "d4")["status"] == "fail"
+    assert any("5.0 mm/person" in v["Vltn_Description"] for v in v_fail)
+
+    # Adequate main (1.40m >= 1.00m) and other (1.40m >= 1.333m) -> total 2.80m -> pass.
+    ok_doors = [
+        {"id": "d1", "wall": "bottom", "position": 4.0, "width": 1.40, "type": "exit", "swing": "outward"},
+        {"id": "d2", "wall": "top", "position": 16.0, "width": 1.40, "type": "exit", "swing": "outward"},
+    ]
+    _, s_pass = _evaluate(1, _base_inputs(doors=ok_doors, occupancy=400))
+    assert next(c for c in s_pass["checks"] if c["rule_id"] == "d4")["status"] == "pass"
+
+
+def test_d5_exit_door_swing_direction():
+    """d5 flags inward-swinging doors as critical when occupancy >= 50 (§10.2.5.3 para B.1)."""
+    inward_doors = [
+        {"id": "d1", "wall": "bottom", "position": 4.0, "width": 1.2, "type": "exit", "swing": "inward"},
+        {"id": "d2", "wall": "top", "position": 16.0, "width": 1.2, "type": "exit", "swing": "outward"},
+    ]
+    viols, summary = _evaluate(1, _base_inputs(doors=inward_doors, occupancy=100))
+    d5 = next(c for c in summary["checks"] if c["rule_id"] == "d5")
+    assert d5["status"] == "fail"
+    assert any("swings inward" in v["Vltn_Description"] for v in viols)
+
+
+def test_d6_fire_protection_system_triggers():
+    """d6 flags occupancy/area-triggered FDAS (>300), sprinklers (>300 / >1394 m2), and wet standpipes (>1000)."""
+    doors = [
+        {"id": "d1", "wall": "bottom", "position": 4.0, "width": 1.2, "type": "exit", "swing": "outward"},
+        {"id": "d2", "wall": "top", "position": 16.0, "width": 1.2, "type": "exit", "swing": "outward"},
+        {"id": "d3", "wall": "left", "position": 7.5, "width": 1.2, "type": "exit", "swing": "outward"},
+        {"id": "d4", "wall": "right", "position": 7.5, "width": 1.2, "type": "exit", "swing": "outward"},
+    ]
+    _, summary = _evaluate(1, _base_inputs(doors=doors, occupancy=1200, width=40.0, height=40.0))
+    d6 = next(c for c in summary["checks"] if c["rule_id"] == "d6")
+    assert d6["status"] == "warn"
+    assert "FDAS" in d6["detail"]
+    assert "1,394" in d6["detail"]
+    assert "Wet standpipe" in d6["detail"]
+
+
 def test_audit_exits_three_tier_status_and_pdf_with_space_syntax():
     """audit.py must classify exit widths into fail (<0.71), warn (0.71-0.91 / >1.22), and pass."""
     inputs = _base_inputs(

@@ -1083,9 +1083,9 @@ async def all_rules_history(
     rows = []
     for v, rule, editor in result.all():
         editor_name = (
-            f"{editor.User_FirstName} {editor.User_LastName}".strip()
-            if editor
-            else "System Administrator"
+            "System Admin"
+            if not editor or editor.User_Type == "admin"
+            else f"{editor.User_FirstName} {editor.User_LastName}".strip()
         )
         rows.append({
             "FrcV_ID": v.FrcV_ID,

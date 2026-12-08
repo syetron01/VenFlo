@@ -930,7 +930,7 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
                     ref={i === 0 ? firstField : null}
                     onClick={() => !locked && setStep(m.id)}
                     disabled={locked}
-                    title={locked ? 'Premium feature — upgrade in Account Settings' : undefined}
+                    title={locked ? 'Premium feature — upgrade in Billing' : undefined}
                     className={`group flex flex-col overflow-hidden rounded-[18px] border-[1.5px] text-left transition-all motion-reduce:transition-none focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1a237e] focus-visible:ring-offset-2 ${
                       locked
                         ? 'cursor-not-allowed border-[#d9dbea] bg-[#f7f8fc] opacity-65'

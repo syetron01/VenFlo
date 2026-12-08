@@ -22,7 +22,7 @@ import { assistantApi } from '../../api/endpoints';
 import { getCachedAiConversation, setCachedAiConversation } from '../canvas/editorCache';
 
 const HISTORY_SENT = 8;
-const PREMIUM_HINT = 'Premium feature — upgrade in Account Settings';
+const PREMIUM_HINT = 'Premium feature — upgrade in Billing';
 
 const PLANNING_KEYWORDS_RE = /\b(?:add|place|put|set\s*up|arrange|plan|draft|board|meeting|conference|seminar|workshop|banquet|gala|cocktail|exhibition|table|chair|stage|booth|buffet|registration|seat|official|guest|attendee|\d+)\b/i;
 
@@ -675,7 +675,7 @@ export default function LayoutAssistant({
                 <p className="mt-1 text-[11.5px] leading-relaxed text-venflo-text-soft">
                   Your plan includes the manual editor. Upgrade to design by conversation.
                 </p>
-                <Link to="/planner/settings/account"
+                <Link to="/planner/settings/billing"
                   className="mt-3 inline-block rounded-lg bg-venflo-accent px-4 py-2 text-[12px] font-bold text-venflo-blue-dark transition-colors hover:bg-venflo-accent-light">
                   Upgrade to Premium
                 </Link>

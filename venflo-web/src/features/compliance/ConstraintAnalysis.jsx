@@ -782,7 +782,7 @@ export default function ConstraintAnalysis() {
               disabled={exporting || isFree}
               data-tour="compliance-export"
               aria-label="Export preliminary RA 9514 report (PDF)"
-              title={isFree ? 'Premium feature — upgrade in Account Settings' : exporting ? 'Generating…' : 'Export preliminary RA 9514 report (PDF)'}
+              title={isFree ? 'Premium feature — upgrade in Billing' : exporting ? 'Generating…' : 'Export preliminary RA 9514 report (PDF)'}
               className="px-3.5 flex items-center justify-center bg-white/60 text-venflo-text hover:bg-white transition-colors disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-venflo-blue"
             >
               {exporting ? (
@@ -958,7 +958,7 @@ export default function ConstraintAnalysis() {
                 onClick={() => setShowAutoResolve(true)}
                 disabled={checking || isFree}
                 data-tour="compliance-autoresolve"
-                title={isFree ? 'Premium feature — upgrade in Account Settings' : 'Automatically resolve layout violations'}
+                title={isFree ? 'Premium feature — upgrade in Billing' : 'Automatically resolve layout violations'}
                 className="rounded-lg border border-venflo-border bg-white px-3 py-2 text-xs font-semibold text-venflo-text hover:bg-[#F7F8FC] disabled:opacity-60 transition-colors focus-visible:outline-2 focus-visible:outline-venflo-blue"
               >
                 {isFree ? '🔒 ' : ''}Auto-Resolve

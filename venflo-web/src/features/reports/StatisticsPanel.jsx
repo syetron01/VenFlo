@@ -93,7 +93,7 @@ export default function StatisticsPanel({ project, venueType, isFree, generating
     return () => { active = false; };
   }, [dispatch, project.Proj_ID, reloadKey]);
 
-  const lockTitle = isFree ? 'Premium feature — upgrade in Account Settings' : undefined;
+  const lockTitle = isFree ? 'Premium feature — upgrade in Billing' : undefined;
 
   return (
     <div className="flex flex-col gap-4">

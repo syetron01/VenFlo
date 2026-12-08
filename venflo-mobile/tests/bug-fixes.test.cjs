@@ -45,8 +45,8 @@ test('sortProjects orders accurately across all 5 sort modes', () => {
   assert.deepEqual(Array.from(sortProjects(sample, 'name'), (p) => p.Proj_ID), [2, 1, 3]);
 });
 
-test('extractZoneSeries and observedZonePeaks build timelines from per_minute zone samples', () => {
-  const { extractZoneSeries, observedZonePeaks } = loadTs('src/components/zoneSeries.ts');
+test('extractZoneSeries and legacyZoneShareRows build timelines from per_minute zone samples', () => {
+  const { extractZoneSeries, legacyZoneShareRows } = loadTs('src/components/zoneSeries.ts');
   const perMinute = [
     { t: 0, active: 20, seated: 0, zones: { comfort: 2, exit: 10, food: 0 } },
     { t: 5, active: 15, seated: 5, zones: { comfort: 6, exit: 8, food: 0 } },
@@ -60,8 +60,8 @@ test('extractZoneSeries and observedZonePeaks build timelines from per_minute zo
   assert.equal(series.peak.t, 5);
   assert.equal(series.occupiedShare, 100);
 
-  const peaks = observedZonePeaks(perMinute);
-  assert.deepEqual(peaks.map((p) => p.zone), ['exit', 'comfort']);
-  assert.equal(peaks[0].peak, 14);
-  assert.equal(peaks[1].peak, 6);
+  const { rows } = legacyZoneShareRows(perMinute, null, null);
+  assert.deepEqual(rows.map((r) => r.zone), ['exit', 'comfort']);
+  assert.equal(rows[0].peak, 14);
+  assert.equal(rows[1].peak, 6);
 });

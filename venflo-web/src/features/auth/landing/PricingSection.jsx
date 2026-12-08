@@ -16,7 +16,7 @@ const PREMIUM_USAGE = [
   ['AI blueprint generations', '5 generations'],
   ['Heuristic Auto-Fix & Auto-Arrange runs', '100 runs'],
   ['Crowd simulations & 2D heatmaps', '30 runs'],
-  ['RA 9514 PDF & CSV exports', '25 exports'],
+  ['RA 9514 PDF exports', '25 exports'],
 ];
 
 const PLANS = [

@@ -33,7 +33,7 @@ const FALLBACK_PLANS = [
       '10 AI venue captures & 5 AI blueprint generations / month',
       '100 Heuristic Auto-Fix runs & Auto-Arrange / month',
       '30 crowd simulations & 2D heatmaps / month',
-      '25 preliminary RA 9514 PDF exports & Version CSV export / month',
+      '25 preliminary RA 9514 PDF exports / month',
       'Mobile: full viewer and compliance report sharing',
       'Priority email support (monthly limits reset every month; no rollover)',
     ],
@@ -58,7 +58,7 @@ const FALLBACK_PLANS = [
       '10 AI venue captures & 5 AI blueprint generations / month',
       '100 Heuristic Auto-Fix runs & Auto-Arrange / month',
       '30 crowd simulations & 2D heatmaps / month',
-      '25 preliminary RA 9514 PDF exports & Version CSV export / month',
+      '25 preliminary RA 9514 PDF exports / month',
       'Mobile: full viewer and compliance report sharing',
       'Priority email support (monthly limits reset every month; no rollover)',
     ],
@@ -421,7 +421,7 @@ const USAGE_ROWS = [
   ['blueprint_generations', 'AI blueprint generations'],
   ['auto_fix_runs', 'Heuristic Auto-Fix & Auto-Arrange runs'],
   ['simulations', 'Crowd simulations & 2D heatmaps'],
-  ['pdf_exports', 'RA 9514 PDF & CSV exports'],
+  ['pdf_exports', 'RA 9514 PDF exports'],
 ];
 
 /* One selectable plan card. The whole card is the control, so a click or

@@ -502,3 +502,14 @@ class TestComplianceVersionHistory:
         assert v2.ProjV_Version == 2
         assert v2.ProjV_SafetyCompliance == 100.0
         assert proj.Proj_Version == 2
+
+
+def test_diff_snapshots_handles_legacy_snapshot_without_geometry_dimensions():
+    legacy_prev = {"geometry": {}, "placements": [], "occupancy": 50}
+    current = {
+        "geometry": {"width": 20.0, "height": 15.0, "doors": [], "windows": []},
+        "placements": [],
+        "occupancy": 100,
+    }
+    changes = diff_snapshots(legacy_prev, current)
+    assert any("expected guests 50" in c for c in changes)

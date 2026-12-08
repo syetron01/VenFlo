@@ -5,7 +5,6 @@ import { fetchPlacementsAsync } from '../../store/projectSlice';
 import {
   fetchRunsAsync, fetchAnalyticsAsync, deleteRunAsync, jobStatusUpdated, ACTIVE_JOB_STATUSES,
 } from '../../store/simulationSlice';
-import PremiumGate from '../../components/PremiumGate';
 import { reportsApi, simulationApi } from '../../api/endpoints';
 import { isOfflineError, OFFLINE_MESSAGE } from '../../api/client';
 import { formatDateTime } from '../../utils/datetime';
@@ -205,17 +204,24 @@ export default function FlowAnalytics() {
     setTab('charts');
   };
 
-  // After the hooks, never before them - an early return above would change the
-  // hook order between tiers.
-  if (isFree) {
-    return (
-      <PremiumGate title="Heat Map is a Premium feature">
-        Density heatmaps, evacuation travel time, bottleneck analysis and the per-minute crowd chart
-        come from a simulation run, which is Premium. Real-time RA 9514 compliance
-        checking stays available on the Free plan.
-      </PremiumGate>
-    );
-  }
+  // Free planners browse the whole screen - the run picker, the canvas and the
+  // report tabs - but nothing can be run or exported. The page is never hidden
+  // behind a gate, so the planner can see what Premium actually offers.
+  const lockedNotice = isFree ? (
+    <div
+      role="status"
+      className="mb-3.5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-venflo-accent/50 bg-venflo-accent-light px-3.5 py-2.5 text-[12px] text-[#7A5410]"
+    >
+      <span className="rounded-[4px] bg-venflo-accent px-1.5 py-[1px] font-['JetBrains_Mono'] text-[9px] font-bold uppercase tracking-[0.08em] text-venflo-blue-dark">
+        Premium
+      </span>
+      <span className="font-semibold">Heat Map is a Premium feature.</span>
+      <span>You can browse this page — running simulations, heatmaps and exports stay locked.</span>
+      <Link to="/planner/billing" className="ml-auto font-semibold text-venflo-blue hover:underline">
+        Upgrade in Billing →
+      </Link>
+    </div>
+  ) : null;
 
   const runStatus = hasCachedRuns ? 'ready' : runLookup.projectId === id ? runLookup.status : 'loading';
   if (runStatus !== 'ready' || projectRuns.length === 0) {
@@ -227,8 +233,12 @@ export default function FlowAnalytics() {
           </div>
           <h1 className="mt-1 text-[19px] font-bold text-venflo-text">Heat Map</h1>
         </div>
+        {lockedNotice}
         <div className="relative overflow-hidden rounded-xl border border-venflo-border bg-white">
-          <div className="pointer-events-none select-none blur-[3px] opacity-70" aria-hidden="true">
+          <div
+            className={`pointer-events-none select-none ${isFree ? 'opacity-95' : 'blur-[3px] opacity-70'}`}
+            aria-hidden="true"
+          >
             <FlowSnapshotCanvas
               project={project}
               venueTypes={venueTypes}
@@ -253,11 +263,17 @@ export default function FlowAnalytics() {
                 </>
               ) : (
                 <>
-                  <h2 className="text-base font-bold text-venflo-text">Run a simulation to see the Heat Map</h2>
-                  <p className="mt-2 text-sm leading-relaxed text-venflo-text-soft">This is a snapshot of your current venue layout. Run a simulation first to see crowd density and flow results.</p>
-                  <Link to={`/planner/projects/${id}/simulation`}
+                  <h2 className="text-base font-bold text-venflo-text">
+                    {isFree ? 'Heat Map is a Premium feature' : 'Run a simulation to see the Heat Map'}
+                  </h2>
+                  <p className="mt-2 text-sm leading-relaxed text-venflo-text-soft">
+                    {isFree
+                      ? 'This is a preview of your venue layout. Crowd density, evacuation travel time and bottleneck analysis come from a simulation run, which is Premium.'
+                      : 'This is a snapshot of your current venue layout. Run a simulation first to see crowd density and flow results.'}
+                  </p>
+                  <Link to={isFree ? '/planner/billing' : `/planner/projects/${id}/simulation`}
                     className="mt-4 inline-flex min-h-10 items-center justify-center rounded-lg bg-venflo-blue px-4 py-2 text-sm font-semibold text-white hover:bg-venflo-blue-light focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue">
-                    Go to Simulation →
+                    {isFree ? 'Upgrade in Billing →' : 'Go to Simulation →'}
                   </Link>
                 </>
               )}
@@ -280,9 +296,11 @@ export default function FlowAnalytics() {
         </div>
         <div className="flex items-center gap-2.5">
           <TourButton steps={HEATMAP_TOUR_STEPS} activeTab={tab} onRequestTab={setTab} />
-          <button onClick={handleExportPdf} data-tour="heatmap-export" className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC]">
+          <button onClick={isFree ? undefined : handleExportPdf} disabled={isFree} data-tour="heatmap-export"
+            title={isFree ? 'Premium feature — upgrade in Billing to export' : undefined}
+            className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC] disabled:cursor-not-allowed disabled:opacity-50">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M12 3v12M7 10l5 5 5-5M4 20h16" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
-            Export PDF
+            {isFree ? '🔒 ' : ''}Export PDF
           </button>
           <Link to={`/planner/projects/${id}/simulation`} data-tour="heatmap-back" className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-venflo-blue-light">
             Back to Simulation
@@ -290,6 +308,8 @@ export default function FlowAnalytics() {
           </Link>
         </div>
       </div>
+
+      {lockedNotice}
 
       {/* ===== TOOLBAR ===== */}
       <div className="bg-white border border-venflo-border rounded-xl px-3.5 py-2.5 flex items-center justify-between mb-3.5 flex-wrap gap-3.5" data-tour="heatmap-toolbar">

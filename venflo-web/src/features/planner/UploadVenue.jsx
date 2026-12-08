@@ -16,8 +16,10 @@ import CaptureResult from './CaptureResult';
 import BlueprintCapture from './BlueprintCapture';
 import { toast } from '../../utils/toast';
 
-// The wall the selector starts on before the planner picks another.
-const DEFAULT_WALL_KEY = WALLS.find((wall) => wall.label === 'Back wall')?.key || WALLS[0].key;
+// The wall the selector starts on before the planner picks another. The
+// capture always begins at the front wall, matching the shooting order in the
+// capture guide.
+const DEFAULT_WALL_KEY = WALLS.find((wall) => wall.label === 'Front wall')?.key || WALLS[0].key;
 
 /**
  * AI Venue Capture — the guided flow: four photos → one confirmed scale →

@@ -841,7 +841,7 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
                     title={locked ? 'Premium feature — upgrade in Billing' : undefined}
                     className={`group flex flex-col overflow-hidden rounded-[18px] border-[1.5px] text-left transition-all motion-reduce:transition-none focus:outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1a237e] focus-visible:ring-offset-2 ${
                       locked
-                        ? 'cursor-not-allowed border-[#d9dbea] bg-[#f7f8fc] opacity-65'
+                        ? 'cursor-not-allowed border-[#c9cee4] bg-[#f7f8fc]'
                         : 'cursor-pointer border-[#d9dbea] bg-white hover:border-[#1a237e] hover:shadow-[0_14px_32px_rgba(26,35,126,.18)] focus-visible:border-[#1a237e] focus-visible:shadow-[0_14px_32px_rgba(26,35,126,.18)]'
                     }`}
                   >
@@ -856,6 +856,25 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
                           Recommended
                         </span>
                       )}
+                      {locked && (
+                        <span className="absolute right-[10px] top-[10px] inline-flex items-center gap-1 rounded-full bg-[#1a237e] px-2 py-[3px] text-[9.5px] font-bold uppercase tracking-[0.06em] text-white shadow-sm">
+                          <svg width="9" height="9" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                            <rect x="4.5" y="10.5" width="15" height="10" rx="2" stroke="currentColor" strokeWidth="2.4" />
+                            <path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+                          </svg>
+                          Premium
+                        </span>
+                      )}
+                      {locked && (
+                        <span className="absolute inset-0 flex items-center justify-center bg-white/55" aria-hidden="true">
+                          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/90 text-[#1a237e] shadow-[0_4px_12px_rgba(26,35,126,0.2)]">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                              <rect x="4.5" y="10.5" width="15" height="10" rx="2" stroke="currentColor" strokeWidth="2" />
+                              <path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                            </svg>
+                          </span>
+                        </span>
+                      )}
                     </div>
 
                     {/* Body */}
@@ -863,8 +882,14 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
                       <span className="text-[14px] font-bold text-[#111a4a]">{m.title}</span>
                       <span className="text-[12px] leading-[1.45] text-[#4b5278]">{m.tagline}</span>
                       <span className="mt-auto flex items-center justify-between pt-2">
-                        <span className="text-[12.5px] font-bold text-[#1a237e]">
-                          {locked ? 'Upgrade to unlock' : m.cta}
+                        <span className={`inline-flex items-center gap-1 text-[12.5px] font-bold ${locked ? 'text-[#8a6a00]' : 'text-[#1a237e]'}`}>
+                          {locked && (
+                            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                              <rect x="4.5" y="10.5" width="15" height="10" rx="2" stroke="currentColor" strokeWidth="2.4" />
+                              <path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+                            </svg>
+                          )}
+                          {locked ? 'Premium — upgrade to unlock' : m.cta}
                         </span>
                         <span
                           aria-hidden="true"

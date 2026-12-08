@@ -95,7 +95,6 @@ export default function AdminLayout() {
         onCloseMobile={() => setMobileOpen(false)}
         currentUser={currentUser}
         onLogout={handleLogout}
-        onProfile={() => navigate('/admin/profile')}
       />
 
       {isMobile && !mobileOpen && (

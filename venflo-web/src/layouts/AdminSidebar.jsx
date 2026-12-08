@@ -42,7 +42,6 @@ export default function AdminSidebar({
   onCloseMobile,
   currentUser,
   onLogout,
-  onProfile,
 }) {
   const { pathname } = useLocation();
   const initials = `${currentUser?.User_FirstName?.[0] || ''}${currentUser?.User_LastName?.[0] || ''}`.toUpperCase() || 'A';
@@ -109,13 +108,19 @@ export default function AdminSidebar({
       </nav>
 
       <div className="pl-footer">
-        <button
-          type="button"
-          className="pl-user text-left"
-          onClick={onProfile}
-          aria-label="Open admin profile"
-          data-tour="admin-profile"
+        <NavLink
+          to="/admin/profile"
+          onClick={handleNavigate}
+          className={({ isActive }) => `pl-item${isActive ? ' is-active' : ''}`}
+          aria-label="Manage Admin Account"
+          title={collapsed ? 'Manage Admin Account' : undefined}
+          data-testid="admin-sidebar-profile"
         >
+          <span className="pl-item-icon"><IconUser size={20} /></span>
+          <span className="pl-item-label">Manage Admin Account</span>
+        </NavLink>
+
+        <div className="pl-user" data-tour="admin-profile">
           <span className="pl-avatar" style={{ color: '#FFFFFF', fontSize: 12, fontWeight: 700 }}>
             SA
           </span>
@@ -123,7 +128,7 @@ export default function AdminSidebar({
             <span className="pl-user-name">System Admin</span>
             <span className="pl-user-email">{currentUser?.User_Email}</span>
           </span>
-        </button>
+        </div>
 
         <button
           type="button"

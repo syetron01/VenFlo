@@ -128,12 +128,6 @@ export default function AdminProfile() {
       {/* Page header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <Link
-            to="/admin/dashboard"
-            className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-venflo-blue hover:underline mb-2"
-          >
-            ← Back to Dashboard
-          </Link>
           <h1
             className="text-[24px] font-bold tracking-tight text-venflo-blue-dark"
             style={{ fontFamily: "'Space Grotesk', sans-serif" }}

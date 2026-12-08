@@ -91,6 +91,18 @@ export function RejectStamp({ title, children }) {
   );
 }
 
+export function SuccessStamp({ title, children }) {
+  return (
+    <div className="au-stamp au-stamp--ok" role="status">
+      <span className="au-stamp-mark" aria-hidden="true">✓</span>
+      <span>
+        <span className="au-stamp-title">{title}</span>
+        <span className="au-stamp-note">{children}</span>
+      </span>
+    </div>
+  );
+}
+
 /* ---------- Cells ---------- */
 
 /**

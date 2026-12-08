@@ -600,6 +600,9 @@ test('layout changes remove a displayed egress trace and mark the review stale',
   assert.match(screen.text(), /layout or check inputs changed/);
   currentSummary.assessment_complete = false; screen.render();
   assert.match(screen.text(), /Assessment incomplete/);
+  assert.match(screen.text(), /Safety Compliance Score/);
+  assert.match(screen.text(), /Run check/);
+  assert.doesNotMatch(screen.text(), /Compliance summary/);
   screen.unmount();
 });
 

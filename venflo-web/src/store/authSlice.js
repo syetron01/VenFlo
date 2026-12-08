@@ -117,7 +117,8 @@ export const registerUser = createAsyncThunk(
             idToken,
             termsVersion,
           });
-          setToken(idToken, { remember: true, mode: 'firebase' });
+          await firebaseSignOut().catch(() => {});
+          clearToken();
           return user;
         } catch (err) {
           await fbUser.delete().catch(() => {});
@@ -127,7 +128,7 @@ export const registerUser = createAsyncThunk(
       // Dev mode: generate a deterministic Firebase UID client-side.
       const firebase_uid = `dev-uid-${Date.now()}`;
       const user = await authApi.register({ firstName, lastName, email, firebase_uid, termsVersion });
-      setToken(firebase_uid, { remember: true, mode: 'session' });
+      clearToken();
       return user;
     } catch (err) {
       if (err?.blockedInfo) {
@@ -259,9 +260,6 @@ const authSlice = createSlice({
         },
       };
       state.users.push(newUser);
-      state.currentUser = { ...newUser };
-      state.isAuthenticated = true;
-      state.is2FAVerified = true;
     },
     setAccountBlocked(state, action) {
       state.blockedInfo = action.payload;
@@ -377,9 +375,9 @@ const authSlice = createSlice({
         state.status = 'loading';
         state.error = null;
       })
-      .addCase(registerUser.fulfilled, (state, action) => {
+      .addCase(registerUser.fulfilled, (state) => {
         state.status = 'succeeded';
-        acceptSignIn(state, action.payload);
+        state.error = null;
       })
       .addCase(registerUser.rejected, (state, action) => {
         state.status = 'failed';

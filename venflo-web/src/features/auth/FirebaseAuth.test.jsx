@@ -21,6 +21,9 @@ vi.mock('../../api/endpoints', () => ({
     register: vi.fn(),
     verify2FA: vi.fn(),
   },
+  legalApi: {
+    getDocuments: vi.fn(() => Promise.resolve({})),
+  },
   adminApi: {},
 }));
 
@@ -119,6 +122,41 @@ it('rolls back orphaned Firebase Auth user if backend registration fails', async
   expect(result.meta.requestStatus).toBe('rejected');
   expect(result.payload).toBe('Email already registered');
   expect(deleteMock).toHaveBeenCalledTimes(1);
+});
+
+it('redirects to login instead of signing in after creating a new account', async () => {
+  firebaseMocks.firebaseSignUp.mockResolvedValue({
+    idToken: 'signup-tok',
+    user: { uid: 'fb-new-100', delete: vi.fn() },
+  });
+  authApi.register.mockResolvedValue({
+    User_ID: 100,
+    User_Type: 'planner',
+    User_Email: 'ana@venflo.com',
+  });
+
+  const store = mount('/register');
+  fireEvent.change(screen.getByLabelText('First name'), { target: { value: 'Ana' } });
+  fireEvent.change(screen.getByLabelText('Middle initial'), { target: { value: 'm' } });
+  fireEvent.change(screen.getByLabelText('Last name'), { target: { value: 'Lim' } });
+  fireEvent.change(screen.getByLabelText('Work email'), { target: { value: 'ana@venflo.com' } });
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Password123!' } });
+  fireEvent.change(screen.getByLabelText('Confirm password'), { target: { value: 'Password123!' } });
+  fireEvent.click(screen.getByRole('checkbox'));
+  fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+
+  expect(await screen.findByText('Account created')).toBeInTheDocument();
+  expect(authApi.register).toHaveBeenCalledWith(expect.objectContaining({
+    firstName: 'Ana M.',
+    lastName: 'Lim',
+    email: 'ana@venflo.com',
+  }));
+  expect(screen.getByLabelText('Email')).toHaveValue('ana@venflo.com');
+  expect(screen.queryByText('Planner workspace')).toBeNull();
+  expect(store.getState().auth.isAuthenticated).toBe(false);
+  expect(sessionStorage.getItem('venflo_token')).toBeNull();
+  expect(localStorage.getItem('venflo_token')).toBeNull();
+  expect(firebaseMocks.firebaseSignOut).toHaveBeenCalled();
 });
 
 it('sends a Firebase password reset email from Forgot password', async () => {

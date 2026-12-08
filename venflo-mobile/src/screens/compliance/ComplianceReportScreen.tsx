@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useIsFocused } from '@react-navigation/native';
 import {
@@ -390,11 +390,6 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
     [activeViolations, ruleMetricById, focusMode]
   );
 
-  const critical = activeViolations.filter((v) => v.Vltn_Severity === 'critical').length;
-  const moderate = activeViolations.filter((v) => v.Vltn_Severity === 'warning').length;
-  const passed = summary ? summary.checks.filter((c) => c.status === 'pass').length : null;
-  const totalChecks = summary?.checks.length ?? null;
-
   // The stored project score is a valid reading too: opening Violations must
   // show the last result without requiring another Re-check.
   const complianceScore = summary?.score ?? project?.Proj_ComplianceScore ?? null;
@@ -785,45 +780,6 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
     </>
   );
 
-  const summaryNode = (
-    <Card className="p-3">
-      <View className="flex-row items-start justify-between gap-2">
-        <View className="min-w-0 flex-1">
-          <View className="flex-row flex-wrap items-center gap-2">
-            <AppText variant="body-bold" className="text-[14px]">Compliance summary</AppText>
-            {summary?.assessment_complete === false ? (
-              <AppText variant="body-bold" className="text-[10px] uppercase tracking-[0.05em]" style={{ color: '#9A6B00' }}>Assessment incomplete</AppText>
-            ) : null}
-          </View>
-          <AppText tone="soft" className="mt-1 text-[10.5px]">
-            {project?.Proj_LastCheckedAt ? `Last checked ${formatDateTime(project.Proj_LastCheckedAt, prefs)}` : 'Never checked'}
-          </AppText>
-        </View>
-        {recheck}
-      </View>
-
-      <View className="mt-2 flex-row gap-2">
-        <View className="flex-1 rounded-lg bg-venflo-gray-50 p-2">
-          <AppText tone="soft" className="text-[9.5px] uppercase tracking-[0.08em]">Findings</AppText>
-          <View className="mt-1.5 flex-row gap-2">
-            <SummaryMetric label="Critical" value={critical} color="#D33B3B" />
-            <SummaryMetric label="Warnings" value={moderate} color="#9A6B00" />
-          </View>
-        </View>
-        <View className="flex-1 rounded-lg bg-venflo-gray-50 p-2">
-          <AppText tone="soft" className="text-[9.5px] uppercase tracking-[0.08em]">Rules</AppText>
-          <View className="mt-1.5 flex-row items-center gap-1.5">
-            <AppText variant="body-bold" className="text-[12px]" style={{ color: '#1E8E5A' }}>
-              {passed == null ? '—' : passed} of {totalChecks == null ? '—' : totalChecks} passed
-            </AppText>
-          </View>
-        </View>
-      </View>
-
-      <SummaryBar critical={critical} warning={moderate} passed={passed ?? 0} />
-    </Card>
-  );
-
   const scoreNode = (
     <Card className="mb-2 p-3">
       <View className="flex-row items-center gap-3">
@@ -876,7 +832,12 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
                 ? 'Not checked yet'
                 : `${Math.round(complianceScore)}% — Overall layout & space compliance`}
           </AppText>
+          <AppText tone="soft" className="mt-0.5 text-[10.5px]">
+            {project?.Proj_LastCheckedAt ? `Last checked ${formatDateTime(project.Proj_LastCheckedAt, prefs)}` : 'Never checked'}
+          </AppText>
         </View>
+
+        {recheck}
       </View>
     </Card>
   );
@@ -1024,7 +985,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
     </View>
   );
 
-  const rightNode = <>{scoreNode}{autoCheckRow}{summaryNode}{listNode}</>;
+  const rightNode = <>{scoreNode}{autoCheckRow}{listNode}</>;
 
   const scrollCommon = {
     paddingBottom: scrollBottomPadding,
@@ -1108,30 +1069,6 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
         check={referenceCheck}
       />
     </ProjectShell>
-  );
-}
-
-function SummaryMetric({ label, value, color }: { label: string; value: number; color: string }) {
-  return (
-    <View className="flex-row items-center gap-1">
-      <AppText variant="body-bold" className="text-[12px]" style={{ color }}>{value}</AppText>
-      <AppText tone="soft" className="text-[9.5px]">{label}</AppText>
-    </View>
-  );
-}
-
-function SummaryBar({ critical, warning, passed }: { critical: number; warning: number; passed: number }) {
-  const total = critical + warning + passed;
-  return (
-    <View className="mt-1.5 h-1.5 flex-row overflow-hidden rounded-full bg-venflo-gray-200">
-      {total > 0 ? (
-        <>
-          {critical > 0 ? <View style={{ flex: critical, backgroundColor: '#D33B3B' }} /> : null}
-          {warning > 0 ? <View style={{ flex: warning, backgroundColor: '#E0A82E' }} /> : null}
-          {passed > 0 ? <View style={{ flex: passed, backgroundColor: '#1E8E5A' }} /> : null}
-        </>
-      ) : null}
-    </View>
   );
 }
 

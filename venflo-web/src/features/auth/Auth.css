@@ -181,6 +181,12 @@ body:has(.au-light) { background: #f6f8fe; }
   border-color: rgba(211, 59, 59, 0.35);
   background: linear-gradient(180deg, rgba(211, 59, 59, 0.09), rgba(211, 59, 59, 0.04));
 }
+.au-light .au-stamp--ok {
+  border-color: rgba(14, 122, 69, 0.35);
+  background: linear-gradient(180deg, rgba(14, 122, 69, 0.1), rgba(14, 122, 69, 0.04));
+}
+.au-light .au-stamp--ok .au-stamp-mark { background: #0e7a45; color: #ffffff; }
+.au-light .au-stamp--ok .au-stamp-title { color: #0e7a45; }
 .au-light .au-stamp-note { color: var(--au-chalk); }
 
 .au h1 {
@@ -444,6 +450,13 @@ body:has(.au-light) { background: #f6f8fe; }
   gap: 10px;
 }
 
+.au-name-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(126px, 0.62fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
 .au-cell {
   position: relative;
   grid-column: 1 / -1;
@@ -667,6 +680,13 @@ body:has(.au-light) { background: #f6f8fe; }
   line-height: 1.5;
   color: var(--au-chalk);
 }
+
+.au-stamp--ok {
+  border-color: rgba(74, 222, 128, 0.4);
+  background: linear-gradient(180deg, rgba(74, 222, 128, 0.12), rgba(74, 222, 128, 0.05));
+}
+.au-stamp--ok .au-stamp-mark { background: #4ade80; color: #052e16; }
+.au-stamp--ok .au-stamp-title { color: #4ade80; }
 
 /* --- Controls ------------------------------------------------------------- */
 
@@ -962,6 +982,7 @@ body:has(.au-light) { background: #f6f8fe; }
   .au-sheet-foot { grid-template-columns: minmax(0, 1fr); max-width: 400px; }
   .au-plate { border-radius: 22px; padding: 22px 18px 28px; }
   .au-block { grid-template-columns: minmax(0, 1fr); }
+  .au-name-row { grid-template-columns: minmax(0, 1fr); }
   .au-cell--half { grid-column: 1 / -1; }
   .au-meter-bars i { width: 18px; }
 }

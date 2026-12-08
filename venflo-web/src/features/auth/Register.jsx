@@ -8,7 +8,15 @@ import {
 } from './AuthKit';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MIDDLE_INITIAL_RE = /^[A-Za-z]{1,2}\.?$/;
 const MIN_PASSWORD = 8;
+
+function formatMiddleInitial(raw) {
+  const cleaned = String(raw || '').trim().replace(/\s+/g, '');
+  if (!cleaned) return '';
+  const letters = cleaned.replace(/\.+$/, '').toUpperCase();
+  return letters ? `${letters}.` : '';
+}
 
 const FACTS = [
   { term: 'Governing code', value: 'RA 9514 · RIRR 2019' },
@@ -17,7 +25,7 @@ const FACTS = [
 
 export default function Register() {
   const [values, setValues] = useState({
-    firstName: '', lastName: '', email: '', password: '', confirm: '',
+    firstName: '', middleInitial: '', lastName: '', email: '', password: '', confirm: '',
   });
   const [agreed, setAgreed] = useState(false);
   const [errors, setErrors] = useState({});
@@ -29,11 +37,13 @@ export default function Register() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const busy = useSelector((state) => state.auth.status) === 'loading';
-  const id = useFieldIds(['firstName', 'lastName', 'email', 'password', 'confirm', 'terms']);
+  const id = useFieldIds(['firstName', 'middleInitial', 'lastName', 'email', 'password', 'confirm', 'terms']);
 
   const validate = (v, consent) => {
     const next = {};
     if (!v.firstName.trim()) next.firstName = 'Required.';
+    const mi = v.middleInitial.trim();
+    if (mi && !MIDDLE_INITIAL_RE.test(mi)) next.middleInitial = 'Use 1–2 letters (e.g. A.).';
     if (!v.lastName.trim()) next.lastName = 'Required.';
     if (!v.email.trim()) next.email = 'Enter your email address.';
     else if (!EMAIL_RE.test(v.email.trim())) next.email = 'That is not a valid email address.';
@@ -73,14 +83,21 @@ export default function Register() {
     }
 
     try {
+      const formattedMi = formatMiddleInitial(values.middleInitial);
+      const firstNameWithMi = formattedMi
+        ? `${values.firstName.trim()} ${formattedMi}`
+        : values.firstName.trim();
       await dispatch(registerUser({
-        firstName: values.firstName.trim(),
+        firstName: firstNameWithMi,
         lastName: values.lastName.trim(),
         email: values.email.trim(),
         password: values.password,
         termsVersion,
       })).unwrap();
-      navigate('/planner');
+      navigate('/login', {
+        replace: true,
+        state: { registeredEmail: values.email.trim() },
+      });
     } catch (err) {
       const message = typeof err === 'string' ? err : err?.message || 'We could not create the account. Try again.';
       setServerError(message);
@@ -114,25 +131,38 @@ export default function Register() {
         )}
 
         <div className="au-block au-rise au-rise-2">
-          <TextField
-            id={id.firstName}
-            label="First name"
-            half
-            autoComplete="given-name"
-            autoFocus
-            value={values.firstName}
-            error={errors.firstName}
-            onChange={set('firstName')}
-          />
-          <TextField
-            id={id.lastName}
-            label="Last name"
-            half
-            autoComplete="family-name"
-            value={values.lastName}
-            error={errors.lastName}
-            onChange={set('lastName')}
-          />
+          <div className="au-name-row">
+            <TextField
+              id={id.firstName}
+              label="First name"
+              half
+              autoComplete="given-name"
+              autoFocus
+              value={values.firstName}
+              error={errors.firstName}
+              onChange={set('firstName')}
+            />
+            <TextField
+              id={id.middleInitial}
+              label="Middle initial"
+              half
+              autoComplete="additional-name"
+              maxLength={3}
+              placeholder="Optional"
+              value={values.middleInitial}
+              error={errors.middleInitial}
+              onChange={set('middleInitial')}
+            />
+            <TextField
+              id={id.lastName}
+              label="Last name"
+              half
+              autoComplete="family-name"
+              value={values.lastName}
+              error={errors.lastName}
+              onChange={set('lastName')}
+            />
+          </div>
           <TextField
             id={id.email}
             label="Work email"

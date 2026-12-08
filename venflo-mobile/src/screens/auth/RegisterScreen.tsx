@@ -142,7 +142,8 @@ export default function RegisterScreen({ navigation }: Props) {
         <View className="w-[122px]">
           <FormField
             ref={middleInitialRef}
-            label="Middle initial"
+            label="M.I"
+            accessibilityLabel="Middle initial"
             autoCapitalize="characters"
             autoComplete="additional-name"
             maxLength={3}

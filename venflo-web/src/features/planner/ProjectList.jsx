@@ -681,7 +681,7 @@ function OccupancyCell({ project, showLabel = false }) {
       )}
       {value != null ? (
         <span className="block truncate text-[12.5px] font-semibold text-venflo-blue-dark">
-          {value} occupants
+          {value}
         </span>
       ) : (
         <span className="block truncate text-[12.5px] text-venflo-text-soft">Not set</span>

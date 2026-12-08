@@ -36,6 +36,7 @@ import anyio
 import asyncio
 import json
 import logging
+import math
 import re
 import mimetypes
 from datetime import datetime, timezone
@@ -407,14 +408,30 @@ async def set_calibration(
         image_width = int(body.get("image_width") or 0) or None
     except (TypeError, ValueError):
         image_width = None
-    if image_width and pixels > image_width:
-        raise HTTPException(
-            422, f"The reference spans {pixels:.0f} px but the photo is only "
-                 f"{image_width} px wide.")
+    try:
+        image_height = int(body.get("image_height") or 0) or None
+    except (TypeError, ValueError):
+        image_height = None
 
     corner = body.get("corner")
     if corner and corner not in CORNER_ORDER:
         raise HTTPException(422, f"Corner must be one of {', '.join(CORNER_ORDER)}.")
+    if corner and (image_width is None or image_height is None):
+        photo = (await _photos_for(capture, db)).get(corner)
+        if photo is not None:
+            image_width = image_width or photo.Photo_Width
+            image_height = image_height or photo.Photo_Height
+
+    if image_width and image_height:
+        max_span = math.hypot(image_width, image_height) + 1.0
+        if pixels > max_span:
+            raise HTTPException(
+                422, f"The reference spans {pixels:.0f} px, which exceeds the "
+                     f"{image_width}×{image_height} px photo.")
+    elif image_width and pixels > image_width * 2.5:
+        raise HTTPException(
+            422, f"The reference spans {pixels:.0f} px, which is implausible for a "
+                 f"{image_width} px wide photo.")
     # Provenance of the length, not of the pixels. Recorded because a scale
     # the model guessed and a scale measured off a published standard carry
     # very different weight to whoever reviews the resulting audit. The corner

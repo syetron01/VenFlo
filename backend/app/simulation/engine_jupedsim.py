@@ -5,19 +5,16 @@ Wraps JuPedSim (Forschungszentrum Jülich, https://www.jupedsim.org) behind the
 SAME contract as the builtin `engine.py`: `run_simulation(inputs, config) -> dict`,
 so the router can swap engines transparently and the frontend needs no changes.
 
-- Model: Helbing & Molnár Social Force Model (jps.SocialForceModel,
-  DOI 10.1038/35035023) for all phases — matches the manuscript KB's
-  "Agent-Based Model using Social Force Model" claim. (The project KB's
-  model comparison prefers velocity models at normal densities, but CFSM
-  deadlocks in dense gathering scenarios — see the validation notes.)
-  The two queue scenarios (Arrival, Circulation) soften the body-contact
-  stiffness 20x: the published k=1.2e5 with an explicit 0.01-0.02 s step
-  diverges on the transient overlaps a packing queue produces and flings
-  agents through the walls. The social/motive forces are untouched.
-- Internal dt = 0.01 s for Evacuation and Arrival (SFM is numerically stiff
-  with packed bodies at 0.1), 0.02 s for the other scenarios, so every
-  builtin semantic maps 1:1; frames are recorded every 0.5 s of sim time —
-  the same playback stride as the builtin.
+- Model: per phase, both inside JuPedSim (the engine cited by the manuscript).
+  Arrival & Settling uses CollisionFreeSpeedModelV2: a collision-aware,
+  per-agent velocity model that keeps personal space in queues. Evacuation keeps the
+  Helbing & Molnár Social Force Model (DOI 10.1038/35035023) used by the
+  evacuation validation and RSET discussion. The queue phase previously used
+  SFM with softened body contact, which allowed packed queues to overlap
+  because the body force is intentionally soft.
+- Internal dt = 0.02 s for the Arrival collision-free model and 0.01 s for
+  the Evacuation SFM; frames are recorded every 0.2 s of sim time — the same
+  playback stride as the builtin.
 - Reproducible: saved placement/speed seeds and a single-threaded C++ core.
 - Pure module: no DB, no async I/O — same purity contract as engine.py.
 
@@ -66,10 +63,10 @@ from app.simulation.geometry import (arrival_exterior_apron,
 from app.simulation.engine import (
     ARRIVAL_GROWTH, CELL, DT, FORCED_AFTER, MAX_AGENTS, MAX_STEPS, _append_seat,
     RECORD_BUDGET, RECORD_STRIDE, SEAT_ARRIVAL_RADIUS, SEAT_RADIUS, V0,
-    WALL_MARGIN, ZONE_CROWD_RADIUS, ZONE_RADIUS,
+    ZONE_CROWD_RADIUS, ZONE_RADIUS,
     # Queue model — imported rather than restated so the two engines cannot
     # drift into simulating different crowds from the same inputs.
-    BALK_AFTER, BALK_QUEUED_AFTER, DWELL_DEFAULT, QUEUE_SLOTS, QUEUE_SPACING,
+    BALK_AFTER, BALK_QUEUED_AFTER, DWELL_DEFAULT, QUEUE_DOOR_CLEAR, QUEUE_SLOTS, QUEUE_SPACING,
     SERVICE_FOOD, SERVICE_REGISTRATION,
     # Asset-driven rework (Tasks 1–4): the shared scenario vocabulary, the
     # zone/asset resolver and its placement/queue helpers.
@@ -88,7 +85,8 @@ from app.venue_geometry import enrich_opening, opening_inside, simulation_placem
 
 logger = logging.getLogger("simulation")
 
-# Logic-tick mapping: 10 internal iterations (dt 0.01) = 1 logic tick (0.1 s)
+# Logic-tick mapping: the phase model selects 5 (CFM, dt 0.02) or 10
+# (SFM, dt 0.01) internal iterations per 0.1 s logic tick.
 ITERS_PER_TICK = 10
 FRAME_ITERS = RECORD_STRIDE * ITERS_PER_TICK       # 50 → a frame every 0.5 s sim
 MAX_ITERATIONS = MAX_STEPS * ITERS_PER_TICK        # Legacy baseline; timing can extend it.
@@ -101,6 +99,9 @@ STREAM_SLOTS = 12                                  # distinct entry points just 
                                                    # at tick int(i * 1.2)) in the loop.
 SEED = 42
 AGENT_RADIUS = 0.25
+AGENT_MODEL_SFM = "social-force-model"
+AGENT_MODEL_CFM = "collision-free-speed-v2"
+CFM_TIME_GAP = 1.0        # s; V2's optimal-velocity time gap at personal space 1
 SPAWN_CLEARANCE = 0.35     # m an agent must keep from the geometry when it is
                            # PLACED (jupedsim's own packer enforces the same via
                            # distance_to_polygon). SFM's walls are soft: agents
@@ -110,7 +111,6 @@ SPAWN_CLEARANCE = 0.35     # m an agent must keep from the geometry when it is
 SPAWN_SPACING = 0.6        # m an unseated occupant must keep from a seated one —
                            # jps.distribute_by_number only spaces the agents it
                            # places itself, so the seats have to be carved out.
-ENGINE_MODEL = "social-force-model"
 
 # Queue model — calibrated from the Event Attendees Survey (n = 46,
 # KB appendix 32: "dwell times at entrances/food areas ... directly inform the
@@ -219,11 +219,6 @@ def _build_geometry(w, h, placements, boundary=None):
     return build_walkable_geometry(w, h, placements, _obb_corners, boundary)
 
 
-def _clamp_room(pt, w, h):
-    return (min(max(pt[0], WALL_MARGIN), w - WALL_MARGIN),
-            min(max(pt[1], WALL_MARGIN), h - WALL_MARGIN))
-
-
 def _pick_exit_connected_polygon(geom, doors, w, h):
     """Return a single Polygon from `geom`, preferring the largest component
     that touches a usable door opening so isolated pockets are excluded."""
@@ -293,48 +288,70 @@ def _seal_narrow_passages(walkable, holes, doors, *, bridge_clearance=None):
     return routing_walkable, routing_holes
 
 
-def _project(pt, walkable, holes, w, h):
-    """Snap a point into the walkable area (jupedsim raises on outside agents).
+PROJECT_CLEARANCE = 0.12  # m a waypoint must keep from the walkable boundary.
+                           # JuPedSim's navmesh rejects points that lie ON the
+                           # boundary even though shapely's covers() accepts them.
 
-    Points inside OR ON a placement-hole boundary (shapely covers() accepts
-    boundary points but jupedsim's navmesh rejects them) project to the
-    nearest boundary point nudged 0.5 m outward — away from the hole
-    centroid; if a wall-hugging placement blocks that side, snap to the
-    nearest walkable floor point and nudge strictly inside; final fallback is
-    a guaranteed-inside representative point of the walkable area.
+def _project(pt, walkable, holes, w, h):
+    """Snap a point strictly inside the walkable area.
+
+    JuPedSim rejects agents and stages on or outside the navmesh boundary even
+    when Shapely's ``covers()`` accepts the point. Queue slots, holding spots
+    and seats therefore have to be nudged inside, not merely clamped to the
+    project rectangle: a room boundary can be smaller than the canvas (an
+    offset room inside a larger venue), and a desk can sit against that wall.
+    Points inside OR ON a placement-hole boundary project 0.5 m away from the
+    hole centroid first, then to the nearest point that keeps the solver's
+    clearance. The final fallback is a guaranteed-inside representative point.
     """
     def _is_clear(candidate):
         cp = Point(candidate)
-        return walkable.covers(cp) and all(hole.distance(cp) > 1e-6 for hole in holes)
+        return (walkable.contains(cp)
+                and walkable.boundary.distance(cp) > PROJECT_CLEARANCE * 0.5
+                and all(hole.distance(cp) > 1e-6 for hole in holes))
+
+    def _nearest_clear(candidate):
+        """Nearest strictly interior point with the solver's clearance."""
+        interior = walkable.buffer(-PROJECT_CLEARANCE)
+        if interior.is_empty:
+            interior = walkable.buffer(-PROJECT_CLEARANCE * 0.25)
+        if interior.is_empty:
+            return None
+        # Holes removed from the routed polygon (a desk sealed against a wall)
+        # are still obstacles: do not let a waypoint land back inside one.
+        if holes:
+            interior = interior.difference(
+                unary_union([hole.buffer(PROJECT_CLEARANCE * 0.5) for hole in holes]))
+            if interior.is_empty:
+                return None
+        q = nearest_points(interior, Point(candidate))[0]
+        if _is_clear((q.x, q.y)):
+            return (float(q.x), float(q.y))
+        return None
 
     p = Point(pt)
     if _is_clear(pt):
         return pt
+
     for hole in holes:
         if hole.contains(p) or hole.distance(p) <= 1e-6:
             near = hole.exterior.interpolate(hole.exterior.project(p))
             c = hole.centroid
             dx, dy = near.x - c.x, near.y - c.y
             d = math.hypot(dx, dy) or 1.0
-            out = _clamp_room((near.x + 0.5 * dx / d, near.y + 0.5 * dy / d), w, h)
+            out = (near.x + 0.5 * dx / d, near.y + 0.5 * dy / d)
             if _is_clear(out):
                 return out
-    out = _clamp_room(pt, w, h)
-    if _is_clear(out):
-        return out
-    if not walkable.is_empty:
-        wn = nearest_points(walkable, p)[0]
-        if _is_clear((wn.x, wn.y)):
-            return (float(wn.x), float(wn.y))
-        dx, dy = wn.x - p.x, wn.y - p.y
-        d = math.hypot(dx, dy)
-        dirs = [(dx / d, dy / d)] if d > 1e-6 else []
-        dirs.extend([(1, 0), (-1, 0), (0, 1), (0, -1), (0.7, 0.7), (-0.7, 0.7), (0.7, -0.7), (-0.7, -0.7)])
-        for step in (0.15, 0.35, 0.6):
-            for ux, uy in dirs:
-                cand = _clamp_room((wn.x + step * ux, wn.y + step * uy), w, h)
-                if _is_clear(cand):
-                    return cand
+            projected = _nearest_clear(out)
+            if projected is not None:
+                return projected
+
+    projected = _nearest_clear(pt)
+    if projected is not None:
+        return projected
+
+    # Last resort: an interior representative point. This keeps the solver
+    # running instead of returning a boundary coordinate it will reject.
     rep = walkable.representative_point()
     return (float(rep.x), float(rep.y))
 
@@ -372,15 +389,17 @@ def _build_exit_stages(sim, doors, w, h, walkable, exterior=False):
     return ids, centers, blocked, warnings
 
 
-def _queue_slots(service_point, walkable, holes, w, h):
+def _queue_slots(service_point, walkable, holes, w, h, doors=None):
     """Queue slot positions extending from the asset front.
 
     The queue axis is the wall-aligned direction with the LONGEST clear run
-    from the service point (stopping at walls/placements) — so a desk against
-    a wall forms its line along the wall, not into it. Returns (slots, post)
-    where slots[0] is the service position and post is 2.5 m perpendicular to
-    the axis — served and balked agents walk there (registration) or onward.
+    from the service point. Walls, placements and a doorway's approach end the
+    run: a line across an entrance blocks the people it serves, so the next
+    axis is chosen instead. Returns (slots, post) where slots[0] is the service
+    position and post is 2.5 m perpendicular to the axis — served and balked
+    agents walk there (registration) or onward.
     """
+    door_centers = [opening_inside(d, w, h, 0.0) for d in (doors or [])]
     best_axis, best_run = (1.0, 0.0), -1.0
     for ax, ay in ((1, 0), (-1, 0), (0, 1), (0, -1)):
         run, x, y = 0.0, service_point[0], service_point[1]
@@ -391,6 +410,8 @@ def _queue_slots(service_point, walkable, holes, w, h):
             p = Point((x, y))
             if not walkable.covers(p) or any(hole.contains(p) for hole in holes):
                 break
+            if any(math.hypot(x - dx, y - dy) < QUEUE_DOOR_CLEAR for dx, dy in door_centers):
+                break
         if run > best_run:
             best_axis, best_run = (ax, ay), run
     ux, uy = best_axis
@@ -400,8 +421,23 @@ def _queue_slots(service_point, walkable, holes, w, h):
                  walkable, holes, w, h)
         for k in range(QUEUE_SLOTS)
     ]
-    post = _project((service_point[0] - 2.5 * uy, service_point[1] + 2.5 * ux),
-                    walkable, holes, w, h)
+
+    # Step-aside point: choose the perpendicular side with more clearance from
+    # walls and doorways. The +90-degree point can be outside the room or at
+    # the entrance, blocking the queue it serves.
+    candidates = [
+        (service_point[0] - 2.5 * uy, service_point[1] + 2.5 * ux),
+        (service_point[0] + 2.5 * uy, service_point[1] - 2.5 * ux),
+    ]
+
+    def post_score(point):
+        wall = walkable.boundary.distance(Point(point))
+        door = (min(math.hypot(point[0] - dx, point[1] - dy) for dx, dy in door_centers)
+                if door_centers else 99.0)
+        return (door, wall)
+
+    projected = [_project(p, walkable, holes, w, h) for p in candidates]
+    post = max(projected, key=post_score)
     return slots, post
 
 
@@ -542,6 +578,7 @@ def _simulate(inputs, config):
     # through the shared alias table).
     phase = str(config.get("phase") or "Event Close")
     scenario = resolve_scenario(phase)
+    agent_model = AGENT_MODEL_CFM if scenario == "Arrival & Settling" else AGENT_MODEL_SFM
     dist = normalize_distribution(config.get("zone_distribution"))
     horizon_s = run_horizon_s(config)
     spawn_points = list(config.get("spawn_points") or [])
@@ -562,7 +599,7 @@ def _simulate(inputs, config):
     if n == 0:
         result = _empty_result(w, h, gx, gy, scenario, anchors, exit_centers, resolved)
         result["engine"] = ENGINE_NAME
-        result["engine_model"] = ENGINE_MODEL
+        result["engine_model"] = agent_model
         result["geometry_model"] = "venue-floor-v2"
         return result
 
@@ -607,22 +644,22 @@ def _simulate(inputs, config):
                        else (assets.get(primary) or [anchors[primary]]))
 
     # ---------------------------------------------------------------- setup
-    # SFM everywhere (manuscript claim). Evacuation pushing at doors needs the
-    # fine 0.01 s dt, and Arrival takes the same step because its holding band
-    # packs bodies at the 0.5 m seating floor — a smaller step keeps contact
-    # resolution tighter.
+    # Arrival uses JuPedSim's collision-free V2 model so queueing keeps
+    # personal space; Evacuation uses the Social Force Model because pushing
+    # behaviour at doors is what the paper and its validation describe. Both
+    # phases remain JuPedSim; the CFM takes a 0.02 s operational step and the
+    # SFM keeps 0.01 s for stability at packed exits.
     is_evac = scenario == "Evacuation"
-    dt_internal = 0.01
+    # CFM is a velocity model and is stable at the coarser step; halving the
+    # iteration count keeps the 600 s wall-clock budget within reach for the
+    # 150-person queue that timed out under the previous SFM/V3 setup.
+    dt_internal = 0.02 if agent_model == AGENT_MODEL_CFM else 0.01
     iters_per_tick = int(round(DT / dt_internal))
     frame_iters = RECORD_STRIDE * iters_per_tick
 
     writer = _MemTrajectoryWriter(every_nth_frame=frame_iters, iters_per_tick=iters_per_tick)
-    # Queue scenarios pack bodies at the 0.5 m seating-plan floor (the holding
-    # bands and queue lines), so they use a moderated stiffness (20k / 12k) at
-    # dt=0.01s to prevent overlap compression while remaining stable;
-    # Evacuation keeps the published defaults.
-    if scenario == "Arrival & Settling":
-        model = jps.SocialForceModel(body_force=8000, friction=12000)
+    if agent_model == AGENT_MODEL_CFM:
+        model = jps.CollisionFreeSpeedModelV2()
     else:
         model = jps.SocialForceModel()
     sim = jps.Simulation(
@@ -663,14 +700,44 @@ def _simulate(inputs, config):
         seat_journeys[key] = (jid, sid)
         return jid, sid
 
+    def _agent_parameters(jid, sid, pos, desired_speed, radius, *, static=False):
+        """Agent parameters for the phase's JuPedSim model.
+
+        CFM V2 has per-agent time-gap/radius/repulsion parameters and no mass;
+        SFM keeps the published mass/social-force fields. The calibration's
+        personal-space multiplier maps to the CFM time gap, which controls the
+        spacing the optimal-velocity relation maintains.
+        """
+        if agent_model == AGENT_MODEL_CFM:
+            return jps.CollisionFreeSpeedModelV2AgentParameters(
+                journey_id=jid, stage_id=sid, position=pos,
+                desired_speed=desired_speed, radius=radius,
+                time_gap=max(0.25, min(4.0, CFM_TIME_GAP * config.get("personal_space_scale", 1))),
+            )
+        return jps.SocialForceModelAgentParameters(
+            journey_id=jid, stage_id=sid, position=pos,
+            desired_speed=desired_speed, radius=radius,
+            mass=50000.0 if static else 80.0,
+            agent_scale=(60.0 if static else 2000.0) * config.get("personal_space_scale", 1),
+            force_distance=0.05 if static else 0.08,
+        )
+
     def add_agent(jid, sid, pos):
         nonlocal next_speed, next_uid
-        aid = sim.add_agent(jps.SocialForceModelAgentParameters(
-            journey_id=jid, stage_id=sid, position=pos,
-            desired_speed=next_speed, radius=AGENT_RADIUS,
-            agent_scale=2000 * config.get("personal_space_scale", 1),
-            force_distance=0.08,
-        ))
+        before = {ag.id for ag in sim.agents()}
+        try:
+            aid = sim.add_agent(_agent_parameters(jid, sid, pos, next_speed, AGENT_RADIUS))
+        except RuntimeError:
+            # JuPedSim can partially insert an agent before rejecting its
+            # journey/stage and raising. A caller retry would otherwise leave
+            # an untracked "phantom" agent in the core (the run-249 failure).
+            # Mark anything it created for removal before propagating.
+            for candidate in {ag.id for ag in sim.agents()} - before:
+                try:
+                    sim.mark_agent_for_removal(candidate)
+                except RuntimeError:
+                    pass
+            raise
         writer.agent_uid_by_jps_id[aid] = next_uid
         next_uid += 1
         # A rejected placement keeps its sampled speed on every retry; do not
@@ -703,12 +770,7 @@ def _simulate(inputs, config):
         static_seated.append(pos)
         try:
             jid, sid = _seat_journey(pos)
-            aid = sim.add_agent(jps.SocialForceModelAgentParameters(
-                journey_id=jid, stage_id=sid, position=pos,
-                desired_speed=0.0, radius=0.12, mass=50000.0,
-                agent_scale=60 * config.get("personal_space_scale", 1),
-                force_distance=0.05,
-            ))
+            aid = sim.add_agent(_agent_parameters(jid, sid, pos, 0.0, 0.12, static=True))
             writer.agent_uid_by_jps_id[aid] = next_uid
             next_uid += 1
             writer.seated_jps_ids.add(aid)
@@ -832,7 +894,8 @@ def _simulate(inputs, config):
             for idx, q_anchor in enumerate(assets["registration"]):
                 service = q_services[idx] if idx < len(q_services) else SERVICE_REGISTRATION
                 q_slots, post = _queue_slots(
-                    _project(q_anchor, routing_walkable, holes, w, h), routing_walkable, holes, w, h)
+                    _project(q_anchor, routing_walkable, holes, w, h), routing_walkable, holes, w, h,
+                    doors=doors)
                 qid = sim.add_queue_stage(q_slots)
                 post_sid = sim.add_waypoint_stage(post, 1.0)
                 post_jid = sim.add_journey(jps.JourneyDescription([post_sid]))
@@ -846,7 +909,8 @@ def _simulate(inputs, config):
 
             # Deterministic dispersed holding band around the primary desk
             # (builtin `holding_positions`); every attendee gets its own spot.
-            holding = holding_positions(anchors["registration"], w, h, rects, n, doors=doors)
+            holding = holding_positions(anchors["registration"], w, h, rects, n, doors=doors,
+                                        walkable=routing_walkable)
             queue_tails = [q["slots"][0] for q in queues]
 
             for i in range(n):
@@ -909,7 +973,7 @@ def _simulate(inputs, config):
         for idx, food_anchor in enumerate(assets["food"] or [anchors["food"]]):
             service = food_services[idx] if idx < len(food_services) else SERVICE_FOOD
             q_slots, post = _queue_slots(
-                _project(food_anchor, walkable, holes, w, h), walkable, holes, w, h)
+                _project(food_anchor, walkable, holes, w, h), walkable, holes, w, h, doors=doors)
             qid = sim.add_queue_stage(q_slots)
             enter = jps.JourneyDescription([qid, wp_ids["comfort"]])
             enter.set_transition_for_stage(
@@ -949,7 +1013,8 @@ def _simulate(inputs, config):
         # "wait aside, then retry" behavior safely.
         for q in queues:
             q["spots"] = [_project(sp, walkable, holes, w, h)
-                          for sp in holding_positions(q["anchor"], w, h, rects, n, doors=doors)]
+                          for sp in holding_positions(q["anchor"], w, h, rects, n, doors=doors,
+                                                      walkable=walkable)]
 
         queue_tails = [q["slots"][0] for q in queues]
 
@@ -1139,6 +1204,7 @@ def _simulate(inputs, config):
     seen_removed = set()
     q_clocks = {}         # queue stage id -> t when the current service interval started
     next_i = 0            # Arrival streaming index
+    aborted_reason = None  # solver error that stopped the run before its horizon
 
     def arrival_state():
         return arrival_counts(requested_occupancy, len(tracker),
@@ -1153,11 +1219,12 @@ def _simulate(inputs, config):
         try:
             ag = sim.agent(agent_id)
             ag.model.desired_speed = 0.0
-            ag.model.mass = 50000.0
             ag.model.radius = 0.15
-            ag.model.agent_scale = 150.0 * config.get("personal_space_scale", 1)
-            ag.model.force_distance = 0.05
-            ag.model.velocity = (0.0, 0.0)
+            if agent_model == AGENT_MODEL_SFM:
+                ag.model.mass = 50000.0
+                ag.model.agent_scale = 150.0 * config.get("personal_space_scale", 1)
+                ag.model.force_distance = 0.05
+                ag.model.velocity = (0.0, 0.0)
         except RuntimeError:
             pass
 
@@ -1381,9 +1448,10 @@ def _simulate(inputs, config):
                 next_i += 1
 
         # Early lateral sidestepping for head-on walkers so they pass smoothly
-        # instead of bouncing nose-to-nose in aisles.
+        # instead of bouncing nose-to-nose in aisles. This is an SFM-specific
+        # safeguard; the CFM V2 state exposes no velocity to read here.
         walkers_step = [ag for ag in sim.agents() if ag.id not in writer.seated_jps_ids]
-        if len(walkers_step) >= 2:
+        if agent_model == AGENT_MODEL_SFM and len(walkers_step) >= 2:
             buckets_ss = {}
             for ag in walkers_step:
                 key = (int(ag.position[0] // 1.6), int(ag.position[1] // 1.6))
@@ -1428,7 +1496,7 @@ def _simulate(inputs, config):
 
         try:
             sim.iterate(iters_per_tick)
-        except RuntimeError:
+        except RuntimeError as exc:
             # SFM walls are soft: extreme crowd pressure can push an agent
             # through the geometry boundary, which jupedsim reports as an
             # error. This is a SIMULATION FAILURE, not an outcome: the agent
@@ -1449,6 +1517,10 @@ def _simulate(inputs, config):
                         pass
                     removed_one = True
             if not removed_one:
+                # Do not present the unstreamed remainder as ordinary spawn
+                # failures: the solver itself stopped. Keep the reason for the
+                # quality contract and a clear completion warning.
+                aborted_reason = f"{type(exc).__name__}: {exc}"
                 break  # unrecoverable — end the run at the cap-equivalent tick
 
         # backup: removals reported by the engine (never double-count).
@@ -1502,8 +1574,9 @@ def _simulate(inputs, config):
                     or (t - rec["settling_seat_since"]) >= 2.0
                 ):
                     ag.model.desired_speed = 0.0
-                    ag.model.mass = 50000.0
-                    ag.model.velocity = (0.0, 0.0)
+                    if agent_model == AGENT_MODEL_SFM:
+                        ag.model.mass = 50000.0
+                        ag.model.velocity = (0.0, 0.0)
                     rec.pop("settling_seat", None)
                 continue
             mode = rec.get("mode")
@@ -1795,10 +1868,12 @@ def _simulate(inputs, config):
             "max_crowd_count": max_crowd,
             "nearest_exit_dist": nearest_exit,
             "sim_seconds": round(sim_seconds, 2),
+            "run_aborted": aborted_reason is not None,
+            "abort_reason": aborted_reason,
         },
         "phase": scenario,
         "engine": ENGINE_NAME,
-        "engine_model": ENGINE_MODEL,
+        "engine_model": agent_model,
         "geometry_model": "venue-floor-v2",
         "geometry_warnings": geometry_warnings,
         "blocked_exits": [d.get("id") or d.get("wall") for d in blocked_exits],
@@ -1809,15 +1884,21 @@ def _simulate(inputs, config):
 def run_simulation(inputs, config):
     validate_calibration(config)
     scenario = resolve_scenario(config.get("phase"))
+    agent_model = AGENT_MODEL_CFM if scenario == "Arrival & Settling" else AGENT_MODEL_SFM
+    parameters = {
+        "dt_s": 0.02 if agent_model == AGENT_MODEL_CFM else 0.01,
+        "seed": config.get("seed", DEFAULT_SEED), "base_speed_m_s": V0,
+        "speed_std_mps": config.get("speed_std_mps", 0),
+        "personal_space_scale": config.get("personal_space_scale", 1),
+        "placement_sampler": "seeded-vectorized-v1",
+        "max_duration_s": run_horizon_s(config),
+        "agent_model": agent_model,
+        "radius_m": AGENT_RADIUS,
+    }
+    if agent_model == AGENT_MODEL_CFM:
+        parameters["time_gap_s"] = max(
+            0.25, min(4.0, CFM_TIME_GAP * config.get("personal_space_scale", 1)))
+    else:
+        parameters.update({"force_distance": 0.08, "body_force": 120000, "friction": 240000})
     return qualify_result(_simulate(inputs, config), inputs, config,
-                          engine=ENGINE_NAME, parameters={
-                              "dt_s": 0.01,
-                              "seed": config.get("seed", DEFAULT_SEED), "base_speed_m_s": V0,
-                              "speed_std_mps": config.get("speed_std_mps", 0),
-                              "personal_space_scale": config.get("personal_space_scale", 1),
-                              "placement_sampler": "seeded-vectorized-v1",
-                              "max_duration_s": run_horizon_s(config),
-                              "force_distance": 0.08,
-                              "body_force": 8000 if scenario == "Arrival & Settling" else 120000,
-                              "friction": 12000 if scenario == "Arrival & Settling" else 240000,
-                          })
+                          engine=ENGINE_NAME, parameters=parameters)

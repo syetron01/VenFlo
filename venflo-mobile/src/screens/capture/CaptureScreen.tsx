@@ -1584,6 +1584,55 @@ export default function CaptureScreen({ navigation }: Props) {
                 </Pressable>
               ) : null}
             </View>
+
+            {projects.length > 0 ? (
+              <View className="mt-4 border-t border-white/10 pt-3">
+                <AppText className="mb-2 text-[11px]" style={{ color: 'rgba(255,255,255,0.62)' }}>
+                  Or attach to an existing project
+                </AppText>
+                <ScrollView style={{ maxHeight: 150 }} showsVerticalScrollIndicator={false}>
+                  <View className="gap-1.5">
+                    {projects.slice(0, 20).map((proj) => {
+                      const isCurrent = proj.Proj_ID === selectedProjectId;
+                      return (
+                        <Pressable
+                          key={proj.Proj_ID}
+                          onPress={() => {
+                            triggerSelectionHaptic();
+                            createdProjectIdRef.current = proj.Proj_ID;
+                            setSelectedProjectId(proj.Proj_ID);
+                            setLocalPreviews({});
+                            setBlueprintLocalUri(null);
+                            setFeedbackBanner(null);
+                            setProjectPickerOpen(false);
+                            loadSession(proj.Proj_ID);
+                          }}
+                          className="flex-row items-center justify-between rounded-xl px-3 py-2"
+                          style={{
+                            backgroundColor: isCurrent
+                              ? 'rgba(56,189,248,0.22)'
+                              : 'rgba(255,255,255,0.06)',
+                            borderWidth: 1,
+                            borderColor: isCurrent ? '#38BDF8' : 'rgba(255,255,255,0.08)',
+                          }}
+                        >
+                          <AppText
+                            variant="body-semibold"
+                            numberOfLines={1}
+                            className="flex-1 text-[12.5px] text-white"
+                          >
+                            {proj.Proj_Name}
+                          </AppText>
+                          {isCurrent ? (
+                            <IconCheck size={14} color="#38BDF8" />
+                          ) : null}
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </ScrollView>
+              </View>
+            ) : null}
           </View>
         </View>
       </Modal>
@@ -1598,6 +1647,11 @@ export default function CaptureScreen({ navigation }: Props) {
         imageSourceForCorner={imageSourceForCorner}
         onSessionUpdate={setSession}
         onApplied={handleAppliedProject}
+        onRetakeWall={(corner) => {
+          triggerSelectionHaptic();
+          setCompletionOpen(false);
+          setActiveWall(corner);
+        }}
         onClose={() => setCompletionOpen(false)}
       />
     </View>

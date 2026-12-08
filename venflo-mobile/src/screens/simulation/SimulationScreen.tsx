@@ -326,11 +326,16 @@ export default function SimulationScreen({ route, navigation }: Props) {
 
   const capKeys = currentScenario?.keys ?? [];
   const infoKeys = capKeys.filter((k) => k.key === 'checkin');
+  const checkinCount = infoKeys.reduce((sum, key) => sum + (key.count ?? 0), 0);
+  const checkinService = Number(infoKeys[0]?.service_s) || 10;
   const population = Number(peopleCount);
   const validPopulation = Number.isInteger(population) && population > 0 && population <= (capabilities?.max_simulated_people || 600);
   const validSpeed = walkingSpeedMps !== '' && Number(walkingSpeedMps) >= 0.3 && Number(walkingSpeedMps) <= 2.2;
   const validMinutes = (value: string, allowZero = false) => value !== '' && Number.isInteger(Number(value))
     && Number(value) >= (allowZero ? 0 : 1) && Number(value) <= 25;
+  const arrivalMinutesNumber = validMinutes(arrivalMinutes) ? Number(arrivalMinutes) : null;
+  const registrationCapacity = checkinCount && arrivalMinutesNumber != null
+    ? Math.floor(checkinCount * (arrivalMinutesNumber * 60) / checkinService) : null;
   const configValid = validPopulation && validSpeed && (
       scenarioName === 'Arrival & Settling' ? validMinutes(arrivalMinutes)
         : scenarioName === 'Evacuation' ? preMovementSeconds !== '' && Number.isInteger(Number(preMovementSeconds))
@@ -509,9 +514,12 @@ export default function SimulationScreen({ route, navigation }: Props) {
         label: k.label, point, first: idx === 0 });
     });
   }
+  const crowdRadius = Math.max(2.4, Math.min(4.2, 0.16 * scale));
   const crowd = useMemo(
-    () => (currentFrame ? buildCrowdPaths(currentFrame, scale, anchorCentres) : null),
-    [currentFrame, scale, anchorCentres]
+    () => (currentFrame && !(stepIndex === 0 && timesteps?.preview_kind === 'arrival-staging')
+      ? buildCrowdPaths(currentFrame, scale, anchorCentres, crowdRadius)
+      : null),
+    [currentFrame, scale, anchorCentres, crowdRadius, stepIndex, timesteps?.preview_kind]
   );
 
   const applyScenario = (name: string) => {
@@ -866,6 +874,12 @@ export default function SimulationScreen({ route, navigation }: Props) {
                         />
                       </View>
                       <AppText tone="soft" className="mt-2 text-[10.5px]">Check-in desks: {infoKeys[0]?.count ?? 0}</AppText>
+                      {registrationCapacity != null && validPopulation && population > registrationCapacity ? (
+                        <AppText tone="soft" className="mt-2 text-[10.5px]">
+                          Registration capacity: about {registrationCapacity} guests in {arrivalMinutesNumber} min;
+                          {population - registrationCapacity} may still queue or wait to enter. Add desks or lengthen the window.
+                        </AppText>
+                      ) : null}
                     </>
                   ) : null}
 

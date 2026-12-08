@@ -21,7 +21,9 @@ export function runCaveats(run) {
       ? `${integrity.ejectedCount} agent(s) lost to the geometry — excluded from the results`
       : null,
     integrity.spawnFailedCount
-      ? `${integrity.spawnFailedCount} agent(s) could not be placed`
+      ? (run?.arrival
+        ? `${integrity.spawnFailedCount} people were still waiting to enter at the end of the run`
+        : `${integrity.spawnFailedCount} agent(s) could not be placed`)
       : null,
   ].filter(Boolean);
 }

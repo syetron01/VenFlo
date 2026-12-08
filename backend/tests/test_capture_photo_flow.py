@@ -353,3 +353,58 @@ def test_upload_rejects_unusable_and_non_venue_images_with_422(monkeypatch):
     assert res_non_venue.status_code == 422
     assert "Not a valid venue photo" in res_non_venue.json()["detail"]
     assert "portrait selfie" in res_non_venue.json()["detail"]
+
+
+def test_portrait_photo_calibration_allows_vertical_span_greater_than_width(monkeypatch):
+    capture = VenueCapture(Capture_ID=1, Capture_Status="Pending Review")
+    photos = {
+        "Front-Left": CapturedPhoto(
+            Photo_URL="/capture/media/project-1/capture/front-left.jpg",
+            Photo_Width=1080,
+            Photo_Height=1920,
+        )
+    }
+    monkeypatch.setattr(routes, "get_owned_project", AsyncMock(return_value=SimpleNamespace(Proj_ID=1)))
+    monkeypatch.setattr(routes, "_get_capture", AsyncMock(return_value=capture))
+    monkeypatch.setattr(routes, "_photos_for", AsyncMock(return_value=photos))
+
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1)
+    app.dependency_overrides[routes.get_db] = lambda: AsyncMock()
+    client = TestClient(app)
+
+    # 1500 px door height in a 1080x1920 portrait photo (> width, < diagonal)
+    ok = client.put(
+        "/capture/projects/1/calibration",
+        json={
+            "length_m": 2.03,
+            "pixels": 1500,
+            "image_width": 1080,
+            "corner": "Front-Left",
+            "label": "Standard door leaf",
+        },
+    )
+    assert ok.status_code == 200
+    assert ok.json()["calibration"]["pixels"] == 1500
+
+    # Impossible span exceeding the 1080x1920 diagonal (~2203 px) is rejected
+    too_big = client.put(
+        "/capture/projects/1/calibration",
+        json={
+            "length_m": 2.03,
+            "pixels": 2500,
+            "image_width": 1080,
+            "image_height": 1920,
+            "corner": "Front-Left",
+        },
+    )
+    assert too_big.status_code == 422
+
+
+def test_gemini_client_honors_settings_gemini_model(monkeypatch):
+    from app.capture import gemini
+
+    monkeypatch.setattr(gemini.settings, "GEMINI_MODEL", "gemini-4-custom-test")
+    assert gemini._active_model() == "gemini-4-custom-test"
+    assert "gemini-4-custom-test:generateContent" in gemini._endpoint(gemini._active_model())

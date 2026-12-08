@@ -51,9 +51,16 @@ from app.gemini_usage import extract_token_usage, record_gemini_usage
 # floating alias silently changes the room dimensions a saved audit was based
 # on. gemini-2.5-flash is retired for keys issued after its sunset and returns
 # 404 for them, so it cannot be the pin.
-MODEL = "gemini-3.7-flash"
-ENDPOINT = ("https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{MODEL}:generateContent")
+MODEL = (settings.GEMINI_MODEL or "gemini-3.7-flash").strip()
+
+
+def _active_model():
+    return (settings.GEMINI_MODEL or MODEL).strip() or "gemini-3.7-flash"
+
+
+def _endpoint(model):
+    return (f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model}:generateContent")
 # Generous, because generate fans out to one call per corner at once and a
 # segmentation is slower than a text turn. Measured at ~15-25s per photo.
 TIMEOUT = 150.0
@@ -319,15 +326,17 @@ async def _generate_json(client, key, prompt, mime, data, context, max_edge=None
                              "responseMimeType": "application/json"},
     }
 
+    model = _active_model()
+    endpoint = _endpoint(model)
     feature = "blueprint" if "blueprint" in str(context).lower() else "capture"
     operation = str(context).strip().lower().replace(" ", "_") or "vision"
     started = time.perf_counter()
 
     try:
-        resp = await client.post(ENDPOINT, params={"key": key}, json=body)
+        resp = await client.post(endpoint, params={"key": key}, json=body)
     except httpx.HTTPError as exc:
         await record_gemini_usage(
-            model=MODEL,
+            model=model,
             feature=feature,
             operation=operation,
             status="error",
@@ -339,34 +348,34 @@ async def _generate_json(client, key, prompt, mime, data, context, max_edge=None
 
     if resp.status_code == 400 and "API_KEY" in resp.text.upper():
         await record_gemini_usage(
-            model=MODEL, feature=feature, operation=operation,
+            model=model, feature=feature, operation=operation,
             status="error", http_status=resp.status_code, duration_ms=duration_ms,
         )
         raise CaptureUnavailable(
             "The Gemini API key was rejected. Check GEMINI_API_KEY in backend/.env.")
     if resp.status_code == 429:
         await record_gemini_usage(
-            model=MODEL, feature=feature, operation=operation,
+            model=model, feature=feature, operation=operation,
             status="rate_limited", http_status=resp.status_code, duration_ms=duration_ms,
         )
         # Quota and billing both land here. The key is fine; the project behind
         # it cannot serve the call, which is not something a retry fixes.
         raise CaptureUnavailable(
             f"The Gemini project behind this key is out of quota or credits, so "
-            f"{MODEL} refused the request. Check billing at "
+            f"{model} refused the request. Check billing at "
             f"https://ai.studio/projects, or enter the venue dimensions directly "
             f"in the Layout Editor.")
     if resp.status_code == 404:
         await record_gemini_usage(
-            model=MODEL, feature=feature, operation=operation,
+            model=model, feature=feature, operation=operation,
             status="error", http_status=resp.status_code, duration_ms=duration_ms,
         )
         raise CaptureUnavailable(
-            f"Gemini no longer serves {MODEL} to this API key. Update MODEL in "
-            f"backend/app/capture/gemini.py to a model the key can reach.")
+            f"Gemini no longer serves {model} to this API key. Update GEMINI_MODEL in "
+            f"backend/.env to a model the key can reach.")
     if resp.status_code != 200:
         await record_gemini_usage(
-            model=MODEL, feature=feature, operation=operation,
+            model=model, feature=feature, operation=operation,
             status="error", http_status=resp.status_code, duration_ms=duration_ms,
         )
         raise CaptureFailed(
@@ -375,7 +384,7 @@ async def _generate_json(client, key, prompt, mime, data, context, max_edge=None
     payload = resp.json()
     prompt_tokens, candidates_tokens, total_tokens = extract_token_usage(payload)
     await record_gemini_usage(
-        model=MODEL,
+        model=model,
         feature=feature,
         operation=operation,
         status="success",
@@ -481,7 +490,7 @@ async def _segment_one(client, key, corner, mime, data):
         "rectangular": bool(payload.get("rectangular", True)),
         "obstructions": _strings(payload.get("obstructions")),
         "warnings": _strings(payload.get("warnings")),
-        "model": MODEL,
+        "model": _active_model(),
     }
 
 
@@ -695,7 +704,7 @@ async def _detect_one(client, key, corner, mime, data):
     payload = await _generate_json(client, key, REFERENCE_PROMPT, mime, data, corner)
     objects = [o for o in (_clean_reference(x) for x in payload.get("objects") or []) if o]
     return {"corner": corner, "objects": objects,
-            "notes": _strings(payload.get("notes")), "model": MODEL}
+            "notes": _strings(payload.get("notes")), "model": _active_model()}
 
 
 CLASSIFY_PROMPT = """You are identifying what kind of room a photograph shows, \
@@ -800,7 +809,7 @@ async def _estimate_one(client, key, corner, mime, data):
     proposals = [payload.get("reference")] + list(payload.get("alternatives") or [])
     cleaned = [c for c in (_clean_estimate(p) for p in proposals) if c]
     return {"corner": corner, "estimates": cleaned,
-            "notes": _strings(payload.get("notes")), "model": MODEL}
+            "notes": _strings(payload.get("notes")), "model": _active_model()}
 
 
 async def estimate_reference(photos, on_photo=None):
@@ -846,7 +855,7 @@ async def _classify_one(client, key, corner, mime, data):
         types="\n".join(f"- {k}: {ROOM_TYPES[k]['label']}" for k in ROOM_TYPE_KEYS))
     payload = await _generate_json(client, key, prompt, mime, data, corner)
     return {"corner": corner, "classification": _clean_classification(payload),
-            "notes": _strings(payload.get("notes")), "model": MODEL}
+            "notes": _strings(payload.get("notes")), "model": _active_model()}
 
 
 async def classify_room(photos, on_photo=None):

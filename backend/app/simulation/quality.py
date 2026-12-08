@@ -40,16 +40,42 @@ def qualify_result(result, inputs, config, *, engine, parameters):
                 and participants + metrics["seated_static_count"] != simulated)):
         warnings.append("Occupant accounting is inconsistent; this result cannot establish completion.")
         invalid = True
+    arrival = result.get("arrival")
+    waiting_case = bool(
+        arrival
+        and arrival.get("waiting_to_enter") == requested - simulated
+        and not arrival.get("without_standing_target")
+        and not metrics.get("run_aborted")
+        and not metrics.get("ejected_count")
+    )
     if simulated < requested:
-        warnings.append(f"Only {simulated} of {requested} occupants were simulated.")
-        invalid = True
+        if waiting_case:
+            # A physical queue that did not clear by the horizon is an
+            # incomplete arrival, not a solver failure. The arrival block
+            # below emits the actionable "still waiting to enter" warning.
+            pass
+        else:
+            warnings.append(f"Only {simulated} of {requested} occupants were simulated.")
+            invalid = True
     for key, message in (
         ("spawn_failed_count", "occupants could not be placed"),
         ("ejected_count", "agents were lost through the geometry"),
     ):
         if metrics.get(key):
+            if key == "spawn_failed_count" and waiting_case:
+                continue
             warnings.append(f"{metrics[key]} {message}.")
             invalid = True
+    if metrics.get("run_aborted"):
+        # The solver stopped itself. Report the cause explicitly instead of
+        # presenting every unstreamed occupant as an ordinary placement
+        # failure (the run-249 confusing "98 could not be placed" message).
+        warnings.append(
+            f"The solver stopped at {metrics.get('sim_seconds')}s before the run completed: "
+            f"{metrics.get('abort_reason') or 'unknown solver error'}. "
+            "This run is not a valid result."
+        )
+        invalid = True
     if not inputs.get("doors"):
         warnings.append("Door locations were assumed; specify the venue's actual doors.")
         invalid = True
@@ -67,14 +93,15 @@ def qualify_result(result, inputs, config, *, engine, parameters):
             and result.get("geometry_model") != "venue-floor-v2"):
         warnings.append("The solver did not confirm use of the actual polygon outline; this result cannot establish completion.")
         invalid = True
-    arrival = result.get("arrival")
     if arrival:
         if (arrival["admitted"] + arrival["waiting_to_enter"] != requested
                 or arrival["admitted"] != sum(arrival[k] for k in ("seated", "standing", "settling", "lost"))):
             warnings.append("Arrival counts are inconsistent; review this run.")
             invalid = True
         if arrival["waiting_to_enter"]:
-            warnings.append(f"{arrival['waiting_to_enter']} people were still waiting to enter at the end of the run.")
+            warnings.append(
+                f"{arrival['waiting_to_enter']} people were still waiting to enter at the end of the run; "
+                "the entrance queue did not clear within the configured horizon.")
         if arrival["without_standing_target"]:
             warnings.append(f"No separate body-clear standing destination was available for {arrival['without_standing_target']} people; they were not admitted.")
         if arrival["settling"]:
@@ -100,7 +127,9 @@ def qualify_result(result, inputs, config, *, engine, parameters):
     })
     if evacuation and requested and not complete:
         warnings.append(f"Evacuation incomplete or invalid: {remaining} of {requested} occupants not confirmed outside.")
-    unfinished = metrics.get("reached_count", 0) < metrics.get("participant_count", 0)
+    unfinished = (metrics.get("reached_count", 0) < metrics.get("participant_count", 0)
+                  or bool(arrival and arrival.get("waiting_to_enter"))
+                  or bool(arrival and arrival.get("settling")))
     status = ("empty" if requested == 0 else "invalid" if invalid else
               "incomplete" if (evacuation and not complete) or unfinished else "complete")
     result["quality"] = {

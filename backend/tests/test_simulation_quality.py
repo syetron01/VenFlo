@@ -74,6 +74,37 @@ def test_inconsistent_accounting_invalidates_a_complete_claim():
     assert result["metrics"]["evacuation_complete"] is False
 
 
+def test_arrival_waiting_is_incomplete_not_invalid():
+    result = qualify({
+        "phase": "Arrival & Settling",
+        "metrics": dict(
+            requested_occupancy=100, agent_count=69, participant_count=69,
+            exited_count=0, reached_count=38, spawn_failed_count=31,
+            ejected_count=0, sim_seconds=900, run_aborted=False,
+        ),
+        "arrival": {
+            "requested": 100, "admitted": 69, "seated": 38, "standing": 0,
+            "settling": 31, "waiting_to_enter": 31, "lost": 0,
+            "without_standing_target": 0,
+        },
+    })
+    assert result["quality"]["status"] == "incomplete"
+    assert not any("could not be placed" in warning for warning in result["quality"]["warnings"])
+    assert any("still waiting to enter" in warning for warning in result["quality"]["warnings"])
+
+
+def test_solver_abort_is_reported_as_a_run_failure_not_a_placement_shortfall():
+    result = qualify(raw_result(
+        agent_count=2, participant_count=2, exited_count=0, reached_count=0,
+        spawn_failed_count=8, sim_seconds=1.3, run_aborted=True,
+        abort_reason="RuntimeError: Point (14.2, 19.3) is outside of accessible area",
+    ))
+    assert result["quality"]["status"] == "invalid"
+    warnings = result["quality"]["warnings"]
+    assert any("solver stopped at 1.3s" in warning for warning in warnings)
+    assert any("outside of accessible area" in warning for warning in warnings)
+
+
 def test_snapshot_is_detached_and_fingerprint_changes_with_model_inputs():
     inputs = deepcopy(INPUTS)
     first = qualify(raw_result(), inputs)["reproducibility"]

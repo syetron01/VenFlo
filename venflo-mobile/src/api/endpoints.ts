@@ -4,7 +4,7 @@
  * admin/kb/auto-resolve/export — those belong to a later increment).
  */
 import { File } from 'expo-file-system';
-import { apiFetch, downloadToCache } from './client';
+import { apiFetch, apiFetchProgress, downloadToCache, type CaptureProgressEvent } from './client';
 import type {
   AssetOut,
   AutoResolveApplyResult,
@@ -219,6 +219,20 @@ export const reportsApi = {
   list: (projId: number) => apiFetch<ReportOut[]>(`/reports/projects/${projId}`),
 
   /** Premium: renders and freezes the report, returning the history row. */
+  traceWall: (
+    projId: number,
+    corner: import('./types').CaptureCornerKey,
+    polygon: number[][] | null,
+    measurement?: import('./types').CaptureWallTraceMeasurement
+  ) =>
+    apiFetch<import('./types').CaptureSessionOut>(
+      `/capture/projects/${projId}/walls/${encodeURIComponent(corner)}`,
+      {
+        method: 'PUT',
+        body: measurement === undefined ? { polygon } : { polygon, measurement },
+      }
+    ),
+
   generate: (projId: number, body: ReportCreate) =>
     apiFetch<ReportOut>(`/reports/projects/${projId}`, { method: 'POST', body }),
 
@@ -378,16 +392,20 @@ export const captureApi = {
       { method: 'DELETE' }
     ),
 
-  detectReference: (projId: number) =>
-    apiFetch<import('./types').CaptureCalibrationDetectResponse>(
+  detectReference: (projId: number, onProgress?: (event: CaptureProgressEvent) => void) =>
+    apiFetchProgress<import('./types').CaptureCalibrationDetectResponse>(
       `/capture/projects/${projId}/calibration/detect`,
-      { method: 'POST', timeoutMs: 120_000 }
+      onProgress,
+      undefined,
+      120_000
     ),
 
-  estimateReference: (projId: number) =>
-    apiFetch<import('./types').CaptureCalibrationDetectResponse>(
+  estimateReference: (projId: number, onProgress?: (event: CaptureProgressEvent) => void) =>
+    apiFetchProgress<import('./types').CaptureCalibrationDetectResponse>(
       `/capture/projects/${projId}/calibration/estimate`,
-      { method: 'POST', timeoutMs: 120_000 }
+      onProgress,
+      undefined,
+      120_000
     ),
 
   setCalibration: (
@@ -396,6 +414,7 @@ export const captureApi = {
       length_m: number;
       pixels: number;
       image_width?: number;
+      image_height?: number;
       label?: string;
       estimated?: boolean;
       corner?: import('./types').CaptureCornerKey;
@@ -406,12 +425,31 @@ export const captureApi = {
       body,
     }),
 
-  generate: (projId: number, dimensions?: { width?: number; depth?: number }) =>
-    apiFetch<import('./types').CaptureGenerateResponse>(`/capture/projects/${projId}/generate`, {
-      method: 'POST',
-      body: dimensions,
-      timeoutMs: 180_000,
-    }),
+  traceWall: (
+    projId: number,
+    corner: import('./types').CaptureCornerKey,
+    polygon: number[][] | null,
+    measurement?: import('./types').CaptureWallTraceMeasurement
+  ) =>
+    apiFetch<import('./types').CaptureSessionOut>(
+      `/capture/projects/${projId}/walls/${encodeURIComponent(corner)}`,
+      {
+        method: 'PUT',
+        body: measurement === undefined ? { polygon } : { polygon, measurement },
+      }
+    ),
+
+  generate: (
+    projId: number,
+    dimensions?: { width?: number; depth?: number },
+    onProgress?: (event: CaptureProgressEvent) => void
+  ) =>
+    apiFetchProgress<import('./types').CaptureGenerateResponse>(
+      `/capture/projects/${projId}/generate`,
+      onProgress,
+      dimensions,
+      180_000
+    ),
 
   apply: (projId: number) =>
     apiFetch<import('./types').CaptureApplyResponse>(`/capture/projects/${projId}/apply`, {
@@ -436,6 +474,20 @@ export const blueprintApi = {
       timeoutMs: 120_000,
     });
   },
+
+  traceWall: (
+    projId: number,
+    corner: import('./types').CaptureCornerKey,
+    polygon: number[][] | null,
+    measurement?: import('./types').CaptureWallTraceMeasurement
+  ) =>
+    apiFetch<import('./types').CaptureSessionOut>(
+      `/capture/projects/${projId}/walls/${encodeURIComponent(corner)}`,
+      {
+        method: 'PUT',
+        body: measurement === undefined ? { polygon } : { polygon, measurement },
+      }
+    ),
 
   generate: (projId: number, revision: number) =>
     apiFetch<import('./types').BlueprintDraftOut>(`/capture/projects/${projId}/blueprint/generate`, {

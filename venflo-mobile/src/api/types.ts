@@ -353,6 +353,10 @@ export interface Timesteps {
   stride: number;
   frame_times?: number[];
   prepared_frame?: number[];
+  prepared_ids?: number[];
+  frame_ids?: number[][];
+  /** `arrival-staging` when the prepared frame repeats entrance slots. */
+  preview_kind?: string;
 }
 
 export interface SimulationJob {
@@ -1022,14 +1026,54 @@ export interface CaptureSessionOut {
   photos: Record<string, CapturePhotoSlot>;
   captured_corners: CaptureCornerKey[];
   missing_corners: CaptureCornerKey[];
-  traced_walls: Record<string, unknown>;
+  traced_walls: Record<string, CaptureTracedWall>;
   derived?: {
     width?: number | null;
     height?: number | null;
     confidence?: string | null;
     polygon?: unknown;
   } | null;
-  diagnostics?: Record<string, unknown> | null;
+  diagnostics?: {
+    wall_overlays?: Record<string, CaptureWallOverlay[]>;
+    [key: string]: unknown;
+  } | null;
+}
+
+export interface CaptureWallOverlay {
+  label: string;
+  position: 'center' | 'side' | string;
+  source?: string;
+  points: number[][]; // 0..1 normalized [x, y]
+}
+
+export interface CaptureWallTraceMeasurement {
+  full_wall: boolean;
+  reference?: {
+    axis: 'width' | 'height';
+    length_m: number;
+    points: number[][]; // 0..1000 normalized [y, x]
+  };
+  metres?: number;
+}
+
+export interface CaptureTracedWall {
+  label?: string;
+  polygon: number[][]; // 0..1000 normalized [y, x]
+  traced_at?: string;
+  measurement?: CaptureWallTraceMeasurement;
+}
+
+export interface CaptureGenerateErrorDetail {
+  message?: string;
+  trace_required?: CaptureCornerKey[];
+  wall_overlays?: Record<string, CaptureWallOverlay[]>;
+  estimate?: {
+    missing?: Array<'width' | 'depth'>;
+    warnings?: string[];
+  };
+  analysis?: {
+    per_corner?: Record<string, { quality?: CaptureQuality }>;
+  };
 }
 
 export interface CapturePhotoUploadResponse {
@@ -1052,7 +1096,9 @@ export interface CaptureCalibrationCandidate {
   confidence?: string;
   oblique?: boolean;
   estimated?: boolean;
+  standard?: boolean;
   basis?: string;
+  reasoning?: string;
 }
 
 export interface CaptureCalibrationDetectResponse {
@@ -1062,10 +1108,29 @@ export interface CaptureCalibrationDetectResponse {
 }
 
 export interface CaptureDoorwayOut {
-  wall?: string;
-  offset_m?: number;
-  width_m?: number;
+  id?: string;
+  wall?: 'top' | 'bottom' | 'left' | 'right' | string;
+  position?: number;
+  width?: number;
+  type?: string;
+  style?: string;
+  hinge?: string;
+  swing?: string;
   [key: string]: unknown;
+}
+
+export interface CaptureWallMeasurement {
+  corner: CaptureCornerKey;
+  label: string;
+  dimension?: 'width' | 'depth' | null;
+  orientation: 'facing' | 'receding' | string;
+  is_target?: boolean;
+  clipped?: string[];
+  span_px?: number;
+  metres: number;
+  perspective_corrected?: boolean;
+  source?: string;
+  model_confidence?: string;
 }
 
 export interface CaptureGenerateResponse {
@@ -1076,7 +1141,9 @@ export interface CaptureGenerateResponse {
   rectangular?: boolean;
   reasoning?: string;
   warnings?: string[];
+  measurements?: CaptureWallMeasurement[];
   doors?: CaptureDoorwayOut[];
+  door_review_walls?: string[];
   capture: CaptureSessionOut;
 }
 

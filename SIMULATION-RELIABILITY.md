@@ -17,8 +17,10 @@ they do not establish the site's suitability for safety engineering.
 
 ## Applied to VenFlo
 
-VenFlo already runs an agent-based Social Force Model through JuPedSim 1.4.2.
-Replacing it with an educational animation would not establish accuracy.
+VenFlo already runs agent-based crowd models through JuPedSim 1.4.2:
+CollisionFreeSpeedModelV2 for Arrival & Settling and the Social Force Model
+for Evacuation. Replacing it with an educational animation would not establish
+accuracy.
 The implementation now makes the existing model's limitations assessable:
 
 - Both engines return `quality.status`, warnings and limitations. A completed
@@ -106,9 +108,10 @@ The web Simulation screen's **Advanced calibration** controls now save:
   explicitly assumed 0.15 m/s spread around 1.3 m/s. Per-person normal samples
   are clipped to 0.3–2.2 m/s; clipping can shift the realised mean near a bound.
   API requests that omit spread retain uniform walking speeds for compatibility.
-- Personal-space response (0.5–2, default 1). This multiplies pedestrian social
-  repulsion (`agent_scale` in JuPedSim, `A_P` in the builtin model). It is not
-  body radius, a clearance distance, or a promise of a particular spacing.
+- Personal-space response (0.5–2, default 1). This scales the Arrival CFM
+  time gap (`time_gap`), SFM pedestrian repulsion (`agent_scale`), and `A_P`
+  in the builtin model. It is not body radius, a clearance distance, or a
+  promise of a particular spacing.
 - Planning assumptions or venue observations, with a required source note for
   observations. These are provenance records, never a venue-validation flag.
   Arrival/departure periods and evacuation pre-movement delay remain scenario

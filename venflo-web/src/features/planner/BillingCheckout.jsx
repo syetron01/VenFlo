@@ -505,7 +505,7 @@ function PlanCard({ plan, selected, onSelect }) {
       <p className={`mt-5 text-[10px] font-bold uppercase tracking-[0.12em] ${selected ? 'text-white/60' : 'text-venflo-text-soft'}`}>
         Features
       </p>
-      <ul className="mt-2 space-y-1.5">
+      <ul className="mt-2 mb-3 space-y-1.5">
         {features.map((feature) => (
           <li key={feature} className={`flex items-start gap-2 text-[12px] leading-snug ${selected ? 'text-white/90' : 'text-venflo-gray-700'}`}>
             <IconCheck size={13} className={`mt-0.5 flex-shrink-0 ${selected ? 'text-venflo-green-tint' : 'text-venflo-green'}`} />

@@ -213,7 +213,7 @@ test('mobile sharing exports the active QR code as a PNG', async () => {
   assert.equal(exported.length, 1);
   assert.equal(exported[0][0], fakeSvgRef);
   assert.equal(exported[0][1], 7);
-  assert.match(share.text(), /QR code PNG ready to save or share/);
+  assert.match(share.find(node => node.type === 'Banner').props.message, /QR code PNG ready to save or share/);
   share.unmount();
 });
 

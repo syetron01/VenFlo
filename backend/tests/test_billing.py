@@ -290,6 +290,18 @@ def test_create_checkout_validates_and_masks_payment_credentials():
     assert exc.value.status_code == 422
 
 
+@pytest.mark.parametrize("mobile", ["9636467573", "+639636467573", "639636467573", "09636467573"])
+def test_ewallet_accepts_ph_mobile_formats(mobile):
+    from app.billing.credentials import validate_and_mask_credentials
+
+    summary = validate_and_mask_credentials(
+        "gcash",
+        {"mobile_number": mobile, "account_name": "Tested Lastname"},
+    )
+    assert summary["type"] == "gcash"
+    assert summary["masked_mobile"] == "0963••••573"
+
+
 def test_billing_status_returns_subscription_and_transactions():
     user = make_user(User_Tier="premium")
     sub = Subscription(

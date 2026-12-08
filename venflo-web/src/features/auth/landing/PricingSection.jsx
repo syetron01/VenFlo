@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+﻿import { Link } from 'react-router-dom';
 import Icon from './Icon';
 import Reveal from './Reveal';
 
@@ -40,7 +40,6 @@ const PLANS = [
     description: 'Capture, simulate, and prepare a report from the same plan.',
     price: '₱499',
     cadence: '/ month',
-    sample: true,
     action: 'Create an account',
     features: PREMIUM_FEATURES,
     usage: PREMIUM_USAGE,
@@ -52,7 +51,6 @@ const PLANS = [
     description: 'The same Premium toolkit, billed once for the year.',
     price: '₱4,790',
     cadence: '/ year',
-    sample: true,
     action: 'Create an account',
     features: [
       ...PREMIUM_FEATURES,
@@ -103,10 +101,7 @@ export default function PricingSection() {
 
               <div className="lv-price-amount">
                 <strong>{plan.price}</strong>
-                <span>
-                  {plan.cadence}
-                  {plan.sample && <small>sample price</small>}
-                </span>
+                <span>{plan.cadence}</span>
               </div>
 
               <Link

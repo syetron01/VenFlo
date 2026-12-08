@@ -1,8 +1,7 @@
 import { useId, useState } from 'react';
 import { IconShield, IconCheck } from '../../components/icons/Icons';
-import { authApi } from '../../api/endpoints';
-import { firebaseChangePassword, isFirebaseConfigured } from '../../config/firebase';
 import { toast } from '../../utils/toast';
+import { changeAdminPassword, validatePasswordChange } from './adminPassword';
 import './adminTwoFactor.css';
 
 /**
@@ -45,35 +44,15 @@ export default function AdminTwoFactor({
     if (savingPw) return;
     setPwError('');
 
-    if (!currentPassword) {
-      setPwError('Enter your current password.');
-      return;
-    }
-    if (newPassword.length < 8 || !/[a-zA-Z]/.test(newPassword) || !/\d/.test(newPassword)) {
-      setPwError('New password must be at least 8 characters and include a letter and a number.');
-      return;
-    }
-    if (newPassword === currentPassword) {
-      setPwError('New password must be different from your current password.');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setPwError('New password and confirmation do not match.');
+    const invalid = validatePasswordChange({ currentPassword, newPassword, confirmPassword });
+    if (invalid) {
+      setPwError(invalid);
       return;
     }
 
     setSavingPw(true);
     try {
-      if (isFirebaseConfigured) {
-        await firebaseChangePassword(currentPassword, newPassword);
-        await authApi.changeAdminPassword({ firebase_updated: true }).catch(() => {});
-      } else {
-        await authApi.changeAdminPassword({
-          current_password: currentPassword,
-          new_password: newPassword,
-          firebase_updated: false,
-        });
-      }
+      await changeAdminPassword({ currentPassword, newPassword });
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');

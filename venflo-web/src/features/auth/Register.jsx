@@ -144,7 +144,8 @@ export default function Register() {
             />
             <TextField
               id={id.middleInitial}
-              label="Middle initial"
+              label="M.I"
+              aria-label="Middle initial"
               half
               autoComplete="additional-name"
               maxLength={3}

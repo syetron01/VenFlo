@@ -199,20 +199,35 @@ def test_confirm_checkout_failed_keeps_free_tier():
     assert res["subscription"] is None
 
 
-def test_confirm_checkout_blocked_in_production_with_mock_provider(monkeypatch):
+def test_confirm_checkout_works_in_production_with_mock_provider_for_demo(monkeypatch):
     monkeypatch.setattr(settings, "ENV", "production")
     user = make_user()
-    db = FakeDB()
-    with pytest.raises(HTTPException) as exc:
-        asyncio.run(
-            billing_router.confirm_checkout(
-                "VF-PAY-20261122-PROD0001",
-                billing_router.ConfirmCheckoutRequest(outcome="paid"),
-                current_user=user,
-                db=db,
-            )
+    tx = PaymentTransaction(
+        Pay_ID=4,
+        User_ID=1,
+        Pay_Reference="VF-PAY-20261122-PROD0001",
+        Pay_Plan="premium_annual",
+        Pay_Method="gcash",
+        Pay_Provider="mock",
+        Pay_ProviderSessionId="mock_cs_prod",
+        Pay_AmountCentavos=479000,
+        Pay_Currency="PHP",
+        Pay_Status="pending",
+        Pay_Meta={},
+        Pay_CreatedAt=datetime.now(timezone.utc),
+    )
+    db = FakeDB(responses=[tx, []])
+    res = asyncio.run(
+        billing_router.confirm_checkout(
+            "VF-PAY-20261122-PROD0001",
+            billing_router.ConfirmCheckoutRequest(outcome="paid"),
+            current_user=user,
+            db=db,
         )
-    assert exc.value.status_code == 501
+    )
+    assert user.User_Tier == "premium"
+    assert res["tier"] == "premium"
+    assert res["transaction"]["Pay_Status"] == "paid"
 
 
 def test_cancel_subscription_marks_cancel_at_period_end():

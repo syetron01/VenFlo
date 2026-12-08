@@ -142,7 +142,7 @@ export default function AutoResolveSheet({ projectId, visible, onClose, onApplie
           <View className="flex-row items-start justify-between gap-3 border-b border-venflo-border px-5 py-4">
             <View className="flex-1">
               <AppText variant="display" className="text-[16px]">
-                AI Auto Fix
+                Auto-Resolve
               </AppText>
               <AppText tone="soft" className="mt-0.5 text-[11.5px]">
                 Review every change before anything moves.
@@ -243,7 +243,7 @@ export default function AutoResolveSheet({ projectId, visible, onClose, onApplie
                 ) : (
                   <>
                     <AppText variant="body-bold" className="text-[12px] text-[#8A6413]">
-                      {plan.max_achievable_score}% is the most auto-fix can reach here.
+                      {plan.max_achievable_score}% is the most auto-resolve can reach here.
                     </AppText>
                     <AppText className="mt-1 text-[11.5px] leading-relaxed text-[#8A6413]">
                       Even with every change applied, {plan.remaining_rules.map((r) => RULE_LABEL[r] || r).join(', ')} would

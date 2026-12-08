@@ -37,6 +37,7 @@ export default function LoginScreen({ navigation }: Props) {
   const [serverError, setServerError] = useState('');
   const [resetStatus, setResetStatus] = useState<{ tone: 'success' | 'info' | 'error'; message: string } | null>(null);
   const [resetBusy, setResetBusy] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
   const [loginBlockedInfo, setLoginBlockedInfo] = useState<BlockedAccountInfo | null>(null);
 
   const validate = () => {
@@ -150,23 +151,6 @@ export default function LoginScreen({ navigation }: Props) {
         error={errors.email}
       />
 
-      {/* Password reset lives directly under the email it sends to, so the
-          planner does not have to discover it again below the password. */}
-      <PrimaryButton
-        variant="secondary"
-        label={resetBusy ? 'Sending reset link…' : 'Send reset email'}
-        busy={resetBusy}
-        onPress={handleResetPassword}
-        className="-mt-1 mb-3 h-[46px] rounded-xl"
-      />
-      {resetStatus ? (
-        <Banner
-          tone={resetStatus.tone}
-          message={resetStatus.message}
-          onDismiss={() => setResetStatus(null)}
-        />
-      ) : null}
-
       <FormField
         ref={passwordRef}
         label="Password"
@@ -184,33 +168,84 @@ export default function LoginScreen({ navigation }: Props) {
         error={errors.password}
       />
 
-      <TouchableOpacity
-        onPress={() => setRemember((value) => !value)}
-        accessibilityRole="checkbox"
-        accessibilityState={{ checked: remember }}
-        accessibilityLabel="Keep me signed in on this device"
-        activeOpacity={0.8}
-        className="mb-5 flex-row items-center"
-        style={{ gap: 10 }}
-      >
-        <View
-          style={{
-            width: 20,
-            height: 20,
-            borderRadius: 5,
-            borderWidth: remember ? 0 : 1.5,
-            borderColor: '#CBD5E1',
-            backgroundColor: remember ? palette.blue : '#FFFFFF',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
+      <View className="mb-5 flex-row items-center justify-between" style={{ gap: 10 }}>
+        <TouchableOpacity
+          onPress={() => setRemember((value) => !value)}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: remember }}
+          accessibilityLabel="Keep me signed in on this device"
+          activeOpacity={0.8}
+          className="flex-row items-center"
+          style={{ gap: 10, flexShrink: 1 }}
         >
-          {remember ? <IconCheck size={13} color="#FFFFFF" /> : null}
+          <View
+            style={{
+              width: 20,
+              height: 20,
+              borderRadius: 5,
+              borderWidth: remember ? 0 : 1.5,
+              borderColor: '#CBD5E1',
+              backgroundColor: remember ? palette.blue : '#FFFFFF',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            {remember ? <IconCheck size={13} color="#FFFFFF" /> : null}
+          </View>
+          <AppText className="flex-1 text-[12.5px] leading-snug" style={{ color: '#334155' }}>
+            Keep me signed in on this device
+          </AppText>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          onPress={() => {
+            setResetOpen((open) => !open);
+            setResetStatus(null);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Forgot password?"
+          accessibilityState={{ expanded: resetOpen }}
+          hitSlop={8}
+        >
+          <AppText variant="body-semibold" tone="blue" className="text-[12.5px]">
+            Forgot password?
+          </AppText>
+        </TouchableOpacity>
+      </View>
+
+      {/* Password reset opens from the link below, so the planner enters the
+          email once and confirms with "Send Reset Email" - never by pressing
+          Forgot Password a second time. Same flow as the web sign-in screen. */}
+      {resetOpen ? (
+        <View className="mb-3 rounded-xl border border-venflo-border bg-venflo-gray-50 p-3.5">
+          {isFirebaseConfigured ? (
+            <>
+              <AppText className="text-[12px] leading-snug" style={{ color: '#334155' }}>
+                Send a Firebase password reset link to the email address entered above.
+              </AppText>
+              <PrimaryButton
+                variant="secondary"
+                label={resetBusy ? 'Sending…' : 'Send Reset Email'}
+                busy={resetBusy}
+                onPress={handleResetPassword}
+                className="mt-3 h-[46px] rounded-xl"
+              />
+              {resetStatus ? (
+                <Banner
+                  tone={resetStatus.tone}
+                  message={resetStatus.message}
+                  onDismiss={() => setResetStatus(null)}
+                />
+              ) : null}
+            </>
+          ) : (
+            <AppText className="text-[12px] leading-snug" style={{ color: '#334155' }}>
+              Self-service password reset activates when Firebase Mobile configuration is set.
+              For local dev accounts, contact your VenFlo administrator.
+            </AppText>
+          )}
         </View>
-        <AppText className="flex-1 text-[12.5px] leading-snug" style={{ color: '#334155' }}>
-          Keep me signed in on this device
-        </AppText>
-      </TouchableOpacity>
+      ) : null}
 
       <PrimaryButton label="Log in" busy={busy} onPress={handleSubmit} className="h-[52px] rounded-2xl" />
 

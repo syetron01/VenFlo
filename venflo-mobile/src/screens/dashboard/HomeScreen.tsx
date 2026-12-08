@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { Pressable, RefreshControl, ScrollView, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, type NavigationProp } from '@react-navigation/native';
@@ -50,6 +50,25 @@ function greeting(): string {
   return hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
 }
 
+/** Date-only strings are compared by their parts — parsing as UTC and reading
+ *  locally slides the event a day west of the meridian. Mirrors the web helper. */
+function daysUntil(iso?: string | null): number | null {
+  if (!iso) return null;
+  const [y, m, d] = String(iso).split('-').map(Number);
+  if (!y || !m || !d) return null;
+  const now = new Date();
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((Date.UTC(y, m - 1, d) - today) / 86400000);
+}
+
+function whenLabel(days: number): string {
+  if (days === 0) return 'Today';
+  if (days === 1) return 'tomorrow';
+  if (days < 31) return `in ${days} days`;
+  const months = Math.round(days / 30);
+  return `in ${months} month${months === 1 ? '' : 's'}`;
+}
+
 /** Short, scannable issue text: the detail view keeps the citations and
  *  measurements, the dashboard card does not. Mirrors the web helper. */
 function alertSummary(message?: string | null): string {
@@ -87,7 +106,6 @@ export default function HomeScreen() {
   const currentUser = useAppSelector((state) => state.auth.currentUser);
   const { projects, status } = useAppSelector((state) => state.projects);
   const notifications = useAppSelector((state) => state.notifications.notifications);
-  const [feedTab, setFeedTab] = useState<'activity' | 'alerts'>('activity');
 
   const load = useCallback(() => {
     dispatch(fetchProjects());
@@ -114,6 +132,16 @@ export default function HomeScreen() {
     ? Math.round(checked.reduce((sum, p) => sum + (p.Proj_ComplianceScore ?? 0), 0) / checked.length)
     : null;
   const triaged = useMemo(() => [...active].sort((a, b) => risk(a) - risk(b)).slice(0, 3), [active]);
+  // The next event that has not happened yet - the deadline that governs the
+  // planner's week. Same derivation as the web dashboard header.
+  const nextEvent = useMemo(
+    () =>
+      active
+        .map((project) => ({ project, days: daysUntil(project.Proj_EventDate) }))
+        .filter((entry) => entry.days != null && (entry.days as number) >= 0)
+        .sort((a, b) => (a.days as number) - (b.days as number))[0],
+    [active]
+  );
   const loading = status === 'loading' && projects.length === 0;
 
   const userNotifs = useMemo(
@@ -124,7 +152,6 @@ export default function HomeScreen() {
         .sort((a, b) => new Date(b.Notif_CreatedAt || 0).getTime() - new Date(a.Notif_CreatedAt || 0).getTime()),
     [notifications, currentUser]
   );
-  const recentActivity = userNotifs.slice(0, 5);
   const openAlerts = userNotifs
     .filter(
       (notification) =>
@@ -196,6 +223,58 @@ export default function HomeScreen() {
           >
             <PlannerAvatar avatarId={currentUser?.User_Avatar} size={52} />
           </Pressable>
+        </View>
+
+        {/* Overview the dashboard was missing: what still needs the fire code
+            check, and which event lands next. Same wording as the web header. */}
+        <View style={{ gap: 6 }}>
+          <AppText style={{ fontSize: 12.5, lineHeight: 19, color: TEXT_SECONDARY }}>
+            {loading ? (
+              'Loading your venues…'
+            ) : active.length === 0 ? (
+              'No venues yet. Create one and VenFlo starts measuring it against RA 9514 as you build.'
+            ) : unchecked.length >= active.length ? (
+              <AppText style={{ fontSize: 12.5, lineHeight: 19, color: TEXT_SECONDARY }}>
+                <AppText variant="body-semibold" style={{ fontSize: 12.5, color: '#B45309' }}>
+                  {active.length === 1
+                    ? 'Your venue'
+                    : active.length === 2
+                      ? 'Both venues'
+                      : `All ${active.length} venues`}
+                </AppText>{' '}
+                still {active.length === 1 ? 'needs' : 'need'} a fire code check.
+              </AppText>
+            ) : unchecked.length > 0 ? (
+              <AppText style={{ fontSize: 12.5, lineHeight: 19, color: TEXT_SECONDARY }}>
+                <AppText variant="body-semibold" style={{ fontSize: 12.5, color: '#B45309' }}>
+                  {unchecked.length} of {active.length} venues
+                </AppText>{' '}
+                still need a fire code check.
+              </AppText>
+            ) : (
+              'All venues have been checked against the fire code.'
+            )}
+          </AppText>
+
+          {nextEvent ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 8, rowGap: 4 }}>
+              <AppText
+                variant="mono"
+                tone="soft"
+                style={{ fontSize: 10, letterSpacing: 1.2, textTransform: 'uppercase' }}
+              >
+                Next event
+              </AppText>
+              <AppText variant="body-semibold" numberOfLines={1} style={{ fontSize: 12.5, color: '#0E1740' }}>
+                {nextEvent.project.Proj_Name}
+              </AppText>
+              <View style={{ borderRadius: 999, backgroundColor: palette.blueTint, paddingHorizontal: 8, paddingVertical: 2 }}>
+                <AppText variant="body-semibold" style={{ fontSize: 11, color: palette.blue }}>
+                  {whenLabel(nextEvent.days as number)}
+                </AppText>
+              </View>
+            </View>
+          ) : null}
         </View>
 
         {/* Overview — the same three figures, labels and order as the web dashboard. */}
@@ -339,7 +418,7 @@ export default function HomeScreen() {
           )}
         </View>
 
-        {/* Activity and alerts — the same tabbed card the web dashboard uses. */}
+        {/* Alerts only — the Recent activity feed has been removed. */}
         <View
           className="overflow-hidden rounded-[20px] border border-venflo-border bg-white"
           style={{
@@ -355,58 +434,27 @@ export default function HomeScreen() {
             style={{ paddingHorizontal: 16, paddingVertical: 10, gap: 8 }}
           >
             <View className="flex-row items-center" style={{ gap: 6 }}>
-              {(
-                [
-                  { key: 'activity' as const, label: 'Recent activity', count: recentActivity.length },
-                  { key: 'alerts' as const, label: 'Alerts', count: openAlerts.length },
-                ]
-              ).map((tab) => {
-                const selected = feedTab === tab.key;
-                const isAlert = tab.key === 'alerts';
-                return (
-                  <Pressable
-                    key={tab.key}
-                    onPress={() => setFeedTab(tab.key)}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected }}
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 6,
-                      borderRadius: 8,
-                      paddingHorizontal: 10,
-                      paddingVertical: 6,
-                      backgroundColor: selected ? palette.blueTint : 'transparent',
-                    }}
-                  >
-                    <AppText
-                      variant="body-bold"
-                      style={{ fontSize: 12, color: selected ? palette.blue : TEXT_SECONDARY }}
-                    >
-                      {tab.label}
-                    </AppText>
-                    <View
-                      style={{
-                        borderRadius: 999,
-                        paddingHorizontal: 6,
-                        paddingVertical: 1,
-                        backgroundColor:
-                          isAlert && tab.count > 0 ? '#FEF3F2' : '#F1F5F9',
-                      }}
-                    >
-                      <AppText
-                        variant="body-bold"
-                        style={{
-                          fontSize: 10,
-                          color: isAlert && tab.count > 0 ? '#B42318' : TEXT_SECONDARY,
-                        }}
-                      >
-                        {tab.count}
-                      </AppText>
-                    </View>
-                  </Pressable>
-                );
-              })}
+              <AppText variant="body-bold" style={{ fontSize: 12, color: palette.blue }}>
+                Alerts
+              </AppText>
+              <View
+                style={{
+                  borderRadius: 999,
+                  paddingHorizontal: 6,
+                  paddingVertical: 1,
+                  backgroundColor: openAlerts.length > 0 ? '#FEF3F2' : '#F1F5F9',
+                }}
+              >
+                <AppText
+                  variant="body-bold"
+                  style={{
+                    fontSize: 10,
+                    color: openAlerts.length > 0 ? '#B42318' : TEXT_SECONDARY,
+                  }}
+                >
+                  {openAlerts.length}
+                </AppText>
+              </View>
             </View>
             <TouchableOpacity onPress={openNotifications} hitSlop={8} accessibilityRole="button">
               <AppText variant="body-bold" tone="blue" style={{ fontSize: 11.5 }}>
@@ -416,53 +464,7 @@ export default function HomeScreen() {
           </View>
 
           <View style={{ paddingHorizontal: 16, paddingVertical: 12 }}>
-            {feedTab === 'activity' ? (
-              recentActivity.length > 0 ? (
-                recentActivity.map((notification) => (
-                  <View
-                    key={notification.Notif_ID}
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'flex-start',
-                      gap: 10,
-                      borderBottomWidth: 1,
-                      borderBottomColor: '#EEF1F6',
-                      paddingVertical: 10,
-                    }}
-                  >
-                    <View
-                      style={{
-                        width: 8,
-                        height: 8,
-                        borderRadius: 4,
-                        marginTop: 6,
-                        backgroundColor:
-                          notification.Notif_Type === 'critical'
-                            ? '#B42318'
-                            : notification.Notif_Type === 'warning'
-                              ? '#F2A71B'
-                              : palette.blue,
-                      }}
-                    />
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <AppText variant="body-semibold" numberOfLines={1} style={{ fontSize: 12.5, color: '#0E1740' }}>
-                        {notification.Notif_Title || 'Notification'}
-                      </AppText>
-                      <AppText numberOfLines={2} style={{ marginTop: 2, fontSize: 12, lineHeight: 18, color: TEXT_SECONDARY }}>
-                        {alertSummary(notification.Notif_Message)}
-                      </AppText>
-                    </View>
-                    <AppText tone="soft" style={{ fontSize: 10.5 }}>
-                      {ago(notification.Notif_CreatedAt) || ''}
-                    </AppText>
-                  </View>
-                ))
-              ) : (
-                <AppText style={{ paddingVertical: 18, textAlign: 'center', fontSize: 12.5, color: TEXT_SECONDARY }}>
-                  Nothing yet. Activity appears here as you check and simulate your venues.
-                </AppText>
-              )
-            ) : openAlerts.length > 0 ? (
+            {openAlerts.length > 0 ? (
               <View style={{ gap: 10 }}>
                 {openAlerts.map((notification) => {
                   const critical = notification.Notif_Type === 'critical';

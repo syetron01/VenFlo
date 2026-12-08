@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CaptureImg } from './captureUi';
 
 export const ASSET_KIND_OPTIONS = [
@@ -43,11 +43,18 @@ export default function BlueprintTraceAdjuster({
   onAssetsChange,
   dirty,
   onReset,
+  showOverlay: showOverlayProp,
+  onToggleOverlay,
 }) {
   const svgRef = useRef(null);
+  const stageRef = useRef(null);
   const [drag, setDrag] = useState(null);
   const [selectedAssetId, setSelectedAssetId] = useState(null);
-  const [showOverlay, setShowOverlay] = useState(true);
+  const [hoveredAssetId, setHoveredAssetId] = useState(null);
+  const [showOverlayState] = useState(true);
+  const showOverlay = showOverlayProp ?? showOverlayState;
+  void onToggleOverlay;
+  const [box, setBox] = useState({ w: 0, h: 0 });
 
   const bounds = getBounds(draft);
   const bw = bounds[2] - bounds[0];
@@ -79,6 +86,27 @@ export default function BlueprintTraceAdjuster({
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
   const imageWidth = draft?.width || 4;
   const imageHeight = draft?.height || 3;
+
+  // Fit the blueprint inside its stage, keeping aspect. The overlay SVG is
+  // sized to this same box, so taps and outlines map to the visible image.
+  const measure = useCallback(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const cw = el.clientWidth || 0;
+    const ch = el.clientHeight || 0;
+    if (!cw || !ch) return;
+    const scale = Math.min(cw / imageWidth, ch / imageHeight);
+    setBox({ w: Math.round(imageWidth * scale), h: Math.round(imageHeight * scale) });
+  }, [imageWidth, imageHeight]);
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return undefined;
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [measure]);
 
   function moveNode(nodeId, vx, vy) {
     if (mode === 'graph') {
@@ -132,51 +160,34 @@ export default function BlueprintTraceAdjuster({
     setDrag({ type, id });
   }
 
-  function updateAsset(assetId, patch) {
-    onAssetsChange(detectedAssets.map((a) => (a.id === assetId ? { ...a, ...patch } : a)));
-  }
-
   function removeAsset(assetId) {
     onAssetsChange(detectedAssets.filter((a) => a.id !== assetId));
     if (selectedAssetId === assetId) setSelectedAssetId(null);
   }
 
-  const selectedAsset = detectedAssets.find((a) => a.id === selectedAssetId) || null;
-
   return (
-    <section className="min-w-0 overflow-hidden rounded-xl border border-venflo-border bg-white" aria-label="Interactive blueprint trace">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-venflo-border px-4 py-3">
+    <section className="flex min-h-0 flex-col overflow-hidden rounded-md border border-venflo-border bg-white vf-card-shadow" aria-label="Interactive blueprint trace">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-venflo-border px-5 py-3">
         <div>
-          <h2 className="text-sm font-bold text-venflo-text">Traced points &amp; detected assets</h2>
-          <p className="text-xs text-venflo-text-soft">
+          <h2 className="text-lg font-bold text-venflo-text">Traced points &amp; detected assets</h2>
+          <p className="text-[12.5px] text-venflo-text-soft">
             Drag any teal corner point or purple asset directly on your photo to adjust before opening the editor.
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          {dirty && (
-            <button
-              type="button"
-              onClick={onReset}
-              className="rounded-md border border-venflo-border px-2.5 py-1 text-xs font-semibold text-venflo-text hover:bg-venflo-gray-50"
-            >
-              Reset adjustments
-            </button>
-          )}
-          <label className="flex items-center gap-1.5 text-xs font-semibold text-venflo-blue">
-            <input
-              type="checkbox"
-              checked={showOverlay}
-              onChange={(e) => setShowOverlay(e.target.checked)}
-              className="accent-venflo-blue"
-            />
-            Show trace
-          </label>
-        </div>
+        {dirty && (
+          <button
+            type="button"
+            onClick={onReset}
+            className="rounded-full border border-venflo-border px-3 py-1.5 text-xs font-semibold text-venflo-text hover:bg-venflo-gray-50"
+          >
+            Reset adjustments
+          </button>
+        )}
       </div>
 
-      <div className="overflow-auto bg-[#F8FAFC] p-3">
-        <div className="relative mx-auto w-full select-none" style={{ aspectRatio: `${imageWidth} / ${imageHeight}` }}>
-          <CaptureImg url={draft.image_url} alt="Uploaded blueprint" className="absolute inset-0 h-full w-full object-fill" />
+      <div ref={stageRef} className="vf-blueprint-stage relative flex min-h-[45vh] flex-1 items-center justify-center overflow-hidden p-3 lg:min-h-0">
+        <div className="relative select-none" style={box.w ? { width: box.w, height: box.h } : undefined}>
+          <CaptureImg url={draft.image_url} alt="Uploaded blueprint" className="absolute inset-0 h-full w-full object-contain" />
           {showOverlay && (
             <svg
               ref={svgRef}
@@ -256,6 +267,10 @@ export default function BlueprintTraceAdjuster({
                     transform={`translate(${cx}, ${cy}) rotate(${asset.rotation || 0})`}
                     onPointerDown={(e) => startDrag(e, 'asset', asset.id)}
                     onClick={(e) => { e.stopPropagation(); setSelectedAssetId(asset.id); }}
+                    onMouseEnter={() => setHoveredAssetId(asset.id)}
+                    onMouseLeave={() => setHoveredAssetId(null)}
+                    onFocus={() => setHoveredAssetId(asset.id)}
+                    onBlur={() => setHoveredAssetId(null)}
                     className="cursor-grab active:cursor-grabbing"
                     role="button"
                     tabIndex={0}
@@ -283,17 +298,19 @@ export default function BlueprintTraceAdjuster({
                         vectorEffect="non-scaling-stroke"
                       />
                     )}
-                    <text
-                      x="0"
-                      y="4"
-                      textAnchor="middle"
-                      fill="#1E1B4B"
-                      fontSize="18"
-                      fontWeight="700"
-                      className="pointer-events-none select-none"
-                    >
-                      {asset.label}
-                    </text>
+                    {(isSelected || hoveredAssetId === asset.id) && (
+                      <text
+                        x="0"
+                        y="4"
+                        textAnchor="middle"
+                        fill="#1E1B4B"
+                        fontSize="18"
+                        fontWeight="700"
+                        className="pointer-events-none select-none"
+                      >
+                        {asset.label}
+                      </text>
+                    )}
                   </g>
                 );
               })}
@@ -345,75 +362,15 @@ export default function BlueprintTraceAdjuster({
         <span className="flex items-center gap-1.5"><span className="inline-block size-2.5 rounded-sm bg-[#4F46E5]" /> Detected assets ({detectedAssets.length})</span>
       </div>
 
-      {/* Quick asset bar if assets were detected */}
-      {detectedAssets.length > 0 && (
-        <div className="border-t border-venflo-border bg-white px-4 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-bold text-venflo-text">Detected assets ({detectedAssets.length})</span>
-            {selectedAsset && (
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <select
-                  aria-label="Asset type"
-                  value={selectedAsset.kind}
-                  onChange={(e) => {
-                    const nextMeta = KIND_META[e.target.value];
-                    updateAsset(selectedAsset.id, {
-                      kind: e.target.value,
-                      width: nextMeta?.width ?? selectedAsset.width,
-                      height: nextMeta?.height ?? selectedAsset.height,
-                      asset_id: undefined,
-                    });
-                  }}
-                  className="rounded border border-venflo-border bg-white px-2 py-1 text-xs text-venflo-text"
-                >
-                  {ASSET_KIND_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>{opt.label}</option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => updateAsset(selectedAsset.id, { rotation: ((selectedAsset.rotation || 0) + 90) % 360 })}
-                  className="rounded border border-venflo-border px-2 py-1 font-semibold text-venflo-text hover:bg-venflo-gray-50"
-                >
-                  Rotate 90°
-                </button>
-                <button
-                  type="button"
-                  onClick={() => removeAsset(selectedAsset.id)}
-                  className="rounded border border-venflo-red/30 px-2 py-1 font-semibold text-venflo-red hover:bg-venflo-red-tint"
-                >
-                  Remove
-                </button>
-              </div>
-            )}
-          </div>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {detectedAssets.map((asset) => {
-              const active = selectedAssetId === asset.id;
-              return (
-                <div
-                  key={asset.id}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${
-                    active ? 'border-venflo-blue bg-venflo-navy-tint font-semibold text-venflo-blue' : 'border-venflo-border bg-venflo-gray-50 text-venflo-text'
-                  }`}
-                >
-                  <button type="button" onClick={() => setSelectedAssetId(asset.id)} className="focus:outline-none">
-                    {asset.label}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${asset.label}`}
-                    onClick={() => removeAsset(asset.id)}
-                    className="ml-0.5 rounded-full px-1 text-venflo-text-soft hover:bg-venflo-red-tint hover:text-venflo-red"
-                  >
-                    ×
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      {/* The chips are removed from the visual design; asset removal stays
+          reachable (select an asset on the canvas, or use these controls). */}
+      <div className="sr-only">
+        {detectedAssets.map((asset) => (
+          <button key={`remove-${asset.id}`} type="button" onClick={() => removeAsset(asset.id)}>
+            Remove {asset.label}
+          </button>
+        ))}
+      </div>
     </section>
   );
 }

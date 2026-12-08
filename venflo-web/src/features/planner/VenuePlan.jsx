@@ -1,6 +1,8 @@
 import { WALLS } from './captureFlow';
 
 const FRAME = { cx: 130, cy: 104, w: 148, h: 126 };
+const CORNER = 10;
+const EDGE_INSET = 7;
 
 function planBox(result) {
   const { cx, cy, w, h } = FRAME;
@@ -11,6 +13,13 @@ function planBox(result) {
     bh = result.height * scale;
   }
   return { x0: cx - bw / 2, y0: cy - bh / 2, x1: cx + bw / 2, y1: cy + bh / 2 };
+}
+
+// Pull an edge in a little from each corner so the thick active-wall stroke
+// sits neatly inside the rounded room outline.
+function insetEdge([ax, ay, bx, by]) {
+  if (ax === bx) return [ax, ay + EDGE_INSET, bx, by - EDGE_INSET];
+  return [ax + EDGE_INSET, ay, bx - EDGE_INSET, by];
 }
 
 export default function VenuePlan({ captured, active, result }) {
@@ -32,28 +41,50 @@ export default function VenuePlan({ captured, active, result }) {
     <svg viewBox="0 0 260 208" className="w-full" role="img" aria-label={result
       ? `Room plan, ${result.width} by ${result.height} metres`
       : `Room plan. Stand centered across from the ${selected?.label.toLowerCase() || 'selected wall'}.`}>
-      <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} fill="var(--color-venflo-gray-50)" />
+      {/* White rounded room */}
+      <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} rx={CORNER}
+        fill="white" stroke="var(--color-venflo-gray-200)" strokeWidth="1.5" />
+
+      {/* Tinted view cone with dashed edges */}
       {showCamera && (
-        <polygon points={`${view.camera.join(',')} ${view.edge.slice(0, 2).join(',')} ${view.edge.slice(2).join(',')}`}
-          fill="var(--color-venflo-blue)" fillOpacity="0.08" stroke="var(--color-venflo-blue)"
-          strokeDasharray="3 3" strokeOpacity="0.35" />
+        <polygon
+          points={`${view.camera.join(',')} ${view.edge.slice(0, 2).join(',')} ${view.edge.slice(2).join(',')}`}
+          fill="var(--color-venflo-blue)" fillOpacity="0.10"
+          stroke="var(--color-venflo-blue)" strokeOpacity="0.35"
+          strokeWidth="1.5" strokeDasharray="4 4" strokeLinejoin="round" />
       )}
+
+      {/* Thick navy line on the active wall */}
+      {view && (() => {
+        const [ax, ay, bx, by] = insetEdge(view.edge);
+        return <line x1={ax} y1={ay} x2={bx} y2={by}
+          stroke="var(--color-venflo-blue)" strokeWidth="5" strokeLinecap="round" />;
+      })()}
+
+      {/* Wall labels */}
       {WALLS.map(({ key, wall }) => {
-        const { edge: [ax, ay, bx, by], label: [tx, ty] } = walls[wall];
-        const selectedWall = key === active;
-        const saved = captured.includes(key);
-        const color = selectedWall ? 'var(--color-venflo-blue)'
-          : saved ? 'var(--color-venflo-green)' : 'var(--color-venflo-gray-500)';
+        const { label: [tx, ty] } = walls[wall];
+        const isActive = key === active;
         return (
-          <g key={key} fill={color}>
-            <line x1={ax} y1={ay} x2={bx} y2={by} stroke={color} strokeWidth={selectedWall || saved ? 3 : 1.5} />
-            <text x={tx} y={ty} textAnchor="middle" className="font-mono" fontSize="9"
-              fontWeight={selectedWall ? 700 : 500}>{wall.toUpperCase()}</text>
-          </g>
+          <text key={key} x={tx} y={ty} textAnchor="middle" className="font-mono"
+            fontSize="9" letterSpacing="0.08em"
+            fontWeight={isActive ? 700 : 500}
+            fill={isActive ? 'var(--color-venflo-blue)' : 'var(--color-venflo-gray-500)'}>
+            {wall.toUpperCase()}
+          </text>
         );
       })}
-      {showCamera && <circle cx={view.camera[0]} cy={view.camera[1]} r="4.5"
-        fill="var(--color-venflo-blue)" stroke="white" strokeWidth="1.5" />}
+
+      {/* Standing dot with a soft halo */}
+      {showCamera && (
+        <g>
+          <circle cx={view.camera[0]} cy={view.camera[1]} r="9"
+            fill="var(--color-venflo-blue)" fillOpacity="0.16" />
+          <circle cx={view.camera[0]} cy={view.camera[1]} r="4.5"
+            fill="var(--color-venflo-blue)" stroke="white" strokeWidth="1.5" />
+        </g>
+      )}
+
       {result?.doors?.map((door) => {
         const horizontal = door.wall === 'top' || door.wall === 'bottom';
         const scale = horizontal ? (x1 - x0) / result.width : (y1 - y0) / result.height;

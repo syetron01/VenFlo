@@ -10,7 +10,7 @@ export default function CaptureAnalysis({ capture, title, description, active, p
   const photo = photos[wall?.key];
 
   return (
-    <div className="overflow-hidden rounded-xl border border-venflo-border">
+    <div className="overflow-hidden rounded-[--radius-lg] bg-white vf-card-shadow">
       <div className="relative grid h-[clamp(12rem,35vw,22rem)] place-items-center overflow-hidden bg-venflo-blue-dark">
         {photo?.url && <CaptureImg url={wallPhotoUrl(photo)} className="absolute inset-0 size-full object-contain opacity-80" />}
         <div className="absolute inset-0 overflow-hidden bg-venflo-blue-dark/30" aria-hidden="true">

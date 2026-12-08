@@ -1,11 +1,13 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { WALLS, wallPhotoUrl } from './captureFlow';
-import { useMediaUrl } from './captureUi';
+import { useContainBox, useMediaUrl } from './captureUi';
 
 const COLORS = { center: '#38A5FF', side: '#41E391' };
 
 export default function CaptureWallDetections({ capture, outlines, active, onPick }) {
   const [showOutlines, setShowOutlines] = useState(true);
+  const natural = useRef({ width: 0, height: 0 });
+  const [stageRef, box, measure] = useContainBox(natural);
   const available = WALLS.filter(({ key }) => capture?.photos?.[key]);
   const selected = available.find(({ key }) => key === active)
     || available.find(({ key }) => outlines?.[key]?.length)
@@ -16,23 +18,31 @@ export default function CaptureWallDetections({ capture, outlines, active, onPic
   if (!available.length || !Object.values(outlines || {}).some((walls) => walls.length)) return null;
 
   return (
-    <section className="overflow-hidden rounded-xl border border-venflo-border" aria-label="Wall detections">
-      <div className="flex flex-wrap items-start justify-between gap-3 p-4">
+    <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md bg-white vf-card-shadow" aria-label="Wall detections">
+      <div className="flex flex-wrap items-start justify-between gap-3 p-5">
         <div>
-          <h3 className="text-base font-bold text-venflo-blue">Wall detections</h3>
-          <p className="mt-1 text-xs text-venflo-gray-500">Compare the outlines with the original photos.</p>
+          <h3 className="text-lg font-bold text-venflo-blue">Wall detections</h3>
+          <p className="mt-1 text-[13px] text-venflo-gray-500">Compare the outlines with the original photos.</p>
         </div>
-        <label className="flex items-center gap-2 text-xs font-semibold text-venflo-blue">
+        <label className="flex items-center gap-2 text-[12.5px] font-semibold text-venflo-blue">
           <input type="checkbox" checked={showOutlines} onChange={(event) => setShowOutlines(event.target.checked)}
             className="size-4 accent-venflo-blue" />
           Show outlines
         </label>
       </div>
 
-      <div className="grid min-h-36 place-items-center bg-venflo-blue-dark">
+      <div ref={stageRef} className="relative flex min-h-[45vh] flex-1 items-center justify-center overflow-hidden bg-venflo-blue-dark p-2 lg:min-h-0">
         {src ? (
-          <div className="relative max-w-full">
-            <img src={src} alt={`${selected.label} photo`} className="block max-h-[32rem] max-w-full" />
+          <div className="relative" style={box.w ? { width: box.w, height: box.h } : undefined}>
+            <img src={src} alt={`${selected.label} photo`}
+              className="block h-full w-full object-contain"
+              onLoad={(event) => {
+                natural.current = {
+                  width: event.currentTarget.naturalWidth,
+                  height: event.currentTarget.naturalHeight,
+                };
+                measure();
+              }} />
             {showOutlines && visible.length > 0 && (
               <svg className="pointer-events-none absolute inset-0 size-full" viewBox="0 0 1 1"
                 preserveAspectRatio="none" role="img"
@@ -63,11 +73,11 @@ export default function CaptureWallDetections({ capture, outlines, active, onPic
           {available.map(({ key, label }) => (
             <button key={key} type="button" aria-pressed={key === selected.key} onClick={() => onPick(key)}
               aria-label={`${label}, ${outlines?.[key]?.length || 0} outlined`}
-              className={`rounded-lg border px-2.5 py-2 text-xs font-semibold text-venflo-blue
-                focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue
-                ${key === selected.key ? 'border-venflo-blue bg-venflo-navy-tint' : 'border-venflo-border hover:bg-venflo-gray-50'}`}>
+              className={`rounded-md px-3 py-2.5 text-left text-[12.5px] font-bold text-venflo-blue
+                motion-safe:transition vf-lift focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue
+                ${key === selected.key ? 'border-2 border-venflo-blue bg-venflo-navy-tint' : 'border border-venflo-border bg-white hover:bg-venflo-gray-50'}`}>
               {label}
-              <span className="block text-[11px] font-normal text-venflo-gray-500">
+              <span className="mt-0.5 block text-[11px] font-semibold text-venflo-green">
                 {outlines?.[key]?.length || 0} outlined
               </span>
             </button>

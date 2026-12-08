@@ -3,7 +3,10 @@ import { useDispatch, useSelector } from 'react-redux';
 import { Link } from 'react-router-dom';
 import { billingApi } from '../../api/endpoints';
 import { setUserTier } from '../../store/authSlice';
+import TablePagination, { pageSlice } from '../../components/TablePagination';
 import { IconCheck, IconDocument } from '../../components/icons/Icons';
+
+const HISTORY_PAGE_SIZE = 5;
 
 const STATUS_STYLE = {
   paid: 'bg-[#E6F8EF] text-[#0E7A45] border-[#B6EBD0]',
@@ -73,6 +76,7 @@ export default function BillingOverview() {
   const [loading, setLoading] = useState(true);
   const [cancelling, setCancelling] = useState(false);
   const [banner, setBanner] = useState(null);
+  const [historyPage, setHistoryPage] = useState(1);
 
   const loadStatus = useCallback(async () => {
     setLoading(true);
@@ -114,6 +118,9 @@ export default function BillingOverview() {
   const isPremium = currentUser?.User_Tier === 'premium';
   const isFree = !isPremium;
   const activeProjects = projects.filter((p) => p.Proj_Status !== 'archived').length;
+  const historyPageCount = Math.max(1, Math.ceil(transactions.length / HISTORY_PAGE_SIZE));
+  const historySafePage = Math.min(historyPage, historyPageCount);
+  const pagedTransactions = pageSlice(transactions, historySafePage, HISTORY_PAGE_SIZE);
   const latestPaidTx = transactions.find((t) => t.Pay_Status === 'paid') || transactions[0];
   const billingName =
     latestPaidTx?.Pay_Meta?.billing_name ||
@@ -411,7 +418,8 @@ export default function BillingOverview() {
             )}
           </div>
         ) : (
-          <div className="mt-4 overflow-x-auto rounded-[14px] border border-venflo-border">
+          <div className="mt-4 overflow-hidden rounded-[14px] border border-venflo-border">
+            <div className="overflow-x-auto">
             <table className="w-full min-w-[600px] border-collapse text-left text-[12.5px]">
               <thead>
                 <tr className="bg-venflo-bg text-[10.5px] font-bold uppercase tracking-[0.1em] text-venflo-text-soft">
@@ -424,7 +432,7 @@ export default function BillingOverview() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-venflo-border">
-                {transactions.map((tx) => (
+                {pagedTransactions.map((tx) => (
                   <tr key={tx.Pay_ID || tx.Pay_Reference} className="transition-colors hover:bg-venflo-bg/70">
                     <td className="px-4 py-3.5 font-mono text-[12px] text-venflo-gray-900">
                       {tx.Pay_Reference}
@@ -452,6 +460,13 @@ export default function BillingOverview() {
                 ))}
               </tbody>
             </table>
+            </div>
+            <TablePagination
+              page={historySafePage}
+              total={transactions.length}
+              pageSize={HISTORY_PAGE_SIZE}
+              onPageChange={setHistoryPage}
+            />
           </div>
         )}
       </section>

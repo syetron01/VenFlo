@@ -450,13 +450,6 @@ body:has(.au-light) { background: #f6f8fe; }
   gap: 10px;
 }
 
-.au-name-row {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(126px, 0.62fr) minmax(0, 1fr);
-  gap: 10px;
-}
-
 .au-cell {
   position: relative;
   grid-column: 1 / -1;
@@ -982,7 +975,6 @@ body:has(.au-light) { background: #f6f8fe; }
   .au-sheet-foot { grid-template-columns: minmax(0, 1fr); max-width: 400px; }
   .au-plate { border-radius: 22px; padding: 22px 18px 28px; }
   .au-block { grid-template-columns: minmax(0, 1fr); }
-  .au-name-row { grid-template-columns: minmax(0, 1fr); }
   .au-cell--half { grid-column: 1 / -1; }
   .au-meter-bars i { width: 18px; }
 }

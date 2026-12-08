@@ -16,6 +16,7 @@ type Props = NativeStackScreenProps<AuthStackParamList, 'Register'>;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIDDLE_INITIAL_RE = /^[A-Za-z]{1,2}\.?$/;
+const SUFFIX_RE = /^[A-Za-z0-9.\- ]{1,10}$/;
 const MIN_PASSWORD = 8;
 
 function formatMiddleInitial(raw: string): string {
@@ -29,6 +30,7 @@ interface Values {
   firstName: string;
   middleInitial: string;
   lastName: string;
+  suffix: string;
   email: string;
   password: string;
   confirm: string;
@@ -43,6 +45,7 @@ export default function RegisterScreen({ navigation }: Props) {
 
   const middleInitialRef = useRef<TextInput>(null);
   const lastNameRef = useRef<TextInput>(null);
+  const suffixRef = useRef<TextInput>(null);
   const emailRef = useRef<TextInput>(null);
   const passwordRef = useRef<TextInput>(null);
   const confirmRef = useRef<TextInput>(null);
@@ -51,6 +54,7 @@ export default function RegisterScreen({ navigation }: Props) {
     firstName: '',
     middleInitial: '',
     lastName: '',
+    suffix: '',
     email: '',
     password: '',
     confirm: '',
@@ -64,9 +68,11 @@ export default function RegisterScreen({ navigation }: Props) {
   const validate = (v: Values, consent: boolean): Errors => {
     const next: Errors = {};
     if (!v.firstName.trim()) next.firstName = 'Required.';
+    if (!v.lastName.trim()) next.lastName = 'Required.';
     const mi = v.middleInitial.trim();
     if (mi && !MIDDLE_INITIAL_RE.test(mi)) next.middleInitial = 'Use 1–2 letters.';
-    if (!v.lastName.trim()) next.lastName = 'Required.';
+    const suf = v.suffix.trim();
+    if (suf && !SUFFIX_RE.test(suf)) next.suffix = 'Use letters or numerals.';
     if (!v.email.trim()) next.email = 'Enter your email address.';
     else if (!EMAIL_RE.test(v.email.trim())) next.email = 'That is not a valid email address.';
     if (!v.password) next.password = 'Choose a password.';
@@ -94,10 +100,14 @@ export default function RegisterScreen({ navigation }: Props) {
       const firstNameWithMi = formattedMi
         ? `${values.firstName.trim()} ${formattedMi}`
         : values.firstName.trim();
+      const trimmedSuffix = values.suffix.trim();
+      const lastNameWithSuffix = trimmedSuffix
+        ? `${values.lastName.trim()} ${trimmedSuffix}`
+        : values.lastName.trim();
       await dispatch(
         registerUser({
           firstName: firstNameWithMi,
-          lastName: values.lastName.trim(),
+          lastName: lastNameWithSuffix,
           email: values.email.trim(),
           password: values.password,
           termsVersion,
@@ -133,41 +143,61 @@ export default function RegisterScreen({ navigation }: Props) {
             autoComplete="given-name"
             returnKeyType="next"
             submitBehavior="submit"
-            onSubmitEditing={() => middleInitialRef.current?.focus()}
+            onSubmitEditing={() => lastNameRef.current?.focus()}
             value={values.firstName}
             onChangeText={set('firstName')}
             error={errors.firstName}
           />
         </View>
-        <View className="w-[122px]">
+        <View className="flex-1">
+          <FormField
+            ref={lastNameRef}
+            label="Last name"
+            autoComplete="family-name"
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => middleInitialRef.current?.focus()}
+            value={values.lastName}
+            onChangeText={set('lastName')}
+            error={errors.lastName}
+          />
+        </View>
+      </View>
+
+      <View className="flex-row gap-3">
+        <View className="flex-1">
           <FormField
             ref={middleInitialRef}
             label="Middle initial"
             autoCapitalize="characters"
             autoComplete="additional-name"
             maxLength={3}
-            placeholder="Optional"
+            placeholder="Optional (e.g. A.)"
             returnKeyType="next"
             submitBehavior="submit"
-            onSubmitEditing={() => lastNameRef.current?.focus()}
+            onSubmitEditing={() => suffixRef.current?.focus()}
             value={values.middleInitial}
             onChangeText={set('middleInitial')}
             error={errors.middleInitial}
           />
         </View>
+        <View className="flex-1">
+          <FormField
+            ref={suffixRef}
+            label="Suffix"
+            autoCapitalize="words"
+            autoComplete="honorific-suffix"
+            maxLength={10}
+            placeholder="Optional (e.g. Jr.)"
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => emailRef.current?.focus()}
+            value={values.suffix}
+            onChangeText={set('suffix')}
+            error={errors.suffix}
+          />
+        </View>
       </View>
-
-      <FormField
-        ref={lastNameRef}
-        label="Last name"
-        autoComplete="family-name"
-        returnKeyType="next"
-        submitBehavior="submit"
-        onSubmitEditing={() => emailRef.current?.focus()}
-        value={values.lastName}
-        onChangeText={set('lastName')}
-        error={errors.lastName}
-      />
 
       <FormField
         ref={emailRef}

@@ -22,19 +22,19 @@ function sourceLabel(report) {
 
 export default function ReportHistory({ items = [], status = 'idle', error, onRetry, onDownload }) {
   const prefs = useDateTimePrefs();
-  const [page,setPage]=useState(1);
-  const paged=pageSlice(items,page);
+  const [page, setPage] = useState(1);
+  const paged = pageSlice(items, page);
 
   return (
     <section className="mt-5" aria-label="Generated reports">
-      <div className="flex items-center justify-between mb-2.5">
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-[15px] font-bold text-venflo-text">Generated Reports</h2>
         <span className="text-[11px] text-venflo-text-soft">
           Frozen snapshots — later edits never change a generated report.
         </span>
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-venflo-border bg-white">
+      <div className="overflow-hidden rounded-[16px] border border-venflo-border bg-white">
         {status === 'loading' ? (
           <div className="space-y-2 p-6">
             {[0, 1, 2].map((i) => (
@@ -63,37 +63,41 @@ export default function ReportHistory({ items = [], status = 'idle', error, onRe
             </p>
           </div>
         ) : (
-          <table className="w-full text-sm">
-            <thead className="border-b border-venflo-gray-200 bg-venflo-gray-50">
-              <tr>
-                <th scope="col" className="px-4 py-3 text-left font-semibold">Type</th>
-                <th scope="col" className="px-4 py-3 text-left font-semibold">Format</th>
-                <th scope="col" className="px-4 py-3 text-left font-semibold">Generated</th>
-                <th scope="col" className="px-4 py-3 text-left font-semibold">Source</th>
-                <th scope="col" className="px-4 py-3 text-right font-semibold">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {paged.map((r) => (
-                <tr key={r.Rprt_ID} className="border-b border-venflo-gray-100 last:border-b-0">
-                  <td className="px-4 py-3 font-medium">{r.Rprt_Type === 'Flow Analytics' ? 'Heat Map' : r.Rprt_Type}</td>
-                  <td className="px-4 py-3">{r.Rprt_Format}</td>
-                  <td className="whitespace-nowrap px-4 py-3 text-venflo-gray-500">
-                    {r.Rprt_GeneratedAt ? formatDateTime(r.Rprt_GeneratedAt, prefs) : '—'}
-                  </td>
-                  <td className="px-4 py-3 text-venflo-gray-500">{sourceLabel(r)}</td>
-                  <td className="px-4 py-3 text-right">
-                    <button
-                      onClick={() => onDownload(r)}
-                      className="rounded-lg border border-venflo-border px-3 py-1.5 text-[12px] font-semibold text-venflo-blue hover:bg-venflo-navy-tint"
-                    >
-                      Download
-                    </button>
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead>
+                <tr className="bg-venflo-bg text-[10.5px] font-semibold uppercase tracking-[0.06em] text-venflo-text-soft">
+                  <th className="px-6 py-3 font-semibold">Type</th>
+                  <th className="px-6 py-3 font-semibold">Format</th>
+                  <th className="px-6 py-3 font-semibold">Generated</th>
+                  <th className="px-6 py-3 font-semibold">Source</th>
+                  <th className="px-6 py-3 text-right font-semibold">Action</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-venflo-border">
+                {paged.map((r) => (
+                  <tr key={r.Rprt_ID} className="h-14">
+                    <td className="px-6 text-[13px] font-medium text-venflo-gray-900">
+                      {r.Rprt_Type === 'Flow Analytics' ? 'Heat Map' : r.Rprt_Type}
+                    </td>
+                    <td className="px-6 text-[13px] text-venflo-text-soft">{r.Rprt_Format}</td>
+                    <td className="whitespace-nowrap px-6 text-[13px] text-venflo-text-soft">
+                      {r.Rprt_GeneratedAt ? formatDateTime(r.Rprt_GeneratedAt, prefs) : '—'}
+                    </td>
+                    <td className="px-6 text-[13px] text-venflo-text-soft">{sourceLabel(r)}</td>
+                    <td className="px-6 text-right">
+                      <button
+                        onClick={() => onDownload(r)}
+                        className="rounded-lg border border-venflo-blue/40 px-3 py-1.5 text-[12px] font-semibold text-venflo-blue hover:bg-venflo-blue-tint"
+                      >
+                        Download
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         {status !== 'loading' && status !== 'failed' && (
           <TablePagination page={page} total={items.length} onPageChange={setPage} />

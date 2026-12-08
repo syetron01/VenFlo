@@ -59,21 +59,6 @@ const cardClass = 'rounded-2xl border border-venflo-border bg-white p-5 shadow-[
 const labelClass = 'mb-1.5 block text-[12.5px] font-semibold text-venflo-gray-700';
 const selectClass = 'w-full appearance-none rounded-xl border border-venflo-gray-300 bg-white px-3.5 py-3 pr-10 text-[13px] text-venflo-gray-900 outline-none transition-colors hover:border-venflo-blue/50 focus:border-venflo-blue focus:ring-4 focus:ring-venflo-blue/15';
 
-function Chevron() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      aria-hidden="true"
-      className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-venflo-text-soft"
-    >
-      <path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
 export default function Preferences() {
   const dispatch = useDispatch();
   const { currentUser } = useSelector((state) => state.auth);
@@ -226,7 +211,7 @@ export default function Preferences() {
                   <option key={tz.value} value={tz.value}>{tz.label}</option>
                 ))}
               </select>
-              <Chevron />
+
             </div>
           </div>
           <div>
@@ -242,7 +227,7 @@ export default function Preferences() {
                   <option key={fmt} value={fmt}>{fmt}</option>
                 ))}
               </select>
-              <Chevron />
+
             </div>
           </div>
         </div>

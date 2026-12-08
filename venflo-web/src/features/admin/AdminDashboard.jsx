@@ -133,14 +133,6 @@ export default function AdminDashboard() {
         </button>
       </div>
 
-      {/* Platform health — the primary dashboard surface. */}
-      <PlatformHealthOverview
-        tourId="admin-platform-health"
-        report={platformHealth}
-        status={healthStatus}
-        error={healthError}
-      />
-
       {/* Stat cards — one long card divided into three equal sections. */}
       <div
         className="grid grid-cols-1 divide-y divide-venflo-gray-100 overflow-hidden rounded-[20px] border border-venflo-border bg-white md:grid-cols-3 md:divide-x md:divide-y-0"
@@ -179,6 +171,14 @@ export default function AdminDashboard() {
           </div>
         </div>
       </div>
+
+      {/* Platform health — the primary dashboard surface. */}
+      <PlatformHealthOverview
+        tourId="admin-platform-health"
+        report={platformHealth}
+        status={healthStatus}
+        error={healthError}
+      />
 
       {/* Gemini API Usage — consumed requests and tokens */}
       <GeminiUsageCard

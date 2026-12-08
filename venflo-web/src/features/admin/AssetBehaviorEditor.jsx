@@ -1,9 +1,7 @@
 import { readBehavior } from '../../utils/assetBehavior';
-import { IconChevronDown } from '../../components/icons/Icons';
 
 const INPUT = 'w-full px-3 py-2 border border-venflo-border rounded-lg text-[13px] outline-none focus:ring-2 focus:ring-venflo-blue';
 const SELECT = `${INPUT} appearance-none pr-9`;
-const SELECT_CHEVRON = 'pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-venflo-text-soft';
 
 export default function AssetBehaviorEditor({ value, onChange }) {
   const rules = readBehavior(value);
@@ -41,7 +39,7 @@ export default function AssetBehaviorEditor({ value, onChange }) {
           <option value="">Legacy automatic (from name)</option>
           {!known && <option value="existing">Keep existing behavior</option>}
         </select>
-        <IconChevronDown size={10} className={SELECT_CHEVRON} />
+
       </div>
       {role === 'seating' && <div className="grid grid-cols-2 gap-4">
         {numberField('Seats per asset', 'seats', 1, 1, 40)}
@@ -53,7 +51,7 @@ export default function AssetBehaviorEditor({ value, onChange }) {
             <select aria-label="Queue area" className={SELECT} value={rules.zone || 'registration'} onChange={event => update({ zone: event.target.value })}>
               <option value="registration">Registration</option><option value="food">Food service</option>
             </select>
-            <IconChevronDown size={10} className={SELECT_CHEVRON} />
+    
           </div>
         </label>
         {numberField('Service time (seconds)', 'service_s', rules.zone === 'food' ? 12 : 10, 1, 120)}

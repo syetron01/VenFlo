@@ -34,21 +34,15 @@ function ScoreTrend({ versions }) {
       </p>
     );
   }
-  if (measured.length === 1) {
-    return (
-      <p className="text-[12px] text-venflo-text-soft leading-relaxed">
-        Only v{measured[0].version} has a measured score ({Math.round(measured[0].safetyCompliance)}%).
-        A trend needs at least two measured versions.
-      </p>
-    );
-  }
-
   const W = 360;
   const H = 90;
   const PAD = 12;
-  const x = (i) => PAD + (i / (measured.length - 1)) * (W - PAD * 2);
+  const x = (i) => (measured.length === 1
+    ? W / 2
+    : PAD + (i / (measured.length - 1)) * (W - PAD * 2));
   const y = (score) => H - PAD - (score / 100) * (H - PAD * 2);
   const points = measured.map((v, i) => `${x(i)},${y(v.safetyCompliance)}`).join(' ');
+  const last = measured[measured.length - 1];
 
   return (
     <div>
@@ -56,7 +50,9 @@ function ScoreTrend({ versions }) {
         <line x1={PAD} y1={y(100)} x2={W - PAD} y2={y(100)} stroke="#E2E5EE" strokeWidth="1" />
         <line x1={PAD} y1={y(50)} x2={W - PAD} y2={y(50)} stroke="#E2E5EE" strokeWidth="1" strokeDasharray="3 3" />
         <line x1={PAD} y1={y(0)} x2={W - PAD} y2={y(0)} stroke="#E2E5EE" strokeWidth="1" />
-        <polyline points={points} fill="none" stroke="#1A2B6D" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        {measured.length > 1 && (
+          <polyline points={points} fill="none" stroke="#1A2B6D" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        )}
         {measured.map((v, i) => (
           <circle key={v.version} cx={x(i)} cy={y(v.safetyCompliance)} r="3" fill="#1A2B6D" />
         ))}
@@ -64,7 +60,7 @@ function ScoreTrend({ versions }) {
       <div className="flex items-center justify-between text-[10.5px] text-venflo-text-soft font-semibold">
         <span>v{measured[0].version}</span>
         <span>compliance score (0–100)</span>
-        <span>v{measured[measured.length - 1].version}</span>
+        <span>{measured.length > 1 ? `v${last.version}` : ''}</span>
       </div>
     </div>
   );
@@ -98,22 +94,22 @@ export default function StatisticsPanel({ project, venueType, isFree, generating
   return (
     <div className="flex flex-col gap-5">
       {/* ── Block A: solid navy project identity and venue details ── */}
-      <section className="rounded-[16px] bg-venflo-blue p-6 text-white sm:p-8">
+      <section className="rounded-[16px] bg-venflo-blue p-5 text-white sm:p-6">
         <p className="font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.14em] text-venflo-navy-tint">
           Project &amp; Venue
         </p>
-        <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h2 className="text-[32px] font-bold leading-tight text-white sm:text-[40px]">
+        <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h2 className="text-[24px] font-bold leading-tight text-white sm:text-[28px]">
             {project.Proj_Name}
           </h2>
-          <span className="text-[14px] font-medium text-white/80 sm:text-[15px]">
+          <span className="text-[12.5px] font-medium text-white/80 sm:text-[13px]">
             Venue: {project.Proj_VenueName || 'Not recorded'}
           </span>
         </div>
 
-        <div aria-hidden="true" className="mt-6 border-t border-white/15" />
+        <div aria-hidden="true" className="mt-4 border-t border-white/15" />
 
-        <dl className="mt-5 grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-3">
+        <dl className="mt-4 grid grid-cols-1 gap-x-8 gap-y-4 sm:grid-cols-3">
           <div>
             <dt className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-venflo-navy-tint/80">Event date</dt>
             <dd className="mt-1 text-[13.5px] font-semibold text-white">{project.Proj_EventDate || 'Not scheduled'}</dd>

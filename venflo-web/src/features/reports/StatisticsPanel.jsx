@@ -75,9 +75,9 @@ export default function StatisticsPanel({ project, venueType, isFree, generating
   const prefs = useDateTimePrefs();
   const { projectStats } = useSelector((state) => state.projects);
   const stats = projectStats[project.Proj_ID];
-  const [statsPage,setStatsPage]=useState(1);
-  const statsList=stats||[];
-  const pagedStats=pageSlice(statsList,statsPage);
+  const [statsPage, setStatsPage] = useState(1);
+  const statsList = stats || [];
+  const pagedStats = pageSlice(statsList, statsPage);
   const [loading, setLoading] = useState(!stats);
   const [loadFailed, setLoadFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -96,57 +96,86 @@ export default function StatisticsPanel({ project, venueType, isFree, generating
   const lockTitle = isFree ? 'Premium feature — upgrade in Billing' : undefined;
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Project + venue details */}
-        <section className="rounded-xl border border-venflo-border bg-white p-4">
-          <h2 className="text-[13px] font-bold text-venflo-text mb-3">Project & Venue</h2>
-          <dl className="grid grid-cols-[130px_1fr] gap-y-2 text-[12.5px]">
-            <dt className="text-venflo-text-soft font-semibold">Project</dt><dd className="text-venflo-text">{project.Proj_Name}</dd>
-            <dt className="text-venflo-text-soft font-semibold">Venue</dt><dd className="text-venflo-text">{project.Proj_VenueName || 'Not recorded'}</dd>
-            <dt className="text-venflo-text-soft font-semibold">Event date</dt><dd className="text-venflo-text">{project.Proj_EventDate || 'Not scheduled'}</dd>
-            <dt className="text-venflo-text-soft font-semibold">Dimensions</dt><dd className="text-venflo-text">{dimensions(project, venueType)}</dd>
-            <dt className="text-venflo-text-soft font-semibold">Occupancy</dt>
-            <dd className="text-venflo-text">
+    <div className="flex flex-col gap-5">
+      {/* ── Block A: solid navy project identity and venue details ── */}
+      <section className="rounded-[16px] bg-venflo-blue p-6 text-white sm:p-8">
+        <p className="font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.14em] text-venflo-navy-tint">
+          Project &amp; Venue
+        </p>
+        <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h2 className="text-[32px] font-bold leading-tight text-white sm:text-[40px]">
+            {project.Proj_Name}
+          </h2>
+          <span className="text-[14px] font-medium text-white/80 sm:text-[15px]">
+            Venue: {project.Proj_VenueName || 'Not recorded'}
+          </span>
+        </div>
+
+        <div aria-hidden="true" className="mt-6 border-t border-white/15" />
+
+        <dl className="mt-5 grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-3">
+          <div>
+            <dt className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-venflo-navy-tint/80">Event date</dt>
+            <dd className="mt-1 text-[13.5px] font-semibold text-white">{project.Proj_EventDate || 'Not scheduled'}</dd>
+          </div>
+          <div>
+            <dt className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-venflo-navy-tint/80">Dimensions</dt>
+            <dd className="mt-1 text-[13.5px] font-semibold text-white">{dimensions(project, venueType)}</dd>
+          </div>
+          <div>
+            <dt className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-venflo-navy-tint/80">Occupancy</dt>
+            <dd className="mt-1 text-[13.5px] font-semibold text-white">
               {project.Proj_Occupancy != null ? `${project.Proj_Occupancy} persons` : 'Not set'}
             </dd>
-            <dt className="text-venflo-text-soft font-semibold">Occupancy Classification</dt>
-            <dd className="text-venflo-text">
+          </div>
+          <div className="sm:col-span-3">
+            <dt className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-venflo-navy-tint/80">Occupancy Classification</dt>
+            <dd className="mt-1 text-[13.5px] font-semibold text-white">
               {OCCUPANCY_LABELS[project.Proj_OccupancyClass] || (project.Proj_OccupancyClass ? project.Proj_OccupancyClass : 'Not assessed')}
             </dd>
-            <dt className="text-venflo-text-soft font-semibold">Latest version</dt><dd className="text-venflo-text">v{project.Proj_Version}</dd>
-            <dt className="text-venflo-text-soft font-semibold">Last checked</dt>
-            <dd className="text-venflo-text">
+          </div>
+        </dl>
+      </section>
+
+      {/* ── Block B: latest version, last checked, and the score trend ── */}
+      <section className="rounded-[16px] border border-venflo-border bg-white p-6">
+        <dl className="grid grid-cols-1 gap-x-8 gap-y-4 sm:grid-cols-2">
+          <div>
+            <dt className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-venflo-text-soft">Latest version</dt>
+            <dd className="mt-1 text-[13.5px] font-semibold text-venflo-gray-900">v{project.Proj_Version}</dd>
+          </div>
+          <div>
+            <dt className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-venflo-text-soft">Last checked</dt>
+            <dd className="mt-1 text-[13.5px] font-semibold text-venflo-gray-900">
               {project.Proj_LastCheckedAt ? formatDate(project.Proj_LastCheckedAt, prefs) : 'Never checked'}
             </dd>
-          </dl>
-        </section>
-
-        {/* Score trend */}
-        <section className="rounded-xl border border-venflo-border bg-white p-4">
-          <h2 className="text-[13px] font-bold text-venflo-text mb-3">Compliance-Score Trend</h2>
-          {loading ? (
-            <div className="h-[110px] animate-pulse rounded bg-venflo-gray-100" />
-          ) : (
-            <ScoreTrend versions={stats || []} />
-          )}
-        </section>
-      </div>
-
-      {/* Version table */}
-      <section className="rounded-xl border border-venflo-border bg-white overflow-hidden">
-        <div className="flex items-center justify-between px-4 py-3 border-b border-venflo-border">
-          <h2 className="text-[13px] font-bold text-venflo-text">Saved-Version History</h2>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => onGenerate({ Rprt_Type: 'Project Statistics', Rprt_Format: 'PDF' })}
-              disabled={isFree || generating}
-              title={lockTitle}
-              className="rounded-lg bg-venflo-blue px-3.5 py-2 text-[12px] font-semibold text-white hover:bg-venflo-blue-light disabled:opacity-50"
-            >
-              {generating ? 'Generating…' : `${isFree ? '🔒 ' : ''}Export PDF`}
-            </button>
           </div>
+        </dl>
+
+        <div className="mt-6">
+          <h2 className="text-[13px] font-bold text-venflo-text">Compliance-Score Trend</h2>
+          <div className="mt-4">
+            {loading ? (
+              <div className="h-[110px] animate-pulse rounded bg-venflo-gray-100" />
+            ) : (
+              <ScoreTrend versions={stats || []} />
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* ── Block C: saved-version history ── */}
+      <section className="overflow-hidden rounded-[16px] border border-venflo-border bg-white">
+        <div className="flex items-center justify-between border-b border-venflo-border px-6 py-4">
+          <h2 className="text-[13px] font-bold text-venflo-text">Saved-Version History</h2>
+          <button
+            onClick={() => onGenerate({ Rprt_Type: 'Project Statistics', Rprt_Format: 'PDF' })}
+            disabled={isFree || generating}
+            title={lockTitle}
+            className="rounded-lg bg-venflo-blue px-3.5 py-2 text-[12px] font-semibold text-white hover:bg-venflo-blue-light disabled:opacity-50"
+          >
+            {generating ? 'Generating…' : `${isFree ? '🔒 ' : ''}Export PDF`}
+          </button>
         </div>
 
         {loading ? (
@@ -178,37 +207,39 @@ export default function StatisticsPanel({ project, venueType, isFree, generating
           </div>
         ) : (
           <>
-          <table className="w-full text-sm">
-            <thead className="border-b border-venflo-gray-200 bg-venflo-gray-50">
-              <tr>
-                <th scope="col" className="px-4 py-3 text-left font-semibold">Version</th>
-                <th scope="col" className="px-4 py-3 text-left font-semibold">Date</th>
-                <th scope="col" className="px-4 py-3 text-left font-semibold">Compliance</th>
-                <th scope="col" className="px-4 py-3 text-left font-semibold">Change summary</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pagedStats.map((v) => (
-                <tr key={v.version} className="border-b border-venflo-gray-100 align-top last:border-b-0">
-                  <td className="px-4 py-3 font-medium">v{v.version}</td>
-                  <td className="whitespace-nowrap px-4 py-3 text-venflo-gray-500">
-                    {v.date ? formatDate(v.date, prefs) : '—'}
-                  </td>
-                  <td className="px-4 py-3">{pct(v.safetyCompliance)}</td>
-                  <td className="px-4 py-3 text-xs text-venflo-gray-500">{v.changes || 'No change summary recorded.'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <TablePagination page={statsPage} total={statsList.length} onPageChange={setStatsPage} />
+            <div className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead>
+                  <tr className="bg-venflo-bg text-[10.5px] font-semibold uppercase tracking-[0.06em] text-venflo-text-soft">
+                    <th className="px-6 py-3 font-semibold">Version</th>
+                    <th className="px-6 py-3 font-semibold">Date</th>
+                    <th className="px-6 py-3 font-semibold">Compliance</th>
+                    <th className="px-6 py-3 font-semibold">Change summary</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-venflo-border">
+                  {pagedStats.map((v) => (
+                    <tr key={v.version} className="h-14">
+                      <td className="px-6 text-[13px] font-medium text-venflo-gray-900">v{v.version}</td>
+                      <td className="whitespace-nowrap px-6 text-[13px] text-venflo-text-soft">
+                        {v.date ? formatDate(v.date, prefs) : '—'}
+                      </td>
+                      <td className="px-6 text-[13px] text-venflo-gray-900">{pct(v.safetyCompliance)}</td>
+                      <td className="px-6 text-[12.5px] text-venflo-text-soft">{v.changes || 'No change summary recorded.'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <TablePagination page={statsPage} total={statsList.length} onPageChange={setStatsPage} />
           </>
         )}
-      </section>
 
-      <p className="text-[11px] text-venflo-text-soft leading-relaxed">
-        Layout accuracy and optimization scores are not shown because the current engine
-        does not compute them. Compliance is measured when a version is saved.
-      </p>
+        <p className="px-6 pb-5 pt-3 text-[11px] leading-relaxed text-venflo-text-soft">
+          Layout accuracy and optimization scores are not shown because the current engine
+          does not compute them. Compliance is measured when a version is saved.
+        </p>
+      </section>
     </div>
   );
 }

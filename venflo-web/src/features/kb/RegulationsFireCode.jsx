@@ -1,11 +1,11 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { Link, useSearchParams } from 'react-router-dom';
-import { fetchArticles, fetchOccupancyFactors, togglePinAsync, runCheckAsync } from '../../store/complianceSlice';
+import { useSearchParams } from 'react-router-dom';
+import { fetchArticles, fetchOccupancyFactors, togglePinAsync } from '../../store/complianceSlice';
 import { resolveApiUrl } from '../../api/client';
 import {
   IconBuilding, IconDoor, IconFireExtinguisher,
-  IconDocument, IconUser, IconArrowRight, IconX,
+  IconDocument, IconUser, IconX,
 } from '../../components/icons/Icons';
 import TablePagination, { pageSlice } from '../../components/TablePagination';
 import {
@@ -123,9 +123,6 @@ export default function RegulationsFireCode() {
   const [search, setSearch] = useState('');
   const [chapter, setChapter] = useState('All');
   const [projectId, setProjectId] = useState(null);
-  // Local, not the slice's shared `status`: that flag is set by every compliance
-  // thunk, so the Run button would sit disabled during unrelated page loads.
-  const [running, setRunning] = useState(false);
 
   const searchRef = useRef(null);
   useSlashFocus(searchRef);
@@ -154,9 +151,6 @@ export default function RegulationsFireCode() {
 
   const project = projects.find((p) => p.Proj_ID === projectId) || null;
   const summary = projectId != null ? checkSummary[projectId] : null;
-  // Falls back to the project's stored score when the engine has not been run
-  // in this session, so the header is not empty on a fresh page load.
-  const score = summary?.score ?? project?.Proj_ComplianceScore ?? null;
 
   /* metric -> the engine's verdict on this project, for the margin on each row */
   const verdictByMetric = useMemo(() => {
@@ -240,12 +234,6 @@ export default function RegulationsFireCode() {
 
   const clearFilters = () => { setSearch(''); setChapter('All'); };
 
-  const runCheck = async () => {
-    if (projectId == null || running) return;
-    setRunning(true);
-    try { await dispatch(runCheckAsync(projectId)); } finally { setRunning(false); }
-  };
-
   const tabs = [
     { key: 'All', label: 'All chapters', count: kbArticles.length },
     ...chapters.map((c) => ({ key: c.name, label: c.name, count: c.count })),
@@ -256,20 +244,8 @@ export default function RegulationsFireCode() {
       <PageHeader
         eyebrow="Republic Act No. 9514 · 2019 Revised IRR"
         title="Fire Code References"
-        lede="What the code asks for, why it asks, and the figure VenFlo enforces — in plain language. Pick a
-          project and each rule shows how your own layout measures up."
-        aside={
-          <div className="flex flex-col sm:flex-row items-stretch gap-3">
-            <ProjectPicker
-              projects={projects}
-              projectId={projectId}
-              onSelect={setProjectId}
-              running={running}
-              onRun={runCheck}
-            />
-            <ScoreCard score={score} />
-          </div>
-        }
+        lede="What the code asks for, why it asks, and the figure VenFlo enforces — in plain language. Each rule
+          shows how your own layout measures up."
       />
 
       <div className="space-y-3.5">
@@ -382,93 +358,6 @@ export default function RegulationsFireCode() {
           onClose={closeRule}
         />
       )}
-    </div>
-  );
-}
-
-/* The score is the one number the page exists to answer, so it sits in the
-   header beside the project it is measured against — not at the foot of a
-   column the planner has to scroll to.
-
-   Its surface carries the verdict. The thresholds are the engine's own
-   (90 / 70), so the colour here can never disagree with the pills on the
-   rows below. The level is also rendered for screen readers: colour alone
-   is not a label. */
-const SCORE_LEVELS = [
-  { floor: 90, word: 'High compliance', bg: 'bg-venflo-green-tint', text: 'text-venflo-green', ring: 'ring-venflo-green/30' },
-  { floor: 70, word: 'Moderate compliance', bg: 'bg-[#FDF3E0]', text: 'text-[#B87A14]', ring: 'ring-[#E0A82E]/40' },
-  { floor: -1, word: 'Low compliance', bg: 'bg-venflo-red-tint', text: 'text-venflo-red', ring: 'ring-venflo-red/30' },
-];
-
-function ScoreCard({ score }) {
-  if (score == null) return null;
-  const level = SCORE_LEVELS.find((l) => score >= l.floor) || SCORE_LEVELS[SCORE_LEVELS.length - 1];
-  return (
-    <div
-      className={`flex flex-col justify-center rounded-xl px-4 py-3.5 ring-1 lg:w-[148px] ${level.bg} ${level.ring}`}
-    >
-      <p className={`font-mono text-[9.5px] font-semibold uppercase tracking-[0.16em] opacity-80 ${level.text}`}>
-        Compliance score
-      </p>
-      <div className="flex items-baseline gap-1 mt-1.5">
-        <span className={`font-display text-[30px] font-bold leading-none tabular-nums ${level.text}`}>
-          {Math.round(score)}
-        </span>
-        <span className={`text-[14px] font-bold ${level.text}`}>%</span>
-      </div>
-      <span className="sr-only">{level.word}</span>
-    </div>
-  );
-}
-
-/* ───────── Header control ─────────
-   The project sits in the header because it changes what every row on
-   the page means — it is not a rail-level preference. */
-function ProjectPicker({ projects, projectId, onSelect, running, onRun }) {
-  if (projects.length === 0) {
-    return (
-      <div className="bg-venflo-blue rounded-xl px-4 py-3.5 text-white shadow-[0_10px_24px_-14px_color-mix(in_srgb,var(--color-venflo-blue)_70%,transparent)] lg:w-[300px]">
-        <p className="text-[12.5px] font-bold text-white">No project to measure yet</p>
-        <p className="text-[11.5px] text-white/70 mt-1 leading-relaxed">
-          Lay out a room and every rule here reports your own figures beside the code&rsquo;s.
-        </p>
-        <Link
-          to="/planner/projects"
-          className="inline-flex items-center gap-1.5 text-[12px] font-bold text-white hover:underline mt-2"
-        >
-          Go to projects <IconArrowRight size={12} />
-        </Link>
-      </div>
-    );
-  }
-
-  return (
-    <div className="bg-venflo-blue rounded-xl p-3.5 text-white shadow-[0_10px_24px_-14px_color-mix(in_srgb,var(--color-venflo-blue)_70%,transparent)] lg:w-[300px]">
-      <label
-        htmlFor="verdict-project"
-        className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.16em] text-white/70"
-      >
-        Measuring against
-      </label>
-      <div className="flex gap-2 mt-1.5">
-        <select
-          id="verdict-project"
-          value={projectId ?? ''}
-          onChange={(e) => onSelect(Number(e.target.value))}
-          className="flex-1 min-w-0 bg-white border border-white/25 rounded-lg px-2.5 h-9 text-[13px] font-semibold text-venflo-gray-900 outline-none focus:ring-2 focus:ring-white/60 transition-colors"
-        >
-          {projects.map((p) => (
-            <option key={p.Proj_ID} value={p.Proj_ID}>{p.Proj_Name}</option>
-          ))}
-        </select>
-        <button
-          onClick={onRun}
-          disabled={running || projectId == null}
-          className="flex-shrink-0 bg-white text-venflo-blue text-[12.5px] font-bold px-3.5 h-9 rounded-lg hover:bg-white/90 disabled:opacity-60 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-venflo-blue"
-        >
-          {running ? 'Checking…' : 'Run check'}
-        </button>
-      </div>
     </div>
   );
 }

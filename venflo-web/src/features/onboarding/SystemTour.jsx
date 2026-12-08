@@ -14,7 +14,7 @@ const PLANNER_STEPS = [
   { id: 'notifications', title: 'Notifications', side: 'right', target: '[data-tour="planner-nav-notifications"]', body: 'Compliance alerts and reminders land here.' },
   { id: 'create', title: 'Create new project', target: '[data-tour="dashboard-create"]', body: 'Start a venue: name it, choose its type, then draw the room or capture it with photos.' },
   { id: 'venues', title: 'Your venues', target: '[data-tour="dashboard-venues"]', body: 'Each venue is ranked worst-first. Open one to review its layout and checks.' },
-  { id: 'done', title: 'You’re ready', body: 'That’s it. Use the workflow rail inside a project for Violation Check, Simulation, Heat Map, and Share Layout.' },
+  { id: 'done', title: 'You’re ready', body: 'That’s it. Use the workflow rail inside a project for Violation Check, Simulation and Heat Map, and the project menu in the Layout Editor to share the plan.' },
 ];
 
 const ADMIN_STEPS = [

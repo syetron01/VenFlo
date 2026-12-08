@@ -8,15 +8,10 @@ import Reports from './Reports';
 import authReducer from '../../store/authSlice';
 import projectReducer from '../../store/projectSlice';
 import assetReducer from '../../store/assetSlice';
-import complianceReducer from '../../store/complianceSlice';
-import simulationReducer from '../../store/simulationSlice';
 import reportsReducer from '../../store/reportsSlice';
 import {
   reportsApi,
   projectApi,
-  complianceApi,
-  simulationApi,
-  canvasApi,
 } from '../../api/endpoints';
 
 vi.mock('../../api/endpoints', async (importOriginal) => {
@@ -25,9 +20,6 @@ vi.mock('../../api/endpoints', async (importOriginal) => {
     ...actual,
     reportsApi: { list: vi.fn(), generate: vi.fn(), download: vi.fn() },
     projectApi: { ...actual.projectApi, stats: vi.fn() },
-    complianceApi: { ...actual.complianceApi, listViolations: vi.fn() },
-    simulationApi: { ...actual.simulationApi, list: vi.fn(), getAnalytics: vi.fn() },
-    canvasApi: { ...actual.canvasApi, listPlacements: vi.fn() },
   };
 });
 
@@ -57,7 +49,7 @@ const REPORT_ROW = {
   Rprt_Meta: { version_count: 3 },
 };
 
-function makeState({ tier = 'premium', runs = [], analytics = {}, reports } = {}) {
+function makeState({ tier = 'premium', reports } = {}) {
   return {
     auth: { currentUser: { User_ID: 7, User_Tier: tier }, isAuthenticated: true, status: 'succeeded' },
     projects: {
@@ -68,8 +60,6 @@ function makeState({ tier = 'premium', runs = [], analytics = {}, reports } = {}
       error: null,
     },
     assets: { assets: [], venueTypes: [], status: 'succeeded' },
-    compliance: { violations: { 2: [] }, fireCodeRules: [], checkSummary: {} },
-    simulation: { runs: { 2: runs }, analytics, status: 'idle' },
     reports: reports || {
       byProject: { 2: { items: [], status: 'succeeded', error: null } },
       generating: false,
@@ -84,8 +74,6 @@ function renderReports(state) {
       auth: authReducer,
       projects: projectReducer,
       assets: assetReducer,
-      compliance: complianceReducer,
-      simulation: simulationReducer,
       reports: reportsReducer,
     },
     preloadedState: state,
@@ -113,9 +101,6 @@ const VERSION_ROWS = [
 beforeEach(() => {
   vi.clearAllMocks();
   projectApi.stats.mockResolvedValue(VERSION_ROWS);
-  complianceApi.listViolations.mockResolvedValue([]);
-  simulationApi.list.mockResolvedValue([]);
-  canvasApi.listPlacements.mockResolvedValue([]);
   reportsApi.list.mockResolvedValue([]);
   reportsApi.generate.mockResolvedValue(REPORT_ROW);
   reportsApi.download.mockResolvedValue('report.pdf');
@@ -136,8 +121,8 @@ describe('Reports page', () => {
     renderReports(makeState({ tier: 'free' }));
     await screen.findByText('v1');
 
-    const buttons = screen.getAllByRole('button', { name: /Export (CSV|PDF)/ });
-    expect(buttons.length).toBeGreaterThanOrEqual(2);
+    const buttons = screen.getAllByRole('button', { name: /Export PDF/ });
+    expect(buttons).toHaveLength(1);
     buttons.forEach((button) => expect(button).toBeDisabled());
     expect(buttons[0].getAttribute('title')).toMatch(/Premium/);
   });
@@ -186,80 +171,14 @@ describe('Reports page', () => {
     expect(await screen.findByText('Project Statistics')).toBeInTheDocument();
   });
 
-  it('shows the compliance planning-assessment declaration, citations, and unverified checks', async () => {
-    complianceApi.listViolations.mockResolvedValue([{
-      Vltn_ID: 11, Proj_ID: 2, Frcode_ID: 5, Vltn_X: 1, Vltn_Y: 2,
-      Vltn_Severity: 'critical', Vltn_Description: 'Exit width below minimum',
-      Vltn_ResolvedFlag: false, Vltn_DetectedAt: '2026-04-10T00:00:00Z',
-    }]);
-    const state = makeState();
-    state.compliance = {
-      violations: {},
-      fireCodeRules: [{
-        Frcode_ID: 5, Frcode_Title: 'Minimum Exit Width',
-        Frcode_Section: 'RA 9514 RIRR Sec. 7.2.2',
-      }],
-      checkSummary: {
-        2: { checks: [{ rule_id: 'fr6', title: 'Extinguisher Placement', status: 'warn', detail: 'not evaluated' }] },
-      },
-    };
-    renderReports(state);
+  it('shows only the project statistics, not compliance audit or heat map tabs', async () => {
+    renderReports(makeState());
 
-    fireEvent.click(screen.getByRole('tab', { name: /Compliance Audit/ }));
-
-    expect(await screen.findByText(/Preliminary layout check — not an official BFP certification/)).toBeInTheDocument();
-    expect(screen.getByText(/Exit width below minimum/)).toBeInTheDocument();
-    expect(screen.getByText('RA 9514 RIRR Sec. 7.2.2')).toBeInTheDocument();
-    expect(screen.getByText('Extinguisher Placement: not evaluated')).toBeInTheDocument();
-  });
-
-  it('gates the flow analytics tab for free users', async () => {
-    renderReports(makeState({ tier: 'free' }));
-    fireEvent.click(screen.getByRole('tab', { name: /Heat Map/ }));
-
-    expect(await screen.findByText('Heat Map reports are a Premium feature')).toBeInTheDocument();
-  });
-
-  it('shows an actionable empty state when no run completed', async () => {
-    renderReports(makeState({
-      runs: [{ Sim_ID: 9, Proj_ID: 2, Sim_EventPhase: 'Lunch Break', has_analytics: false }],
-    }));
-    fireEvent.click(screen.getByRole('tab', { name: /Heat Map/ }));
-
-    expect(await screen.findByText('No completed simulation run')).toBeInTheDocument();
-    expect(screen.getByText('Go to Simulation →')).toBeInTheDocument();
-  });
-
-  it('measures a completed run and exports from its run id', async () => {
-    simulationApi.list.mockResolvedValue([
-      { Sim_ID: 9, Proj_ID: 2, Sim_EventPhase: 'Lunch Break', has_analytics: true,
-        Sim_ZoneDistribution: { food: 60, comfort: 20, exit: 20 } },
-    ]);
-    simulationApi.getAnalytics.mockResolvedValue({
-      phase: 'Lunch Break',
-      agent_count: 100,
-      Far_Rset: 90,
-      Far_Aset: 180,
-      Far_CrowdReachPercent: 88,
-      Far_MaxCrowdCount: 25,
-      Far_NearestExitDist: 6,
-      Far_AvgTimeToZone: 40,
-      per_minute: [{ t: 0, active: 100, seated: 0, zones: {} }],
-      heatmap: { grid: [0, 1], gx: 2, gy: 1, cell: 1, max: 1 },
-    });
-    renderReports(makeState({ runs: [] }));
-    fireEvent.click(screen.getByRole('tab', { name: /Heat Map/ }));
-
-    expect(await screen.findByText(/Full RSET and ASET are not measured/)).toBeInTheDocument();
-    expect(screen.queryByText('PASS')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
-
-    await waitFor(() => {
-      expect(reportsApi.generate).toHaveBeenCalledWith(2, {
-        Rprt_Type: 'Flow Analytics',
-        Rprt_Format: 'CSV',
-        Sim_ID: 9,
-      });
-    });
+    expect(await screen.findByText('v1')).toBeInTheDocument();
+    expect(screen.getByText('Project & Venue')).toBeInTheDocument();
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.queryByRole('tab', { name: /Compliance Audit/ })).toBeNull();
+    expect(screen.queryByRole('tab', { name: /Heat Map/ })).toBeNull();
+    expect(screen.getByText('Compliance-Score Trend')).toBeInTheDocument();
   });
 });

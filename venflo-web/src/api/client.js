@@ -261,7 +261,7 @@ export async function apiFetch(path, options = {}) {
 }
 
 /**
- * Like apiFetch but returns the raw response text (for CSV/file downloads).
+ * Like apiFetch but returns the raw response text (for file downloads).
  * Same token injection and error handling.
  */
 export async function apiFetchRaw(path, options = {}) {

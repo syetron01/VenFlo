@@ -122,29 +122,6 @@ export default function SystemLogs() {
     }
   };
 
-  const handleExportCSV = () => {
-    const rows = [
-      ['Timestamp', 'Module', 'Event', 'Severity', 'Source', 'IP Address', 'Detail'],
-      ...filtered.map((l) => [
-        l.SysL_CreatedAt ? new Date(l.SysL_CreatedAt).toISOString() : '',
-        l.SysL_Module || '',
-        l.SysL_Event || '',
-        l.SysL_Severity || 'info',
-        sourceLabel(users, l.SysL_UserID),
-        l.SysL_IP || 'internal',
-        l.SysL_Detail || '',
-      ]),
-    ];
-    const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'venflo_logs_export.csv';
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
   const handleFlush = async () => {
     if (flushText.trim().toUpperCase() !== 'FLUSH' || flushing) return;
     setFlushing(true);
@@ -197,13 +174,6 @@ export default function SystemLogs() {
             className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC] disabled:opacity-60 transition-colors"
           >
             {refreshing ? 'Refreshing...' : 'Refresh'}
-          </button>
-          <button
-            type="button"
-            onClick={handleExportCSV}
-            className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC] transition-colors"
-          >
-            Export CSV
           </button>
           <button
             type="button"

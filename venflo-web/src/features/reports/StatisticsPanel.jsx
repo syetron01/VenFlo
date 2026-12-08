@@ -139,14 +139,6 @@ export default function StatisticsPanel({ project, venueType, isFree, generating
           <h2 className="text-[13px] font-bold text-venflo-text">Saved-Version History</h2>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => onGenerate({ Rprt_Type: 'Project Statistics', Rprt_Format: 'CSV' })}
-              disabled={isFree || generating}
-              title={lockTitle}
-              className="rounded-lg border border-venflo-border px-3.5 py-2 text-[12px] font-semibold text-venflo-text hover:bg-venflo-gray-50 disabled:opacity-50"
-            >
-              {generating ? 'Generating…' : `${isFree ? '🔒 ' : ''}Export CSV`}
-            </button>
-            <button
               onClick={() => onGenerate({ Rprt_Type: 'Project Statistics', Rprt_Format: 'PDF' })}
               disabled={isFree || generating}
               title={lockTitle}

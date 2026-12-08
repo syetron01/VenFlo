@@ -3,7 +3,7 @@
  * All functions return parsed JSON; errors throw with server detail.
  */
 
-import { apiFetch, apiFetchRaw, apiDownload, apiFetchProgress } from './client';
+import { apiFetch, apiDownload, apiFetchProgress } from './client';
 import { PLATFORM_HEALTH_CLIENT_TIMEOUT_MS } from '../utils/platformHealth';
 
 // ================================================================
@@ -91,8 +91,7 @@ export const projectApi = {
 
   stats: (id) => apiFetch(`/projects/${id}/stats`),
 
-  // Version history (Module 2). Preview powers the save dialog; the export
-  // is Premium-enforced server-side.
+  // Version history (Module 2). Preview powers the save dialog.
   previewVersions: (id) => apiFetch(`/projects/${id}/versions/preview`),
 
   restoreVersion: (id, versionNum) =>
@@ -100,9 +99,6 @@ export const projectApi = {
 
   createVersion: (id, note) =>
     apiFetch(`/projects/${id}/versions`, { method: 'POST', body: { note: note || null } }),
-
-  exportVersions: (id) =>
-    apiDownload(`/projects/${id}/versions/export`, `project-${id}-versions.csv`),
 };
 
 // ================================================================
@@ -413,8 +409,6 @@ export const simulationApi = {
     apiFetch(`/simulation/runs/${runId}/analytics${includeTimesteps ? '?include_timesteps=true' : ''}`),
 
   remove: (runId) => apiFetch(`/simulation/runs/${runId}`, { method: 'DELETE' }),
-
-  exportCsv: (runId) => apiFetchRaw(`/simulation/runs/${runId}/export?format=csv`),
 };
 
 // ================================================================

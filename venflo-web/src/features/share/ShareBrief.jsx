@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import QRCode from 'qrcode';
@@ -22,11 +22,14 @@ import { SHARE_TOUR_STEPS } from '../planner/screenTours';
  * previous one, which is the behaviour you want when a printed QR leaves the
  * building. Because that also kills every copy already on a wall, both
  * regenerate and revoke ask first.
+ *
+ * Renders as the standalone /planner/projects/:id/share page, and with
+ * `embedded` inside the Layout Editor's Share Layout modal.
  */
 const digitsOnly = (value) => String(value ?? '').replace(/\D/g, '').slice(0, 10);
 const isValidPasscode = (value) => /^\d{4,10}$/.test(value);
 
-export default function ShareBrief() {
+export default function ShareBrief({ embedded = false }) {
   const { id } = useParams();
   const { projects } = useSelector((state) => state.projects);
   const project = projects.find((p) => String(p.Proj_ID) === String(id));
@@ -223,7 +226,7 @@ export default function ShareBrief() {
   const neverChecked = Boolean(project) && !project.Proj_LastCheckedAt;
 
   return (
-    <div className="space-y-5 pb-10">
+    <div className={embedded ? 'space-y-5' : 'space-y-5 pb-10'}>
       {error && (
         <Alert variant="error" onDismiss={() => setError('')} autoDismiss={6000}>
           {error}
@@ -232,9 +235,11 @@ export default function ShareBrief() {
 
       <header>
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-[22px] font-bold text-venflo-gray-900" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>
-            Share Layout
-          </h1>
+          {!embedded && (
+            <h1 className="text-[22px] font-bold text-venflo-gray-900" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>
+              Share Layout
+            </h1>
+          )}
           {!loading && (
             <span className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-bold tracking-wide ${
               link
@@ -244,7 +249,7 @@ export default function ShareBrief() {
               {link ? 'LIVE' : 'NOT PUBLISHED'}
             </span>
           )}
-          <TourButton steps={SHARE_TOUR_STEPS} />
+          {!embedded && <TourButton steps={SHARE_TOUR_STEPS} />}
         </div>
         <p className="mt-2 max-w-[820px] text-[13px] leading-relaxed text-venflo-text-soft">
           Share the floor plan of {venueName} by link or QR code. Reviewers — clients, venue

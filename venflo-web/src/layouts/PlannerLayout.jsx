@@ -46,16 +46,6 @@ function IconSim({ size = 20 }) {
     </svg>
   );
 }
-function IconShare({ size = 16 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <rect x="3" y="3" width="7" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
-      <rect x="14" y="3" width="7" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
-      <rect x="3" y="14" width="7" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.6" />
-      <path d="M14 14h3v3h-3zM19 19h2M17 21h-3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-    </svg>
-  );
-}
 function IconMenu({ size = 20 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -64,7 +54,7 @@ function IconMenu({ size = 20 }) {
   );
 }
 
-const tileIconMap = { layout: IconLayout, compliance: IconCompliance, analytics: IconAnalytics, sim: IconSim, share: IconShare };
+const tileIconMap = { layout: IconLayout, compliance: IconCompliance, analytics: IconAnalytics, sim: IconSim };
 
 // Pages that keep the narrow workflow rail beside the main sidebar.
 const workflowPaths = ['editor', 'compliance', 'simulation', 'heatmap', 'flow-analytics', 'share', 'review'];
@@ -200,9 +190,6 @@ export default function PlannerLayout() {
     { to: id ? `/planner/projects/${id}/compliance` : '/planner/projects', label: 'Violation\nCheck', sub: 'Verify', icon: 'compliance' },
     { to: id ? `/planner/projects/${id}/simulation` : '/planner/projects', label: 'Simulation', sub: 'Simulate', icon: 'sim' },
     { to: id ? `/planner/projects/${id}/heatmap` : '/planner/projects', label: 'Heat Map', sub: 'Analyze', icon: 'analytics' },
-    // Final step: publish the venue's Share Layout so on-site
-    // responders can reach the plan without an account.
-    { to: id ? `/planner/projects/${id}/share` : '/planner/projects', label: 'Share\nLayout', sub: 'Deploy', icon: 'share' },
   ];
 
   const handleLogout = () => {

@@ -43,7 +43,6 @@ vi.mock('../../components/AssetThumbnail', () => ({ default: () => null }));
 vi.mock('../canvas/DragMeasureOverlay', () => ({ default: () => null }));
 vi.mock('../canvas/VenueStructureScene', () => ({ default: () => null }));
 vi.mock('./AutoResolveModal', () => ({ default: () => null }));
-vi.mock('../planner/SaveVersionModal', () => ({ default: () => null }));
 vi.mock('./ComplianceChat', () => ({ default: () => null }));
 
 beforeEach(() => {
@@ -216,7 +215,7 @@ describe('ConstraintAnalysis Findings loading state', () => {
     expect(await screen.findByText(/Exit walk: ~14\.2 m \(within 45 m limit\) · Farthest spot → Nearest exit/)).toBeInTheDocument();
   });
 
-  it('switches to Rules tab to display all evaluated checks and persists Real-Time Auditor toggle', async () => {
+  it('shows only the findings list and persists the Real-Time Auditor toggle', async () => {
     complianceApi.runCheck.mockResolvedValue({
       violations: [],
       summary: {
@@ -258,12 +257,12 @@ describe('ConstraintAnalysis Findings loading state', () => {
       </Provider>,
     );
 
-    const rulesTab = await screen.findByRole('tab', { name: /Rules \(3\)/i });
-    fireEvent.click(rulesTab);
-    expect(screen.getByText('Fire Extinguisher Placement')).toBeInTheDocument();
-    expect(screen.getByText('Needs review')).toBeInTheDocument();
-    expect(screen.getByText('Not assessed')).toBeInTheDocument();
-    expect(screen.getByText('Passed')).toBeInTheDocument();
+    // The Findings/Rules switch is gone; only the findings list remains.
+    expect(await screen.findByRole('checkbox')).toBeInTheDocument();
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.queryByRole('tab')).toBeNull();
+    expect(screen.queryByText(/^Rules \(/)).toBeNull();
+    expect(screen.getByText('Select a finding to see it on the plan.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('checkbox'));
     await waitFor(() => {

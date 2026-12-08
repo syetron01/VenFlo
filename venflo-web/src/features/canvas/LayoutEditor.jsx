@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, useRef, useEffect } from 'react';
+import { useCallback, useMemo, useState, useRef, useEffect, lazy, Suspense } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import Konva from 'konva';
@@ -13,7 +13,6 @@ import { clearFocus, setFocus, setPickMode } from '../../store/assistantSlice';
 import { reportLayoutExitAsync } from '../../store/notificationSlice';
 import EditorCanvasStage from './EditorCanvasStage';
 import AssetCatalogPanel from './AssetCatalogPanel';
-import EditorLayersPanel from './EditorLayersPanel';
 import AssetPlacementChat from './AssetPlacementChat';
 import layoutAiBot from '../../assets/layoutAIbot.svg';
 import SaveVersionModal from '../planner/SaveVersionModal';
@@ -26,7 +25,6 @@ import AssetThumbnail from '../../components/AssetThumbnail';
 import DraggableFloatingWidget from '../../components/DraggableFloatingWidget';
 import { TourButton } from '../../components/GuidedTour';
 import { LAYOUT_EDITOR_TOUR_STEPS } from '../planner/screenTours';
-import { preloadArtwork } from '../../utils/assetArtwork';
 import useCanvasViewport, { fitViewport, isTypingTarget } from './useCanvasViewport';
 import { getCanvasScale, CANVAS_SCALE } from './canvasScale';
 import useEditorLoading from './useEditorLoading';
@@ -34,6 +32,10 @@ import EditorLoadingScreen from './EditorLoadingScreen';
 import usePlacementAutosave from './usePlacementAutosave';
 import { getCachedVenueStructure, getCachedViewport, setCachedViewport, getCachedEditorTab, setCachedEditorTab, getCachedAiConversation, setCachedAiConversation } from './editorCache';
 import { getDynamicAssetSpec, normalizeDynamicConfig } from './dynamicAssets';
+
+// Kept out of the editor chunk: the QR encoder and poster renderer are only
+// needed once a planner actually opens the Share Layout dialog.
+const ShareLayoutModal = lazy(() => import('../share/ShareLayoutModal'));
 
 const SCALE = CANVAS_SCALE;
 const EMPTY_PLACEMENTS = [];
@@ -117,6 +119,7 @@ export default function LayoutEditor() {
   const [proUpsellAsset, setProUpsellAsset] = useState(null);
   const [showSaveVersion, setShowSaveVersion] = useState(false);
   const [showVersionHistory, setShowVersionHistory] = useState(false);
+  const [showShareLayout, setShowShareLayout] = useState(false);
   const [versionToast, setVersionToast] = useState('');
   const cachedTab = getCachedEditorTab(id);
   const [rightTab, setRightTab] = useState(() => cachedTab?.rightTab || 'asset');
@@ -143,7 +146,6 @@ export default function LayoutEditor() {
       setAutoArrangeStale(true);
     }
   }, [layoutRevision, autoArrangePreview]);
-  const [hiddenLayers, setHiddenLayers] = useState({});
   const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
   const canvasSizeRef = useRef(canvasSize);
   canvasSizeRef.current = canvasSize;
@@ -155,7 +157,6 @@ export default function LayoutEditor() {
   const scaleLabelRef = useRef(null);
   const projectMenuRef = useRef(null);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
-  const [layersOpen, setLayersOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(() => cachedTab?.inspectorOpen ?? true);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [dragInvalidId, setDragInvalidId] = useState(null);
@@ -378,7 +379,7 @@ export default function LayoutEditor() {
   const zoom = view.zoom;
   const stagePos = { x: view.x, y: view.y };
   const handActive = panMode || spacePressed || isPanning;
-  const venueEditing=rightTab==='venue'&&!showClearModal&&!showSaveVersion&&!showVersionHistory&&!projectMenuOpen&&!editorLoad.blocked;
+  const venueEditing=rightTab==='venue'&&!showClearModal&&!showSaveVersion&&!showVersionHistory&&!showShareLayout&&!projectMenuOpen&&!editorLoad.blocked;
   const relocateStrandedPlacements = (nextGeometry, skipIds = new Set()) => {
     const moved = [];
     for (const p of placementsRef.current) {
@@ -542,7 +543,7 @@ export default function LayoutEditor() {
       return true;
     }catch{return false;}
   };
-  useEffect(() => { assetSceneRef.current?.clearCache(); }, [projectPlacements, assets, hiddenLayers, selectedIds, showAssetNames]);
+  useEffect(() => { assetSceneRef.current?.clearCache(); }, [projectPlacements, assets, selectedIds, showAssetNames]);
 
   useEffect(() => {
     if(venue.dirty)return;
@@ -673,10 +674,9 @@ export default function LayoutEditor() {
   const selectedPlacement = projectPlacements.find((p) => String(p.AsstP_ID) === String(selectedId));
   const selectedAsset = selectedPlacement ? assetById.get(String(selectedPlacement.AsstP_AssetID)) : null;
   const isSelected = (placementId) => selectedIdSet.has(String(placementId));
-  const visiblePlacements = useMemo(() => projectPlacements.filter((p) => {
-    const asset = assetById.get(String(p.AsstP_AssetID));
-    return asset && !hiddenLayers[asset.Asset_Name || p.AsstP_Label || 'Unknown'];
-  }), [projectPlacements, assetById, hiddenLayers]);
+  const visiblePlacements = useMemo(() => projectPlacements.filter((p) => (
+    assetById.has(String(p.AsstP_AssetID))
+  )), [projectPlacements, assetById]);
   const selection = useMemo(() => visiblePlacements.filter((p) => selectedIdSet.has(String(p.AsstP_ID))), [visiblePlacements, selectedIdSet]);
   const measurePlacements = useMemo(() => visiblePlacements.map((p) => {
     const asset = assetById.get(String(p.AsstP_AssetID));
@@ -689,9 +689,9 @@ export default function LayoutEditor() {
       const next = previous.filter((value) => visiblePlacements.some((p) => String(p.AsstP_ID) === String(value)));
       return next.length === previous.length ? previous : next;
     });
-    // Hidden or externally deleted rows cannot remain active keyboard targets.
+    // Detached or externally deleted rows cannot remain active keyboard targets.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectPlacements, assets, hiddenLayers]);
+  }, [projectPlacements, assets]);
   const selectAsset = (placementId, additive = false) => {
     setSelectedElement(null);
     setSelectedIds((previous) => additive
@@ -1377,34 +1377,6 @@ export default function LayoutEditor() {
     changes.forEach((change) => commitPlacement(change.placementId, change.after));
   };
 
-  /* -------------------------------------------------------- export canvas */
-  const exportSnapshot = async () => {
-    if(!await flushEditor())return;
-    const stage = stageRef.current;
-    if (!stage) return;
-    setView(viewRef.current);
-    await preloadArtwork(assets);
-    // Image hooks commit before capture; draw synchronously after that frame.
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const handles = [...stage.find('.asset-transform-controls'),...stage.find('.venue-edit-controls')];
-    const handlesVisible = handles.map(node=>node.visible());
-    let url;
-    try {
-      handles.forEach(node=>node.visible(false));
-      stage.draw();
-      // Keep editing handles out of the exported floor plan.
-      url = stage.toDataURL({ pixelRatio: 2, mimeType: 'image/png' });
-    } finally {
-      handles.forEach((node,i)=>node.visible(handlesVisible[i]));stage.batchDraw();
-    }
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(project?.Proj_Name || 'venflo-layout').replace(/[^\w-]+/g, '-')}.png`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  };
-
   /** Convert a browser drop event into room coordinates (metres). */
   const dropPointToMetres = (evt) => {
     const stage = stageRef.current;
@@ -1432,8 +1404,8 @@ export default function LayoutEditor() {
 
   /* Called after a chat turn or an undo that changed something, once the store
      already holds the new layout — the slice matcher replaces this project's
-     placements wholesale, so the canvas, the Layers panel and the Properties
-     panel redraw on their own. What does not fix itself is this component's
+     placements wholesale, so the canvas and the Properties panel redraw on
+     their own. What does not fix itself is this component's
      own state, which may now describe rows the assistant has deleted. */
   const handleAssistantTurn = (res) => {
     // A placement write queued moments ago would land after the assistant's
@@ -1648,7 +1620,7 @@ export default function LayoutEditor() {
   useEffect(() => {
     const keydown = (event) => {
       if (editorLoad.blocked || !canvasContainerRef.current?.contains(document.activeElement) || isTypingTarget(event.target)
-        || showClearModal || showSaveVersion || showVersionHistory || projectMenuOpen || historyBusyRef.current || transformActiveRef.current) return;
+        || showClearModal || showSaveVersion || showVersionHistory || showShareLayout || projectMenuOpen || historyBusyRef.current || transformActiveRef.current) return;
       const key = event.key.toLowerCase();
       if(venueEditing&&!['v','h','m','+','=','-','?','0','1','2','escape'].includes(key))return;
       const command = event.ctrlKey || event.metaKey;
@@ -1781,18 +1753,6 @@ export default function LayoutEditor() {
         (!query || a.Asset_Name.toLowerCase().includes(query) || a.Asset_Category.toLowerCase().includes(query))
     );
   }, [assets, assetSearch]);
-  const handleCloseLayers = useCallback(() => setLayersOpen(false), []);
-  const handleToggleLayer = useCallback((name) => {
-    setHiddenLayers((prev) => ({ ...prev, [name]: !prev[name] }));
-  }, []);
-  const selectLayerGroupRef = useRef(null);
-  selectLayerGroupRef.current = (placementId, additive) => {
-    selectAsset(placementId, additive);
-    canvasContainerRef.current?.focus();
-  };
-  const handleSelectLayerGroup = useCallback((placementId, additive) => {
-    selectLayerGroupRef.current?.(placementId, additive);
-  }, []);
   const catalogActionsRef = useRef(null);
   catalogActionsRef.current = {
     onDragEnd: () => { draggingPaletteAssetRef.current = null; clearDropPreview(); },
@@ -1931,31 +1891,20 @@ export default function LayoutEditor() {
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true" className="shrink-0 opacity-70"><circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.7"/><path d="M12 7v5l3 2" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
                   <span>Version History</span>
                 </button>
-                <div className="my-1 border-t border-venflo-border/70" role="separator" />
-                <button role="menuitem" onClick={() => { setProjectMenuOpen(false); exportSnapshot(); }} className="editor-project-action">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true" className="shrink-0 opacity-70"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
-                  <span>Export Image</span>
-                </button>
-                <button role="menuitem" aria-expanded={layersOpen} aria-controls="editor-layers"
-                  onClick={() => { setProjectMenuOpen(false); setLayersOpen(!layersOpen); }} className="editor-project-action">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true" className="shrink-0 opacity-70"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
-                  <span className="flex-1">Layers</span>
-                  {layersOpen && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-venflo-blue" />}
+                {/* Sharing is part of finishing a layout, so it sits beside
+                    the version actions instead of another rail destination. */}
+                <button role="menuitem" onClick={() => { setProjectMenuOpen(false); setShowShareLayout(true); }} className="editor-project-action">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true" className="shrink-0 opacity-70">
+                    <rect x="3" y="3" width="7" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.7" />
+                    <rect x="14" y="3" width="7" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.7" />
+                    <rect x="3" y="14" width="7" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.7" />
+                    <path d="M14 14h3v3h-3zM19 19h2M17 21h-3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+                  </svg>
+                  <span>Share Layout</span>
                 </button>
               </div>
             )}
           </div>
-        {/* Layers opens over the plan from the project menu. */}
-        <EditorLayersPanel
-          open={layersOpen}
-          onClose={handleCloseLayers}
-          projectPlacements={projectPlacements}
-          assetById={assetById}
-          selectedIdSet={selectedIdSet}
-          hiddenLayers={hiddenLayers}
-          onToggleLayer={handleToggleLayer}
-          onSelectGroup={handleSelectLayerGroup}
-        />
 
           {/* CSS grid background — synced with Konva pan position */}
           {geometryNotice&&<div className="pointer-events-none absolute inset-x-0 top-4 z-40 flex justify-center px-4">
@@ -2255,7 +2204,6 @@ export default function LayoutEditor() {
                 venueCompiled={Boolean(venue.compiled)}
                 venueScene={venue.scene}
                 venueDrawing={Boolean(venue.drawing)}
-                hideWalls={Boolean(hiddenLayers.walls)}
                 blueprint={blueprint}
                 irregularBoundary={irregularBoundary}
                 pickMode={pickMode}
@@ -2821,6 +2769,11 @@ export default function LayoutEditor() {
           onClose={() => setShowVersionHistory(false)}
           onRestored={handleVersionRestored}
         />
+      )}
+      {showShareLayout && (
+        <Suspense fallback={null}>
+          <ShareLayoutModal onClose={() => setShowShareLayout(false)} />
+        </Suspense>
       )}
       </div>
       {venue.tour?.node}

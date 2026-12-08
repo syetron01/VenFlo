@@ -18,6 +18,7 @@ vi.mock('./useVenueStructure',async original=>{
 });
 vi.mock('../planner/SaveVersionModal',()=>({default:()=> <div role="dialog" aria-label="Save Version">Version checkpoint</div>}));
 vi.mock('../planner/VersionHistoryModal',()=>({default:()=> <div role="dialog" aria-label="Version History">Version history</div>}));
+vi.mock('../share/ShareLayoutModal',()=>({default:({onClose})=> <div role="dialog" aria-label="Share Layout"><button onClick={onClose}>Close Share Layout</button></div>}));
 
 vi.mock('../../api/endpoints', async (original) => ({ ...await original(), canvasApi: {
   listPlacements: vi.fn(), addPlacement: vi.fn(), updatePlacement: vi.fn(), removePlacement: vi.fn(),previewStructure:vi.fn(), autoArrange: vi.fn(),
@@ -197,19 +198,16 @@ describe('editor keyboard and history', () => {
     await waitFor(() => expect(store.getState().projects.placements[14]).toHaveLength(3));
   });
 
-  it('puts project actions and Layers in the project menu with one set of zoom controls', async () => {
+  it('puts the project actions in the project menu with one set of zoom controls', async () => {
     setup(); await ready();
     expect(screen.getAllByRole('button', { name: 'Zoom in', exact: true })).toHaveLength(1);
     expect(screen.getAllByRole('button', { name: 'Zoom out', exact: true })).toHaveLength(1);
     expect(screen.queryByText(/MAIN HALL/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Test Hall — Layout Editor menu' }));
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Save Version', 'Version History', 'Export Image', 'Layers']);
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Save Version', 'Version History', 'Share Layout']);
     expect(screen.getByText('Auto-saved')).toBeVisible();
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Layers' }));
-    expect(screen.queryByRole('menu')).toBeNull();
-    expect(document.getElementById('editor-layers')).not.toHaveAttribute('hidden');
-    fireEvent.click(screen.getByRole('button', { name: 'Close layers' }));
-    expect(document.getElementById('editor-layers')).toHaveAttribute('hidden');
+    expect(screen.queryByRole('menuitem', { name: 'Export Image' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Layers' })).toBeNull();
   });
   it('waits for structural saving before opening a version checkpoint',async()=>{
     setup();await ready();let finish;
@@ -230,6 +228,14 @@ describe('editor keyboard and history', () => {
     fireEvent.click(screen.getByRole('button',{name:'Test Hall — Layout Editor menu'}));
     fireEvent.click(screen.getByRole('menuitem',{name:'Version History'}));
     expect(await screen.findByRole('dialog',{name:'Version History'})).toBeVisible();
+  });
+  it('opens Share Layout as a modal from the project menu',async()=>{
+    setup();await ready();
+    fireEvent.click(screen.getByRole('button',{name:'Test Hall — Layout Editor menu'}));
+    fireEvent.click(screen.getByRole('menuitem',{name:'Share Layout'}));
+    expect(await screen.findByRole('dialog',{name:'Share Layout'})).toBeVisible();
+    fireEvent.click(screen.getByRole('button',{name:'Close Share Layout'}));
+    await waitFor(()=>expect(screen.queryByRole('dialog',{name:'Share Layout'})).toBeNull());
   });
 
   it('opens, switches and closes inspector content by clicking its tabs', async () => {

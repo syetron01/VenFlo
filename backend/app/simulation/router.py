@@ -1062,6 +1062,10 @@ async def get_flow_analytics(
         # "default position used" caveats when a reopened run is viewed.
         "zone_sources": payload.get("zone_sources", {}),
         "zone_assets": payload.get("zone_assets", {}),
+        "zone_shares": payload.get("zone_shares", {}),
+        "circulation_share_pct": payload.get("circulation_share_pct", 0.0),
+        "share_basis": payload.get("share_basis"),
+        "sampled_ticks": payload.get("sampled_ticks", 0),
         "bottleneck": payload.get("bottleneck") or getattr(far, "Far_Bottleneck", None),
         "agent_count": metrics.get("agent_count"),
         # Run-integrity fields — the UI must be able to qualify the headline

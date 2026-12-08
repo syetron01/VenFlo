@@ -447,6 +447,16 @@ export interface SimulationLayout {
   }[];
 }
 
+/** Walking crowd-time share for one area (server authoritative). */
+export interface ZoneShareInfo {
+  share_pct: number;
+  avg_count?: number | null;
+  peak_count?: number | null;
+  peak_t?: number | null;
+  source?: string | null;
+  default_position?: boolean;
+}
+
 export interface SimulationRunResult {
   stale?: boolean;
   layout?: SimulationLayout | null;
@@ -463,6 +473,11 @@ export interface SimulationRunResult {
   zone_sources?: Record<string, string>;
   /** Every asset-derived anchor per activity, [[x, y], ...]. */
   zone_assets?: Record<string, number[][]>;
+  /** Walking crowd-time shares from the same accumulation as the heat map. */
+  zone_shares?: Record<string, ZoneShareInfo> | null;
+  circulation_share_pct?: number | null;
+  share_basis?: string | null;
+  sampled_ticks?: number | null;
   bottleneck: Bottleneck | null;
   metrics: SimulationMetrics;
   phase: string;
@@ -589,6 +604,10 @@ export interface SimulationAnalytics extends FlowAnalyticsOut {
   zone_sources?: Record<string, string>;
   /** Every asset-derived anchor per activity, [[x, y], ...]. */
   zone_assets?: Record<string, number[][]>;
+  zone_shares?: Record<string, ZoneShareInfo> | null;
+  circulation_share_pct?: number | null;
+  share_basis?: string | null;
+  sampled_ticks?: number | null;
   agent_count?: number | null;
   requested_occupancy?: number | null;
   spawn_failed_count?: number | null;

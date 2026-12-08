@@ -14,7 +14,13 @@ import Banner from '../../components/Banner';
 import Card from '../../components/Card';
 import CrowdChart from '../../components/CrowdChart';
 import ZoneCrowdChart from '../../components/ZoneCrowdChart';
-import { observedZonePeaks, zoneLabel } from '../../components/zoneSeries';
+import {
+  displayZonePercentages,
+  formatDurationSeconds,
+  legacyZoneShareRows,
+  serverZoneShareRows,
+  zoneLabel,
+} from '../../components/zoneSeries';
 import MetricCard from '../../components/MetricCard';
 import PremiumLock from '../../components/PremiumLock';
 import PrimaryButton from '../../components/PrimaryButton';
@@ -123,17 +129,29 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
 
   const selectedRun = runs.find((r) => r.Sim_ID === selectedRunId) ?? null;
 
-  /* Stored distribution of the selected run — dynamic keys, so legacy runs
-   * that predate the booth zone render exactly the zones they carry. */
-  const zoneRows = Object.entries(selectedRun?.Sim_ZoneDistribution ?? {});
-  const observedZones = useMemo(
-    () => observedZonePeaks(analytics?.per_minute),
-    [analytics?.per_minute]
+  const serverShares = useMemo(
+    () => serverZoneShareRows(analytics?.zone_shares),
+    [analytics?.zone_shares]
   );
-  const maxObservedPeak = useMemo(
-    () => Math.max(1, ...observedZones.map((z) => z.peak)),
-    [observedZones]
+  const legacyShares = useMemo(
+    () => (serverShares.length > 0
+      ? null
+      : legacyZoneShareRows(
+        analytics?.per_minute,
+        analytics?.zone_sources,
+        analytics?.phase ?? selectedRun?.Sim_EventPhase,
+      )),
+    [serverShares.length, analytics?.per_minute, analytics?.zone_sources,
+      analytics?.phase, selectedRun?.Sim_EventPhase]
   );
+  const zoneShareRows = serverShares.length > 0 ? serverShares : legacyShares?.rows ?? [];
+  const zoneCirculation = serverShares.length > 0
+    ? Number(analytics?.circulation_share_pct) || 0
+    : legacyShares?.circulation ?? 0;
+  const zoneApproximate = serverShares.length === 0 && Boolean(legacyShares?.approximate);
+  const zoneDisplay = displayZonePercentages(zoneShareRows, zoneCirculation);
+  const zoneTotalMass = zoneShareRows.reduce((total, row) => total + row.share, 0)
+    + Math.max(0, zoneCirculation);
 
   const timelinePoints = useMemo<PerMinutePoint[]>(
     () => analytics?.per_minute ?? [],
@@ -242,7 +260,7 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
     return { x: (col + 0.5) * heat.cell, y: (row + 0.5) * heat.cell, value: grid[bestIndex] };
   }, [analytics]);
 
-  const handleExport = async (format: 'CSV' | 'PDF') => {
+  const handleExport = async () => {
     if (selectedRunId == null) return;
     setExportBusy(true);
     setBanner(null);
@@ -250,7 +268,7 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
       // Frozen Flow Analytics snapshot; also lands in Generated Reports.
       const result = await generateAndShareReport(projectId, {
         Rprt_Type: 'Flow Analytics',
-        Rprt_Format: format,
+        Rprt_Format: 'PDF',
         Sim_ID: selectedRunId,
       });
       setBanner({
@@ -569,16 +587,9 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
 
                 <SectionHeader title="Export" />
                 <PrimaryButton
-                  label={exportBusy ? 'Generating…' : 'Export report (CSV)'}
-                  variant="secondary"
-                  busy={exportBusy}
-                  onPress={() => handleExport('CSV')}
-                  className="mb-3"
-                />
-                <PrimaryButton
                   label={exportBusy ? 'Generating…' : 'Export report (PDF)'}
                   busy={exportBusy}
-                  onPress={() => handleExport('PDF')}
+                  onPress={handleExport}
                 />
               </>
             ) : null}
@@ -605,92 +616,82 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
                   </AppText>
                 </Card>
 
-                <SectionHeader title="Crowd per zone" />
+                <SectionHeader title="Crowd-time per zone" />
                 <Card className="p-4">
-                  {zoneRows.length > 0 ? (
+                  {zoneTotalMass > 0 ? (
                     <>
-                      {zoneRows.map(([zone, share], index) => {
-                        const color = zoneColors[zone] ?? ZONE_COLOR_FALLBACK;
-                        const width = Math.min(100, Math.max(0, share));
+                      {zoneShareRows.map((row, index) => {
+                        const color = zoneColors[row.zone] ?? ZONE_COLOR_FALLBACK;
+                        const percent = zoneDisplay.values[index] ?? 0;
                         return (
                           <TouchableOpacity
-                            key={zone}
-                            onPress={() => setSelectedZone(zone)}
+                            key={row.zone}
+                            onPress={() => setSelectedZone(row.zone)}
                             accessibilityRole="button"
-                            className={index === zoneRows.length - 1 ? '' : 'mb-3'}
+                            className={index === zoneShareRows.length - 1 ? '' : 'mb-3'}
                           >
                             <View className="flex-row items-center justify-between">
-                              <View className="flex-row items-center gap-1.5">
+                              <View className="flex-row items-center gap-1.5 flex-1 mr-2">
                                 <View className="h-2.5 w-2.5 rounded-[3px]" style={{ backgroundColor: color }} />
-                                <AppText variant="body-semibold" className="text-[11.5px]">
-                                  {ZONE_LABELS[zone] ?? zone}
+                                <AppText variant="body-semibold" className="text-[11.5px]" numberOfLines={1}>
+                                  {ZONE_LABELS[row.zone] ?? row.zone}
                                 </AppText>
+                                {row.defaultPosition ? (
+                                  <AppText tone="soft" className="text-[9px]">
+                                    default position
+                                  </AppText>
+                                ) : null}
                               </View>
                               <AppText variant="body-semibold" className="text-[11.5px]">
-                                {Math.round(width)}%
+                                {percent}%
                               </AppText>
                             </View>
                             <View className="mt-1.5 h-1.5 overflow-hidden rounded bg-venflo-gray-100">
-                              <View className="h-full rounded" style={{ width: `${width}%`, backgroundColor: color }} />
+                              <View className="h-full rounded" style={{ width: `${percent}%`, backgroundColor: color }} />
                             </View>
+                            {row.peak > 0 ? (
+                              <AppText tone="soft" className="mt-1 text-[10px]">
+                                Peak {row.peak} at {formatDurationSeconds(row.peakT)}
+                              </AppText>
+                            ) : null}
                           </TouchableOpacity>
                         );
                       })}
-                      <AppText tone="soft" className="mt-1 text-[10px] leading-relaxed">
-                        Zone distribution configured for this run (crowd split at spawn). Tap any zone to view its timeline.
-                      </AppText>
-                    </>
-                  ) : observedZones.length > 0 ? (
-                    <>
-                      {observedZones.map((entry, index) => {
-                        const color = zoneColors[entry.zone] ?? ZONE_COLOR_FALLBACK;
-                        const width = Math.min(100, Math.max(4, Math.round((entry.peak / maxObservedPeak) * 100)));
-                        return (
-                          <TouchableOpacity
-                            key={entry.zone}
-                            onPress={() => setSelectedZone(entry.zone)}
-                            accessibilityRole="button"
-                            className={index === observedZones.length - 1 ? '' : 'mb-3'}
-                          >
-                            <View className="flex-row items-center justify-between">
-                              <View className="flex-row items-center gap-1.5">
-                                <View className="h-2.5 w-2.5 rounded-[3px]" style={{ backgroundColor: color }} />
-                                <AppText variant="body-semibold" className="text-[11.5px]">
-                                  {ZONE_LABELS[entry.zone] ?? entry.zone}
-                                </AppText>
-                              </View>
+                      {zoneDisplay.circulation > 0 ? (
+                        <View>
+                          <View className="flex-row items-center justify-between">
+                            <View className="flex-row items-center gap-1.5">
+                              <View className="h-2.5 w-2.5 rounded-[3px]" style={{ backgroundColor: '#9CA3AF' }} />
                               <AppText variant="body-semibold" className="text-[11.5px]">
-                                {entry.peak} peak · {entry.occupiedShare}% of run
+                                Circulation / in transit
                               </AppText>
                             </View>
-                            <View className="mt-1.5 h-1.5 overflow-hidden rounded bg-venflo-gray-100">
-                              <View className="h-full rounded" style={{ width: `${width}%`, backgroundColor: color }} />
-                            </View>
-                          </TouchableOpacity>
-                        );
-                      })}
-                      <AppText tone="soft" className="mt-1 text-[10px] leading-relaxed">
-                        Observed peak crowd per zone across the run. Tap a zone to inspect its timeline.
+                            <AppText variant="body-semibold" className="text-[11.5px]">
+                              {zoneDisplay.circulation}%
+                            </AppText>
+                          </View>
+                          <View className="mt-1.5 h-1.5 overflow-hidden rounded bg-venflo-gray-100">
+                            <View className="h-full rounded" style={{ width: `${zoneDisplay.circulation}%`, backgroundColor: '#9CA3AF' }} />
+                          </View>
+                        </View>
+                      ) : null}
+                      <AppText tone="soft" className="mt-2 text-[10px] leading-relaxed">
+                        {zoneApproximate
+                          ? 'Approximate — this legacy run has no zone-share payload; shares are time-weighted from its recorded snapshots.'
+                          : 'Share of walking crowd-time across the run — the same basis as the heat map. Tap a zone to inspect its timeline.'}
                       </AppText>
                     </>
                   ) : (
                     <AppText tone="soft" className="text-[11.5px] leading-relaxed">
-                      No per-zone occupancy data was recorded for this run.
+                      No walking crowd was recorded for this run.
                     </AppText>
                   )}
                 </Card>
                 <View className="mt-3">
                   <PrimaryButton
-                    label={exportBusy ? 'Generating…' : 'Export report (CSV)'}
-                    variant="secondary"
-                    busy={exportBusy}
-                    onPress={() => handleExport('CSV')}
-                    className="mb-3"
-                  />
-                  <PrimaryButton
                     label={exportBusy ? 'Generating…' : 'Export report (PDF)'}
                     busy={exportBusy}
-                    onPress={() => handleExport('PDF')}
+                    onPress={handleExport}
                   />
                 </View>
               </>

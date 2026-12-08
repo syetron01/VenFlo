@@ -18,7 +18,8 @@ from app.simulation import engine, engine_jupedsim  # noqa: E402
 from test_simulation_queue import CONFIG, INPUTS  # noqa: E402
 
 CONTRACT_KEYS = ("heatmap", "timesteps", "per_minute", "zone_anchors",
-                 "bottleneck", "metrics", "phase", "zone_sources", "zone_assets")
+                 "bottleneck", "metrics", "phase", "zone_sources", "zone_assets",
+                 "zone_shares", "circulation_share_pct", "share_basis", "sampled_ticks")
 
 
 @pytest.fixture(scope="module")
@@ -44,6 +45,18 @@ def test_both_engines_expose_the_shared_contract(builtin_result, adapter_result)
     assert adapter_result["phase"] == "Arrival & Settling"
     assert (builtin_result["metrics"]["participant_count"]
             == adapter_result["metrics"]["participant_count"])
+
+
+def test_both_engines_emit_zone_shares_summing_to_100(builtin_result, adapter_result):
+    for result in (builtin_result, adapter_result):
+        shares = result["zone_shares"]
+        total = sum(item["share_pct"] for item in shares.values()) + result["circulation_share_pct"]
+        assert abs(total - 100.0) < 0.05
+        assert result["share_basis"] == "walking-crowd-time"
+        # Arrival has no egress crowd, and unused activities are excluded.
+        assert "exit" not in shares
+        assert all(info["source"] != "none" for info in shares.values())
+
 
 
 def test_adapter_keeps_almost_everyone_in_the_geometry(adapter_result):

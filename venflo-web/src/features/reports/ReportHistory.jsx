@@ -58,8 +58,8 @@ export default function ReportHistory({ items = [], status = 'idle', error, onRe
           <div className="p-10 text-center">
             <p className="text-[14px] font-bold text-venflo-text">No reports generated yet</p>
             <p className="mx-auto mt-1.5 max-w-md text-[12.5px] leading-relaxed text-venflo-text-soft">
-              Generate a Project Statistics, Compliance Audit, or Heat Map report above
-              and it will appear here with its source version or simulation run.
+              Export a report and it will appear here as a frozen snapshot with its
+              source version or simulation run.
             </p>
           </div>
         ) : (

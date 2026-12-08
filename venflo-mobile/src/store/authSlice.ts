@@ -95,7 +95,8 @@ export const registerUser = createAsyncThunk(
             idToken,
             termsVersion: params.termsVersion,
           });
-          await setToken(idToken, 'firebase');
+          await firebaseSignOut().catch(() => {});
+          await clearToken();
           return user;
         } catch (err) {
           await fbUser.delete().catch(() => {});
@@ -105,7 +106,7 @@ export const registerUser = createAsyncThunk(
       // Dev mode: generate a deterministic Firebase UID client-side when Firebase is not configured.
       const firebase_uid = `dev-uid-${Date.now()}`;
       const user = await authApi.register({ ...params, firebase_uid });
-      await setToken(firebase_uid, 'session');
+      await clearToken();
       return user;
     } catch (err) {
       return rejectWithValue((err as Error).message);
@@ -200,10 +201,9 @@ const authSlice = createSlice({
         state.status = 'loading';
         state.error = null;
       })
-      .addCase(registerUser.fulfilled, (state, action: PayloadAction<UserOut>) => {
+      .addCase(registerUser.fulfilled, (state) => {
         state.status = 'succeeded';
-        state.currentUser = action.payload;
-        state.isAuthenticated = true;
+        state.error = null;
       })
       .addCase(registerUser.rejected, (state, action) => {
         state.status = 'failed';

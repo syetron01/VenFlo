@@ -15,10 +15,19 @@ import { useTheme } from '../../theme/ThemeProvider';
 type Props = NativeStackScreenProps<AuthStackParamList, 'Register'>;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MIDDLE_INITIAL_RE = /^[A-Za-z]{1,2}\.?$/;
 const MIN_PASSWORD = 8;
+
+function formatMiddleInitial(raw: string): string {
+  const cleaned = raw.trim().replace(/\s+/g, '');
+  if (!cleaned) return '';
+  const letters = cleaned.replace(/\.+$/, '').toUpperCase();
+  return letters ? `${letters}.` : '';
+}
 
 interface Values {
   firstName: string;
+  middleInitial: string;
   lastName: string;
   email: string;
   password: string;
@@ -32,12 +41,20 @@ export default function RegisterScreen({ navigation }: Props) {
   const busy = useAppSelector((state) => state.auth.status) === 'loading';
   const { palette } = useTheme();
 
+  const middleInitialRef = useRef<TextInput>(null);
   const lastNameRef = useRef<TextInput>(null);
   const emailRef = useRef<TextInput>(null);
   const passwordRef = useRef<TextInput>(null);
   const confirmRef = useRef<TextInput>(null);
 
-  const [values, setValues] = useState<Values>({ firstName: '', lastName: '', email: '', password: '', confirm: '' });
+  const [values, setValues] = useState<Values>({
+    firstName: '',
+    middleInitial: '',
+    lastName: '',
+    email: '',
+    password: '',
+    confirm: '',
+  });
   const [agreed, setAgreed] = useState(false);
   const [legalDoc, setLegalDoc] = useState<'terms' | 'privacy' | null>(null);
   const { termsVersion } = useLegalDocuments();
@@ -47,6 +64,8 @@ export default function RegisterScreen({ navigation }: Props) {
   const validate = (v: Values, consent: boolean): Errors => {
     const next: Errors = {};
     if (!v.firstName.trim()) next.firstName = 'Required.';
+    const mi = v.middleInitial.trim();
+    if (mi && !MIDDLE_INITIAL_RE.test(mi)) next.middleInitial = 'Use 1–2 letters.';
     if (!v.lastName.trim()) next.lastName = 'Required.';
     if (!v.email.trim()) next.email = 'Enter your email address.';
     else if (!EMAIL_RE.test(v.email.trim())) next.email = 'That is not a valid email address.';
@@ -71,15 +90,20 @@ export default function RegisterScreen({ navigation }: Props) {
     if (Object.keys(found).length) return;
 
     try {
+      const formattedMi = formatMiddleInitial(values.middleInitial);
+      const firstNameWithMi = formattedMi
+        ? `${values.firstName.trim()} ${formattedMi}`
+        : values.firstName.trim();
       await dispatch(
         registerUser({
-          firstName: values.firstName.trim(),
+          firstName: firstNameWithMi,
           lastName: values.lastName.trim(),
           email: values.email.trim(),
           password: values.password,
           termsVersion,
         })
       ).unwrap();
+      navigation.navigate('Login', { registeredEmail: values.email.trim() });
     } catch (err) {
       const message = typeof err === 'string' ? err : err instanceof Error && err.message ? err.message : 'We could not create the account. Try again.';
       setServerError(message);
@@ -109,26 +133,41 @@ export default function RegisterScreen({ navigation }: Props) {
             autoComplete="given-name"
             returnKeyType="next"
             submitBehavior="submit"
-            onSubmitEditing={() => lastNameRef.current?.focus()}
+            onSubmitEditing={() => middleInitialRef.current?.focus()}
             value={values.firstName}
             onChangeText={set('firstName')}
             error={errors.firstName}
           />
         </View>
-        <View className="flex-1">
+        <View className="w-[122px]">
           <FormField
-            ref={lastNameRef}
-            label="Last name"
-            autoComplete="family-name"
+            ref={middleInitialRef}
+            label="Middle initial"
+            autoCapitalize="characters"
+            autoComplete="additional-name"
+            maxLength={3}
+            placeholder="Optional"
             returnKeyType="next"
             submitBehavior="submit"
-            onSubmitEditing={() => emailRef.current?.focus()}
-            value={values.lastName}
-            onChangeText={set('lastName')}
-            error={errors.lastName}
+            onSubmitEditing={() => lastNameRef.current?.focus()}
+            value={values.middleInitial}
+            onChangeText={set('middleInitial')}
+            error={errors.middleInitial}
           />
         </View>
       </View>
+
+      <FormField
+        ref={lastNameRef}
+        label="Last name"
+        autoComplete="family-name"
+        returnKeyType="next"
+        submitBehavior="submit"
+        onSubmitEditing={() => emailRef.current?.focus()}
+        value={values.lastName}
+        onChangeText={set('lastName')}
+        error={errors.lastName}
+      />
 
       <FormField
         ref={emailRef}

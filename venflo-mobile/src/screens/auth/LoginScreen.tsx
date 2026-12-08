@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { TextInput, TouchableOpacity, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { AuthStackParamList } from '../../navigation/types';
@@ -24,21 +24,30 @@ const DEMO_ACCOUNTS = [
   { label: 'Juan Dela Cruz', tag: 'Free', email: 'free@venflo.com', password: 'password123' },
 ];
 
-export default function LoginScreen({ navigation }: Props) {
+export default function LoginScreen({ navigation, route }: Props) {
   const dispatch = useAppDispatch();
   const busy = useAppSelector((state) => state.auth.status) === 'loading';
   const { palette } = useTheme();
   const passwordRef = useRef<TextInput>(null);
+  const registeredEmail = route.params?.registeredEmail;
 
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(registeredEmail ?? '');
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(false);
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
   const [serverError, setServerError] = useState('');
+  const [registeredNotice, setRegisteredNotice] = useState(Boolean(registeredEmail));
   const [resetStatus, setResetStatus] = useState<{ tone: 'success' | 'info' | 'error'; message: string } | null>(null);
   const [resetBusy, setResetBusy] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [loginBlockedInfo, setLoginBlockedInfo] = useState<BlockedAccountInfo | null>(null);
+
+  useEffect(() => {
+    if (registeredEmail) {
+      setEmail(registeredEmail);
+      setRegisteredNotice(true);
+    }
+  }, [registeredEmail]);
 
   const validate = () => {
     const next: { email?: string; password?: string } = {};
@@ -56,6 +65,7 @@ export default function LoginScreen({ navigation }: Props) {
 
   const handleSubmit = async () => {
     setServerError('');
+    setRegisteredNotice(false);
     setResetStatus(null);
     const found = validate();
     setErrors(found);
@@ -117,6 +127,7 @@ export default function LoginScreen({ navigation }: Props) {
   const applyDemo = (acct: (typeof DEMO_ACCOUNTS)[number]) => {
     setErrors({});
     setServerError('');
+    setRegisteredNotice(false);
     setResetStatus(null);
     setEmail(acct.email);
     setPassword(acct.password);
@@ -130,6 +141,13 @@ export default function LoginScreen({ navigation }: Props) {
       actionLabel="Sign up"
       onActionPress={() => navigation.navigate('Register')}
     >
+      {registeredNotice && !serverError ? (
+        <Banner
+          tone="success"
+          message="Account created! Sign in with your email and password to continue."
+          onDismiss={() => setRegisteredNotice(false)}
+        />
+      ) : null}
       {serverError ? <Banner tone="error" message={serverError} onDismiss={() => setServerError('')} /> : null}
 
       <FormField

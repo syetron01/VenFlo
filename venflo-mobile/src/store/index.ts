@@ -1,5 +1,5 @@
 import { combineReducers, configureStore, type UnknownAction } from '@reduxjs/toolkit';
-import authReducer, { fetchProfile, loginUser, logout, registerUser } from './authSlice';
+import authReducer, { fetchProfile, loginUser, logout } from './authSlice';
 import projectReducer from './projectSlice';
 import complianceReducer from './complianceSlice';
 import simulationReducer from './simulationSlice';
@@ -26,7 +26,6 @@ export function rootReducer(state: RootState | undefined, action: UnknownAction)
     }
     if (
       loginUser.fulfilled.match(action) ||
-      registerUser.fulfilled.match(action) ||
       fetchProfile.fulfilled.match(action)
     ) {
       const prevUserId = state.auth.currentUser?.User_ID;

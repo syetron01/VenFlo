@@ -162,7 +162,8 @@ test('mobile sharing generates a draft passcode and publishes it only on request
     '../../components/ProjectShell': { default: 'ProjectShell' },
     '../../components/Banner': { default: 'Banner' },
     '../../theme/colors': { colors: { blue: '#1A2B6D', text: '#1B1D29' } },
-    '../../components/icons/Icons': { IconExport: 'IconExport', IconTrash: 'IconTrash' },
+    '../../components/icons/Icons': { IconDownload: 'IconDownload', IconExport: 'IconExport', IconTrash: 'IconTrash' },
+    '../../utils/qrExport': { exportQrPng: async () => 'shared' },
   }, { route: { params: { projectId: 7 } } });
   await settle(); share.render();
   const passcodeField = share.find(node => node.props.label?.startsWith('Passcode ('));
@@ -179,6 +180,67 @@ test('mobile sharing generates a draft passcode and publishes it only on request
   assert.equal(calls[0][1], '24681357');
   assert.match(share.text(), /24681357/);
   share.unmount();
+});
+
+test('mobile sharing exports the active QR code as a PNG', async () => {
+  const exported = [];
+  const fakeSvgRef = { toDataURL: (cb) => cb('AQID') };
+  const share = component('src/screens/share/ShareProjectScreen.tsx', {
+    '@react-navigation/native': { useNavigation: () => ({ navigate() {} }) },
+    'react-native-qrcode-svg': { default: 'QRCode' },
+    '../../store/hooks': { useAppDispatch: () => () => {}, useAppSelector: select => select({ projects: {
+      projects: [{ Proj_ID: 7, Proj_Name: 'Hall' }], currentProject: null,
+    } }) },
+    '../../store/projectSlice': { fetchProject: id => id },
+    '../../api/endpoints': { shareApi: {
+      list: async () => [{ Shrlk_ID: 1, Shrlk_Token: 'tok', share_path: '/r/tok', has_passcode: false, Shrlk_CreatedAt: '2026-01-01T00:00:00Z' }],
+    } },
+    '../../api/config': { WEB_BASE: 'https://venflo.example' },
+    '../../utils/clipboard': { canCopyText: true, copyText: async () => true },
+    '../../utils/datetime': { formatDateTime: () => 'Now' },
+    '../../utils/useDateTimePrefs': { useDateTimePrefs: () => ({}) },
+    '../../components/ProjectShell': { default: 'ProjectShell' },
+    '../../components/Banner': { default: 'Banner' },
+    '../../theme/colors': { colors: { blue: '#1A2B6D', text: '#1B1D29' } },
+    '../../components/icons/Icons': { IconDownload: 'IconDownload', IconExport: 'IconExport', IconTrash: 'IconTrash' },
+    '../../utils/qrExport': { exportQrPng: async (ref, pid) => { exported.push([ref, pid]); return 'shared'; } },
+  }, { route: { params: { projectId: 7 } } });
+  await settle(); share.render();
+  const qr = share.find(node => node.type === 'QRCode');
+  qr.props.getRef(fakeSvgRef);
+  await share.find(node => node.props.label === 'Download QR').props.onPress();
+  share.render();
+  assert.equal(exported.length, 1);
+  assert.equal(exported[0][0], fakeSvgRef);
+  assert.equal(exported[0][1], 7);
+  assert.match(share.text(), /QR code PNG ready to save or share/);
+  share.unmount();
+});
+
+test('qrExport encodes QR SVG base64 into cached PNG and shares it', async () => {
+  const written = [];
+  const shared = [];
+  class FakeFile {
+    constructor(dir, name) {
+      this.uri = `${dir}/${name}`;
+      this.exists = false;
+    }
+    create() {}
+    delete() {}
+    write(bytes) { written.push([this.uri, Array.from(bytes)]); }
+  }
+  const mod = load('src/utils/qrExport.ts', {
+    'expo-file-system': { File: FakeFile, Paths: { cache: 'file:///cache' } },
+    'expo-sharing': {
+      isAvailableAsync: async () => true,
+      shareAsync: async (uri, opts) => { shared.push([uri, opts]); },
+    },
+  }, { Uint8Array, Promise, atob: (s) => Buffer.from(s, 'base64').toString('binary') });
+  const outcome = await mod.exportQrPng({ toDataURL: (cb) => cb('data:image/png;base64,AQID') }, 42);
+  assert.equal(outcome, 'shared');
+  assert.deepEqual(written, [['file:///cache/venflo-share-layout-qr-42.png', [1, 2, 3]]]);
+  assert.equal(shared[0][0], 'file:///cache/venflo-share-layout-qr-42.png');
+  assert.equal(shared[0][1].mimeType, 'image/png');
 });
 
 test('chat prevents duplicate requests, announces loading, and retries the preserved question once', async () => {
@@ -538,6 +600,9 @@ test('layout changes remove a displayed egress trace and mark the review stale',
   assert.match(screen.text(), /layout or check inputs changed/);
   currentSummary.assessment_complete = false; screen.render();
   assert.match(screen.text(), /Assessment incomplete/);
+  assert.match(screen.text(), /Safety Compliance Score/);
+  assert.match(screen.text(), /Run check/);
+  assert.doesNotMatch(screen.text(), /Compliance summary/);
   screen.unmount();
 });
 
@@ -610,5 +675,66 @@ test('egress review displays actual measurements and only an applicable supplied
   assert.match(screen.text(), /24.7/); assert.match(screen.text(), /1.05/); assert.match(screen.text(), /1.12/);
   assert.match(screen.text(), /Applicable supplied citation/); assert.doesNotMatch(screen.text(), /Wrong occupancy citation/);
   assert.match(screen.text(), /VenFlo design benchmark/); assert.match(screen.text(), /Requires verification/);
+  screen.unmount();
+});
+
+test('mobile billing overview displays Free Tier pricing, active project count, and plan entitlements', async () => {
+  let focused = false;
+  const screen = component('src/screens/settings/BillingOverviewScreen.tsx', {
+    '@react-navigation/native': {
+      useFocusEffect: (cb) => { if (!focused) { focused = true; cb(); } },
+      useNavigation: () => ({ navigate() {} }),
+    },
+    '../../api/endpoints': { billingApi: {
+      getStatus: async () => ({ tier: 'free', sandbox: true, subscription: null, transactions: [] }),
+    } },
+    '../../store/hooks': {
+      useAppDispatch: () => () => {},
+      useAppSelector: (select) => select({
+        auth: { currentUser: { User_Tier: 'free', User_FirstName: 'Juan', User_LastName: 'Cruz', User_Email: 'free@venflo.com' } },
+        projects: { projects: [
+          { Proj_ID: 1, Proj_Status: 'active' },
+          { Proj_ID: 2, Proj_Status: 'archived' },
+        ] },
+      }),
+    },
+    '../../store/authSlice': { setUserTier: (tier) => ({ type: 'auth/setUserTier', payload: tier }) },
+  });
+  await settle();
+  screen.render();
+  const txt = screen.text();
+  assert.match(txt, /Free Tier/);
+  assert.match(txt, /₱0 \/ forever/);
+  assert.match(txt, /Using 1 of 2 active project slots/);
+  assert.match(txt, /Plan Entitlements & Gateway/);
+  assert.match(txt, /1 \/ 2 max/);
+  assert.match(txt, /Floor Plan Viewer & RA 9514 Checks/);
+  screen.unmount();
+});
+
+test('mobile billing checkout displays Free Tier baseline plan alongside Premium options', async () => {
+  const screen = component('src/screens/settings/BillingCheckoutScreen.tsx', {
+    '@react-navigation/native': { useNavigation: () => ({ navigate() {} }) },
+    '../../api/endpoints': { billingApi: {
+      getPlans: async () => ({ plans: [], payment_methods: [] }),
+    } },
+    '../../components/PaymentStatusCard': { default: 'PaymentStatusCard' },
+    '../../store/hooks': {
+      useAppDispatch: () => () => {},
+      useAppSelector: (select) => select({
+        auth: { currentUser: { User_Tier: 'free', User_FirstName: 'Juan', User_LastName: 'Cruz', User_Email: 'free@venflo.com' } },
+      }),
+    },
+    '../../store/authSlice': { setUserTier: (tier) => ({ type: 'auth/setUserTier', payload: tier }) },
+  });
+  await settle();
+  screen.render();
+  const txt = screen.text();
+  assert.match(txt, /Free Tier/);
+  assert.match(txt, /Current Plan/);
+  assert.match(txt, /₱0/);
+  assert.match(txt, /Up to 2 active projects/);
+  assert.match(txt, /Premium Monthly/);
+  assert.match(txt, /Premium Annual/);
   screen.unmount();
 });

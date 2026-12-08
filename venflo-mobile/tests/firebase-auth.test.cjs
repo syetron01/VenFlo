@@ -104,6 +104,58 @@ test('mobile authSlice signs in via Firebase ID token and cleans up failed signu
   assert.equal(deleted, true);
 });
 
+test('mobile authSlice keeps user signed out and clears token after registration', async () => {
+  const stored = new Map([['token', 'stale'], ['mode', 'session']]);
+  let signedOut = 0;
+
+  const firebaseStub = {
+    isFirebaseConfigured: true,
+    firebaseSignIn: async () => ({ idToken: 'unused', user: { uid: 'u1' } }),
+    firebaseSignUp: async () => ({
+      idToken: 'signup-tok',
+      user: { uid: 'fb-new-mobile', delete: async () => {} },
+    }),
+    firebaseSignOut: async () => { signedOut += 1; },
+  };
+
+  const clientStub = {
+    setToken: async (token, mode) => {
+      stored.set('token', token);
+      stored.set('mode', mode);
+    },
+    clearToken: async () => {
+      stored.clear();
+    },
+  };
+
+  const apiStub = {
+    authApi: {
+      register: async () => ({
+        User_ID: 42,
+        User_Email: 'new@venflo.com',
+        User_Type: 'planner',
+      }),
+    },
+  };
+
+  const slice = load('src/store/authSlice.ts', {
+    '../api/endpoints': apiStub,
+    '../api/client': clientStub,
+    '../config/firebase': firebaseStub,
+  });
+
+  const store = configureStore({ reducer: { auth: slice.default } });
+  const result = await store.dispatch(
+    slice.registerUser({ firstName: 'New', lastName: 'User', email: 'new@venflo.com', password: 'Password123!' })
+  ).unwrap();
+
+  assert.equal(result.User_Email, 'new@venflo.com');
+  assert.equal(store.getState().auth.isAuthenticated, false);
+  assert.equal(store.getState().auth.currentUser, null);
+  assert.equal(stored.size, 0);
+  assert.equal(signedOut, 1);
+});
+
 test('mobile client refreshes Firebase ID token only when auth mode is firebase', async () => {
   const storeMap = new Map();
   const client = load('src/api/client.ts', {

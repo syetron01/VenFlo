@@ -35,6 +35,7 @@ export default function BillingOverviewScreen() {
   const dispatch = useAppDispatch();
   const navigation = useNavigation<NavigationProp<SettingsStackParamList>>();
   const currentUser = useAppSelector((state) => state.auth.currentUser);
+  const projects = useAppSelector((state) => state.projects?.projects || []);
   const { palette } = useTheme();
 
   const [sandbox, setSandbox] = useState(true);
@@ -87,6 +88,17 @@ export default function BillingOverviewScreen() {
   };
 
   const isPremium = currentUser?.User_Tier === 'premium';
+  const activeProjects = projects.filter((p) => p.Proj_Status !== 'archived').length;
+  const planName = isPremium
+    ? subscription?.Sub_Plan === 'premium_annual'
+      ? 'Premium Annual'
+      : 'Premium Monthly'
+    : 'Free Tier';
+  const planPrice = isPremium
+    ? subscription?.Sub_Plan === 'premium_annual'
+      ? '₱4,790 / year'
+      : '₱499 / month'
+    : '₱0 / forever';
   const latestPaidTx = transactions.find((t) => t.Pay_Status === 'paid') || transactions[0];
   const billingName =
     latestPaidTx?.Pay_Meta?.billing_name ||
@@ -134,13 +146,17 @@ export default function BillingOverviewScreen() {
           </View>
         </View>
 
-        <AppText variant="display" style={{ marginTop: 8, fontSize: 20, color: '#0F172A' }}>
-          {isPremium
-            ? subscription?.Sub_Plan === 'premium_annual'
-              ? 'Premium Annual'
-              : 'Premium Monthly'
-            : 'Free Plan'}
-        </AppText>
+        <View className="mt-2 flex-row flex-wrap items-baseline gap-2">
+          <AppText variant="display" style={{ fontSize: 20, color: '#0F172A' }}>
+            {planName}
+          </AppText>
+          <AppText
+            variant="body-semibold"
+            style={{ fontSize: 13.5, color: isPremium ? '#9A5B00' : '#64748B' }}
+          >
+            ({planPrice})
+          </AppText>
+        </View>
 
         <AppText style={{ marginTop: 4, fontSize: 13, lineHeight: 19, color: '#475569' }}>
           {loading
@@ -151,7 +167,7 @@ export default function BillingOverviewScreen() {
                 }`
               : isPremium
                 ? 'Premium features are active on your account.'
-                : 'Max 2 active projects. Upgrade to unlock AI Capture, Simulation, Auto-Fix, and RA 9514 PDF export.'}
+                : `Using ${activeProjects} of 2 active project slots. Upgrade to unlock unlimited projects, AI capture, simulation, and PDF exports.`}
         </AppText>
 
         <View className="mt-4 gap-2.5">
@@ -171,6 +187,60 @@ export default function BillingOverviewScreen() {
               </AppText>
             </TouchableOpacity>
           )}
+        </View>
+      </View>
+
+      {/* Plan Entitlements & Gateway */}
+      <View className="rounded-2xl bg-white p-4 shadow-sm">
+        <AppText variant="body-bold" style={{ fontSize: 15, color: '#0F172A' }}>
+          Plan Entitlements &amp; Gateway
+        </AppText>
+
+        <View className="mt-3 gap-2.5">
+          <View className="flex-row items-center justify-between border-b border-[#EEF1F6] pb-2">
+            <AppText style={{ fontSize: 13, color: '#64748B' }}>Active Projects</AppText>
+            <AppText variant="body-semibold" style={{ fontSize: 13, color: '#0F172A' }}>
+              {isPremium ? 'Unlimited' : `${activeProjects} / 2 max`}
+            </AppText>
+          </View>
+          <View className="flex-row items-center justify-between border-b border-[#EEF1F6] pb-2">
+            <AppText style={{ fontSize: 13, color: '#64748B' }}>Floor Plan Viewer &amp; RA 9514 Checks</AppText>
+            <View className="rounded-full bg-[#E6F8EF] px-2.5 py-0.5">
+              <AppText variant="body-semibold" style={{ fontSize: 11, color: '#0E7A45' }}>
+                Included
+              </AppText>
+            </View>
+          </View>
+          <View className="flex-row items-center justify-between border-b border-[#EEF1F6] pb-2">
+            <AppText style={{ fontSize: 13, color: '#64748B' }}>AI Venue Capture &amp; Auto-Fix</AppText>
+            {isPremium ? (
+              <View className="rounded-full bg-[#E6F8EF] px-2.5 py-0.5">
+                <AppText variant="body-semibold" style={{ fontSize: 11, color: '#0E7A45' }}>
+                  Unlocked
+                </AppText>
+              </View>
+            ) : (
+              <AppText style={{ fontSize: 13, color: '#64748B' }}>Premium only</AppText>
+            )}
+          </View>
+          <View className="flex-row items-center justify-between border-b border-[#EEF1F6] pb-2">
+            <AppText style={{ fontSize: 13, color: '#64748B' }}>Crowd Simulation &amp; BFP PDF Export</AppText>
+            {isPremium ? (
+              <View className="rounded-full bg-[#E6F8EF] px-2.5 py-0.5">
+                <AppText variant="body-semibold" style={{ fontSize: 11, color: '#0E7A45' }}>
+                  Unlocked
+                </AppText>
+              </View>
+            ) : (
+              <AppText style={{ fontSize: 13, color: '#64748B' }}>Premium only</AppText>
+            )}
+          </View>
+          <View className="flex-row items-center justify-between">
+            <AppText style={{ fontSize: 13, color: '#64748B' }}>Payment Gateway</AppText>
+            <AppText variant="body-semibold" style={{ fontSize: 13, color: '#0F172A' }}>
+              {sandbox ? 'Sandbox Preview' : 'Live'}
+            </AppText>
+          </View>
         </View>
       </View>
 

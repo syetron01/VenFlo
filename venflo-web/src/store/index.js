@@ -4,7 +4,6 @@ import authReducer, {
   login,
   loginUser,
   logout,
-  registerUser,
   verify2FA,
 } from './authSlice';
 import projectReducer from './projectSlice';
@@ -36,7 +35,6 @@ export function rootReducer(state, action) {
     if (
       loginUser.fulfilled.match(action) ||
       verify2FA.fulfilled.match(action) ||
-      registerUser.fulfilled.match(action) ||
       fetchProfile.fulfilled.match(action) ||
       login.match(action)
     ) {

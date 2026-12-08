@@ -1,12 +1,12 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { loginUser, verify2FA, logout } from '../../store/authSlice';
 import { isFirebaseConfigured, firebaseResetPassword } from '../../config/firebase';
 import AdminTwoFactor from '../admin/AdminTwoFactor';
 import AccountBlockedModal from './AccountBlockedModal';
 import {
-  AuthShell, RejectStamp, TextField, PasswordField, Submit, useFieldIds,
+  AuthShell, RejectStamp, SuccessStamp, TextField, PasswordField, Submit, useFieldIds,
 } from './AuthKit';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -38,16 +38,26 @@ const DEMO_ACCOUNTS = [
 ];
 
 export default function Login() {
-  const [email, setEmail] = useState('');
+  const location = useLocation();
+  const registeredEmail = location.state?.registeredEmail || '';
+  const [email, setEmail] = useState(registeredEmail);
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(false);
   const [errors, setErrors] = useState({});
   const [submitted, setSubmitted] = useState(false);
   const [serverError, setServerError] = useState('');
+  const [registeredNotice, setRegisteredNotice] = useState(Boolean(registeredEmail));
   const [loginBlockedInfo, setLoginBlockedInfo] = useState(null);
   const [resetOpen, setResetOpen] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
   const [resetStatus, setResetStatus] = useState(null);
+
+  useEffect(() => {
+    if (registeredEmail) {
+      setEmail(registeredEmail);
+      setRegisteredNotice(true);
+    }
+  }, [registeredEmail]);
 
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -73,6 +83,7 @@ export default function Login() {
 
   const applyDemo = (account) => {
     setServerError('');
+    setRegisteredNotice(false);
     setErrors({});
     setEmail(account.email);
     setPassword(account.password);
@@ -110,6 +121,7 @@ export default function Login() {
     e.preventDefault();
     setSubmitted(true);
     setServerError('');
+    setRegisteredNotice(false);
 
     const found = validate({ email, password });
     setErrors(found);
@@ -172,6 +184,12 @@ export default function Login() {
             No account yet? <Link to="/register">Create an account</Link>
           </p>
         </div>
+
+        {registeredNotice && !serverError && (
+          <SuccessStamp title="Account created">
+            Log in with your email and password to continue.
+          </SuccessStamp>
+        )}
 
         {serverError && (
           <RejectStamp title="Sign-in rejected">{serverError}</RejectStamp>

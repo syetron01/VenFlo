@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { NativeStackScreenProps, NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useNavigation } from '@react-navigation/native';
 import {
@@ -24,7 +24,8 @@ import { WEB_BASE } from '../../api/config';
 import AppText from '../../components/AppText';
 import Banner from '../../components/Banner';
 import ProjectShell from '../../components/ProjectShell';
-import { IconExport, IconTrash } from '../../components/icons/Icons';
+import { IconDownload, IconExport, IconTrash } from '../../components/icons/Icons';
+import { exportQrPng, type QrSvgRef } from '../../utils/qrExport';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import type { ShareLinkOut } from '../../api/types';
@@ -203,7 +204,10 @@ export default function ShareProjectScreen({ route }: Props) {
     paddingTop: 16,
   };
   const scrollBottomPadding = insets.bottom + 16;
-  const qrSize = Math.min(240, Math.max(170, Math.round(width * 0.25)));
+  const qrSize = Math.min(
+    240,
+    Math.max(140, Math.round(isLandscape ? Math.min(width * 0.25, height * 0.42) : width * 0.45))
+  );
   const rootNavigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
 
   const project = useAppSelector((state) => state.projects.projects.find((p) => p.Proj_ID === projectId) || state.projects.currentProject);
@@ -213,9 +217,11 @@ export default function ShareProjectScreen({ route }: Props) {
   const [newPasscode, setNewPasscode] = useState('');
   const [justCreatedPasscode, setJustCreatedPasscode] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [downloadingQr, setDownloadingQr] = useState(false);
   const [loading, setLoading] = useState(true);
   const [generatingCode, setGeneratingCode] = useState(false);
   const [banner, setBanner] = useState<{ tone: 'error' | 'success' | 'info'; message: string } | null>(null);
+  const qrRef = useRef<QrSvgRef | null>(null);
 
   useEffect(() => {
     dispatch(fetchProject(projectId));
@@ -301,6 +307,29 @@ export default function ShareProjectScreen({ route }: Props) {
   const handleShare = async () => {
     if (!shareUrl || !project) return;
     await Share.share({ message: `${project.Proj_Name} — VenFlo shared layout: ${shareUrl}` });
+  };
+
+  const handleDownloadQr = async () => {
+    if (!shareUrl || downloadingQr) return;
+    setDownloadingQr(true);
+    setBanner(null);
+    try {
+      const outcome = await exportQrPng(qrRef.current, projectId);
+      setBanner({
+        tone: 'success',
+        message:
+          outcome === 'shared'
+            ? 'QR code PNG ready to save or share.'
+            : 'QR code PNG saved to the app cache.',
+      });
+    } catch (err) {
+      setBanner({
+        tone: 'error',
+        message: err instanceof Error ? err.message : 'Could not download the QR code.',
+      });
+    } finally {
+      setDownloadingQr(false);
+    }
   };
 
   const handleRevoke = () => {
@@ -488,6 +517,36 @@ export default function ShareProjectScreen({ route }: Props) {
     </View>
   ) : null;
 
+  const qrCard = activeLink && shareUrl ? (
+    <>
+      <SectionLabel>Active share link</SectionLabel>
+      <Surface className="items-center p-4">
+        <View className="items-center justify-center rounded-2xl bg-white p-1">
+          <QRCode
+            value={shareUrl}
+            size={qrSize}
+            color="#0E1740"
+            backgroundColor="#FFFFFF"
+            quietZone={12}
+            ecl="H"
+            getRef={(ref) => {
+              qrRef.current = (ref as QrSvgRef | null) ?? null;
+            }}
+          />
+        </View>
+        <ActionButton
+          label={downloadingQr ? 'Preparing QR…' : 'Download QR'}
+          variant="secondary"
+          busy={downloadingQr}
+          disabled={busy}
+          onPress={handleDownloadQr}
+          icon={<IconDownload size={16} color={colors.blue} />}
+          style={{ marginTop: 14, width: '100%' }}
+        />
+      </Surface>
+    </>
+  ) : null;
+
   return (
     <ProjectShell projectId={projectId} active="share">
       <View className="flex-1 bg-venflo-bg" style={pagePadding}>
@@ -497,12 +556,12 @@ export default function ShareProjectScreen({ route }: Props) {
           isLandscape ? (
             <View className="flex-1 flex-row" style={{ gap: 24 }}>
               <View style={{ flexBasis: '40%', flexGrow: 0, minWidth: 0 }}>
-                <SectionLabel>Active share link</SectionLabel>
-                <Surface className="items-center p-4">
-                  <View className="items-center justify-center rounded-2xl bg-white p-2">
-                    <QRCode value={shareUrl} size={qrSize} color="#0E1740" backgroundColor="#FFFFFF" />
-                  </View>
-                </Surface>
+                <ScrollView
+                  contentContainerStyle={{ paddingBottom: scrollBottomPadding }}
+                  showsVerticalScrollIndicator={false}
+                >
+                  {qrCard}
+                </ScrollView>
               </View>
 
               <ScrollView
@@ -519,13 +578,8 @@ export default function ShareProjectScreen({ route }: Props) {
               contentContainerStyle={{ paddingBottom: scrollBottomPadding }}
               showsVerticalScrollIndicator={false}
             >
-              <SectionLabel>Active share link</SectionLabel>
-              <Surface className="items-center p-4">
-                <View className="items-center justify-center rounded-2xl bg-white p-2">
-                  <QRCode value={shareUrl} size={qrSize} color="#0E1740" backgroundColor="#FFFFFF" />
-                </View>
-              </Surface>
-              {linkDetails}
+              {qrCard}
+              <View className="mt-4">{linkDetails}</View>
             </ScrollView>
           )
         ) : (

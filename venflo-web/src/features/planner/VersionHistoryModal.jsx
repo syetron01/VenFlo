@@ -106,7 +106,7 @@ export default function VersionHistoryModal({ project, onClose, onRestored, canR
             <button
               onClick={handleExport}
               disabled={isFree || busy || stats.length === 0}
-              title={isFree ? 'Premium feature — upgrade in Account Settings' : undefined}
+              title={isFree ? 'Premium feature — upgrade in Billing' : undefined}
               className="rounded-lg border border-venflo-border px-3.5 py-2 text-[12.5px] font-semibold text-venflo-text hover:bg-venflo-gray-50 disabled:opacity-50"
             >
               {exporting ? 'Preparing…' : `${isFree ? '🔒 ' : ''}Export CSV`}

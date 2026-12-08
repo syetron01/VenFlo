@@ -21,7 +21,7 @@ export default function ComplianceAuditPanel({ project, isFree, generating, onGe
     dispatch(fetchViolations(project.Proj_ID));
   }, [dispatch, project.Proj_ID]);
 
-  const lockTitle = isFree ? 'Premium feature — upgrade in Account Settings' : undefined;
+  const lockTitle = isFree ? 'Premium feature — upgrade in Billing' : undefined;
 
   return (
     <div className="flex flex-col gap-4">

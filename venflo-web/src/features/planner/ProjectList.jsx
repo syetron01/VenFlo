@@ -367,7 +367,7 @@ export default function ProjectList() {
         </div>
         {atProjectLimit ? (
           <span
-            title="Free tier is limited to 2 active projects. Upgrade in Account Settings, or delete one to free a slot."
+            title="Free tier is limited to 2 active projects. Upgrade in Billing, or delete one to free a slot."
             className="shrink-0 cursor-not-allowed rounded-full bg-venflo-gray-200 px-[18px] py-[11px] text-[13px] font-semibold text-venflo-text-soft"
           >
             🔒 2 of 2 projects used

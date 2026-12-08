@@ -793,7 +793,12 @@ async def generate_layout(
     current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
+    from app.billing.quotas import enforce_monthly_quota, record_quota_event
+
     await get_owned_project(proj_id, current_user.User_ID, db)
+    await enforce_monthly_quota(db, current_user, "ai_tokens")
+    await enforce_monthly_quota(db, current_user, "venue_captures")
+    await record_quota_event(db, current_user.User_ID, "venue_captures", commit=True)
     manual_dimensions = dimensions.model_dump(exclude_none=True) if dimensions else {}
     return await with_capture_progress(
         request, lambda report: _generate_layout(proj_id, db, report, manual_dimensions))

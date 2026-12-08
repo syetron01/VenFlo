@@ -168,6 +168,7 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
         label: p.label || p.name || '', name: p.name,
         color: p.color || '#6B7280', rotation: p.rotation || 0,
         artworkKey: p.artwork_key || undefined, artworkImage: p.artwork_image,
+        config: p.config ?? (p.seats ? { chairs: p.seats } : null),
       })),
       ...(snapshot.geometry.columns || []).map((p, index) => ({
         AsstP_ID: -index - 1, x: p.x, y: p.y, w: p.width, h: p.height,
@@ -184,6 +185,7 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
           h: p.AsstP_Height || asset?.Asset_Length || 1,
           label: p.AsstP_Label || asset?.Asset_Name || '',
           name: asset?.Asset_Name, artworkKey: asset?.Asset_ArtworkKey, artworkImage: asset?.Asset_ArtworkImage,
+          config: p.AsstP_Config ?? null,
           color: asset?.Asset_Color || '#6B7280',
           rotation: p.AsstP_Rotation || 0,
         };

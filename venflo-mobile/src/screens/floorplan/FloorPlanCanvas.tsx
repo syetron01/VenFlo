@@ -14,6 +14,7 @@ import { useId } from 'react';
 import ArchitectureVenue, { meshPath, type VenueBoundary } from './ArchitectureVenue';
 import { colors, heatColor } from '../../theme/colors';
 import AssetArtwork from './AssetArtwork';
+import type { DynamicAssetConfig } from './dynamicAssets';
 import type { Bottleneck, Door, HeatmapData, TravelTrace, Window as VenueWindow, ZoneAnchors } from '../../api/types';
 
 const WALL_T = 0.25;
@@ -74,6 +75,7 @@ export interface CanvasPlacement {
   name?: string;
   artworkKey?: string | null;
   artworkImage?: string | null;
+  config?: DynamicAssetConfig | null;
   /** Degrees, applied about the rect centre — AsstP_X/Y stay top-left. */
   rotation?: number;
 }
@@ -404,7 +406,7 @@ export default function FloorPlanCanvas({
             <G transform={`translate(${p.x * scale} ${p.y * scale})`}>
               <G transform={`rotate(${p.rotation || 0} ${w / 2} ${h / 2})`}>
                 <Rect width={w} height={h} fill="transparent" />
-                <AssetArtwork width={w} height={h} name={p.name} artworkKey={p.artworkKey} artworkImage={p.artworkImage} color={p.color} />
+                <AssetArtwork width={w} height={h} name={p.name} artworkKey={p.artworkKey} artworkImage={p.artworkImage} color={p.color} config={p.config} />
                 {selected && <Rect width={w} height={h} fill="none" stroke="#1A2B6D" strokeWidth={2} strokeDasharray="4 2" />}
                 {showLabels && w >= 38 && h >= 18 ? (
                   <SvgText x={w / 2} y={h + 11} fontSize={9} fill={colors.text} textAnchor="middle">

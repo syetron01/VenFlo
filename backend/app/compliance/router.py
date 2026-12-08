@@ -1068,14 +1068,15 @@ def _evaluate(proj_id, inputs):
 
     # ---- 3. fr3 Exit Clearance ----
     # Statutory requirement under RA 9514 RIRR §10.2.5.2.B mandates exit access must remain
-    # unobstructed. The 1.5 m radius buffer is a VenFlo Design Recommendation. Physical
-    # blockage (d <= 0.05m) is a critical statutory violation; clearance zone intrusions
-    # (0.05m < d < 1.5m) are advisory recommendations.
+    # unobstructed, and §10.2.5.3.B.1 requires at least 0.71 m clear egress width.
+    # Anything closer than 0.71 m physically obstructs egress and is a critical statutory
+    # violation; distances from 0.71 m up to 1.5 m are advisory recommendations.
     rule = rules.get("Exit_Clearance_Min")
     clearance_objects = [p for p in placements if p["category"] in BLOCKING_CATEGORIES]
     if rule:
         critical_blockages = 0
         buffer_advisories = 0
+        statutory_clear_min = 0.71
         required = float(rule.Frcode_Value)
         for door in clearance_doors:
             ax, ay, bx, by = _door_segment(door, W, H)
@@ -1084,10 +1085,10 @@ def _evaluate(proj_id, inputs):
                 d = _dist_segment_obb(ax, ay, bx, by,
                                       p["x"], p["y"], p["w"], p["h"],
                                       p.get("rotation") or 0)
-                if d <= 0.05:
+                if d < statutory_clear_min:
                     critical_blockages += 1
                     emit(rule, "critical", p["x"] + p["w"] / 2, p["y"] + p["h"] / 2,
-                         f"'{p['label']}' directly blocks exit door at {door_loc} — exit access must remain continuously unobstructed (RA 9514 RIRR 2019 §10.2.5.2.B).")
+                         f"'{p['label']}' is {d:.2f}m from door at {door_loc} — directly blocks exit door below the {statutory_clear_min:.2f}m statutory exit clearance (RA 9514 RIRR 2019 §10.2.5.2.B / §10.2.5.3.B.1).")
                 elif d < required:
                     buffer_advisories += 1
                     emit(rule, "warning", p["x"] + p["w"] / 2, p["y"] + p["h"] / 2,

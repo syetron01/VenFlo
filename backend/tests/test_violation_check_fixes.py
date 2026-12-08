@@ -145,3 +145,29 @@ def test_nlp_facts_uses_summary_floor_area():
     summary = {"score": 100, "checks": [], "floor_area": 212.5}
     facts = compliance_project_answer_facts(inputs, [], summary, [])
     assert facts["layout"]["floor_area_sqm"] == 212.5
+
+
+def test_dynamic_assets_evaluated_for_exit_clearance_aisle_and_travel():
+    """Dynamic Assets must be checked by fr3 exit clearance, fr2 aisle width, fr5 travel, and Auto-Resolve."""
+    inputs = _base_inputs(
+        placements=[
+            {"id": 1, "x": 9.3, "y": 13.6, "w": 1.4, "h": 1.4, "rotation": 0,
+             "label": "Dynamic Round Table", "category": "Dynamic Assets", "name": "Dynamic Round Table"},
+            {"id": 2, "x": 9.3, "y": 11.8, "w": 1.4, "h": 1.4, "rotation": 0,
+             "label": "Dynamic Square Table", "category": "Dynamic Assets", "name": "Dynamic Square Table"},
+        ],
+        rules={
+            "Exit_Width_Min": _rule("Exit_Width_Min", 0.91, rid=1),
+            "Aisle_Width_Min": _rule("Aisle_Width_Min", 1.12, rid=2),
+            "Exit_Clearance_Min": _rule("Exit_Clearance_Min", 1.5, rid=3, level="recommended"),
+            "Travel_Dist_Max": _rule("Travel_Dist_Max", 30.0, rid=5),
+        },
+    )
+    violations, summary = _evaluate(1, inputs)
+    assert any(v["Frcode_ID"] == 3 and v["Vltn_Severity"] == "critical" for v in violations)
+    assert any(v["Frcode_ID"] == 2 and v["Vltn_Severity"] == "critical" for v in violations)
+    assert next(c for c in summary["checks"] if c["rule_id"] == "fr3")["status"] == "fail"
+    assert next(c for c in summary["checks"] if c["rule_id"] == "fr2")["status"] == "fail"
+
+    actions, _stuck, _work = _plan_moves(inputs["placements"], inputs["doors"], 20.0, 15.0, 1.12, 1.5)
+    assert len(actions) >= 1

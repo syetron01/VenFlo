@@ -1,17 +1,107 @@
 import { useMemo } from 'react';
 import { Platform } from 'react-native';
-import { Image, parse, Rect, SvgAst } from 'react-native-svg';
+import { Circle, Ellipse, G, Image, parse, Rect, SvgAst } from 'react-native-svg';
 import catalog from '../../data/assetArtwork.json';
 import aliases from '../../data/assetArtworkAliases.json';
 import { stripSvgFilters } from '../../utils/stripSvgFilters';
+import { computeDynamicLayout, getDynamicAssetSpec, normalizeDynamicConfig, type DynamicAssetConfig } from './dynamicAssets';
 
 const byKey = new Map(catalog.map(item => [item.key, item]));
 const byName = new Map(catalog.map(item => [item.name.toLowerCase(), item]));
 
-export default function AssetArtwork({ width, height, name, artworkKey, artworkImage, color }: {
+export default function AssetArtwork({ width, height, name, artworkKey, artworkImage, color, config }: {
   width: number; height: number; name?: string; artworkKey?: string | null;
-  artworkImage?: string | null; color: string;
+  artworkImage?: string | null; color: string; config?: DynamicAssetConfig | null;
 }) {
+  const dynSpec = getDynamicAssetSpec(artworkKey);
+  const dynLayout = useMemo(() => {
+    if (!dynSpec) return null;
+    const normalized = normalizeDynamicConfig(artworkKey, config);
+    return computeDynamicLayout(dynSpec.kind, width, height, normalized || {});
+  }, [dynSpec, artworkKey, width, height, config]);
+
+  if (dynLayout) {
+    const { table, chairs } = dynLayout;
+    const strokeW = Math.max(0.8, Math.min(width, height) * 0.015);
+    const innerInset = Math.max(2, Math.min(table.w, table.h) * 0.07);
+    const isRound = table.kind === 'round' || table.kind === 'oval';
+    const rx = Math.max(1, table.rx - innerInset);
+    const ry = Math.max(1, table.ry - innerInset);
+    return (
+      <G>
+        {chairs.map((c, idx) => {
+          const backH = Math.max(1.5, c.h * 0.28);
+          return (
+            <G key={idx} transform={`translate(${c.x} ${c.y}) rotate(${c.rotation})`}>
+              <Rect
+                x={-c.w / 2}
+                y={-c.h / 2}
+                width={c.w}
+                height={c.h}
+                rx={Math.max(1, c.w * 0.22)}
+                fill="#FFFFFF"
+                stroke="#3B4859"
+                strokeWidth={Math.max(0.7, strokeW * 0.75)}
+              />
+              <Rect
+                x={-c.w / 2 + 0.5}
+                y={c.h / 2 - backH}
+                width={Math.max(1, c.w - 1)}
+                height={backH}
+                rx={Math.max(0.6, backH * 0.45)}
+                fill="#5A6B7C"
+              />
+            </G>
+          );
+        })}
+        {isRound ? (
+          <>
+            <Ellipse
+              cx={table.cx}
+              cy={table.cy}
+              rx={table.rx}
+              ry={table.ry}
+              fill="#EFE4D6"
+              stroke="#7A4F2B"
+              strokeWidth={strokeW}
+            />
+            <Ellipse
+              cx={table.cx}
+              cy={table.cy}
+              rx={rx}
+              ry={ry}
+              fill="none"
+              stroke="#C9A882"
+              strokeWidth={Math.max(0.6, strokeW * 0.55)}
+            />
+          </>
+        ) : (
+          <>
+            <Rect
+              x={table.x}
+              y={table.y}
+              width={table.w}
+              height={table.h}
+              rx={Math.max(2, Math.min(table.w, table.h) * 0.06)}
+              fill="#EFE4D6"
+              stroke="#7A4F2B"
+              strokeWidth={strokeW}
+            />
+            <Rect
+              x={table.x + innerInset}
+              y={table.y + innerInset}
+              width={Math.max(1, table.w - innerInset * 2)}
+              height={Math.max(1, table.h - innerInset * 2)}
+              rx={Math.max(1, Math.min(table.w, table.h) * 0.03)}
+              fill="none"
+              stroke="#C9A882"
+              strokeWidth={Math.max(0.6, strokeW * 0.55)}
+            />
+          </>
+        )}
+      </G>
+    );
+  }
   const customSvg = useMemo(() => {
     if (!artworkImage?.startsWith('data:image/svg+xml;base64,')) return null;
     try {

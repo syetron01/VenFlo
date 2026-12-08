@@ -64,8 +64,8 @@ The engine evaluates **11 checks** in sequence. Each check produces a status (`P
 ### Step 3 — Exit Clearance
 - **What it checks**: Measures the exact minimum distance from every blocking item's rotated footprint to the **full opening segment** of each exit/entrance and usable internal door (so wide doors are protected across their entire width, not just their center).
 - **Thresholds**:
-  - `≤ 0.05 m`: **Critical breach** (physical obstruction of exit access).
-  - `> 0.05 m` and `< 1.50 m`: **Advisory warning** (intrudes into the recommended clearance buffer).
+  - `< 0.71 m`: **Critical breach** (physical obstruction of exit access below the statutory minimum clear egress width).
+  - `≥ 0.71 m` and `< 1.50 m`: **Advisory warning** (intrudes into the recommended clearance buffer).
   - `≥ 1.50 m`: **Pass**.
 
 ### Step 4 — Occupant Load

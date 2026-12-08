@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { ActivityIndicator, ScrollView, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect, useNavigation, type NavigationProp } from '@react-navigation/native';
 import { billingApi } from '../../api/endpoints';
-import type { PaymentTransactionOut, SubscriptionOut } from '../../api/types';
+import type { BillingUsageSummary, PaymentTransactionOut, SubscriptionOut } from '../../api/types';
 import AppText from '../../components/AppText';
 import PrimaryButton from '../../components/PrimaryButton';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
@@ -40,6 +40,7 @@ export default function BillingOverviewScreen() {
   const [sandbox, setSandbox] = useState(true);
   const [subscription, setSubscription] = useState<SubscriptionOut | null>(null);
   const [transactions, setTransactions] = useState<PaymentTransactionOut[]>([]);
+  const [usage, setUsage] = useState<BillingUsageSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,6 +53,7 @@ export default function BillingOverviewScreen() {
       setSandbox(Boolean(res.sandbox));
       setSubscription(res.subscription);
       setTransactions(res.transactions || []);
+      setUsage(res.usage ?? null);
       if (res.tier === 'free' || res.tier === 'premium') {
         dispatch(setUserTier(res.tier));
       }
@@ -210,6 +212,64 @@ export default function BillingOverviewScreen() {
           </View>
         </View>
       </View>
+
+      {/* Monthly Usage & Quotas (Premium) */}
+      {isPremium && usage?.items?.length ? (
+        <View className="rounded-2xl bg-white p-4 shadow-sm">
+          <View className="flex-row items-center justify-between gap-2">
+            <AppText variant="body-bold" style={{ fontSize: 15, color: '#0F172A' }}>
+              Monthly Usage &amp; Quotas
+            </AppText>
+            <View className="rounded-full bg-[#EEF2FF] px-2.5 py-0.5">
+              <AppText variant="body-semibold" style={{ fontSize: 11, color: palette.blue }}>
+                Resets {usage.reset_label}
+              </AppText>
+            </View>
+          </View>
+          <AppText style={{ marginTop: 4, fontSize: 12, color: '#64748B' }}>
+            Limits reset on the 1st of each calendar month (no rollover).
+          </AppText>
+          <View className="mt-3 gap-3">
+            {usage.items.map((item) => {
+              const pct = item.limit > 0 ? Math.min(100, Math.round((item.used / item.limit) * 100)) : 0;
+              const barColor = item.used >= item.limit ? '#DC2626' : pct >= 85 ? '#D97706' : palette.blue;
+              return (
+                <View key={item.key} className="rounded-xl border border-[#EEF1F6] bg-[#FAFBFD] p-3">
+                  <View className="flex-row items-center justify-between gap-2">
+                    <AppText variant="body-semibold" style={{ fontSize: 13, color: '#0F172A' }}>
+                      {item.label}
+                    </AppText>
+                    <AppText variant="mono" style={{ fontSize: 11.5, color: '#475569' }}>
+                      {item.used.toLocaleString()} / {item.limit.toLocaleString()}
+                    </AppText>
+                  </View>
+                  <View
+                    style={{
+                      marginTop: 8,
+                      height: 7,
+                      borderRadius: 999,
+                      backgroundColor: '#E2E8F0',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <View
+                      style={{
+                        height: '100%',
+                        width: `${pct}%`,
+                        borderRadius: 999,
+                        backgroundColor: barColor,
+                      }}
+                    />
+                  </View>
+                  <AppText style={{ marginTop: 5, fontSize: 11, color: '#64748B' }}>
+                    {item.remaining.toLocaleString()} {item.unit} remaining
+                  </AppText>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      ) : null}
 
       {/* Payment History */}
       <View className="rounded-2xl bg-white p-4 shadow-sm">

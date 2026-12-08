@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Card, CaptureImg, Pill, useContainBox } from './captureUi';
 import { WALLS, wallPhotoUrl } from './captureFlow';
 import VenuePlan from './VenuePlan';
+import { toast } from '../../utils/toast';
 
 const ACCEPTED_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/pjpeg', 'image/png', 'image/webp']);
 const MAX_UPLOAD_BYTES = 12 * 1024 * 1024;
@@ -101,10 +102,11 @@ export default function CapturePhotos({
         }
       }
       if (!valid.length) {
-        if (firstError) onError?.(firstError);
+        if (firstError) toast.error(firstError);
         return;
       }
-      onError?.(firstError || null);
+      if (firstError) toast.error(firstError);
+      onError?.(null);
       if (valid.length === 1) {
         await uploadSingle(wall.key, valid[0], method);
         return;
@@ -259,6 +261,7 @@ export default function CapturePhotos({
           {WALLS.map(({ key, label }) => {
             const photo = photos[key];
             const needsRetake = photo?.quality?.usable === false;
+            const saved = Boolean(photo) && !needsRetake;
             const status = needsRetake ? 'Retake advised' : photo ? 'Saved' : 'Add photo';
             const selected = key === wall.key;
             return (
@@ -278,8 +281,24 @@ export default function CapturePhotos({
               >
                 <span
                   aria-hidden
-                  className={`size-2.5 shrink-0 rounded-full ${selected ? 'bg-venflo-green' : 'border border-venflo-gray-400'}`}
-                />
+                  className={`flex size-4 shrink-0 items-center justify-center rounded-full ${
+                    needsRetake
+                      ? 'bg-venflo-red text-white'
+                      : saved
+                        ? 'bg-venflo-green text-white'
+                        : 'border border-venflo-gray-400'
+                  }`}
+                >
+                  {needsRetake ? (
+                    <svg width="9" height="9" viewBox="0 0 24 24" fill="none">
+                      <path d="M12 6v7M12 17.5v.5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+                    </svg>
+                  ) : saved ? (
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none">
+                      <path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  ) : null}
+                </span>
                 <span className="truncate">{label}</span>
               </button>
             );

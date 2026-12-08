@@ -313,7 +313,7 @@ export default function CaptureResult({ capture, result, error, busy, progress, 
       )}
 
       {result && error?.kind !== 'generate' && (
-        <div className="overflow-hidden rounded-md bg-white ring-1 ring-venflo-border">
+        <div className="shrink-0 min-w-0 overflow-hidden rounded-md bg-white ring-1 ring-venflo-border">
           <div className="bg-venflo-navy-tint px-4 py-3 flex items-baseline gap-3 flex-wrap">
             <span className="font-mono text-[22px] font-bold text-venflo-blue">
               {result.width} × {result.height} m

@@ -44,11 +44,11 @@ export function wallWithMostOutlines(outlines, fallback) {
     (outlines?.[key]?.length || 0) > (outlines?.[best]?.length || 0) ? key : best, fallback);
 }
 
-export function stepAvailable(step, { capturedCount = 0, calibrated = false } = {}) {
+export function stepAvailable(step, { capturedCount = 0, calibrated = false, hasResult = false } = {}) {
   if (step === 'photos') return true;
   if (step === 'scale') return capturedCount === WALLS.length;
   if (step === 'walls') return calibrated;
-  return calibrated;
+  return !!hasResult;
 }
 
 export function stepDone(step, { capturedCount = 0, calibrated = false, tracedCount = 0, hasResult = false } = {}) {

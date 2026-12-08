@@ -14,11 +14,17 @@ vi.mock('../../api/endpoints', () => ({
     detectReference: vi.fn(),
     estimateReference: vi.fn(),
     setCalibration: vi.fn(),
+    detectWalls: vi.fn(),
+    saveWalls: vi.fn(),
     generate: vi.fn(),
     apply: vi.fn(),
     traceWall: vi.fn(),
     reset: vi.fn(),
   },
+}));
+
+vi.mock('../../store/projectSlice', () => ({
+  fetchProjects: () => ({ type: 'projects/fetch' }),
 }));
 
 const ALL_CORNERS = ['Front-Left', 'Front-Right', 'Back-Right', 'Back-Left'];
@@ -71,6 +77,7 @@ function renderFlow() {
       <MemoryRouter initialEntries={['/planner/projects/7/upload']}>
         <Routes>
           <Route path="/planner/projects/:id/upload" element={<UploadVenue />} />
+          <Route path="/planner/projects/:id/editor" element={<p>Layout editor route</p>} />
         </Routes>
       </MemoryRouter>
     </Provider>,
@@ -89,62 +96,68 @@ describe('UploadVenue', () => {
       static revokeObjectURL = () => {};
     });
     captureApi.listReferences.mockResolvedValue([]);
+    const defaultPolygon = [[200, 200], [200, 800], [700, 800], [700, 200]];
+    captureApi.detectWalls.mockResolvedValue({
+      walls: Object.fromEntries(ALL_CORNERS.map((key) => [key, { polygon: defaultPolygon, source: 'gemini' }])),
+      warnings: [],
+    });
+    captureApi.saveWalls.mockResolvedValue(mkCapture({
+      stage: 'generate',
+      photos: photosFor(ALL_CORNERS),
+      captured_corners: ALL_CORNERS,
+      missing_corners: [],
+      calibration,
+      traced_walls: Object.fromEntries(ALL_CORNERS.map((key) => [key, { polygon: defaultPolygon }])),
+    }));
+    captureApi.apply.mockResolvedValue({ ok: true });
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it('saves each manual wall with Next and measures after saving the final wall', async () => {
+  it('lands on wall traces for stage "generate" and measures into the Snapshot editor handoff', async () => {
     const polygon = [[200, 200], [200, 800], [700, 800], [700, 200]];
     const draft = {
       ...allFour(), calibration, stage: 'generate',
       traced_walls: { 'Back-Right': { polygon }, 'Back-Left': { polygon } },
     };
-    const withBack = { ...draft, traced_walls: { ...draft.traced_walls, 'Front-Left': { polygon } } };
-    const completed = { ...withBack, traced_walls: { ...withBack.traced_walls, 'Front-Right': { polygon } } };
+    const completed = {
+      ...draft,
+      traced_walls: Object.fromEntries(ALL_CORNERS.map((key) => [key, { polygon, confirmed: true }])),
+    };
     captureApi.get.mockResolvedValueOnce(draft);
-    captureApi.traceWall
-      .mockResolvedValueOnce(withBack)
-      .mockRejectedValueOnce(new Error('Could not save the left wall'))
-      .mockResolvedValueOnce(completed);
+    captureApi.saveWalls.mockResolvedValueOnce(completed);
     captureApi.generate.mockResolvedValueOnce({
       width: 20, height: 15, rectangular: true, confidence: 'medium',
-      capture: { ...completed, stage: 'review' },
+      capture: {
+        ...completed,
+        stage: 'review',
+        derived: { width: 20, height: 15, confidence: 'Medium', polygon: [[0, 0], [20, 0], [20, 15], [0, 15]] },
+      },
     });
-    const { container } = renderFlow();
-    const next = await screen.findByRole('button', { name: 'Next' });
-    expect(next).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Back wall' })).toHaveAttribute('aria-pressed', 'true');
 
-    const markWall = () => {
-      const img = container.querySelector('img');
-      vi.spyOn(img.parentElement, 'getBoundingClientRect').mockReturnValue({
-        left: 0, top: 0, width: 100, height: 100,
-      });
-      for (const [y, x] of polygon) fireEvent.click(img, { clientX: x / 10, clientY: y / 10 });
-    };
-    markWall();
-    fireEvent.click(next);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Left wall' }))
-      .toHaveAttribute('aria-pressed', 'true'));
-    expect(captureApi.traceWall).toHaveBeenNthCalledWith(1, '7', 'Front-Left', polygon);
-    expect(captureApi.generate).not.toHaveBeenCalled();
+    renderFlow();
+    const confirmBtn = await screen.findByRole('button', { name: /confirm & measure venue/i });
+    expect(screen.getByRole('button', { name: /snapshot/i })).toBeDisabled();
+    await waitFor(() => expect(confirmBtn).toBeEnabled());
 
-    markWall();
-    fireEvent.click(next);
-    expect(await screen.findByText('Could not save the left wall')).toBeVisible();
-    expect(next).toBeEnabled();
-    expect(captureApi.generate).not.toHaveBeenCalled();
-
-    fireEvent.click(next);
-    expect(await screen.findByRole('button', { name: 'Use this floor plan' })).toBeVisible();
-    expect(captureApi.traceWall).toHaveBeenNthCalledWith(3, '7', 'Front-Right', polygon);
+    fireEvent.click(confirmBtn);
+    await waitFor(() => expect(captureApi.saveWalls).toHaveBeenCalledOnce());
     expect(captureApi.generate).toHaveBeenCalledOnce();
-    expect(screen.queryByRole('button', { name: 'Next' })).not.toBeInTheDocument();
+
+    const proceedBtn = await screen.findByRole('button', { name: /proceed to layout editor/i });
+    expect(proceedBtn).toBeVisible();
+    expect(screen.getByText(/20 × 15 m/)).toBeVisible();
+    expect(screen.getByText(/300\.0 m²/)).toBeVisible();
+
+    fireEvent.click(proceedBtn);
+    await waitFor(() => expect(captureApi.apply).toHaveBeenCalledWith('7'));
+    expect(await screen.findByText('Layout editor route')).toBeVisible();
   });
 
-  it('accepts a measured depth after Next finds the saved wall photos are cropped', async () => {
+  it('accepts a measured depth after wall confirmation finds the saved wall photos are cropped', async () => {
+    const polygon = [[200, 200], [200, 800], [700, 800], [700, 200]];
     const draft = {
       ...allFour(), calibration, stage: 'generate',
-      traced_walls: Object.fromEntries(ALL_CORNERS.map((key) => [key, { polygon: [] }])),
+      traced_walls: Object.fromEntries(ALL_CORNERS.map((key) => [key, { polygon }])),
     };
     captureApi.get.mockResolvedValueOnce(draft);
     captureApi.generate
@@ -153,14 +166,17 @@ describe('UploadVenue', () => {
       }))
       .mockResolvedValueOnce({
         width: 20, height: 19.5, rectangular: true, confidence: 'medium',
-        capture: { ...draft, stage: 'review' },
+        capture: {
+          ...draft,
+          stage: 'review',
+          derived: { width: 20, height: 19.5, confidence: 'Medium', polygon: [[0, 0], [20, 0], [20, 19.5], [0, 19.5]] },
+        },
       });
     renderFlow();
 
-    const next = await screen.findByRole('button', { name: 'Next' });
-    expect(next).toBeEnabled();
-    expect(screen.getByText('4 of 4 wall outlines saved')).toBeVisible();
-    fireEvent.click(next);
+    const confirmBtn = await screen.findByRole('button', { name: /confirm & measure venue/i });
+    await waitFor(() => expect(confirmBtn).toBeEnabled());
+    fireEvent.click(confirmBtn);
 
     const depth = await screen.findByRole('spinbutton', { name: 'Room depth (m)' });
     expect(depth).toHaveValue(null);
@@ -168,10 +184,9 @@ describe('UploadVenue', () => {
     fireEvent.change(depth, { target: { value: '19.5' } });
     fireEvent.click(screen.getByRole('button', { name: 'Review floor plan' }));
 
-    expect(await screen.findByRole('button', { name: 'Use this floor plan' })).toBeVisible();
+    expect(await screen.findByRole('button', { name: /proceed to layout editor/i })).toBeVisible();
     expect(screen.getByText('20 × 19.5 m')).toBeVisible();
     expect(captureApi.generate).toHaveBeenLastCalledWith('7', expect.any(Function), { depth: 19.5 });
-    expect(captureApi.traceWall).not.toHaveBeenCalled();
   });
 
   it('lets the planner review the fourth photo and continue to the scale step', async () => {
@@ -222,6 +237,8 @@ describe('UploadVenue', () => {
     captureApi.estimateReference.mockResolvedValue({ candidates: [] });
 
     const { container } = renderFlow();
+    await waitFor(() => expect(captureApi.detectWalls).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: /confirm scale/i }));
     await screen.findByText('Scale set');
     expect(captureApi.detectReference).not.toHaveBeenCalled();
 
@@ -235,7 +252,7 @@ describe('UploadVenue', () => {
     expect(screen.queryByText(/scale set/i)).not.toBeInTheDocument();
   });
 
-  it('auto-generates once the planner confirms the scale', async () => {
+  it('moves from confirmed scale into wall traces before generating the snapshot', async () => {
     captureApi.get.mockResolvedValue(allFour());
     captureApi.detectReference.mockResolvedValue({
       candidates: [{
@@ -273,10 +290,17 @@ describe('UploadVenue', () => {
 
     await waitFor(() => expect(captureApi.setCalibration).toHaveBeenCalledWith('7',
       expect.objectContaining({ corner: 'Front-Right', pixels: 800, image_width: 1600 })));
-    expect(captureApi.generate).toHaveBeenCalledWith('7', expect.any(Function), undefined);
-    expect(screen.getByRole('progressbar', { name: /analyzing wall photos/i })).toBeVisible();
+    expect(captureApi.generate).not.toHaveBeenCalled();
+
+    const confirmWalls = await screen.findByRole('button', { name: /confirm & measure venue/i });
+    await waitFor(() => expect(confirmWalls).toBeEnabled());
+    fireEvent.click(confirmWalls);
+
+    await waitFor(() => expect(captureApi.generate).toHaveBeenCalledWith('7', expect.any(Function), undefined));
+    expect(screen.getByRole('progressbar', { name: /measuring the room/i })).toBeVisible();
     expect(screen.getByRole('button', { name: /wall photos/i })).toBeDisabled();
     finishGeneration(generated);
     expect(await screen.findByText(/20 × 15 m/)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /proceed to layout editor/i })).toBeVisible();
   });
 });

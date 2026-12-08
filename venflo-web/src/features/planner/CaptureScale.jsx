@@ -56,6 +56,7 @@ export default function CaptureScale({
   references,
   onPick,
   onConfirmed,
+  onContinueToWalls,
   onGenerate,
   onBackToPhotos,
 }) {
@@ -312,8 +313,12 @@ export default function CaptureScale({
           </Notice>
           <div className="flex flex-wrap items-center gap-3">
             {!capture.derived && (
-              <Btn variant="accent" onClick={() => onGenerate()} disabled={busy === 'generate'}>
-                Generate floor plan
+              <Btn
+                variant="accent"
+                onClick={() => (onContinueToWalls ? onContinueToWalls() : onGenerate())}
+                disabled={!onContinueToWalls && busy === 'generate'}
+              >
+                {onContinueToWalls ? 'Continue to wall traces →' : 'Generate floor plan'}
               </Btn>
             )}
             <Btn

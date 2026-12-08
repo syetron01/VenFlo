@@ -69,7 +69,7 @@ def test_generate_stream_and_apply_openings_at_the_detected_coordinates(monkeypa
 
     app = FastAPI()
     app.include_router(routes.router)
-    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1)
+    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1, User_Type="admin")
     app.dependency_overrides[routes.get_db] = lambda: db
     client = TestClient(app)
     path = "/capture/projects/1"
@@ -139,7 +139,7 @@ def test_entered_depth_completes_a_capture_with_four_saved_traces(monkeypatch):
     monkeypatch.setattr(routes, "segment_walls", segment)
     app = FastAPI()
     app.include_router(routes.router)
-    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1)
+    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1, User_Type="admin")
     app.dependency_overrides[routes.get_db] = lambda: AsyncMock()
     client = TestClient(app)
     path = "/capture/projects/1"
@@ -240,7 +240,7 @@ def test_upload_snap_method_and_delete_photo(monkeypatch):
 
     app = FastAPI()
     app.include_router(routes.router)
-    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1)
+    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1, User_Type="admin")
     app.dependency_overrides[routes.get_db] = lambda: FakeDB()
     client = TestClient(app)
 
@@ -301,7 +301,7 @@ def test_upload_accepts_octet_stream_and_image_jpg_alias(monkeypatch):
 
     app = FastAPI()
     app.include_router(routes.router)
-    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1)
+    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1, User_Type="admin")
     app.dependency_overrides[routes.get_db] = lambda: FakeDB()
     client = TestClient(app)
 
@@ -322,7 +322,7 @@ def test_upload_rejects_unusable_and_non_venue_images_with_422(monkeypatch):
 
     app = FastAPI()
     app.include_router(routes.router)
-    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1)
+    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1, User_Type="admin")
     app.dependency_overrides[routes.get_db] = lambda: AsyncMock()
     client = TestClient(app)
 
@@ -370,7 +370,7 @@ def test_portrait_photo_calibration_allows_vertical_span_greater_than_width(monk
 
     app = FastAPI()
     app.include_router(routes.router)
-    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1)
+    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1, User_Type="admin")
     app.dependency_overrides[routes.get_db] = lambda: AsyncMock()
     client = TestClient(app)
 

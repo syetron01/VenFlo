@@ -66,8 +66,8 @@ describe('CaptureScale', () => {
     expect(onConfirmed).toHaveBeenCalled();
   });
 
-  it('shows the saved scale with a generate retry when nothing is derived yet', () => {
-    render(<CaptureScale {...baseProps} capture={{
+  it('shows the saved scale with a step-3 continue action when nothing is derived yet', () => {
+    render(<CaptureScale {...baseProps} onContinueToWalls={vi.fn()} capture={{
       photos: {}, captured_corners: [], calibration: {
         label: 'Door leaf — found in Front-Right', length_m: 2.03, pixels: 800,
         estimated: false, corner: 'Front-Right',
@@ -76,7 +76,7 @@ describe('CaptureScale', () => {
     }} />);
 
     expect(screen.getByText(/scale set/i)).toBeInTheDocument();
-    expect(screen.getByText(/generate floor plan/i)).toBeInTheDocument();
+    expect(screen.getByText(/continue to wall traces/i)).toBeInTheDocument();
   });
 
   it('switching the active photo discards taps drawn on the previous one', async () => {

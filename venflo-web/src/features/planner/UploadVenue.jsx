@@ -64,16 +64,22 @@ export default function UploadVenue() {
   useEffect(() => {
     if (capture && step === null) {
       const savedOutlines = Object.keys(capture.traced_walls || {});
-      if (capture.stage === 'generate' && savedOutlines.length > 0) {
+      const targetStep = stageToStep(capture.stage);
+      if (targetStep === 'result' && !capture.derived?.width) {
         setActive(nextMissingWall(savedOutlines) || DEFAULT_WALL_KEY);
-        setStep('result');
+        setStep('walls');
+        return;
+      }
+      if (capture.stage === 'generate') {
+        setActive(nextMissingWall(savedOutlines) || DEFAULT_WALL_KEY);
+        setStep('walls');
         return;
       }
       const suggested = capture.captured_corners?.length
         ? (nextMissingWall(capture.captured_corners) || DEFAULT_WALL_KEY)
         : DEFAULT_WALL_KEY;
       setActive(wallWithMostOutlines(capture.diagnostics?.wall_overlays, suggested));
-      setStep(stageToStep(capture.stage));
+      setStep(targetStep);
     }
   }, [capture, step]);
 
@@ -276,7 +282,7 @@ export default function UploadVenue() {
       ) : (
         <>
           <CaptureStepTracker step={step} captured={captured} calibrated={calibrated}
-            tracedCount={tracedCount} hasResult={!!derived} busy={busy} onPick={setStep} />
+            tracedCount={tracedCount} hasResult={!!derived || error?.kind === 'generate'} busy={busy} onPick={setStep} />
 
           <div className="flex-1 min-h-0">
             {!capture ? (
@@ -296,6 +302,7 @@ export default function UploadVenue() {
                   <CaptureScale projectId={id} capture={capture} active={active}
                     references={references} onPick={setActive}
                     onConfirmed={(next) => { setCapture(next); setResult(null); setStep('walls'); }}
+                    onContinueToWalls={() => setStep('walls')}
                     onGenerate={generate}
                     onBackToPhotos={() => setStep('photos')} />
                 )}
@@ -330,7 +337,7 @@ function CaptureStepTracker({ step, captured, calibrated, tracedCount, hasResult
     <nav aria-label="Capture steps"
       className="flex w-full shrink-0 items-center gap-2 sm:gap-3">
       {STEPS.map((s, i) => {
-        const can = stepAvailable(s.id, { capturedCount: captured.length, calibrated });
+        const can = stepAvailable(s.id, { capturedCount: captured.length, calibrated, hasResult });
         const done = stepDone(s.id, { capturedCount: captured.length, calibrated, tracedCount, hasResult });
         const current = step === s.id;
         const filled = current || done;

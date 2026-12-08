@@ -26,8 +26,9 @@ describe('captureFlow', () => {
     expect(stepAvailable('scale', { capturedCount: 4 })).toBe(true);
     expect(stepAvailable('walls', { calibrated: false })).toBe(false);
     expect(stepAvailable('walls', { calibrated: true })).toBe(true);
-    expect(stepAvailable('result', { calibrated: false })).toBe(false);
-    expect(stepAvailable('result', { calibrated: true })).toBe(true);
+    expect(stepAvailable('result', { calibrated: false, hasResult: false })).toBe(false);
+    expect(stepAvailable('result', { calibrated: true, hasResult: false })).toBe(false);
+    expect(stepAvailable('result', { calibrated: true, hasResult: true })).toBe(true);
   });
 
   it('marks steps done from capture state', () => {

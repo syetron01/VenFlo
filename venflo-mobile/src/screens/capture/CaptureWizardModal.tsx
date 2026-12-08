@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactElement, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -32,7 +32,6 @@ import {
   IconDocument,
   IconRefresh,
   IconSpark,
-  IconWarning,
   IconX,
 } from '../../components/icons/Icons';
 import { useTheme } from '../../theme/ThemeProvider';
@@ -53,7 +52,6 @@ const LENGTH_PRESETS = [
 
 type WizardStep = 'calibrate' | 'walls' | 'recover' | 'preview';
 type CalibrateMode = 'ai' | 'manual';
-type PreviewTab = 'plan' | 'overlays';
 
 function candidateToLinePoints(candidate?: CaptureCalibrationCandidate | null): PointNorm[] {
   const poly = candidate?.polygon;
@@ -204,8 +202,6 @@ export default function CaptureWizardModal({
 
   // Generated floor plan preview & 422 recovery state
   const [generated, setGenerated] = useState<CaptureGenerateResponse | null>(null);
-  const [previewTab, setPreviewTab] = useState<PreviewTab>('plan');
-  const [previewOverlayCorner, setPreviewOverlayCorner] = useState<CaptureCornerKey>('Back-Right');
   const [genError, setGenError] = useState<ParsedGenerateError | null>(null);
   const [manualDimsInput, setManualDimsInput] = useState<{ width?: string; depth?: string }>({});
   const [recoverCorner, setRecoverCorner] = useState<CaptureCornerKey>('Back-Right');
@@ -218,7 +214,6 @@ export default function CaptureWizardModal({
   const [wallRefPoints, setWallRefPoints] = useState<PointNorm[]>([]);
   const [savingTrace, setSavingTrace] = useState(false);
   const [recoverStageBox, setRecoverStageBox] = useState({ w: 0, h: 0 });
-  const [previewStageBox, setPreviewStageBox] = useState({ w: 0, h: 0 });
   const [logStatus, setLogStatus] = useState<'idle' | 'sending' | 'sent' | 'err'>('idle');
 
   const handleSendLogs = async () => {
@@ -345,7 +340,6 @@ export default function CaptureWizardModal({
     setTracingMode(false);
     setWallPoints([]);
     setWallRefPoints([]);
-    setPreviewTab('plan');
     if (mode === 'photos') {
       setStep('calibrate');
       runDetect(projectId);
@@ -574,7 +568,6 @@ export default function CaptureWizardModal({
       const result = await captureApi.generate(projectId, undefined, setProgress);
       setGenerated(result);
       setGenError(null);
-      setPreviewTab('plan');
       if (result.capture) onSessionUpdate(result.capture);
       setStep('preview');
       triggerSuccessHaptic();
@@ -606,7 +599,6 @@ export default function CaptureWizardModal({
       const result = await captureApi.generate(projectId, dimensions, setProgress);
       setGenerated(result);
       setGenError(null);
-      setPreviewTab('plan');
       if (result.capture) onSessionUpdate(result.capture);
       setStep('preview');
       triggerSuccessHaptic();
@@ -650,14 +642,6 @@ export default function CaptureWizardModal({
   const recoverRenderedRect = useMemo(
     () => fitRect(recoverStageBox.w, recoverStageBox.h, recoverImgW, recoverImgH),
     [recoverStageBox.w, recoverStageBox.h, recoverImgW, recoverImgH]
-  );
-
-  const previewOverlaySlot = session?.photos?.[previewOverlayCorner];
-  const previewOverlayImgW = previewOverlaySlot?.quality?.width || 1920;
-  const previewOverlayImgH = previewOverlaySlot?.quality?.height || 1440;
-  const previewOverlayRect = useMemo(
-    () => fitRect(previewStageBox.w, previewStageBox.h, previewOverlayImgW, previewOverlayImgH),
-    [previewStageBox.w, previewStageBox.h, previewOverlayImgW, previewOverlayImgH]
   );
 
   const handleRecoverPhotoTap = (e: GestureResponderEvent) => {
@@ -1852,193 +1836,134 @@ export default function CaptureWizardModal({
               </View>
             </View>
           ) : (
-            /* Step 2 (or Blueprint mode): Preview & Apply */
+            /* Step 4 (or Blueprint mode): Venue Snapshot & Apply */
             <View className={isLandscape ? 'flex-1 flex-row' : 'flex-1'}>
-              {/* Left: 2D SVG Floor Plan Preview or Wall Detections */}
+              {/* Left: 2D Architectural Floor Plan Snapshot */}
               <View className="flex-1 bg-black/50 p-3">
-                {mode === 'photos' && session?.diagnostics?.wall_overlays ? (
-                  <View className="mb-2 flex-row items-center justify-between gap-2">
-                    <View className="flex-row rounded-lg p-0.5" style={{ backgroundColor: 'rgba(255,255,255,0.1)' }}>
-                      {(
-                        [
-                          { id: 'plan' as const, label: 'Floor Plan' },
-                          { id: 'overlays' as const, label: 'Wall Outlines' },
-                        ] as const
-                      ).map((tab) => (
-                        <Pressable
-                          key={tab.id}
-                          onPress={() => setPreviewTab(tab.id)}
-                          className="rounded-md px-2.5 py-1"
-                          style={{ backgroundColor: previewTab === tab.id ? '#FFFFFF' : 'transparent' }}
-                        >
-                          <AppText
-                            variant="body-semibold"
-                            className="text-[10.5px]"
-                            style={{ color: previewTab === tab.id ? palette.blue : '#FFFFFF' }}
-                          >
-                            {tab.label}
-                          </AppText>
-                        </Pressable>
-                      ))}
-                    </View>
-                    {previewTab === 'overlays' ? (
-                      <View className="flex-row gap-1">
-                        {CAPTURE_WALLS.map((tab) => (
-                          <Pressable
-                            key={tab.key}
-                            onPress={() => setPreviewOverlayCorner(tab.key)}
-                            className="rounded-full px-2 py-0.5"
-                            style={{
-                              backgroundColor:
-                                previewOverlayCorner === tab.key ? '#FFFFFF' : 'rgba(255,255,255,0.12)',
-                            }}
-                          >
-                            <AppText
-                              variant="body-semibold"
-                              className="text-[10px]"
-                              style={{ color: previewOverlayCorner === tab.key ? palette.blue : '#FFFFFF' }}
-                            >
-                              {tab.shortLabel}
-                            </AppText>
-                          </Pressable>
-                        ))}
-                      </View>
-                    ) : null}
-                  </View>
-                ) : null}
-
-                {previewTab === 'overlays' && mode === 'photos' && session?.diagnostics?.wall_overlays ? (
-                  <View
-                    onLayout={(e) => {
-                      const { width: w, height: h } = e.nativeEvent.layout;
-                      setPreviewStageBox({ w, h });
-                    }}
-                    className="flex-1 overflow-hidden rounded-xl bg-black"
-                  >
-                    {imageSourceForCorner(previewOverlayCorner) ? (
-                      <Image
-                        source={imageSourceForCorner(previewOverlayCorner)!}
-                        style={StyleSheet.absoluteFill}
-                        resizeMode="contain"
-                      />
-                    ) : null}
-                    {previewOverlayRect.w > 0 && previewOverlayRect.h > 0 ? (
-                      <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
-                        {(session.diagnostics.wall_overlays[previewOverlayCorner] || []).map((ov, idx) => {
-                          const color = ov.position === 'center' ? '#38A5FF' : '#41E391';
-                          return (
-                            <Polygon
-                              key={`pov-${idx}`}
-                              points={ov.points
-                                .map(
-                                  ([px, py]) =>
-                                    `${previewOverlayRect.x + px * previewOverlayRect.w},${
-                                      previewOverlayRect.y + py * previewOverlayRect.h
-                                    }`
-                                )
-                                .join(' ')}
-                              fill={ov.position === 'center' ? 'rgba(56,165,255,0.24)' : 'rgba(65,227,145,0.22)'}
-                              stroke={color}
-                              strokeWidth={2}
-                              strokeDasharray={ov.source === 'planner' ? '6,4' : undefined}
+                <View className="flex-1 items-center justify-center rounded-xl bg-white p-2">
+                  {previewW > 0 && previewH > 0 ? (
+                    <Svg width="100%" height="100%" viewBox="0 0 320 220">
+                      {(() => {
+                        const pad = 34;
+                        const maxW = 320 - pad * 2;
+                        const maxH = 220 - pad * 2;
+                        const scale = Math.min(maxW / previewW, maxH / previewH);
+                        const rw = previewW * scale;
+                        const rh = previewH * scale;
+                        const rx = (320 - rw) / 2;
+                        const ry = (220 - rh) / 2;
+                        const gridLines: ReactElement[] = [];
+                        const startCol = -Math.ceil(rx / scale);
+                        const endCol = Math.ceil((320 - rx) / scale);
+                        for (let c = startCol; c <= endCol; c += 1) {
+                          const x = rx + c * scale;
+                          gridLines.push(
+                            <Line
+                              key={`gx-${c}`}
+                              x1={x}
+                              y1={0}
+                              x2={x}
+                              y2={220}
+                              stroke="#E5E7EB"
+                              strokeWidth={0.8}
                             />
                           );
-                        })}
-                      </Svg>
-                    ) : null}
-                  </View>
-                ) : (
-                  <View className="flex-1 items-center justify-center p-1">
-                    {previewW > 0 && previewH > 0 ? (
-                  <Svg width="100%" height="100%" viewBox="0 0 320 220">
-                    {(() => {
-                      const pad = 34;
-                      const maxW = 320 - pad * 2;
-                      const maxH = 220 - pad * 2;
-                      const scale = Math.min(maxW / previewW, maxH / previewH);
-                      const rw = previewW * scale;
-                      const rh = previewH * scale;
-                      const rx = (320 - rw) / 2;
-                      const ry = (220 - rh) / 2;
-                      return (
-                        <>
-                          <Rect
-                            x={rx}
-                            y={ry}
-                            width={rw}
-                            height={rh}
-                            fill="rgba(56,189,248,0.12)"
-                            stroke="#38BDF8"
-                            strokeWidth={2.5}
-                            rx={3}
-                          />
-                          {(generated?.doors || []).map((door, idx) => {
-                            if (door.position == null || door.width == null || !door.wall) return null;
-                            const horizontal = door.wall === 'top' || door.wall === 'bottom';
-                            const doorScale = horizontal ? rw / previewW : rh / previewH;
-                            const offset = door.position * doorScale;
-                            const half = (door.width * doorScale) / 2;
-                            const cx = horizontal ? rx + offset : door.wall === 'left' ? rx : rx + rw;
-                            const cy = horizontal ? (door.wall === 'top' ? ry : ry + rh) : ry + offset;
-                            const dx = horizontal ? half : 0;
-                            const dy = horizontal ? 0 : half;
-                            return (
-                              <Line
-                                key={door.id || `door-${idx}`}
-                                x1={cx - dx}
-                                y1={cy - dy}
-                                x2={cx + dx}
-                                y2={cy + dy}
-                                stroke="#F59E0B"
-                                strokeWidth={4.5}
-                                strokeLinecap="round"
-                              />
-                            );
-                          })}
-                          <SvgText
-                            x={rx + rw / 2}
-                            y={ry - 10}
-                            fill="#E2E8F0"
-                            fontSize={12}
-                            fontWeight="600"
-                            textAnchor="middle"
-                          >
-                            {previewW.toFixed(2)} m
-                          </SvgText>
-                          <SvgText
-                            x={rx + rw + 10}
-                            y={ry + rh / 2 + 4}
-                            fill="#E2E8F0"
-                            fontSize={12}
-                            fontWeight="600"
-                            textAnchor="start"
-                          >
-                            {previewH.toFixed(2)} m
-                          </SvgText>
-                          <SvgText
-                            x={rx + rw / 2}
-                            y={ry + rh / 2 + 4}
-                            fill="#93C5FD"
-                            fontSize={13}
-                            fontWeight="700"
-                            textAnchor="middle"
-                          >
-                            {previewArea} m²
-                          </SvgText>
-                        </>
-                      );
-                    })()}
-                  </Svg>
-                ) : (
-                  <View className="items-center">
-                    <IconCheck size={34} color="#4ADE80" />
-                    <AppText variant="body-semibold" className="mt-2 text-[14px] text-white">
-                      {mode === 'blueprint' ? 'Blueprint geometry traced' : 'Floor plan ready'}
-                    </AppText>
-                  </View>
-                )}
-                  </View>
-                )}
+                        }
+                        const startRow = -Math.ceil(ry / scale);
+                        const endRow = Math.ceil((220 - ry) / scale);
+                        for (let r = startRow; r <= endRow; r += 1) {
+                          const y = ry + r * scale;
+                          gridLines.push(
+                            <Line
+                              key={`gy-${r}`}
+                              x1={0}
+                              y1={y}
+                              x2={320}
+                              y2={y}
+                              stroke="#E5E7EB"
+                              strokeWidth={0.8}
+                            />
+                          );
+                        }
+                        return (
+                          <>
+                            {gridLines}
+                            <Rect
+                              x={rx}
+                              y={ry}
+                              width={rw}
+                              height={rh}
+                              fill="#FFFFFF"
+                              stroke="#1E293B"
+                              strokeWidth={2.5}
+                              rx={2}
+                            />
+                            {(generated?.doors || []).map((door, idx) => {
+                              if (door.position == null || door.width == null || !door.wall) return null;
+                              const horizontal = door.wall === 'top' || door.wall === 'bottom';
+                              const doorScale = horizontal ? rw / previewW : rh / previewH;
+                              const offset = door.position * doorScale;
+                              const half = (door.width * doorScale) / 2;
+                              const cx = horizontal ? rx + offset : door.wall === 'left' ? rx : rx + rw;
+                              const cy = horizontal ? (door.wall === 'top' ? ry : ry + rh) : ry + offset;
+                              const dx = horizontal ? half : 0;
+                              const dy = horizontal ? 0 : half;
+                              return (
+                                <Line
+                                  key={door.id || `door-${idx}`}
+                                  x1={cx - dx}
+                                  y1={cy - dy}
+                                  x2={cx + dx}
+                                  y2={cy + dy}
+                                  stroke="#2563EB"
+                                  strokeWidth={3.5}
+                                  strokeLinecap="round"
+                                />
+                              );
+                            })}
+                            <SvgText
+                              x={rx + rw / 2}
+                              y={ry - 10}
+                              fill="#1D4ED8"
+                              fontSize={12}
+                              fontWeight="700"
+                              textAnchor="middle"
+                            >
+                              {previewW.toFixed(2)} m
+                            </SvgText>
+                            <SvgText
+                              x={rx + rw + 8}
+                              y={ry + rh / 2 + 4}
+                              fill="#1D4ED8"
+                              fontSize={12}
+                              fontWeight="700"
+                              textAnchor="start"
+                            >
+                              {previewH.toFixed(2)} m
+                            </SvgText>
+                            <SvgText
+                              x={rx + rw / 2}
+                              y={ry + rh / 2 + 4}
+                              fill="#475569"
+                              fontSize={12}
+                              fontWeight="600"
+                              textAnchor="middle"
+                            >
+                              {previewArea} m²
+                            </SvgText>
+                          </>
+                        );
+                      })()}
+                    </Svg>
+                  ) : (
+                    <View className="items-center">
+                      <IconCheck size={34} color="#16A34A" />
+                      <AppText variant="body-semibold" className="mt-2 text-[14px]" style={{ color: '#0F172A' }}>
+                        {mode === 'blueprint' ? 'Blueprint geometry traced' : 'Floor plan ready'}
+                      </AppText>
+                    </View>
+                  )}
+                </View>
               </View>
 
               {/* Right: Summary & Apply Actions */}
@@ -2049,70 +1974,19 @@ export default function CaptureWizardModal({
                 <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
                   <View className="rounded-xl p-3" style={{ backgroundColor: 'rgba(255,255,255,0.07)' }}>
                     <AppText className="text-[11px]" style={{ color: 'rgba(255,255,255,0.62)' }}>
-                      Derived Venue Dimensions
+                      Venue snapshot
                     </AppText>
                     <AppText variant="display-semibold" className="mt-1 text-[17px] text-white">
                       {previewW > 0 && previewH > 0
-                        ? `${previewW.toFixed(2)} m × ${previewH.toFixed(2)} m`
+                        ? `${previewW.toFixed(2)} × ${previewH.toFixed(2)} m`
                         : 'Traced Geometry'}
                     </AppText>
-                    <AppText className="mt-0.5 text-[11.5px]" style={{ color: 'rgba(255,255,255,0.72)' }}>
-                      {previewArea ? `${previewArea} m²` : ''}
-                      {generated?.confidence ? ` · ${generated.confidence} confidence` : ''}
-                      {generated?.doors?.length ? ` · ${generated.doors.length} door(s)` : ''}
-                    </AppText>
+                    {previewArea ? (
+                      <AppText className="mt-0.5 text-[11.5px]" style={{ color: 'rgba(255,255,255,0.72)' }}>
+                        {previewArea} m²
+                      </AppText>
+                    ) : null}
                   </View>
-
-                  {generated?.warnings?.length ? (
-                    <View className="gap-1.5 rounded-xl p-2.5" style={{ backgroundColor: 'rgba(217,119,6,0.2)' }}>
-                      {generated.warnings.map((w, idx) => (
-                        <View key={`warn-${idx}`} className="flex-row items-start gap-1.5">
-                          <IconWarning size={13} color="#FDE68A" />
-                          <AppText className="flex-1 text-[11px] leading-4" style={{ color: '#FEF3C7' }}>
-                            {w}
-                          </AppText>
-                        </View>
-                      ))}
-                    </View>
-                  ) : null}
-
-                  {generated?.door_review_walls?.length ? (
-                    <View className="flex-row items-start gap-1.5 rounded-xl p-2.5" style={{ backgroundColor: 'rgba(56,189,248,0.16)' }}>
-                      <IconAlertCircle size={13} color="#93C5FD" />
-                      <AppText className="flex-1 text-[11px] leading-4" style={{ color: '#E0F2FE' }}>
-                        Check door positions on {generated.door_review_walls.join(', ')} wall(s) in the floor plan editor.
-                      </AppText>
-                    </View>
-                  ) : null}
-
-                  {generated?.measurements?.length ? (
-                    <View className="gap-1.5 rounded-xl p-2.5" style={{ backgroundColor: 'rgba(255,255,255,0.06)' }}>
-                      <AppText variant="body-semibold" className="text-[11px] text-white">
-                        Wall Measurements
-                      </AppText>
-                      {generated.measurements.map((m, idx) => {
-                        const used = m.orientation === 'facing' || m.perspective_corrected;
-                        return (
-                          <View key={`m-${idx}`} className="flex-row items-center justify-between gap-2">
-                            <AppText className="flex-1 text-[10.5px] capitalize" style={{ color: 'rgba(255,255,255,0.78)' }}>
-                              {m.label} ({wallShortLabel(m.corner)})
-                              {!used ? (m.clipped?.length ? ' · Cut off' : ' · Oblique') : ''}
-                            </AppText>
-                            <AppText
-                              variant="body-semibold"
-                              className="text-[10.5px]"
-                              style={{
-                                color: used ? '#FFFFFF' : 'rgba(255,255,255,0.42)',
-                                textDecorationLine: used ? 'none' : 'line-through',
-                              }}
-                            >
-                              {m.metres} m
-                            </AppText>
-                          </View>
-                        );
-                      })}
-                    </View>
-                  ) : null}
 
                   {error ? (
                     <View className="flex-row items-start gap-1.5 rounded-xl p-2.5" style={{ backgroundColor: 'rgba(220,38,38,0.25)' }}>
@@ -2128,16 +2002,19 @@ export default function CaptureWizardModal({
                   <Pressable
                     onPress={handleApply}
                     disabled={applying || generating}
-                    className="h-11 flex-row items-center justify-center gap-2 rounded-xl bg-white"
-                    style={{ opacity: applying || generating ? 0.55 : 1 }}
+                    className="h-11 flex-row items-center justify-center gap-2 rounded-xl"
+                    style={{
+                      backgroundColor: palette.blue,
+                      opacity: applying || generating ? 0.55 : 1,
+                    }}
                   >
                     {applying ? (
-                      <ActivityIndicator size="small" color={palette.blue} />
+                      <ActivityIndicator size="small" color="#FFFFFF" />
                     ) : (
-                      <IconCheck size={15} color={palette.blue} />
+                      <IconCheck size={15} color="#FFFFFF" />
                     )}
-                    <AppText variant="body-semibold" className="text-[13px]" style={{ color: palette.blue }}>
-                      {applying ? 'Applying…' : 'Apply & Open Floor Plan'}
+                    <AppText variant="body-semibold" className="text-[13px] text-white">
+                      {applying ? 'Opening editor…' : 'Proceed to Layout Editor'}
                     </AppText>
                   </Pressable>
 

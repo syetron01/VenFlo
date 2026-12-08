@@ -415,6 +415,125 @@ function OrderSummary({ plan, methodLabel, breakdown = false, monthlyCentavos = 
   );
 }
 
+const USAGE_ROWS = [
+  ['ai_tokens', 'AI tokens'],
+  ['venue_captures', 'AI venue captures'],
+  ['blueprint_generations', 'AI blueprint generations'],
+  ['auto_fix_runs', 'Heuristic Auto-Fix & Auto-Arrange runs'],
+  ['simulations', 'Crowd simulations & 2D heatmaps'],
+  ['pdf_exports', 'RA 9514 PDF & CSV exports'],
+];
+
+/* One selectable plan card. The whole card is the control, so a click or
+   Space/Enter anywhere on it selects the plan. */
+function PlanCard({ plan, selected, onSelect }) {
+  const isAnnual = plan.billing_cycle === 'annual';
+  const isFree = plan.tier === 'free';
+  const features = isFree
+    ? FREE_PLAN.features
+    : isAnnual
+      ? [...CORE_FEATURES, ...ANNUAL_EXTRAS]
+      : CORE_FEATURES;
+  const usage = USAGE_ROWS
+    .map(([key, label]) => {
+      const quota = plan.monthly_quotas?.[key];
+      return quota ? { label, value: `${Number(quota.limit).toLocaleString()} ${quota.unit}` } : null;
+    })
+    .filter(Boolean);
+  const cadence = isAnnual ? '/ year' : isFree ? '/ forever' : '/ month';
+  const note = isFree
+    ? 'Free forever'
+    : isAnnual
+      ? `Billed once a year at ${formatPeso(plan.amount_centavos)}`
+      : 'Billed monthly';
+  const pitch = PLAN_PITCH[plan.billing_cycle] || plan.description || '';
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      aria-pressed={selected}
+      aria-label={`${plan.name} plan`}
+      onClick={onSelect}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onSelect();
+        }
+      }}
+      className={`flex h-full cursor-pointer flex-col rounded-md p-5 text-left transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-accent ${
+        selected
+          ? 'bg-venflo-blue text-white'
+          : 'bg-white text-venflo-gray-900 ring-1 ring-venflo-border hover:bg-venflo-bg'
+      }`}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className={`text-[16px] font-bold ${selected ? 'text-white' : 'text-venflo-gray-900'}`}>
+          {plan.name}
+        </span>
+        {plan.badge && (
+          <span className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] ${
+            selected ? 'bg-white/15 text-white' : 'bg-venflo-accent-light text-[#9A5B00]'
+          }`}>
+            {plan.badge}
+          </span>
+        )}
+      </div>
+
+      <p className={`mt-1 text-[12px] ${selected ? 'text-white/75' : 'text-venflo-text-soft'}`}>
+        {pitch}
+      </p>
+
+      <div className="mt-3 flex flex-wrap items-baseline gap-x-2">
+        <span className={`text-[28px] font-extrabold leading-none tabular-nums ${selected ? 'text-white' : 'text-venflo-gray-900'}`}>
+          {formatPeso(plan.amount_centavos)}
+        </span>
+        <span className={`text-[12px] ${selected ? 'text-white/70' : 'text-venflo-text-soft'}`}>{cadence}</span>
+      </div>
+      <p className={`mt-1 text-[11px] ${selected ? 'text-white/65' : 'text-venflo-text-soft'}`}>{note}</p>
+
+      <div className="mt-3">
+        <span
+          aria-hidden="true"
+          className={`flex h-5 w-5 items-center justify-center rounded-full border-2 ${
+            selected ? 'border-white bg-white' : 'border-venflo-gray-300'
+          }`}
+        >
+          {selected && <span className="h-2.5 w-2.5 rounded-full bg-venflo-blue" />}
+        </span>
+      </div>
+
+      <p className={`mt-5 text-[10px] font-bold uppercase tracking-[0.12em] ${selected ? 'text-white/60' : 'text-venflo-text-soft'}`}>
+        Features
+      </p>
+      <ul className="mt-2 space-y-1.5">
+        {features.map((feature) => (
+          <li key={feature} className={`flex items-start gap-2 text-[12px] leading-snug ${selected ? 'text-white/90' : 'text-venflo-gray-700'}`}>
+            <IconCheck size={13} className={`mt-0.5 flex-shrink-0 ${selected ? 'text-venflo-green-tint' : 'text-venflo-green'}`} />
+            <span>{feature}</span>
+          </li>
+        ))}
+      </ul>
+
+      {usage.length > 0 && (
+        <div className={`mt-auto rounded-md p-3 ${selected ? 'bg-white/10' : 'bg-venflo-bg'}`}>
+          <p className={`text-[10px] font-bold uppercase tracking-[0.12em] ${selected ? 'text-white/60' : 'text-venflo-text-soft'}`}>
+            Monthly usage
+          </p>
+          <ul className="mt-2 space-y-1">
+            {usage.map((row) => (
+              <li key={row.label} className={`flex items-baseline justify-between gap-2 text-[11.5px] ${selected ? 'text-white/85' : 'text-venflo-gray-700'}`}>
+                <span>{row.label}</span>
+                <span className="shrink-0 text-right font-semibold tabular-nums">{row.value}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function BillingCheckout() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -483,9 +602,10 @@ export default function BillingCheckout() {
     loadPlans();
   }, [loadPlans]);
 
+  const planOptions = useMemo(() => [FREE_PLAN, ...plans], [plans]);
   const selectedPlan = useMemo(
-    () => plans.find((p) => p.id === selectedPlanId) || plans[0],
-    [plans, selectedPlanId]
+    () => planOptions.find((p) => p.id === selectedPlanId) || plans[0] || planOptions[0],
+    [planOptions, plans, selectedPlanId]
   );
 
   /* Every figure on the plan cards is derived from the configured prices. */
@@ -548,7 +668,8 @@ export default function BillingCheckout() {
 
   const handleStartCheckout = async (e) => {
     e.preventDefault();
-    if (!selectedPlan) return;
+    // Free is a comparison option, not a checkout target.
+    if (!selectedPlan || selectedPlan.tier === 'free') return;
     setBanner(null);
     setPaidReceipt(null);
     setFailedResult(null);
@@ -675,7 +796,7 @@ export default function BillingCheckout() {
         className={
           hasSummary
             ? 'grid grid-cols-1 items-start gap-6 lg:grid-cols-[2fr_1fr]'
-            : 'mx-auto w-full max-w-[880px]'
+            : 'w-full'
         }
       >
         {/* Both columns start at the same top edge, so the Order Summary card's
@@ -690,237 +811,38 @@ export default function BillingCheckout() {
               </div>
 
               <div
-                role="radiogroup"
+                role="group"
                 aria-labelledby="choose-cycle-title"
-                className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2"
+                className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-3"
               >
-                {/* Free is shown as a plan option with its full details; it is not
-                    a checkout target, so it is a plain card rather than a radio. */}
-                <div className="relative flex h-full flex-col overflow-hidden rounded-[20px] border-2 border-venflo-border bg-white p-6 text-left">
-                  <div className="flex items-start justify-between gap-3">
-                    <span className="text-[15px] font-bold text-venflo-gray-900">{FREE_PLAN.name}</span>
-                    <span className="rounded-full bg-venflo-green-tint px-2.5 py-0.5 text-[10.5px] font-bold text-venflo-green ring-1 ring-venflo-green/20">
-                      {FREE_PLAN.badge}
-                    </span>
-                  </div>
-                  <p className="mt-1.5 min-h-[18px] text-[12px] text-venflo-text-soft">{FREE_PLAN.description}</p>
-                  <div className="mt-4 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                    <span className="text-[32px] font-extrabold leading-none tracking-tight tabular-nums text-venflo-gray-900">
-                      {formatPeso(0)}
-                    </span>
-                    <span className="text-[13px] text-venflo-text-soft">/ forever</span>
-                  </div>
-                  <div aria-hidden="true" className="mt-4 border-t border-venflo-border" />
-                  <p className="mt-4 text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
-                    What&rsquo;s included
-                  </p>
-                  <ul className="mt-2.5 space-y-2">
-                    {FREE_PLAN.features.map((feat) => (
-                      <li key={feat} className="flex items-start gap-2 text-[12px] leading-snug text-venflo-gray-700">
-                        <IconCheck size={13} className="mt-0.5 flex-shrink-0 text-venflo-green" />
-                        <span>{feat}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="mt-4 rounded-xl bg-venflo-bg p-3">
-                    <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">Monthly limits</p>
-                    <p className="mt-1.5 text-[11.5px] leading-snug text-venflo-text-soft">
-                      No AI tokens or Premium quotas are included on Free — AI features are Premium-only.
-                    </p>
-                  </div>
-                </div>
-
-                {plans.map((plan) => {
-                  const selected = plan.id === selectedPlanId;
-                  const isAnnual = plan.billing_cycle === 'annual';
-                  const perMonthCentavos = Math.round(
-                    plan.amount_centavos / (isAnnual ? 12 : 1)
-                  );
-                  const savingCentavos =
-                    isAnnual && monthlyCentavos != null
-                      ? monthlyCentavos * 12 - plan.amount_centavos
-                      : 0;
-
-                  return (
-                    <button
-                      key={plan.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      onClick={() => setSelectedPlanId(plan.id)}
-                      className={`relative isolate flex h-full flex-col overflow-hidden rounded-[20px] border-2 p-6 text-left ${MOTION} focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-accent focus-visible:ring-offset-2 ${
-                        selected
-                          ? 'border-venflo-accent'
-                          : 'border-venflo-border bg-white hover:-translate-y-0.5 hover:border-venflo-blue/40 hover:shadow-[0_16px_32px_-22px_rgba(15,40,100,0.55)]'
-                      }`}
-                    >
-                      {/* Navy fill + gold glow fade in rather than swapping in. */}
-                      <span
-                        aria-hidden="true"
-                        className={`pointer-events-none absolute inset-0 ${MOTION} ${
-                          selected ? 'opacity-100' : 'opacity-0'
-                        }`}
-                        style={{ backgroundImage: NAVY_GRADIENT }}
-                      />
-
-                      <div className="relative">
-                        <div className="flex items-start justify-between gap-3">
-                          <span
-                            className={`text-[15px] font-bold ${MOTION} ${
-                              selected ? 'text-white' : 'text-venflo-gray-900'
-                            }`}
-                          >
-                            {plan.name}
-                          </span>
-                          <span className="flex flex-shrink-0 items-center gap-2">
-                            {plan.badge && (
-                              <span
-                                className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-bold ${MOTION} ${
-                                  selected
-                                    ? 'bg-venflo-accent text-venflo-blue-dark'
-                                    : 'bg-venflo-accent-light text-[#9A5B00]'
-                                }`}
-                              >
-                                {plan.badge}
-                              </span>
-                            )}
-                            <span
-                              aria-hidden="true"
-                              className={`flex h-5 w-5 items-center justify-center rounded-full border-2 ${MOTION} ${
-                                selected
-                                  ? 'border-venflo-accent bg-venflo-accent'
-                                  : 'border-venflo-gray-300 bg-white'
-                              }`}
-                            >
-                              <span
-                                className={`h-2 w-2 rounded-full bg-white ${MOTION} ${
-                                  selected ? 'scale-100 opacity-100' : 'scale-0 opacity-0'
-                                }`}
-                              />
-                            </span>
-                          </span>
-                        </div>
-
-                        <p
-                          className={`mt-1.5 min-h-[18px] text-[12px] ${MOTION} ${
-                            selected ? 'text-white/75' : 'text-venflo-text-soft'
-                          }`}
-                        >
-                          {PLAN_PITCH[plan.billing_cycle] || ''}
-                        </p>
-
-                        <div className="mt-4 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                          <span
-                            className={`text-[32px] font-extrabold leading-none tracking-tight tabular-nums ${MOTION} ${
-                              selected ? 'text-white' : 'text-venflo-gray-900'
-                            }`}
-                          >
-                            {formatPeso(plan.amount_centavos)}
-                          </span>
-                          <span className={`text-[13px] ${MOTION} ${selected ? 'text-white/70' : 'text-venflo-text-soft'}`}>
-                            / {isAnnual ? 'year' : 'month'}
-                          </span>
-                        </div>
-
-                        <p className={`mt-1 text-[12px] ${MOTION} ${selected ? 'text-white/70' : 'text-venflo-text-soft'}`}>
-                          {isAnnual
-                            ? `Billed once a year at ${formatPeso(plan.amount_centavos)}`
-                            : 'Billed monthly'}
-                        </p>
-
-                        <div className="mt-3 flex min-h-[26px] flex-wrap items-center gap-2">
-                          <span
-                            className={`inline-flex items-center rounded-full px-2.5 py-1 font-mono text-[10.5px] font-semibold tabular-nums ${MOTION} ${
-                              selected
-                                ? 'bg-white/15 text-white'
-                                : 'bg-venflo-bg text-venflo-gray-700'
-                            }`}
-                          >
-                            {formatPeso(perMonthCentavos)} / month
-                          </span>
-                          {isAnnual && savingCentavos > 0 && (
-                            <span
-                              className={`inline-flex items-center rounded-full px-2.5 py-1 font-mono text-[10.5px] font-bold tabular-nums ${MOTION} ${
-                                selected
-                                  ? 'bg-venflo-accent text-venflo-blue-dark'
-                                  : 'bg-venflo-accent-light text-[#9A5B00]'
-                              }`}
-                            >
-                              You save {formatPeso(savingCentavos)}
-                            </span>
-                          )}
-                        </div>
-
-                        <div
-                          aria-hidden="true"
-                          className={`mt-4 border-t ${MOTION} ${selected ? 'border-white/15' : 'border-venflo-border'}`}
-                        />
-
-                        <p
-                          className={`mt-4 text-[10px] font-semibold uppercase tracking-[0.12em] ${MOTION} ${
-                            selected ? 'text-white/60' : 'text-venflo-text-soft'
-                          }`}
-                        >
-                          What&rsquo;s included
-                        </p>
-                        <ul className="mt-2.5 space-y-2">
-                          {(Array.isArray(plan.features) && plan.features.length ? plan.features : CORE_FEATURES).map((feat) => (
-                            <li
-                              key={feat}
-                              className={`flex items-start gap-2 text-[12px] leading-snug ${MOTION} ${
-                                selected ? 'text-white/85' : 'text-venflo-gray-700'
-                              }`}
-                            >
-                              <IconCheck
-                                size={13}
-                                className={`mt-0.5 flex-shrink-0 ${selected ? 'text-venflo-green-tint' : 'text-venflo-green'}`}
-                              />
-                              <span>{feat}</span>
-                            </li>
-                          ))}
-                        </ul>
-
-                        {plan.monthly_quotas && Object.keys(plan.monthly_quotas).length > 0 && (
-                          <div className={`mt-4 rounded-xl p-3 ${MOTION} ${selected ? 'bg-white/10' : 'bg-venflo-bg'}`}>
-                            <p
-                              className={`text-[10px] font-semibold uppercase tracking-[0.12em] ${
-                                selected ? 'text-white/60' : 'text-venflo-text-soft'
-                              }`}
-                            >
-                              Monthly limits
-                            </p>
-                            <ul className="mt-2 space-y-1">
-                              {Object.values(plan.monthly_quotas).map((q) => (
-                                <li
-                                  key={q.label}
-                                  className={`flex items-baseline justify-between gap-2 text-[11.5px] ${
-                                    selected ? 'text-white/85' : 'text-venflo-gray-700'
-                                  }`}
-                                >
-                                  <span>{q.label}</span>
-                                  <span className="font-semibold tabular-nums">
-                                    {Number(q.limit).toLocaleString()} {q.unit}
-                                  </span>
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
+                {planOptions.map((plan) => (
+                  <PlanCard
+                    key={plan.id}
+                    plan={plan}
+                    selected={plan.id === selectedPlanId}
+                    onSelect={() => setSelectedPlanId(plan.id)}
+                  />
+                ))}
               </div>
 
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => setStep(2)}
-                  className={`${BTN_PRIMARY} px-7 py-3.5 text-[13.5px]`}
-                >
-                  Continue to Payment →
-                </button>
+              <div className="sticky bottom-0 z-20 mt-4 border-t border-venflo-border bg-white/95 py-3 backdrop-blur">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="min-w-0 text-[12.5px] text-venflo-text-soft">
+                    Selected:{' '}
+                    <span className="font-semibold text-venflo-gray-900">{selectedPlan?.name}</span>
+                    {' \u00b7 '}
+                    <span className="font-semibold text-venflo-gray-900">{formatPeso(selectedPlan?.amount_centavos ?? 0)}</span>
+                    {selectedPlan?.billing_cycle === 'annual' ? ' / year' : selectedPlan?.billing_cycle === 'monthly' ? ' / month' : ' / forever'}
+                  </p>
+                  <button
+                    type="button"
+                    disabled={!selectedPlan || selectedPlan.tier === 'free'}
+                    onClick={() => setStep(2)}
+                    className={`${BTN_PRIMARY} !rounded-md px-7 py-3 text-[13px]`}
+                  >
+                    Continue to Payment →
+                  </button>
+                </div>
               </div>
             </div>
           )}

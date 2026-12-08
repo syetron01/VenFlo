@@ -149,38 +149,36 @@ export default function StatisticsPanel({ project, venueType, isFree, generating
 
         <div aria-hidden="true" className="mt-4 border-t border-white/15" />
 
-        <dl className="mt-4 grid grid-cols-1 gap-x-8 gap-y-4 sm:grid-cols-3">
-          <div>
-            <dt className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-venflo-navy-tint/80">Event date</dt>
-            <dd className="mt-1 text-[13.5px] font-semibold text-white">{project.Proj_EventDate || 'Not scheduled'}</dd>
+        <dl className="mt-4 grid grid-cols-1 gap-y-3">
+          <div className="grid grid-cols-1 items-baseline gap-x-6 gap-y-0.5 sm:grid-cols-[170px_1fr]">
+            <dt className="font-['JetBrains_Mono'] text-[10px] font-bold uppercase tracking-[0.12em] text-venflo-navy-tint">Event date</dt>
+            <dd className="text-[13.5px] font-normal leading-snug text-white/90">{project.Proj_EventDate || 'Not scheduled'}</dd>
           </div>
-          <div>
-            <dt className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-venflo-navy-tint/80">Dimensions</dt>
-            <dd className="mt-1 text-[13.5px] font-semibold text-white">{dimensions(project, venueType)}</dd>
+          <div className="grid grid-cols-1 items-baseline gap-x-6 gap-y-0.5 sm:grid-cols-[170px_1fr]">
+            <dt className="font-['JetBrains_Mono'] text-[10px] font-bold uppercase tracking-[0.12em] text-venflo-navy-tint">Dimensions</dt>
+            <dd className="text-[13.5px] font-normal leading-snug text-white/90">{dimensions(project, venueType)}</dd>
           </div>
-          <div>
-            <dt className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-venflo-navy-tint/80">Occupancy</dt>
-            <dd className="mt-1 text-[13.5px] font-semibold text-white">
+          <div className="grid grid-cols-1 items-baseline gap-x-6 gap-y-0.5 sm:grid-cols-[170px_1fr]">
+            <dt className="font-['JetBrains_Mono'] text-[10px] font-bold uppercase tracking-[0.12em] text-venflo-navy-tint">Occupancy</dt>
+            <dd className="text-[13.5px] font-normal leading-snug text-white/90">
               {project.Proj_Occupancy != null ? `${project.Proj_Occupancy} persons` : 'Not set'}
             </dd>
           </div>
-          <div className="sm:col-span-3">
-            <dt className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-venflo-navy-tint/80">Occupancy Classification</dt>
-            <dd className="mt-1 text-[13.5px] font-semibold text-white">
+          <div className="grid grid-cols-1 items-baseline gap-x-6 gap-y-0.5 sm:grid-cols-[170px_1fr]">
+            <dt className="font-['JetBrains_Mono'] text-[10px] font-bold uppercase tracking-[0.12em] text-venflo-navy-tint">Occupancy Classification</dt>
+            <dd className="text-[13.5px] font-normal leading-snug text-white/90">
               {OCCUPANCY_LABELS[project.Proj_OccupancyClass] || (project.Proj_OccupancyClass ? project.Proj_OccupancyClass : 'Not assessed')}
             </dd>
           </div>
-          <div className="sm:col-span-3 grid grid-cols-1 gap-x-8 gap-y-4 sm:grid-cols-2">
-            <div>
-              <dt className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-venflo-navy-tint/80">Latest version</dt>
-              <dd className="mt-1 text-[13.5px] font-semibold text-white">v{project.Proj_Version}</dd>
-            </div>
-            <div>
-              <dt className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-venflo-navy-tint/80">Last checked</dt>
-              <dd className="mt-1 text-[13.5px] font-semibold text-white">
-                {project.Proj_LastCheckedAt ? formatDate(project.Proj_LastCheckedAt, prefs) : 'Never checked'}
-              </dd>
-            </div>
+          <div className="grid grid-cols-1 items-baseline gap-x-6 gap-y-0.5 sm:grid-cols-[170px_1fr]">
+            <dt className="font-['JetBrains_Mono'] text-[10px] font-bold uppercase tracking-[0.12em] text-venflo-navy-tint">Latest version</dt>
+            <dd className="text-[13.5px] font-normal leading-snug text-white/90">v{project.Proj_Version}</dd>
+          </div>
+          <div className="grid grid-cols-1 items-baseline gap-x-6 gap-y-0.5 sm:grid-cols-[170px_1fr]">
+            <dt className="font-['JetBrains_Mono'] text-[10px] font-bold uppercase tracking-[0.12em] text-venflo-navy-tint">Last checked</dt>
+            <dd className="text-[13.5px] font-normal leading-snug text-white/90">
+              {project.Proj_LastCheckedAt ? formatDate(project.Proj_LastCheckedAt, prefs) : 'Never checked'}
+            </dd>
           </div>
         </dl>
       </section>

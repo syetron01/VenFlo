@@ -463,21 +463,31 @@ function PlanCard({ plan, selected, onSelect }) {
       }}
       className={`flex h-full cursor-pointer flex-col rounded-md p-5 text-left transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-accent ${
         selected
-          ? 'bg-venflo-blue text-white'
+          ? 'bg-venflo-blue text-white ring-2 ring-venflo-accent'
           : 'bg-white text-venflo-gray-900 ring-1 ring-venflo-border hover:bg-venflo-bg'
       }`}
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <span className={`text-[16px] font-bold ${selected ? 'text-white' : 'text-venflo-gray-900'}`}>
-          {plan.name}
-        </span>
-        {plan.badge && (
-          <span className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] ${
-            selected ? 'bg-white/15 text-white' : 'bg-venflo-accent-light text-[#9A5B00]'
-          }`}>
-            {plan.badge}
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className={`text-[16px] font-bold ${selected ? 'text-white' : 'text-venflo-gray-900'}`}>
+            {plan.name}
           </span>
-        )}
+          {plan.badge && (
+            <span className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] ${
+              selected ? 'bg-venflo-accent text-venflo-blue-dark' : 'bg-venflo-accent-light text-[#9A5B00]'
+            }`}>
+              {plan.badge}
+            </span>
+          )}
+        </div>
+        <span
+          aria-hidden="true"
+          className={`flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full border-2 ${
+            selected ? 'border-venflo-accent bg-venflo-accent' : 'border-venflo-gray-300 bg-white'
+          }`}
+        >
+          {selected && <span className="h-2 w-2 rounded-full bg-white" />}
+        </span>
       </div>
 
       <p className={`mt-1 text-[12px] ${selected ? 'text-white/75' : 'text-venflo-text-soft'}`}>
@@ -491,17 +501,6 @@ function PlanCard({ plan, selected, onSelect }) {
         <span className={`text-[12px] ${selected ? 'text-white/70' : 'text-venflo-text-soft'}`}>{cadence}</span>
       </div>
       <p className={`mt-1 text-[11px] ${selected ? 'text-white/65' : 'text-venflo-text-soft'}`}>{note}</p>
-
-      <div className="mt-3">
-        <span
-          aria-hidden="true"
-          className={`flex h-5 w-5 items-center justify-center rounded-full border-2 ${
-            selected ? 'border-white bg-white' : 'border-venflo-gray-300'
-          }`}
-        >
-          {selected && <span className="h-2.5 w-2.5 rounded-full bg-venflo-blue" />}
-        </span>
-      </div>
 
       <p className={`mt-5 text-[10px] font-bold uppercase tracking-[0.12em] ${selected ? 'text-white/60' : 'text-venflo-text-soft'}`}>
         Features

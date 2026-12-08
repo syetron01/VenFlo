@@ -53,7 +53,6 @@ export default function BlueprintTraceAdjuster({
   const [hoveredAssetId, setHoveredAssetId] = useState(null);
   const [showOverlayState] = useState(true);
   const showOverlay = showOverlayProp ?? showOverlayState;
-  void onToggleOverlay;
   const [box, setBox] = useState({ w: 0, h: 0 });
 
   const bounds = getBounds(draft);
@@ -174,15 +173,30 @@ export default function BlueprintTraceAdjuster({
             Drag any teal corner point or purple asset directly on your photo to adjust before opening the editor.
           </p>
         </div>
-        {dirty && (
-          <button
-            type="button"
-            onClick={onReset}
-            className="rounded-full border border-venflo-border px-3 py-1.5 text-xs font-semibold text-venflo-text hover:bg-venflo-gray-50"
-          >
-            Reset adjustments
-          </button>
-        )}
+        <div className="flex items-center gap-3">
+          <label className="flex items-center gap-2 text-[12px] font-semibold text-venflo-blue">
+            <span className="toggle-switch">
+              <input
+                type="checkbox"
+                checked={showOverlay}
+                onChange={() => onToggleOverlay?.()}
+                aria-label="Show trace"
+              />
+              <span className="toggle-bg" />
+              <span className="toggle-knob" />
+            </span>
+            Show trace
+          </label>
+          {dirty && (
+            <button
+              type="button"
+              onClick={onReset}
+              className="rounded-full border border-venflo-border px-3 py-1.5 text-xs font-semibold text-venflo-text hover:bg-venflo-gray-50"
+            >
+              Reset adjustments
+            </button>
+          )}
+        </div>
       </div>
 
       <div ref={stageRef} className="vf-blueprint-stage relative flex min-h-[45vh] flex-1 items-center justify-center overflow-hidden p-3 lg:min-h-0">

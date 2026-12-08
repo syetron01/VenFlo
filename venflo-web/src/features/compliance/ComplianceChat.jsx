@@ -3,7 +3,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { Link } from 'react-router-dom';
 import { nlpQueryAsync, fetchArticles } from '../../store/complianceSlice';
 import { citationHref } from '../kb/citationTarget';
-import aiFireCodeBot from '../../assets/AIfirecodebot.png';
+import aiFireCodeBot from '../../assets/layoutAIbot.svg';
 
 /**
  * AI Chatbot for Fire Code Compliance — the Violation Check screen's Q&A

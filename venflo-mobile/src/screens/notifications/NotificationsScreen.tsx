@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useBottomTabBarHeight, type BottomTabScreenProps } from '@react-navigation/bottom-tabs';
-import { Modal, SectionList, TextInput, TouchableOpacity, View } from 'react-native';
+import { Modal, ScrollView, SectionList, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { AppTabParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
@@ -22,7 +22,7 @@ import {
   IconBell,
   IconBook,
   IconCheck,
-  IconFilter,
+  IconChevronDown,
   IconInfo,
   IconSearch,
   IconTrash,
@@ -35,16 +35,50 @@ import type { NotificationApplyResult, NotificationOut } from '../../api/types';
 
 type Props = BottomTabScreenProps<AppTabParamList, 'NotificationsTab'>;
 
-type FilterValue = 'all' | 'critical' | 'warning' | 'info' | 'simulation' | 'regulatory';
+type ReadFilter = 'unread' | 'read' | 'all';
+type SeverityFilter = 'all' | 'critical' | 'warning' | 'info';
+type CategoryFilter = 'all' | 'critical' | 'simulation' | 'regulatory' | 'other';
+type DateFilter = 'all' | 'today' | '7d' | '30d';
 
-const FILTER_OPTIONS: { value: FilterValue; label: string }[] = [
+/* The four dropdowns the web notification bar carries, with the same wording. */
+const READ_OPTIONS: { value: ReadFilter; label: string }[] = [
+  { value: 'unread', label: 'Unread' },
+  { value: 'read', label: 'Read' },
+];
+
+const SEVERITY_OPTIONS: { value: SeverityFilter; label: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'critical', label: 'Critical' },
   { value: 'warning', label: 'Warning' },
   { value: 'info', label: 'Info' },
-  { value: 'simulation', label: 'Simulation' },
-  { value: 'regulatory', label: 'Regulatory' },
 ];
+
+const CATEGORY_OPTIONS: { value: CategoryFilter; label: string }[] = [
+  { value: 'all', label: 'All Kinds' },
+  { value: 'critical', label: 'Critical Violation' },
+  { value: 'simulation', label: 'Simulations' },
+  { value: 'regulatory', label: 'Regulatory Updates' },
+  { value: 'other', label: 'Other Alerts' },
+];
+
+const DATE_OPTIONS: { value: DateFilter; label: string }[] = [
+  { value: 'all', label: 'All Time' },
+  { value: 'today', label: 'Today' },
+  { value: '7d', label: 'Last 7 Days' },
+  { value: '30d', label: 'Last 30 Days' },
+];
+
+/** Cutoff instant for a date-range filter, matching the web notification bar. */
+function dateCutoff(range: DateFilter): number | null {
+  if (range === 'all') return null;
+  const now = new Date();
+  if (range === 'today') {
+    const start = new Date(now);
+    start.setHours(0, 0, 0, 0);
+    return start.getTime();
+  }
+  return now.getTime() - (range === '7d' ? 7 : 30) * 24 * 60 * 60 * 1000;
+}
 
 const PAGE_BG = '#F3F5FA';
 const TEXT_PRIMARY = '#0F172A';
@@ -125,8 +159,12 @@ export default function NotificationsScreen({ navigation }: Props) {
   const tabBarHeight = useBottomTabBarHeight();
   const prefs = useDateTimePrefs();
 
-  const [filter, setFilter] = useState<FilterValue>('all');
-  const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const [readStatus, setReadStatus] = useState<ReadFilter>('unread');
+  const [severity, setSeverity] = useState<SeverityFilter>('all');
+  const [category, setCategory] = useState<CategoryFilter>('all');
+  const [dateRange, setDateRange] = useState<DateFilter>('all');
+  const [openMenu, setOpenMenu] = useState<'read' | 'severity' | 'category' | 'date' | null>(null);
+  const [clearingRead, setClearingRead] = useState(false);
   const [search, setSearch] = useState('');
 
   const [applyTarget, setApplyTarget] = useState<NotificationOut | null>(null);
@@ -205,22 +243,26 @@ export default function NotificationsScreen({ navigation }: Props) {
     }
   };
 
-  const [viewMode, setViewMode] = useState<'unread' | 'all'>('unread');
-  const [clearingRead, setClearingRead] = useState(false);
-
   const unreadCount = notifications.filter((n) => !n.Notif_ReadFlag).length;
   const readCount = notifications.length - unreadCount;
 
   const visible = useMemo(() => {
     const needle = search.trim().toLowerCase();
+    const cutoff = dateCutoff(dateRange);
     return notifications.filter((n) => {
-      if (viewMode === 'unread' && n.Notif_ReadFlag) return false;
+      if (readStatus === 'unread' && n.Notif_ReadFlag) return false;
+      if (readStatus === 'read' && !n.Notif_ReadFlag) return false;
       if (needle && !`${n.Notif_Title || ''} ${n.Notif_Message || ''}`.toLowerCase().includes(needle)) return false;
-      if (filter === 'critical' || filter === 'warning' || filter === 'info') return n.Notif_Severity === filter;
-      if (filter === 'simulation' || filter === 'regulatory') return n.Notif_Type === filter;
+      if (severity !== 'all' && n.Notif_Severity !== severity) return false;
+      if (category === 'other') {
+        if (['critical', 'simulation', 'regulatory'].includes(n.Notif_Type)) return false;
+      } else if (category !== 'all' && n.Notif_Type !== category) {
+        return false;
+      }
+      if (cutoff != null && new Date(n.Notif_CreatedAt || 0).getTime() < cutoff) return false;
       return true;
     });
-  }, [notifications, viewMode, filter, search]);
+  }, [notifications, readStatus, severity, category, dateRange, search]);
 
   const sections = useMemo(() => {
     const buckets: Record<string, NotificationOut[]> = { Today: [], Yesterday: [], Earlier: [] };
@@ -347,11 +389,11 @@ export default function NotificationsScreen({ navigation }: Props) {
             { id: 'unread', label: `Unread (${unreadCount})` },
             { id: 'all', label: `All (${notifications.length})` },
           ] as const).map((tab) => {
-            const active = viewMode === tab.id;
+            const active = readStatus === tab.id;
             return (
               <TouchableOpacity
                 key={tab.id}
-                onPress={() => setViewMode(tab.id)}
+                onPress={() => setReadStatus(tab.id)}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: active }}
                 style={{
@@ -415,27 +457,79 @@ export default function NotificationsScreen({ navigation }: Props) {
               </TouchableOpacity>
             ) : null}
           </View>
-          <TouchableOpacity
-            onPress={() => setFilterMenuOpen((open) => !open)}
-            accessibilityRole="button"
-            accessibilityLabel="Filter notifications"
-            accessibilityState={{ expanded: filterMenuOpen }}
-            style={{
-              width: 48,
-              height: 48,
-              borderRadius: 14,
-              borderWidth: 1,
-              borderColor: filter !== 'all' || filterMenuOpen ? palette.blue : BORDER,
-              backgroundColor: filter !== 'all' || filterMenuOpen ? '#EEF1FB' : '#FFFFFF',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <IconFilter size={20} color={palette.blue} />
-          </TouchableOpacity>
         </View>
 
-        {filterMenuOpen && (
+        {/* Read status, severity, category and date range — the same four
+            filters the web notification bar carries. */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 8, paddingRight: 4 }}
+        >
+          {([
+            {
+              key: 'read' as const,
+              label: 'Read status',
+              value:
+                readStatus === 'read'
+                  ? 'Read'
+                  : readStatus === 'all'
+                    ? 'All'
+                    : 'Unread',
+              options: READ_OPTIONS,
+            },
+            {
+              key: 'severity' as const,
+              label: 'Severity',
+              value: SEVERITY_OPTIONS.find((o) => o.value === severity)?.label ?? 'All',
+              options: SEVERITY_OPTIONS,
+            },
+            {
+              key: 'category' as const,
+              label: 'Category',
+              value: CATEGORY_OPTIONS.find((o) => o.value === category)?.label ?? 'All Kinds',
+              options: CATEGORY_OPTIONS,
+            },
+            {
+              key: 'date' as const,
+              label: 'Date range',
+              value: DATE_OPTIONS.find((o) => o.value === dateRange)?.label ?? 'All Time',
+              options: DATE_OPTIONS,
+            },
+          ]).map((dropdown) => {
+            const open = openMenu === dropdown.key;
+            return (
+              <TouchableOpacity
+                key={dropdown.key}
+                onPress={() => setOpenMenu(open ? null : dropdown.key)}
+                accessibilityRole="button"
+                accessibilityLabel={`${dropdown.label}: ${dropdown.value}`}
+                accessibilityState={{ expanded: open }}
+                style={{
+                  minHeight: 40,
+                  borderRadius: 999,
+                  borderWidth: 1,
+                  borderColor: open ? palette.blue : BORDER,
+                  backgroundColor: open ? '#EEF1FB' : '#FFFFFF',
+                  paddingHorizontal: 12,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+              >
+                <AppText variant="body-semibold" style={{ fontSize: 12, color: TEXT_SECONDARY }}>
+                  {dropdown.label}
+                </AppText>
+                <AppText variant="body-semibold" style={{ fontSize: 12, color: palette.blue }}>
+                  {dropdown.value}
+                </AppText>
+                <IconChevronDown size={12} color={open ? palette.blue : TEXT_SECONDARY} />
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+
+        {openMenu ? (
           <View
             style={{
               borderRadius: 14,
@@ -450,40 +544,82 @@ export default function NotificationsScreen({ navigation }: Props) {
               elevation: 1,
             }}
           >
-            {FILTER_OPTIONS.map((option, index) => {
-              const selected = filter === option.value;
-              return (
-                <TouchableOpacity
-                  key={option.value}
-                  onPress={() => {
-                    setFilter(option.value);
-                    setFilterMenuOpen(false);
-                  }}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  style={{
-                    minHeight: 44,
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    paddingHorizontal: 14,
-                    borderTopWidth: index === 0 ? 0 : 1,
-                    borderTopColor: DIVIDER,
-                    backgroundColor: selected ? '#EEF1FB' : undefined,
-                  }}
-                >
-                  <AppText
-                    variant={selected ? 'body-semibold' : 'body'}
-                    style={{ flex: 1, fontSize: 14, color: selected ? palette.blue : TEXT_PRIMARY }}
+            {(() => {
+              if (openMenu === 'read') {
+                return READ_OPTIONS.map((option, index) => {
+                  const selected = readStatus === option.value;
+                  return (
+                    <TouchableOpacity
+                      key={option.value}
+                      onPress={() => {
+                        setReadStatus(option.value);
+                        setOpenMenu(null);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      style={{
+                        minHeight: 44,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        paddingHorizontal: 14,
+                        borderTopWidth: index === 0 ? 0 : 1,
+                        borderTopColor: DIVIDER,
+                        backgroundColor: selected ? '#EEF1FB' : undefined,
+                      }}
+                    >
+                      <AppText
+                        variant={selected ? 'body-semibold' : 'body'}
+                        style={{ flex: 1, fontSize: 14, color: selected ? palette.blue : TEXT_PRIMARY }}
+                      >
+                        {option.label}
+                      </AppText>
+                      {selected ? <IconCheck size={16} color={palette.blue} /> : null}
+                    </TouchableOpacity>
+                  );
+                });
+              }
+              const options =
+                openMenu === 'severity' ? SEVERITY_OPTIONS : openMenu === 'category' ? CATEGORY_OPTIONS : DATE_OPTIONS;
+              const current = openMenu === 'severity' ? severity : openMenu === 'category' ? category : dateRange;
+              const select = (value: string) => {
+                if (openMenu === 'severity') setSeverity(value as SeverityFilter);
+                else if (openMenu === 'category') setCategory(value as CategoryFilter);
+                else setDateRange(value as DateFilter);
+                setOpenMenu(null);
+              };
+              return options.map((option, index) => {
+                const selected = current === option.value;
+                return (
+                  <TouchableOpacity
+                    key={option.value}
+                    onPress={() => select(option.value)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    style={{
+                      minHeight: 44,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      paddingHorizontal: 14,
+                      borderTopWidth: index === 0 ? 0 : 1,
+                      borderTopColor: DIVIDER,
+                      backgroundColor: selected ? '#EEF1FB' : undefined,
+                    }}
                   >
-                    {option.label}
-                  </AppText>
-                  {selected ? <IconCheck size={16} color={palette.blue} /> : null}
-                </TouchableOpacity>
-              );
-            })}
+                    <AppText
+                      variant={selected ? 'body-semibold' : 'body'}
+                      style={{ flex: 1, fontSize: 14, color: selected ? palette.blue : TEXT_PRIMARY }}
+                    >
+                      {option.label}
+                    </AppText>
+                    {selected ? <IconCheck size={16} color={palette.blue} /> : null}
+                  </TouchableOpacity>
+                );
+              });
+            })()}
           </View>
-        )}
+        ) : null}
       </View>
 
       <SectionList

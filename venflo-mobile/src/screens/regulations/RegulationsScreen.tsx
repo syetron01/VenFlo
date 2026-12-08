@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { ActivityIndicator, Alert, FlatList, Linking, ScrollView, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Linking, Modal, ScrollView, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import * as Sharing from 'expo-sharing';
@@ -19,6 +19,7 @@ import { resolveApiUrl } from '../../api/config';
 import AppText from '../../components/AppText';
 import Banner from '../../components/Banner';
 import EmptyState from '../../components/EmptyState';
+import PrimaryButton from '../../components/PrimaryButton';
 import type { ChipOption } from '../../components/FilterChips';
 import {
   IconAlertCircle,
@@ -28,6 +29,7 @@ import {
   IconChevronRight,
   IconChevronUp,
   IconExport,
+  IconInfo,
   IconRefresh,
   IconSearch,
   IconX,
@@ -66,6 +68,27 @@ const OWNER_COLOR: Record<string, string> = {
   BFP: '#D33B3B',
 };
 
+/* The same four standings the web legend ("Where these figures come from")
+ * explains, in the same order and wording. */
+const VERIFICATION_LEGEND: { label: string; dot: string; note: string }[] = [
+  { label: 'Verified', dot: '#1E8E5A', note: 'Figure confirmed against RA 9514 RIRR 2019.' },
+  {
+    label: 'Partly verified',
+    dot: '#E0A82E',
+    note: 'The legal minimum and the figure VenFlo enforces differ - read the article before relying on either.',
+  },
+  {
+    label: 'VenFlo design rule',
+    dot: '#1A2B6D',
+    note: 'RA 9514 states the requirement without fixing a number. This threshold is VenFlo\'s conservative reading of it.',
+  },
+  {
+    label: 'Pending verification',
+    dot: '#D33B3B',
+    note: 'Not yet confirmed against the full RIRR text. Check it with your fire station before filing.',
+  },
+];
+
 type GuidelineFilter = 'all' | 'open' | 'done';
 
 const GUIDELINE_FILTERS: { value: GuidelineFilter; label: string }[] = [
@@ -93,6 +116,7 @@ export default function RegulationsScreen({ navigation, route }: Props) {
   const [guidelineFilter, setGuidelineFilter] = useState<GuidelineFilter>('all');
   const [showOccupancy, setShowOccupancy] = useState(false);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [showProvenance, setShowProvenance] = useState(false);
   const [downloadingChecklist, setDownloadingChecklist] = useState(false);
   const [checklistBanner, setChecklistBanner] = useState<{ tone: 'success' | 'error'; message: string } | null>(null);
 
@@ -435,6 +459,29 @@ export default function RegulationsScreen({ navigation, route }: Props) {
                 </TouchableOpacity>
               ) : null}
             </View>
+
+            <TouchableOpacity
+              onPress={() => setShowProvenance(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Where these figures come from"
+              style={{
+                minHeight: 40,
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: BORDER,
+                backgroundColor: '#FFFFFF',
+                paddingHorizontal: 12,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+              }}
+            >
+              <IconInfo size={15} color={TEXT_SECONDARY} />
+              <AppText variant="body-semibold" style={{ fontSize: 12.5, color: TEXT_SECONDARY }}>
+                Where these figures come from
+              </AppText>
+            </TouchableOpacity>
 
             {/* Chapter names, in the same curated order as the web tab strip. */}
             {chapters.length > 0 ? (
@@ -1186,6 +1233,51 @@ export default function RegulationsScreen({ navigation, route }: Props) {
         />
         </>
       )}
+      <Modal
+        visible={showProvenance}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowProvenance(false)}
+      >
+        <View className="flex-1 justify-center bg-black/40 px-5">
+          <View className="rounded-2xl bg-white p-5">
+            <View className="flex-row items-start justify-between gap-3">
+              <AppText variant="display" className="flex-1 text-[15px]">
+                Where these figures come from
+              </AppText>
+              <TouchableOpacity
+                onPress={() => setShowProvenance(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Close"
+                hitSlop={8}
+              >
+                <IconX size={18} color={TEXT_SECONDARY} />
+              </TouchableOpacity>
+            </View>
+            <AppText tone="soft" className="mt-2 text-[11.5px] leading-snug">
+              Every rule carries one of these standings. Not all of them are statute.
+            </AppText>
+            <ScrollView style={{ maxHeight: 320 }} contentContainerStyle={{ gap: 12, paddingTop: 12 }}>
+              {VERIFICATION_LEGEND.map((entry) => (
+                <View key={entry.label} style={{ flexDirection: 'row', gap: 10 }}>
+                  <View style={{ width: 6, height: 6, borderRadius: 3, marginTop: 5, backgroundColor: entry.dot }} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <AppText variant="body-bold" className="text-[12px]">
+                      {entry.label}
+                    </AppText>
+                    <AppText tone="soft" className="mt-0.5 text-[11.5px] leading-snug">
+                      {entry.note}
+                    </AppText>
+                  </View>
+                </View>
+              ))}
+            </ScrollView>
+            <View className="mt-4">
+              <PrimaryButton label="Done" onPress={() => setShowProvenance(false)} />
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }

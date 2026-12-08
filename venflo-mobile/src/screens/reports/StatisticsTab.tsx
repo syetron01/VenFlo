@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { ActivityIndicator, TouchableOpacity, View } from 'react-native';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchProjectStats } from '../../store/projectSlice';
 import { resolveBlueprint } from '../floorplan/blueprint';
@@ -15,6 +15,7 @@ import PremiumLock from '../../components/PremiumLock';
 import PrimaryButton from '../../components/PrimaryButton';
 import ScoreTrend from '../../components/ScoreTrend';
 import SectionHeader from '../../components/SectionHeader';
+import { IconDots } from '../../components/icons/Icons';
 
 interface StatisticsTabProps {
   projectId: number;
@@ -52,6 +53,7 @@ export default function StatisticsTab({ projectId, isPremium }: StatisticsTabPro
   const [reloadKey, setReloadKey] = useState(0);
   const [busy, setBusy] = useState<'pdf' | null>(null);
   const [banner, setBanner] = useState<TabBanner | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -138,7 +140,64 @@ export default function StatisticsTab({ projectId, isPremium }: StatisticsTabPro
     <View>
       {banner ? <Banner tone={banner.tone} message={banner.message} onDismiss={() => setBanner(null)} /> : null}
 
-      <SectionHeader title="Project & venue" />
+      <View className="mb-2 mt-5 flex-row items-center justify-between">
+        <AppText variant="mono" tone="soft" className="text-[10.5px] uppercase tracking-[0.12em]">
+          Project &amp; venue
+        </AppText>
+        <TouchableOpacity
+          onPress={() => setMenuOpen((open) => !open)}
+          accessibilityRole="button"
+          accessibilityLabel="Project statistics options"
+          accessibilityState={{ expanded: menuOpen }}
+          hitSlop={8}
+          style={{
+            height: 32,
+            width: 32,
+            borderRadius: 16,
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderWidth: 1,
+            borderColor: menuOpen ? palette.blue : '#E2E8F0',
+            backgroundColor: menuOpen ? '#EEF1FB' : '#FFFFFF',
+          }}
+        >
+          <IconDots size={16} color={menuOpen ? palette.blue : '#475569'} />
+        </TouchableOpacity>
+      </View>
+
+      {menuOpen ? (
+        <View
+          style={{
+            marginBottom: 8,
+            borderRadius: 14,
+            borderWidth: 1,
+            borderColor: '#E2E8F0',
+            backgroundColor: '#FFFFFF',
+            overflow: 'hidden',
+          }}
+        >
+          <TouchableOpacity
+            onPress={() => {
+              setMenuOpen(false);
+              handleExport();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Generate Export PDF"
+            style={{
+              minHeight: 44,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              paddingHorizontal: 14,
+            }}
+          >
+            <AppText variant="body-semibold" style={{ fontSize: 13, color: '#0F172A' }}>
+              Generate Export PDF
+            </AppText>
+            {busy === 'pdf' ? <ActivityIndicator size="small" color={palette.blue} /> : null}
+          </TouchableOpacity>
+        </View>
+      ) : null}
       <Card className="p-4">
         <DetailRow label="Project" value={project?.Proj_Name ?? '—'} />
         <DetailRow label="Venue" value={project?.Proj_VenueName || 'Not recorded'} />

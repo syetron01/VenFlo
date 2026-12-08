@@ -314,14 +314,14 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
     await refreshAfterChange();
     setBanner({
       tone: 'success',
-      message: `Auto-fix applied — ${result.applied} change${result.applied === 1 ? '' : 's'}. New score ${result.summary.score}.`,
+      message: `Auto-resolve applied — ${result.applied} change${result.applied === 1 ? '' : 's'}. New score ${result.summary.score}.`,
     });
   };
 
   const handleFixFailed = (message: string) => {
     setBanner({
       tone: 'error',
-      message: `Auto-fix not saved — the layout is unchanged. ${message}`,
+      message: `Auto-resolve not saved — the layout is unchanged. ${message}`,
     });
   };
 
@@ -335,9 +335,9 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
       setAppliedFix(null);
       setReview(null); setTraceOn(false); setFocusMode(null);
       await refreshAfterChange();
-      setBanner({ tone: 'info', message: 'Auto-fix undone — the previous layout is restored.' });
+      setBanner({ tone: 'info', message: 'Auto-resolve reverted — the previous layout is restored.' });
     } catch (err) {
-      setBanner({ tone: 'error', message: err instanceof Error ? err.message : 'Could not undo the auto-fix.' });
+      setBanner({ tone: 'error', message: err instanceof Error ? err.message : 'Could not undo the auto-resolve.' });
     } finally {
       setChecking(false);
     }
@@ -626,13 +626,13 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
       />
       <ActionToolbarButton
         icon={<IconThunder size={16} color="#FFFFFF" />}
-        label="AI Auto Fix"
+        label="Auto-Resolve"
         hint={isPremium ? 'Preview every change' : 'Premium feature'}
         filled
         disabled={!isPremium}
         onPress={() => {
           if (!isPremium) {
-            setBanner({ tone: 'info', message: 'AI Auto Fix is a Premium feature — upgrade in Settings to unlock it.' });
+            setBanner({ tone: 'info', message: 'Auto-Resolve is a Premium feature — upgrade in Settings to unlock it.' });
             return;
           }
           setFixOpen(true);
@@ -779,7 +779,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
       {project && <OccupancyReview project={project} summary={summary} checking={checking} onUpdated={() => runAudit(true)} />}
       {appliedFix ? (
         <TouchableOpacity onPress={handleUndoFix} disabled={checking} className="mt-3 flex-row items-center justify-center gap-1.5 rounded-xl border border-venflo-border bg-white py-2.5">
-          <AppText variant="body-semibold" tone="blue" className="text-[12px]">Undo the {appliedFix.applied}-change auto-fix</AppText>
+          <AppText variant="body-semibold" tone="blue" className="text-[12px]">Undo the {appliedFix.applied}-change auto-resolve</AppText>
         </TouchableOpacity>
       ) : null}
     </>

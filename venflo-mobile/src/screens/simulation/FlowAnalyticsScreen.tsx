@@ -300,7 +300,14 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
 
         <View className="mb-3 flex-row items-center justify-between">
           <AppText variant="body-bold" className="text-[16px]">Heat Map</AppText>
-          <PrimaryButton label={runStatus === 'loading' && cachedRuns !== undefined ? 'Refreshing…' : 'Refresh runs'} variant="secondary" disabled={runStatus === 'loading'} onPress={() => dispatch(fetchRuns({ projId: projectId, force: true }))} />
+          <View className="flex-row items-center gap-2">
+            <PrimaryButton
+              label="Statistics"
+              variant="secondary"
+              onPress={() => navigation.navigate('Reports', { projectId })}
+            />
+            <PrimaryButton label={runStatus === 'loading' && cachedRuns !== undefined ? 'Refreshing…' : 'Refresh runs'} variant="secondary" disabled={runStatus === 'loading'} onPress={() => dispatch(fetchRuns({ projId: projectId, force: true }))} />
+          </View>
         </View>
         {cachedRuns !== undefined && !!runError && <Banner tone="error" message="Could not refresh runs. Showing the saved results; use Refresh runs to try again." />}
         {runs.length === 0 ? (

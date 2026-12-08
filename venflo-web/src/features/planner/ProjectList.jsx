@@ -82,7 +82,7 @@ const SORTS = [
 ];
 
 const GRID_STYLE = {
-  gridTemplateColumns: '140px minmax(180px, 1.5fr) 72px minmax(180px, 1.4fr) 140px 220px 96px',
+  gridTemplateColumns: '140px minmax(180px, 1.5fr) 72px minmax(180px, 1.4fr) 120px 140px 220px 96px',
 };
 
 /* Numbered pager: first, last and the current page's neighbours stay visible,
@@ -459,7 +459,7 @@ export default function ProjectList() {
               Your projects, {SORTS.find((s) => s.value === sort)?.label.toLowerCase()}
             </p>
             <div className="overflow-x-auto">
-              <div className="min-w-[1180px]">
+              <div className="min-w-[1300px]">
                 <div
                   className="grid items-center gap-5 rounded-t-[19px] bg-venflo-blue-tint/40 px-4 py-2.5"
                   style={GRID_STYLE}
@@ -468,6 +468,7 @@ export default function ProjectList() {
                   <div className="font-['JetBrains_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">Name</div>
                   <div className="font-['JetBrains_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">Version</div>
                   <div className="font-['JetBrains_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">Venue</div>
+                  <div className="font-['JetBrains_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">Occupants</div>
                   <div className="font-['JetBrains_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">Status</div>
                   <div className="font-['JetBrains_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">Safety score</div>
                   <div className="text-right font-['JetBrains_Mono'] text-[10.5px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">More</div>
@@ -483,6 +484,7 @@ export default function ProjectList() {
                     <div className="min-w-0"><NameCell project={p} /></div>
                     <div><VersionCell project={p} onOpen={setViewingVersions} /></div>
                     <div className="min-w-0"><VenueCell project={p} /></div>
+                    <div><OccupancyCell project={p} /></div>
                     <div>
                       <StatusSelect project={p} busy={pending === p.Proj_ID} onChange={setStatus} />
                     </div>
@@ -514,7 +516,10 @@ export default function ProjectList() {
                 </div>
                 <div className="mt-4"><ComplianceCell score={p.Proj_ComplianceScore} checkedAt={p.Proj_LastCheckedAt} /></div>
                 <div className="mt-3 flex flex-wrap items-end justify-between gap-3 border-t border-venflo-border pt-4">
-                  <EventCell iso={p.Proj_EventDate} />
+                  <div className="flex flex-wrap items-end gap-4">
+                    <EventCell iso={p.Proj_EventDate} />
+                    <OccupancyCell project={p} showLabel />
+                  </div>
                   <RowActions project={p} busy={pending === p.Proj_ID}
                               onEdit={setEditing} onDuplicate={duplicate} onDelete={setConfirmDelete} />
                 </div>
@@ -661,6 +666,27 @@ function VersionCell({ project, onOpen }) {
     >
       v{version}
     </button>
+  );
+}
+
+/** The expected occupant load the fire code is measured against. */
+function OccupancyCell({ project, showLabel = false }) {
+  const value = project.Proj_Occupancy;
+  return (
+    <span className="block min-w-0">
+      {showLabel && (
+        <span className="block font-['JetBrains_Mono'] text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
+          Occupants
+        </span>
+      )}
+      {value != null ? (
+        <span className="block truncate text-[12.5px] font-semibold text-venflo-blue-dark">
+          {value} occupants
+        </span>
+      ) : (
+        <span className="block truncate text-[12.5px] text-venflo-text-soft">Not set</span>
+      )}
+    </span>
   );
 }
 

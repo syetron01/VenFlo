@@ -33,7 +33,9 @@ import re
 
 from app.assistant.intent import (DEFAULT_DOOR_WIDTH, DOOR_WIDTH_MAX, DOOR_WIDTH_MIN,
                                   MAX_PER_TURN, ROOM_MAX_M, ROOM_MIN_M, SEATING, SEATS,
-                                  WINDOW_WIDTH_MAX, WINDOW_WIDTH_MIN, wall_length)
+                                  WINDOW_WIDTH_MAX, WINDOW_WIDTH_MIN,
+                                  dynamic_spec_for_asset, normalize_dynamic_config,
+                                  seats_for_asset, seats_for_placement, wall_length)
 from app.canvas.solver import (AISLE_SLACK, STEP, WALL_MARGIN, _against_wall,
                                _place_near, _wall_without_doors, best_grid,
                                grid_cells)
@@ -110,7 +112,9 @@ def _work_copy(placements):
     return [{"id": p["id"], "x": float(p["x"]), "y": float(p["y"]),
              "w": float(p["w"]), "h": float(p["h"]),
              "category": p["category"], "name": p.get("name", ""),
-             "label": p.get("label") or p.get("name", "")}
+             "label": p.get("label") or p.get("name", ""),
+             "config": p.get("config"),
+             "artwork_key": p.get("artwork_key")}
             for p in placements]
 
 
@@ -591,12 +595,14 @@ def _wanted_count(intent, name, inputs, placements):
     """
     if intent.get("count_requested"):
         return intent["count_requested"]
-    if name not in SEATING:
+    per = seats_for_asset(name)
+    if not per and intent.get("chairs"):
+        per = int(intent["chairs"])
+    if not per:
         return 1
-    per = SEATS[name]
     if intent.get("guests"):
         return max(1, math.ceil(intent["guests"] / per))
-    seated = sum(SEATS.get(p.get("name", ""), 0) for p in placements)
+    seated = sum(seats_for_placement(p) for p in placements)
     short = max(0, int(inputs.get("occupancy") or 0) - seated)
     return max(1, math.ceil(short / per)) if short else 1
 
@@ -718,6 +724,16 @@ def _plan_add(intent, inputs, assets_by_name):
         if len(cells) >= count:
             break
 
+    dyn_spec = dynamic_spec_for_asset(name=name, category=item["category"])
+    dyn_config = None
+    if dyn_spec and (intent.get("chairs") is not None or intent.get("head_chairs") is not None):
+        dyn_config = normalize_dynamic_config(
+            {"chairs": intent.get("chairs") if intent.get("chairs") is not None else dyn_spec["default_chairs"],
+             "headChairs": bool(intent.get("head_chairs"))},
+            name=name,
+            category=item["category"],
+        )
+
     ops, placed = [], 0
     for cell in cells:
         if placed >= count:
@@ -732,11 +748,14 @@ def _plan_add(intent, inputs, assets_by_name):
             continue
         x, y = spot
         label = labels[placed]
-        ops.append({"kind": "add_placement", "asset_id": item["asset_id"],
-                    "to": [x, y], "width": item["w"], "height": item["h"], "label": label})
+        op = {"kind": "add_placement", "asset_id": item["asset_id"],
+              "to": [x, y], "width": item["w"], "height": item["h"], "label": label}
+        if dyn_config is not None:
+            op["config"] = dict(dyn_config)
+        ops.append(op)
         placements.append({"id": f"new{placed}", "x": x, "y": y, "w": item["w"],
                            "h": item["h"], "category": item["category"],
-                           "name": name, "label": label})
+                           "name": name, "label": label, "config": dyn_config})
         placed += 1
 
     if placed == 0:
@@ -778,8 +797,9 @@ def _plan_add(intent, inputs, assets_by_name):
     if placed < count:
         message += (f" Only {placed} of {count} fit with a legal {aisle:.2f} m aisle "
                     f"and {clearance:.2f} m exit clearance.")
-    if name in SEATING:
-        message += f" That is {placed * SEATS[name]} more seats."
+    per_unit_seats = dyn_config["chairs"] if dyn_config is not None else seats_for_asset(name)
+    if per_unit_seats:
+        message += f" That is {placed * per_unit_seats} more seats."
     return _plan(ops=ops, message=message, detail=detail)
 
 
@@ -1156,6 +1176,49 @@ def _plan_rename(intent, inputs, violations=None, selected_placement_id=None):
         message=f"I renamed {subject['label']} to “{new_label}”.",
         detail=[f"{subject['label']} → {new_label}"],
     )
+
+
+def _plan_configure(intent, inputs, violations=None, selected_placement_id=None):
+    """Update dynamic chair configuration (`chairs`, `headChairs`) on matching dynamic placements."""
+    placements = _work_copy(inputs["placements"])
+    matches, _, err = _resolve_target_placements(
+        intent, inputs, placements, violations=violations, selected_placement_id=selected_placement_id
+    )
+    if err is not None:
+        return err
+    dynamic_matches = [
+        p for p in matches
+        if dynamic_spec_for_asset(name=p.get("name"), category=p.get("category"), artwork_key=p.get("artwork_key"))
+    ]
+    if not dynamic_matches:
+        return _plan(message="Only Dynamic Assets support configurable chairs. Select a dynamic table or specify one by label.")
+
+    want_all = not intent.get("target_label") and not selected_placement_id and (
+        intent.get("count") is None or intent.get("count") > 1
+    )
+    targets = dynamic_matches[:intent["count"]] if intent.get("count") else (
+        dynamic_matches if want_all else dynamic_matches[:1]
+    )
+    ops, detail = [], []
+    for p in targets:
+        cur = normalize_dynamic_config(
+            p.get("config"), name=p.get("name"), category=p.get("category"), artwork_key=p.get("artwork_key")
+        ) or {"chairs": 0, "headChairs": False}
+        next_cfg = dict(cur)
+        if intent.get("chairs") is not None:
+            next_cfg["chairs"] = intent["chairs"]
+        if intent.get("head_chairs") is not None:
+            next_cfg["headChairs"] = intent["head_chairs"]
+        normalized = normalize_dynamic_config(
+            next_cfg, name=p.get("name"), category=p.get("category"), artwork_key=p.get("artwork_key")
+        )
+        ops.append({"kind": "configure_placement", "placement_id": p["id"], "config": normalized})
+        detail.append(
+            f"{p['label']}: {cur['chairs']} → {normalized['chairs']} chairs"
+            + (" (with head chairs)" if normalized["headChairs"] else "")
+        )
+    labels = ", ".join(p["label"] for p in targets)
+    return _plan(ops=ops, message=f"I updated chair configuration on {labels}.", detail=detail)
 
 
 def _plan_duplicate(intent, inputs, assets_by_name, violations=None, selected_placement_id=None):
@@ -1769,6 +1832,43 @@ def _plan_fix_violations(inputs, assets_by_name, violations=None):
 # ------------------------------------------------------------------ entry point
 
 
+def _plan_generate(intent, inputs):
+    """The planner asked for the room to be set up in general terms.
+
+    The one place a vague request may change the layout, and only when there is
+    a room to change: the solver runs the same standard MICE set `rearrange`
+    runs, for the headcount the planner stated or the one the project already
+    plans for. A populated room is never replaced on a sentence like "set the
+    room up" — that is what the explicit "start over" is for.
+    """
+    placements = inputs["placements"]
+    if placements:
+        n = len(placements)
+        return _plan(
+            needs="confirm_replace",
+            message=(f"This room already has {n} asset{'s' if n != 1 else ''} placed, and "
+                     f"setting it up from scratch would replace them. Say “start over” if "
+                     f"you want the solver to lay out a fresh compliant plan, or tell me "
+                     f"what to add instead — for example “add 4 exhibition booths”."))
+
+    guests = intent.get("guests")
+    occupancy = int(inputs.get("occupancy") or 0)
+    if not guests and not occupancy:
+        return _plan(needs="plan_headcount",
+                     message="How many guests are you setting the room up for? Tell me a number "
+                             "— for example “120 guests” — and I will run the solver for a full "
+                             "compliant layout.")
+
+    if guests:
+        opener = f"Setting the room up for the {guests} guests you mentioned."
+    else:
+        opener = f"Setting the room up for the {occupancy} guests planned for this project."
+
+    plan = _plan(ops=[{"kind": "rearrange", "occupancy": guests or None}], message=opener)
+    plan["opener"] = opener
+    return plan
+
+
 def plan_command(intent, inputs, assets_by_name, violations=None, selected_placement_id=None):
     """Command -> operations. Pure: reads inputs, writes nothing."""
     action = intent.get("action")
@@ -1784,6 +1884,8 @@ def plan_command(intent, inputs, assets_by_name, violations=None, selected_place
         return _plan_resize(intent, inputs, violations=violations, selected_placement_id=selected_placement_id)
     if action == "rename":
         return _plan_rename(intent, inputs, violations=violations, selected_placement_id=selected_placement_id)
+    if action == "configure":
+        return _plan_configure(intent, inputs, violations=violations, selected_placement_id=selected_placement_id)
     if action == "duplicate":
         return _plan_duplicate(intent, inputs, assets_by_name, violations=violations, selected_placement_id=selected_placement_id)
     if action == "replace":
@@ -1798,6 +1900,8 @@ def plan_command(intent, inputs, assets_by_name, violations=None, selected_place
         return _plan_fix_violations(inputs, assets_by_name, violations=violations)
     if action == "rearrange":
         return _plan_rearrange(intent, inputs, assets_by_name=assets_by_name)
+    if action == "generate":
+        return _plan_generate(intent, inputs)
     return _plan(message="")
 
 
@@ -1822,14 +1926,28 @@ def facts(inputs, summary, simulation=None, violations=None):
     inventory = {}
     for p in placements:
         inventory[p.get("name", "Unknown")] = inventory.get(p.get("name", "Unknown"), 0) + 1
-    seated = sum(SEATS.get(p.get("name", ""), 0) for p in placements)
+    seated = sum(seats_for_placement(p) for p in placements)
     exits = [d for d in inputs["doors"] if str(d.get("type", "")).lower() in ("entrance", "exit")]
+    dynamic_placements = []
+    for p in placements:
+        if dynamic_spec_for_asset(name=p.get("name"), category=p.get("category"), artwork_key=p.get("artwork_key")) or isinstance(p.get("config"), dict):
+            cfg = normalize_dynamic_config(
+                p.get("config"), name=p.get("name"), category=p.get("category"), artwork_key=p.get("artwork_key")
+            ) or {}
+            dynamic_placements.append({
+                "label": p.get("label") or p.get("name"),
+                "name": p.get("name"),
+                "chairs": cfg.get("chairs", 0),
+                "head_chairs": bool(cfg.get("headChairs", False)),
+            })
 
     return {
         "room": {"width_m": round(width, 2), "height_m": round(height, 2),
                  "area_sqm": round(width * height, 1)},
         "planned_guests": inputs.get("occupancy") or 0,
         "seats_placed": seated,
+        "seats_short": max(0, int(inputs.get("occupancy") or 0) - seated),
+        "dynamic_placements": dynamic_placements,
         "inventory": inventory,
         "exits": [{"wall": d.get("wall"), "width_m": d.get("width"), "type": d.get("type")}
                   for d in exits],
@@ -2025,7 +2143,7 @@ def seating(inputs):
     """
     placed = inputs["placements"]
     return {
-        "seats_placed": sum(SEATS.get(p.get("name", ""), 0) for p in placed),
+        "seats_placed": sum(seats_for_placement(p) for p in placed),
         "planned_guests": int(inputs.get("occupancy") or 0),
         "assets_placed": len(placed),
     }
@@ -2075,16 +2193,21 @@ def suggestions(inputs, summary, screen=None, has_run=False):
                 "Is this layout compliant?"]
 
     placements = inputs["placements"]
-    seated = sum(SEATS.get(p.get("name", ""), 0) for p in placements)
+    seated = sum(seats_for_placement(p) for p in placements)
     guests = int(inputs.get("occupancy") or 0)
     out = []
+    failing = [c for c in summary.get("checks", []) if c["status"] == "fail"]
+    if failing:
+        out.append("Fix all compliance violations")
+        out.append(f"Why is {failing[0]['title']} failing?")
     if guests and seated < guests:
         out.append(f"Seat the remaining {guests - seated} guests")
-    if not any("Booth" in p.get("name", "") for p in placements):
-        out.append("Add 4 exhibition booths along the left wall")
-    if any(c["status"] == "fail" for c in summary.get("checks", [])):
-        out.append("Why is this layout failing?")
-    else:
+    if not placements:
+        out.append("Set up seating for my event")
+    elif not any("Stage" in p.get("name", "") for p in placements):
+        out.append("Add a stage against the front wall")
+    if not failing:
         out.append("How many people can this room legally hold?")
-    out.append("Move the buffet to the back")
-    return out[:4]
+    if any("Buffet" in p.get("name", "") for p in placements):
+        out.append("Move the buffet clear of the exits")
+    return list(dict.fromkeys(out))[:4]

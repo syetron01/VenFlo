@@ -695,5 +695,18 @@ class UserStrike(Base):
     Strike_ClearedBy = Column("Strike_ClearedBy", Integer, ForeignKey('User.User_ID', ondelete="SET NULL"), nullable=True, quote=False)
 
 
+# ============================================================================
+# 28. MONTHLY QUOTA USAGE EVENTS
+# ============================================================================
+class UserQuotaEvent(Base):
+    __tablename__ = "userquotaevent"
+
+    QuotaEv_ID        = Column("QuotaEv_ID", Integer, primary_key=True, autoincrement=True, quote=False)
+    User_ID           = Column("User_ID", Integer, ForeignKey('User.User_ID', ondelete="CASCADE"), nullable=False, quote=False)
+    QuotaEv_Key       = Column("QuotaEv_Key", String(48), nullable=False, quote=False)
+    QuotaEv_Amount    = Column("QuotaEv_Amount", Integer, nullable=False, default=1, quote=False)
+    QuotaEv_CreatedAt = Column("QuotaEv_CreatedAt", DateTime(timezone=True), server_default=func.now(), quote=False)
+
+
 
 

@@ -169,6 +169,24 @@ def build_flow_csv(payload: dict, run_id: int) -> bytes:
             z.get("comfort", 0), z.get("registration", 0), z.get("exit", 0),
         ])
     writer.writerow([])
+    writer.writerow(["Note", "Zone counts are exclusive; exits appear only in an evacuation run."])
+    shares = payload.get("zone_shares") or {}
+    if shares:
+        writer.writerow(["Zone Crowd-Time Shares", "Share %", "Average walking", "Peak walking",
+                         "Peak time (s)", "Source", "Default position"])
+        for zone, info in shares.items():
+            writer.writerow([
+                csv_cell(zone), info.get("share_pct", ""), info.get("avg_count", ""),
+                info.get("peak_count", ""), info.get("peak_t", ""),
+                csv_cell(info.get("source", "")),
+                "yes" if info.get("default_position") else "no",
+            ])
+        writer.writerow([
+            "Circulation / in transit", payload.get("circulation_share_pct", ""),
+            "", "", "", "", "",
+        ])
+        writer.writerow(["Share basis", csv_cell(payload.get("share_basis") or "not recorded")])
+        writer.writerow([])
     if payload.get("arrival"):
         writer.writerow(["Arrival time (s)", "Admitted", "Seated", "Standing at destination", "Still settling", "Waiting to enter"])
         for row in payload.get("per_minute", []):
@@ -487,7 +505,32 @@ def build_flow_pdf(payload: dict, run, project, layout=None, generated_at=None) 
                 f"Peak bottleneck: {bottleneck.get('count')} agents in a single cell near the "
                 f"{escape(str(bottleneck.get('zone') or ''))} zone.", st["small"]))
 
-    story.append(Paragraph("5. Walking crowd over time", st["h2"]))
+    shares = payload.get("zone_shares") or {}
+    if shares:
+        story.append(Paragraph("5. Crowd-time by area", st["h2"]))
+        rows = [["Area", "Share", "Peak walking", "Peak time", "Source"]]
+        zone_names = {
+            "food": "Food Area", "comfort": "Comfort Room", "registration": "Registration",
+            "stage": "Stage", "booth": "Exhibition Booths", "exit": "Exit",
+        }
+        for zone, info in shares.items():
+            peak_t = info.get("peak_t")
+            rows.append([
+                zone_names.get(zone, zone),
+                f"{info.get('share_pct', 0):g}%",
+                str(info.get("peak_count", "")),
+                f"{peak_t} s" if peak_t is not None else "—",
+                ("Doors" if zone == "exit" else str(info.get("source") or "—"))
+                + (" (default position)" if info.get("default_position") else ""),
+            ])
+        circulation = payload.get("circulation_share_pct")
+        rows.append(["Circulation / in transit", f"{circulation:g}%" if circulation is not None else "—", "", "", ""])
+        story.append(_kv_table(rows, [55 * mm, 22 * mm, 25 * mm, 24 * mm, 42 * mm], repeat_rows=1))
+        story.append(Paragraph(
+            "Shares are walking crowd-time, the same accumulation as the heat map. "
+            "Heat colours are relative to the busiest cell, not a percentage.", st["small"]))
+
+    story.append(Paragraph("6. Walking crowd over time", st["h2"]))
     per_minute = payload.get("per_minute") or []
     chart = _per_minute_drawing(per_minute)
     if chart is None:
@@ -499,7 +542,7 @@ def build_flow_pdf(payload: dict, run, project, layout=None, generated_at=None) 
     limitations = flow_limitations(payload)
     story.append(Spacer(1, 6))
     story.append(KeepTogether([
-        Paragraph("6. Limitations", st["h2"]),
+        Paragraph("7. Limitations", st["h2"]),
         Paragraph(
             "<br/>".join(escape(str(line)) for line in limitations) if limitations else
             "No integrity caveats were recorded for this run.",

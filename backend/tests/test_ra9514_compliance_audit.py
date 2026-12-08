@@ -6,7 +6,7 @@ Verifies:
 2. Rule engine verdicts:
    - Door clear width (fr1): < 0.71m critical fail; 0.71-0.91m advisory warning; > 1.22m multi-leaf warning.
    - Aisle width (fr2): empty furniture triggers "requires verification" (warn); gap < 1.12m critical fail.
-   - Exit clearance (fr3): d <= 0.05m physical blockage is critical fail; buffer (0.05 < d < 1.5m) is advisory design warning.
+   - Exit clearance (fr3): d < 0.71m physical obstruction is critical fail; buffer (0.71m <= d < 1.5m) is advisory design warning.
    - Occupant load (fr4): unconfigured/0 occupancy triggers "requires verification" (warn); exceeds max is critical fail.
    - Travel distance (fr5): > 46m critical fail; 30-46m advisory warning (requires sprinkler verification).
    - Extinguisher spacing (fr6): <= 15m outer ceiling triggers "requires verification" (warn); > 15m critical fail.
@@ -227,11 +227,11 @@ class TestRA9514VerdictsAndEngine:
         assert check["status"] == "fail"
 
     def test_fr3_exit_clearance_physical_blockage_vs_design_buffer(self):
-        """d <= 0.05m is critical statutory breach; 0.05m < d < 1.5m is advisory design recommendation."""
+        """d < 0.71m is critical statutory breach; 0.71m <= d < 1.5m is advisory design recommendation."""
         # Door 1 is at top wall, position x=5.0, width=1.2 (segment at y=0, x from 4.4 to 5.6)
-        # 1. Place asset blocking door directly (y=0.02, d <= 0.05 m)
+        # 1. Place asset blocking door directly (y=0.10, d < 0.71 m)
         blocking_asset = {
-            "id": 1, "x": 4.5, "y": 0.02, "w": 1.0, "h": 1.0, "rotation": 0,
+            "id": 1, "x": 4.5, "y": 0.10, "w": 1.0, "h": 1.0, "rotation": 0,
             "label": "Blocker", "category": "Furniture & Seating", "name": "Booth"
         }
         inputs_blocked = _base_inputs(placements=[blocking_asset])

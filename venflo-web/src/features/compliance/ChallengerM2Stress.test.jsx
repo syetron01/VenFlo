@@ -58,7 +58,6 @@ vi.mock('../canvas/AssetFootprint', () => ({ default: () => null }));
 vi.mock('../../components/AssetThumbnail', () => ({ default: () => null }));
 vi.mock('../canvas/DragMeasureOverlay', () => ({ default: () => null }));
 vi.mock('./AutoResolveModal', () => ({ default: () => null }));
-vi.mock('../planner/SaveVersionModal', () => ({ default: () => null }));
 vi.mock('./ComplianceChat', () => ({ default: () => null }));
 vi.mock('../canvas/BlueprintReview', () => ({ default: () => null }));
 vi.mock('../canvas/LayoutPreview', () => ({ default: () => <div data-testid="layout-preview">LayoutPreview</div> }));

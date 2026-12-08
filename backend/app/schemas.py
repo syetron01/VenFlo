@@ -696,6 +696,7 @@ class NlpQueryResponse(BaseModel):
     answer_source: str = "rules"
     citations: list[NlpQueryCitation] = []
     checked_measurements: list[str] = []
+    follow_ups: list[str] = []
 
 
 # ============================================================================

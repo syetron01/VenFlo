@@ -37,7 +37,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.assistant import conversation, executor, llm
-from app.assistant.intent import coerce_all, parse_requests
+from app.assistant.intent import coerce_all, dynamic_spec_for_asset, parse_requests
 from app.auth.middleware import require_premium
 from app.canvas.router import _placement_to_response
 from app.compliance.router import (_evaluate, _load_engine_inputs, _parse_json,
@@ -94,16 +94,16 @@ def _venue(inputs, defined=True):
 SCREENS = ("layout", "compliance", "simulation", "flow")
 
 
-def _read_intents(message, proposed, fallbacks):
+def _read_intents(message, proposed, fallbacks, assets_by_name=None):
     """Use the model's validated reading without turning a vague request into a guess."""
-    intents = coerce_all(proposed, fallbacks) if proposed else fallbacks
+    intents = coerce_all(proposed, fallbacks, assets_by_name=assets_by_name) if proposed else fallbacks
     if (len(fallbacks) == 1 and fallbacks[0]["action"] == "add"
             and not fallbacks[0]["asset"]
             and re.search(r"\b(?:assets?|furniture|things?)\b", message, re.I)):
         # A model may select a valid library asset even when the planner has
         # named none. Ask what they want instead of proposing arbitrary chairs.
         return fallbacks, "keywords"
-    protected_actions = {"rearrange", "fix_violations", "rotate", "resize", "rename", "duplicate", "replace", "edit_room"}
+    protected_actions = {"rearrange", "fix_violations", "rotate", "resize", "rename", "configure", "duplicate", "replace", "edit_room"}
     if any(f["action"] in protected_actions for f in fallbacks) and not any(
         s["action"] in protected_actions for s in intents
     ):
@@ -201,7 +201,7 @@ def _nearest_door_tag(placement, doors, width, height):
 
 
 def _model_context(inputs, summary, focus, room_defined=True, screen=None,
-                   violations=None, selected_placement_id=None):
+                   violations=None, selected_placement_id=None, session=None, assets=None):
     """The room, in the terms the intent parser is allowed to reason about.
 
     Deliberately has no coordinates in it beyond the room's own size: the model
@@ -214,15 +214,38 @@ def _model_context(inputs, summary, focus, room_defined=True, screen=None,
     doors = inputs.get("doors") or []
     for p in inputs["placements"]:
         inventory[p.get("name", "Unknown")] = inventory.get(p.get("name", "Unknown"), 0) + 1
+        cfg = p.get("config") if isinstance(p.get("config"), dict) else None
+        is_dyn = bool(dynamic_spec_for_asset(name=p.get("name"), category=p.get("category"), artwork_key=p.get("artwork_key")) or cfg)
         if len(placed_items) < 20:
             item_info = {"label": p.get("label"), "name": p.get("name")}
             door_tag = _nearest_door_tag(p, doors, inputs.get("width", 20.0), inputs.get("height", 15.0))
             if door_tag:
                 item_info["proximity"] = door_tag
+            if is_dyn and cfg is not None:
+                item_info["dynamic"] = True
+                item_info["chairs"] = cfg.get("chairs", 0)
+                if cfg.get("headChairs"):
+                    item_info["head_chairs"] = True
             placed_items.append(item_info)
         if selected_placement_id is not None and p.get("id") == selected_placement_id:
             selected_asset = {"id": p.get("id"), "label": p.get("label"), "name": p.get("name")}
+            if is_dyn and cfg is not None:
+                selected_asset["dynamic"] = True
+                selected_asset["chairs"] = cfg.get("chairs", 0)
 
+    dynamic_library_assets = []
+    for name, meta in (assets or {}).items():
+        cat = meta[3] if isinstance(meta, (tuple, list)) and len(meta) >= 4 else None
+        spec = dynamic_spec_for_asset(name=name, category=cat)
+        if spec:
+            dynamic_library_assets.append({
+                "name": name,
+                "kind": spec["kind"],
+                "max_chairs": spec["max_chairs"],
+                "supports_head_chairs": spec["supports_head_chairs"],
+            })
+
+    last_asset = ((session or {}).get("preferences") or {}).get("last_asset")
     if not room_defined:
         # Told plainly, so the model asks for the room instead of reasoning
         # about the engine's placeholder as if the planner had given it.
@@ -230,6 +253,8 @@ def _model_context(inputs, summary, focus, room_defined=True, screen=None,
                 "room_is_not_defined_yet": True,
                 "planned_guests": inputs.get("occupancy") or 0,
                 "placed_now": inventory,
+                "dynamic_library_assets": dynamic_library_assets,
+                "last_asset": last_asset,
                 "planner_is_looking_at": screen,
                 "planner_clicked_a_spot": bool(focus)}
     active_violations = [
@@ -239,13 +264,30 @@ def _model_context(inputs, summary, focus, room_defined=True, screen=None,
         }
         for v in (violations or [])[:8]
     ]
+    seating_info = executor.seating(inputs)
+    doors_summary = [
+        {
+            "type": str(d.get("type", "door")).lower(),
+            "wall": d.get("wall"),
+            "width_m": round(float(d.get("width") or 0.0), 2),
+        }
+        for d in doors[:10]
+    ]
     return {
         "room_size_m": [round(inputs["width"], 2), round(inputs["height"], 2)],
-        "planned_guests": inputs.get("occupancy") or 0,
+        "planned_guests": seating_info["planned_guests"],
+        "seating_summary": {
+            "seats_placed": seating_info["seats_placed"],
+            "seats_short": max(0, seating_info["planned_guests"] - seating_info["seats_placed"]),
+            "assets_placed": seating_info["assets_placed"],
+        },
         "placed_now": inventory,
         "placed_items": placed_items,
+        "dynamic_library_assets": dynamic_library_assets,
         "selected_asset": selected_asset,
+        "last_asset": last_asset,
         "active_violations": active_violations,
+        "doors_summary": doors_summary,
         "exit_walls": sorted({d.get("wall") for d in doors
                               if str(d.get("type", "")).lower() in ("entrance", "exit")}),
         # Which screen the planner is on. "Why is it slow?" is a question about
@@ -254,6 +296,90 @@ def _model_context(inputs, summary, focus, room_defined=True, screen=None,
         "planner_clicked_a_spot": bool(focus),
         "compliance_score": summary.get("score"),
     }
+
+
+def _dynamic_greeting(inputs, summary, room_defined, session, message):
+    """Build a live, project-aware greeting instead of a static one-liner."""
+    filipino = bool(re.search(r"\b(kumusta|kamusta|magandang)\b", (message or "").lower()))
+    if session.get("event_type") and session.get("attendee_count") is None:
+        noun = (session.get("preferences") or {}).get("attendee_noun") or "attendees"
+        session["awaiting_question"] = "attendee_count"
+        return (
+            f"Kumusta! Pinaplano natin ang iyong {session['event_type']}. Ilang {noun} ang kailangan ng upuan?"
+            if filipino
+            else f"Hi! We’re planning your {session['event_type']}. How many {noun} need seats?"
+        )
+    if not room_defined:
+        return (
+            "Kumusta! Sabihin mo ang sukat ng kwarto at kung nasaan ang mga pinto para masimulan natin ang layout."
+            if filipino
+            else "Hi! Tell me your room size and where the doors are, and we’ll set up the venue together."
+        )
+    w, h = round(float(inputs["width"]), 1), round(float(inputs["height"]), 1)
+    seating_info = executor.seating(inputs)
+    placed_count = seating_info["assets_placed"]
+    failing = [c for c in (summary or {}).get("checks", []) if c.get("status") == "fail"]
+    if placed_count == 0:
+        session["awaiting_question"] = "event_type"
+        return (
+            f"Kumusta! Handa na ang {w:g} × {h:g} m na venue. Anong klaseng event ang pinaplano mo?"
+            if filipino
+            else f"Hi! Your {w:g} × {h:g} m room is ready. What kind of event are you planning?"
+        )
+    parts = [
+        f"Kumusta! May {placed_count} assets na sa iyong {w:g} × {h:g} m na venue"
+        if filipino
+        else f"Hi! Your {w:g} × {h:g} m room currently has {placed_count} placed assets"
+    ]
+    if seating_info["seats_placed"]:
+        seat_clause = f" ({seating_info['seats_placed']} seats"
+        if seating_info["planned_guests"]:
+            seat_clause += f" for {seating_info['planned_guests']} guests"
+        seat_clause += ")"
+        parts[0] += seat_clause
+    if failing:
+        parts.append(
+            f"at may {len(failing)} compliance finding(s) na kailangang ayusin."
+            if filipino
+            else f"and {len(failing)} compliance finding(s) to address."
+        )
+    else:
+        parts.append(
+            "at maayos ang preliminary compliance checks."
+            if filipino
+            else "and all preliminary checks are passing."
+        )
+    parts.append("Ano ang gusto mong gawin sunod?" if filipino else "What would you like to adjust next?")
+    return " ".join(parts)
+
+
+def _assistant_follow_ups(inputs, summary, room_defined, session, intent, changed, preview):
+    """Return 2-3 dynamic follow-up prompt chips tailored to the live layout state."""
+    if not room_defined:
+        return list(executor.ROOM_SUGGESTIONS)[:3]
+    if preview and session.get("pending_proposal"):
+        return ["Looks good, apply it", "Cancel preview"]
+    out = []
+    failing = [c for c in (summary or {}).get("checks", []) if c.get("status") == "fail"]
+    seating_info = executor.seating(inputs)
+    guests = seating_info["planned_guests"]
+    seated = seating_info["seats_placed"]
+    if failing:
+        out.append("Fix all compliance violations")
+        out.append(f"Why is {failing[0]['title']} failing?")
+    if guests and seated < guests:
+        out.append(f"Seat the remaining {guests - seated} guests")
+    placements = inputs.get("placements") or []
+    if not placements:
+        out.append("Set up seating for a banquet")
+        out.append("Set up a board meeting for 12 officials")
+    elif not any("Stage" in (p.get("name") or "") for p in placements):
+        out.append("Add a stage against the front wall")
+    if intent and intent.get("action") == "add" and intent.get("asset") and changed:
+        out.append(f"Add 2 more {intent['asset']}")
+    if not failing and len(out) < 3:
+        out.append("How many people can this room legally hold?")
+    return list(dict.fromkeys(out))[:3]
 
 
 def _compute_preview_diff(before_inputs, proposed_placements):
@@ -316,6 +442,13 @@ def _compute_preview_diff(before_inputs, proposed_placements):
             changes.append(f"resized to {float(p['AsstP_Width']):.2f}×{float(p['AsstP_Height']):.2f} m")
         if (old_p.get("label") or "") != (p.get("AsstP_Label") or ""):
             changes.append(f"renamed to {p.get('AsstP_Label')}")
+        old_cfg = old_p.get("config") if isinstance(old_p.get("config"), dict) else {}
+        new_cfg = p.get("AsstP_Config") if isinstance(p.get("AsstP_Config"), dict) else {}
+        if old_cfg != new_cfg and new_cfg:
+            if new_cfg.get("chairs") is not None and old_cfg.get("chairs") != new_cfg.get("chairs"):
+                changes.append(f"chairs: {new_cfg.get('chairs')}")
+            if bool(old_cfg.get("headChairs")) != bool(new_cfg.get("headChairs")):
+                changes.append("head chairs enabled" if new_cfg.get("headChairs") else "head chairs removed")
         if changes:
             updates.append({
                 "id": pid,
@@ -377,8 +510,10 @@ async def assistant_chat(
     db: AsyncSession = Depends(get_db),
 ):
     user_id = int(current_user.User_ID)
+    from app.billing.quotas import enforce_monthly_quota
     from app.moderation.quotas import check_gemini_fair_use
 
+    await enforce_monthly_quota(db, current_user, "ai_tokens")
     await check_gemini_fair_use(db, current_user)
     project = await get_owned_project(proj_id, user_id, db)
     inputs = await _load_engine_inputs(proj_id, db)
@@ -404,16 +539,35 @@ async def assistant_chat(
         screen,
         violations=violations,
         selected_placement_id=body.selected_placement_id,
+        session=session,
+        assets=assets,
     )
 
-    # 1. Conversational turn interpretation (Gemini structured output + deterministic validation)
-    # Run turn interpretation and intent parsing concurrently with timeout to keep latency low
+    # 1. Pre-check deterministic fast-paths to avoid wasted Gemini calls and latency
+    is_preview = bool(getattr(body, "preview", False))
+    pending_prop = session.get("pending_proposal")
+    is_explicit_approve = bool(getattr(body, "approve", False))
+    is_button_apply = bool(
+        not is_preview
+        and pending_prop
+        and (
+            is_explicit_approve
+            or (body.proposal_id and body.proposal_id == pending_prop.get("proposal_id"))
+            or body.message.strip() == (pending_prop.get("original_message") or "").strip()
+        )
+    )
+    raw_msg = (body.message or "").strip()
+    is_det_greeting = bool(conversation.GREETING_RE.match(raw_msg))
+    is_det_approve = bool(pending_prop and conversation.APPROVE_RE.match(raw_msg))
+    is_det_reject = bool(pending_prop and conversation.REJECT_RE.match(raw_msg))
+    skip_llm = is_button_apply or is_det_greeting or is_det_approve or is_det_reject
+
     session_state = {
         "event_type": session.get("event_type"),
         "attendee_count": session.get("attendee_count"),
         "seating_preference": session.get("seating_preference"),
         "awaiting_question": session.get("awaiting_question"),
-        "has_pending_proposal": bool(session.get("pending_proposal")),
+        "has_pending_proposal": bool(pending_prop),
     }
 
     async def _safe_interpret():
@@ -435,21 +589,36 @@ async def assistant_chat(
     async def _safe_parse_intent():
         try:
             return await asyncio.wait_for(
-                llm.parse_intent(body.message, history, model_ctx),
+                llm.parse_intent(
+                    body.message,
+                    history,
+                    model_ctx,
+                    available_assets=list(assets.keys()),
+                ),
                 timeout=6.0,
             )
         except Exception as exc:
             logger.debug("llm.parse_intent timed out or failed: %s", exc)
             return None
 
-    llm_turn, proposed = await asyncio.gather(_safe_interpret(), _safe_parse_intent())
+    if skip_llm:
+        llm_turn, proposed = None, None
+    elif conversation.BROAD_REQUEST_RE.match(raw_msg):
+        llm_turn, proposed = await _safe_interpret(), None
+    else:
+        llm_turn, proposed = await asyncio.gather(_safe_interpret(), _safe_parse_intent())
 
     turn_info = conversation.interpret_and_validate_turn(
         body.message, session, assets, llm_payload=llm_turn
     )
 
-    fallbacks = parse_requests(body.message, focus=focus, previous=body.previous, assets_by_name=assets)
-    intents, understood_by = _read_intents(body.message, proposed, fallbacks)
+    effective_previous = body.previous
+    if not effective_previous:
+        last_asset = (session.get("preferences") or {}).get("last_asset")
+        if last_asset:
+            effective_previous = {"action": "add", "asset": last_asset}
+    fallbacks = parse_requests(body.message, focus=focus, previous=effective_previous, assets_by_name=assets)
+    intents, understood_by = _read_intents(body.message, proposed, fallbacks, assets_by_name=assets)
     if turn_info.get("used_gemini"):
         understood_by = "gemini"
 
@@ -470,15 +639,32 @@ async def assistant_chat(
     async def finalize_and_reply(text, changed=False, state=None, defined=None, is_apply_click=False, **extra):
         state = state or inputs
         defined = room_defined if defined is None else defined
+        final_intent = extra.pop("intent_override", intent)
+        if final_intent and final_intent.get("asset"):
+            session.setdefault("preferences", {})["last_asset"] = final_intent["asset"]
+        summary_for_chips = extra.get("summary") or summary
+        follow_ups = extra.pop(
+            "follow_ups",
+            _assistant_follow_ups(
+                state,
+                summary_for_chips,
+                defined,
+                session,
+                final_intent,
+                changed,
+                bool(extra.get("preview")),
+            ),
+        )
         payload = {
             "reply": text,
-            "intent": extra.pop("intent_override", intent),
+            "intent": final_intent,
             "understood_by": understood_by,
             "changed": changed,
             "venue": _venue(state, defined),
             "room_defined": defined,
             "seating": executor.seating(state) if defined else None,
             "layout_fingerprint": conversation.compute_layout_fingerprint(state),
+            "follow_ups": follow_ups,
             **extra,
         }
         conversation.append_turn_to_session(
@@ -489,19 +675,7 @@ async def assistant_chat(
         return payload
 
     # 2. Check if this request is approving a pending proposal (either via chat or UI Apply button)
-    is_preview = bool(getattr(body, "preview", False))
-    pending_prop = session.get("pending_proposal")
-    is_explicit_approve = bool(getattr(body, "approve", False))
     is_chat_approve = bool(pending_prop and turn_info["turn_kind"] == "approve_proposal")
-    is_button_apply = bool(
-        not is_preview
-        and pending_prop
-        and (
-            is_explicit_approve
-            or (body.proposal_id and body.proposal_id == pending_prop.get("proposal_id"))
-            or body.message.strip() == (pending_prop.get("original_message") or "").strip()
-        )
-    )
 
     if (is_chat_approve or is_button_apply) and pending_prop:
         expected_fp = body.layout_fingerprint or pending_prop.get("layout_fingerprint")
@@ -679,14 +853,7 @@ async def assistant_chat(
             session["event_type"] = None
             session["attendee_count"] = None
             session["seating_preference"] = None
-            session["awaiting_question"] = "event_type"
-            greet_text = "Hi! What are you planning for the venue?"
-        elif session.get("event_type") and session.get("attendee_count") is None:
-            noun = (session.get("preferences") or {}).get("attendee_noun") or "attendees"
-            session["awaiting_question"] = "attendee_count"
-            greet_text = f"Hi! We’re planning your {session['event_type']}. How many {noun} need seats?"
-        else:
-            greet_text = "Hi! What are you planning for the venue?"
+        greet_text = _dynamic_greeting(inputs, summary, room_defined, session, body.message)
         return await finalize_and_reply(
             greet_text,
             changed=False,
@@ -913,6 +1080,32 @@ async def assistant_chat(
             unsupported=False,
         )
 
+    # 7b. Revise chair/head-chair configuration on a pending Dynamic Asset preview
+    if (
+        pending_prop
+        and is_preview
+        and len(intents) == 1
+        and intents[0]["action"] == "configure"
+        and not intents[0].get("target_label")
+        and (intents[0].get("chairs") is not None or intents[0].get("head_chairs") is not None)
+    ):
+        revised = []
+        revised_any = False
+        for p_step in pending_prop.get("commands") or []:
+            p_copy = dict(p_step)
+            p_asset = p_copy.get("asset")
+            p_cat = (assets.get(p_asset) or (None, None, None, None))[3] if p_asset in assets else None
+            if p_copy.get("action") == "add" and dynamic_spec_for_asset(name=p_asset, category=p_cat):
+                if intents[0].get("chairs") is not None:
+                    p_copy["chairs"] = intents[0]["chairs"]
+                if intents[0].get("head_chairs") is not None:
+                    p_copy["head_chairs"] = intents[0]["head_chairs"]
+                revised_any = True
+            revised.append(p_copy)
+        if revised_any:
+            intents = revised
+            intent = intents[-1]
+
     # 8. Direct commands and read-only questions
     lines, detail, undo = [], [], []
     needs = None
@@ -960,7 +1153,7 @@ async def assistant_chat(
             eval_violations, eval_summary = _evaluate(proj_id, inputs) if changed else (violations, summary)
             data = executor.facts(inputs, eval_summary, simulation=sim, violations=eval_violations)
             grounded = executor.answer_question(step.get("question") or body.message, data)
-            phrased = await llm.compose_answer(step.get("question") or body.message, data)
+            phrased = await llm.compose_answer(step.get("question") or body.message, data, history=history)
             lines.append(phrased or grounded)
             continue
 
@@ -997,7 +1190,8 @@ async def assistant_chat(
             defined = True
 
         inputs = await _load_engine_inputs(proj_id, db)
-        lines.append(_rearrange_message(notes, _evaluate(proj_id, inputs)[1]) if notes
+        lines.append(_rearrange_message(notes, _evaluate(proj_id, inputs)[1],
+                                        opener=plan.get("opener")) if notes
                      else plan["message"])
 
     deduped = list(dict.fromkeys(l for l in lines if l))
@@ -1158,10 +1352,16 @@ def _score_note(before, after):
     return note + ", from rules this layout was already failing."
 
 
-def _rearrange_message(notes, summary):
-    parts = [f"This arrangement has {notes.get('tables', 0)} tables and seats "
-             f"{notes.get('seated', 0)} of {notes.get('requested_seats', 0)} planned guests. "
-             f"Its compliance score is {summary.get('score')}%."]
+def _rearrange_message(notes, summary, opener=None):
+    if opener:
+        parts = [f"{opener} The heuristic constraint solver placed "
+                 f"{notes.get('tables', 0)} tables, seating {notes.get('seated', 0)} of "
+                 f"{notes.get('requested_seats', 0)} guests. "
+                 f"The rule engine scores the result {summary.get('score')}%."]
+    else:
+        parts = [f"This arrangement has {notes.get('tables', 0)} tables and seats "
+                 f"{notes.get('seated', 0)} of {notes.get('requested_seats', 0)} planned guests. "
+                 f"Its compliance score is {summary.get('score')}%."]
     short = notes.get("seating_shortfall")
     if short:
         parts.append(f" {short['seats_short']} seats short — the room cannot take "
@@ -1219,7 +1419,7 @@ async def _apply(proj_id, project, ops, inputs, assets, db, commit: bool = True)
                 Proj_ID=proj_id, Asset_ID=op["asset_id"],
                 AsstP_X=op["to"][0], AsstP_Y=op["to"][1], AsstP_Rotation=int(op.get("rotation") or 0),
                 AsstP_Width=op["width"], AsstP_Height=op["height"],
-                AsstP_Label=op["label"])
+                AsstP_Label=op["label"], AsstP_Config=op.get("config"))
             db.add(row)
             created.append(row)
 
@@ -1257,6 +1457,14 @@ async def _apply(proj_id, project, ops, inputs, assets, db, commit: bool = True)
             undo.append({"kind": "rename_placement", "placement_id": row.AsstP_ID,
                          "label": row.AsstP_Label})
             row.AsstP_Label = op["label"]
+
+        elif kind == "configure_placement":
+            row = await db.get(AssetPlacement, op["placement_id"])
+            if row is None or row.Proj_ID != proj_id:
+                continue
+            undo.append({"kind": "configure_placement", "placement_id": row.AsstP_ID,
+                         "config": dict(row.AsstP_Config) if isinstance(row.AsstP_Config, dict) else row.AsstP_Config})
+            row.AsstP_Config = dict(op["config"]) if isinstance(op.get("config"), dict) else op.get("config")
 
         elif kind == "remove_placement":
             row = await db.get(AssetPlacement, op["placement_id"])
@@ -1367,6 +1575,8 @@ async def assistant_undo(
                 row.AsstP_Height = float(act["height"])
             elif kind == "rename_placement":
                 row.AsstP_Label = act.get("label")
+            elif kind == "configure_placement":
+                row.AsstP_Config = dict(act["config"]) if isinstance(act.get("config"), dict) else act.get("config")
             elif kind == "remove_placement":
                 await db.delete(row)
 
@@ -1389,3 +1599,17 @@ async def assistant_undo(
             "seating": executor.seating(inputs), "venue": _venue(inputs),
             "room_defined": True, "changed": True,
             "layout_fingerprint": conversation.compute_layout_fingerprint(inputs)}
+
+
+@router.delete("/projects/{proj_id}/session")
+async def reset_assistant_session(
+    proj_id: int,
+    current_user: User = Depends(require_premium),
+    db: AsyncSession = Depends(get_db),
+):
+    """Clear the project's planning session so the planner can start a fresh conversation."""
+    user_id = int(current_user.User_ID)
+    await get_owned_project(proj_id, user_id, db)
+    fresh = conversation.default_session_dict(proj_id)
+    saved = await conversation.save_session(proj_id, fresh, db)
+    return {"session": conversation.serialize_session_for_client(saved)}

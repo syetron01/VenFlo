@@ -76,9 +76,9 @@ from app.simulation.engine import (
     ACTIVITY_ZONES, SCENARIO_BUCKETS,
     _centers_dist2, _door_inside_point, _empty_result, _grid_spawn, _jitter_around,
     _nearest_exit, _obb_corners, _patience_factor, _primary_zone, _seat_ring,
-    _zone_payload, assign_nearest, booth_sequence, holding_positions,
+    _zone_payload, assign_nearest, booth_sequence, build_zone_cell_map, holding_positions,
     normalize_distribution, phase_buckets, placement_behavior, resolve_scenario,
-    resolve_zone_anchors, seat_order,
+    resolve_zone_anchors, seat_order, zone_share_payload,
 )
 
 from app.simulation.progress import report
@@ -479,23 +479,21 @@ def _distribute(polygon, n, distance_to_polygon=0.2, seed=SEED):
     return None
 
 
-def _snapshot(agents_now, anchors, assets, exit_centers, t, seated=0):
-    """Crowd snapshot every 5 s (builtin `_zone_snapshot` parity, jupedsim agents).
+def _snapshot(agents_now, zone_map, gx, gy, t, seated=0):
+    """Crowd snapshot every 5 s (builtin `_zone_snapshot` parity).
 
     `agents_now` is the walking crowd only — seated occupants were never handed
     to the core — so the seated head count is passed in alongside it.
-    Membership is proximity to ANY anchor of the zone (several buffets are one
-    "food" zone), falling back to the primary anchor when no asset anchors it;
-    the zone list matches the builtin's ACTIVITY_ZONES + exit."""
+    Membership comes from the run's zone cell map: each walker is counted in at
+    most one participating zone, matching the heat overlay and the shares."""
     zone_counts = {z: 0 for z in (*ACTIVITY_ZONES, "exit")}
     for ag in agents_now:
         x, y = ag.position
-        for z in ACTIVITY_ZONES:
-            if _centers_dist2(x, y, assets.get(z) or [anchors[z]]) <= ZONE_CROWD_RADIUS ** 2:
-                zone_counts[z] += 1
-                break
-        if _centers_dist2(x, y, exit_centers) <= ZONE_CROWD_RADIUS ** 2:
-            zone_counts["exit"] += 1
+        cx, cy = int(x), int(y)
+        if 0 <= cx < gx and 0 <= cy < gy:
+            zone = zone_map[cy * gx + cx]
+            if zone in zone_counts:
+                zone_counts[zone] += 1
     return {"t": round(t, 2), "active": len(agents_now), "seated": seated,
             "zones": zone_counts}
 
@@ -567,6 +565,9 @@ def _simulate(inputs, config):
         result["engine_model"] = ENGINE_MODEL
         result["geometry_model"] = "venue-floor-v2"
         return result
+
+    zone_map_data = build_zone_cell_map(
+        w, h, gx, gy, anchors, assets, zone_sources, exit_centers, scenario)
 
     # ---------------------------------------------------------------- geometry
     report("geometry", placements=len(placements), requested_people=n)
@@ -1616,7 +1617,7 @@ def _simulate(inputs, config):
 
         # crowd snapshot every 5 s of sim time
         if tick % 50 == 0:
-            per_minute.append(_snapshot(walkers_now, anchors, assets, exit_centers, t,
+            per_minute.append(_snapshot(walkers_now, zone_map_data["map"], gx, gy, t,
                                         seated=seated_jps_count + len(writer.static) // 2 + len(writer.waiting)))
             if scenario == "Arrival & Settling":
                 per_minute[-1]["arrival"] = arrival_state()
@@ -1658,7 +1659,7 @@ def _simulate(inputs, config):
         agents_final = list(sim.agents())
         walkers_final = [ag for ag in agents_final if ag.id not in writer.seated_jps_ids]
         seated_final = len(agents_final) - len(walkers_final)
-        per_minute.append(_snapshot(walkers_final, anchors, assets, exit_centers,
+        per_minute.append(_snapshot(walkers_final, zone_map_data["map"], gx, gy,
                                     sim_seconds, seated=seated_final + len(writer.static) // 2 + len(writer.waiting)))
     if scenario == "Arrival & Settling" and per_minute:
         per_minute[-1]["arrival"] = arrival_state()
@@ -1671,8 +1672,18 @@ def _simulate(inputs, config):
     # ---------------------------------------------------------------- aggregation
     report("aggregating", frames=len(writer.frames), simulated_seconds=sim_seconds)
     heatmap_acc = [0.0] * (gx * gy)
+    zone_mass_acc = {zone: 0.0 for zone in zone_map_data["zones"]}
+    sampled_ticks = 0
+    last_sample_tick = 0
     best_cell = None
     for fi, frame in enumerate(writer.frames):
+        # Weight each frame by the ticks it represents. `every_nth_frame` can
+        # double on long runs, so equal per-frame weights would over-count the
+        # earlier, denser part of the recording.
+        frame_tick = int(writer.frame_ticks[fi]) if fi < len(writer.frame_ticks) else last_sample_tick
+        sample_weight = max(1, frame_tick - last_sample_tick)
+        last_sample_tick = frame_tick
+        sampled_ticks += sample_weight
         cell_counts = {}
         # only the walking prefix of each frame counts toward density: the tail
         # is the seated crowd, which is an occupant load, not congestion
@@ -1681,15 +1692,21 @@ def _simulate(inputs, config):
             cx, cy = int(frame[i]), int(frame[i + 1])
             if 0 <= cx < gx and 0 <= cy < gy:
                 idx = cy * gx + cx
-                heatmap_acc[idx] += 1.0
+                heatmap_acc[idx] += float(sample_weight)
+                zone = zone_map_data["map"][idx]
+                if zone:
+                    zone_mass_acc[zone] += float(sample_weight)
                 cell_counts[idx] = cell_counts.get(idx, 0) + 1
         for key, c in cell_counts.items():
             if best_cell is None or c > best_cell[0]:
                 best_cell = (c, key % gx, key // gx, fi)
 
-    samples = max(1, len(writer.frames))
-    grid = [round(v / samples, 2) for v in heatmap_acc]
+    samples = sampled_ticks
+    grid = [round(v / samples, 2) if samples else 0.0 for v in heatmap_acc]
     grid_max = max(grid) if grid else 0.0
+    share_payload = zone_share_payload(
+        zone_map_data, zone_mass_acc, sum(heatmap_acc), per_minute, zone_sources, scenario,
+        sampled_ticks=samples)
 
     bottleneck = None
     if best_cell:
@@ -1738,6 +1755,10 @@ def _simulate(inputs, config):
         "zone_anchors": {**anchors, "exits": [list(c) for c in exit_centers]},
         "zone_sources": zone_sources,
         "zone_assets": zone_assets,
+        "zone_shares": share_payload["zones"],
+        "circulation_share_pct": share_payload["circulation_share_pct"],
+        "share_basis": share_payload["share_basis"],
+        "sampled_ticks": samples,
         "bottleneck": bottleneck,
         "metrics": {
             "agent_count": placed + static_count,

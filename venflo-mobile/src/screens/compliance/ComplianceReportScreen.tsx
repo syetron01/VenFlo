@@ -11,7 +11,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg from 'react-native-svg';
+import Svg, { Circle } from 'react-native-svg';
 import type { ProjectStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { updatePreferencesAsync } from '../../store/authSlice';
@@ -361,6 +361,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
           h: p.AsstP_Height || asset?.Asset_Length || 1,
           label: p.AsstP_Label || asset?.Asset_Name || '',
           name: asset?.Asset_Name, artworkKey: asset?.Asset_ArtworkKey, artworkImage: asset?.Asset_ArtworkImage,
+          config: p.AsstP_Config ?? null,
           color: asset?.Asset_Color || CATEGORY_COLOR[asset?.Asset_Category || 'default'] || CATEGORY_COLOR.default,
           rotation: p.AsstP_Rotation || 0,
         };
@@ -393,6 +394,16 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
   const moderate = activeViolations.filter((v) => v.Vltn_Severity === 'warning').length;
   const passed = summary ? summary.checks.filter((c) => c.status === 'pass').length : null;
   const totalChecks = summary?.checks.length ?? null;
+
+  // The stored project score is a valid reading too: opening Violations must
+  // show the last result without requiring another Re-check.
+  const complianceScore = summary?.score ?? project?.Proj_ComplianceScore ?? null;
+  const scoreIncomplete = summary?.assessment_complete === false;
+  const scorePercent = complianceScore == null ? 0 : Math.max(0, Math.min(100, complianceScore));
+  const scoreRingRadius = 22;
+  const scoreRingCircumference = 2 * Math.PI * scoreRingRadius;
+  const scoreRingOffset = scoreRingCircumference * (1 - scorePercent / 100);
+  const scoreRingColor = scorePercent >= 70 ? '#1E8E5A' : scorePercent >= 40 ? '#E0A82E' : '#D33B3B';
 
   const selectedViolation = selectedViolationId != null ? activeViolations.find((v) => v.Vltn_ID === selectedViolationId) ?? null : null;
 
@@ -525,8 +536,8 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
   }, [ruleFilter, summary]);
 
   const listTabOptions = useMemo<ChipOption<ListTab>[]>(() => [
-    { value: 'violations', label: `Violations (${activeViolations.length})` },
-    { value: 'rules', label: `Rule checks (${summary?.checks.length ?? 0})` },
+    { value: 'violations', label: `Findings (${activeViolations.length})` },
+    { value: 'rules', label: `Rule (${summary?.checks.length ?? 0})` },
   ], [activeViolations.length, summary?.checks.length]);
 
   useEffect(() => {
@@ -813,6 +824,63 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
     </Card>
   );
 
+  const scoreNode = (
+    <Card className="mb-2 p-3">
+      <View className="flex-row items-center gap-3">
+        <View style={{ width: 52, height: 52, alignItems: 'center', justifyContent: 'center' }}>
+          {checking ? (
+            <ActivityIndicator size="small" color={palette.blue} />
+          ) : (
+            <Svg width={52} height={52} viewBox="0 0 52 52">
+              <Circle cx="26" cy="26" r={scoreRingRadius} stroke="#E2E5EE" strokeWidth={5} fill="none" />
+              <Circle
+                cx="26"
+                cy="26"
+                r={scoreRingRadius}
+                stroke={scoreRingColor}
+                strokeWidth={5}
+                fill="none"
+                strokeLinecap="round"
+                strokeDasharray={`${scoreRingCircumference} ${scoreRingCircumference}`}
+                strokeDashoffset={scoreRingOffset}
+                transform="rotate(-90 26 26)"
+              />
+            </Svg>
+          )}
+          {!checking ? (
+            <View style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center' }}>
+              <AppText variant="body-bold" style={{ fontSize: 11.5, color: palette.blue }}>
+                {complianceScore == null ? '—' : `${Math.round(complianceScore)}%`}
+              </AppText>
+            </View>
+          ) : null}
+        </View>
+
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <View className="flex-row flex-wrap items-center gap-1.5">
+            <AppText variant="body-bold" style={{ fontSize: 10, letterSpacing: 0.5, textTransform: 'uppercase', color: '#64748B' }}>
+              Safety Compliance Score
+            </AppText>
+            {checking ? (
+              <View className="rounded-full px-1.5 py-0.5" style={{ backgroundColor: palette.blueTint }}>
+                <AppText variant="body-semibold" style={{ fontSize: 9.5, color: palette.blue }}>
+                  Updating…
+                </AppText>
+              </View>
+            ) : null}
+          </View>
+          <AppText variant="body-bold" style={{ marginTop: 2, fontSize: 12.5, color: '#0F172A' }}>
+            {scoreIncomplete
+              ? 'Assessment incomplete'
+              : complianceScore == null
+                ? 'Not checked yet'
+                : `${Math.round(complianceScore)}% — Overall layout & space compliance`}
+          </AppText>
+        </View>
+      </View>
+    </Card>
+  );
+
   const autoCheckRow = (
     <View className="mb-2 flex-row items-start justify-between gap-2 border-b border-venflo-border bg-white px-3 py-2">
       <View className="min-w-0 flex-1">
@@ -956,7 +1024,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
     </View>
   );
 
-  const rightNode = <>{autoCheckRow}{summaryNode}{listNode}</>;
+  const rightNode = <>{scoreNode}{autoCheckRow}{summaryNode}{listNode}</>;
 
   const scrollCommon = {
     paddingBottom: scrollBottomPadding,

@@ -1,4 +1,4 @@
-import type { PerMinutePoint } from '../api/types';
+import type { PerMinutePoint, ZoneShareInfo } from '../api/types';
 
 export const ZONE_LABELS: Record<string, string> = {
   food: 'Food Area',
@@ -63,33 +63,117 @@ export function extractZoneSeries(
   };
 }
 
-export interface ObservedZonePeak {
+export interface ZoneShareRow {
   zone: string;
+  share: number;
   peak: number;
-  occupiedShare: number;
+  peakT: number | null;
+  source: string | null;
+  defaultPosition: boolean;
 }
 
-export function observedZonePeaks(
-  perMinute: PerMinutePoint[] | null | undefined
-): ObservedZonePeak[] {
-  const rows = (perMinute || []).filter((r) => r?.zones && typeof r.zones === 'object');
-  if (rows.length === 0) return [];
-  const totals: Record<string, { peak: number; occupied: number; count: number }> = {};
-  for (const row of rows) {
-    for (const [zone, raw] of Object.entries(row.zones || {})) {
-      const value = Number(raw) || 0;
-      const entry = (totals[zone] ??= { peak: 0, occupied: 0, count: 0 });
-      entry.count += 1;
-      if (value > entry.peak) entry.peak = value;
-      if (value > 0) entry.occupied += 1;
-    }
-  }
-  return Object.entries(totals)
-    .filter(([, stats]) => stats.peak > 0)
-    .map(([zone, stats]) => ({
+/** Server-authoritative walking crowd-time shares (matches the heat map). */
+export function serverZoneShareRows(
+  shares: Record<string, ZoneShareInfo> | null | undefined
+): ZoneShareRow[] {
+  return Object.entries(shares ?? {})
+    .filter(([, value]) => value?.source !== 'none')
+    .map(([zone, value]) => ({
       zone,
-      peak: stats.peak,
-      occupiedShare: Math.round((100 * stats.occupied) / Math.max(1, stats.count)),
+      share: Math.max(0, Number(value?.share_pct) || 0),
+      peak: Number(value?.peak_count) || 0,
+      peakT: value?.peak_t ?? null,
+      source: value?.source ?? null,
+      defaultPosition: Boolean(value?.default_position),
     }))
-    .sort((a, b) => b.peak - a.peak);
+    .sort((a, b) => b.share - a.share);
+}
+
+/**
+ * Time-weighted fallback for runs stored before `zone_shares` existed.
+ * Mirrors the web implementation: walking crowd-time, never per-zone peaks.
+ */
+export function legacyZoneShareRows(
+  perMinute: PerMinutePoint[] | null | undefined,
+  zoneSources: Record<string, string> | null | undefined,
+  phase: string | null | undefined
+): { rows: ZoneShareRow[]; circulation: number; approximate: boolean } {
+  const rows = (perMinute || [])
+    .filter((row) => row?.zones && typeof row.zones === 'object')
+    .map((row) => ({ ...row, t: Number(row.t) || 0 }))
+    .sort((a, b) => a.t - b.t);
+  if (rows.length === 0) return { rows: [], circulation: 0, approximate: true };
+
+  const hasProvenance = Boolean(zoneSources && Object.keys(zoneSources).length);
+  const includes = (zone: string): boolean => {
+    if (zone === 'exit') {
+      if (phase === 'Evacuation') return true;
+      if (phase) return false;
+      return rows.some((row) => (Number(row.zones?.exit) || 0) > 0);
+    }
+    return !hasProvenance || zoneSources?.[zone] !== 'none';
+  };
+
+  const mass: Record<string, number> = {};
+  const peaks: Record<string, { count: number; t: number | null }> = {};
+  let totalMass = 0;
+  for (let i = 0; i < rows.length; i += 1) {
+    const next = rows[i + 1]?.t;
+    const previous = rows[i - 1]?.t;
+    const dt = i === 0
+      ? Math.max(1, (next ?? rows[i].t + 5) - rows[i].t)
+      : Math.max(1, rows[i].t - (previous ?? rows[i].t - 5));
+    const zones = rows[i].zones ?? {};
+    let zoneSum = 0;
+    for (const [zone, raw] of Object.entries(zones)) {
+      if (!includes(zone)) continue;
+      const value = Math.max(0, Number(raw) || 0);
+      zoneSum += value;
+      if (!(zone in mass)) {
+        mass[zone] = 0;
+        peaks[zone] = { count: 0, t: null };
+      }
+      mass[zone] += value * dt;
+      if (value > peaks[zone].count) peaks[zone] = { count: value, t: rows[i].t };
+    }
+    totalMass += Math.max(zoneSum, Number(rows[i].active) || 0) * dt;
+  }
+  if (totalMass <= 0) return { rows: [], circulation: 0, approximate: true };
+
+  const mapped = Object.entries(mass)
+    .filter(([, value]) => value > 0)
+    .map(([zone, value]) => ({
+      zone,
+      share: (100 * value) / totalMass,
+      peak: peaks[zone].count,
+      peakT: peaks[zone].t,
+      source: hasProvenance ? zoneSources?.[zone] ?? null : null,
+      defaultPosition: hasProvenance && zoneSources?.[zone] === 'fallback',
+    }))
+    .sort((a, b) => b.share - a.share);
+  const sum = mapped.reduce((total, row) => total + row.share, 0);
+  return { rows: mapped, circulation: Math.max(0, 100 - sum), approximate: true };
+}
+
+/** Largest-remainder rounding so the visible rows plus circulation total 100. */
+export function displayZonePercentages(
+  rows: ZoneShareRow[],
+  circulation: number
+): { values: number[]; circulation: number } {
+  const raw = [...rows.map((row) => Math.max(0, row.share)), Math.max(0, circulation)];
+  const sum = raw.reduce((total, value) => total + value, 0);
+  if (sum <= 0) return { values: raw.map(() => 0), circulation: 0 };
+  const scaled = raw.map((value) => (value * 100) / sum);
+  const values = scaled.map((value) => Math.floor(value));
+  let remainder = 100 - values.reduce((total, value) => total + value, 0);
+  const fractions = scaled
+    .map((value, index) => ({ index, fraction: value - Math.floor(value) }))
+    .sort((a, b) => b.fraction - a.fraction);
+  let cursor = 0;
+  while (remainder > 0 && fractions.length > 0) {
+    values[fractions[cursor % fractions.length].index] += 1;
+    remainder -= 1;
+    cursor += 1;
+  }
+  return { values: values.slice(0, rows.length), circulation: values[rows.length] };
 }

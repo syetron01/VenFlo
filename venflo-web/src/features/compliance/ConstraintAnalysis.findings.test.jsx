@@ -43,7 +43,6 @@ vi.mock('../../components/AssetThumbnail', () => ({ default: () => null }));
 vi.mock('../canvas/DragMeasureOverlay', () => ({ default: () => null }));
 vi.mock('../canvas/VenueStructureScene', () => ({ default: () => null }));
 vi.mock('./AutoResolveModal', () => ({ default: () => null }));
-vi.mock('../planner/SaveVersionModal', () => ({ default: () => null }));
 vi.mock('./ComplianceChat', () => ({ default: () => null }));
 
 beforeEach(() => {
@@ -216,7 +215,7 @@ describe('ConstraintAnalysis Findings loading state', () => {
     expect(await screen.findByText(/Exit walk: ~14\.2 m \(within 45 m limit\) · Farthest spot → Nearest exit/)).toBeInTheDocument();
   });
 
-  it('switches to Rules tab to display all evaluated checks and persists Real-Time Auditor toggle', async () => {
+  it('shows only the findings list and persists the Real-Time Auditor toggle', async () => {
     complianceApi.runCheck.mockResolvedValue({
       violations: [],
       summary: {
@@ -258,70 +257,16 @@ describe('ConstraintAnalysis Findings loading state', () => {
       </Provider>,
     );
 
-    const rulesTab = await screen.findByRole('tab', { name: /Rules \(3\)/i });
-    fireEvent.click(rulesTab);
-    expect(screen.getByText('Fire Extinguisher Placement')).toBeInTheDocument();
-    expect(screen.getByText('Needs review')).toBeInTheDocument();
-    expect(screen.getByText('Not assessed')).toBeInTheDocument();
-    expect(screen.getByText('Passed')).toBeInTheDocument();
+    // The Findings/Rules switch is gone; only the findings list remains.
+    expect(await screen.findByRole('checkbox')).toBeInTheDocument();
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.queryByRole('tab')).toBeNull();
+    expect(screen.queryByText(/^Rules \(/)).toBeNull();
+    expect(screen.getByText('Select a finding to see it on the plan.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('checkbox'));
     await waitFor(() => {
       expect(authApi.updatePreferences).toHaveBeenCalledWith({ realTimeAuditor: false });
-    });
-  });
-
-  it('renders the Compliance summary card with critical/warning counts, rule pass count, and last checked label', async () => {
-    complianceApi.runCheck.mockResolvedValue({
-      violations: [
-        { Vltn_ID: 1, Vltn_Severity: 'critical', Vltn_Description: 'Blocked exit.', Vltn_ResolvedFlag: false },
-        { Vltn_ID: 2, Vltn_Severity: 'warning', Vltn_Description: 'Check extinguisher.', Vltn_ResolvedFlag: false },
-      ],
-      summary: {
-        score: 70,
-        checks: [
-          { rule_id: 'fr1', metric: 'Exit_Width_Min', title: 'Exit Width', status: 'pass' },
-          { rule_id: 'fr3', metric: 'Exit_Clearance_Min', title: 'Exit Clearance', status: 'fail' },
-          { rule_id: 'fr6', metric: 'Extinguisher_Spacing_Max', title: 'Extinguishers', status: 'warn' },
-        ],
-      },
-    });
-
-    const store = configureStore({
-      reducer: {
-        projects: projectReducer,
-        compliance: complianceReducer,
-        assets: assetReducer,
-        auth: () => ({ currentUser: { User_ID: 1, User_Tier: 'pro' } }),
-      },
-      preloadedState: {
-        projects: {
-          projects: [{
-            Proj_ID: 14,
-            Proj_Name: 'Test Hall',
-            Proj_CustomDimensions: { width: 20, height: 15, doors: [], windows: [] },
-          }],
-          placements: { 14: [] },
-        },
-      },
-    });
-
-    render(
-      <Provider store={store}>
-        <MemoryRouter initialEntries={['/planner/projects/14/compliance']}>
-          <Routes>
-            <Route path="/planner/projects/:id/compliance" element={<ConstraintAnalysis />} />
-          </Routes>
-        </MemoryRouter>
-      </Provider>,
-    );
-
-    const card = await screen.findByTestId('compliance-summary-card');
-    await waitFor(() => {
-      expect(card).toHaveTextContent('Compliance summary');
-      expect(card).toHaveTextContent('1Critical');
-      expect(card).toHaveTextContent('1Warnings');
-      expect(card).toHaveTextContent('1 of 3 passed');
     });
   });
 });

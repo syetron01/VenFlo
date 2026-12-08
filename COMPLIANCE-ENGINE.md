@@ -30,7 +30,7 @@ The authoritative specification for VenFlo's **Regulatory Logic Layer** (Constra
 |---|---|---|---|---|
 | **fr1** | Exit_Width_Min | **0.71 m** statutory clear min<br>(0.91 m design threshold) | RA 9514 RIRR 2019 §10.2.5.3.B.1 | **Verified Statutory Minimum**: Clear opening < 0.71 m is a critical breach. Widths 0.71 m–0.91 m pass statutory minimum but trigger an advisory warning against VenFlo's 0.91 m design recommendation. Door leaves > 1.22 m trigger an advisory note requiring multi-leaf door verification (§10.2.5.3.B.1). |
 | **fr2** | Aisle_Width_Min | **1.12 m** clear corridor/aisle | RA 9514 RIRR 2019 §10.2.8.2.B / §10.2.5.2.D | **Verified Statutory Minimum**: Enforced for corridors/aisles serving ≥ 50 persons. Gap < 1.12 m between overlapping furniture clusters is a critical breach. If no furniture is placed, reports `warn` ("Requires Verification — layout contains no placed assets to measure clear aisle path"). |
-| **fr3** | Exit_Clearance_Min | **0.05 m** physical block<br>(1.5 m design buffer) | Statutory: RA 9514 RIRR 2019 §10.2.5.2.B<br>Buffer: VenFlo Design Recommendation | **Split Evaluation**: Physical blockage (`distance <= 0.05 m`) directly in front of an exit door is a critical statutory breach. Distances between 0.05 m and 1.5 m are reported as an advisory warning ("VenFlo Design Recommendation"), never as a statutory violation. |
+| **fr3** | Exit_Clearance_Min | **0.71 m** physical block<br>(1.5 m design buffer) | Statutory: RA 9514 RIRR 2019 §10.2.5.2.B / §10.2.5.3.B.1<br>Buffer: VenFlo Design Recommendation | **Split Evaluation**: Physical obstruction (`distance < 0.71 m`) in front of an exit door is a critical statutory breach. Distances from 0.71 m up to 1.5 m are reported as an advisory warning ("VenFlo Design Recommendation"), never as a statutory violation. |
 | **fr4** | Occupant_Load_Factor | **0.65 m²/person** (concentrated)<br>1.40 m²/person (unconcentrated) | RA 9514 RIRR 2019 §10.2.8.1.A (Table 10.2.8.1) | **Verified Statutory Minimum**: Max capacity = Net Floor Area / factor. Exceeding max capacity is a critical breach. If project occupancy is missing or 0, reports `warn` ("Requires Verification — occupant load not configured"). |
 | **fr5** | Travel_Dist_Max | **46.0 m** unsprinklered max<br>(61.0 m sprinklered; 30 m benchmark) | RA 9514 RIRR 2019 §10.2.8.2.C (Places of Assembly) | **Verified Statutory Threshold**: Measured travel distance > 46.0 m is a critical statutory fail. Measured distances 30.0 m–46.0 m trigger an advisory warning (within unsprinklered statutory limit, but exceeds conservative 30 m benchmark; requires on-site verification of automatic fire suppression). Distances ≤ 30.0 m pass. |
 | **fr6** | Extinguisher_Spacing_Max | **15.0 m** outer ceiling walk distance | RA 9514 RIRR 2019 §10.2.6.9.G.2 (Tables 7 & 8) | **Verified Ceiling / Requires Field Verification**: Farthest floor point > 15.0 m or blocked doorway approach is a critical fail. When ≤ 15.0 m, reports `warn` ("Requires Verification") because equipment UL ratings (2-A/3-A/4-A, 5-B/10-B/40-B), hazard classification, and mounting heights cannot be digitally verified and require BFP field inspection. |
@@ -60,7 +60,7 @@ Reference dataset with per-value citations: `backend/reference/bfp_ra9514_rules.
 |---|---|---|---|---|---|---|
 | fr1 | Exit_Width_Min | ≥ | 0.71 m | 0.91 m | mandatory | RA 9514 RIRR §10.2.5.3.B.1 |
 | fr2 | Aisle_Width_Min | ≥ | 1.12 m | 1.12 m | mandatory | RA 9514 RIRR §10.2.8.2.B |
-| fr3 | Exit_Clearance_Min | ≥ | 0.05 m | 1.50 m | recommended | RA 9514 RIRR §10.2.5.2.B (statutory) / VenFlo Design Rec |
+| fr3 | Exit_Clearance_Min | ≥ | 0.71 m | 1.50 m | recommended | RA 9514 RIRR §10.2.5.2.B (statutory) / VenFlo Design Rec |
 | fr4 | Occupant_Load_Factor | ≥ | 0.65 m²/p | 0.65 m²/p | mandatory | RA 9514 RIRR §10.2.8.1.A |
 | fr5 | Travel_Dist_Max | ≤ | 46.0 m | 30.0 m | mandatory | RA 9514 RIRR §10.2.8.2.C |
 | fr6 | Extinguisher_Spacing_Max | ≤ | 15.0 m | 10.0 m | mandatory | RA 9514 RIRR §10.2.6.9.G.2 |
@@ -82,8 +82,8 @@ Coordinates in meters. Door opening = segment on its wall centered at `position`
    - For every pair of placements that overlap on one axis and are separated on the other: if gap < 1.12 m, critical statutory breach.
    - If no furniture is placed on the canvas: reports `warn` ("Requires Verification — no furniture placed to evaluate aisle clearances").
 3. **fr3 Exit Clearance** —
-   - Distance from placement bounding box to door segment `d <= 0.05 m`: critical statutory breach (physical exit blockage under §10.2.5.2.B).
-   - Distance `0.05 m < d < 1.5 m`: advisory warning ("VenFlo Design Recommendation: Maintain 1.5 m clearance buffer").
+   - Distance from placement bounding box to door segment `d < 0.71 m`: critical statutory breach (physical exit obstruction under §10.2.5.2.B / §10.2.5.3.B.1).
+   - Distance `0.71 m ≤ d < 1.5 m`: advisory warning ("VenFlo Design Recommendation: Maintain 1.5 m clearance buffer").
    - Distance ≥ 1.5 m: pass.
 4. **fr4 Occupant Load** —
    - If project occupancy is missing or ≤ 0: reports `warn` ("Requires Verification — occupant load not configured").

@@ -15,7 +15,6 @@ vi.mock('../../api/endpoints', () => ({
     previewVersions: vi.fn(),
     createVersion: vi.fn(),
     restoreVersion: vi.fn(),
-    exportVersions: vi.fn(),
   },
 }));
 

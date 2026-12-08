@@ -94,17 +94,70 @@ describe('RunLimitations', () => {
 });
 
 describe('ZoneBars', () => {
-  it('renders the configured distribution', () => {
-    render(<ZoneBars zoneDist={{ food: 60, booth: 20, exit: 20 }} agentCount={100} />);
-    expect(screen.getByText('60%')).toBeInTheDocument();
+  it('renders server crowd-time shares plus the circulation residual', () => {
+    render(
+      <ZoneBars
+        zoneShares={{
+          food: { share_pct: 50, peak_count: 12, peak_t: 30, source: 'asset' },
+          registration: { share_pct: 30, peak_count: 8, peak_t: 10, source: 'asset' },
+        }}
+        circulationSharePct={20}
+        agentCount={100}
+        perMinute={[{ t: 10, active: 40, zones: { food: 20, registration: 8 } }]}
+      />
+    );
+    expect(screen.getByText('Walking Crowd-Time by Area')).toBeInTheDocument();
     expect(screen.getByText('Food Area')).toBeInTheDocument();
-    expect(screen.getByText('Exhibition Booths')).toBeInTheDocument();
-    expect(screen.getByText('Exit')).toBeInTheDocument();
+    expect(screen.getByText('50%')).toBeInTheDocument();
+    expect(screen.getByText('Registration')).toBeInTheDocument();
+    expect(screen.getByText('30%')).toBeInTheDocument();
+    expect(screen.getByText('Circulation / in transit')).toBeInTheDocument();
+    expect(screen.getByText('20%')).toBeInTheDocument();
+    expect(screen.getByText(/same basis as the heat map/)).toBeInTheDocument();
   });
 
-  it('renders no zone rows when the run has no distribution', () => {
-    render(<ZoneBars zoneDist={{}} agentCount={100} />);
+  it('marks an area using the engine default position and hides unused zones', () => {
+    render(
+      <ZoneBars
+        zoneShares={{
+          registration: {
+            share_pct: 70,
+            peak_count: 9,
+            peak_t: 15,
+            source: 'fallback',
+            default_position: true,
+          },
+          food: { share_pct: 10, peak_count: 2, peak_t: 20, source: 'none' },
+        }}
+        circulationSharePct={30}
+        agentCount={80}
+      />
+    );
+    expect(screen.getByText('Registration')).toBeInTheDocument();
+    expect(screen.getByText('default position')).toBeInTheDocument();
     expect(screen.queryByText('Food Area')).toBeNull();
+  });
+
+  it('uses walking crowd-time for legacy runs instead of per-zone peaks', () => {
+    render(
+      <ZoneBars
+        agentCount={60}
+        phase="Arrival & Settling"
+        perMinute={[
+          { t: 10, active: 60, zones: { food: 60, stage: 0 } },
+          { t: 70, active: 60, zones: { food: 0, stage: 60 } },
+        ]}
+      />
+    );
+    // Both areas held half the walking crowd-time. The old peak formula would
+    // have shown 100% for each one.
+    expect(screen.getAllByText('50%')).toHaveLength(2);
+    expect(screen.getByText(/Approximate — this legacy run/)).toBeInTheDocument();
+  });
+
+  it('shows an honest empty state without walking crowd data', () => {
+    render(<ZoneBars agentCount={100} />);
+    expect(screen.getByText('No walking crowd was recorded for this run.')).toBeInTheDocument();
   });
 });
 

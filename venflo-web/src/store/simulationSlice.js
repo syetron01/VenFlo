@@ -146,18 +146,6 @@ export const fetchAnalyticsAsync = createAsyncThunk(
   }
 );
 
-export const exportRunAsync = createAsyncThunk(
-  'simulation/exportRunAsync',
-  async (runId, { rejectWithValue }) => {
-    try {
-      const csv = await simulationApi.exportCsv(runId);
-      return { runId, csv };
-    } catch (err) {
-      return rejectWithValue(err.message);
-    }
-  }
-);
-
 export const deleteRunAsync = createAsyncThunk(
   'simulation/deleteRunAsync',
   async ({ projId, runId }, { rejectWithValue }) => {
@@ -220,6 +208,12 @@ function payloadToAnalytics(data) {
     // fallbacks. Both POST responses and GET analytics pass these top-level.
     zoneSources: data.zone_sources || {},
     zoneAssets: data.zone_assets || {},
+    // Server-authoritative walking crowd-time shares. These are the same
+    // accumulation as the heat map; old payloads simply omit them.
+    zoneShares: data.zone_shares || {},
+    circulationSharePct: data.circulation_share_pct ?? 0,
+    shareBasis: data.share_basis || null,
+    sampledTicks: data.sampled_ticks ?? 0,
     bottleneck: data.bottleneck || null,
     timesteps: data.timesteps || null,
     // The server re-derives staleness on every read. Carrying it through means a

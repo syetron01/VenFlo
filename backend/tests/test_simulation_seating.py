@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.simulation.engine import (  # noqa: E402
     SEAT_MIN_SPACING,
     build_seats,
+    build_zone_cell_map,
     normalize_distribution,
     parse_behavior_rules,
     phase_buckets,
@@ -281,16 +282,20 @@ def test_booth_sequence_is_a_permutation_from_the_nearest():
 
 
 def test_zone_snapshot_counts_membership_near_any_anchor():
-    # Several buffets are one "food" zone: standing by the second still reads
-    # as food, and the new booth zone is reported alongside the others.
+    # Several buffets are one "food" zone, and each walker belongs to exactly
+    # one zone in the shared cell map the heat overlay uses.
     anchors = {"food": (2.0, 2.0), "comfort": (18.0, 13.0),
                "registration": (10.0, 15.0), "stage": (10.0, 3.0), "booth": (10.0, 7.5)}
     assets = {z: [] for z in anchors}
     assets["food"] = [(2.0, 2.0), (18.0, 12.0)]
+    sources = {z: "asset" for z in anchors}
+    zone_map = build_zone_cell_map(
+        20.0, 15.0, 20, 15, anchors, assets, sources, [], "Arrival & Settling")
     ag = _Agent(18.5, 12.5, [(18.0, 12.0, None, "food")])
-    snap = _zone_snapshot([ag], anchors, assets, [(10.0, 15.0)], 1.0)
+    snap = _zone_snapshot([ag], zone_map["map"], 20, 15, 1.0)
     assert snap["zones"]["food"] == 1
     assert snap["zones"]["booth"] == 0
+    assert sum(snap["zones"].values()) == 1
 
 
 def test_walker_steers_around_anchored_seated_occupant_in_jupedsim():

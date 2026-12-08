@@ -69,6 +69,7 @@ export default function BillingOverview() {
   const [sandbox, setSandbox] = useState(true);
   const [subscription, setSubscription] = useState(null);
   const [transactions, setTransactions] = useState([]);
+  const [usage, setUsage] = useState(null);
   const [loading, setLoading] = useState(true);
   const [cancelling, setCancelling] = useState(false);
   const [banner, setBanner] = useState(null);
@@ -80,6 +81,7 @@ export default function BillingOverview() {
       setSandbox(Boolean(res?.sandbox ?? true));
       setSubscription(res?.subscription || null);
       setTransactions(Array.isArray(res?.transactions) ? res.transactions : []);
+      setUsage(res?.usage || null);
       if (res?.tier) {
         dispatch(setUserTier(res.tier));
       }
@@ -330,6 +332,59 @@ export default function BillingOverview() {
           </ul>
         </section>
       </div>
+
+      {/* ── Monthly Usage & Quotas (Premium) ── */}
+      {isPremium && usage?.items?.length > 0 && (
+        <section className={CARD}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-[15px] font-bold text-venflo-gray-900">Monthly Usage &amp; Quotas</h2>
+              <p className="mt-0.5 text-[12px] text-venflo-text-soft">
+                Limits reset on the 1st of each calendar month (Asia/Manila). Unused quotas do not roll over.
+              </p>
+            </div>
+            <span className="inline-flex items-center rounded-full bg-venflo-blue-tint px-3 py-1 text-[11px] font-semibold text-venflo-blue">
+              Resets {usage.reset_label}
+            </span>
+          </div>
+
+          <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {usage.items.map((item) => {
+              const pct = item.limit > 0 ? Math.min(100, Math.round((item.used / item.limit) * 100)) : 0;
+              const isNearLimit = pct >= 85;
+              const isAtLimit = item.used >= item.limit;
+              return (
+                <div
+                  key={item.key}
+                  className="rounded-xl border border-venflo-border bg-venflo-gray-50/70 p-3.5"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[12.5px]">
+                    <span className="font-semibold text-venflo-gray-900">{item.label}</span>
+                    <span className="font-['IBM_Plex_Mono'] text-[11px] text-venflo-text-soft tabular-nums">
+                      {item.used.toLocaleString()} / {item.limit.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-venflo-gray-200">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        isAtLimit
+                          ? 'bg-venflo-red'
+                          : isNearLimit
+                            ? 'bg-venflo-accent'
+                            : 'bg-venflo-blue'
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-venflo-text-soft">
+                    {(item.remaining ?? Math.max(0, (Number(item.limit) || 0) - (Number(item.used) || 0))).toLocaleString()} {item.unit || ''} remaining
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* ── Payment history ── */}
       <section className={CARD}>

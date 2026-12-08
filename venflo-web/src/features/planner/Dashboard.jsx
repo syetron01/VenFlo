@@ -55,16 +55,28 @@ function useProjectPlacements(projects) {
   const [byProject, setByProject] = useState({});
   const [status, setStatus] = useState('loading');
   const idsRef = useRef([]);
+  const notFoundIdsRef = useRef(new Set());
   idsRef.current = projects.map((p) => p.Proj_ID);
   const idsKey = idsRef.current.join(',');
 
   const load = useCallback(async () => {
-    const ids = idsRef.current;
-    if (ids.length === 0) { setByProject({}); setStatus('ready'); return; }
+    const ids = idsRef.current.filter((id) => !notFoundIdsRef.current.has(id));
+    if (ids.length === 0) {
+      if (idsRef.current.length === 0) setByProject({});
+      setStatus('ready');
+      return;
+    }
     let anyFail = false;
     const results = await Promise.all(ids.map((id) => canvasApi.listPlacements(id)
       .then((rows) => [id, Array.isArray(rows) ? rows : []])
-      .catch(() => { anyFail = true; return [id, undefined]; })));
+      .catch((err) => {
+        if (err?.status === 404) {
+          notFoundIdsRef.current.add(id);
+          return [id, []];
+        }
+        anyFail = true;
+        return [id, undefined];
+      })));
     setByProject((prev) => {
       const next = { ...prev };
       results.forEach(([id, rows]) => {
@@ -81,6 +93,7 @@ function useProjectPlacements(projects) {
      is no user-level realtime channel in this app — only per-project sockets —
      so re-reading the list is the honest way to stay current. */
   useEffect(() => {
+    notFoundIdsRef.current = new Set();
     load();
     const onWake = () => { if (!document.hidden) load(); };
     window.addEventListener('focus', onWake);

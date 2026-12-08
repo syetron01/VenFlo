@@ -37,7 +37,6 @@ function EditorCanvasStage({
   venueCompiled,
   venueScene,
   venueDrawing,
-  hideWalls,
   blueprint,
   irregularBoundary,
   pickMode,
@@ -107,7 +106,7 @@ function EditorCanvasStage({
     >
       <Layer ref={venueLayerRef}>
         {/* Architectural blueprint venue shell: walls, doors, windows, dimensions */}
-        {!hideWalls && (venueCompiled ? venueScene : (
+        {venueCompiled ? venueScene : (
           <MemoBlueprintVenue
             width={blueprint.width}
             height={blueprint.height}
@@ -122,7 +121,7 @@ function EditorCanvasStage({
             onSelect={onBlueprintSelect}
             onMove={onBlueprintMove}
           />
-        ))}
+        )}
       </Layer>
       <Layer ref={assetLayerRef}>
         {/* Placed assets — technical drawing style: light tint fill, dark outline, dark label */}

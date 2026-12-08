@@ -1166,13 +1166,13 @@ def _centers_dist2(x, y, centers):
     return min((x - ax) ** 2 + (y - ay) ** 2 for ax, ay in centers)
 
 
-def _zone_snapshot(agents, anchors, assets, exit_centers, t, waiting=0):
+def _zone_snapshot(agents, zone_map, gx, gy, t, waiting=0):
     """Crowd per zone at sim time t (Charts tab time series).
 
     Zone counts and "active" are the moving crowd; seated occupants are reported
     separately so a full room of diners cannot read as a zone full of traffic.
-    Membership is proximity to ANY anchor of the zone — several buffets are one
-    "food" zone — falling back to the primary anchor when no asset anchors it.
+    Membership comes from the run's zone cell map: each walker belongs to at
+    most one participating zone, so the counts never double-count an occupant.
     """
     zone_counts = {z: 0 for z in (*ACTIVITY_ZONES, "exit")}
     active = seated = 0
@@ -1183,13 +1183,127 @@ def _zone_snapshot(agents, anchors, assets, exit_centers, t, waiting=0):
             seated += 1
             continue
         active += 1
-        for z in ACTIVITY_ZONES:
-            if _centers_dist2(ag.x, ag.y, assets.get(z) or [anchors[z]]) <= ZONE_CROWD_RADIUS ** 2:
-                zone_counts[z] += 1
-                break
-        if _centers_dist2(ag.x, ag.y, exit_centers) <= ZONE_CROWD_RADIUS ** 2:
-            zone_counts["exit"] += 1
+        cx, cy = int(ag.x), int(ag.y)
+        if 0 <= cx < gx and 0 <= cy < gy:
+            zone = zone_map[cy * gx + cx]
+            if zone in zone_counts:
+                zone_counts[zone] += 1
     return {"t": round(t, 2), "active": active, "seated": seated + waiting, "zones": zone_counts}
+
+
+def build_zone_cell_map(width, height, gx, gy, anchors, assets, sources, exit_centers,
+                        scenario, cell=CELL):
+    """Assign each 1 m cell to at most one participating zone.
+
+    The heat map counts walkers per cell, so zone shares are measured on the
+    same grid: a cell belongs to the nearest included anchor within
+    `ZONE_CROWD_RADIUS`. That removes the old first-match-by-zone-order bias,
+    keeps walkers mutually exclusive, and makes the zone bars exactly
+    reconcilable with the heat overlay.
+
+    Activities the scenario does not consume (`zone_sources == "none"`) do not
+    participate. Exits participate only in an egress scenario.
+    """
+    included = []
+    candidates = []
+    for zone in ACTIVITY_ZONES:
+        if (sources or {}).get(zone) == "none":
+            continue
+        centers = list((assets or {}).get(zone) or [])
+        if not centers:
+            anchor = (anchors or {}).get(zone)
+            if anchor is None:
+                continue
+            centers = [anchor]
+        included.append(zone)
+        candidates.append((zone, centers))
+    if scenario == "Evacuation" and exit_centers:
+        included.append("exit")
+        candidates.append(("exit", list(exit_centers)))
+
+    radius2 = ZONE_CROWD_RADIUS ** 2
+    zone_map = [None] * (gx * gy)
+    for iy in range(gy):
+        y = (iy + 0.5) * cell
+        for ix in range(gx):
+            x = (ix + 0.5) * cell
+            best_d2 = None
+            best_zone = None
+            for zone, centers in candidates:
+                d2 = _centers_dist2(x, y, centers)
+                if d2 <= radius2 and (best_d2 is None or d2 < best_d2):
+                    best_d2, best_zone = d2, zone
+            if best_zone is not None:
+                zone_map[iy * gx + ix] = best_zone
+    return {
+        "map": zone_map,
+        "zones": included,
+        "default_position": {z: (sources or {}).get(z) == "fallback" for z in included},
+    }
+
+
+def _largest_remainder_tenths(weights):
+    """Percent tenths that sum to exactly 1000 (or less when total is zero)."""
+    total = sum(max(0.0, float(v)) for v in weights.values())
+    if total <= 0:
+        return {key: 0 for key in weights}
+    raw = {key: max(0.0, float(v)) * 1000.0 / total for key, v in weights.items()}
+    tenths = {key: int(math.floor(value)) for key, value in raw.items()}
+    order = list(weights)
+    leftover = 1000 - sum(tenths.values())
+    ranked = sorted(order, key=lambda key: (-(raw[key] - tenths[key]), order.index(key)))
+    for key in ranked[:leftover]:
+        tenths[key] += 1
+    return tenths
+
+
+def zone_share_payload(zone_map, zone_mass, total_mass, per_minute, sources, scenario,
+                       sampled_ticks=0):
+    """Build the `zone_shares` block from the same accumulation as the heat map.
+
+    `zone_mass` is walker-time (walker count × sampled ticks) per zone and
+    `total_mass` is the same quantity for the whole venue, so the shares are
+    shares of walking crowd-time and the circulation residual completes 100.
+    """
+    zones = list((zone_map or {}).get("zones") or [])
+    default_position = (zone_map or {}).get("default_position") or {}
+    masses = {zone: max(0.0, float((zone_mass or {}).get(zone, 0.0))) for zone in zones}
+    total = max(0.0, float(total_mass or 0.0))
+    if total > 0:
+        weights = dict(masses)
+        weights["__circulation__"] = max(0.0, total - sum(masses.values()))
+        tenths = _largest_remainder_tenths(weights)
+        shares = {zone: round(tenths[zone] / 10.0, 1) for zone in zones}
+        circulation = round(tenths["__circulation__"] / 10.0, 1)
+    else:
+        shares = {zone: 0.0 for zone in zones}
+        circulation = 0.0
+
+    peaks = {zone: {"count": 0, "t": None} for zone in zones}
+    for row in per_minute or []:
+        row_zones = row.get("zones") or {}
+        t = row.get("t")
+        for zone in zones:
+            count = int(row_zones.get(zone) or 0)
+            if count > peaks[zone]["count"]:
+                peaks[zone] = {"count": count, "t": t}
+
+    avg_denominator = sampled_ticks if sampled_ticks and sampled_ticks > 0 else 0
+    return {
+        "zones": {
+            zone: {
+                "share_pct": shares[zone],
+                "avg_count": round(masses[zone] / avg_denominator, 2) if avg_denominator else 0.0,
+                "peak_count": peaks[zone]["count"],
+                "peak_t": peaks[zone]["t"],
+                "source": "doors" if zone == "exit" else (sources or {}).get(zone, "fallback"),
+                "default_position": bool(default_position.get(zone, False)),
+            }
+            for zone in zones
+        },
+        "circulation_share_pct": circulation,
+        "share_basis": "walking-crowd-time",
+    }
 
 
 def _zone_payload(scenario, resolved):
@@ -1222,6 +1336,10 @@ def _empty_result(w, h, gx, gy, phase, anchors, exit_centers, resolved=None):
         "zone_anchors": {**anchors, "exits": [list(c) for c in exit_centers]},
         "zone_sources": zone_sources,
         "zone_assets": zone_assets,
+        "zone_shares": {},
+        "circulation_share_pct": 0.0,
+        "share_basis": "walking-crowd-time",
+        "sampled_ticks": 0,
         "bottleneck": None,
         "metrics": {
             "agent_count": 0, "requested_occupancy": 0,
@@ -1274,6 +1392,9 @@ def _simulate(inputs, config):
 
     if n == 0:
         return _empty_result(w, h, gx, gy, scenario, anchors, exit_centers, resolved)
+
+    zone_map_data = build_zone_cell_map(
+        w, h, gx, gy, anchors, assets, zone_sources, exit_centers, scenario)
 
     rects = [(float(p["x"]), float(p["y"]), float(p["w"]), float(p["h"]),
               float(p.get("rotation") or 0)) for p in placements]
@@ -1525,6 +1646,9 @@ def _simulate(inputs, config):
                       for coordinate in (round(ag.x, 2), round(ag.y, 2))]
     prepared_ids = [ag.uid for ag in all_initial_agents]
     heatmap_acc = [0.0] * (gx * gy)
+    zone_mass_acc = {zone: 0.0 for zone in zone_map_data["zones"]}
+    sampled_ticks = 0
+    last_sample_tick = 0
     frames, frame_ids, frame_numbers = [], [], 0
     frame_times = []
     record_every = RECORD_STRIDE
@@ -1726,6 +1850,13 @@ def _simulate(inputs, config):
 
         # recorded frame for playback + heatmap accumulation
         if tick % record_every == 0:
+            # Each sample stands for the ticks since the previous one. The
+            # recording stride can double on long runs, so weighting by that
+            # interval keeps the density average time-accurate instead of
+            # over-weighting the earlier, denser samples.
+            sample_weight = max(1, tick - last_sample_tick)
+            last_sample_tick = tick
+            sampled_ticks += sample_weight
             frame = []
             f_ids = []
             for ag in agents:
@@ -1740,7 +1871,11 @@ def _simulate(inputs, config):
                     continue
                 cx, cy = int(ag.x), int(ag.y)
                 if 0 <= cx < gx and 0 <= cy < gy:
-                    heatmap_acc[cy * gx + cx] += 1.0
+                    cell_index = cy * gx + cx
+                    heatmap_acc[cell_index] += float(sample_weight)
+                    zone = zone_map_data["map"][cell_index]
+                    if zone:
+                        zone_mass_acc[zone] += float(sample_weight)
             for _release_tick, waiting_agent in pending:
                 if getattr(waiting_agent, "waiting_inside", False):
                     frame += [round(waiting_agent.x, 2), round(waiting_agent.y, 2)]
@@ -1755,7 +1890,7 @@ def _simulate(inputs, config):
         # crowd snapshot for the Charts tab (every 5 s of sim time)
         if tick % 50 == 0:
             per_minute.append(
-                _zone_snapshot(agents, anchors, assets, exit_centers, tick * DT,
+                _zone_snapshot(agents, zone_map_data["map"], gx, gy, tick * DT,
                                waiting=sum(bool(getattr(ag, "waiting_inside", False)) for _, ag in pending)))
             if scenario == "Arrival & Settling":
                 per_minute[-1]["arrival"] = arrival_state()
@@ -1775,7 +1910,7 @@ def _simulate(inputs, config):
 
     # final snapshot so short runs still get a data point at the end
     if not per_minute or per_minute[-1]["t"] < sim_seconds:
-        per_minute.append(_zone_snapshot(agents, anchors, assets, exit_centers, sim_seconds,
+        per_minute.append(_zone_snapshot(agents, zone_map_data["map"], gx, gy, sim_seconds,
                                          waiting=sum(bool(getattr(ag, "waiting_inside", False)) for _, ag in pending)))
     if scenario == "Arrival & Settling" and per_minute:
         per_minute[-1]["arrival"] = arrival_state()
@@ -1813,9 +1948,16 @@ def _simulate(inputs, config):
                    for ag in agents) / len(agents), 2) if agents else None
     )
 
-    samples = max(1, len(frames))
-    grid = [round(v / samples, 2) for v in heatmap_acc]
+    # The heat grid and the zone shares come from the same weighted sample, so
+    # a "% of crowd" bar is exactly the grid mass inside that zone. The final
+    # playback frame appended above is deliberately not part of this average:
+    # it carries no accumulated density.
+    samples = sampled_ticks
+    grid = [round(v / samples, 2) if samples else 0.0 for v in heatmap_acc]
     grid_max = max(grid) if grid else 0.0
+    share_payload = zone_share_payload(
+        zone_map_data, zone_mass_acc, sum(heatmap_acc), per_minute, zone_sources, scenario,
+        sampled_ticks=samples)
     bottleneck = None
     if best_cell:
         bx, by = min(best_cell[1], gx - 1), min(best_cell[2], gy - 1)
@@ -1835,6 +1977,10 @@ def _simulate(inputs, config):
         "zone_anchors": {**anchors, "exits": [list(c) for c in exit_centers]},
         "zone_sources": zone_sources,
         "zone_assets": zone_assets,
+        "zone_shares": share_payload["zones"],
+        "circulation_share_pct": share_payload["circulation_share_pct"],
+        "share_basis": share_payload["share_basis"],
+        "sampled_ticks": samples,
         "bottleneck": bottleneck,
         "metrics": {
             "agent_count": len(agents) if scenario == "Arrival & Settling" else n,

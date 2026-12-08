@@ -3,7 +3,7 @@
  * All functions return parsed JSON; errors throw with server detail.
  */
 
-import { apiFetch, apiFetchRaw, apiDownload, apiFetchProgress } from './client';
+import { apiFetch, apiDownload, apiFetchProgress } from './client';
 import { PLATFORM_HEALTH_CLIENT_TIMEOUT_MS } from '../utils/platformHealth';
 
 // ================================================================
@@ -91,8 +91,7 @@ export const projectApi = {
 
   stats: (id) => apiFetch(`/projects/${id}/stats`),
 
-  // Version history (Module 2). Preview powers the save dialog; the export
-  // is Premium-enforced server-side.
+  // Version history (Module 2). Preview powers the save dialog.
   previewVersions: (id) => apiFetch(`/projects/${id}/versions/preview`),
 
   restoreVersion: (id, versionNum) =>
@@ -100,9 +99,6 @@ export const projectApi = {
 
   createVersion: (id, note) =>
     apiFetch(`/projects/${id}/versions`, { method: 'POST', body: { note: note || null } }),
-
-  exportVersions: (id) =>
-    apiDownload(`/projects/${id}/versions/export`, `project-${id}-versions.csv`),
 };
 
 // ================================================================
@@ -299,12 +295,13 @@ export const assistantApi = {
   // "more" means; the server keeps no session of its own.
   chat: (projId, {
     message, history = [], focus = null, previous = null, screen = null,
-    preview = false, approve, proposal_id, layout_fingerprint,
+    preview = false, approve, proposal_id, layout_fingerprint, selected_placement_id,
   }) => {
     const body = { message, history, focus, previous, screen, preview };
     if (approve !== undefined) body.approve = approve;
     if (proposal_id !== undefined) body.proposal_id = proposal_id;
     if (layout_fingerprint !== undefined) body.layout_fingerprint = layout_fingerprint;
+    if (selected_placement_id !== undefined) body.selected_placement_id = selected_placement_id;
     return apiFetch(`/assistant/projects/${projId}/chat`, {
       method: 'POST', body,
     });
@@ -313,6 +310,10 @@ export const assistantApi = {
   // Reverses one turn using the inverse the server handed back with it.
   undo: (projId, undo) =>
     apiFetch(`/assistant/projects/${projId}/undo`, { method: 'POST', body: { undo } }),
+
+  // Clears the persisted planning session for a fresh conversation.
+  resetSession: (projId) =>
+    apiFetch(`/assistant/projects/${projId}/session`, { method: 'DELETE' }),
 };
 
 // ================================================================
@@ -408,8 +409,6 @@ export const simulationApi = {
     apiFetch(`/simulation/runs/${runId}/analytics${includeTimesteps ? '?include_timesteps=true' : ''}`),
 
   remove: (runId) => apiFetch(`/simulation/runs/${runId}`, { method: 'DELETE' }),
-
-  exportCsv: (runId) => apiFetchRaw(`/simulation/runs/${runId}/export?format=csv`),
 };
 
 // ================================================================

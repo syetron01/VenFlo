@@ -18,25 +18,21 @@ const pct = (value) => (value == null ? '—' : `${Math.round(value)}%`);
 export default function VersionHistoryModal({ project, onClose, onRestored, canRestore = true }) {
   const dispatch = useDispatch();
   const prefs = useDateTimePrefs();
-  const { currentUser } = useSelector((state) => state.auth);
   const { projectStats } = useSelector((state) => state.projects);
   const stats = projectStats[project.Proj_ID] || [];
   const [statsPage,setStatsPage]=useState(1);
   const pagedStats=pageSlice(stats,statsPage);
-  const isFree = currentUser?.User_Tier === 'free';
 
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  const [exporting, setExporting] = useState(false);
-  const [exportError, setExportError] = useState('');
   const [confirmVersion, setConfirmVersion] = useState(null);
   const [restoring, setRestoring] = useState(false);
   const [restoreError, setRestoreError] = useState('');
   const dialogRef = useRef(null);
 
   const latestVersion = stats.reduce((max, v) => Math.max(max, v.version ?? 0), 0);
-  const busy = exporting || restoring;
+  const busy = restoring;
 
   useEffect(() => { dialogRef.current?.focus(); }, []);
 
@@ -56,19 +52,6 @@ export default function VersionHistoryModal({ project, onClose, onRestored, canR
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose, busy]);
-
-  const handleExport = async () => {
-    if (isFree || busy || stats.length === 0) return;
-    setExporting(true);
-    setExportError('');
-    try {
-      await projectApi.exportVersions(project.Proj_ID);
-    } catch (err) {
-      setExportError(err?.message || 'Could not export the version history.');
-    } finally {
-      setExporting(false);
-    }
-  };
 
   const handleRestore = async () => {
     if (confirmVersion == null || busy) return;
@@ -103,14 +86,6 @@ export default function VersionHistoryModal({ project, onClose, onRestored, canR
             <p className="mt-0.5 text-[12px] text-venflo-text-soft">{project.Proj_Name}</p>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              onClick={handleExport}
-              disabled={isFree || busy || stats.length === 0}
-              title={isFree ? 'Premium feature — upgrade in Billing' : undefined}
-              className="rounded-lg border border-venflo-border px-3.5 py-2 text-[12.5px] font-semibold text-venflo-text hover:bg-venflo-gray-50 disabled:opacity-50"
-            >
-              {exporting ? 'Preparing…' : `${isFree ? '🔒 ' : ''}Export CSV`}
-            </button>
             <button onClick={onClose} disabled={busy} aria-label="Close"
                     className="rounded p-1 text-venflo-text-soft hover:bg-venflo-gray-50 hover:text-venflo-text">
               ✕
@@ -118,9 +93,9 @@ export default function VersionHistoryModal({ project, onClose, onRestored, canR
           </div>
         </div>
 
-        {(exportError || restoreError) && (
+        {restoreError && (
           <p role="alert" className="mt-3 rounded-lg border border-venflo-red/25 bg-venflo-red-tint p-3 text-[12.5px] font-semibold text-venflo-red">
-            {restoreError || exportError}
+            {restoreError}
           </p>
         )}
 

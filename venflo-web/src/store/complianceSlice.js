@@ -157,6 +157,7 @@ export const nlpQueryAsync = createAsyncThunk(
         answerSource: data.answer_source || 'rules',
         citations: data.citations || [],
         checkedMeasurements: data.checked_measurements || [],
+        followUps: data.follow_ups || [],
       };
     } catch (err) {
       return rejectWithValue(err.message);

@@ -19,7 +19,7 @@ from app.venue_geometry import placement_polygon
 
 # Categories that obstruct sightlines and walkable space when placed.
 DEFAULT_OCCLUDING_CATEGORIES = frozenset({
-    "Furniture & Seating", "Structures",
+    "Furniture & Seating", "Structures", "Dynamic Assets",
     "stage", "booth", "furniture", "equipment", "barrier",
 })
 

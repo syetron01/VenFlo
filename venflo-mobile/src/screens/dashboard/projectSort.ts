@@ -1,7 +1,7 @@
 export type SortKey = 'recent' | 'event_soon' | 'event_latest' | 'attention' | 'name';
 
 export const SORT_OPTIONS: { value: SortKey; label: string }[] = [
-  { value: 'recent', label: 'Recent first' },
+  { value: 'recent', label: 'Recently checked' },
   { value: 'event_soon', label: 'Event date, soonest' },
   { value: 'event_latest', label: 'Event date, newest' },
   { value: 'attention', label: 'Needs attention' },
@@ -14,6 +14,7 @@ export interface SortableProject {
   Proj_EventDate?: string | null;
   Proj_UpdatedAt?: string | null;
   Proj_CreatedAt?: string | null;
+  Proj_LastCheckedAt?: string | null;
   Proj_SafetyScore?: number | null;
   Proj_ComplianceScore?: number | null;
 }
@@ -55,6 +56,13 @@ export function sortProjects<T extends SortableProject>(projects: T[], sortKey: 
       return copy.sort((a, b) => (a.Proj_Name || '').localeCompare(b.Proj_Name || ''));
     case 'recent':
     default:
-      return copy.sort((a, b) => updatedTime(b) - updatedTime(a) || b.Proj_ID - a.Proj_ID);
+      // "Recently checked" is the last compliance check, not the last edit;
+      // a layout edited but never checked belongs lower down the list.
+      return copy.sort(
+        (a, b) =>
+          timeValue(b.Proj_LastCheckedAt, -1) - timeValue(a.Proj_LastCheckedAt, -1) ||
+          updatedTime(b) - updatedTime(a) ||
+          b.Proj_ID - a.Proj_ID
+      );
   }
 }

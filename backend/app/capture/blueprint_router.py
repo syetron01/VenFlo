@@ -209,11 +209,16 @@ async def _catalog_assets(db):
 
 @router.post("/blueprint/generate")
 async def generate(proj_id: int, body: dict, user: User = Depends(planner), db: AsyncSession = Depends(get_db)):
+    from app.billing.quotas import enforce_monthly_quota, record_quota_event
+
     _, capture = await locked(proj_id,user,db)
+    await enforce_monthly_quota(db, user, "ai_tokens")
+    await enforce_monthly_quota(db, user, "blueprint_generations")
     draft = draft_for(capture,body.get("revision"))
     data = storage.read(draft.get("image_url","")) if draft.get("image_url") else None
     if not data: raise HTTPException(422,"Upload a blueprint image first.")
     revision = draft["revision"]
+    await record_quota_event(db, user.User_ID, "blueprint_generations", commit=False)
     await db.commit()
     try:
         result = await generate_blueprint_layout(data)

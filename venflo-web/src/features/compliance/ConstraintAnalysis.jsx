@@ -18,11 +18,10 @@ import { updatePreferencesAsync } from '../../store/authSlice';
 import { citationHref } from '../kb/citationTarget';
 import { TourButton } from '../../components/GuidedTour';
 import { VIOLATION_TOUR_STEPS } from '../planner/screenTours';
-import { fetchPlacementsAsync, updatePlacementAsync, updateProjectAsync, setProjectVersion, fetchProjects } from '../../store/projectSlice';
+import { fetchPlacementsAsync, updatePlacementAsync, updateProjectAsync } from '../../store/projectSlice';
 import { canvasApi, complianceApi, reportsApi } from '../../api/endpoints';
 import { isOfflineError, OFFLINE_MESSAGE } from '../../api/client';
 import AutoResolveModal from './AutoResolveModal';
-import SaveVersionModal from '../planner/SaveVersionModal';
 import ComplianceChat from './ComplianceChat';
 import { clearanceRuleIds, summarizeClearanceResult, describeEgressResult } from './complianceReview';
 import { fitsVenue, hasAssetCollision, placementsOverlap, resolveVenueGeometry } from '../../utils/venueGeometry';
@@ -133,7 +132,6 @@ export default function ConstraintAnalysis() {
   const [chatOpen, setChatOpen] = useState(false);
   const [chatMax, setChatMax] = useState(false);
   const [realtimeAuditor, setRealtimeAuditor] = useState(() => currentUser?.User_Preferences?.realTimeAuditor !== false);
-  const [sidebarTab, setSidebarTab] = useState('findings');
   useEffect(() => {
     if (currentUser?.User_Preferences?.realTimeAuditor !== undefined) {
       setRealtimeAuditor(currentUser.User_Preferences.realTimeAuditor !== false);
@@ -191,7 +189,6 @@ export default function ConstraintAnalysis() {
   // again, so an occupant-load violation named a number the planner had no way
   // to change. Edited here, where the violation surfaces.
   const [showAutoResolve, setShowAutoResolve] = useState(false);
-  const [showSaveVersion, setShowSaveVersion] = useState(false);
   // AI Auto-Fix and the preliminary RA 9514 report export are Premium in the KB feature matrix.
   const isFree = currentUser?.User_Tier === 'free';
   // Inverse of the last applied plan, kept only for this visit. Auto-resolve
@@ -629,14 +626,6 @@ export default function ConstraintAnalysis() {
   const score = incomplete ? 0 : summary?.score ?? 100;
   const occupantLoad = summary?.occupant_load ?? project.Proj_Occupancy ?? 0;
   const activeViolations = projectViolations.filter((v) => !v.CmpV_Resolved);
-  const criticalCount = activeViolations.filter((v) => v.CmpV_Severity === 'critical').length;
-  const warningCount = activeViolations.filter((v) => v.CmpV_Severity === 'warning').length;
-  const hasSummaryChecks = Array.isArray(summary?.checks);
-  const passedChecks = hasSummaryChecks
-    ? summary.checks.filter((c) => c.status === 'pass').length
-    : summary?.passed ?? null;
-  const totalChecks = hasSummaryChecks ? summary.checks.length : summary?.total ?? null;
-  const summaryTotal = criticalCount + warningCount + (passedChecks ?? 0);
   const clearanceIds = clearanceRuleIds(fireCodeRules);
   const traceColor = traceReview?.check?.status === 'fail' ? '#D33B3B'
     : traceReview?.check?.status === 'warn' ? '#9A6B00' : '#1E8E5A';
@@ -785,21 +774,8 @@ export default function ConstraintAnalysis() {
             </div>
           </div>
 
-          {/* 3-section table-style bar: Save Version | Export PDF | Safety Compliance Score */}
+          {/* 2-section table-style bar: Export PDF | Safety Compliance Score */}
           <div className="flex items-stretch rounded-xl border border-venflo-border bg-venflo-bg/60 overflow-hidden divide-x divide-venflo-border lg:shrink-0" data-tour="compliance-actions">
-            <button
-              type="button"
-              onClick={() => setShowSaveVersion(true)}
-              aria-label="Save Version"
-              data-tour="compliance-save"
-              title="Save version to history"
-              className="px-3.5 flex items-center justify-center bg-white/60 text-venflo-text hover:bg-white transition-colors focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-venflo-blue"
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2v16z" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
-              </svg>
-            </button>
-
             <button
               type="button"
               onClick={handleExportAudit}
@@ -1348,55 +1324,12 @@ export default function ConstraintAnalysis() {
         </div>
 
         <aside className="w-full xl:w-[320px] xl:min-w-[320px] flex flex-col gap-3.5" aria-label="Current findings" data-tour="compliance-findings">
-          <div className="bg-white border border-venflo-border rounded-xl p-4" data-testid="compliance-summary-card">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <h2 className="text-[14px] font-bold text-venflo-text">Compliance summary</h2>
-                <p className="mt-0.5 text-[11px] text-venflo-text-soft">
-                  {lastCheckedAt ? `Last checked ${formatDateTime(lastCheckedAt, dtPrefs)}` : 'Never checked'}
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-2.5 grid grid-cols-2 gap-2">
-              <div className="rounded-lg bg-venflo-bg p-2.5">
-                <div className="text-[9.5px] font-semibold uppercase tracking-[0.08em] text-venflo-text-soft">Findings</div>
-                <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-                  <span className="inline-flex items-baseline gap-1">
-                    <span className="text-[12.5px] font-bold tabular-nums text-[#D33B3B]">{criticalCount}</span>
-                    <span className="text-[10.5px] text-venflo-text-soft">Critical</span>
-                  </span>
-                  <span className="inline-flex items-baseline gap-1">
-                    <span className="text-[12.5px] font-bold tabular-nums text-[#9A6B00]">{warningCount}</span>
-                    <span className="text-[10.5px] text-venflo-text-soft">Warnings</span>
-                  </span>
-                </div>
-              </div>
-              <div className="rounded-lg bg-venflo-bg p-2.5">
-                <div className="text-[9.5px] font-semibold uppercase tracking-[0.08em] text-venflo-text-soft">Rules</div>
-                <div className="mt-1 text-[12.5px] font-bold tabular-nums text-[#1E8E5A]">
-                  {passedChecks ?? '—'} of {totalChecks ?? '—'} passed
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-2.5 flex h-1.5 w-full overflow-hidden rounded-full bg-venflo-border/70" aria-hidden="true">
-              {summaryTotal > 0 && (
-                <>
-                  {criticalCount > 0 && <div style={{ flexGrow: criticalCount, backgroundColor: '#D33B3B' }} />}
-                  {warningCount > 0 && <div style={{ flexGrow: warningCount, backgroundColor: '#E0A82E' }} />}
-                  {(passedChecks ?? 0) > 0 && <div style={{ flexGrow: passedChecks, backgroundColor: '#1E8E5A' }} />}
-                </>
-              )}
-            </div>
-          </div>
-
           <div className="bg-white border border-venflo-border rounded-xl p-4 sm:p-5">
             <div className="mb-3 flex items-start justify-between gap-3">
               <div>
                 <h2 className="text-[15px] font-bold text-venflo-text">Findings</h2>
                 <p className="mt-0.5 text-[11px] text-venflo-text-soft">
-                  {sidebarTab === 'findings' ? 'Select a finding to see it on the plan.' : 'Rule-by-rule evaluation summary.'}
+                  Select a finding to see it on the plan.
                 </p>
               </div>
               <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${
@@ -1409,77 +1342,7 @@ export default function ConstraintAnalysis() {
                 {checking ? 'Checking…' : `${activeViolations.length} active`}
               </span>
             </div>
-            <div role="tablist" aria-label="Compliance breakdown" className="mb-3.5 grid grid-cols-2 rounded-lg border border-venflo-border bg-venflo-bg p-0.5 text-[11.5px] font-semibold">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={sidebarTab === 'findings'}
-                onClick={() => setSidebarTab('findings')}
-                className={`rounded-md py-1.5 transition-colors ${
-                  sidebarTab === 'findings'
-                    ? 'bg-white text-venflo-blue shadow-xs'
-                    : 'text-venflo-text-soft hover:text-venflo-text'
-                }`}
-              >
-                Findings ({activeViolations.length})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={sidebarTab === 'rules'}
-                onClick={() => setSidebarTab('rules')}
-                className={`rounded-md py-1.5 transition-colors ${
-                  sidebarTab === 'rules'
-                    ? 'bg-white text-venflo-blue shadow-xs'
-                    : 'text-venflo-text-soft hover:text-venflo-text'
-                }`}
-              >
-                Rules ({summary?.checks?.length || 0})
-              </button>
-            </div>
-            {sidebarTab === 'rules' ? (
-              <div className="max-h-[540px] overflow-y-auto pr-1 space-y-2">
-                {!(summary?.checks?.length) ? (
-                  <div className="text-xs leading-relaxed text-venflo-text-soft bg-venflo-bg rounded-lg p-4">
-                    Run a check to see the rule-by-rule RA 9514 evaluation.
-                  </div>
-                ) : (
-                  [...summary.checks]
-                    .sort((a, b) => {
-                      const rank = { fail: 0, warn: 1, not_evaluated: 2, pass: 3 };
-                      return (rank[a.status] ?? 4) - (rank[b.status] ?? 4);
-                    })
-                    .map((check) => {
-                      const badge =
-                        check.status === 'fail'
-                          ? { label: 'Failed', cls: 'bg-venflo-red-tint text-venflo-red', border: 'border-l-venflo-red' }
-                          : check.status === 'warn'
-                            ? { label: 'Needs review', cls: 'bg-amber-50 text-amber-800', border: 'border-l-venflo-accent' }
-                            : check.status === 'not_evaluated'
-                              ? { label: 'Not assessed', cls: 'bg-venflo-bg text-venflo-text-soft', border: 'border-l-venflo-border' }
-                              : { label: 'Passed', cls: 'bg-venflo-green-tint text-venflo-green', border: 'border-l-venflo-green' };
-                      return (
-                        <div
-                          key={`${check.rule_id}-${check.metric}`}
-                          className={`rounded-lg border-y border-r border-l-[3px] border-venflo-border bg-white p-3 ${badge.border}`}
-                        >
-                          <div className="flex items-start justify-between gap-2 mb-1">
-                            <span className="text-[11.5px] font-bold text-venflo-text leading-snug">
-                              {check.title || check.metric}
-                            </span>
-                            <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${badge.cls}`}>
-                              {badge.label}
-                            </span>
-                          </div>
-                          {check.detail && (
-                            <div className="text-[11px] text-venflo-text-soft leading-relaxed">{check.detail}</div>
-                          )}
-                        </div>
-                      );
-                    })
-                )}
-              </div>
-            ) : checking && activeViolations.length === 0 ? (
+            {checking && activeViolations.length === 0 ? (
               <div role="status" aria-live="polite" className="space-y-3">
                 <div className="flex items-center gap-3 rounded-lg border border-venflo-blue/20 bg-venflo-navy-tint p-3.5">
                   <svg className="h-4 w-4 shrink-0 animate-spin text-venflo-blue" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -1545,6 +1408,7 @@ export default function ConstraintAnalysis() {
         <ComplianceChat
           projectId={id}
           open={chatOpen}
+          locked={isFree}
           onToggle={() => setChatOpen((value) => !value)}
           maximized={chatMax}
           onToggleMaximize={() => setChatMax((value) => !value)}
@@ -1556,22 +1420,6 @@ export default function ConstraintAnalysis() {
           projectId={Number(id)}
           onClose={() => setShowAutoResolve(false)}
           onApplied={handleAutoResolveApplied}
-        />
-      )}
-
-      {showSaveVersion && (
-        <SaveVersionModal
-          projectId={Number(id)}
-          projectName={project?.Proj_Name || 'this project'}
-          onClose={() => setShowSaveVersion(false)}
-          onSaved={(version) => {
-            dispatch(setProjectVersion({ projectId: Number(id), version: version.ProjV_Version }));
-            // The save also persists the verdict onto the project; refresh the
-            // project register so its compliance reading is not stale.
-            dispatch(fetchProjects());
-            setShowSaveVersion(false);
-            toast.success(`Saved v${version.ProjV_Version} to the version history.`);
-          }}
         />
       )}
     </div>

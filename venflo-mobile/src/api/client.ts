@@ -18,6 +18,14 @@ import { logDebug, logErrorAndShip, registerDebugTokenReader } from '../utils/de
 const TOKEN_KEY = 'venflo_token';
 const AUTH_MODE_KEY = 'venflo_auth_mode';
 
+/**
+ * Session-only token for a login made without "Keep me signed in". It lives in
+ * memory, so closing the app ends it even though SecureStore is still available
+ * for the remembered case.
+ */
+let memoryToken: string | null = null;
+let memoryMode: 'firebase' | 'session' | null = null;
+
 let onUnauthorized: (() => void) | null = null;
 export function setUnauthorizedHandler(fn: (() => void) | null) {
   onUnauthorized = fn;
@@ -34,19 +42,23 @@ export function setTokenProvider(fn: (() => Promise<string | null>) | null) {
 }
 
 export async function getToken(): Promise<string | null> {
+  if (memoryToken) return memoryToken;
   return SecureStore.getItemAsync(TOKEN_KEY);
 }
 
 export async function getAuthToken(): Promise<string | null> {
-  const [stored, mode] = await Promise.all([
-    SecureStore.getItemAsync(TOKEN_KEY),
+  const [stored, persistedMode] = await Promise.all([
+    getToken(),
     SecureStore.getItemAsync(AUTH_MODE_KEY),
   ]);
+  const mode = memoryMode ?? persistedMode;
   if (mode === 'firebase' && tokenProvider) {
     try {
       const fresh = await tokenProvider();
       if (fresh) {
-        await SecureStore.setItemAsync(TOKEN_KEY, fresh);
+        memoryToken = fresh;
+        // Refresh the persisted copy only when this session was remembered.
+        if (persistedMode) await SecureStore.setItemAsync(TOKEN_KEY, fresh);
         return fresh;
       }
     } catch {
@@ -58,14 +70,31 @@ export async function getAuthToken(): Promise<string | null> {
 
 registerDebugTokenReader(getAuthToken);
 
-export async function setToken(token: string, mode: 'firebase' | 'session' = 'session'): Promise<void> {
+export async function setToken(
+  token: string,
+  mode: 'firebase' | 'session' = 'session',
+  persist = true
+): Promise<void> {
+  memoryToken = token;
+  memoryMode = mode;
+  if (persist) {
+    await Promise.all([
+      SecureStore.setItemAsync(TOKEN_KEY, token),
+      SecureStore.setItemAsync(AUTH_MODE_KEY, mode),
+    ]);
+    return;
+  }
+  // Not remembered: keep this session in memory only and clear any token
+  // left behind by a previous remembered login on this device.
   await Promise.all([
-    SecureStore.setItemAsync(TOKEN_KEY, token),
-    SecureStore.setItemAsync(AUTH_MODE_KEY, mode),
+    SecureStore.deleteItemAsync(TOKEN_KEY),
+    SecureStore.deleteItemAsync(AUTH_MODE_KEY),
   ]);
 }
 
 export async function clearToken(): Promise<void> {
+  memoryToken = null;
+  memoryMode = null;
   await Promise.all([
     SecureStore.deleteItemAsync(TOKEN_KEY),
     SecureStore.deleteItemAsync(AUTH_MODE_KEY),
@@ -195,7 +224,7 @@ export async function apiFetch<T = unknown>(path: string, options: FetchOptions 
 }
 
 /**
- * Authenticated binary download (RA 9514 report PDF, simulation CSV) into the app
+ * Authenticated binary download (RA 9514 report PDF) into the app
  * cache, returning a `file://` URI ready for expo-sharing. `expo/fetch` is
  * used because RN's fetch cannot hand back bytes efficiently.
  */

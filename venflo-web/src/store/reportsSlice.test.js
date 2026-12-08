@@ -19,7 +19,7 @@ const REPORT = {
   Rprt_ID: 5,
   Proj_ID: 2,
   Rprt_Type: 'Project Statistics',
-  Rprt_Format: 'CSV',
+  Rprt_Format: 'PDF',
   Rprt_FileURL: '/reports/5/download',
   Rprt_GeneratedAt: '2026-05-01T10:00:00Z',
   Rprt_SourceVersion: 3,
@@ -63,7 +63,7 @@ describe('reports slice', () => {
 
     await store.dispatch(generateReportAsync({
       projId: 2,
-      body: { Rprt_Type: 'Project Statistics', Rprt_Format: 'CSV' },
+      body: { Rprt_Type: 'Project Statistics', Rprt_Format: 'PDF' },
     })).unwrap();
 
     const state = store.getState().reports;
@@ -71,7 +71,7 @@ describe('reports slice', () => {
     expect(state.byProject[2].items[0].Rprt_ID).toBe(5);
     expect(reportsApi.generate).toHaveBeenCalledWith(2, {
       Rprt_Type: 'Project Statistics',
-      Rprt_Format: 'CSV',
+      Rprt_Format: 'PDF',
     });
   });
 

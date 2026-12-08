@@ -63,7 +63,7 @@ export default function ProjectListScreen({ navigation }: Props) {
   );
 
   const sortedProjects = useMemo(() => sortProjects(projects, sort), [projects, sort]);
-  const activeSortLabel = SORT_OPTIONS.find((opt) => opt.value === sort)?.label ?? 'Recent first';
+  const activeSortLabel = SORT_OPTIONS.find((opt) => opt.value === sort)?.label ?? 'Recently checked';
   const hasFilters = Boolean(search.trim() || filterStatus);
 
   const isFocused = useIsFocused();

@@ -178,6 +178,7 @@ export interface PlacementOut {
   AsstP_Width?: number | null;
   AsstP_Height?: number | null;
   AsstP_Label?: string | null;
+  AsstP_Config?: { chairs?: number; headChairs?: boolean } | null;
 }
 
 export interface FireCodeRuleOut {
@@ -330,6 +331,7 @@ export interface NlpQueryResult {
   answer_source?: 'rules' | 'gemini' | string;
   citations?: NlpQueryCitation[];
   checked_measurements?: string[];
+  follow_ups?: string[];
 }
 
 export interface SimulationRunOut {
@@ -440,7 +442,19 @@ export interface SimulationLayout {
     x: number; y: number; w: number; h: number; rotation?: number;
     label?: string; name?: string; color?: string | null;
     artwork_key?: string | null; artwork_image?: string | null;
+    config?: { chairs?: number; headChairs?: boolean } | null;
+    seats?: number | null;
   }[];
+}
+
+/** Walking crowd-time share for one area (server authoritative). */
+export interface ZoneShareInfo {
+  share_pct: number;
+  avg_count?: number | null;
+  peak_count?: number | null;
+  peak_t?: number | null;
+  source?: string | null;
+  default_position?: boolean;
 }
 
 export interface SimulationRunResult {
@@ -459,6 +473,11 @@ export interface SimulationRunResult {
   zone_sources?: Record<string, string>;
   /** Every asset-derived anchor per activity, [[x, y], ...]. */
   zone_assets?: Record<string, number[][]>;
+  /** Walking crowd-time shares from the same accumulation as the heat map. */
+  zone_shares?: Record<string, ZoneShareInfo> | null;
+  circulation_share_pct?: number | null;
+  share_basis?: string | null;
+  sampled_ticks?: number | null;
   bottleneck: Bottleneck | null;
   metrics: SimulationMetrics;
   phase: string;
@@ -585,6 +604,10 @@ export interface SimulationAnalytics extends FlowAnalyticsOut {
   zone_sources?: Record<string, string>;
   /** Every asset-derived anchor per activity, [[x, y], ...]. */
   zone_assets?: Record<string, number[][]>;
+  zone_shares?: Record<string, ZoneShareInfo> | null;
+  circulation_share_pct?: number | null;
+  share_basis?: string | null;
+  sampled_ticks?: number | null;
   agent_count?: number | null;
   requested_occupancy?: number | null;
   spawn_failed_count?: number | null;
@@ -716,6 +739,7 @@ export interface ShareBriefExit {
 export interface ShareBriefPlacement {
   asset_id?: number;
   artwork_key?: string | null;
+  config?: { chairs?: number; headChairs?: boolean } | null;
   id: number;
   x: number;
   y: number;
@@ -893,12 +917,30 @@ export interface PaymentTransactionOut {
   Pay_CreatedAt?: string | null;
 }
 
+export interface BillingQuotaItem {
+  key: string;
+  label: string;
+  unit: string;
+  used: number;
+  limit: number;
+  remaining: number;
+}
+
+export interface BillingUsageSummary {
+  period_start: string;
+  resets_at: string;
+  reset_label: string;
+  quotas: Record<string, BillingQuotaItem>;
+  items: BillingQuotaItem[];
+}
+
 export interface BillingStatusResponse {
   tier: 'free' | 'premium' | string;
   provider: string;
   sandbox: boolean;
   subscription: SubscriptionOut | null;
   transactions: PaymentTransactionOut[];
+  usage?: BillingUsageSummary;
 }
 
 export interface CheckoutCreateRequest {

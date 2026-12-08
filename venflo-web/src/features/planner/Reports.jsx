@@ -1,20 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
-import PremiumGate from '../../components/PremiumGate';
 import StatisticsPanel from '../reports/StatisticsPanel';
-import ComplianceAuditPanel from '../reports/ComplianceAuditPanel';
-import FlowAnalyticsPanel from '../reports/FlowAnalyticsPanel';
 import ReportHistory from '../reports/ReportHistory';
 import { fetchReportsAsync, generateReportAsync } from '../../store/reportsSlice';
 import { reportsApi } from '../../api/endpoints';
 import { toast } from '../../utils/toast';
-
-const TABS = [
-  { key: 'statistics', label: 'Project Statistics' },
-  { key: 'compliance', label: 'Compliance Audit' },
-  { key: 'flow', label: 'Heat Map' },
-];
 
 function fallbackName(report) {
   const type = (report.Rprt_Type || 'report').toLowerCase().replace(/\s+/g, '-');
@@ -32,8 +23,6 @@ export default function Reports() {
   const project = projects.find((p) => String(p.Proj_ID) === String(id));
   const venueType = venueTypes.find((v) => String(v.VenuT_ID) === String(project?.Proj_VenueTypeID)) || null;
   const isFree = currentUser?.User_Tier === 'free';
-
-  const [tab, setTab] = useState('statistics');
 
   const history = byProject[projectId] || { items: [], status: 'idle', error: null };
 
@@ -91,60 +80,16 @@ export default function Reports() {
         </Link>
       </div>
 
-      {/* ===== TABS ===== */}
-      <div className="flex items-center gap-1 border-b border-venflo-border mb-4" role="tablist">
-        {TABS.map((t) => (
-          <button
-            key={t.key}
-            role="tab"
-            aria-selected={tab === t.key}
-            onClick={() => setTab(t.key)}
-            className={`px-4 py-2.5 text-[13px] font-bold border-b-2 -mb-px transition-colors ${
-              tab === t.key
-                ? 'text-venflo-blue border-venflo-blue'
-                : 'text-venflo-text-soft border-transparent hover:text-venflo-text'
-            }`}
-          >
-            {t.label}
-            {t.key === 'flow' && isFree && ' 🔒'}
-          </button>
-        ))}
-      </div>
-
-      {tab === 'statistics' && (
-        <StatisticsPanel
-          project={project}
-          venueType={venueType}
-          isFree={isFree}
-          generating={generating}
-          onGenerate={handleGenerate}
-        />
-      )}
-
-      {tab === 'compliance' && (
-        <ComplianceAuditPanel
-          project={project}
-          isFree={isFree}
-          generating={generating}
-          onGenerate={handleGenerate}
-        />
-      )}
-
-      {tab === 'flow' && (
-        isFree ? (
-          <PremiumGate title="Heat Map reports are a Premium feature">
-            Density heatmaps, RSET, bottleneck analysis and the per-minute crowd chart come
-            from a simulation run, which is Premium. Real-time RA 9514 compliance checking
-            stays available on the Free plan.
-          </PremiumGate>
-        ) : (
-          <FlowAnalyticsPanel
-            project={project}
-            generating={generating}
-            onGenerate={handleGenerate}
-          />
-        )
-      )}
+      {/* ===== PROJECT STATISTICS =====
+          Compliance Audit and Heat Map exports live on their own pages
+          (Violation Check and Heat Map) so they are not duplicated here. */}
+      <StatisticsPanel
+        project={project}
+        venueType={venueType}
+        isFree={isFree}
+        generating={generating}
+        onGenerate={handleGenerate}
+      />
 
       <ReportHistory
         items={history.items}

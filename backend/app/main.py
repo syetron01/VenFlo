@@ -4,6 +4,7 @@ VenFlo API — FastAPI application entry point.
 
 import asyncio
 import logging
+import re
 import time
 from contextlib import asynccontextmanager
 
@@ -144,8 +145,53 @@ async def _publish_mutation_safe(request: Request, response):
         logger.exception('Could not broadcast saved project change')
 
 
-SLOW_REQUEST_THRESHOLD_MS = 3000.0
-_LONG_RUNNING_PREFIXES = ("/admin/health", "/simulation/", "/capture/", "/blueprint")
+SLOW_REQUEST_THRESHOLD_MS = 8000.0
+_SLOW_LOG_COOLDOWN_S = 300.0
+_LONG_RUNNING_PREFIXES = (
+    "/admin/health",
+    "/simulation/",
+    "/capture/",
+    "/blueprint",
+    "/compliance/",
+    "/assistant/",
+    "/reports/",
+)
+_LONG_RUNNING_SUFFIXES = (
+    "/layout-exit",
+    "/structure/preview",
+    "/auto-resolve",
+    "/export",
+    "/pdf",
+)
+_NUMERIC_SEGMENT_RE = re.compile(r"/\d+(?=/|$)")
+_last_slow_log_at: dict[tuple[str, str], float] = {}
+
+
+def _is_long_running_path(path: str) -> bool:
+    return path.startswith(_LONG_RUNNING_PREFIXES) or path.endswith(_LONG_RUNNING_SUFFIXES)
+
+
+def _should_log_slow_request(
+    method: str,
+    path: str,
+    elapsed_ms: float,
+    status_code: int,
+    *,
+    now: float | None = None,
+) -> bool:
+    if elapsed_ms < SLOW_REQUEST_THRESHOLD_MS or status_code >= 500 or _is_long_running_path(path):
+        return False
+    ts = time.monotonic() if now is None else now
+    key = (method.upper(), _NUMERIC_SEGMENT_RE.sub("/{id}", path))
+    last = _last_slow_log_at.get(key)
+    if last is not None and (ts - last) < _SLOW_LOG_COOLDOWN_S:
+        return False
+    _last_slow_log_at[key] = ts
+    if len(_last_slow_log_at) > 500:
+        cutoff = ts - _SLOW_LOG_COOLDOWN_S
+        for k in [k for k, v in _last_slow_log_at.items() if v < cutoff]:
+            _last_slow_log_at.pop(k, None)
+    return True
 
 
 @app.middleware('http')
@@ -162,11 +208,7 @@ async def project_change_events(request: Request, call_next):
             detail=f"{request.method} {request.url.path} ({elapsed_ms} ms)",
             ip=client_ip_from_request(request),
         )
-    elif (
-        elapsed_ms >= SLOW_REQUEST_THRESHOLD_MS
-        and response.status_code < 500
-        and not request.url.path.startswith(_LONG_RUNNING_PREFIXES)
-    ):
+    elif _should_log_slow_request(request.method, request.url.path, elapsed_ms, response.status_code):
         await write_system_log_standalone(
             severity="warning",
             module="API Server",

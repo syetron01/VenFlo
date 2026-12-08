@@ -96,7 +96,6 @@ export default function AdminSettings() {
             <select value={adminSettings.exportFormat} onChange={(e) => handleChange('exportFormat', e.target.value)}
               className="w-full px-3 py-2.5 border border-venflo-border rounded-lg text-[13px] outline-none">
               <option>PDF</option>
-              <option>CSV</option>
             </select>
           </div>
         </div>

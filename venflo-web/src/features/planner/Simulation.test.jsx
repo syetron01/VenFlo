@@ -323,32 +323,32 @@ describe('Simulation errors', () => {
     expect(screen.getByText('Footprint only in this scenario.')).toBeInTheDocument();
   });
 
-  it('explains a blocked entrance before a run and disables only the affected scenario', async () => {
+  it('explains a blocked layout and points to Violation Check before a run', async () => {
     simulationApi.capabilities.mockResolvedValue(blocked);
     renderSimulation();
-    expect(await screen.findByRole('alert')).toHaveTextContent(issue.message);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Simulation is blocked by layout issues. Review them in Violation Check.');
     expect(screen.getByRole('button', {name: 'Run Simulation'})).toBeDisabled();
     fireEvent.click(screen.getByRole('button', {name: 'Run Simulation'}));
     expect(simulationApi.create).not.toHaveBeenCalled();
-    expect(screen.getByRole('link', {name: 'Review floor plan'})).toHaveAttribute('href', '/planner/projects/14/editor');
+    expect(screen.getByRole('link', {name: 'Violation Check'})).toHaveAttribute('href', '/planner/projects/14/compliance');
   });
 
-  it('allows a scenario with a warning and explains its reduced exit availability', async () => {
+  it('allows a scenario with a warning and points to Violation Check for the details', async () => {
     simulationApi.capabilities.mockResolvedValue({scenarios: [{name: 'Evacuation', keys: [],
       readiness: {ready: true, blockers: [], warnings: [{...issue, code: 'blocked_exit', title: 'Exit unavailable',
         message: 'Fire Extinguisher Station blocks door d1. Attendees will use the other usable exits.'}], usable_exit_count: 1}}]});
     renderSimulation();
-    expect(await screen.findByRole('status')).toHaveTextContent('other usable exits');
+    expect(await screen.findByRole('status')).toHaveTextContent('Layout warnings were found. Review them in Violation Check.');
     fireEvent.change(screen.getByLabelText('People in this run'), { target: { value: '10' } });
     expect(screen.getByRole('button', {name: 'Run Simulation'})).toBeEnabled();
-    expect(screen.getByText((_, node) => node?.textContent === 'Usable exits: 1')).toBeInTheDocument();
+    expect(screen.getByRole('link', {name: 'Violation Check'})).toHaveAttribute('href', '/planner/projects/14/compliance');
   });
 
   it('rechecks after the user edits the layout and enables running when it is clear', async () => {
     simulationApi.capabilities.mockResolvedValueOnce(blocked).mockResolvedValue({scenarios: [{
       name: 'Arrival & Settling', keys: [], readiness: {ready: true, blockers: [], warnings: [], usable_exit_count: 2}}]});
     renderSimulation();
-    expect(await screen.findByRole('alert')).toHaveTextContent('blocks entrance d1');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Simulation is blocked by layout issues. Review them in Violation Check.');
     await enterArrivalSetup();
     fireEvent.click(screen.getByRole('button', {name: 'Check again'}));
     await waitFor(() => expect(screen.getByRole('button', {name: 'Run Simulation'})).toBeEnabled());
@@ -410,6 +410,40 @@ describe('Simulation errors', () => {
     fireEvent.click(runButton);
     fireEvent.click(screen.getByRole('button', { name: 'Run Again' }));
     await waitFor(() => expect(simulationApi.create).toHaveBeenCalledTimes(2));
+  });
+
+  it('reruns directly without confirmation when the layout changed since the run', async () => {
+    simulationApi.capabilities.mockResolvedValue({
+      occupancy: 20,
+      scenarios: [{ name: 'Arrival & Settling', keys: [] }],
+    });
+    simulationApi.list.mockResolvedValue([
+      { Sim_ID: 402, Sim_EventPhase: 'Arrival & Settling', Sim_RunAt: '2026-12-06T03:00:00Z', has_analytics: true },
+    ]);
+    simulationApi.getAnalytics.mockResolvedValue({
+      phase: 'Arrival & Settling',
+      stale: true,
+      agent_count: 10,
+      requested_occupancy: 10,
+      reproducibility: { config: { arrival_window_s: 300, desired_speed_mps: 1.3 } },
+      timesteps: null,
+    });
+    simulationApi.create.mockResolvedValue({
+      run: { Sim_ID: 403, Sim_EventPhase: 'Arrival & Settling' },
+      phase: 'Arrival & Settling',
+      metrics: { agent_count: 10 },
+      timesteps: { prepared_frame: [1, 1], frames: [[2, 2]], frame_times: [0.2], dt: 0.1, stride: 2 },
+    });
+
+    renderSimulation();
+    await enterArrivalSetup();
+    // The saved run restores but is flagged stale: the layout changed after it ran.
+    expect(await screen.findByText('Layout changed. Run a new simulation to update playback.')).toBeInTheDocument();
+
+    // The stale banner already asks for a new run, so skip "Run simulation again?".
+    fireEvent.click(screen.getByRole('button', { name: 'Run Simulation' }));
+    await waitFor(() => expect(simulationApi.create).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('auto-restores the latest saved run on open and supports viewing and re-running from Run History', async () => {

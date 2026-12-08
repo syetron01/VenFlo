@@ -126,6 +126,31 @@ def test_build_flow_csv_keeps_metric_rows():
     assert "Zone Distribution (%)|Value" in flat
 
 
+def test_flow_exports_include_zone_crowd_time_shares():
+    payload = make_payload(
+        zone_shares={
+            "food": {
+                "share_pct": 55.0, "avg_count": 6.2, "peak_count": 18,
+                "peak_t": 120.0, "source": "asset", "default_position": False,
+            },
+            "exit": {
+                "share_pct": 15.0, "avg_count": 1.4, "peak_count": 7,
+                "peak_t": 300.0, "source": "doors", "default_position": False,
+            },
+        },
+        circulation_share_pct=30.0,
+        share_basis="walking-crowd-time",
+    )
+    rows = list(csv.reader(io.StringIO(build_flow_csv(payload, 7).decode("utf-8"))))
+    flat = ["|".join(row) for row in rows]
+    assert ("Zone Crowd-Time Shares|Share %|Average walking|Peak walking|"
+            "Peak time (s)|Source|Default position") in flat
+    assert "food|55.0|6.2|18|120.0|asset|no" in flat
+    assert "Circulation / in transit|30.0|||||" in flat
+    assert "Share basis|walking-crowd-time" in flat
+    assert build_flow_pdf(payload, make_run(), make_project()).startswith(b"%PDF")
+
+
 def test_arrival_exports_keep_outside_people_and_correct_denominator():
     payload = make_payload(phase="Arrival & Settling", arrival={
         "requested": 201, "admitted": 43, "seated": 21, "standing": 22,

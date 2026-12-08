@@ -50,7 +50,7 @@ export default function StatisticsTab({ projectId, isPremium }: StatisticsTabPro
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  const [busy, setBusy] = useState<'csv' | 'pdf' | null>(null);
+  const [busy, setBusy] = useState<'pdf' | null>(null);
   const [banner, setBanner] = useState<TabBanner | null>(null);
 
   useEffect(() => {
@@ -70,17 +70,17 @@ export default function StatisticsTab({ projectId, isPremium }: StatisticsTabPro
     };
   }, [dispatch, projectId, reloadKey]);
 
-  const handleExport = async (format: 'CSV' | 'PDF') => {
+  const handleExport = async () => {
     if (!isPremium) {
       setBanner({ tone: 'info', message: 'Generating reports is a Premium feature — upgrade in Settings to unlock it.' });
       return;
     }
-    setBusy(format === 'CSV' ? 'csv' : 'pdf');
+    setBusy('pdf');
     setBanner(null);
     try {
       const result = await generateAndShareReport(projectId, {
         Rprt_Type: 'Project Statistics',
-        Rprt_Format: format,
+        Rprt_Format: 'PDF',
       });
       setBanner({
         tone: 'success',
@@ -209,18 +209,10 @@ export default function StatisticsTab({ projectId, isPremium }: StatisticsTabPro
 
       <SectionHeader title="Export" />
       <PrimaryButton
-        label={busy === 'csv' ? 'Generating…' : 'Export statistics (CSV)'}
-        variant="secondary"
-        busy={busy === 'csv'}
-        disabled={!isPremium || busy != null || !(stats ?? []).length}
-        onPress={() => handleExport('CSV')}
-        className="mb-3"
-      />
-      <PrimaryButton
         label={busy === 'pdf' ? 'Generating…' : 'Export statistics (PDF)'}
         busy={busy === 'pdf'}
         disabled={!isPremium || busy != null || !(stats ?? []).length}
-        onPress={() => handleExport('PDF')}
+        onPress={handleExport}
       />
       {!isPremium ? (
         <View className="mt-3">

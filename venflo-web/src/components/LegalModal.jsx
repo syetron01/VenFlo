@@ -18,7 +18,7 @@ const FALLBACK_LEGAL = {
       },
       {
         heading: '2. Subscriptions, Billing, Grace Period & Downgrades',
-        body: 'Free accounts include up to 2 active projects and standard assets. Premium plans (PHP 499/month or PHP 4,790/year) unlock unlimited active projects, Pro assets, AI capture, Layout Assistant, Auto-Resolve, Crowd Simulation, and PDF/CSV exports. Unrenewed Premium subscriptions receive a 3-day grace period before automatically downgrading to Free; excess active projects beyond the 2 most recently updated are automatically archived but remain viewable and usable.',
+        body: 'Free accounts (PHP 0) include up to 2 active projects and standard assets. Premium plans (PHP 499/month or PHP 4,790/year, ~20% off) unlock unlimited active projects, Pro assets, Auto-Arrange, mobile report sharing, priority email support, and monthly quotas: 1,000,000 AI tokens, 10 AI venue captures, 5 AI blueprint generations, 100 heuristic Auto-Fix runs, 30 crowd simulations, and 25 preliminary RA 9514 PDF exports. Monthly limits reset on the 1st of each calendar month with no rollover. Unrenewed Premium subscriptions receive a 3-day grace period before automatically downgrading to Free; excess active projects beyond the 2 most recently updated are automatically archived but remain viewable and usable.',
       },
       {
         heading: '3. Acceptable Use & Fair-Use Quotas',

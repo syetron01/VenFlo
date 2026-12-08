@@ -41,7 +41,7 @@ export default function FlowTab({ projectId, isPremium }: FlowTabProps) {
   const analyticsByRun = useAppSelector((state) => state.simulation.analyticsByRun);
 
   const [runValue, setRunValue] = useState('');
-  const [busy, setBusy] = useState<'csv' | 'pdf' | null>(null);
+  const [busy, setBusy] = useState<'pdf' | null>(null);
   const [banner, setBanner] = useState<TabBanner | null>(null);
 
   const completed = (runs ?? []).filter((r) => r.has_analytics);
@@ -66,14 +66,14 @@ export default function FlowTab({ projectId, isPremium }: FlowTabProps) {
   const analytics = runId != null ? analyticsByRun[runId] : undefined;
   const selectedRun = completed.find((r) => r.Sim_ID === runId) ?? null;
 
-  const handleExport = async (format: 'CSV' | 'PDF') => {
+  const handleExport = async () => {
     if (!isPremium || runId == null) return;
-    setBusy(format === 'CSV' ? 'csv' : 'pdf');
+    setBusy('pdf');
     setBanner(null);
     try {
       const result = await generateAndShareReport(projectId, {
         Rprt_Type: 'Flow Analytics',
-        Rprt_Format: format,
+        Rprt_Format: 'PDF',
         Sim_ID: runId,
       });
       setBanner({
@@ -267,18 +267,10 @@ export default function FlowTab({ projectId, isPremium }: FlowTabProps) {
 
       <SectionHeader title="Export" />
       <PrimaryButton
-        label={busy === 'csv' ? 'Generating…' : 'Export heat map (CSV)'}
-        variant="secondary"
-        busy={busy === 'csv'}
-        disabled={busy != null || runId == null}
-        onPress={() => handleExport('CSV')}
-        className="mb-3"
-      />
-      <PrimaryButton
         label={busy === 'pdf' ? 'Generating…' : 'Export heat map (PDF)'}
         busy={busy === 'pdf'}
         disabled={busy != null || runId == null}
-        onPress={() => handleExport('PDF')}
+        onPress={handleExport}
         className="mb-3"
       />
       <PrimaryButton

@@ -155,10 +155,7 @@ body {
 .editor-project-menu { position: absolute; top: 16px; left: 16px; z-index: 35; width: min(264px, 100% - 32px); transition: left 200ms ease; }
 .editor-project-action { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border-radius: 8px; text-align: left; font-size: 12.5px; font-weight: 600; color: var(--color-venflo-text); cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
 .editor-project-action:hover { background: var(--color-venflo-navy-tint); color: var(--color-venflo-blue); }
-.editor-layers, .editor-inspector { position: absolute; z-index: 30; box-shadow: 0 8px 24px rgb(19 32 87 / 12%); }
-.editor-layers { left: 16px; top: 96px; bottom: calc(var(--editor-toolbar-height, 48px) + 56px); width: 240px; max-width: calc(100% - 32px); }
-.editor-layers[data-open='false'] { display: none; }
-.editor-inspector { top: 16px; right: 16px; width: 320px; max-width: calc(100% - 32px); }
+.editor-inspector { position: absolute; top: 16px; right: 16px; z-index: 30; width: 320px; max-width: calc(100% - 32px); box-shadow: 0 8px 24px rgb(19 32 87 / 12%); }
 /* Keep the Venue/Asset/Properties inspector clear of the floating Layout
    Assistant (128px image + 20px offset + breathing room). */
 .editor-inspector[data-open='true'] { bottom: calc(128px + 20px + 16px); }
@@ -202,7 +199,6 @@ body {
   .planner-topnav--notch .planner-navigation nav a { font-size: 12px; }
   .editor-project-menu { top: 12px; left: 12px; width: min(280px, 100% - 24px); }
   .editor-inspector { top: 92px; right: 12px; max-width: calc(100% - 24px); }
-  .editor-layers { left: 12px; top: 148px; max-width: calc(100% - 24px); }
 }
 
 @media (max-width: 600px) {

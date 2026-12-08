@@ -19,7 +19,7 @@ VenFlo is a dual-tier full-stack application (FastAPI backend + React/Tailwind/K
   - When `Proj_OccupancyClassConfirmed is False`: returns `status: "warn"`, detail: `"Requires verification — occupancy classification inherited default requires confirmation."`
   - Multi-room layouts: flags warning that a single facility-wide classification cannot establish individual room capacities.
   - Purged all hardcoded `0.65` and `'Assembly (A-1)'` fallbacks across audit assembly, PDF generation, and public share briefs.
-- **Frontend UI (`ConstraintAnalysis.jsx`, `CreateProjectModal`, `ReviewConfirm.jsx`, `ComplianceAuditPanel.jsx`, `StatisticsPanel.jsx`)**:
+- **Frontend UI (`ConstraintAnalysis.jsx`, `CreateProjectModal`, `ReviewConfirm.jsx`, `StatisticsPanel.jsx`)**:
   - Exact label `"Occupancy Classification"` across all components.
   - Dropdown options with exact descriptions:
     * `"Concentrated assembly without fixed seats — 0.65 m²/person"`
@@ -148,7 +148,7 @@ VenFlo is a dual-tier full-stack application (FastAPI backend + React/Tailwind/K
 - `src/features/compliance/ConstraintAnalysis.jsx`: Occupancy classification dropdown, formula breakdown, confirmation banner, recalculation.
 - `src/features/planner/CreateProjectModal.jsx` / `Dashboard.jsx`: Draft project creation flow.
 - `src/features/planner/ReviewConfirm.jsx`: Review and confirmation screen labels and explanations.
-- `src/features/reports/ComplianceAuditPanel.jsx`, `StatisticsPanel.jsx`: Reports and audit views.
+- `src/features/reports/StatisticsPanel.jsx`: Project statistics and generated-report views.
 - `src/features/share/ShareBrief.jsx`, `ResponderBrief.jsx`: Public share views.
 - `src/features/admin/DisplayManagement.jsx`: Venue types list and full-screen editor launcher.
 - `src/features/admin/AdminVenueTemplateCanvasEditor.jsx`: Full-screen admin venue template canvas editor (replaces the previous compact editor in production).

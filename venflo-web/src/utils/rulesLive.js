@@ -16,6 +16,7 @@ export function connectRules(onChange, status = () => {}, onAccountBlocked = nul
   let stopped = false;
   let socket;
   let retry;
+  let retryDelayMs = 2000;
   let lastVersion = -1;
 
   const connect = () => {
@@ -26,6 +27,7 @@ export function connectRules(onChange, status = () => {}, onAccountBlocked = nul
     socket = new WebSocket(url);
 
     socket.onopen = () => {
+      retryDelayMs = 2000;
       socket.send(JSON.stringify({ type: 'auth', token: getToken() }));
       // Ask for the current version: anything committed while we were
       // disconnected would otherwise be silently missed.
@@ -52,11 +54,15 @@ export function connectRules(onChange, status = () => {}, onAccountBlocked = nul
       }
     };
 
-    socket.onclose = () => {
-      if (!stopped) {
-        status('Reconnecting…');
-        retry = setTimeout(connect, 2000);
+    socket.onclose = (ev) => {
+      if (stopped || !getToken()) return;
+      if (ev?.code === 4001 || ev?.code === 4401 || ev?.code === 4403) {
+        stopped = true;
+        return;
       }
+      status('Reconnecting…');
+      retry = setTimeout(connect, retryDelayMs);
+      retryDelayMs = Math.min(30000, retryDelayMs * 2);
     };
     socket.onerror = () => socket.close();
   };

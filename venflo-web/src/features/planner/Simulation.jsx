@@ -476,7 +476,10 @@ export default function Simulation() {
 
   const requestRun = () => {
     if (runningRef.current || isFree || !currentScenario || !configValid || layoutBlocked || checkingLayout) return;
-    if (run) {
+    // A stale run is already flagged in Playback as "Layout changed. Run a new
+    // simulation to update playback." — running again is the only fix, so skip
+    // the "Run simulation again?" confirmation and start the new run directly.
+    if (run && !run.stale) {
       setConfirmRerunOpen(true);
       return;
     }

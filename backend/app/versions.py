@@ -105,21 +105,25 @@ def status_from_violations(violations,summary=None):
 
 
 def _placement_index(snapshot):
-    return {p["id"]: p for p in snapshot.get("placements", [])}
+    return {
+        p["id"]: p
+        for p in (snapshot.get("placements") or [])
+        if isinstance(p, dict) and "id" in p
+    }
 
 
 def _moved(before, after):
     return (
-        abs(before["x"] - after["x"]) > MOVE_EPSILON
-        or abs(before["y"] - after["y"]) > MOVE_EPSILON
-        or abs((before.get("rotation") or 0) - (after.get("rotation") or 0)) > ROTATION_EPSILON
+        abs(float(before.get("x") or 0) - float(after.get("x") or 0)) > MOVE_EPSILON
+        or abs(float(before.get("y") or 0) - float(after.get("y") or 0)) > MOVE_EPSILON
+        or abs(float(before.get("rotation") or 0) - float(after.get("rotation") or 0)) > ROTATION_EPSILON
     )
 
 
 def _opening_changes(kind, before, after):
     changes = []
-    before_by_id = {o["id"]: o for o in before}
-    after_by_id = {o["id"]: o for o in after}
+    before_by_id = {o["id"]: o for o in (before or []) if isinstance(o, dict) and "id" in o}
+    after_by_id = {o["id"]: o for o in (after or []) if isinstance(o, dict) and "id" in o}
     added = len(set(after_by_id) - set(before_by_id))
     removed = len(set(before_by_id) - set(after_by_id))
     if added:
@@ -141,10 +145,13 @@ def diff_snapshots(previous, current):
     `previous is None` describes the first version instead of an empty diff —
     the baseline row still has to say what it contains.
     """
-    if previous is None:
-        g = current["geometry"]
-        n = len(current["placements"])
-        return [f"Initial layout · {n} asset{'s' if n != 1 else ''} · {g['width']:g}×{g['height']:g} m"]
+    current = current if isinstance(current, dict) else {}
+    if not isinstance(previous, dict):
+        g = current.get("geometry") or {}
+        n = len(current.get("placements") or [])
+        w, h = g.get("width"), g.get("height")
+        size_part = f" · {w:g}×{h:g} m" if (w is not None and h is not None) else ""
+        return [f"Initial layout · {n} asset{'s' if n != 1 else ''}{size_part}"]
 
     changes = []
     before = _placement_index(previous)
@@ -159,10 +166,17 @@ def diff_snapshots(previous, current):
     if moved:
         changes.append(f"moved {moved} asset{'s' if moved != 1 else ''}")
 
-    pg, cg = previous["geometry"], current["geometry"]
-    if (pg["width"], pg["height"]) != (cg["width"], cg["height"]):
+    pg = previous.get("geometry") if isinstance(previous.get("geometry"), dict) else {}
+    cg = current.get("geometry") if isinstance(current.get("geometry"), dict) else {}
+    pw, ph = pg.get("width"), pg.get("height")
+    cw, ch = cg.get("width"), cg.get("height")
+    if (
+        pw is not None and ph is not None
+        and cw is not None and ch is not None
+        and (pw, ph) != (cw, ch)
+    ):
         changes.append(
-            f"resized room {pg['width']:g}×{pg['height']:g} → {cg['width']:g}×{cg['height']:g} m")
+            f"resized room {pw:g}×{ph:g} → {cw:g}×{ch:g} m")
     changes.extend(_opening_changes("door", pg.get("doors", []), cg.get("doors", [])))
     changes.extend(_opening_changes("window", pg.get("windows", []), cg.get("windows", [])))
     if pg.get("boundary") != cg.get("boundary"):

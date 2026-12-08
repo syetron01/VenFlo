@@ -71,9 +71,16 @@ async def create_report(
     current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
+    from app.billing.quotas import enforce_monthly_quota, record_quota_event
+
     project = await get_owned_project(proj_id, current_user.User_ID, db)
+    is_pdf = (body.Rprt_Format or "").strip().lower() == "pdf"
+    if is_pdf:
+        await enforce_monthly_quota(db, current_user, "pdf_exports")
     report = await generate_report(
         project, body.Rprt_Type, body.Rprt_Format, current_user, db, sim_id=body.Sim_ID)
+    if is_pdf:
+        await record_quota_event(db, current_user.User_ID, "pdf_exports", commit=True)
     return _report_to_response(report)
 
 

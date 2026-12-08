@@ -3,7 +3,7 @@ import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import { fetchPlacementsAsync } from '../../store/projectSlice';
 import {
-  fetchRunsAsync, fetchAnalyticsAsync, exportRunAsync, deleteRunAsync, jobStatusUpdated, ACTIVE_JOB_STATUSES,
+  fetchRunsAsync, fetchAnalyticsAsync, deleteRunAsync, jobStatusUpdated, ACTIVE_JOB_STATUSES,
 } from '../../store/simulationSlice';
 import PremiumGate from '../../components/PremiumGate';
 import { reportsApi, simulationApi } from '../../api/endpoints';
@@ -51,9 +51,7 @@ export default function FlowAnalytics() {
     }
     return projectRuns[0]?.Sim_ID ?? null;
   });
-  const [heatmapOn, setHeatmapOn] = useState(true);
   const [tab, setTab] = useState('stats');
-  const [showExport, setShowExport] = useState(false);
   const [runLookup, setRunLookup] = useState({ projectId: null, status: 'loading' });
   const [lookupAttempt, setLookupAttempt] = useState(0);
   // Which zone's detail chart is open, set by the crowded-zone marker.
@@ -172,7 +170,6 @@ export default function FlowAnalytics() {
 
   const handleExportPdf = async () => {
     if (runId == null) return;
-    setShowExport(false);
     try {
       // Frozen Heat Map snapshot; also appears in the Reports history.
       const report = await reportsApi.generate(Number(id), {
@@ -186,32 +183,18 @@ export default function FlowAnalytics() {
     }
   };
 
-  const handleExportCsv = async () => {
-    if (runId == null) return;
-    setShowExport(false);
-    try {
-      const res = await dispatch(exportRunAsync(runId)).unwrap();
-      const blob = new Blob([res.csv], { type: 'text/csv' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url; a.download = `heat-map-run-${runId}.csv`; a.click();
-      URL.revokeObjectURL(url);
-    } catch (err) {
-      toast.error(isOfflineError(err) || err === OFFLINE_MESSAGE ? OFFLINE_MESSAGE : 'Export failed — is the backend running?');
-    }
-  };
-
   if (!project) return <div className="text-center py-12"><p className="text-venflo-text-soft">Project not found.</p></div>;
 
   /* ---- Selected run + analytics ---- */
-  const selectedRun = projectRuns.find((r) => String(r.Sim_ID) === String(runId)) || null;
   const a = runId != null ? analytics[runId] || null : null;
+  // A past run's heat map is fetched on selection; until it lands the canvas
+  // only has the current layout, so show that the saved results are loading.
+  const analyticsLoading = runId != null && !a && status !== 'failed';
   const report = a?.report || null;
-  const heatmap = a?.stale ? null : a?.heatmap || null;
+  const heatmap = (a?.stale && !a?.layout) ? null : (a?.heatmap || null);
   const perMinute = a?.perMinute || [];
   const bottleneck = a?.bottleneck || report?.Far_Bottleneck || null;
   const agentCount = a?.agentCount ?? 0;
-  const zoneDist = selectedRun?.Sim_ZoneDistribution || {};
   const { peakPoint } = crowdSeries(perMinute);
 
   /* Clicking the crowded-zone marker opens that zone's own chart. The marker
@@ -297,29 +280,10 @@ export default function FlowAnalytics() {
         </div>
         <div className="flex items-center gap-2.5">
           <TourButton steps={HEATMAP_TOUR_STEPS} activeTab={tab} onRequestTab={setTab} />
-          {/* Export dropdown */}
-          <div className="relative" data-tour="heatmap-export">
-            <button onClick={() => setShowExport(!showExport)} className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC]">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M12 3v12M7 10l5 5 5-5M4 20h16" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
-              Export
-              <svg width="10" height="5" viewBox="0 0 10 6" fill="none"><path d="M1 1l4 4 4-4" stroke="currentColor" strokeWidth="1.6"/></svg>
-            </button>
-            {showExport && (
-              <div className="absolute top-full right-0 mt-1.5 bg-white border border-venflo-border rounded-lg shadow-[0_10px_26px_rgba(10,15,40,0.14)] min-w-[170px] z-20 overflow-hidden">
-                <div
-                  onClick={handleExportPdf}
-                  className="px-3.5 py-2.5 text-[12.5px] font-semibold text-venflo-text cursor-pointer flex items-center gap-2 hover:bg-venflo-navy-tint hover:text-venflo-blue"
-                >
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M6 3h9l5 5v13a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="currentColor" strokeWidth="1.6"/></svg>
-                  Export as PDF (report)
-                </div>
-                <div onClick={handleExportCsv} className="px-3.5 py-2.5 text-[12.5px] font-semibold text-venflo-text cursor-pointer flex items-center gap-2 hover:bg-venflo-navy-tint hover:text-venflo-blue">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="16" rx="1.5" stroke="currentColor" strokeWidth="1.6"/><path d="M3 9h18M9 9v11" stroke="currentColor" strokeWidth="1.4"/></svg>
-                  Export as CSV (raw data)
-                </div>
-              </div>
-            )}
-          </div>
+          <button onClick={handleExportPdf} data-tour="heatmap-export" className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC]">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M12 3v12M7 10l5 5 5-5M4 20h16" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
+            Export PDF
+          </button>
           <Link to={`/planner/projects/${id}/simulation`} data-tour="heatmap-back" className="bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 hover:bg-venflo-blue-light">
             Back to Simulation
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M10 6H2M6 2L2 6l4 4" stroke="white" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
@@ -361,42 +325,45 @@ export default function FlowAnalytics() {
               )}
             </div>
           </div>
-          <div className="flex items-center gap-2.5">
-            <label className="relative w-[38px] h-[21px] flex-shrink-0 cursor-pointer" data-tour="heatmap-overlay">
-              <input type="checkbox" checked={heatmapOn} onChange={(e) => setHeatmapOn(e.target.checked)} className="sr-only" />
-              <span className={`absolute inset-0 rounded-[20px] transition-colors ${heatmapOn ? 'bg-venflo-blue' : 'bg-[#CBD0DE]'}`}>
-                <span className={`absolute w-[15px] h-[15px] bg-white rounded-full top-[3px] transition-transform ${heatmapOn ? 'left-[20px]' : 'left-[3px]'}`} />
-              </span>
-            </label>
-            <span className="text-[12.5px] font-semibold text-venflo-text">Heatmap overlay</span>
-          </div>
           <div className="flex items-center gap-2 text-[10.5px] text-venflo-text-soft font-semibold">
             Low
             <div className="w-[100px] h-2 rounded" style={{ background: 'linear-gradient(90deg, #2255C7 0%, #4FA8E8 25%, #E0A82E 55%, #E8722C 78%, #D33B3B 100%)' }} />
             High
           </div>
         </div>
-        <div className="flex items-center gap-[7px] bg-venflo-blue-tint text-venflo-blue text-[11.5px] font-bold py-[7px] px-3 rounded-[20px]">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 2v20M4.5 6l15 12M19.5 6l-15 12" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
-          Frozen snapshot — {a?.phase || selectedRun?.Sim_EventPhase || '—'} run
-        </div>
       </div>
 
       {/* ===== BODY: canvas + side panel ===== */}
       <div className="flex flex-col lg:flex-row gap-3.5 items-stretch lg:h-[calc(100vh-220px)] lg:min-h-[480px] lg:max-h-[680px]">
-        <FlowSnapshotCanvas
-          tourId="heatmap-canvas"
-          layout={a?.layout}
-          project={project}
-          venueTypes={venueTypes}
-          placements={placements[id] || []}
-          assets={assets}
-          heatmap={heatmap}
-          bottleneck={bottleneck}
-          heatmapOn={heatmapOn}
-          onSelectBottleneck={openZone}
-          bottleneckSelected={Boolean(selectedZone && selectedZone === bottleneck?.zone)}
-        />
+        <div className="relative flex flex-1 min-w-0 min-h-[440px] h-full">
+          <FlowSnapshotCanvas
+            key={runId ?? 'empty'}
+            tourId="heatmap-canvas"
+            layout={a?.layout}
+            project={project}
+            venueTypes={venueTypes}
+            placements={placements[id] || []}
+            assets={assets}
+            heatmap={heatmap}
+            bottleneck={bottleneck}
+            onSelectBottleneck={openZone}
+            bottleneckSelected={Boolean(selectedZone && selectedZone === bottleneck?.zone)}
+          />
+          {analyticsLoading && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded-xl border border-venflo-border bg-white/75 px-4 text-center backdrop-blur-[1px]"
+            >
+              <svg className="h-7 w-7 animate-spin text-venflo-blue" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle className="opacity-20" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+                <path d="M22 12a10 10 0 0 1-10 10" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+              </svg>
+              <p className="text-[12.5px] font-bold text-venflo-text">Loading heat map…</p>
+              <p className="text-[11px] leading-snug text-venflo-text-soft">Fetching the saved results for this run.</p>
+            </div>
+          )}
+        </div>
 
         {/* SIDE PANEL (312px, tabbed, independently scrollable) */}
         <div className="w-full lg:w-[312px] lg:min-w-[312px] lg:h-full min-h-0 bg-white border border-venflo-border rounded-xl flex flex-col overflow-hidden" data-tour="heatmap-panel">
@@ -408,10 +375,16 @@ export default function FlowAnalytics() {
           {tab === 'stats' && (
             <div className="p-4 overflow-y-auto flex-1 min-h-0">
               <div className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-2">Run Statistics</div>
-              {status === 'loading' && !report && (
-                <div className="text-xs text-venflo-text-soft bg-venflo-bg rounded-lg p-3">Loading analytics…</div>
+              {analyticsLoading && !report && (
+                <div className="flex items-center gap-2 text-xs text-venflo-text-soft bg-venflo-bg rounded-lg p-3">
+                  <svg className="h-3.5 w-3.5 shrink-0 animate-spin text-venflo-blue" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+                    <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
+                  </svg>
+                  Loading analytics…
+                </div>
               )}
-              {!report && status !== 'loading' && (
+              {!analyticsLoading && !report && (
                 <div className="text-xs text-venflo-text-soft bg-venflo-bg rounded-lg p-3">
                   No analytics for this run yet.
                 </div>
@@ -455,7 +428,14 @@ export default function FlowAnalytics() {
 
               <div className="h-px bg-venflo-border my-3.5" />
 
-              <ZoneBars zoneDist={zoneDist} agentCount={agentCount} perMinute={a?.perMinute} />
+              <ZoneBars
+                zoneShares={a?.zoneShares}
+                circulationSharePct={a?.circulationSharePct}
+                agentCount={agentCount}
+                perMinute={a?.perMinute}
+                zoneSources={a?.zoneSources}
+                phase={a?.phase}
+              />
             </div>
           )}
         </div>

@@ -355,7 +355,7 @@ TRAVEL_CELL = 0.25
 
 # Placement categories that physically block walking. Wall-mounted signage and
 # safety equipment do not obstruct a route — same rule fr2 and fr3 apply.
-BLOCKING_CATEGORIES = ("Furniture & Seating", "Structures")
+BLOCKING_CATEGORIES = ("Furniture & Seating", "Structures", "Dynamic Assets")
 
 _NEIGHBOURS = ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1))
 
@@ -827,6 +827,7 @@ async def _load_engine_inputs(proj_id, db, project=None):
             Asset.Asset_Length,
             Asset.Asset_Category,
             Asset.Asset_Name,
+            Asset.Asset_ArtworkKey,
         )
         .join(Asset, AssetPlacement.Asset_ID == Asset.Asset_ID)
         .where(AssetPlacement.Proj_ID == proj_id)
@@ -850,6 +851,7 @@ async def _load_engine_inputs(proj_id, db, project=None):
             "config": p.AsstP_Config,
             "category": p.Asset_Category,
             "name": p.Asset_Name,
+            "artwork_key": p.Asset_ArtworkKey,
         })
 
     return {
@@ -1020,8 +1022,8 @@ def _evaluate(proj_id, inputs):
 
     # ---- 2. fr2 Aisle Width ----
     rule = rules.get("Aisle_Width_Min")
-    # Wall-mounted signage & safety items don't form aisles — only furniture/structures count
-    aisle_objects = [p for p in placements if p["category"] in ("Furniture & Seating", "Structures")]
+    # Wall-mounted signage & safety items don't form aisles — only furniture/structures/dynamic assets count
+    aisle_objects = [p for p in placements if p["category"] in BLOCKING_CATEGORIES]
     if rule:
         fails = 0
         required = float(rule.Frcode_Value)
@@ -1066,14 +1068,15 @@ def _evaluate(proj_id, inputs):
 
     # ---- 3. fr3 Exit Clearance ----
     # Statutory requirement under RA 9514 RIRR §10.2.5.2.B mandates exit access must remain
-    # unobstructed. The 1.5 m radius buffer is a VenFlo Design Recommendation. Physical
-    # blockage (d <= 0.05m) is a critical statutory violation; clearance zone intrusions
-    # (0.05m < d < 1.5m) are advisory recommendations.
+    # unobstructed, and §10.2.5.3.B.1 requires at least 0.71 m clear egress width.
+    # Anything closer than 0.71 m physically obstructs egress and is a critical statutory
+    # violation; distances from 0.71 m up to 1.5 m are advisory recommendations.
     rule = rules.get("Exit_Clearance_Min")
-    clearance_objects = [p for p in placements if p["category"] in ("Furniture & Seating", "Structures")]
+    clearance_objects = [p for p in placements if p["category"] in BLOCKING_CATEGORIES]
     if rule:
         critical_blockages = 0
         buffer_advisories = 0
+        statutory_clear_min = 0.71
         required = float(rule.Frcode_Value)
         for door in clearance_doors:
             ax, ay, bx, by = _door_segment(door, W, H)
@@ -1082,10 +1085,10 @@ def _evaluate(proj_id, inputs):
                 d = _dist_segment_obb(ax, ay, bx, by,
                                       p["x"], p["y"], p["w"], p["h"],
                                       p.get("rotation") or 0)
-                if d <= 0.05:
+                if d < statutory_clear_min:
                     critical_blockages += 1
                     emit(rule, "critical", p["x"] + p["w"] / 2, p["y"] + p["h"] / 2,
-                         f"'{p['label']}' directly blocks exit door at {door_loc} — exit access must remain continuously unobstructed (RA 9514 RIRR 2019 §10.2.5.2.B).")
+                         f"'{p['label']}' is {d:.2f}m from door at {door_loc} — directly blocks exit door below the {statutory_clear_min:.2f}m statutory exit clearance (RA 9514 RIRR 2019 §10.2.5.2.B / §10.2.5.3.B.1).")
                 elif d < required:
                     buffer_advisories += 1
                     emit(rule, "warning", p["x"] + p["w"] / 2, p["y"] + p["h"] / 2,
@@ -1460,7 +1463,7 @@ def _evaluate(proj_id, inputs):
     # axis-aligned can be grouped and measured back-to-back; a chair turned 90
     # degrees is not in the row its y-coordinate suggests.
     seating = [p for p in placements
-               if p["category"] == "Furniture & Seating" and _axis_aligned(p)]
+               if p["category"] in ("Furniture & Seating", "Dynamic Assets") and _axis_aligned(p)]
     row_fails = 0
     if len(seating) >= 2:
         # Group by row (same y within 0.5m), sort rows, check back-to-back gaps
@@ -1888,10 +1891,32 @@ def compliance_project_answer_facts(inputs, violations, summary, articles, query
                     "y_m": placement["y"],
                     "width_m": placement["w"],
                     "height_m": placement["h"],
-                    "rotation_degrees": placement["rotation"],
+                    "rotation_degrees": placement.get("rotation", 0),
+                    **(
+                        {
+                            "is_dynamic": True,
+                            "configured_chairs": int(
+                                (placement.get("config") if isinstance(placement.get("config"), dict) else {}).get("chairs") or 0
+                            ),
+                            **(
+                                {"head_chairs": True}
+                                if isinstance(placement.get("config"), dict) and placement["config"].get("headChairs")
+                                else {}
+                            ),
+                        }
+                        if isinstance(placement.get("config"), dict)
+                        or placement.get("category") == "Dynamic Assets"
+                        or str(placement.get("artwork_key") or "").startswith("dynamic-")
+                        else {}
+                    ),
                 }
                 for placement in placements[:50]
             ],
+            "total_configured_chairs": sum(
+                int(p["config"].get("chairs") or 0)
+                for p in placements
+                if isinstance(p.get("config"), dict) and p["config"].get("chairs") is not None
+            ),
             "placements_omitted": max(0, len(placements) - 50),
         },
         "current_compliance": {
@@ -1961,34 +1986,72 @@ def compliance_project_answer_facts(inputs, violations, summary, articles, query
     }
 
 
+_KB_SYNONYMS = {
+    "lapad": ("aisle", "width"),
+    "daanan": ("aisle", "corridor", "exit"),
+    "pasilyo": ("aisle", "corridor"),
+    "walkway": ("aisle", "corridor"),
+    "bottleneck": ("aisle", "exit", "clearance"),
+    "labasan": ("exit", "egress"),
+    "pinto": ("exit", "door"),
+    "egress": ("exit", "clearance"),
+    "doorway": ("exit", "door"),
+    "harang": ("clearance", "obstruct", "exit"),
+    "obstruct": ("clearance", "exit"),
+    "pagkain": ("clearance", "exit"),
+    "buffet": ("clearance", "exit"),
+    "tao": ("occupant", "capacity"),
+    "kapasidad": ("occupant", "capacity"),
+    "bisita": ("occupant", "capacity"),
+    "guests": ("occupant", "capacity"),
+    "crowd": ("occupant", "capacity"),
+    "headcount": ("occupant", "capacity"),
+    "apoy": ("extinguisher", "fire"),
+    "pamatay": ("extinguisher",),
+    "distansya": ("travel", "distance"),
+    "layo": ("travel", "distance"),
+    "deadend": ("dead", "corridor"),
+}
+
+
 async def _relevant_compliance_articles(query: str, history, db):
-    """Retrieve related code articles by question/history terms, with a small fallback set."""
+    """Retrieve and rank related code articles by bilingual question/history terms and metric."""
+    metric, _ = rule_query_topic(query)
     stop_words = {
         "about", "after", "also", "does", "from", "have", "into", "layout", "many",
         "maximum", "minimum", "more", "much", "that", "them", "then", "there", "these",
         "this", "what", "when", "where", "which", "with", "would", "your", "firecode",
+        "bakit", "paano", "pwede", "naman", "yung", "iyon",
     }
     conversation = " ".join(
         [query, *(turn.content for turn in (history or [])[-4:])]
     ).lower()
-    terms = list(dict.fromkeys(
-        word for word in re.findall(r"[a-z0-9]+", conversation)
-        if len(word) >= 4 and word not in stop_words
-    ))[:8]
-    if terms:
-        matches = []
-        for term in terms:
-            pattern = f"%{term}%"
-            matches.extend((
-                FireCodeArticle.FrcA_Title.ilike(pattern),
-                FireCodeArticle.FrcA_PlainText.ilike(pattern),
-                FireCodeArticle.FrcA_Why.ilike(pattern),
-            ))
+    raw_words = re.findall(r"[a-z0-9]+", conversation)
+    expanded: list[str] = []
+    for word in raw_words:
+        if word in _KB_SYNONYMS:
+            expanded.extend(_KB_SYNONYMS[word])
+        if len(word) >= 4 and word not in stop_words:
+            expanded.append(word)
+    terms = list(dict.fromkeys(expanded))[:10]
+
+    matches = []
+    if metric:
+        matches.append(FireCodeArticle.FrcA_Metric == metric)
+    for term in terms:
+        pattern = f"%{term}%"
+        matches.extend((
+            FireCodeArticle.FrcA_Title.ilike(pattern),
+            FireCodeArticle.FrcA_PlainText.ilike(pattern),
+            FireCodeArticle.FrcA_Why.ilike(pattern),
+        ))
+
+    if matches:
         statement = (
             select(FireCodeArticle)
             .where(or_(*matches))
             .order_by(FireCodeArticle.FrcA_IsPinned.desc(), FireCodeArticle.FrcA_Order)
-            .limit(8)
+            .limit(16)
         )
     else:
         statement = (
@@ -1997,7 +2060,129 @@ async def _relevant_compliance_articles(query: str, history, db):
             .limit(5)
         )
     result = await db.execute(statement)
-    return result.scalars().all()
+    candidates = result.scalars().all()
+    if not terms and not metric:
+        return candidates
+
+    def _score(article):
+        title = (article.FrcA_Title or "").lower()
+        body = f"{article.FrcA_PlainText or ''} {article.FrcA_Why or ''}".lower()
+        score = 6 if (metric and article.FrcA_Metric == metric) else 0
+        for term in terms:
+            if term in title:
+                score += 3
+            elif term in body:
+                score += 1
+        return (score, 1 if article.FrcA_IsPinned else 0, -(article.FrcA_Order or 0))
+
+    candidates.sort(key=_score, reverse=True)
+    return candidates[:8]
+
+
+def _normalize_num_token(raw: str) -> str:
+    try:
+        return f"{float(raw):g}"
+    except (TypeError, ValueError):
+        return raw
+
+
+def _compliance_numbers_grounded(
+    phrased: str,
+    evidence_facts: dict,
+    inputs: dict,
+    live_violations: list,
+    live_summary: dict,
+) -> bool:
+    """Verify every quantitative number in a Gemini compliance reply comes from facts or derived counts."""
+    raw_allowed = set(re.findall(r"\d+(?:\.\d+)?", json.dumps(evidence_facts))) | {"9514", "2019"}
+    doors = inputs.get("doors") or []
+    placements = inputs.get("placements") or []
+    checks = (live_summary or {}).get("checks") or []
+    derived_counts = {
+        len(doors),
+        sum(1 for d in doors if str(d.get("type", "")).lower() == "exit"),
+        sum(1 for d in doors if str(d.get("type", "")).lower() == "entrance"),
+        sum(1 for d in doors if str(d.get("type", "")).lower() in ("entrance", "exit")),
+        len(inputs.get("windows") or []),
+        len(inputs.get("columns") or []),
+        len(placements),
+        len(live_violations or []),
+        sum(1 for v in (live_violations or []) if str(v.get("Vltn_Severity", "")).lower() == "critical"),
+        sum(1 for v in (live_violations or []) if str(v.get("Vltn_Severity", "")).lower() == "warning"),
+        len(checks),
+        sum(1 for c in checks if c.get("status") == "pass"),
+        sum(1 for c in checks if c.get("status") == "fail"),
+        sum(1 for c in checks if c.get("status") == "warn"),
+    }
+    if placements:
+        from collections import Counter
+        derived_counts.update(Counter(p.get("name") or "" for p in placements).values())
+        chair_counts = [
+            int(p["config"].get("chairs") or 0)
+            for p in placements
+            if isinstance(p.get("config"), dict) and p["config"].get("chairs") is not None
+        ]
+        derived_counts.update(chair_counts)
+        if chair_counts:
+            derived_counts.add(sum(chair_counts))
+
+    allowed_norm = {_normalize_num_token(tok) for tok in raw_allowed} | {str(c) for c in derived_counts}
+    # Ignore ordinary numbered-list prefixes ("1. ", "2. ") at the start of lines.
+    scrubbed = re.sub(r"(?m)^\s*\d{1,2}\.\s+", "", phrased)
+    claimed = re.findall(r"(?<!\w)\d+(?:\.\d+)?", scrubbed)
+    return all(_normalize_num_token(tok) in allowed_norm for tok in claimed)
+
+
+def _compliance_follow_ups(
+    query: str,
+    metric: str | None,
+    live_summary: dict | None,
+    live_violations: list,
+    inputs: dict | None,
+) -> list[str]:
+    """Generate 2-3 dynamic follow-up questions grounded in the project's live compliance state."""
+    q = (query or "").lower()
+    filipino = bool(re.search(r"\b(kumusta|kamusta|pwede|paano|bakit|ano|gaano|naman|yung|ang|lapad|labasan)\b", q))
+    checks = (live_summary or {}).get("checks") or []
+    failing = [c for c in checks if c.get("status") == "fail"]
+    warning = [c for c in checks if c.get("status") == "warn"]
+    out: list[str] = []
+
+    if failing:
+        other_failing = [c for c in failing if c.get("metric") != metric]
+        if metric and any(c.get("metric") == metric for c in failing) and not re.search(r"\b(fix|resolve|paano|ayusin)\b", q):
+            out.append("Paano ko maaayos ang finding na ito?" if filipino else "How can I fix this finding in the layout?")
+        for chk in (other_failing or failing)[:2]:
+            title = chk.get("title") or "this check"
+            prompt = (
+                f"Bakit bagsak ang {title}?"
+                if filipino
+                else f"Why is {title} failing?"
+            )
+            if prompt.lower() not in q:
+                out.append(prompt)
+        if len(out) < 3 and not re.search(r"\b(list|all|critical|violations)\b", q):
+            out.append("Anu-ano ang lahat ng active violations?" if filipino else "List all active violations")
+    else:
+        if warning:
+            title = warning[0].get("title") or "this check"
+            out.append(f"What needs verification for {title}?")
+        out.append(
+            "Ano ang kailangan ng on-site BFP verification?"
+            if filipino
+            else "What still needs on-site BFP verification?"
+        )
+        out.append(
+            "Ilang tao ang legal na kasya sa kwartong ito?"
+            if filipino
+            else "How many people can this room legally hold?"
+        )
+
+    doors = (inputs or {}).get("doors") or []
+    if len(out) < 3 and len(doors) >= 2 and re.search(r"\b(left|right|top|bottom|north|south|east|west)\b", q):
+        out.append("What about the other exit?")
+
+    return list(dict.fromkeys(out))[:3]
 
 
 def compliance_context_citations(query: str, inputs, articles, preferred_metric=None) -> list[dict]:
@@ -2214,7 +2399,7 @@ def _current_violation_list(query, severity, live_violations, rules, metric=None
 async def nlp_query(
     proj_id: int,
     body: NlpQueryRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_premium),
     db: AsyncSession = Depends(get_db),
 ):
     """Answer fire-code and project-layout questions without changing the layout.
@@ -2224,7 +2409,12 @@ async def nlp_query(
     Without Gemini (or if it fails), the current check still produces a
     conversational, project-scoped answer.
     """
+    from app.billing.quotas import enforce_monthly_quota
+    from app.moderation.quotas import check_gemini_fair_use
+
     project = await get_owned_project(proj_id, current_user.User_ID, db)
+    await enforce_monthly_quota(db, current_user, "ai_tokens")
+    await check_gemini_fair_use(db, current_user)
     rules_result = await db.execute(select(FireCodeRule).where(FireCodeRule.Frcode_IsActive == True))
     # Answer with the rules that actually govern THIS project, so asking about
     # occupant load returns the factor its classification is checked against.
@@ -2268,9 +2458,10 @@ async def nlp_query(
     if severity_request:
         response, citations, checked = _current_violation_list(
             body.query, severity_request, live_violations, rules, metric)
+        follow_ups = _compliance_follow_ups(body.query, metric, live_summary, live_violations, inputs)
         return NlpQueryResponse(query=body.query, response=response,
                                 answer_source="rules", citations=citations,
-                                checked_measurements=checked)
+                                checked_measurements=checked, follow_ups=follow_ups)
     matched_live = [v for v in live_violations if isinstance(v, dict) and
                     metric in rules and v.get("Frcode_ID") == rules[metric].Frcode_ID]
     current_violations = matched_live if matched_live else violations
@@ -2294,12 +2485,10 @@ async def nlp_query(
             # A generated figure or section outside the supplied facts cannot be
             # attributed to any source. Keep the deterministic answer instead.
             evidence_facts = {key: value for key, value in facts.items() if key != "question"}
-            allowed_numbers = set(re.findall(r"\d+(?:\.\d+)?", json.dumps(evidence_facts))) | {"9514", "2019"}
-            claimed_numbers = set(re.findall(r"(?<!\w)\d+(?:\.\d+)?", phrased))
             unsafe_claim = re.search(
                 r"\b(?:BFP[- ]approved|certified(?: by the BFP)?|I (?:moved|changed|fixed|updated) (?:the |your )?layout)\b",
                 phrased, re.I)
-            if claimed_numbers <= allowed_numbers and not unsafe_claim:
+            if _compliance_numbers_grounded(phrased, evidence_facts, inputs, live_violations, live_summary) and not unsafe_claim:
                 resp = phrased
                 answer_source = "gemini"
                 citations = compliance_context_citations(phrased, inputs, articles, metric)
@@ -2323,9 +2512,10 @@ async def nlp_query(
                        if c.get("status") == "fail" and c.get("detail"))
     if answer_source == "rules" and resp.startswith("The other exit is on the "):
         checked.insert(0, resp.split(". ")[0] + ".")
+    follow_ups = _compliance_follow_ups(body.query, metric, live_summary, live_violations, inputs)
     return NlpQueryResponse(query=body.query, response=resp,
                             answer_source=answer_source, citations=citations,
-                            checked_measurements=checked[:4])
+                            checked_measurements=checked[:4], follow_ups=follow_ups)
 
 
 # ========================================================================
@@ -2432,7 +2622,10 @@ async def apply_auto_resolve(
     against the layout as it stands right now — a client cannot inject a change
     of its own. Returns `undo`, the inverse of everything applied.
     """
+    from app.billing.quotas import enforce_monthly_quota, record_quota_event
+
     project = await get_owned_project(proj_id, current_user.User_ID, db)
+    await enforce_monthly_quota(db, current_user, "auto_fix_runs")
     include = (body or {}).get("include")
     plan, inputs, actions = await _build_resolution(proj_id, db, include=include)
 
@@ -2500,6 +2693,7 @@ async def apply_auto_resolve(
     # Re-run so stored violations and the project score match the new layout.
     violations, summary = await _run_engine(proj_id, db)
     await _persist_check(proj_id, violations, summary, db)
+    await record_quota_event(db, current_user.User_ID, "auto_fix_runs", commit=True)
 
     return {"applied": len(actions), "undo": undo, "summary": summary, "plan": plan}
 
@@ -2551,11 +2745,15 @@ async def export_bfp_audit(
     Runs the engine fresh rather than reading stored violations, so the
     document can never describe a layout the planner has since changed.
     """
+    from app.billing.quotas import enforce_monthly_quota, record_quota_event
+
     project = await get_owned_project(proj_id, current_user.User_ID, db)
+    await enforce_monthly_quota(db, current_user, "pdf_exports")
 
     pdf_data, _meta = await collect_audit_data(project, proj_id, db)
 
     pdf_bytes = await anyio.to_thread.run_sync(build_audit_pdf, pdf_data)
+    await record_quota_event(db, current_user.User_ID, "pdf_exports", commit=True)
 
     filename = f"Preliminary-RA9514-Report-{_slug(project.Proj_Name)}.pdf"
     return StreamingResponse(

@@ -616,10 +616,13 @@ async def create_simulation(
     db: AsyncSession = Depends(get_db),
 ):
     """Compatibility endpoint; the web client uses the reconnectable job API."""
+    from app.billing.quotas import enforce_monthly_quota, record_quota_event
     from app.moderation.quotas import check_simulation_fair_use
 
+    await enforce_monthly_quota(db, current_user, "simulations")
     await check_simulation_fair_use(db, current_user)
     inputs, config = await _prepare_simulation(proj_id, data, current_user, db)
+    await record_quota_event(db, current_user.User_ID, "simulations", commit=True)
     job = await _submit_prepared_job(proj_id, current_user.User_ID, inputs, config)
     # Keep the original response contract for older clients, but execute in
     # the same bounded worker as the job API. Disconnecting this request does
@@ -786,12 +789,16 @@ async def start_simulation_job(
     proj_id: int, data: SimulationCreate,
     current_user: User = Depends(require_premium), db: AsyncSession = Depends(get_db),
 ):
+    from app.billing.quotas import enforce_monthly_quota, record_quota_event
     from app.moderation.quotas import check_simulation_fair_use
 
+    await enforce_monthly_quota(db, current_user, "simulations")
     await check_simulation_fair_use(db, current_user)
     inputs, config = await _prepare_simulation(proj_id, data, current_user, db)
-    return await _submit_prepared_job(proj_id, current_user.User_ID, inputs, config,
-                                      notify_on_complete=data.Sim_NotifyOnComplete)
+    job_out = await _submit_prepared_job(proj_id, current_user.User_ID, inputs, config,
+                                         notify_on_complete=data.Sim_NotifyOnComplete)
+    await record_quota_event(db, current_user.User_ID, "simulations", commit=True)
+    return job_out
 
 
 async def _submit_prepared_job(proj_id, owner_id, inputs, config, notify_on_complete=False):
@@ -1055,6 +1062,10 @@ async def get_flow_analytics(
         # "default position used" caveats when a reopened run is viewed.
         "zone_sources": payload.get("zone_sources", {}),
         "zone_assets": payload.get("zone_assets", {}),
+        "zone_shares": payload.get("zone_shares", {}),
+        "circulation_share_pct": payload.get("circulation_share_pct", 0.0),
+        "share_basis": payload.get("share_basis"),
+        "sampled_ticks": payload.get("sampled_ticks", 0),
         "bottleneck": payload.get("bottleneck") or getattr(far, "Far_Bottleneck", None),
         "agent_count": metrics.get("agent_count"),
         # Run-integrity fields — the UI must be able to qualify the headline

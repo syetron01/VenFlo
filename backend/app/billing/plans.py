@@ -1,6 +1,41 @@
-"""Canonical plan catalog and supported payment methods for VenFlo."""
+"""Canonical plan catalog, monthly quotas, and supported payment methods for VenFlo."""
 
 from dataclasses import dataclass
+
+# Calendar-month Premium quotas (reset 1st of each month, Asia/Manila UTC+8).
+# Unused monthly quotas do not roll over.
+PREMIUM_MONTHLY_QUOTAS: dict[str, dict] = {
+    "ai_tokens": {
+        "label": "AI Tokens",
+        "limit": 1_000_000,
+        "unit": "tokens",
+    },
+    "venue_captures": {
+        "label": "AI Venue Captures",
+        "limit": 10,
+        "unit": "captures",
+    },
+    "blueprint_generations": {
+        "label": "AI Blueprint Generations",
+        "limit": 5,
+        "unit": "generations",
+    },
+    "auto_fix_runs": {
+        "label": "Heuristic Auto-Fix Runs",
+        "limit": 100,
+        "unit": "runs",
+    },
+    "simulations": {
+        "label": "Crowd Simulations",
+        "limit": 30,
+        "unit": "runs",
+    },
+    "pdf_exports": {
+        "label": "Preliminary RA 9514 PDF Exports",
+        "limit": 25,
+        "unit": "exports",
+    },
+}
 
 
 @dataclass(frozen=True)
@@ -15,6 +50,7 @@ class PlanSpec:
     badge: str | None
     description: str
     features: tuple[str, ...]
+    monthly_quotas: dict[str, dict]
 
     def to_dict(self) -> dict:
         return {
@@ -29,7 +65,20 @@ class PlanSpec:
             "badge": self.badge,
             "description": self.description,
             "features": list(self.features),
+            "monthly_quotas": {k: dict(v) for k, v in self.monthly_quotas.items()},
         }
+
+
+_PREMIUM_FEATURES: tuple[str, ...] = (
+    "Unlimited active projects & Pro Asset Library",
+    "1,000,000 AI tokens / month (Layout Assistant & Compliance Q&A)",
+    "10 AI venue captures & 5 AI blueprint generations / month",
+    "100 Heuristic Auto-Fix runs & Auto-Arrange / month",
+    "30 crowd simulations & 2D heatmaps / month",
+    "25 preliminary RA 9514 PDF exports & Version CSV export / month",
+    "Mobile: full viewer and compliance report sharing",
+    "Priority email support (monthly limits reset every month; no rollover)",
+)
 
 
 PLANS: dict[str, PlanSpec] = {
@@ -42,15 +91,9 @@ PLANS: dict[str, PlanSpec] = {
         amount_centavos=49900,  # ₱499.00
         currency="PHP",
         badge="Flexible",
-        description="Full access to AI venue capture, crowd simulation, auto-fix, and RA 9514 PDF exports.",
-        features=(
-            "Unlimited active projects",
-            "AI 4-corner venue capture & blueprint import",
-            "Heuristic constraint solver & AI auto-fix",
-            "Crowd-flow simulation & 2D heatmaps",
-            "Pro Asset Library & preliminary RA 9514 PDF export",
-            "Offline mobile sync",
-        ),
+        description="Full access to AI venue capture, crowd simulation, heuristic auto-fix, and RA 9514 PDF exports.",
+        features=_PREMIUM_FEATURES,
+        monthly_quotas=PREMIUM_MONTHLY_QUOTAS,
     ),
     "premium_annual": PlanSpec(
         id="premium_annual",
@@ -58,15 +101,16 @@ PLANS: dict[str, PlanSpec] = {
         tier="premium",
         billing_cycle="annual",
         duration_days=365,
-        amount_centavos=479000,  # ₱4,790.00 (~20% off ₱5,988)
+        amount_centavos=479000,  # ₱4,790.00 (~₱399/mo, 20% off)
         currency="PHP",
         badge="Save 20%",
-        description="Best value for recurring MICE event teams — billed once a year.",
+        description="Same features and monthly limits as Premium Monthly — save ₱1,198 a year (limits reset monthly).",
         features=(
-            "Everything in Premium Monthly",
-            "2 months free compared to monthly billing",
-            "Priority compliance rule & template updates",
+            "Save ₱1,198/year (~₱399/month, 20% off)",
+            "Same monthly limits as Premium Monthly (reset every month; not granted upfront)",
+            *_PREMIUM_FEATURES,
         ),
+        monthly_quotas=PREMIUM_MONTHLY_QUOTAS,
     ),
 }
 

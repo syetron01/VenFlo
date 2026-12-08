@@ -27,8 +27,10 @@ from sqlalchemy import select
 
 from app.assistant import executor
 from app.assistant.intent import (ASSET_ALIASES, MAX_PER_TURN, NUMBER_WORDS,
-                                  _DUPLICATE, _FIX_VIOLATIONS, _REARRANGE, _RENAME,
-                                  _REPLACE, _RESIZE, _ROTATE, resolve_asset)
+                                  _CHAIR_QUALIFIER, _CONFIGURE, _DUPLICATE,
+                                  _FIX_VIOLATIONS, _REARRANGE, _RENAME, _REPLACE,
+                                  _RESIZE, _ROTATE, live_asset_regex, resolve_asset,
+                                  seats_for_asset)
 from app.models import AssistantPlanningSession
 
 logger = logging.getLogger(__name__)
@@ -504,9 +506,15 @@ def _detect_unavailable_assets(text: str, assets_by_name: dict) -> list[str]:
     for name in sorted((assets_by_name or {}), key=lambda n: len(n or ""), reverse=True):
         if not name:
             continue
-        pattern = rf"(?<!\w){re.escape(name.lower())}(?!\w)"
-        if re.search(pattern, remaining):
+        pattern = live_asset_regex(name)
+        if pattern and re.search(pattern, remaining):
             remaining = re.sub(pattern, " ", remaining)
+
+    # Strip chair/seater qualifiers (e.g. "with 3 seaters", "instead of 3 seats")
+    # so "seats" doesn't falsely trigger the "Folding Chair" alias.
+    if re.search(_CONFIGURE, remaining) or _CHAIR_QUALIFIER.search(remaining):
+        remaining = _CHAIR_QUALIFIER.sub(" ", remaining)
+        remaining = re.sub(r"\b(?:chairs?|seats?|seaters?)\b", " ", remaining)
 
     # 1. Check if an alias matched a canonical asset name that is missing from `assets_by_name`
     for pattern, canonical in ASSET_ALIASES:
@@ -640,6 +648,7 @@ def interpret_and_validate_turn(
         re.search(_FIX_VIOLATIONS, lower)
         or re.search(_REARRANGE, lower)
         or re.search(_ROTATE, lower)
+        or re.search(_CONFIGURE, lower)
         or re.search(_RENAME, lower)
         or re.search(_DUPLICATE, lower)
         or re.search(_REPLACE, lower)
@@ -675,35 +684,36 @@ def select_event_proposal_commands(session: dict, assets_by_name: dict) -> tuple
     attendee_count = int(session.get("attendee_count") or 12)
     preferred = clean_library_asset(session.get("seating_preference"), assets_by_name)
 
-    def pick_first(candidates: list[str]) -> str | None:
+    def pick_first(candidates: list[str], keyword_fallbacks: tuple[str, ...] = ()) -> str | None:
         for name in candidates:
             if name in assets_by_name:
                 return name
+        for kw in keyword_fallbacks:
+            for name in assets_by_name:
+                if name and kw in name.lower():
+                    return name
         return None
 
     commands = []
     if preferred:
         seating_asset = preferred
     elif "board" in event_type or "meeting" in event_type or "workshop" in event_type:
-        seating_asset = pick_first([
-            "Rectangular Table (8-seater)",
-            "Round Table (6-seater)",
-            "Folding Chair",
-        ])
+        seating_asset = pick_first(
+            ["Rectangular Table (8-seater)", "Round Table (6-seater)", "Folding Chair"],
+            ("rectangular", "round table", "table", "chair"),
+        )
     elif "cocktail" in event_type:
-        seating_asset = pick_first([
-            "Cocktail High Table",
-            "Round Table (6-seater)",
-            "Rectangular Table (8-seater)",
-        ])
+        seating_asset = pick_first(
+            ["Cocktail High Table", "Round Table (6-seater)", "Rectangular Table (8-seater)"],
+            ("cocktail", "high table", "round table", "table"),
+        )
     elif "banquet" in event_type or "gala" in event_type or "dinner" in event_type:
-        seating_asset = pick_first([
-            "Round Table (6-seater)",
-            "Rectangular Table (8-seater)",
-            "Folding Chair",
-        ])
+        seating_asset = pick_first(
+            ["Round Table (6-seater)", "Rectangular Table (8-seater)", "Folding Chair"],
+            ("round table", "banquet", "rectangular", "table", "chair"),
+        )
     elif "exhibition" in event_type or "expo" in event_type:
-        booth_asset = pick_first(["Exhibition Booth (3x3m)"])
+        booth_asset = pick_first(["Exhibition Booth (3x3m)"], ("booth", "exhibit"))
         if booth_asset:
             booth_count = max(1, min(max(2, attendee_count // 10), MAX_PER_TURN))
             commands.append({
@@ -719,10 +729,11 @@ def select_event_proposal_commands(session: dict, assets_by_name: dict) -> tuple
                 "windows": [],
                 "question": "",
             })
-            if "Registration Desk" in assets_by_name:
+            reg_asset = pick_first(["Registration Desk"], ("registration", "reception"))
+            if reg_asset:
                 commands.append({
                     "action": "add",
-                    "asset": "Registration Desk",
+                    "asset": reg_asset,
                     "count": 1,
                     "count_requested": 1,
                     "guests": None,
@@ -734,18 +745,16 @@ def select_event_proposal_commands(session: dict, assets_by_name: dict) -> tuple
                     "question": "",
                 })
             return commands, "exhibition furniture"
-        seating_asset = pick_first([
-            "Rectangular Table (8-seater)",
-            "Round Table (6-seater)",
-            "Folding Chair",
-        ])
+        seating_asset = pick_first(
+            ["Rectangular Table (8-seater)", "Round Table (6-seater)", "Folding Chair"],
+            ("rectangular", "round table", "table", "chair"),
+        )
     else:
         # Conference / seminar / general event
-        seating_asset = pick_first([
-            "Round Table (6-seater)",
-            "Rectangular Table (8-seater)",
-            "Folding Chair",
-        ])
+        seating_asset = pick_first(
+            ["Round Table (6-seater)", "Rectangular Table (8-seater)", "Folding Chair"],
+            ("round table", "rectangular", "table", "chair"),
+        )
 
     if not seating_asset:
         # Fall back to any available asset in the library if no standard seating asset exists
@@ -757,7 +766,7 @@ def select_event_proposal_commands(session: dict, assets_by_name: dict) -> tuple
             f"Available library items include {', '.join(any_available[:5])}."
         )
 
-    seats_per_unit = executor.SEATS.get(seating_asset, 6)
+    seats_per_unit = seats_for_asset(seating_asset) or 6
     needed_units = max(1, math.ceil(attendee_count / max(1, seats_per_unit)))
     unit_count = min(needed_units, MAX_PER_TURN)
 

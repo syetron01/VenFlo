@@ -1746,13 +1746,21 @@ async def assistant_generate_from_brief(
     det_fallbacks = parse_requests(brief_text, assets_by_name=assets) if brief_text else []
     raw_cmds = plan_payload.get("commands") if isinstance(plan_payload, dict) else None
     if isinstance(raw_cmds, list) and raw_cmds:
+        # Do not pair Gemini's brief commands by index with regex-split clauses:
+        # clause order differs from Gemini's ordered command list, and an index
+        # mismatch would replace a skipped command with an unrelated fallback.
         intents = coerce_all(
             raw_cmds,
-            det_fallbacks or [raw_cmds[0]],
+            [],
             assets_by_name=assets,
             max_commands=MAX_BRIEF_COMMANDS,
         )
-        understood_by = "gemini"
+        intents = [s for s in intents if s.get("action") != "unknown"]
+        if not intents:
+            intents = det_fallbacks[:MAX_BRIEF_COMMANDS]
+            understood_by = "keywords"
+        else:
+            understood_by = "gemini"
     else:
         intents = det_fallbacks[:MAX_BRIEF_COMMANDS]
         understood_by = "keywords"
@@ -1932,10 +1940,10 @@ async def assistant_generate_from_brief(
     try:
         natural_summary = await asyncio.wait_for(
             llm.compose_brief_summary(brief_text, facts, unavailable_requests, partial_notes),
-            timeout=12.0,
+            timeout=20.0,
         )
     except Exception as exc:
-        logger.debug("llm.compose_brief_summary failed or timed out: %s", exc)
+        logger.warning("llm.compose_brief_summary failed or timed out: %s", exc)
 
     if not natural_summary:
         seating_info = executor.seating(inputs)
@@ -1945,10 +1953,15 @@ async def assistant_generate_from_brief(
             f"({seating_info['seats_placed']} seats for {seating_info['planned_guests']} expected guests)."
         ]
         score_val = new_summary.get("score")
-        if failing_checks:
-            parts.append(f"Preliminary RA 9514 compliance is {score_val}% (flagging {', '.join(failing_checks)}).")
+        if score_val is not None:
+            if failing_checks:
+                parts.append(f"Preliminary RA 9514 compliance is {score_val}% (flagging {', '.join(failing_checks)}).")
+            else:
+                parts.append(f"Preliminary RA 9514 compliance is {score_val}% with all evaluated checks passing.")
+        elif failing_checks:
+            parts.append(f"Preliminary RA 9514 checks flagged {', '.join(failing_checks)}.")
         else:
-            parts.append(f"Preliminary RA 9514 compliance is {score_val}% with all evaluated checks passing.")
+            parts.append("All evaluated preliminary RA 9514 checks are passing.")
         if unavailable_requests:
             parts.append(
                 f"Note: {', '.join(unavailable_requests)} {'are' if len(unavailable_requests) > 1 else 'is'} "

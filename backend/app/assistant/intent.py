@@ -1200,7 +1200,11 @@ def coerce(candidate, fallback, assets_by_name=None):
             location = {"kind": "region", "region": loc["region"]}
 
     asset = candidate.get("asset")
-    asset = asset if asset in allowed_assets else None
+    if asset not in allowed_assets and asset and assets_by_name:
+        resolved = resolve_asset(str(asset), assets_by_name=assets_by_name)
+        asset = resolved if resolved in allowed_assets else None
+    else:
+        asset = asset if asset in allowed_assets else None
     if action == "add" and not asset:
         asset = fallback.get("asset")
         if not asset:

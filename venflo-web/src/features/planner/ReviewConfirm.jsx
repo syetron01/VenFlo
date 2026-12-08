@@ -67,6 +67,7 @@ function LayoutReviewConfirm() {
   const [contextError, setContextError] = useState(null);
   const [focus, setFocus] = useState(null);       // [x, y] in metres
   const [highlight, setHighlight] = useState([]); // AsstP_IDs the last turn touched
+  const [layoutRevision, setLayoutRevision] = useState(0);
 
   /* The plan, the seat count and the score all come from the compliance
      engine's own view of this project — the same loader the checker uses. */
@@ -90,6 +91,7 @@ function LayoutReviewConfirm() {
   /* Every chat turn hands back the layout as stored plus a fresh verdict. */
   const handleTurn = useCallback((res) => {
     setGeneratingInitial(false);
+    if (res?.changed) setLayoutRevision((r) => r + 1);
     // A `set_room` turn is what turns "no room" into a room — and undoing one
     // turns it back — so the screen enters and leaves its empty state on the
     // same response that changed the geometry.
@@ -261,6 +263,7 @@ function LayoutReviewConfirm() {
             roomDefined={!noRoom}
             initialBrief={initialBrief}
             initialPrompt={initialPrompt}
+            currentLayoutRevision={layoutRevision}
             onInitialComplete={() => setGeneratingInitial(false)}
             onTurn={handleTurn}
           />

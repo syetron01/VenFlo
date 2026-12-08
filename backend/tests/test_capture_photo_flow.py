@@ -69,7 +69,7 @@ def test_generate_stream_and_apply_openings_at_the_detected_coordinates(monkeypa
 
     app = FastAPI()
     app.include_router(routes.router)
-    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1)
+    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1, User_Type="admin")
     app.dependency_overrides[routes.get_db] = lambda: db
     client = TestClient(app)
     path = "/capture/projects/1"
@@ -139,7 +139,7 @@ def test_entered_depth_completes_a_capture_with_four_saved_traces(monkeypatch):
     monkeypatch.setattr(routes, "segment_walls", segment)
     app = FastAPI()
     app.include_router(routes.router)
-    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1)
+    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1, User_Type="admin")
     app.dependency_overrides[routes.get_db] = lambda: AsyncMock()
     client = TestClient(app)
     path = "/capture/projects/1"
@@ -240,7 +240,7 @@ def test_upload_snap_method_and_delete_photo(monkeypatch):
 
     app = FastAPI()
     app.include_router(routes.router)
-    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1)
+    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1, User_Type="admin")
     app.dependency_overrides[routes.get_db] = lambda: FakeDB()
     client = TestClient(app)
 
@@ -301,7 +301,7 @@ def test_upload_accepts_octet_stream_and_image_jpg_alias(monkeypatch):
 
     app = FastAPI()
     app.include_router(routes.router)
-    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1)
+    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1, User_Type="admin")
     app.dependency_overrides[routes.get_db] = lambda: FakeDB()
     client = TestClient(app)
 
@@ -322,7 +322,7 @@ def test_upload_rejects_unusable_and_non_venue_images_with_422(monkeypatch):
 
     app = FastAPI()
     app.include_router(routes.router)
-    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1)
+    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1, User_Type="admin")
     app.dependency_overrides[routes.get_db] = lambda: AsyncMock()
     client = TestClient(app)
 
@@ -353,3 +353,88 @@ def test_upload_rejects_unusable_and_non_venue_images_with_422(monkeypatch):
     assert res_non_venue.status_code == 422
     assert "Not a valid venue photo" in res_non_venue.json()["detail"]
     assert "portrait selfie" in res_non_venue.json()["detail"]
+
+
+def test_portrait_photo_calibration_allows_vertical_span_greater_than_width(monkeypatch):
+    capture = VenueCapture(Capture_ID=1, Capture_Status="Pending Review")
+    photos = {
+        "Front-Left": CapturedPhoto(
+            Photo_URL="/capture/media/project-1/capture/front-left.jpg",
+            Photo_Width=1080,
+            Photo_Height=1920,
+        )
+    }
+    monkeypatch.setattr(routes, "get_owned_project", AsyncMock(return_value=SimpleNamespace(Proj_ID=1)))
+    monkeypatch.setattr(routes, "_get_capture", AsyncMock(return_value=capture))
+    monkeypatch.setattr(routes, "_photos_for", AsyncMock(return_value=photos))
+
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.require_premium] = lambda: SimpleNamespace(User_ID=1, User_Type="admin")
+    app.dependency_overrides[routes.get_db] = lambda: AsyncMock()
+    client = TestClient(app)
+
+    # 1500 px door height in a 1080x1920 portrait photo (> width, < diagonal)
+    ok = client.put(
+        "/capture/projects/1/calibration",
+        json={
+            "length_m": 2.03,
+            "pixels": 1500,
+            "image_width": 1080,
+            "corner": "Front-Left",
+            "label": "Standard door leaf",
+        },
+    )
+    assert ok.status_code == 200
+    assert ok.json()["calibration"]["pixels"] == 1500
+
+    # Impossible span exceeding the 1080x1920 diagonal (~2203 px) is rejected
+    too_big = client.put(
+        "/capture/projects/1/calibration",
+        json={
+            "length_m": 2.03,
+            "pixels": 2500,
+            "image_width": 1080,
+            "image_height": 1920,
+            "corner": "Front-Left",
+        },
+    )
+    assert too_big.status_code == 422
+
+
+def test_gemini_client_honors_settings_gemini_model(monkeypatch):
+    from app.capture import gemini
+
+    monkeypatch.setattr(gemini.settings, "GEMINI_MODEL", "gemini-4-custom-test")
+    assert gemini._active_model() == "gemini-4-custom-test"
+    assert "gemini-4-custom-test:generateContent" in gemini._endpoint(gemini._active_model())
+
+
+def test_confirmed_planner_traces_measure_with_opencv_even_near_frame_edge(monkeypatch):
+    from app.capture.measure import estimate_room
+    from app.capture.vision import calibration_scale, wall_polygons
+
+    size = (1600, 1200)
+    scale = calibration_scale(2.0, 200.0, ref_image_width=1600)
+    per_corner = {}
+    for slot, target in CORNER_TARGETS.items():
+        # Front/Back span 1200 px (12 m), Left/Right touch both frame edges 0..1000 (16 m)
+        poly = [[250, 125], [250, 875], [750, 875], [750, 125]] if target in ("front", "back") else [
+            [250, 0], [250, 1000], [750, 1000], [750, 0]
+        ]
+        per_corner[slot] = wall_polygons({
+            "walls": [{
+                "label": target,
+                "orientation": "facing",
+                "polygon": poly,
+                "traced": True,
+                "confirmed": True,
+            }]
+        }, size)
+
+    room = estimate_room(per_corner, scale)
+    assert room["ok"] is True
+    assert room["width_m"] == pytest.approx(12.0, abs=0.1)
+    assert room["depth_m"] == pytest.approx(16.0, abs=0.1)
+    assert room["confidence"] == "low"
+    assert any("reaches the photo edge" in w for w in room["warnings"])

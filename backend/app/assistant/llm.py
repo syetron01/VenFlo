@@ -42,8 +42,8 @@ import time
 import httpx
 
 from app.assistant.intent import (ASSET_NAMES, DOOR_WIDTH_MAX, DOOR_WIDTH_MIN,
-                                  MAX_COMMANDS, MAX_PER_TURN, ROOM_MAX_M,
-                                  ROOM_MIN_M)
+                                  MAX_BRIEF_COMMANDS, MAX_COMMANDS, MAX_PER_TURN,
+                                  ROOM_MAX_M, ROOM_MIN_M)
 from app.config import settings
 from app.gemini_usage import extract_token_usage, record_gemini_usage
 
@@ -562,6 +562,81 @@ def _compliance_prompt_facts(facts):
     return encode(payload)
 
 
+BRIEF_PLAN_PROMPT = """You are the AI-Assisted Project Planner for VenFlo, a fire-safety \
+floor-planning tool for Philippine MICE events governed by RA 9514 (Fire Code of the Philippines).
+
+A planner has submitted a project setup form and a multi-paragraph venue/event brief. \
+Convert their entire brief into:
+1. A room definition ("set_room") if room dimensions/doors are known (from the brief or form defaults).
+2. An ordered list of layout commands using ONLY exact asset names from the Live Asset Library below.
+3. Any items the planner asked for that are NOT in the Live Asset Library ("unavailable_requests").
+
+You NEVER invent asset x/y coordinates — the deterministic constraint solver places every asset \
+legally against RA 9514 rules.
+
+Live Asset Library (exact name, category, size in metres, seat capacity, dynamic capabilities):
+{assets_catalog}
+
+Active RA 9514 Fire Code Rules for this project:
+{rules_summary}
+
+Form Metadata (use as defaults if omitted from the brief; specific details in the brief win):
+{form_meta}
+
+Planner's Multi-Paragraph Brief:
+{brief}
+
+Return ONLY a single JSON object, no prose and no code fence:
+{{
+  "commands": [
+    {{
+      "action": "set_room" | "add" | "generate",
+      "asset": "<exact asset name from Live Asset Library, or null>",
+      "count": <integer 1-{max_count} or null>,
+      "guests": <integer headcount or null>,
+      "chairs": <integer 0-20 if Dynamic Asset and chair count stated/implied, else null>,
+      "head_chairs": <boolean if dynamic rectangular table and head chairs requested, else null>,
+      "location": {{"kind": "wall"|"region"|"door"|"near"|"anywhere", ...}},
+      "width": <room width in metres {room_min}-{room_max}, set_room only, else null>,
+      "height": <room length in metres {room_min}-{room_max}, set_room only, else null>,
+      "doors": [{{"wall": "top"|"bottom"|"left"|"right", "position": <metres>, "width": <metres {door_min}-{door_max}>, "type": "entrance"|"exit"|"standard"}}],
+      "windows": []
+    }}
+  ],
+  "unavailable_requests": ["<requested items not present in Live Asset Library>"]
+}}
+
+Rules:
+- Emit at most {max_commands} commands total. Put "set_room" FIRST if room dimensions are known.
+- Compass directions: north=top, south=bottom, east=right, west=left. Keep every door at least 0.5 m from wall ends.
+- For seating: if the planner specifies a table/chair type (including Dynamic Assets like Oval Table or Dynamic Round Table), compute the needed table count or set "guests" so the solver seats everyone. Never exceed {max_count} per add command (split into multiple commands if more than {max_count} units are needed).
+- Place food/buffet stations away from exits (e.g. non-egress wall or "region": "back") and registration near the entrance ("kind": "door", "door": "entrance").
+- If Fire Extinguisher Station or Emergency Exit Sign exist in the Live Asset Library and the brief asks for fire safety compliance (or exits exist), include them near exits/walls.
+- Never invent an asset name not in the Live Asset Library; put missing items in "unavailable_requests" instead."""
+
+BRIEF_SUMMARY_PROMPT = """You are VenFlo's AI-Assisted Project Planner. You just generated an initial \
+floor plan from the planner's venue & event brief, and the RA 9514 rule engine has just evaluated it.
+
+Write a natural, helpful 2–3 short paragraph walkthrough for the Review & Refine screen.
+
+Grounded Facts (ONLY source of numbers, placements, scores, and rules):
+{facts}
+
+Requested Items Not in Library:
+{unavailable}
+
+Partial / Constraint Notes from Solver:
+{partial_notes}
+
+Rules you must follow:
+- Sound like a knowledgeable event-planning partner, NOT a robotic template. No bullet lists, no markdown headers.
+- Mention the room setup, key areas placed (stage, seating vs. expected guests, registration, catering/booths, safety gear), and the live RA 9514 compliance score + any failing or verification-needed checks.
+- If any requested items were not in the library, mention them naturally and suggest the closest available library asset from the facts if one exists.
+- If any items could not all fit due to RA 9514 aisle/clearance rules, explain why briefly.
+- Use ONLY numbers present in the facts. Never claim BFP approval or certification.
+- Match the planner's language (English, Filipino, or Taglish) based on their brief: {brief_excerpt}"""
+
+
 async def compose_compliance_answer(question, facts, history=None):
     """Model phrasing of a compliance answer built only from `facts`, or None.
 
@@ -581,5 +656,52 @@ async def compose_compliance_answer(question, facts, history=None):
         text = (await _call(prompt, temperature=0.2, operation="compose_compliance_answer", feature="compliance")).strip()
     except (httpx.HTTPError, RuntimeError, KeyError, IndexError) as exc:
         logger.warning("compliance answer fell back to the rule engine text: %s", exc)
+        return None
+    return text or None
+
+
+async def plan_project_brief(brief, form_meta, assets_catalog, rules_summary):
+    """Parse a multi-paragraph project creation brief into structured room + layout commands."""
+    if not available():
+        return None
+    prompt = BRIEF_PLAN_PROMPT.format(
+        assets_catalog=_fit_json(assets_catalog, 4500),
+        rules_summary=_fit_json(rules_summary, 2000),
+        form_meta=json.dumps(form_meta, ensure_ascii=False),
+        brief=json.dumps((brief or "")[:6000], ensure_ascii=False),
+        max_count=MAX_PER_TURN,
+        max_commands=MAX_BRIEF_COMMANDS,
+        room_min=int(ROOM_MIN_M),
+        room_max=int(ROOM_MAX_M),
+        door_min=DOOR_WIDTH_MIN,
+        door_max=DOOR_WIDTH_MAX,
+    )
+    try:
+        raw = await _call(prompt, temperature=0.1, operation="plan_project_brief", feature="assistant")
+        cleaned = re.sub(r"^```(?:json)?|```$", "", raw.strip(), flags=re.M).strip()
+        match = re.search(r"\{.*\}", cleaned, re.S)
+        if not match:
+            return None
+        parsed = json.loads(match.group(0))
+        return parsed if isinstance(parsed, dict) else None
+    except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError, json.JSONDecodeError) as exc:
+        logger.warning("brief planner fell back to deterministic parsing: %s", exc)
+        return None
+
+
+async def compose_brief_summary(brief, facts, unavailable=None, partial_notes=None):
+    """Write a natural walkthrough summary of the generated project layout."""
+    if not available():
+        return None
+    prompt = BRIEF_SUMMARY_PROMPT.format(
+        facts=_fit_json(facts, 7500),
+        unavailable=json.dumps(unavailable or [], ensure_ascii=False),
+        partial_notes=json.dumps(partial_notes or [], ensure_ascii=False),
+        brief_excerpt=json.dumps((brief or "")[:300], ensure_ascii=False),
+    )
+    try:
+        text = (await _call(prompt, temperature=0.25, operation="compose_brief_summary", feature="assistant")).strip()
+    except (httpx.HTTPError, RuntimeError, KeyError, IndexError) as exc:
+        logger.warning("brief summary fell back to deterministic summary: %s", exc)
         return None
     return text or None

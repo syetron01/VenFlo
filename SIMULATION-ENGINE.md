@@ -5,25 +5,27 @@ JuPedSim uses a fixed seed for initial placement. Identical inputs in the same
 dependency environment produce repeatable outputs, so runs are explainable
 (consistent with the project's "Balanced Integration" and rule-based-engine philosophy).
 
-The production integrity contract is `venflo-sfm-4`. See
+The production integrity contract is `venflo-sfm-9`. See
 [SIMULATION-RELIABILITY.md](SIMULATION-RELIABILITY.md) for the SimulateItNow
 review, implemented safeguards, and the empirical calibration still required.
 
-The engine is **asset-driven**: the four generic event scenarios consume the
-activity roles placed assets declare in `Asset_BehaviorRules` (KB Table 10), so a
-layout's check-in desks, buffets, booths and stages decide what the crowd does —
-and how multiple assets of the same kind split it.
+> **Shipped scenarios (2026-12-08):** the product exposes Arrival & Settling and
+> Evacuation. JuPedSim runs Arrival with its collision-free speed model V2
+> (personal space in queues) and Evacuation with the Social Force Model. The
+> Circulation & Activity / Disperse sections later in this document describe the
+> earlier four-scenario design and are historical, not current behaviour.
 
 **Engines** (auto-selected by `backend/app/simulation/router.py`):
 
 | Engine | File | Notes |
 |---|---|---|
-| **JuPedSim** (primary) | `engine_jupedsim.py` | Academically validated SFM (Helbing & Molnár 1995, DOI 10.1038/35035023) from FZ Jülich — LGPLv3, pip-installable. Used when the wheel imports and its run does not raise; `"engine": "jupedsim-1.4.2"` in every payload (version as installed). |
-| **Builtin SFM-lite** (fallback) | `engine.py` | Hand-rolled SFM-lite (below), hard-walled and fully deterministic. Used when the JuPedSim wheel is unavailable or a jupedsim run raises; `"engine": "builtin-sfm"`. |
+| **JuPedSim** (primary) | `engine_jupedsim.py` | From FZ Jülich — LGPLv3, pip-installable. Approaching/queueing uses `CollisionFreeSpeedModelV2`; evacuation uses the Social Force Model (Helbing & Molnár 1995, DOI 10.1038/35035023). `"engine": "jupedsim-1.4.2"` in every payload (version as installed). |
+| **Builtin SFM-lite** (fallback) | `engine.py` | Hand-rolled SFM-lite (below), hard-walled, deterministic, with a hard pedestrian body-spacing projection. Used when the JuPedSim wheel is unavailable or a jupedsim run raises; `"engine": "builtin-sfm"`. |
 
 Both engines implement the identical `run_simulation(inputs, config) -> dict`
-contract with `engine_model: "social-force-model"` — the frontend and DB schema
-never see the difference. Engine runs are offloaded to a worker thread
+contract. `engine_model` is `collision-free-speed-v2` for Arrival and
+`social-force-model` for Evacuation in JuPedSim; the builtin reports
+`social-force-model`. Engine runs are offloaded to a worker thread
 (`anyio.to_thread`) so the FastAPI event loop stays free.
 
 ## Scenario model (Sim_EventPhase)
@@ -386,20 +388,23 @@ included). Neighbor lookup uses a 1 m spatial hash (3×3 buckets).
 
 Wraps JuPedSim (Forschungszentrum Jülich) behind the same contract:
 
-- **SFM everywhere** (`jps.SocialForceModel`) — matches the manuscript KB's
-  "Agent-Based Model using Social Force Model" claim.
-- **Internal dt** 0.01 s for `Evacuation` and `Arrival & Settling` (Evacuation
-  packs bodies at the doors; Arrival packs them in the queue holding band), 0.02 s
-  for the other scenarios; frames are emitted every 0.5 s of sim time, the same
-  playback stride as the builtin.
-- **Softened body-contact force for the queue scenarios only.** Arrival and
-  Circulation run `SocialForceModel(body_force=6000, friction=12000)` — 20×
-  softer than the published defaults (`1.2e5` / `2.4e5`). The social and motive
-  forces are untouched, so queueing/balking/walking semantics are unchanged;
-  the softer contact keeps explicit Euler from flinging packed queue bodies
-  through the walls at the affordable 0.01–0.02 s steps. **Disperse and
-  Evacuation keep the published defaults** so their results stay comparable with
-  earlier runs (and with the direct-driver validation suite).
+- **Per-phase models inside JuPedSim.** Arrival & Settling uses
+  `CollisionFreeSpeedModelV2`, a collision-aware velocity model with per-agent
+  radius/time-gap and repulsion parameters; it preserves personal space in
+  queues. Evacuation uses `SocialForceModel` (Helbing &
+  Molnár 1995), matching the paper's evacuation model and its direct-driver
+  validation. Both remain the same JuPedSim engine.
+- **Internal dt** 0.02 s for the Arrival CFM and 0.01 s for Evacuation SFM;
+  frames are emitted every 0.2 s of sim time, the same playback stride as the
+  builtin.
+- **No softened SFM body force on Arrival.** The previous Arrival SFM used
+  `body_force=8000` to survive packed queues; that soft contact allowed visible
+  body overlap. The collision-free model replaces it for Arrival. Evacuation
+  keeps the published SFM defaults so its results stay comparable with earlier
+  runs and the direct-driver validation suite.
+- **Archived Stored data caveat:** the run payload records the phase model in
+  `engine_model` and `reproducibility.parameters.agent_model`; a run is not
+  comparable across models even when the layout and population are identical.
 - **Exit stages** are 0.3 m-deep boxes floating just inside each door opening
   (jupedsim requires exits fully inside the walkable area — flush or straddling
   stages fail).

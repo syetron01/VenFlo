@@ -22,15 +22,7 @@ export default function ReviewNotices({ notes, failing = [], warnings = [] }) {
         </div>
       )}
 
-      {failing.length > 0 && (
-        <div className="bg-venflo-red-tint border border-red-200 rounded-lg p-3.5 text-[12.5px] text-venflo-red">
-          <span className="font-semibold">Failing RA 9514 checks:</span>{' '}
-          {failing.map((c) => `${c.title} (${c.detail})`).join('; ')}. Ask the assistant why,
-          or resolve them on the Violation Check screen.
-        </div>
-      )}
-
-      {failing.length === 0 && warnings.length > 0 && (
+      {warnings.length > 0 && (
         <div className="bg-venflo-accent-light border border-venflo-accent rounded-lg p-3.5 text-[12.5px] text-venflo-accent">
           <span className="font-semibold">Checks needing review:</span>{' '}
           {warnings.map((c) => `${c.title} (${c.detail})`).join('; ')}

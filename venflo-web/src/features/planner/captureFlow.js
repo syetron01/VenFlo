@@ -12,14 +12,13 @@ export const WALLS = [
 export const STEPS = [
   { id: 'photos', label: 'Wall photos' },
   { id: 'scale', label: 'Confirm scale' },
-  { id: 'result', label: 'Review' },
+  { id: 'walls', label: 'Wall traces' },
+  { id: 'result', label: 'Snapshot' },
 ];
 
-// Server stage -> the step that resolves it. "generate" stays on the scale
-// step: it means a scale is set but nothing is measured yet, which is the
-// retry state, not a result.
+// Server stage -> the step that resolves it.
 const STAGE_STEP = {
-  photos: 'photos', calibration: 'scale', generate: 'scale',
+  photos: 'photos', calibration: 'scale', generate: 'walls',
   review: 'result', applied: 'result',
 };
 
@@ -45,15 +44,17 @@ export function wallWithMostOutlines(outlines, fallback) {
     (outlines?.[key]?.length || 0) > (outlines?.[best]?.length || 0) ? key : best, fallback);
 }
 
-export function stepAvailable(step, { capturedCount = 0, calibrated = false } = {}) {
+export function stepAvailable(step, { capturedCount = 0, calibrated = false, hasResult = false } = {}) {
   if (step === 'photos') return true;
   if (step === 'scale') return capturedCount === WALLS.length;
-  return calibrated;
+  if (step === 'walls') return calibrated;
+  return !!hasResult;
 }
 
-export function stepDone(step, { capturedCount = 0, calibrated = false, hasResult = false } = {}) {
+export function stepDone(step, { capturedCount = 0, calibrated = false, tracedCount = 0, hasResult = false } = {}) {
   if (step === 'photos') return capturedCount === WALLS.length;
   if (step === 'scale') return calibrated;
+  if (step === 'walls') return tracedCount === WALLS.length || hasResult;
   return hasResult;
 }
 

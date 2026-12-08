@@ -406,6 +406,46 @@ def _clipped_edges(polygon, width):
     return edges
 
 
+def order_quad_points(points):
+    """Order 4+ [y, x] points (0-1000) into [top-left, top-right, bottom-right, bottom-left]."""
+    if not isinstance(points, (list, tuple)) or len(points) < 3:
+        return None
+    pts = []
+    for p in points:
+        try:
+            y, x = float(p[0]), float(p[1])
+        except (TypeError, ValueError, IndexError):
+            return None
+        pts.append([max(0.0, min(1000.0, y)), max(0.0, min(1000.0, x))])
+    arr = np.array(pts, dtype=np.float32)
+    if len(arr) != 4:
+        # Try simplifying to 4 vertices; fall back to bounding-box corners.
+        peri = cv2.arcLength(arr[:, ::-1], True)
+        for eps in (0.02, 0.04, 0.06, 0.1):
+            approx = cv2.approxPolyDP(arr[:, ::-1], eps * peri, True)
+            if len(approx) == 4:
+                arr = approx.reshape(4, 2)[:, ::-1]
+                break
+        if len(arr) != 4:
+            ys, xs = arr[:, 0], arr[:, 1]
+            y0, y1 = float(ys.min()), float(ys.max())
+            x0, x1 = float(xs.min()), float(xs.max())
+            return [
+                [round(y0, 1), round(x0, 1)],
+                [round(y0, 1), round(x1, 1)],
+                [round(y1, 1), round(x1, 1)],
+                [round(y1, 1), round(x0, 1)],
+            ]
+    # Order clockwise starting top-left using y+x and y-x.
+    s = arr[:, 0] + arr[:, 1]
+    d = arr[:, 0] - arr[:, 1]
+    tl = arr[int(np.argmin(s))]
+    br = arr[int(np.argmax(s))]
+    tr = arr[int(np.argmin(d))]
+    bl = arr[int(np.argmax(d))]
+    return [[round(float(p[0]), 1), round(float(p[1]), 1)] for p in (tl, tr, br, bl)]
+
+
 def wall_polygons(segmentation, image_size):
     """Turn one photo's Gemini segmentation into measurable wall polygons.
 
@@ -466,6 +506,7 @@ def wall_polygons(segmentation, image_size):
             "clipped": clipped,
             "model_confidence": wall.get("confidence", "medium"),
             "source": source,
+            "confirmed": bool(wall.get("confirmed")) if source == "planner" else False,
             "span": span,
             "rectified_metres": wall.get("rectified_metres") if source == "planner" else None,
             # Carried so the calibration can be rescaled to this photo's own

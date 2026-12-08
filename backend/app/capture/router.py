@@ -36,6 +36,7 @@ import anyio
 import asyncio
 import json
 import logging
+import math
 import re
 import mimetypes
 from datetime import datetime, timezone
@@ -63,7 +64,7 @@ from app.capture.references import (REFERENCES, estimated_candidates,
 from app.capture.session_state import (clear_derived, replace_photo, reset_capture,
                                        set_calibration_ref)
 from app.capture.vision import (analyse_capture, assess_quality, calibration_scale,
-                                image_size, wall_polygons)
+                                image_size, order_quad_points, wall_polygons)
 from app.capture.wall_rectification import rectified_wall_length
 from app.config import settings
 from app.models import CapturedPhoto, User, VenueCapture
@@ -407,14 +408,30 @@ async def set_calibration(
         image_width = int(body.get("image_width") or 0) or None
     except (TypeError, ValueError):
         image_width = None
-    if image_width and pixels > image_width:
-        raise HTTPException(
-            422, f"The reference spans {pixels:.0f} px but the photo is only "
-                 f"{image_width} px wide.")
+    try:
+        image_height = int(body.get("image_height") or 0) or None
+    except (TypeError, ValueError):
+        image_height = None
 
     corner = body.get("corner")
     if corner and corner not in CORNER_ORDER:
         raise HTTPException(422, f"Corner must be one of {', '.join(CORNER_ORDER)}.")
+    if corner and (image_width is None or image_height is None):
+        photo = (await _photos_for(capture, db)).get(corner)
+        if photo is not None:
+            image_width = image_width or photo.Photo_Width
+            image_height = image_height or photo.Photo_Height
+
+    if image_width and image_height:
+        max_span = math.hypot(image_width, image_height) + 1.0
+        if pixels > max_span:
+            raise HTTPException(
+                422, f"The reference spans {pixels:.0f} px, which exceeds the "
+                     f"{image_width}×{image_height} px photo.")
+    elif image_width and pixels > image_width * 2.5:
+        raise HTTPException(
+            422, f"The reference spans {pixels:.0f} px, which is implausible for a "
+                 f"{image_width} px wide photo.")
     # Provenance of the length, not of the pixels. Recorded because a scale
     # the model guessed and a scale measured off a published standard carry
     # very different weight to whoever reviews the resulting audit. The corner
@@ -643,6 +660,7 @@ async def trace_wall(
         # The wall this corner was told to face. Trusting the client's label
         # would let a mislabelled trace measure a depth as a width.
         traced[corner] = {"label": CORNER_TARGETS[corner], "polygon": points,
+                          "confirmed": bool(body.get("confirmed") or (body.get("measurement") or {}).get("full_wall")),
                           "traced_at": datetime.now(timezone.utc).isoformat()}
         if body.get("measurement") is not None:
             try:
@@ -683,6 +701,195 @@ async def trace_wall(
     await db.commit()
     await db.refresh(capture)
     return _capture_response(capture, await _photos_for(capture, db))
+
+
+@router.put("/projects/{proj_id}/walls")
+async def save_all_walls(
+    proj_id: int,
+    body: dict,
+    current_user: User = Depends(require_premium),
+    db: AsyncSession = Depends(get_db),
+):
+    """Save planner-confirmed 4-corner wall traces for multiple corners at once."""
+    await get_owned_project(proj_id, current_user.User_ID, db)
+    walls_payload = body.get("walls")
+    if not isinstance(walls_payload, dict) or not walls_payload:
+        raise HTTPException(422, "Provide a non-empty walls map.")
+
+    capture = await _get_capture(proj_id, db, create=True, photos_only=True, lock=True)
+    traced = dict(capture.Capture_ManualWalls or {})
+    photos = await _photos_for(capture, db)
+
+    for corner, entry in walls_payload.items():
+        if corner not in CORNER_ORDER:
+            raise HTTPException(422, f"Corner must be one of {', '.join(CORNER_ORDER)}.")
+        if not isinstance(entry, dict):
+            raise HTTPException(422, f"Invalid wall entry for {corner}.")
+        polygon = entry.get("polygon")
+        if not polygon:
+            traced.pop(corner, None)
+            continue
+        if not isinstance(polygon, list) or len(polygon) < 3:
+            raise HTTPException(422, f"Wall outline for {corner} needs at least three points.")
+        points = []
+        for point in polygon:
+            try:
+                y, x = float(point[0]), float(point[1])
+            except (TypeError, ValueError, IndexError):
+                raise HTTPException(422, "Outline points must be [y, x] number pairs.")
+            if not (0 <= y <= 1000 and 0 <= x <= 1000):
+                raise HTTPException(422, "Outline points are normalised to 0-1000 against the photo.")
+            points.append([y, x])
+        traced[corner] = {
+            "label": CORNER_TARGETS[corner],
+            "polygon": points,
+            "confirmed": bool(entry.get("confirmed", True)),
+            "traced_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if entry.get("measurement") is not None:
+            try:
+                measurement = WallMeasurement.model_validate(entry["measurement"])
+            except ValidationError:
+                raise HTTPException(422, "Enter a known width or height and mark its two ends on the wall.") from None
+            evidence = measurement.model_dump(mode="json", exclude_none=True)
+            if measurement.reference:
+                photo = photos.get(corner)
+                if photo is None:
+                    raise HTTPException(422, "Upload the wall photo before adding a reference.")
+                size = (photo.Photo_Width, photo.Photo_Height)
+                if not all(size):
+                    raw = storage.read(photo.Photo_URL)
+                    if raw is None:
+                        raise HTTPException(422, "Upload the wall photo again before adding a reference.")
+                    size = image_size(raw)
+                try:
+                    metres = rectified_wall_length(points, size, evidence["reference"])
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from exc
+                if not MIN_DIMENSION_M <= metres <= MAX_DIMENSION_M:
+                    raise HTTPException(422, "Check the wall corners and the reference measurement.")
+                evidence["metres"] = round(float(metres), 2)
+            traced[corner]["measurement"] = evidence
+
+    capture.Capture_ManualWalls = traced or None
+    # Preserve wall_draft doorways/floor_spans while clearing derived dimensions.
+    existing_diag = _parse_json(capture.Capture_Diagnostics, {}) or {}
+    wall_draft = existing_diag.get("wall_draft")
+    clear_derived(capture)
+    if wall_draft:
+        capture.Capture_Diagnostics = {"wall_draft": wall_draft}
+    capture.Capture_Status = "Pending Review"
+    await db.commit()
+    await db.refresh(capture)
+    return _capture_response(capture, photos)
+
+
+@router.post("/projects/{proj_id}/walls/detect")
+async def detect_wall_drafts(
+    proj_id: int,
+    request: Request,
+    current_user: User = Depends(require_premium),
+    db: AsyncSession = Depends(get_db),
+):
+    """Detect editable 4-corner wall quads with Gemini so the planner can review/adjust them."""
+    from app.billing.quotas import enforce_monthly_quota
+
+    await get_owned_project(proj_id, current_user.User_ID, db)
+    await enforce_monthly_quota(db, current_user, "ai_tokens")
+    return await with_capture_progress(request, lambda report: _detect_wall_drafts(proj_id, db, report))
+
+
+async def _detect_wall_drafts(proj_id, db, report):
+    report(1, "Loading wall photos")
+    capture = await _get_capture(proj_id, db, create=True, photos_only=True)
+    photos = await _photos_for(capture, db)
+    missing = [c for c in CORNER_ORDER if c not in photos]
+    if missing:
+        raise HTTPException(422, f"Add the missing wall photos: {_wall_names(missing)}.")
+
+    loaded, raw = _load_photos(photos)
+    existing_diag = _parse_json(capture.Capture_Diagnostics, {}) or {}
+    cached_draft = dict(existing_diag.get("wall_draft") or {})
+    traced = dict(capture.Capture_ManualWalls or {})
+
+    # Only call Gemini for corners without a saved trace or cached draft.
+    to_detect = [c for c in CORNER_ORDER if c not in traced and c not in cached_draft]
+    if to_detect:
+        report(10, "Detecting wall outlines with Gemini")
+        try:
+            detected = await segment_walls(
+                {c: loaded[c] for c in to_detect},
+                photo_progress(report, len(to_detect), "Detecting wall outlines with Gemini"),
+            )
+            cached_draft.update(detected)
+        except (CaptureUnavailable, CaptureFailed) as exc:
+            # Non-fatal: planner can still trace manually in Step 3.
+            report(100, "Manual trace ready")
+            return {
+                "walls": {
+                    c: {
+                        "label": CORNER_TARGETS[c],
+                        "polygon": traced[c]["polygon"] if c in traced else None,
+                        "source": "planner" if c in traced else "none",
+                        "confidence": "high" if c in traced else "low",
+                    }
+                    for c in CORNER_ORDER
+                },
+                "warnings": [str(exc)],
+                "ai_unavailable": isinstance(exc, CaptureUnavailable),
+                "capture": _capture_response(capture, photos),
+            }
+
+    # Save cached draft in diagnostics for doorways & fast re-entry.
+    diag = dict(existing_diag)
+    diag["wall_draft"] = cached_draft
+    capture = await _get_capture(proj_id, db, photos_only=True, lock=True)
+    capture.Capture_Diagnostics = diag
+    await db.commit()
+    await db.refresh(capture)
+
+    walls_out = {}
+    warnings = []
+    for corner in CORNER_ORDER:
+        target = CORNER_TARGETS[corner]
+        if corner in traced:
+            walls_out[corner] = {
+                "label": target,
+                "polygon": traced[corner]["polygon"],
+                "source": "planner",
+                "confirmed": bool(traced[corner].get("confirmed")),
+                "confidence": "high",
+            }
+            continue
+        seg = cached_draft.get(corner) or {}
+        center_wall = next((w for w in (seg.get("walls") or []) if w.get("label") == target), None)
+        quad = None
+        if center_wall:
+            if center_wall.get("polygon"):
+                quad = order_quad_points(center_wall["polygon"])
+            elif center_wall.get("mask") and center_wall.get("box_2d"):
+                size = image_size(raw[corner])
+                polys = wall_polygons({"walls": [center_wall]}, size)
+                if polys:
+                    w_px, h_px = size
+                    norm_pts = [[y / h_px * 1000.0, x / w_px * 1000.0] for x, y in polys[0]["span"]["points"]]
+                    quad = order_quad_points(norm_pts)
+        walls_out[corner] = {
+            "label": target,
+            "polygon": quad,
+            "source": "gemini" if quad else "none",
+            "confirmed": False,
+            "confidence": center_wall.get("confidence", "medium") if center_wall else "low",
+        }
+        warnings.extend(seg.get("warnings") or [])
+
+    report(95, "Preparing editable wall outlines")
+    return {
+        "walls": walls_out,
+        "warnings": warnings,
+        "ai_unavailable": False,
+        "capture": _capture_response(capture, photos),
+    }
 
 
 def _demo_dimensions():
@@ -744,9 +951,12 @@ async def _store_result(db, capture, photos, width, height, confidence,
 def _traced_segmentation(capture):
     """Planner traces in the shape gemini.segment_walls would have returned."""
     out = {}
+    existing_diag = _parse_json(getattr(capture, "Capture_Diagnostics", None), {}) or {}
+    wall_draft = existing_diag.get("wall_draft") or {}
     for corner, wall in (capture.Capture_ManualWalls or {}).items():
         if corner not in CORNER_ORDER:
             continue
+        draft_seg = wall_draft.get(corner) or {}
         out[corner] = {
             "corner": corner,
             # Orientation is left to the geometry: vision.wall_polygons reads it
@@ -755,7 +965,9 @@ def _traced_segmentation(capture):
             "walls": [{"label": wall["label"], "orientation": "facing",
                        "polygon": wall["polygon"], "mask": None, "box_2d": None,
                        "confidence": "high", "traced": True,
+                       "confirmed": bool(wall.get("confirmed") or (wall.get("measurement") or {}).get("full_wall")),
                        "rectified_metres": (wall.get("measurement") or {}).get("metres")}],
+            "doorways": draft_seg.get("doorways") or [],
             "floor_visible": True, "rectangular": True,
             "obstructions": [], "warnings": [], "model": "planner-traced",
         }

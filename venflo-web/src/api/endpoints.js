@@ -252,9 +252,20 @@ export const captureApi = {
   // Manual twin of segmentation: the planner traces the wall's corners when
   // the model is unreachable. Polygon is [y, x] normalised 0-1000; pass null
   // to clear a trace.
-  traceWall: (projId, corner, polygon, measurement) =>
+  traceWall: (projId, corner, polygon, measurement, confirmed) =>
     apiFetch(`/capture/projects/${projId}/walls/${corner}`, {
-      method: 'PUT', body: { polygon, measurement },
+      method: 'PUT',
+      body: confirmed === undefined
+        ? { polygon, measurement }
+        : { polygon, measurement, confirmed },
+    }),
+
+  detectWalls: (projId, onProgress) =>
+    apiFetchProgress(`/capture/projects/${projId}/walls/detect`, onProgress),
+
+  saveWalls: (projId, walls) =>
+    apiFetch(`/capture/projects/${projId}/walls`, {
+      method: 'PUT', body: { walls },
     }),
 
   generate: (projId, onProgress, dimensions) =>
@@ -314,6 +325,13 @@ export const assistantApi = {
   // Clears the persisted planning session for a fresh conversation.
   resetSession: (projId) =>
     apiFetch(`/assistant/projects/${projId}/session`, { method: 'DELETE' }),
+
+  // Generates an initial compliant layout from a multi-paragraph creation brief.
+  generateFromBrief: (projId, payload) =>
+    apiFetch(`/assistant/projects/${projId}/generate-from-brief`, {
+      method: 'POST',
+      body: payload,
+    }),
 };
 
 // ================================================================

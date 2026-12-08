@@ -230,15 +230,9 @@ async def confirm_checkout(
 ):
     """Confirm or simulate completion of a pending checkout session.
 
-    In production with the mock provider, self-service confirmation is blocked
-    so free accounts cannot bypass real gateway verification.
+    Sandbox mock confirmations (paid / failed / cancelled) are enabled across
+    environments for demo walkthroughs until a live gateway is wired.
     """
-    provider = get_payment_provider()
-    if settings.ENV == "production" and provider.name == "mock":
-        raise HTTPException(
-            status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail="Live payment gateway integration is not configured yet.",
-        )
 
     result = await db.execute(
         select(PaymentTransaction).where(

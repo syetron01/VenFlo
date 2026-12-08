@@ -733,3 +733,15 @@ class AssistantChatRequest(BaseModel):
 
 class AssistantUndoRequest(BaseModel):
     undo: list[dict] = []
+
+
+class AssistantBriefRequest(BaseModel):
+    brief: str = Field(default="", max_length=6000)
+    project_name: Optional[str] = Field(default=None, max_length=150)
+    event_type: Optional[str] = Field(default=None, max_length=80)
+    expected_guests: Optional[int] = Field(default=None, ge=1, le=5000)
+    room_width_m: Optional[float] = Field(default=None, ge=3.0, le=200.0)
+    room_length_m: Optional[float] = Field(default=None, ge=3.0, le=200.0)
+    exit_count: Optional[int] = Field(default=None, ge=1, le=20)
+    venue_name: Optional[str] = Field(default=None, max_length=150)
+    event_date: Optional[str] = Field(default=None, max_length=40)

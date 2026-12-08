@@ -16,7 +16,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
-import { assistantChatAsync, assistantUndoAsync } from '../../store/projectSlice';
+import { assistantBriefAsync, assistantChatAsync, assistantUndoAsync } from '../../store/projectSlice';
 import { setPickMode } from '../../store/assistantSlice';
 import { assistantApi } from '../../api/endpoints';
 import { getCachedAiConversation, setCachedAiConversation } from '../canvas/editorCache';
@@ -130,6 +130,7 @@ export default function LayoutAssistant({
   onPreview = null,
   onAiApplied = null,
   onUndoTurn = null,
+  initialBrief = null,
   initialPrompt = '',
   onInitialComplete = null,
 }) {
@@ -411,9 +412,61 @@ export default function LayoutAssistant({
     }
   };
 
-  // Auto-run an initial event description passed from Create Project -> /review
+  // Auto-run an initial event brief/description passed from Create Project -> /review
   const sentInitialRef = useRef(null);
   useEffect(() => {
+    if (initialBrief && projectId && !locked) {
+      const key = `${projectId}:brief:${initialBrief.brief || initialBrief.project_name || ''}`;
+      if (sentInitialRef.current === key || messages.length > 0) return;
+      sentInitialRef.current = key;
+      inFlightRef.current = true;
+      setThinkingStage('Reading your venue brief and checking RA 9514 clearances…');
+      const briefFull = (initialBrief.brief || initialPrompt || '').trim();
+      const userText = briefFull
+        || `Set up ${initialBrief.event_type || 'event'} for ${initialBrief.expected_guests || ''} guests`.trim();
+      setMessages([{ id: `u${Date.now()}`, role: 'user', text: userText }]);
+      setSending(true);
+      dispatch(assistantBriefAsync({ projectId, ...initialBrief }))
+        .unwrap()
+        .then((res) => {
+          const appliedRevision = (currentLayoutRevision || 0) + 1;
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `a${Date.now()}`,
+              role: 'assistant',
+              text: res.reply,
+              detail: res.detail || [],
+              understoodBy: res.understood_by,
+              score: res.summary?.score,
+              failingChecks: res.failing_checks || [],
+              undo: res.undo,
+              undone: false,
+              appliedRevision,
+            },
+          ]);
+          if (Array.isArray(res.follow_ups)) setFollowUps(res.follow_ups);
+          if (onTurn) onTurn(res);
+        })
+        .catch((err) => {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `e${Date.now()}`,
+              role: 'assistant',
+              error: true,
+              text: err?.message || err || 'Could not generate layout from brief.',
+            },
+          ]);
+        })
+        .finally(() => {
+          inFlightRef.current = false;
+          setSending(false);
+          onInitialComplete?.();
+        });
+      return;
+    }
+
     const trimmed = (initialPrompt || '').trim();
     if (!trimmed || !projectId || locked) return;
     const key = `${projectId}:${trimmed}`;
@@ -423,7 +476,7 @@ export default function LayoutAssistant({
       onInitialComplete?.();
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, initialPrompt, locked]);
+  }, [projectId, initialBrief, initialPrompt, locked]);
 
   const handleApplyPreview = async (msg, retryErrorId = null) => {
     if (applying || sending || !msg?.previewData || inFlightRef.current) return;
@@ -598,11 +651,6 @@ export default function LayoutAssistant({
             <span className="text-venflo-blue"><IconSpark /></span>
             Layout Assistant
           </div>
-          {!compact && (
-            <p className="text-[11px] text-venflo-text-soft mt-0.5 leading-snug">
-              Ask for changes in plain English. Every placement is checked against RA 9514 before applying.
-            </p>
-          )}
         </div>
         <div className="flex items-center gap-1.5">
           {!locked && messages.length > 0 && (
@@ -625,16 +673,6 @@ export default function LayoutAssistant({
               New chat
             </button>
           )}
-          {!compact && <span
-            className={`text-[9.5px] font-bold px-2 py-1 rounded-full whitespace-nowrap ${
-              aiParsing ? 'bg-venflo-navy-tint text-venflo-blue' : 'bg-venflo-gray-100 text-venflo-text-soft'
-            }`}
-            title={aiParsing
-              ? 'Gemini interprets phrasing; the solver and rule engine decide positions.'
-              : 'No Gemini key is configured; phrasing is matched against built-in patterns. Placement and compliance remain rule-based.'}
-          >
-            {aiParsing ? 'Gemini available' : 'Pattern matching'}
-          </span>}
           {headerActions}
         </div>
       </div>
@@ -709,7 +747,7 @@ export default function LayoutAssistant({
           if (m.role === 'user') {
             return (
               <div key={m.id} className="flex justify-end">
-                <div className="bg-venflo-blue text-white rounded-xl rounded-br-sm px-3 py-2 text-[12px] max-w-[85%] leading-relaxed shadow-sm">
+                <div className="bg-venflo-blue text-white rounded-xl rounded-br-sm px-3 py-2 text-[12px] max-w-[85%] leading-relaxed shadow-sm whitespace-pre-line break-words">
                   {m.text}
                 </div>
               </div>
@@ -1007,34 +1045,6 @@ export default function LayoutAssistant({
 
       {/* Composer Area */}
       <div className="border-t border-venflo-border p-3 shrink-0 bg-white">
-        {!locked && roomDefined && !sending && !applying && (
-          <div className="flex flex-wrap gap-1.5 mb-2" aria-label="Quick actions">
-            {(selectedPlacementId != null
-              ? [
-                  { label: 'Rotate 90°', prompt: 'rotate this 90 degrees' },
-                  { label: 'Duplicate', prompt: 'duplicate this' },
-                  { label: 'Move clear of exit', prompt: 'move this away from the exit' },
-                  { label: 'Delete selected', prompt: 'remove this' },
-                ]
-              : followUps.length > 0
-                ? followUps.slice(0, 3).map((prompt) => ({ label: prompt, prompt }))
-                : [
-                    { label: 'Organize assets', prompt: 'organize the current assets properly' },
-                    { label: 'Fix violations', prompt: 'fix all compliance violations' },
-                  ]
-            ).map((chip) => (
-              <button
-                key={chip.label}
-                type="button"
-                onClick={() => handleSend(chip.prompt)}
-                className="text-[10.5px] font-semibold px-2 py-0.5 rounded-full border border-venflo-border bg-venflo-gray-50 text-venflo-text-soft hover:text-venflo-blue hover:border-venflo-blue hover:bg-venflo-navy-tint transition-colors"
-              >
-                {chip.label}
-              </button>
-            ))}
-          </div>
-        )}
-
         {focus && (
           <div className="flex items-center justify-between gap-2 mb-2 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
             <span className="text-[11px] font-semibold flex items-center gap-1.5">

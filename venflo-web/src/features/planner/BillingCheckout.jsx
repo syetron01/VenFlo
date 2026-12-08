@@ -653,8 +653,9 @@ export default function BillingCheckout() {
       };
     }
     if (selectedMethod === 'gcash' || selectedMethod === 'maya') {
+      const digits = walletMobile.replace(/\D/g, '');
       return {
-        mobile_number: walletMobile.trim(),
+        mobile_number: digits.length === 10 && digits.startsWith('9') ? `+63${digits}` : walletMobile.trim(),
         account_name: walletName.trim(),
       };
     }

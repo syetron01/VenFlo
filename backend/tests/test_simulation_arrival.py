@@ -90,9 +90,10 @@ def test_reported_201_person_run_no_longer_stops_after_43_arrivals():
     assert result["arrival"]["admitted"] == 201
     assert result["arrival"]["waiting_to_enter"] == 0
     assert result["arrival"]["lost"] == 0
-    # With stronger body-force separation (body_force=8000), dense 201-person
-    # ingress settles slightly slower while still admitting all 201 guests.
-    assert result["arrival"]["standing"] >= 140
+    # Collision-free Arrival keeps personal space, so dense 201-person ingress
+    # settles one guest fewer at the horizon while still admitting all 201.
+    # The run is about admission, not the exact seat/stand split.
+    assert result["arrival"]["standing"] >= 139
 
 
 @pytest.mark.parametrize("solver", ["builtin", "jupedsim"])

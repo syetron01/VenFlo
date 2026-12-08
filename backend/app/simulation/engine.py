@@ -101,6 +101,9 @@ WALL_MARGIN = 0.15        # clamp margin inside the walls (m)
 SERVICE_REGISTRATION = 10.0   # s per person at the registration desk (Q7)
 SERVICE_FOOD = 12.0           # s per person at the buffet (Q9)
 QUEUE_SLOTS = 15              # visible line length; overflow balks (Q15)
+QUEUE_DOOR_CLEAR = 1.2        # m a queue line keeps from a doorway. A line
+                              # across an entrance blocks the very people it is
+                              # meant to serve; choose the next-clear axis.
 QUEUE_SPACING = 0.8           # m between queue positions — must exceed the SFM
                               # repulsion equilibrium (~0.8 m) or the line jams
 HOLD_MIN_RADIUS = 1.5         # dispersed holding band around the queue anchor:
@@ -108,6 +111,10 @@ HOLD_MAX_RADIUS = 4.0         # near enough to retry a free slot, far enough
                               # from the line that the overflow does not press in
 HOLD_MIN_SPACING = 0.5        # m between holding spots (the seating-model floor)
 HOLD_RING_STEP = 0.5          # m between ring scans while packing the band
+HOLD_WALL_CLEARANCE = 0.30    # m a holding spot keeps from the actual room
+                              # boundary. The project canvas can be larger than
+                              # the simulated room (an offset room in a bigger
+                              # venue), and the solver rejects a stage on a wall.
 BALK_AFTER = 90.0             # s approaching without joining → skip the line (Q15)
 BALK_QUEUED_AFTER = 240.0     # s waiting *in* the line before leaving it (Q15)
 BALK_SPREAD = 0.4         # ± fraction by which an individual’s patience varies.
@@ -118,6 +125,8 @@ BALK_SPREAD = 0.4         # ± fraction by which an individual’s patience vari
                           # event produces. Derived per agent from the index, so
                           # patience stays reproducible independently of speed sampling.
 MAX_AGENTS = 600          # hard cap derived from Proj_Occupancy
+MIN_PEDESTRIAN_DIST = 0.50  # m centre-to-centre body minimum (2 × 0.25 m radius)
+PEDESTRIAN_SPACING_CAP = 0.12  # m max visual/physical correction per tick
 SQ2 = 1.4142135624        # deterministic jitter constants (√2, √3, √5 are
 SQ3 = 1.7320508076        # linearly independent, so (x, y) pairs do not collapse
 SQ5 = 2.2360679775        # onto a line and patience does not track position)
@@ -793,11 +802,15 @@ def _project_out_of_rect(pt, rects, w, h):
             min(max(y, WALL_MARGIN), h - WALL_MARGIN))
 
 
-def _queue_slots(service_point, w, h, rects):
-    """Queue slot positions along the axis with the longest clear run from the
-    asset front (walls/placements end the run) — a desk against a wall forms
-    its line along the wall, not into it. Mirrors the jupedsim adapter.
-    Returns (slots, post_point)."""
+def _queue_slots(service_point, w, h, rects, doors=None):
+    """Queue slot positions along the longest clear run from the asset front.
+
+    Walls, placements and a doorway's approach end the run: a queue line
+    across an entrance blocks the people it is meant to serve, so the next
+    axis is chosen instead. Mirrors the jupedsim adapter. Returns
+    (slots, post_point).
+    """
+    door_centers = [_door_center(d, w, h) for d in (doors or [])]
     best_axis, best_run = (1.0, 0.0), -1.0
     for ax, ay in ((1, 0), (-1, 0), (0, 1), (0, -1)):
         run, x, y = 0.0, service_point[0], service_point[1]
@@ -809,6 +822,8 @@ def _queue_slots(service_point, w, h, rects):
                     or y < WALL_MARGIN or y > h - WALL_MARGIN
                     or _in_rect(x, y, rects)):
                 break
+            if any(math.hypot(x - dx, y - dy) < QUEUE_DOOR_CLEAR for dx, dy in door_centers):
+                break
         if run > best_run:
             best_axis, best_run = (ax, ay), run
     ux, uy = best_axis
@@ -816,8 +831,27 @@ def _queue_slots(service_point, w, h, rects):
         (service_point[0] + k * QUEUE_SPACING * ux,
          service_point[1] + k * QUEUE_SPACING * uy), rects, w, h)
         for k in range(QUEUE_SLOTS)]
-    post = _project_out_of_rect(
-        (service_point[0] - 2.5 * uy, service_point[1] + 2.5 * ux), rects, w, h)
+
+    # The post is where served/balked people step aside. Choose the
+    # perpendicular side with the most room; the naive +90-degree point can
+    # sit outside the room or right in front of the entrance and block the
+    # people the queue is serving.
+    candidates = [
+        (service_point[0] - 2.5 * uy, service_point[1] + 2.5 * ux),
+        (service_point[0] + 2.5 * uy, service_point[1] - 2.5 * ux),
+    ]
+    valid = [p for p in candidates
+             if WALL_MARGIN <= p[0] <= w - WALL_MARGIN
+             and WALL_MARGIN <= p[1] <= h - WALL_MARGIN and not _in_rect(p[0], p[1], rects)]
+
+    def post_score(point):
+        wall = min(point[0] - WALL_MARGIN, w - WALL_MARGIN - point[0],
+                   point[1] - WALL_MARGIN, h - WALL_MARGIN - point[1])
+        door = (min(math.hypot(point[0] - dx, point[1] - dy) for dx, dy in door_centers)
+                if door_centers else 99.0)
+        return (door, wall)
+
+    post = max(valid, key=post_score) if valid else _project_out_of_rect(candidates[0], rects, w, h)
     return slots, post
 
 
@@ -838,7 +872,7 @@ def assign_nearest(origin, anchors):
     return best_i
 
 
-def holding_positions(anchor, w, h, rects, count, doors=None):
+def holding_positions(anchor, w, h, rects, count, doors=None, walkable=None):
     """Deterministic holding spots in a 1.5-4 m band around the queue anchor.
 
     The dispersed holding area that keeps a full line from crushing its
@@ -846,20 +880,38 @@ def holding_positions(anchor, w, h, rects, count, doors=None):
     (survey Q15 - 67.4% avoid long queues - so the overflow has to wait
     somewhere real). Candidate points ring outward from the anchor with a
     fixed angular step, so the area nearest the queue packs first; each
-    candidate is projected clear of the furniture and clamped inside the room,
-    and anything the projection pulls out of the band is dropped. Accepted
-    spots keep at least HOLD_MIN_SPACING from each other and stay clear of
-    exit doors. When the band cannot hold everyone - a small or heavily
-    furnished room - the scan continues outward from the anchor over clear
-    floor spots, so overflow guests stay as close to the desk as possible
-    instead of walking to the opposite wall. No RNG: the list is a pure
-    function of the geometry and count.
+    candidate is projected clear of the furniture and kept inside the actual
+    room boundary, and anything the projection pulls out of the band is
+    dropped. Accepted spots keep at least HOLD_MIN_SPACING from each other and
+    stay clear of exit doors. When the band cannot hold everyone - a small or
+    heavily furnished room - the scan continues outward from the anchor over
+    clear floor spots, so overflow guests stay as close to the desk as
+    possible instead of walking to the opposite wall. No RNG: the list is a
+    pure function of the geometry and count.
+
+    ``walkable`` is the room the solver actually uses. It is optional for the
+    builtin rectangular engine; the JuPedSim adapter passes its polygon so a
+    holding spot cannot be clamped to the project box but land outside a
+    smaller, offset room boundary.
     """
     if count <= 0:
         return []
+    from shapely.geometry import Point
+    from shapely.ops import nearest_points
+
     ax, ay = float(anchor[0]), float(anchor[1])
     spots = []
     limit2 = HOLD_MIN_SPACING ** 2
+    room = None
+    if walkable is not None:
+        room = walkable.buffer(-HOLD_WALL_CLEARANCE)
+        if room.is_empty:
+            room = walkable.buffer(-HOLD_WALL_CLEARANCE * 0.5)
+        if room.is_empty:
+            room = walkable
+
+    def inside_room(x, y):
+        return room is None or room.contains(Point(x, y))
     exit_openings = [
         door_point(d, w, h) for d in (doors or []) if d.get("type") != "entrance"
     ]
@@ -882,6 +934,8 @@ def holding_positions(anchor, w, h, rects, count, doors=None):
             x, y = _project_out_of_rect(
                 (ax + radius * math.cos(angle), ay + radius * math.sin(angle)),
                 rects, w, h)
+            if not inside_room(x, y):
+                continue
             d2 = (x - ax) ** 2 + (y - ay) ** 2
             if d2 < HOLD_MIN_RADIUS ** 2 or d2 > HOLD_MAX_RADIUS ** 2:
                 continue
@@ -903,7 +957,8 @@ def holding_positions(anchor, w, h, rects, count, doors=None):
                 x, y = _project_out_of_rect(
                     (WALL_MARGIN + col * stride, WALL_MARGIN + row * stride),
                     rects, w, h)
-                candidates.append(((x - ax) ** 2 + (y - ay) ** 2, y, x))
+                if inside_room(x, y):
+                    candidates.append(((x - ax) ** 2 + (y - ay) ** 2, y, x))
         candidates.sort()
         for _d2, y, x in candidates:
             if len(spots) >= count:
@@ -918,7 +973,11 @@ def holding_positions(anchor, w, h, rects, count, doors=None):
                     spots.append((x, y))
 
     if not spots:
-        spots.append(_project_out_of_rect((ax, ay), rects, w, h))
+        fallback = _project_out_of_rect((ax, ay), rects, w, h)
+        if room is not None:
+            q = nearest_points(room, Point(fallback))[0]
+            fallback = (float(q.x), float(q.y))
+        spots.append(fallback)
     return [spots[i % len(spots)] for i in range(count)]
 
 
@@ -1161,6 +1220,61 @@ def _step_agent(ag, w, h, speed, v_max, wall_segs, rects, buckets, exit_doors, t
                 ag.done = True
 
 
+def _enforce_pedestrian_spacing(agents, rects, w, h):
+    """Keep walkers at least one body diameter apart (deterministic).
+
+    SFM-lite has repulsion but no hard body constraint; dense queues can
+    therefore draw two people on top of each other. This projection restores
+    the physical minimum after each integration step. Walking and standing
+    occupants participate; seated occupants are already out of physics.
+    """
+    active = [ag for ag in agents
+              if not ag.exited and not ag.seated
+              and 0.0 <= ag.x <= w and 0.0 <= ag.y <= h]
+    if len(active) < 2:
+        return
+    cell = MIN_PEDESTRIAN_DIST
+    min2 = cell * cell
+    for _ in range(4):
+        buckets = {}
+        for index, ag in enumerate(active):
+            buckets.setdefault((int(ag.x / cell), int(ag.y / cell)), []).append(index)
+        moves = [[0.0, 0.0] for _ in active]
+        moved = False
+        for i, ag in enumerate(active):
+            bx, by = int(ag.x / cell), int(ag.y / cell)
+            for ox in (-1, 0, 1):
+                for oy in (-1, 0, 1):
+                    for j in buckets.get((bx + ox, by + oy), ()):
+                        if j <= i:
+                            continue
+                        other = active[j]
+                        dx, dy = other.x - ag.x, other.y - ag.y
+                        d2 = dx * dx + dy * dy
+                        if d2 >= min2:
+                            continue
+                        d = math.sqrt(d2)
+                        if d < 1e-9:
+                            angle = ((i * 2654435761 + j * 40503) % 360) * (math.pi / 180.0)
+                            dx, dy, d = math.cos(angle), math.sin(angle), 1.0
+                        push = (MIN_PEDESTRIAN_DIST - d) * 0.5
+                        nx, ny = dx / d * push, dy / d * push
+                        moves[i][0] -= nx
+                        moves[i][1] -= ny
+                        moves[j][0] += nx
+                        moves[j][1] += ny
+                        moved = True
+        if not moved:
+            break
+        for index, ag in enumerate(active):
+            dx, dy = moves[index]
+            dist = math.hypot(dx, dy)
+            if dist > PEDESTRIAN_SPACING_CAP:
+                dx, dy = dx / dist * PEDESTRIAN_SPACING_CAP, dy / dist * PEDESTRIAN_SPACING_CAP
+            if dx or dy:
+                ag.x, ag.y = _project_out_of_rect((ag.x + dx, ag.y + dy), rects, w, h)
+
+
 def _centers_dist2(x, y, centers):
     """Squared distance to the nearest point in a list of centers."""
     return min((x - ax) ** 2 + (y - ay) ** 2 for ax, ay in centers)
@@ -1352,7 +1466,7 @@ def _empty_result(w, h, gx, gy, phase, anchors, exit_centers, resolved=None):
             "aset_model": "not-modelled",
             "avg_time_to_zone": None, "crowd_reach_percent": None,
             "max_crowd_count": None, "nearest_exit_dist": None,
-            "sim_seconds": 0.0,
+            "sim_seconds": 0.0, "run_aborted": False, "abort_reason": None,
         },
         "phase": phase,
     }
@@ -1489,7 +1603,7 @@ def _simulate(inputs, config):
                 # survey default clock.
                 service = q_services[idx] if idx < len(q_services) else SERVICE_REGISTRATION
                 slots, post = _queue_slots(
-                    _project_out_of_rect(q_anchor, rects, w, h), w, h, rects)
+                    _project_out_of_rect(q_anchor, rects, w, h), w, h, rects, doors=doors)
                 queues.append({"slots": slots,
                                "post": (*post, None, "registration"),
                                "service": service, "zone": "registration",
@@ -1530,7 +1644,7 @@ def _simulate(inputs, config):
                 # Override and fallback anchors carry no placement rule, so they
                 # take the survey-calibrated buffet clock.
                 slots, post = _queue_slots(
-                    _project_out_of_rect(food_anchor, rects, w, h), w, h, rects)
+                    _project_out_of_rect(food_anchor, rects, w, h), w, h, rects, doors=doors)
                 service = food_services[idx] if idx < len(food_services) else SERVICE_FOOD
                 queues.append({"slots": slots,
                                "post": (*anchors["comfort"], None, "comfort"),
@@ -1769,6 +1883,8 @@ def _simulate(inputs, config):
                 ag.done = True
                 if _reached_own_seat(ag):
                     _sit_down(ag)
+
+        _enforce_pedestrian_spacing(agents, rects, w, h)
 
         # queue joins, balking (survey Q15), and head service
         if queues:
@@ -2013,6 +2129,8 @@ def _simulate(inputs, config):
             "max_crowd_count": max_crowd,
             "nearest_exit_dist": nearest_exit,
             "sim_seconds": round(sim_seconds, 2),
+            "run_aborted": False,
+            "abort_reason": None,
         },
         "phase": scenario,
     }

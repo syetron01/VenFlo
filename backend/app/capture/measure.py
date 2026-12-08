@@ -92,6 +92,7 @@ def wall_measurements(per_corner_walls, scale):
                 "span_px": span_px,
                 "metres": rectified_metres if rectified_metres is not None else round(span_px * metres_per_pixel * factor, 2),
                 "perspective_corrected": rectified_metres is not None,
+                "confirmed": bool(wall.get("confirmed")),
                 "source": wall.get("source"),
                 "model_confidence": wall.get("model_confidence"),
             })
@@ -134,16 +135,23 @@ def estimate_room(per_corner_walls, scale, segmentation=None, manual_dimensions=
     warnings = []
 
     trusted = [m for m in measurements
-               if (m["orientation"] == "facing" or m["perspective_corrected"])
+               if (m["orientation"] == "facing"
+                   or m["perspective_corrected"]
+                   or (m.get("source") == "planner" and m.get("confirmed")))
                and m["dimension"]
                and MIN_DIMENSION_M <= m["metres"] <= MAX_DIMENSION_M]
 
     # Recorded, reported, never used to set a dimension.
     lower_bounds = [m for m in measurements if m["orientation"] != "facing"
-                    and not m["perspective_corrected"] and m["dimension"]]
+                    and not m["perspective_corrected"]
+                    and not (m.get("source") == "planner" and m.get("confirmed"))
+                    and m["dimension"]]
 
     out_of_range = [m for m in measurements
-                    if (m["orientation"] == "facing" or m["perspective_corrected"]) and m["dimension"]
+                    if (m["orientation"] == "facing"
+                        or m["perspective_corrected"]
+                        or (m.get("source") == "planner" and m.get("confirmed")))
+                    and m["dimension"]
                     and not MIN_DIMENSION_M <= m["metres"] <= MAX_DIMENSION_M]
     for m in out_of_range:
         warnings.append(
@@ -219,6 +227,22 @@ def estimate_room(per_corner_walls, scale, segmentation=None, manual_dimensions=
     corrected = any(m["perspective_corrected"] for m in trusted)
     if corrected and confidence == "high":
         confidence = "medium"
+
+    confirmed_unideal = [
+        m for m in chosen
+        if m.get("source") == "planner" and m.get("confirmed")
+        and m["orientation"] != "facing" and not m["perspective_corrected"]
+    ]
+    if confirmed_unideal:
+        if any(m.get("clipped") for m in confirmed_unideal):
+            confidence = "low" if confidence != "low" else confidence
+        elif confidence == "high":
+            confidence = "medium"
+        for m in confirmed_unideal:
+            warnings.append(
+                f"The {m['label']} wall outline reaches the photo edge or is angled — "
+                f"verify the {m['dimension']} ({m['metres']} m) before applying."
+            )
 
     # An estimated scale multiplies through every dimension equally, so no
     # amount of agreement between the walls can vouch for it: four readings

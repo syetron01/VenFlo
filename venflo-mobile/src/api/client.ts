@@ -253,3 +253,111 @@ export async function downloadToCache(path: string, filename: string): Promise<s
   file.write(await response.bytes());
   return file.uri;
 }
+
+export interface CaptureProgressEvent {
+  percent: number;
+  message: string;
+}
+
+export async function apiFetchProgress<T = unknown>(
+  path: string,
+  onProgress?: (event: CaptureProgressEvent) => void,
+  body?: unknown,
+  timeoutMs = 150_000
+): Promise<T> {
+  const mediaType = 'application/x-ndjson';
+  const headers: Record<string, string> = { Accept: mediaType };
+  const token = await getAuthToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+
+  const controller = timeoutMs ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  const startedAt = Date.now();
+
+  let response: Response;
+  try {
+    response = (await expoFetch(`${API_BASE}${path}`, {
+      method: 'POST',
+      headers,
+      signal: controller?.signal,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })) as unknown as Response;
+  } catch (error) {
+    if (timer) clearTimeout(timer);
+    const durationMs = Date.now() - startedAt;
+    const finalError = controller?.signal.aborted
+      ? new Error('The server did not respond in time. Please try again.')
+      : error;
+    logErrorAndShip('apiFetchProgress.network', finalError, { path, durationMs });
+    throw finalError;
+  }
+
+  try {
+    handleUnauthorized(response.status, path);
+
+    if (!response.ok || !response.headers.get('Content-Type')?.includes(mediaType)) {
+      const data = await response.json().catch(() => null);
+      if (!response.ok || data == null) {
+        const apiErr = buildError(response.status, data);
+        logErrorAndShip('apiFetchProgress.http', apiErr, { path, status: response.status });
+        throw apiErr;
+      }
+      onProgress?.({ percent: 100, message: 'Analysis complete' });
+      return data as T;
+    }
+
+    const handleLine = (line: string): T | undefined => {
+      if (!line.trim()) return undefined;
+      const event = JSON.parse(line) as {
+        type: 'progress' | 'result' | 'error';
+        percent?: number;
+        message?: string;
+        result?: T;
+        status?: number;
+        detail?: unknown;
+      };
+      if (event.type === 'progress') {
+        onProgress?.({ percent: event.percent ?? 0, message: event.message ?? '' });
+      } else if (event.type === 'result') {
+        return event.result as T;
+      } else if (event.type === 'error') {
+        const apiErr = buildError(event.status ?? 500, { detail: event.detail });
+        logErrorAndShip('apiFetchProgress.stream', apiErr, { path, status: event.status });
+        throw apiErr;
+      }
+      return undefined;
+    };
+
+    if (!response.body || typeof response.body.getReader !== 'function') {
+      const text = await response.text();
+      for (const line of text.split('\n')) {
+        const res = handleLine(line);
+        if (res !== undefined) return res;
+      }
+      throw new Error('Analysis ended before a result arrived. Try again.');
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let pending = '';
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) throw new Error('Analysis ended before a result arrived. Try again.');
+        pending += decoder.decode(value, { stream: true });
+        const lines = pending.split('\n');
+        pending = lines.pop() ?? '';
+        for (const line of lines) {
+          const res = handleLine(line);
+          if (res !== undefined) return res;
+        }
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}

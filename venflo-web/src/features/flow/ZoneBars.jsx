@@ -9,7 +9,7 @@ const ZONE_COLORS = {
   exit: 'bg-venflo-red',
 };
 const ZONE_COLOR_FALLBACK = 'bg-venflo-gray-500';
-const CIRCULATION_COLOR = 'bg-venflo-gray-400';
+const CIRCULATION_COLOR = 'bg-venflo-gray-500';
 
 /**
  * Time-weighted fallback for runs stored before `zone_shares` existed.

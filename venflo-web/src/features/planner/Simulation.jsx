@@ -24,9 +24,7 @@ import { setSimulationRecording, simulationDebug, startSimulationDebug, summariz
 import { TourButton } from '../../components/GuidedTour';
 import { SIMULATION_TOUR_STEPS } from './screenTours';
 import { playbackFrameCount, playbackStepAtTime } from './playbackTimeline';
-import {
-  buildAssetBoxes, drawGlassyCrowd, matchFramePositions, pushOutOfAssets, separatePeople,
-} from './crowdRender';
+import { drawGlassyCrowd, matchFramePositions } from './crowdRender';
 import Alert from '../../components/Alert';
 import { toast } from '../../utils/toast';
 
@@ -150,10 +148,6 @@ export default function Simulation() {
   const assetsById = useMemo(
     () => new Map(assets.map((a) => [String(a.Asset_ID), a])),
     [assets]
-  );
-  const assetBoxes = useMemo(
-    () => buildAssetBoxes(placements[id], assetsById),
-    [placements, id, assetsById]
   );
 
   useEffect(() => {
@@ -805,6 +799,10 @@ export default function Simulation() {
 
   const drawCrowd = (ctx) => {
     const activeStep = playing ? stepIndexRef.current : stepIndex;
+    // Arrival staging packs all n guests onto the handful of entrance slots.
+    // Drawing that prepared frame stacks dozens of dots per slot; keep the
+    // canvas clean until playback starts and the recorded arrivals appear.
+    if (activeStep === 0 && timesteps?.preview_kind === 'arrival-staging') return;
     const frames = timesteps?.frames || [];
     const frameIds = timesteps?.frame_ids || [];
     const preparedFrame = timesteps?.prepared_frame || frames[0] || [];
@@ -885,8 +883,10 @@ export default function Simulation() {
         canvasWidthPx: canvasSize.w, canvasHeightPx: canvasSize.h, scalePxPerM: scale });
     }
 
-    const radius = Math.max(3.5, Math.min(7.5, 0.24 * scale));
-    const clearanceM = Math.min(0.24, radius / Math.max(scale, 1));
+    // Keep the dot smaller than the model's body spacing. The old 0.24 m
+    // radius (0.48 m diameter) was larger than the 0.36 m separation target,
+    // so dots overlapped even when the visual separation succeeded.
+    const radius = Math.max(2.6, Math.min(6.5, 0.16 * scale));
     let targets = null;
     if (alpha > 0 && frameA !== frameB && frameB.length) {
       const matchKey = `${preparedRunId}:${frameAIdx}:${frameBIdx}`;
@@ -897,33 +897,18 @@ export default function Simulation() {
     }
 
     const pointsM = new Array(frameA.length);
-    const nPts = Math.floor(frameA.length / 2);
-    const pinned = new Uint8Array(nPts);
     for (let i = 0; i < frameA.length; i += 2) {
       const idx = i >> 1;
       let mx = frameA[i];
       let my = frameA[i + 1];
       const target = targets?.[idx];
       if (target) {
-        if (Math.abs(target[0] - mx) < 1e-4 && Math.abs(target[1] - my) < 1e-4) {
-          pinned[idx] = 1;
-        }
         mx += (target[0] - mx) * alpha;
         my += (target[1] - my) * alpha;
-      } else {
-        pinned[idx] = 1;
-      }
-      if (assetBoxes.length) {
-        [mx, my] = pushOutOfAssets(mx, my, clearanceM, assetBoxes);
       }
       pointsM[i] = mx;
       pointsM[i + 1] = my;
     }
-
-    // Only separate genuine overlaps (< 0.40 m) between moving agents; never
-    // displace stationary/seated agents when a walker passes nearby.
-    const minDistM = Math.min(0.4, (radius * 1.5) / Math.max(scale, 1));
-    separatePeople(pointsM, minDistM, assetBoxes, 4, pinned);
 
     const coordsPx = new Array(frameA.length);
     for (let i = 0; i < pointsM.length; i += 2) {
@@ -1286,6 +1271,9 @@ export default function Simulation() {
                     const arrivalMinNum = validMinutes(arrivalMinutes) ? Number(arrivalMinutes) : null;
                     const totalHorizonMin = arrivalMinNum != null ? Math.min(30, arrivalMinNum + 5) : null;
                     const arrivalPct = totalHorizonMin ? Math.round((arrivalMinNum / totalHorizonMin) * 100) : 67;
+                    const checkinService = Number(infoKeys[0]?.service_s) || 10;
+                    const registrationCapacity = checkinCount && arrivalMinNum != null
+                      ? Math.floor(checkinCount * (arrivalMinNum * 60) / checkinService) : null;
                     return (
                       <div className="pt-2.5 border-t border-venflo-border/70 space-y-2.5">
                         <div className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] ${
@@ -1305,6 +1293,16 @@ export default function Simulation() {
                             </Link>
                           )}
                         </div>
+
+                        {registrationCapacity != null && validPopulation
+                          && population > registrationCapacity && (
+                          <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-2.5 py-2 text-[10.5px] leading-snug text-amber-950">
+                            Registration capacity: {checkinCount} desk{checkinCount === 1 ? '' : 's'} ×
+                            one guest every {checkinService}s serves about {registrationCapacity} guests in {arrivalMinNum} min.
+                            {' '}{population - registrationCapacity} may still be queueing or waiting to enter.
+                            Add desks or lengthen the arrival period.
+                          </div>
+                        )}
 
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between gap-2">

@@ -23,7 +23,7 @@
  */
 
 import { createSlice } from '@reduxjs/toolkit';
-import { assistantChatAsync, assistantUndoAsync } from './projectSlice';
+import { assistantBriefAsync, assistantChatAsync, assistantUndoAsync } from './projectSlice';
 
 const initialState = {
   focus: null,          // [x, y] in metres, or null
@@ -55,6 +55,7 @@ const assistantSlice = createSlice({
   extraReducers: (builder) => {
     builder.addMatcher(
       (action) => action.type === assistantChatAsync.fulfilled.type
+        || action.type === assistantBriefAsync.fulfilled.type
         || action.type === assistantUndoAsync.fulfilled.type,
       (state, action) => {
         const res = action.payload || {};

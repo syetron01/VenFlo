@@ -106,17 +106,30 @@ export function Overlay({ polygon, width, height }) {
 // with one set of affordances rather than two that drift apart.
 // ---------------------------------------------------------------------------
 
-export function PhotoCanvas({ src, points, onTap, max, shape, tone = 'accent', onLoad, children, fill = false }) {
+export function PhotoCanvas({ src, points, onTap, onDragPoint, max, shape, tone = 'accent', onLoad, children, fill = false }) {
   const stroke = tone === 'green' ? 'var(--color-venflo-green)' : 'var(--color-venflo-accent)';
   const fillColor = tone === 'green' ? 'rgba(30,142,90,0.18)' : 'rgba(224,168,46,0.18)';
   const natural = useRef({ width: 0, height: 0 });
+  const surfaceRef = useRef(null);
+  const draggingIdx = useRef(null);
   const [stageRef, box, measure] = useContainBox(natural);
+
+  const relativePoint = (clientX, clientY) => {
+    const el = surfaceRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    return {
+      x: Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)),
+    };
+  };
 
   return (
     <div className={`flex flex-col overflow-hidden rounded-md bg-venflo-gray-100 ${fill ? 'h-full min-h-0' : ''}`}>
       <div ref={stageRef}
         className={`relative flex items-center justify-center overflow-hidden ${fill ? 'min-h-[45vh] flex-1 lg:min-h-0' : 'w-full'}`}>
-        <div className="relative cursor-crosshair"
+        <div ref={surfaceRef} className="relative cursor-crosshair"
           style={box.w ? { width: box.w, height: box.h } : undefined}
           onClick={onTap}>
           <img src={src || undefined} alt="" className="block h-full w-full select-none object-contain"
@@ -143,8 +156,29 @@ export function PhotoCanvas({ src, points, onTap, max, shape, tone = 'accent', o
           </svg>
           {points.map((p, i) => (
             <span key={i} style={{ left: `${p.x * 100}%`, top: `${p.y * 100}%` }}
-              className="absolute w-3.5 h-3.5 -ml-[7px] -mt-[7px] rounded-full ring-2 ring-white pointer-events-none"
-              data-tone={tone}>
+              className={`absolute rounded-full ring-2 ring-white ${
+                onDragPoint
+                  ? 'h-4 w-4 -ml-2 -mt-2 cursor-grab active:cursor-grabbing touch-none'
+                  : 'pointer-events-none h-3.5 w-3.5 -ml-[7px] -mt-[7px]'
+              }`}
+              data-tone={tone}
+              onClick={onDragPoint ? (e) => e.stopPropagation() : undefined}
+              onPointerDown={onDragPoint ? (e) => {
+                e.stopPropagation();
+                draggingIdx.current = i;
+                e.currentTarget.setPointerCapture?.(e.pointerId);
+              } : undefined}
+              onPointerMove={onDragPoint ? (e) => {
+                if (draggingIdx.current !== i) return;
+                const pt = relativePoint(e.clientX, e.clientY);
+                if (pt) onDragPoint(i, pt);
+              } : undefined}
+              onPointerUp={onDragPoint ? (e) => {
+                if (draggingIdx.current === i) {
+                  draggingIdx.current = null;
+                  e.currentTarget.releasePointerCapture?.(e.pointerId);
+                }
+              } : undefined}>
               <span className="block w-full h-full rounded-full"
                 style={{ background: stroke }} />
             </span>

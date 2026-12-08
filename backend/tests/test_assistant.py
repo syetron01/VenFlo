@@ -2080,6 +2080,137 @@ class TestPowerEditorCapabilities:
         assert kept["action"] == "add"
         assert kept["asset"] == "Round Table (6-seater)"
 
+    def test_generate_from_brief_multi_paragraph_and_fallback(self, monkeypatch):
+        import asyncio
+        from app.assistant import llm
+        from app.schemas import AssistantBriefRequest
+
+        harness_router, fake_db, user, proj_id = TestConversationalEventAssistant()._setup_router_harness(monkeypatch, proj_id=98)
+        # Start with an empty, undefined room
+        async def fake_load_empty(pid, db):
+            return {
+                **inputs([dict(r) for r in fake_db.current_rows()]),
+                "project": type("P", (), {"Proj_ID": pid, "Proj_Name": "Manila Gala", "Proj_EventType": "Banquet", "Proj_Occupancy": 120, "Proj_VenueName": "SMX", "Proj_CustomDimensions": None, "Vntyp_ID": None})(),
+            }
+        monkeypatch.setattr(harness_router, "_load_engine_inputs", fake_load_empty)
+        monkeypatch.setattr(harness_router, "_room_defined", lambda proj, inp: bool(inp.get("placements")))
+
+        dyn_assets = {
+            **ASSETS,
+            "Oval Table": (92, 2.2, 1.2, "Dynamic Assets"),
+        }
+        async def fake_dyn_assets(db):
+            return dict(dyn_assets)
+        monkeypatch.setattr(harness_router, "_assets_by_name", fake_dyn_assets)
+
+        async def fake_plan_brief(brief, form_meta, catalog, rules_summary):
+            assert len(brief) > 1200
+            assert any(a["name"] == "Oval Table" and a.get("dynamic") for a in catalog)
+            return {
+                "commands": [
+                    {"action": "set_room", "width": 24, "height": 18, "doors": [
+                        {"wall": "bottom", "position": 12, "width": 1.2, "type": "entrance"},
+                        {"wall": "top", "position": 12, "width": 0.91, "type": "exit"},
+                    ], "windows": []},
+                    {"action": "add", "asset": "Stage Platform (Small)", "count": 1, "location": {"kind": "wall", "wall": "left"}},
+                    {"action": "add", "asset": "Oval Table", "count": 4, "chairs": 8, "location": {"kind": "anywhere"}},
+                    {"action": "add", "asset": "Registration Desk", "count": 1, "location": {"kind": "door", "door": "entrance"}},
+                    {"action": "add", "asset": "Buffet Station", "count": 1, "location": {"kind": "wall", "wall": "right"}},
+                    {"action": "add", "asset": "Fire Extinguisher Station", "count": 1, "location": {"kind": "door", "door": "exit"}},
+                    {"action": "add", "asset": "Emergency Exit Sign", "count": 1, "location": {"kind": "door", "door": "exit"}},
+                ],
+                "unavailable_requests": ["photo booth", "projector screen"],
+            }
+
+        async def fake_summary(brief, facts, unavailable=None, partial_notes=None):
+            assert "photo booth" in unavailable
+            assert facts["project_name"] == "Manila Gala"
+            assert "Oval Table" in facts["available_library_assets"]
+            return "I've set up your 24 × 18 m ballroom with the stage, 4 oval tables (32 seats), registration, buffet, and safety gear. Photo booth and projector screen are not in your library."
+
+        monkeypatch.setattr(llm, "plan_project_brief", fake_plan_brief)
+        monkeypatch.setattr(llm, "compose_brief_summary", fake_summary)
+
+        long_brief = ("We are hosting Manila Gala for 120 guests in a 24 by 18 meter ballroom. " * 25).strip()
+        req = AssistantBriefRequest(
+            brief=long_brief,
+            project_name="Manila Gala",
+            event_type="Banquet / Gala",
+            expected_guests=120,
+            room_width_m=24,
+            room_length_m=18,
+            exit_count=2,
+        )
+        res = asyncio.run(harness_router.assistant_generate_from_brief(proj_id, req, current_user=user, db=fake_db))
+        assert res["changed"] is True
+        assert res["committed"] is True
+        assert res["understood_by"] == "gemini"
+        assert res["unavailable_requests"] == ["photo booth", "projector screen"]
+        assert "24 × 18 m ballroom" in res["reply"]
+        assert len(res["placements"]) >= 8
+        assert len(res["follow_ups"]) >= 1
+
+        # Offline / fallback path with form dimensions only
+        async def fake_none(*args, **kwargs):
+            return None
+        monkeypatch.setattr(llm, "plan_project_brief", fake_none)
+        monkeypatch.setattr(llm, "compose_brief_summary", fake_none)
+        res_fb = asyncio.run(harness_router.assistant_generate_from_brief(
+            proj_id,
+            AssistantBriefRequest(brief="", project_name="Fallback Event", event_type="Conference", expected_guests=24, room_width_m=20, room_length_m=15, exit_count=2),
+            current_user=user,
+            db=fake_db,
+        ))
+        assert res_fb["changed"] is True
+        assert res_fb["understood_by"] == "keywords"
+        assert "Fallback Event" in res_fb["reply"]
+
+    def test_generate_from_brief_requires_room_exits_and_event_type_and_resumes(self, monkeypatch):
+        import asyncio
+        from app.assistant import llm
+        from app.schemas import AssistantBriefRequest, AssistantChatRequest
+
+        harness_router, fake_db, user, proj_id = TestConversationalEventAssistant()._setup_router_harness(monkeypatch, proj_id=99)
+        async def fake_load_empty(pid, db):
+            return {
+                **inputs([dict(r) for r in fake_db.current_rows()]),
+                "project": type("P", (), {"Proj_ID": pid, "Proj_Name": "Missing Info Gala", "Proj_EventType": None, "Proj_Occupancy": 80, "Proj_VenueName": "Hall", "Proj_CustomDimensions": None, "Vntyp_ID": None})(),
+            }
+        monkeypatch.setattr(harness_router, "_load_engine_inputs", fake_load_empty)
+        monkeypatch.setattr(harness_router, "_room_defined", lambda proj, inp: bool(inp.get("placements")))
+        async def fake_none(*args, **kwargs):
+            return None
+        monkeypatch.setattr(llm, "plan_project_brief", fake_none)
+        monkeypatch.setattr(llm, "compose_brief_summary", fake_none)
+        monkeypatch.setattr(llm, "interpret_turn", fake_none)
+        monkeypatch.setattr(llm, "parse_intent", fake_none)
+
+        # 1. Brief missing room dimensions, exits, and event type -> asks for all 3 without generating
+        res1 = asyncio.run(harness_router.assistant_generate_from_brief(
+            proj_id,
+            AssistantBriefRequest(brief="Please add round tables for 80 guests and a stage."),
+            current_user=user,
+            db=fake_db,
+        ))
+        assert res1["changed"] is False
+        assert "room dimensions" in res1["reply"].lower()
+        assert "exit" in res1["reply"].lower()
+        assert "event type" in res1["reply"].lower()
+
+        # 2. User answers the missing details in chat -> resumes pending_brief and generates layout
+        res2 = asyncio.run(harness_router.assistant_chat(
+            proj_id,
+            AssistantChatRequest(
+                message="It's a 20 by 15 m conference hall with entrance on the south wall and fire exit on the north wall.",
+                preview=False,
+            ),
+            current_user=user,
+            db=fake_db,
+        ))
+        assert res2["changed"] is True
+        assert res2["room_defined"] is True
+        assert len(res2["placements"]) >= 2
+
 
 
 

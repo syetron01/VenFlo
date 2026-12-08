@@ -21,20 +21,27 @@ CONTRACT_KEYS = ("heatmap", "timesteps", "per_minute", "zone_anchors",
                  "bottleneck", "metrics", "phase", "zone_sources", "zone_assets",
                  "zone_shares", "circulation_share_pct", "share_basis", "sampled_ticks")
 
+# A non-saturated layout so the SFM builtin and the CFM adapter can both admit
+# the whole population. Their physical spacing models diverge under a saturated
+# one-desk queue; this smoke test checks the shared payload contract, not
+# identical model outcomes.
+SMOKE_INPUTS = {**INPUTS, "occupancy": 20}
+SMOKE_CONFIG = {**CONFIG, "arrival_window_s": 120}
+
 
 @pytest.fixture(scope="module")
 def builtin_result():
-    return engine.run_simulation(INPUTS, CONFIG)
+    return engine.run_simulation(SMOKE_INPUTS, SMOKE_CONFIG)
 
 
 @pytest.fixture(scope="module")
 def adapter_result():
-    return engine_jupedsim.run_simulation(INPUTS, CONFIG)
+    return engine_jupedsim.run_simulation(SMOKE_INPUTS, SMOKE_CONFIG)
 
 
 @pytest.fixture(scope="module")
 def adapter_rerun():
-    return engine_jupedsim.run_simulation(INPUTS, CONFIG)
+    return engine_jupedsim.run_simulation(SMOKE_INPUTS, SMOKE_CONFIG)
 
 
 def test_both_engines_expose_the_shared_contract(builtin_result, adapter_result):

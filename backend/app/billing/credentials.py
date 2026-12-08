@@ -58,6 +58,10 @@ def _validate_ewallet(method: str, creds: dict[str, Any]) -> dict[str, Any]:
     raw_mobile = re.sub(r"[\s-]+", "", str(creds.get("mobile_number") or ""))
     if raw_mobile.startswith("+63"):
         raw_mobile = "0" + raw_mobile[3:]
+    elif raw_mobile.startswith("63") and len(raw_mobile) == 12:
+        raw_mobile = "0" + raw_mobile[2:]
+    elif raw_mobile.startswith("9") and len(raw_mobile) == 10:
+        raw_mobile = "0" + raw_mobile
     if not re.fullmatch(r"09\d{9}", raw_mobile):
         raise CredentialValidationError(
             f"Enter a valid Philippine mobile number for {method.upper()} (e.g. 09171234567)."

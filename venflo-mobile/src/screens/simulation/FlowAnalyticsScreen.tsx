@@ -563,7 +563,11 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
                     <InfoRow label="Ejected through geometry" value={num(analytics.ejected_count, 0)} />
                   )}
                   {analytics?.spawn_failed_count != null && (
-                    <InfoRow label="Spawn failures" value={num(analytics.spawn_failed_count, 0)} last />
+                    <InfoRow
+                      label={analytics?.arrival ? 'Still waiting to enter' : 'Spawn failures'}
+                      value={num(analytics.spawn_failed_count, 0)}
+                      last
+                    />
                   )}
                 </Card>
 

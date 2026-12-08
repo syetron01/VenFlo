@@ -20,11 +20,13 @@ describe('ReviewNotices', () => {
     expect(screen.getByText(/door-swing clearance was not verified/i)).toBeInTheDocument();
   });
 
-  it('shows failing checks as failures', () => {
-    render(<ReviewNotices failing={[{ title: 'Minimum Aisle Width', detail: '0.9 m gap' }]} />);
+  it('does not render the failing RA 9514 banner on Review & Confirm', () => {
+    const { container } = render(
+      <ReviewNotices failing={[{ title: 'Minimum Aisle Width', detail: '0.9 m gap' }]} />
+    );
 
-    expect(screen.getByText(/failing ra 9514 checks/i)).toBeInTheDocument();
-    expect(screen.getByText(/minimum aisle width/i)).toBeInTheDocument();
+    expect(screen.queryByText(/failing ra 9514 checks/i)).not.toBeInTheDocument();
+    expect(container).toBeEmptyDOMElement();
   });
 
   it('shows warnings as needing review, never as all-pass', () => {

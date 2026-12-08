@@ -31,7 +31,7 @@ import useEditorLoading from './useEditorLoading';
 import EditorLoadingScreen from './EditorLoadingScreen';
 import usePlacementAutosave from './usePlacementAutosave';
 import { getCachedVenueStructure, getCachedViewport, setCachedViewport, getCachedEditorTab, setCachedEditorTab, getCachedAiConversation, setCachedAiConversation } from './editorCache';
-import { getDynamicAssetSpec, normalizeDynamicConfig } from './dynamicAssets';
+import { DYNAMIC_ASSET_CATEGORY, getDynamicAssetSpec, normalizeDynamicConfig } from './dynamicAssets';
 
 // Kept out of the editor chunk: the QR encoder and poster renderer are only
 // needed once a planner actually opens the Share Layout dialog.
@@ -2448,6 +2448,60 @@ export default function LayoutEditor() {
                   <input type="text" value={selectedPlacement.AsstP_Label || ''}
                     onChange={(e) => commitPlacement(selectedId, { AsstP_Label: e.target.value })}
                     className="w-full border border-venflo-border rounded-lg px-2.5 py-[9px] text-[13px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue mb-4" />
+
+                  {/* Appearance — inside fill, outline and asset colour are
+                      edited separately and stored on the placement. */}
+                  {(() => {
+                    const placementConfig = selectedPlacement.AsstP_Config || {};
+                    const assetBase = selectedAsset.Asset_Color || '#888888';
+                    const swatches = [
+                      { key: 'insideColor', label: 'Inside color', fallback: selectedAsset.Asset_Category === DYNAMIC_ASSET_CATEGORY ? '#F3E8D9' : '#FFFFFF' },
+                      { key: 'outlineColor', label: 'Outline color', fallback: assetBase },
+                      { key: 'assetColor', label: 'Asset color', fallback: assetBase },
+                    ];
+                    const updateColor = (key, value) => {
+                      const before = { ...placementConfig };
+                      const after = { ...before, [key]: value };
+                      commitPlacement(selectedId, { AsstP_Config: after });
+                      pushHistory({
+                        type: 'update',
+                        changes: [{ placementId: selectedId, before: { AsstP_Config: before }, after: { AsstP_Config: after } }],
+                      });
+                    };
+                    return (
+                      <div className="mb-4 rounded-xl border border-venflo-border bg-[#F8F9FC] p-3">
+                        <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.05em] text-venflo-text-soft">Colors</p>
+                        <div className="space-y-2">
+                          {swatches.map((swatch) => {
+                            const value = placementConfig[swatch.key] || swatch.fallback;
+                            return (
+                              <label key={swatch.key} className="flex items-center justify-between gap-2">
+                                <span className="text-[12px] font-semibold text-venflo-text">{swatch.label}</span>
+                                <span className="flex items-center gap-1.5">
+                                  <input
+                                    type="color"
+                                    aria-label={swatch.label}
+                                    value={value}
+                                    disabled={historyBusy}
+                                    onChange={(e) => updateColor(swatch.key, e.target.value)}
+                                    className="h-8 w-9 cursor-pointer rounded border border-venflo-border bg-white p-0.5"
+                                  />
+                                  <input
+                                    type="text"
+                                    aria-label={`${swatch.label} hex`}
+                                    value={value}
+                                    disabled={historyBusy}
+                                    onChange={(e) => updateColor(swatch.key, e.target.value)}
+                                    className="w-[86px] rounded-lg border border-venflo-border bg-white px-2 py-1 font-['JetBrains_Mono'] text-[11.5px] text-venflo-text outline-none focus:ring-2 focus:ring-venflo-blue"
+                                  />
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {dynamicSpec && dynamicConfig && (
                     <div className="mb-4 rounded-xl border border-venflo-border bg-[#F8F9FC] p-3">

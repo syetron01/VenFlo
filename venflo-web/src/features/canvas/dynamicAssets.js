@@ -41,6 +41,18 @@ export function isDynamicAsset(asset) {
   return Boolean(getDynamicAssetSpec(asset));
 }
 
+/** Per-placement colour overrides stored beside the seating config. */
+export const COLOR_CONFIG_KEYS = ['insideColor', 'outlineColor', 'assetColor'];
+
+function pickColors(config) {
+  const colors = {};
+  for (const key of COLOR_CONFIG_KEYS) {
+    const value = config?.[key];
+    if (typeof value === 'string' && value) colors[key] = value;
+  }
+  return colors;
+}
+
 export function normalizeDynamicConfig(asset, config) {
   const spec = getDynamicAssetSpec(asset);
   if (!spec) return null;
@@ -49,6 +61,7 @@ export function normalizeDynamicConfig(asset, config) {
     ? Math.max(0, Math.min(spec.maxChairs, Math.round(rawChairs)))
     : spec.defaultChairs;
   return {
+    ...pickColors(config),
     chairs,
     headChairs: spec.supportsHeadChairs ? Boolean(config?.headChairs) : false,
   };

@@ -18,7 +18,9 @@ function AssetSprite({ asset, width, height, config = null, selected = false, in
     return () => { active = false; };
   }, [src]);
   const img = loaded && loaded.src === src ? loaded.image : null;
-  const color = asset?.Asset_Color || '#888888';
+  const color = config?.assetColor || asset?.Asset_Color || '#888888';
+  const blockFill = config?.insideColor || color + '1F';
+  const blockStroke = config?.outlineColor || '#536274';
   const factor = img ? Math.min(width / img.width, height / img.height) : 1;
   const iw = img ? (stretchArtwork ? width : img.width * factor) : 0;
   const ih = img ? (stretchArtwork ? height : img.height * factor) : 0;
@@ -29,7 +31,7 @@ function AssetSprite({ asset, width, height, config = null, selected = false, in
       {dynamic ? <DynamicAssetSprite asset={asset} width={width} height={height} config={config} muted={muted} />
         : img ? <KonvaImage image={img} x={(width - iw) / 2} y={(height - ih) / 2}
         width={iw} height={ih} opacity={muted ? 0.7 : 1} perfectDrawEnabled={false} listening={false} />
-        : <Rect width={width} height={height} fill={color + '1F'} stroke="#536274" strokeWidth={1} cornerRadius={2} perfectDrawEnabled={false} listening={false} />}
+        : <Rect width={width} height={height} fill={blockFill} stroke={blockStroke} strokeWidth={1} cornerRadius={2} perfectDrawEnabled={false} listening={false} />}
       {hovered && !selected && !invalid && <Rect width={width} height={height} stroke="#3366D7" strokeWidth={1.5} opacity={0.75} perfectDrawEnabled={false} listening={false} />}
       {selected && !invalid && <Rect width={width} height={height} stroke="#1A2B6D" strokeWidth={2}
         dash={[4, 2]} perfectDrawEnabled={false} listening={false} />}

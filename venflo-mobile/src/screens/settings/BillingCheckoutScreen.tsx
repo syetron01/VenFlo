@@ -40,6 +40,13 @@ const FALLBACK_PLANS: BillingPlanOut[] = [
   },
 ];
 
+const FREE_TIER_FEATURES = [
+  'Up to 2 active projects',
+  'Standard floor plan & asset viewer',
+  'Live RA 9514 checks & violation details',
+  'Fire Code knowledge base',
+];
+
 const FALLBACK_METHODS: PaymentMethodOut[] = [
   { id: 'gcash', label: 'GCash', description: '', category: 'e-wallet' },
   { id: 'maya', label: 'Maya', description: '', category: 'e-wallet' },
@@ -67,6 +74,7 @@ export default function BillingCheckoutScreen() {
   const dispatch = useAppDispatch();
   const navigation = useNavigation<NavigationProp<SettingsStackParamList>>();
   const currentUser = useAppSelector((state) => state.auth.currentUser);
+  const isFree = currentUser?.User_Tier !== 'premium';
   const { palette } = useTheme();
 
   const [plans, setPlans] = useState<BillingPlanOut[]>(FALLBACK_PLANS);
@@ -302,6 +310,44 @@ export default function BillingCheckoutScreen() {
       {/* STEP 1: PLAN */}
       {step === 1 && (
         <View className="gap-3">
+          {/* Free Tier baseline reference */}
+          <View
+            className="rounded-2xl bg-white p-4"
+            style={{ borderWidth: 1.5, borderColor: '#E2E8F0' }}
+          >
+            <View className="flex-row items-center justify-between">
+              <AppText variant="body-bold" style={{ fontSize: 16, color: '#0F172A' }}>
+                Free Tier
+              </AppText>
+              <View className="rounded-full bg-[#E2E8F0] px-2.5 py-0.5">
+                <AppText variant="body-bold" style={{ fontSize: 10.5, color: '#334155' }}>
+                  {isFree ? 'Current Plan' : 'Base Plan'}
+                </AppText>
+              </View>
+            </View>
+
+            <View className="mt-2 flex-row items-baseline gap-1">
+              <AppText variant="display" style={{ fontSize: 24, color: '#0F172A' }}>
+                ₱0
+              </AppText>
+              <AppText style={{ fontSize: 13, color: '#64748B' }}>
+                / forever
+              </AppText>
+            </View>
+
+            <AppText style={{ marginTop: 4, fontSize: 12.5, color: '#64748B' }}>
+              Draw and check a venue before committing to a layout.
+            </AppText>
+
+            <View className="mt-3 gap-1 border-t border-[#E2E8F0] pt-2.5">
+              {FREE_TIER_FEATURES.map((feat) => (
+                <AppText key={feat} style={{ fontSize: 12.5, color: '#475569' }}>
+                  ✓ {feat}
+                </AppText>
+              ))}
+            </View>
+          </View>
+
           {plans.map((plan) => {
             const selected = plan.id === selectedPlanId;
             return (

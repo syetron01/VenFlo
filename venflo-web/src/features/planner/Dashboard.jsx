@@ -674,7 +674,7 @@ const MODES = [
   {
     id: 'capture',
     title: 'Captured photos',
-    tagline: 'Turn venue photos or plans into 2D.',
+    tagline: 'Turn venue and blueprint photo into 2d floor plan layout',
     cta: 'Upload & scale',
     premium: true,
   },

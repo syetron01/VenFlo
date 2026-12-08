@@ -13,7 +13,34 @@ const PILL = 'inline-flex items-center justify-center gap-2 rounded-full px-5 py
 const PILL_SECONDARY = `${PILL} border border-venflo-border bg-white text-venflo-blue hover:bg-venflo-navy-tint`;
 const PILL_PRIMARY = `${PILL} bg-venflo-blue text-white hover:bg-venflo-blue-light`;
 
-export default function BlueprintReview({ projectId }) {
+/* Detected assets carry a kind, not a library id. Match them to the closest
+   asset in the shared library so the generated plan draws the same symbols the
+   editor uses. */
+const KIND_MATCHERS = {
+  round_table: ['round', 'table'],
+  rect_table: ['table'],
+  stage: ['stage', 'platform'],
+  chair: ['chair'],
+  booth: ['booth'],
+  registration: ['registration', 'desk'],
+  buffet: ['buffet'],
+  sofa: ['sofa', 'lounge'],
+  cocktail_table: ['cocktail', 'high table'],
+  exit_sign: ['exit'],
+  fire_extinguisher: ['extinguisher'],
+  signage: ['sign'],
+};
+
+function matchLibraryAsset(asset, library) {
+  const needles = KIND_MATCHERS[asset?.kind] || [];
+  if (!needles.length || !library.length) return null;
+  return library.find((entry) => {
+    const haystack = `${entry.Asset_Name || ''} ${entry.Asset_Category || ''}`.toLowerCase();
+    return needles.some((needle) => haystack.includes(needle));
+  }) || null;
+}
+
+export default function BlueprintReview({ projectId, assets = [] }) {
   const navigate = useNavigate();
   const dispatch = useDispatch();
   const [draft, setDraft] = useState(null);
@@ -61,6 +88,16 @@ export default function BlueprintReview({ projectId }) {
     setDirty(false);
   }
 
+  async function finish(current) {
+    await blueprintApi.apply(projectId, current.revision, true, true, true);
+    clearProjectCache(projectId);
+    setCachedEditorTab(projectId, { rightTab: 'venue', inspectorOpen: true, assetMode: 'browse' });
+    await dispatch(fetchProjects()).unwrap();
+    navigate(`/planner/projects/${projectId}/editor`, {
+      state: { tab: 'venue', inspectorOpen: true, fromBlueprint: true },
+    });
+  }
+
   async function approve() {
     if (!draft || !workingGeometry || busy || editing) return;
     setBusy(true);
@@ -78,15 +115,26 @@ export default function BlueprintReview({ projectId }) {
         setWorkingAssets(current.detected_assets || []);
         setDirty(false);
       }
-      await blueprintApi.apply(projectId, current.revision, true, true, true);
-      clearProjectCache(projectId);
-      setCachedEditorTab(projectId, { rightTab: 'venue', inspectorOpen: true, assetMode: 'browse' });
-      await dispatch(fetchProjects()).unwrap();
-      navigate(`/planner/projects/${projectId}/editor`, {
-        state: { tab: 'venue', inspectorOpen: true, fromBlueprint: true },
-      });
+      await finish(current);
     } catch (e) {
       setError(e.message || 'Could not approve this floor plan. Please try again.');
+      setBusy(false);
+    }
+  }
+
+  /* The wall editor's "Save and open editor" path: the editor has already
+     saved the corrected draft, so apply it and go straight to the Layout Editor. */
+  async function saveAndOpen(next) {
+    setDraft(next);
+    setWorkingGeometry(next.geometry);
+    setWorkingAssets(next.detected_assets || workingAssets);
+    setDirty(false);
+    setBusy(true);
+    setError('');
+    try {
+      await finish(next);
+    } catch (e) {
+      setError(e.message || 'Could not open the Layout Editor. Please try again.');
       setBusy(false);
     }
   }
@@ -107,6 +155,24 @@ export default function BlueprintReview({ projectId }) {
   const spacesList = arch?.spaces ?? fp?.spaces ?? [];
   const featuresList = arch?.features ?? fp?.features ?? (geometry?.columns || []);
 
+  /* Detected assets are centre-based; the preview's placements are top-left
+     based. Map them so the generated plan draws the assets, not just the room. */
+  const detectedPlacements = workingAssets.map((asset, index) => {
+    const match = matchLibraryAsset(asset, assets);
+    const w = Number(asset.width) || Number(match?.Asset_Dimensions?.width) || 1;
+    const h = Number(asset.height) || Number(match?.Asset_Dimensions?.height) || 1;
+    return {
+      AsstP_ID: asset.id || `detected-${index}`,
+      AsstP_AssetID: match?.Asset_ID ?? asset.asset_id,
+      AsstP_X: (Number(asset.x) || 0) - w / 2,
+      AsstP_Y: (Number(asset.y) || 0) - h / 2,
+      AsstP_Width: w,
+      AsstP_Height: h,
+      AsstP_Rotation: Number(asset.rotation) || 0,
+      AsstP_Label: asset.label,
+    };
+  });
+
   return (
     <div className="flex flex-col gap-4 text-venflo-text lg:h-[calc(100dvh-3.5rem)] lg:min-h-0">
       {/* ---- Shared header (Blueprint mode active) ---- */}
@@ -123,24 +189,6 @@ export default function BlueprintReview({ projectId }) {
         </div>
       </header>
 
-      {/* ---- Action row ---- */}
-      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <Link to={`/planner/projects/${projectId}/upload`}
-          className="inline-flex items-center gap-2 rounded-full border border-venflo-border bg-white px-5 py-2.5 text-[13.5px] font-semibold text-venflo-blue motion-safe:transition vf-lift hover:bg-venflo-navy-tint">
-          Upload another blueprint
-        </Link>
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" aria-pressed={showTrace}
-            className={`${PILL_SECONDARY} ${showTrace ? '!bg-venflo-navy-tint' : ''}`}
-            onClick={() => setShowTrace((value) => !value)}>Show trace</button>
-          {fp && (
-            <button type="button" className={PILL_SECONDARY} onClick={() => setEditing((current) => !current)} disabled={loading || busy}>
-              {editing ? 'Close wall editor' : 'Edit walls & openings'}
-            </button>
-          )}
-        </div>
-      </div>
-
       {loading && <p role="status" className="text-sm">Loading your traced floor plan…</p>}
       {error && (
         <p role="alert" className="rounded-md border border-venflo-red/25 bg-venflo-red-tint p-3 text-sm text-venflo-red">
@@ -155,13 +203,7 @@ export default function BlueprintReview({ projectId }) {
               <BlueprintDraftEditor
                 projectId={projectId}
                 sourceDraft={{ ...draft, geometry: workingGeometry }}
-                onSaved={(next) => {
-                  setDraft(next);
-                  setWorkingGeometry(next.geometry);
-                  setWorkingAssets(next.detected_assets || workingAssets);
-                  setDirty(false);
-                  setEditing(false);
-                }}
+                onSaved={saveAndOpen}
                 onCancel={() => setEditing(false)}
               />
             </div>
@@ -179,16 +221,24 @@ export default function BlueprintReview({ projectId }) {
                 onToggleOverlay={() => setShowTrace((value) => !value)}
               />
               <div className={`${CARD} flex min-h-0 flex-col overflow-hidden`}>
-                <div className="shrink-0 border-b border-venflo-border px-5 py-3">
-                  <h2 className="text-lg font-bold text-venflo-text">Generated floor plan</h2>
-                  <p className="text-[12.5px] text-venflo-text-soft">
-                    {geometry.width} × {geometry.height} m
-                    {draft.usable_area_m2 != null ? ` · ${draft.usable_area_m2} m² usable floor` : ''}
-                    {workingAssets.length > 0 ? ` · ${workingAssets.length} detected asset${workingAssets.length === 1 ? '' : 's'} ready to place` : ''}
-                  </p>
+                <div className="flex shrink-0 items-start justify-between gap-3 border-b border-venflo-border px-5 py-3">
+                  <div className="min-w-0">
+                    <h2 className="text-lg font-bold text-venflo-text">Generated floor plan</h2>
+                    <p className="text-[12.5px] text-venflo-text-soft">
+                      {geometry.width} × {geometry.height} m
+                      {draft.usable_area_m2 != null ? ` · ${draft.usable_area_m2} m² usable floor` : ''}
+                      {workingAssets.length > 0 ? ` · ${workingAssets.length} detected asset${workingAssets.length === 1 ? '' : 's'} ready to place` : ''}
+                    </p>
+                  </div>
+                  {fp && (
+                    <button type="button" onClick={() => setEditing(true)} disabled={loading || busy}
+                      className={`${PILL_SECONDARY} !px-3.5 !py-2 !text-[12px]`}>
+                      Edit walls &amp; openings
+                    </button>
+                  )}
                 </div>
                 <div className="vf-blueprint-stage flex-1 min-h-0 overflow-auto rounded-b-md p-2">
-                  <LayoutPreview venue={geometry} maxHeight={500} />
+                  <LayoutPreview venue={geometry} placements={detectedPlacements} assets={assets} maxHeight={500} />
                 </div>
               </div>
             </div>
@@ -202,12 +252,17 @@ export default function BlueprintReview({ projectId }) {
         </>
       )}
 
-      <div className="flex justify-end shrink-0">
-        <button type="button" className={`${PILL_PRIMARY} px-10 py-3.5 text-[14px]`}
-          disabled={loading || busy || !geometry || editing} onClick={approve}>
-          {busy ? 'Opening Layout Editor…' : 'Approve & Open Editor'}
-        </button>
-      </div>
+      {!editing && (
+        <div className="flex flex-wrap items-center justify-end gap-2.5 shrink-0">
+          <Link to={`/planner/projects/${projectId}/upload`} className={PILL_SECONDARY}>
+            Upload a different blueprint
+          </Link>
+          <button type="button" className={`${PILL_PRIMARY} px-8 py-3.5 text-[14px]`}
+            disabled={loading || busy || !geometry} onClick={approve}>
+            {busy ? 'Opening Layout Editor…' : 'Approve & Open Editor'}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

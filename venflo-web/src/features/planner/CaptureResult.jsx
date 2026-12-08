@@ -329,29 +329,8 @@ export default function CaptureResult({ capture, result, error, busy, progress, 
                 : 'The photos did not provide enough evidence to place a door. Add visible doors in the editor.'}
             </p>
           )}
-          {result.door_review_walls?.length > 0 && (
-            <Notice title="Check door positions in the editor">
-              Some thresholds could not be positioned on the {result.door_review_walls.join(', ')} wall photos.
-            </Notice>
-          )}
-
-          {!result.rectangular && (
-            <Notice title="This room is not a simple rectangle">
-              Venue capture is scoped to rectangular single-room venues. Use a
-              venue template or type the dimensions in the editor.
-            </Notice>
-          )}
-
-          {result.warnings?.length > 0 && (
-            <Notice title={`${result.warnings.length} thing${result.warnings.length > 1 ? 's' : ''} to check`}>
-              <ul className="space-y-1 mt-1">
-                {result.warnings.map((w, i) => <li key={i}>· {w}</li>)}
-              </ul>
-            </Notice>
-          )}
-
           {result.measurements?.length > 0 && (
-            <details className="rounded-md bg-white ring-1 ring-venflo-border">
+            <details open className="rounded-md bg-white ring-1 ring-venflo-border">
               <summary className="px-4 py-2.5 text-[12.5px] font-semibold text-venflo-gray-700 cursor-pointer">
                 Where these numbers came from
               </summary>

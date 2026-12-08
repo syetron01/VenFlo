@@ -367,10 +367,15 @@ export default function ProjectList() {
         </div>
         {atProjectLimit ? (
           <span
-            title="Free tier is limited to 2 active projects. Upgrade in Billing, or delete one to free a slot."
-            className="shrink-0 cursor-not-allowed rounded-full bg-venflo-gray-200 px-[18px] py-[11px] text-[13px] font-semibold text-venflo-text-soft"
+            title="Free plan is limited to 2 projects. Upgrade to Premium, or delete one to free a slot."
+            className="inline-flex shrink-0 cursor-not-allowed items-center gap-2 rounded-full border border-dashed border-venflo-blue/40 bg-venflo-navy-tint px-[18px] py-[11px] text-[13px] font-semibold text-venflo-gray-500"
           >
-            🔒 2 of 2 projects used
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="4.5" y="10.5" width="15" height="10" rx="2" stroke="currentColor" strokeWidth="1.7" />
+              <path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+            </svg>
+            Create new project
+            <span className="rounded-full bg-white px-2 py-0.5 text-[10.5px] font-bold text-venflo-blue">2 / 2</span>
           </span>
         ) : (
           <Link

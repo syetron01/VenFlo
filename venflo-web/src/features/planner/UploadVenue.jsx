@@ -13,6 +13,7 @@ import CapturePhotos from './CapturePhotos';
 import CaptureScale from './CaptureScale';
 import CaptureResult from './CaptureResult';
 import BlueprintCapture from './BlueprintCapture';
+import { toast } from '../../utils/toast';
 
 // The wall the selector starts on before the planner picks another.
 const DEFAULT_WALL_KEY = WALLS.find((wall) => wall.label === 'Back wall')?.key || WALLS[0].key;
@@ -103,11 +104,11 @@ export default function UploadVenue() {
       setCapture(res.capture);
       // A photo change invalidates whatever was measured from the old set.
       setResult(null);
-      // Let the planner review all four photos and explicitly continue.
+      // Let the planner review all four photos and explicitly continue. Do not
+      // jump to the next wall — the planner decides which wall to upload next.
       if (res.calibration_cleared) setStep('scale');
-      else setActive(nextMissingWall(res.capture.captured_corners) || corner);
     } catch (e) {
-      setError({ message: e?.message || 'Could not upload that photo. Please try again.' });
+      toast.error(e?.message || 'Could not upload that photo. Please try again.');
     } finally { setBusy(''); }
   };
 
@@ -119,7 +120,7 @@ export default function UploadVenue() {
       setResult(null);
       setActive(corner);
     } catch (e) {
-      setError({ message: e?.message || 'Could not upload that photo. Please try again.' });
+      toast.error(e?.message || 'Could not remove that photo. Please try again.');
     } finally { setBusy(''); }
   };
 

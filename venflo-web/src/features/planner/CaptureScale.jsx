@@ -238,39 +238,6 @@ export default function CaptureScale({ projectId, capture, active, references,
                     <Overlay polygon={best.polygon} width={best.image_width} height={best.image_height} />
                   </div>
                 )}
-                <div className="p-3.5">
-                  <div className="flex items-start justify-between gap-1.5">
-                    <p className="text-[13.5px] font-semibold text-venflo-gray-900">{best.label}</p>
-                    {best.estimated && (
-                      <span className="shrink-0 rounded-full bg-venflo-accent-light px-2 py-0.5 font-mono text-[9px]
-                        tracking-wider text-[#7A5410]">EST</span>
-                    )}
-                  </div>
-                  <p className="mt-0.5 font-mono text-[10.5px] text-venflo-gray-500">
-                    {wallLabel(best.corner).toUpperCase()} · {best.suggested_length_m} M OVER{' '}
-                    {Math.round(best.pixels)} PX
-                  </p>
-                  {best.basis && (
-                    <p className="mt-1 text-[11.5px] leading-snug text-venflo-gray-500">{best.basis}</p>
-                  )}
-                  {best.oblique && (
-                    <p className="mt-1 text-[11px] text-[#7A5410]">Seen at an angle — it will measure short.</p>
-                  )}
-                  <div className="mt-3 flex flex-wrap items-end gap-4 pt-3">
-                    <label className="block">
-                      <span className="mb-1 block font-mono text-[10px] uppercase tracking-[0.14em]
-                        text-venflo-gray-500">Real length (m)</span>
-                      <input type="number" step="0.01" min="0.1" value={refLength}
-                        onChange={(e) => setRefLength(e.target.value)}
-                        className="w-28 rounded-full border border-venflo-border bg-venflo-gray-50 px-3 py-2
-                          text-[13px] font-mono" />
-                    </label>
-                    <Pill onClick={confirm}
-                      disabled={busy === 'scale' || !refLength || !measured}>
-                      {busy === 'scale' ? 'Saving…' : 'Use this scale'}
-                    </Pill>
-                  </div>
-                </div>
               </div>
             )}
 
@@ -384,8 +351,8 @@ export default function CaptureScale({ projectId, capture, active, references,
 
             <div className="mt-auto shrink-0 pt-4">
               <Pill onClick={confirm} disabled={busy === 'scale' || !refLength || !measured}
-                variant={manualMode ? 'primary' : 'secondary'} className="w-full justify-center">
-                {busy === 'scale' ? 'Saving…' : 'Save scale'}
+                className="w-full justify-center">
+                {busy === 'scale' ? 'Saving…' : (best ? 'Use this scale' : 'Save scale')}
               </Pill>
             </div>
           </div>

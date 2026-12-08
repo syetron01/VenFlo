@@ -29,8 +29,9 @@ import BlueprintReview from './BlueprintReview';
 export default function ReviewConfirm() {
   const {id}=useParams();
   const location=useLocation();
+  const { assets } = useSelector((state) => state.assets);
   return location.state?.mode==='blueprint' || new URLSearchParams(location.search).get('source')==='blueprint'
-    ? <BlueprintReview projectId={id}/> : <LayoutReviewConfirm/>;
+    ? <BlueprintReview projectId={id} assets={assets}/> : <LayoutReviewConfirm/>;
 }
 
 function LayoutReviewConfirm() {

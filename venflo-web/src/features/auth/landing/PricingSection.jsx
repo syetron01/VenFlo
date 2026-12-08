@@ -1,6 +1,23 @@
-import { Link } from 'react-router-dom';
+﻿import { Link } from 'react-router-dom';
 import Icon from './Icon';
 import Reveal from './Reveal';
+
+const PREMIUM_FEATURES = [
+  'Unlimited active projects & Pro Asset Library',
+  'AI 4-corner venue capture and blueprint import',
+  'Heuristic constraint solver and AI Auto-Fix',
+  'Crowd simulation and flow analytics',
+  'Preliminary RA 9514 report / PDF export',
+];
+
+const PREMIUM_USAGE = [
+  ['AI tokens', '1,000,000 tokens'],
+  ['AI venue captures', '10 captures'],
+  ['AI blueprint generations', '5 generations'],
+  ['Heuristic Auto-Fix & Auto-Arrange runs', '100 runs'],
+  ['Crowd simulations & 2D heatmaps', '30 runs'],
+  ['RA 9514 PDF exports', '25 exports'],
+];
 
 const PLANS = [
   {
@@ -23,14 +40,9 @@ const PLANS = [
     description: 'Capture, simulate, and prepare a report from the same plan.',
     price: '₱499',
     cadence: '/ month',
-    sample: true,
     action: 'Create an account',
-    features: [
-      'Unlimited active projects and Pro assets',
-      'AI venue capture and layout assistance',
-      'Crowd simulation and flow analytics',
-      'Preliminary RA 9514 report export',
-    ],
+    features: PREMIUM_FEATURES,
+    usage: PREMIUM_USAGE,
     featured: true,
   },
   {
@@ -39,14 +51,13 @@ const PLANS = [
     description: 'The same Premium toolkit, billed once for the year.',
     price: '₱4,790',
     cadence: '/ year',
-    sample: true,
     action: 'Create an account',
     features: [
-      'Everything in Premium Monthly',
-      '2 months free — save ₱1,198 a year',
-      'Same monthly AI limits, reset every month',
-      'Priority compliance rule and template updates',
+      ...PREMIUM_FEATURES,
+      '2 months free compared to monthly billing',
+      'Priority compliance rule & template updates',
     ],
+    usage: PREMIUM_USAGE,
   },
 ];
 
@@ -90,10 +101,7 @@ export default function PricingSection() {
 
               <div className="lv-price-amount">
                 <strong>{plan.price}</strong>
-                <span>
-                  {plan.cadence}
-                  {plan.sample && <small>sample price</small>}
-                </span>
+                <span>{plan.cadence}</span>
               </div>
 
               <Link
@@ -116,23 +124,32 @@ export default function PricingSection() {
                   </li>
                 ))}
               </ul>
+
+              {plan.usage?.length > 0 && (
+                <div className="lv-price-usage">
+                  <span className="lv-price-usage-title">Monthly usage</span>
+                  <ul>
+                    {plan.usage.map(([label, value]) => (
+                      <li key={label}>
+                        <span>{label}</span>
+                        <strong>{value}</strong>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </Reveal>
           ))}
         </div>
 
         <Reveal className="lv-price-included" delay={160}>
-          <span className="lv-price-included-title">Both plans include</span>
+          <span className="lv-price-included-title">Every plan includes</span>
           {INCLUDED.map((item) => (
             <span className="lv-price-included-item" key={item}>
               <Icon name="check" size={13} />
               {item}
             </span>
           ))}
-        </Reveal>
-
-        <Reveal as="p" className="lv-pricing-note" delay={200}>
-          Sample price for design preview only. Online billing and self-service Premium upgrades
-          are not available yet; creating an account starts on Free.
         </Reveal>
       </div>
     </section>

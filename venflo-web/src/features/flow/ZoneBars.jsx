@@ -10,6 +10,8 @@ const ZONE_COLORS = {
 };
 const ZONE_COLOR_FALLBACK = 'bg-venflo-gray-500';
 
+const ACTIVITY_ZONES = ['comfort', 'registration', 'food', 'stage', 'booth'];
+
 function observedZonePeaks(perMinute = [], agentCount = 0) {
   if (!Array.isArray(perMinute) || !perMinute.length) return {};
   const peaks = {};
@@ -29,16 +31,62 @@ function observedZonePeaks(perMinute = [], agentCount = 0) {
   return dist;
 }
 
-export default function ZoneBars({ zoneDist, agentCount = 0, perMinute = [] }) {
-  const configured = zoneDist && Object.keys(zoneDist).length > 0;
-  const effectiveDist = configured ? zoneDist : observedZonePeaks(perMinute, agentCount);
+export default function ZoneBars({
+  zoneDist,
+  agentCount = 0,
+  perMinute = [],
+  zoneAssets = null,
+  zoneSources = null,
+  zoneAnchors = null,
+}) {
+  const configured = Boolean(zoneDist && Object.keys(zoneDist).length > 0);
+  const rawObserved = observedZonePeaks(perMinute, agentCount);
+  const hasProvenance = Boolean(
+    (zoneAssets && Object.keys(zoneAssets).length > 0) ||
+    (zoneSources && Object.keys(zoneSources).length > 0)
+  );
+
+  const isZonePlaced = (z) => {
+    if (!hasProvenance) return true;
+    if (z === 'exit') {
+      if (Array.isArray(zoneAnchors?.exits)) return zoneAnchors.exits.length > 0;
+      return configured ? (zoneDist.exit ?? 0) > 0 : (rawObserved.exit ?? 0) > 0;
+    }
+    return Boolean((zoneAssets?.[z] && zoneAssets[z].length > 0) || zoneSources?.[z] === 'override');
+  };
+
+  let effectiveDist = {};
+  if (configured) {
+    for (const [z, val] of Object.entries(zoneDist)) {
+      if (isZonePlaced(z)) effectiveDist[z] = val;
+    }
+  } else if (hasProvenance) {
+    for (const [z, val] of Object.entries(rawObserved)) {
+      if (isZonePlaced(z)) effectiveDist[z] = val;
+    }
+    for (const z of [...ACTIVITY_ZONES, 'exit']) {
+      if (!(z in effectiveDist) && isZonePlaced(z)) {
+        effectiveDist[z] = 0;
+      }
+    }
+  } else {
+    effectiveDist = rawObserved;
+  }
+
+  const keys = Object.keys(effectiveDist || {});
+
   return (
     <div>
       <div className="flex items-center justify-between mb-2.5">
         <div className="text-xs font-bold text-venflo-text">% of Crowd per Area</div>
         <div className="text-[10.5px] font-bold bg-venflo-navy-tint text-venflo-blue px-[7px] py-[3px] rounded-xl">{agentCount} total</div>
       </div>
-      {Object.keys(effectiveDist || {}).map((z) => {
+      {keys.length === 0 && hasProvenance && (
+        <p className="text-[11px] text-venflo-text-soft bg-venflo-bg rounded-lg px-2.5 py-2 mb-2">
+          No placed activity areas or exits for this layout.
+        </p>
+      )}
+      {keys.map((z) => {
         const color = ZONE_COLORS[z] || ZONE_COLOR_FALLBACK;
         return (
           <div key={z} className="flex flex-col gap-[5px] mb-3">
@@ -57,7 +105,7 @@ export default function ZoneBars({ zoneDist, agentCount = 0, perMinute = [] }) {
       <p className="text-[10px] text-venflo-text-soft leading-relaxed mt-1.5">
         {configured
           ? 'Zone distribution configured for this run (crowd split at spawn).'
-          : 'Peak observed share near each area during the simulation.'}
+          : 'Peak observed share near each placed area during the simulation.'}
       </p>
     </div>
   );

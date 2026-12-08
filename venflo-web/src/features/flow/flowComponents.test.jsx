@@ -106,6 +106,43 @@ describe('ZoneBars', () => {
     render(<ZoneBars zoneDist={{}} agentCount={100} />);
     expect(screen.queryByText('Food Area')).toBeNull();
   });
+
+  it('hides unplaced fallback zones like Comfort Room and Food Area when zoneAssets is provided', () => {
+    render(
+      <ZoneBars
+        zoneDist={{}}
+        agentCount={100}
+        perMinute={[{ t: 10, zones: { comfort: 79, food: 9, stage: 10, registration: 28, exit: 74 } }]}
+        zoneAssets={{ comfort: [], food: [], stage: [], booth: [], registration: [[7.5, 14.7]] }}
+        zoneSources={{ comfort: 'none', food: 'none', stage: 'none', booth: 'none', registration: 'asset' }}
+        zoneAnchors={{ exits: [[10, 15], [15, 0]] }}
+      />
+    );
+    expect(screen.getByText('Registration')).toBeInTheDocument();
+    expect(screen.getByText('28%')).toBeInTheDocument();
+    expect(screen.getByText('Exit')).toBeInTheDocument();
+    expect(screen.getByText('74%')).toBeInTheDocument();
+    expect(screen.queryByText('Comfort Room')).toBeNull();
+    expect(screen.queryByText('Food Area')).toBeNull();
+    expect(screen.queryByText('Stage')).toBeNull();
+  });
+
+  it('shows 0% for placed assets with no observed traffic', () => {
+    render(
+      <ZoneBars
+        zoneDist={{}}
+        agentCount={100}
+        perMinute={[{ t: 10, zones: { registration: 40, exit: 50, stage: 0 } }]}
+        zoneAssets={{ comfort: [], food: [], stage: [[1.5, 7.5]], booth: [], registration: [[7.5, 14.7]] }}
+        zoneSources={{ comfort: 'none', food: 'none', stage: 'none', booth: 'none', registration: 'asset' }}
+        zoneAnchors={{ exits: [[10, 15]] }}
+      />
+    );
+    expect(screen.getByText('Stage')).toBeInTheDocument();
+    expect(screen.getByText('0%')).toBeInTheDocument();
+    expect(screen.queryByText('Food Area')).toBeNull();
+    expect(screen.queryByText('Comfort Room')).toBeNull();
+  });
 });
 
 describe('heatColorRgba', () => {

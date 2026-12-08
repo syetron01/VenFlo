@@ -69,6 +69,7 @@ export default function BillingOverview() {
   const [sandbox, setSandbox] = useState(true);
   const [subscription, setSubscription] = useState(null);
   const [transactions, setTransactions] = useState([]);
+  const [usage, setUsage] = useState(null);
   const [loading, setLoading] = useState(true);
   const [cancelling, setCancelling] = useState(false);
   const [banner, setBanner] = useState(null);
@@ -80,6 +81,7 @@ export default function BillingOverview() {
       setSandbox(Boolean(res?.sandbox ?? true));
       setSubscription(res?.subscription || null);
       setTransactions(Array.isArray(res?.transactions) ? res.transactions : []);
+      setUsage(res?.usage || null);
       if (res?.tier) {
         dispatch(setUserTier(res.tier));
       }
@@ -332,7 +334,7 @@ export default function BillingOverview() {
       </div>
 
       {/* ── Monthly Usage & Quotas (Premium) ── */}
-      {isPremium && statusData?.usage?.items?.length > 0 && (
+      {isPremium && usage?.items?.length > 0 && (
         <section className={CARD}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -342,12 +344,12 @@ export default function BillingOverview() {
               </p>
             </div>
             <span className="inline-flex items-center rounded-full bg-venflo-blue-tint px-3 py-1 text-[11px] font-semibold text-venflo-blue">
-              Resets {statusData.usage.reset_label}
+              Resets {usage.reset_label}
             </span>
           </div>
 
           <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {statusData.usage.items.map((item) => {
+            {usage.items.map((item) => {
               const pct = item.limit > 0 ? Math.min(100, Math.round((item.used / item.limit) * 100)) : 0;
               const isNearLimit = pct >= 85;
               const isAtLimit = item.used >= item.limit;
@@ -375,7 +377,7 @@ export default function BillingOverview() {
                     />
                   </div>
                   <p className="mt-1.5 text-[11px] text-venflo-text-soft">
-                    {item.remaining.toLocaleString()} {item.unit} remaining
+                    {(item.remaining ?? Math.max(0, (Number(item.limit) || 0) - (Number(item.used) || 0))).toLocaleString()} {item.unit || ''} remaining
                   </p>
                 </div>
               );

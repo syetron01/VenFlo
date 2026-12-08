@@ -16,7 +16,7 @@ import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query, Body
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, delete as sa_delete
+from sqlalchemy import select, delete as sa_delete, or_
 from app.models import User, Asset, VenueType, AssetPlacement, Project
 from app.schemas import (
     AssetOut, AssetCreate, AssetUpdate, AssetArtworkFields,
@@ -81,8 +81,18 @@ async def list_assets(
     # Pro Asset Library is premium (KB feature matrix). Filtered here rather
     # than hidden in the client, so the catalogue a free planner can place is
     # exactly the one the API returns.
-    if current_user.User_Tier != "premium" and current_user.User_Type != "admin":
-        query = query.where(Asset.Asset_IsPro.is_(False))
+    if getattr(current_user, "User_Tier", None) != "premium" and getattr(current_user, "User_Type", None) != "admin":
+        placed_in_owned_project = (
+            select(AssetPlacement.Asset_ID)
+            .join(Project, AssetPlacement.Proj_ID == Project.Proj_ID)
+            .where(Project.Owner_ID == current_user.User_ID)
+        )
+        query = query.where(
+            or_(
+                Asset.Asset_IsPro.is_(False),
+                Asset.Asset_ID.in_(placed_in_owned_project),
+            )
+        )
     result = await db.execute(query.order_by(Asset.Asset_Category, Asset.Asset_Name))
     return [_asset_to_response(a) for a in result.scalars().all()]
 

@@ -21,8 +21,15 @@ vi.mock('../../api/endpoints', async (importOriginal) => {
 });
 
 vi.mock('../flow/FlowSnapshotCanvas', () => ({
-  default: ({ preview, placements }) => (
-    <div data-testid="venue-snapshot" data-preview={preview ? 'true' : 'false'} data-placement-count={placements.length} />
+  default: ({ preview, placements, heatmap, layout }) => (
+    <div
+      data-testid="venue-snapshot"
+      data-preview={preview ? 'true' : 'false'}
+      data-placement-count={placements.length}
+      data-has-heatmap={heatmap ? 'true' : 'false'}
+      data-has-layout={layout ? 'true' : 'false'}
+      data-heatmap-max={heatmap?.max ?? ''}
+    />
   ),
 }));
 
@@ -161,5 +168,30 @@ describe('Heat Map before a simulation run', () => {
 
     await waitFor(() => expect(simulationApi.remove).toHaveBeenCalledWith(9));
     expect(await screen.findByRole('link', { name: 'Go to Simulation →' })).toBeInTheDocument();
+  });
+
+  it('renders frozen heatmap snapshots for past runs even when marked stale', async () => {
+    simulationApi.list.mockResolvedValue([
+      { Sim_ID: 9, Sim_EventPhase: 'Evacuation', Sim_RunAt: '2026-05-02T10:00:00Z' },
+      { Sim_ID: 8, Sim_EventPhase: 'Arrival & Settling', Sim_RunAt: '2026-05-01T10:00:00Z' },
+    ]);
+    simulationApi.getAnalytics.mockImplementation((runId) => Promise.resolve({
+      Far_ID: runId,
+      Sim_ID: runId,
+      stale: runId === 8,
+      layout: { geometry: { width: 20, height: 15, doors: [], windows: [] }, placements: [] },
+      heatmap: { gx: 20, gy: 15, cell: 1, max: runId === 8 ? 3.5 : 1.2, grid: [1] },
+      per_minute: [],
+    }));
+
+    renderHeatMap();
+
+    const select = await screen.findByRole('combobox');
+    await waitFor(() => expect(screen.getByTestId('venue-snapshot')).toHaveAttribute('data-heatmap-max', '1.2'));
+
+    fireEvent.change(select, { target: { value: '8' } });
+    await waitFor(() => expect(screen.getByTestId('venue-snapshot')).toHaveAttribute('data-has-heatmap', 'true'));
+    expect(screen.getByTestId('venue-snapshot')).toHaveAttribute('data-has-layout', 'true');
+    expect(screen.getByTestId('venue-snapshot')).toHaveAttribute('data-heatmap-max', '3.5');
   });
 });

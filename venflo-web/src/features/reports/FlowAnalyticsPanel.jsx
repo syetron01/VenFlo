@@ -159,7 +159,14 @@ export default function FlowAnalyticsPanel({ project, generating, onGenerate }) 
                 <dt className="text-venflo-text-soft font-semibold">Agents</dt><dd className="text-venflo-text">{agentCount || 'Not measured'}</dd>
               </dl>
               <div className="mb-4">
-                <ZoneBars zoneDist={zoneDist} agentCount={agentCount} perMinute={a?.perMinute} />
+                <ZoneBars
+                  zoneDist={zoneDist}
+                  agentCount={agentCount}
+                  perMinute={a?.perMinute}
+                  zoneAssets={a?.zoneAssets}
+                  zoneSources={a?.zoneSources}
+                  zoneAnchors={a?.zoneAnchors}
+                />
               </div>
               <h2 className="text-[11px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase mb-2">
                 Measured Metrics

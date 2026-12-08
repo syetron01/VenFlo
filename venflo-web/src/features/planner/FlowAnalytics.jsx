@@ -207,7 +207,7 @@ export default function FlowAnalytics() {
   const selectedRun = projectRuns.find((r) => String(r.Sim_ID) === String(runId)) || null;
   const a = runId != null ? analytics[runId] || null : null;
   const report = a?.report || null;
-  const heatmap = a?.stale ? null : a?.heatmap || null;
+  const heatmap = (a?.stale && !a?.layout) ? null : (a?.heatmap || null);
   const perMinute = a?.perMinute || [];
   const bottleneck = a?.bottleneck || report?.Far_Bottleneck || null;
   const agentCount = a?.agentCount ?? 0;
@@ -385,6 +385,7 @@ export default function FlowAnalytics() {
       {/* ===== BODY: canvas + side panel ===== */}
       <div className="flex flex-col lg:flex-row gap-3.5 items-stretch lg:h-[calc(100vh-220px)] lg:min-h-[480px] lg:max-h-[680px]">
         <FlowSnapshotCanvas
+          key={runId ?? 'empty'}
           tourId="heatmap-canvas"
           layout={a?.layout}
           project={project}
@@ -455,7 +456,14 @@ export default function FlowAnalytics() {
 
               <div className="h-px bg-venflo-border my-3.5" />
 
-              <ZoneBars zoneDist={zoneDist} agentCount={agentCount} perMinute={a?.perMinute} />
+              <ZoneBars
+                zoneDist={zoneDist}
+                agentCount={agentCount}
+                perMinute={a?.perMinute}
+                zoneAssets={a?.zoneAssets}
+                zoneSources={a?.zoneSources}
+                zoneAnchors={a?.zoneAnchors}
+              />
             </div>
           )}
         </div>

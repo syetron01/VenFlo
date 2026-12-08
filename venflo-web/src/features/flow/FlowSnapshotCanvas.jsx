@@ -119,6 +119,7 @@ export default function FlowSnapshotCanvas({
     return { canvas: offscreen, widthPx: gx * cell * scale, heightPx: gy * cell * scale };
   }, [heatmapOn, heatmap, scale]);
 
+  const heatShapeRef = useRef(null);
   const drawHeatmap = useCallback((ctx) => {
     if (!heatmapSurface) return;
     ctx.save();
@@ -127,6 +128,10 @@ export default function FlowSnapshotCanvas({
     ctx.drawImage(heatmapSurface.canvas, 0, 0, heatmapSurface.widthPx, heatmapSurface.heightPx);
     ctx.restore();
   }, [heatmapSurface]);
+
+  useEffect(() => {
+    heatShapeRef.current?.getLayer()?.batchDraw();
+  }, [drawHeatmap]);
 
   return (
     <div ref={canvasContainerRef} data-tour={tourId || undefined} className="flex-1 min-w-0 min-h-[440px] h-full bg-white border border-venflo-border rounded-xl relative overflow-hidden">
@@ -173,7 +178,7 @@ export default function FlowSnapshotCanvas({
               {/* Heatmap overlay — smooth thermal canvas */}
               {heatmapSurface && (
                 <Group listening={false} clipFunc={venueClip(resolvedGeometry, scale)}>
-                  <Shape listening={false} sceneFunc={drawHeatmap} />
+                  <Shape ref={heatShapeRef} listening={false} sceneFunc={drawHeatmap} />
                 </Group>
               )}
               {/* Bottleneck marker — clickable when the caller can show its zone. */}

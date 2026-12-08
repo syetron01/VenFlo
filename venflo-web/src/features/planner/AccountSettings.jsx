@@ -157,11 +157,82 @@ function AvatarPickerModal({ selectedId, onSelect, onConfirm, onCancel }) {
   );
 }
 
+const FREE_FEATURES = [
+  'Up to 2 active projects',
+  'Manual layout setup and the Standard Asset Library',
+  'Real-time RA 9514 compliance checks',
+  'Fire Code References and Compliance Guidelines',
+  'Mobile floor plan viewer (read-only)',
+];
+
+const PREMIUM_FEATURES_FALLBACK = [
+  'Unlimited active projects & Pro Asset Library',
+  'AI venue capture, blueprint generation, and heuristic auto-fix',
+  'Crowd simulation, 2D heatmaps, and flow analytics',
+  'Preliminary RA 9514 PDF exports and version history CSV',
+  'Mobile: full viewer, issue flagging, and report sharing',
+];
+
 export default function AccountSettings() {
   const dispatch = useDispatch();
   const { currentUser } = useSelector((state) => state.auth);
+  const allProjects = useSelector((state) => state.projects?.projects);
   const isFree = currentUser?.User_Tier === 'free';
   const prefs = useDateTimePrefs();
+
+  /* Subscription summary — the same billing status the Billing page reads, so
+     the Account section shows the plan, its limits, current consumption and
+     expiry without making the planner leave the page. */
+  const [billing, setBilling] = useState(null);
+  const [planCatalog, setPlanCatalog] = useState([]);
+  const [billingLoading, setBillingLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        // Resolve lazily so a test that mocks only the auth endpoints does not
+        // fail on a missing export before this effect can fall back gracefully.
+        const api = await import('../../api/endpoints');
+        if (!api.billingApi?.getStatus) return;
+        const [statusRes, plansRes] = await Promise.all([
+          api.billingApi.getStatus(),
+          api.billingApi.getPlans?.() ?? Promise.resolve(null),
+        ]);
+        if (cancelled) return;
+        setBilling(statusRes || null);
+        setPlanCatalog(Array.isArray(plansRes?.plans) ? plansRes.plans : []);
+      } catch {
+        if (!cancelled) setBilling(null);
+      } finally {
+        if (!cancelled) setBillingLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  const activeProjects = (allProjects || []).filter((p) => p.Proj_Status !== 'archived').length;
+
+  const subscription = billing?.subscription || null;
+  const isPremium = currentUser?.User_Tier === 'premium';
+  const planSpec = subscription?.Sub_Plan
+    ? planCatalog.find((p) => p.id === subscription.Sub_Plan)
+    : planCatalog.find((p) => p.billing_cycle === 'monthly');
+  const planName = isPremium
+    ? (planSpec?.name || (subscription?.Sub_Plan === 'premium_annual' ? 'Premium Annual' : 'Premium Monthly'))
+    : 'Free Tier';
+  const subscriptionStatus = !isPremium
+    ? 'Free plan'
+    : subscription?.Sub_CancelAtPeriodEnd
+      ? 'Cancels at period end'
+      : (subscription?.Sub_Status ? String(subscription.Sub_Status).replace(/_/g, ' ') : 'Active');
+  const expiresOn = subscription?.Sub_CurrentPeriodEnd
+    ? formatDate(subscription.Sub_CurrentPeriodEnd, prefs)
+    : null;
+  const includedFeatures = isPremium
+    ? (planSpec?.features?.length ? planSpec.features : PREMIUM_FEATURES_FALLBACK)
+    : FREE_FEATURES;
+  const usageItems = Array.isArray(billing?.usage?.items) && isPremium ? billing.usage.items : [];
 
   /* Local form state */
   const [firstName, setFirstName] = useState(currentUser?.User_FirstName || '');
@@ -366,6 +437,162 @@ export default function AccountSettings() {
             >
               Privacy Policy
             </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Subscription — plan, entitlements, consumption and expiry. */}
+      <section
+        aria-labelledby="account-subscription-heading"
+        data-testid="account-subscription"
+        className="rounded-xl border border-venflo-border bg-white p-6"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 id="account-subscription-heading" className="text-[15px] font-bold text-venflo-gray-900">
+              Subscription
+            </h2>
+            <p className="mt-0.5 text-[12px] text-venflo-text-soft">
+              Your current plan, what it includes, and how much of each allowance you have used this month.
+            </p>
+          </div>
+          <span
+            data-testid="account-subscription-status"
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10.5px] font-bold uppercase tracking-[0.06em] ${
+              !isPremium
+                ? 'bg-venflo-gray-100 text-venflo-gray-700'
+                : subscription?.Sub_CancelAtPeriodEnd
+                  ? 'bg-[#FDF3E0] text-[#9A5B00]'
+                  : 'bg-venflo-green-tint text-venflo-green'
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                !isPremium
+                  ? 'bg-venflo-gray-400'
+                  : subscription?.Sub_CancelAtPeriodEnd
+                    ? 'bg-venflo-accent'
+                    : 'bg-venflo-green'
+              }`}
+            />
+            {billingLoading ? 'Loading…' : subscriptionStatus}
+          </span>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="rounded-lg border border-venflo-border bg-venflo-bg px-3.5 py-3">
+            <dt className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-venflo-text-soft">Current plan</dt>
+            <dd data-testid="account-subscription-plan" className="mt-1 text-[13.5px] font-bold text-venflo-gray-900">
+              {planName}
+            </dd>
+          </div>
+          <div className="rounded-lg border border-venflo-border bg-venflo-bg px-3.5 py-3">
+            <dt className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-venflo-text-soft">Expires</dt>
+            <dd className="mt-1 text-[13.5px] font-semibold text-venflo-gray-900">
+              {isPremium ? (expiresOn || 'Not available') : 'No expiry'}
+            </dd>
+          </div>
+          <div className="rounded-lg border border-venflo-border bg-venflo-bg px-3.5 py-3">
+            <dt className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-venflo-text-soft">Usage period</dt>
+            <dd className="mt-1 text-[13.5px] font-semibold text-venflo-gray-900">
+              {isPremium
+                ? billing?.usage?.reset_label
+                  ? `Resets ${billing.usage.reset_label}`
+                  : 'Monthly limits'
+                : 'Lifetime account limits'}
+            </dd>
+          </div>
+        </div>
+
+        <div className="mt-5 grid grid-cols-1 gap-5 min-[900px]:grid-cols-2">
+          <div>
+            <h3 className="text-[12px] font-bold uppercase tracking-[0.08em] text-venflo-text-soft">
+              Included features
+            </h3>
+            <ul className="mt-2 space-y-1.5">
+              {includedFeatures.map((feature) => (
+                <li key={feature} className="flex gap-2 text-[12.5px] leading-relaxed text-venflo-gray-700">
+                  <span aria-hidden="true" className="mt-[7px] h-1.5 w-1.5 flex-shrink-0 rounded-full bg-venflo-blue" />
+                  <span>{feature}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div>
+            <h3 className="text-[12px] font-bold uppercase tracking-[0.08em] text-venflo-text-soft">
+              Usage &amp; remaining
+            </h3>
+            {billingLoading ? (
+              <p className="mt-2 text-[12.5px] text-venflo-text-soft">Loading usage…</p>
+            ) : !isPremium ? (
+              <div className="mt-2 rounded-lg border border-venflo-border bg-venflo-gray-50/70 p-3.5">
+                <div className="flex items-center justify-between gap-2 text-[12.5px]">
+                  <span className="font-semibold text-venflo-gray-900">Active projects</span>
+                  <span className="font-['IBM_Plex_Mono'] text-[11px] text-venflo-text-soft tabular-nums">
+                    {activeProjects} / 2
+                  </span>
+                </div>
+                <div
+                  className="mt-2 h-2 w-full overflow-hidden rounded-full bg-venflo-gray-200"
+                  role="progressbar"
+                  aria-label="Active project allowance"
+                  aria-valuemin={0}
+                  aria-valuemax={2}
+                  aria-valuenow={Math.min(2, activeProjects)}
+                >
+                  <div
+                    className={`h-full rounded-full ${activeProjects >= 2 ? 'bg-venflo-red' : 'bg-venflo-blue'}`}
+                    style={{ width: `${Math.min(100, Math.round((activeProjects / 2) * 100))}%` }}
+                  />
+                </div>
+                <p className="mt-1.5 text-[11px] text-venflo-text-soft">
+                  Total 2 · {activeProjects} consumed · {Math.max(0, 2 - activeProjects)} remaining
+                </p>
+              </div>
+            ) : usageItems.length > 0 ? (
+              <div className="mt-2 space-y-3">
+                {usageItems.map((item) => {
+                  const limit = Number(item.limit) || 0;
+                  const used = Number(item.used) || 0;
+                  const remaining = item.remaining != null ? Number(item.remaining) : Math.max(0, limit - used);
+                  const pct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+                  return (
+                    <div key={item.key} className="rounded-lg border border-venflo-border bg-venflo-gray-50/70 p-3">
+                      <div className="flex items-center justify-between gap-2 text-[12px]">
+                        <span className="font-semibold text-venflo-gray-900">{item.label}</span>
+                        <span className="font-['IBM_Plex_Mono'] text-[10.5px] text-venflo-text-soft tabular-nums">
+                          {used.toLocaleString()} / {limit.toLocaleString()}
+                        </span>
+                      </div>
+                      <div
+                        className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-venflo-gray-200"
+                        role="progressbar"
+                        aria-label={`${item.label} usage`}
+                        aria-valuemin={0}
+                        aria-valuemax={limit}
+                        aria-valuenow={Math.min(limit, used)}
+                      >
+                        <div
+                          className={`h-full rounded-full ${
+                            used >= limit ? 'bg-venflo-red' : pct >= 85 ? 'bg-venflo-accent' : 'bg-venflo-blue'
+                          }`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <p className="mt-1 text-[10.5px] text-venflo-text-soft">
+                        Total {limit.toLocaleString()} {item.unit || ''} · {used.toLocaleString()} consumed ·{' '}
+                        {remaining.toLocaleString()} remaining
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="mt-2 rounded-lg border border-dashed border-venflo-border px-3 py-2.5 text-[12px] text-venflo-text-soft">
+                Usage details are unavailable right now. Open Billing &amp; Plan for the full breakdown.
+              </p>
+            )}
           </div>
         </div>
       </section>

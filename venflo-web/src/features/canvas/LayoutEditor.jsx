@@ -1612,10 +1612,27 @@ export default function LayoutEditor() {
     setAutoArrangeNotice(null);
   };
   const handleClearCanvas = async () => {
-    if(!await flushEditor())return;
+    if (!await flushEditor()) return;
+    // Snapshot before the wipe. Clearing is recorded as one delete command, so
+    // Ctrl+Z recreates every asset with its original size, rotation and config,
+    // and redo removes them again — the same path as a normal multi-delete.
+    const removed = [...(placementsRef.current || projectPlacements)];
     placementSave.queue.clear();
-    dispatch(clearCanvasAsync(Number(id))); setShowClearModal(false); setSelectedId(null);
-    setHistory([]); setFuture([]);
+    setShowClearModal(false);
+    setSelectedId(null);
+    setSelectedIds([]);
+    if (removed.length === 0) return;
+    setBusy(true);
+    try {
+      const action = await dispatch(clearCanvasAsync(Number(id)));
+      if (clearCanvasAsync.fulfilled.match(action)) {
+        pushHistory({ type: 'delete', placements: removed });
+        setVersionToast('Canvas cleared. Press Ctrl+Z to undo.');
+        setTimeout(() => setVersionToast(''), 4000);
+      }
+    } finally {
+      setBusy(false);
+    }
   };
 
   useEffect(() => {
@@ -2856,7 +2873,7 @@ export default function LayoutEditor() {
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" stroke="#D33B3B" strokeWidth="1.8" strokeLinecap="round"/></svg>
             </div>
             <div className="text-[15px] font-bold text-venflo-text mb-1.5">Clear canvas and start over?</div>
-            <div className="text-[12.5px] text-venflo-text-soft leading-relaxed mb-5">This removes every asset currently placed on this floor plan. This action cannot be undone once confirmed.</div>
+            <div className="text-[12.5px] text-venflo-text-soft leading-relaxed mb-5">This removes every asset currently placed on this floor plan. You can undo it with Ctrl+Z (or the Undo button) to restore the assets exactly where they were.</div>
             <div className="flex justify-end gap-2.5">
               <button onClick={() => setShowClearModal(false)} className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text hover:bg-[#F7F8FC]">Cancel</button>
               <button onClick={handleClearCanvas} className="bg-venflo-red text-white border border-venflo-red rounded-lg px-3.5 py-2 text-xs font-semibold hover:bg-red-700">Clear Canvas</button>

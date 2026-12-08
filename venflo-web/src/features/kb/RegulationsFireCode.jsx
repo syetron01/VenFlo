@@ -1,8 +1,9 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { useSearchParams } from 'react-router-dom';
-import { fetchArticles, fetchOccupancyFactors, togglePinAsync } from '../../store/complianceSlice';
+import { Link, useSearchParams } from 'react-router-dom';
+import { fetchArticles, fetchOccupancyFactors, runCheckAsync, togglePinAsync } from '../../store/complianceSlice';
 import { resolveApiUrl } from '../../api/client';
+import { toast } from '../../utils/toast';
 import {
   IconBuilding, IconDoor, IconFireExtinguisher,
   IconDocument, IconUser, IconX,
@@ -152,6 +153,39 @@ export default function RegulationsFireCode() {
   const project = projects.find((p) => p.Proj_ID === projectId) || null;
   const summary = projectId != null ? checkSummary[projectId] : null;
 
+  /* Recheck the current project from this page, then report what the engine
+     found. The result is kept per project so switching the selector does not
+     show another project's verdict. */
+  const [rechecking, setRechecking] = useState(false);
+  const [recheckResult, setRecheckResult] = useState(null);
+
+  const handleRecheck = async () => {
+    if (projectId == null || rechecking) return;
+    const targetId = projectId;
+    setRechecking(true);
+    try {
+      const result = await dispatch(runCheckAsync(targetId)).unwrap();
+      setRecheckResult({ projectId: targetId, summary: result.summary, at: new Date().toISOString() });
+      const failing = (result.summary?.checks || []).filter((c) => c.status === 'fail').length;
+      if (failing > 0) {
+        toast.warning(`Recheck complete — ${failing} rule${failing === 1 ? '' : 's'} failing.`);
+      } else {
+        toast.success('Recheck complete — no failing rules found.');
+      }
+    } catch (err) {
+      toast.error(typeof err === 'string' ? err : 'Could not recheck this project — is the backend running?');
+    } finally {
+      setRechecking(false);
+    }
+  };
+
+  const recheckSummary = recheckResult?.projectId === projectId ? recheckResult.summary : summary;
+  const recheckChecks = recheckSummary?.checks || [];
+  const failingChecks = recheckChecks.filter((c) => c.status === 'fail');
+  const warningChecks = recheckChecks.filter((c) => c.status === 'warn');
+  const passingChecks = recheckChecks.filter((c) => c.status === 'pass');
+  const hasRecheck = Boolean(recheckSummary);
+
   /* metric -> the engine's verdict on this project, for the margin on each row */
   const verdictByMetric = useMemo(() => {
     const map = {};
@@ -247,6 +281,138 @@ export default function RegulationsFireCode() {
         lede="What the code asks for, why it asks, and the figure VenFlo enforces — in plain language. Each rule
           shows how your own layout measures up."
       />
+
+      {/* Recheck a project against these rules from the reference itself, then
+          report the engine's fresh verdict and what to do next. */}
+      <section className="rounded-xl border border-venflo-border bg-white p-4 sm:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="font-mono text-[9.5px] font-semibold uppercase tracking-[0.16em] text-venflo-blue">
+              Project check
+            </p>
+            <h2 className="mt-1 text-[15px] font-bold text-venflo-gray-900">
+              Recheck a project against these rules
+            </h2>
+            <p className="mt-1 max-w-[62ch] text-[12px] leading-relaxed text-venflo-text-soft">
+              Runs the same RA 9514 rule engine used by Constraint Analysis and updates each rule’s verdict below.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-2">
+              <span className="sr-only">Project to check</span>
+              <select
+                aria-label="Project to check"
+                value={projectId ?? ''}
+                onChange={(e) => {
+                  setProjectId(e.target.value ? Number(e.target.value) : null);
+                  setRecheckResult(null);
+                }}
+                disabled={projects.length === 0}
+                className="h-10 max-w-[240px] rounded-lg border border-venflo-border bg-white px-3 text-[12.5px] text-venflo-gray-900 outline-none transition focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/30 disabled:opacity-60"
+              >
+                {projects.length === 0 ? (
+                  <option value="">No projects yet</option>
+                ) : (
+                  projects.map((p) => (
+                    <option key={p.Proj_ID} value={p.Proj_ID}>
+                      {p.Proj_Name}
+                    </option>
+                  ))
+                )}
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={handleRecheck}
+              disabled={projectId == null || rechecking}
+              data-testid="fire-code-recheck"
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-venflo-blue px-4 text-[12.5px] font-bold text-white transition-colors hover:bg-venflo-blue-light disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue focus-visible:ring-offset-2"
+            >
+              {rechecking && (
+                <svg className="h-3.5 w-3.5 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" opacity="0.3" />
+                  <path fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
+                </svg>
+              )}
+              {rechecking ? 'Checking…' : 'Recheck project'}
+            </button>
+          </div>
+        </div>
+
+        {projectId == null ? (
+          <p className="mt-3 rounded-lg border border-dashed border-venflo-border bg-venflo-bg px-3.5 py-3 text-[12px] text-venflo-text-soft">
+            Create a project first to check its layout against the fire code.
+          </p>
+        ) : hasRecheck ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`mt-3 rounded-lg border px-3.5 py-3 ${
+              failingChecks.length > 0
+                ? 'border-venflo-red/30 bg-venflo-red-tint/60'
+                : warningChecks.length > 0 || recheckSummary?.assessment_complete === false
+                  ? 'border-venflo-accent/40 bg-venflo-accent-light/60'
+                  : 'border-venflo-green/25 bg-venflo-green-tint/70'
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span
+                className={`text-[13px] font-bold ${
+                  failingChecks.length > 0
+                    ? 'text-venflo-red'
+                    : warningChecks.length > 0 || recheckSummary?.assessment_complete === false
+                      ? 'text-[#9A5B00]'
+                      : 'text-venflo-green'
+                }`}
+              >
+                {recheckSummary?.score != null ? `${recheckSummary.score}% compliance` : 'Recheck complete'}
+              </span>
+              <span className="text-[11.5px] text-venflo-text-soft">
+                {passingChecks.length} passing · {warningChecks.length} needing review · {failingChecks.length} failing
+              </span>
+              {recheckResult?.at && recheckResult.projectId === projectId && (
+                <span className="ml-auto font-mono text-[10.5px] text-venflo-text-soft">
+                  Checked just now
+                </span>
+              )}
+            </div>
+            <p className="mt-1.5 text-[12px] leading-relaxed text-venflo-gray-700">
+              {failingChecks.length > 0 ? (
+                <>
+                  This project does not yet follow every applicable rule. Open{' '}
+                  <Link
+                    to={`/planner/projects/${projectId}/compliance`}
+                    className="rounded font-semibold text-venflo-blue underline decoration-venflo-blue/40 underline-offset-2 hover:decoration-venflo-blue focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue"
+                  >
+                    Constraint Analysis
+                  </Link>{' '}
+                  to see each failing measurement and fix it before filing.
+                </>
+              ) : warningChecks.length > 0 || recheckSummary?.assessment_complete === false ? (
+                <>
+                  No failing rule was reported, but some checks still need site verification or complete occupancy
+                  inputs. Review them in{' '}
+                  <Link
+                    to={`/planner/projects/${projectId}/compliance`}
+                    className="rounded font-semibold text-venflo-blue underline decoration-venflo-blue/40 underline-offset-2 hover:decoration-venflo-blue focus:outline-none focus-visible:ring-2 focus-visible:ring-venflo-blue"
+                  >
+                    Constraint Analysis
+                  </Link>{' '}
+                  before submitting.
+                </>
+              ) : (
+                <>All evaluated rules pass. Continue with the submission checklist in Compliance Guidelines.</>
+              )}
+            </p>
+          </div>
+        ) : (
+          <p className="mt-3 rounded-lg border border-venflo-border bg-venflo-bg px-3.5 py-3 text-[12px] text-venflo-text-soft">
+            {project?.Proj_Name || 'This project'} has not been checked on this page yet. Recheck it to see which
+            rules pass and which still need attention.
+          </p>
+        )}
+      </section>
 
       <div className="space-y-3.5">
         <div className="flex items-start gap-2">

@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     DEMO_USER_PASSWORD: str = "password123"
     GCS_BUCKET: str = "venflo-storage"
     GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-3.7-flash"
     GEMINI_DAILY_REQUEST_LIMIT: int | None = None
     GEMINI_MONTHLY_TOKEN_LIMIT: int | None = None
     OPENAI_API_KEY: str = ""

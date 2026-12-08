@@ -1545,6 +1545,7 @@ export default function ConstraintAnalysis() {
         <ComplianceChat
           projectId={id}
           open={chatOpen}
+          locked={isFree}
           onToggle={() => setChatOpen((value) => !value)}
           maximized={chatMax}
           onToggleMaximize={() => setChatMax((value) => !value)}

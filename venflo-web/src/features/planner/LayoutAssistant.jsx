@@ -18,6 +18,7 @@ import { Link } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { assistantChatAsync, assistantUndoAsync } from '../../store/projectSlice';
 import { setPickMode } from '../../store/assistantSlice';
+import { assistantApi } from '../../api/endpoints';
 import { getCachedAiConversation, setCachedAiConversation } from '../canvas/editorCache';
 
 const HISTORY_SENT = 8;
@@ -149,6 +150,7 @@ export default function LayoutAssistant({
   const [applying, setApplying] = useState(null);
   const [undoing, setUndoing] = useState(null);
   const [previous, setPrevious] = useState(() => getCachedAiConversation(projectId)?.previous || null);
+  const [followUps, setFollowUps] = useState([]);
 
   const scrollRef = useRef(null);
   const inputRef = useRef(null);
@@ -197,9 +199,9 @@ export default function LayoutAssistant({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
 
-  // Hydrate from backend session if context resolved after initial mount and local messages are empty
+  // Hydrate from backend session if context resolved after initial mount and server has newer history
   useEffect(() => {
-    if (messages.length === 0 && initialSession?.messages?.length > 0) {
+    if (initialSession?.messages?.length > messages.length) {
       const hydrated = normalizeServerMessages(initialSession.messages, currentLayoutRevision);
       setMessages(hydrated);
       const pending = [...hydrated].reverse().find((m) => m.preview && m.previewStatus === 'pending');
@@ -281,6 +283,10 @@ export default function LayoutAssistant({
         ...(selectedPlacementId != null ? { selected_placement_id: selectedPlacementId } : {}),
       })).unwrap();
 
+      if (Array.isArray(res.follow_ups)) {
+        setFollowUps(res.follow_ups);
+      }
+
       if (res.changed && res.preview !== false) {
         // Layout-changing proposal: render preview card and notify canvas
         const assistantMsgId = `a${Date.now()}`;
@@ -333,7 +339,11 @@ export default function LayoutAssistant({
         const appliedDiff = activePending?.previewData?.diff || res.diff || {
           additions: [], moves: [], removals: [],
         };
-        if (onPreview) onPreview(null);
+        if (Array.isArray(res.follow_ups)) {
+        setFollowUps(res.follow_ups);
+      }
+
+      if (onPreview) onPreview(null);
         if (focus && onClearFocus) onClearFocus();
         setPrevious(res.intent || null);
 
@@ -489,6 +499,10 @@ export default function LayoutAssistant({
         return;
       }
 
+      if (Array.isArray(res.follow_ups)) {
+        setFollowUps(res.follow_ups);
+      }
+
       if (onPreview) onPreview(null);
       if (focus && onClearFocus) onClearFocus();
       setPrevious(res.intent || null);
@@ -591,6 +605,26 @@ export default function LayoutAssistant({
           )}
         </div>
         <div className="flex items-center gap-1.5">
+          {!locked && messages.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setMessages([]);
+                setPrevious(null);
+                setFollowUps([]);
+                if (onPreview) onPreview(null);
+                if (projectId) {
+                  setCachedAiConversation(projectId, { messages: [], previous: null });
+                  assistantApi.resetSession?.(projectId)?.catch?.(() => {});
+                }
+              }}
+              title="Start a fresh conversation"
+              aria-label="New chat"
+              className="text-[10.5px] font-semibold px-2 py-1 rounded-md text-venflo-text-soft hover:text-venflo-blue hover:bg-venflo-navy-tint transition-colors"
+            >
+              New chat
+            </button>
+          )}
           {!compact && <span
             className={`text-[9.5px] font-bold px-2 py-1 rounded-full whitespace-nowrap ${
               aiParsing ? 'bg-venflo-navy-tint text-venflo-blue' : 'bg-venflo-gray-100 text-venflo-text-soft'
@@ -982,10 +1016,12 @@ export default function LayoutAssistant({
                   { label: 'Move clear of exit', prompt: 'move this away from the exit' },
                   { label: 'Delete selected', prompt: 'remove this' },
                 ]
-              : [
-                  { label: 'Organize assets', prompt: 'organize the current assets properly' },
-                  { label: 'Fix violations', prompt: 'fix all compliance violations' },
-                ]
+              : followUps.length > 0
+                ? followUps.slice(0, 3).map((prompt) => ({ label: prompt, prompt }))
+                : [
+                    { label: 'Organize assets', prompt: 'organize the current assets properly' },
+                    { label: 'Fix violations', prompt: 'fix all compliance violations' },
+                  ]
             ).map((chip) => (
               <button
                 key={chip.label}

@@ -14,6 +14,7 @@ interface ChatTurn {
   content: string;
   citations?: NlpQueryCitation[];
   measurements?: string[];
+  followUps?: string[];
 }
 
 export default function ComplianceChat({ projectId, onOpenCitation, variant = 'card', panelOpen, queuedQuestion, onQueuedQuestionSent }: {
@@ -87,6 +88,7 @@ export default function ComplianceChat({ projectId, onOpenCitation, variant = 'c
       setTurns((prev) => [...prev, {
         role: 'assistant', content: result.response,
         citations: result.citations, measurements: result.checked_measurements,
+        followUps: result.follow_ups ?? [],
       }]);
       if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(result.response);
     } catch (err) {
@@ -111,7 +113,10 @@ export default function ComplianceChat({ projectId, onOpenCitation, variant = 'c
     transcriptRef.current?.scrollTo({ y: 0, animated: false });
   }, [panel, panelOpen, turns.length, busy, error]);
 
-  const suggestions = turns.length ? chatFollowUps(turns.at(-2)?.content ?? '') : CHAT_SUGGESTIONS;
+  const latestFollowUps = turns.at(-1)?.followUps;
+  const suggestions = turns.length
+    ? (latestFollowUps && latestFollowUps.length > 0 ? latestFollowUps : chatFollowUps(turns.at(-2)?.content ?? ''))
+    : CHAT_SUGGESTIONS;
 
   const intro = (
     <AppText tone="soft" className="mb-3 text-[12px] leading-relaxed">

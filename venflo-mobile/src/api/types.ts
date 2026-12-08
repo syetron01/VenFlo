@@ -178,6 +178,7 @@ export interface PlacementOut {
   AsstP_Width?: number | null;
   AsstP_Height?: number | null;
   AsstP_Label?: string | null;
+  AsstP_Config?: { chairs?: number; headChairs?: boolean } | null;
 }
 
 export interface FireCodeRuleOut {
@@ -330,6 +331,7 @@ export interface NlpQueryResult {
   answer_source?: 'rules' | 'gemini' | string;
   citations?: NlpQueryCitation[];
   checked_measurements?: string[];
+  follow_ups?: string[];
 }
 
 export interface SimulationRunOut {
@@ -440,6 +442,8 @@ export interface SimulationLayout {
     x: number; y: number; w: number; h: number; rotation?: number;
     label?: string; name?: string; color?: string | null;
     artwork_key?: string | null; artwork_image?: string | null;
+    config?: { chairs?: number; headChairs?: boolean } | null;
+    seats?: number | null;
   }[];
 }
 
@@ -716,6 +720,7 @@ export interface ShareBriefExit {
 export interface ShareBriefPlacement {
   asset_id?: number;
   artwork_key?: string | null;
+  config?: { chairs?: number; headChairs?: boolean } | null;
   id: number;
   x: number;
   y: number;
@@ -893,12 +898,30 @@ export interface PaymentTransactionOut {
   Pay_CreatedAt?: string | null;
 }
 
+export interface BillingQuotaItem {
+  key: string;
+  label: string;
+  unit: string;
+  used: number;
+  limit: number;
+  remaining: number;
+}
+
+export interface BillingUsageSummary {
+  period_start: string;
+  resets_at: string;
+  reset_label: string;
+  quotas: Record<string, BillingQuotaItem>;
+  items: BillingQuotaItem[];
+}
+
 export interface BillingStatusResponse {
   tier: 'free' | 'premium' | string;
   provider: string;
   sandbox: boolean;
   subscription: SubscriptionOut | null;
   transactions: PaymentTransactionOut[];
+  usage?: BillingUsageSummary;
 }
 
 export interface CheckoutCreateRequest {

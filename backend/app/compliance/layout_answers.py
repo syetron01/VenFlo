@@ -48,6 +48,9 @@ def layout_fact_reply(query, inputs):
         for p in selected[:8]:
             label = p.get("label") or p.get("name") or "Asset"
             detail = f"{label}: {float(p['w']):g} × {float(p['h']):g} m" if dimensions else label
+            cfg = p.get("config")
+            if isinstance(cfg, dict) and cfg.get("chairs") is not None:
+                detail += f" ({int(cfg['chairs'])} chairs)"
             if location:
                 detail += f" at x={float(p['x']):g}, y={float(p['y']):g} m from the venue's top-left corner"
             details.append(detail)

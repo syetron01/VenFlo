@@ -1302,6 +1302,7 @@ class TestConversationalEventAssistant:
 
         class FakeUser:
             User_ID = 1
+            User_Type = "admin"
 
         project = FakeProject()
         user = FakeUser()
@@ -1347,10 +1348,12 @@ class TestConversationalEventAssistant:
             req = AssistantChatRequest(message=msg, preview=preview, screen="layout")
             return asyncio.run(router.assistant_chat(proj_id, req, current_user=user, db=fake_db))
 
-        # 1. Greeting
+        # 1. Greeting (live project-aware)
         r1 = send("Hello")
-        assert r1["reply"] == "Hi! What are you planning for the venue?"
+        assert r1["reply"].startswith("Hi!")
+        assert "20 × 15 m" in r1["reply"]
         assert r1["changed"] is False
+        assert isinstance(r1.get("follow_ups"), list) and len(r1["follow_ups"]) >= 1
         assert len(fake_db.committed) == 0
 
         # 2. Broad request
@@ -1793,6 +1796,289 @@ class TestPowerEditorCapabilities:
         assert _detect_unavailable_assets(prompt, live_assets) == []
         # An unavailable noun in the same message is still detected.
         assert _detect_unavailable_assets('add 1 "Round Table (8 seater)" and 1 projector', live_assets) == ["projector"]
+
+    def test_live_library_asset_matches_flexible_punctuation_and_plurals(self):
+        from app.assistant.conversation import _detect_unavailable_assets
+        from app.assistant.intent import coerce, parse_requests, resolve_asset
+
+        live_assets = {
+            "Round Table (8-seater)": object(),
+            "Rectangular Table (10-seater)": object(),
+        }
+        for prompt in (
+            "add 1 round table (8 seater)",
+            "add 2 round tables (8-seater)",
+            "add 1 round table 8 seater",
+        ):
+            assert resolve_asset(prompt, assets_by_name=live_assets) == "Round Table (8-seater)"
+            cmds = parse_requests(prompt, assets_by_name=live_assets)
+            assert len(cmds) == 1
+            assert cmds[0]["action"] == "add"
+            assert cmds[0]["asset"] == "Round Table (8-seater)"
+            assert _detect_unavailable_assets(prompt, live_assets) == []
+
+        coerced = coerce(
+            {"action": "add", "asset": "Round Table (8-seater)", "count": 1, "location": {"kind": "anywhere"}},
+            parse_command(""),
+            assets_by_name=live_assets,
+        )
+        assert coerced["asset"] == "Round Table (8-seater)"
+
+    def test_dynamic_seating_capacity_for_custom_seater_tables(self):
+        from app.assistant.intent import seats_for_asset
+
+        assert seats_for_asset("Round Table (8-seater)") == 8
+        assert seats_for_asset("Rectangular Table (10-seater)") == 10
+        assert seats_for_asset("Round Table (6-seater)") == 6
+        assert seats_for_asset("Buffet Station") == 0
+
+        room = inputs([
+            {"id": 1, "name": "Round Table (8-seater)", "label": "Table 1", "x": 4, "y": 4, "w": 1.8, "h": 1.8, "category": "Furniture & Seating"},
+            {"id": 2, "name": "Rectangular Table (10-seater)", "label": "Table 2", "x": 8, "y": 4, "w": 2.6, "h": 1.0, "category": "Furniture & Seating"},
+        ])
+        seating = executor.seating(room)
+        assert seating["seats_placed"] == 18
+
+    def test_compliance_numeric_guard_allows_normalized_decimals_counts_and_lists(self):
+        from app.compliance.router import _compliance_numbers_grounded
+
+        facts = {
+            "layout": {"width_m": 20.0, "height_m": 15.0},
+            "applicable_fire_code_rules": [{"threshold": 1.50}],
+        }
+        room_inputs = {
+            "doors": [
+                {"wall": "bottom", "type": "entrance", "width": 1.2},
+                {"wall": "top", "type": "exit", "width": 0.91},
+                {"wall": "left", "type": "exit", "width": 0.91},
+            ],
+            "windows": [],
+            "columns": [],
+            "placements": [{"name": "Round Table (8-seater)"}] * 4,
+        }
+        summary = {"checks": [{"status": "fail"}, {"status": "pass"}]}
+        reply = (
+            "1. Your layout has 2 exits and 4 tables.\n"
+            "2. The recommended clearance buffer is 1.5 m under RA 9514 (2019)."
+        )
+        assert _compliance_numbers_grounded(reply, facts, room_inputs, [{"Vltn_Severity": "critical"}], summary) is True
+        # Fabricated measurement must still be rejected.
+        assert _compliance_numbers_grounded("Keep at least 4.75 m around the stage.", facts, room_inputs, [], summary) is False
+
+    def test_compliance_follow_ups_reflect_live_failures_and_language(self):
+        from app.compliance.router import _compliance_follow_ups
+
+        failing_summary = {
+            "checks": [
+                {"metric": "Aisle_Width_Min", "title": "Aisle Width", "status": "fail"},
+                {"metric": "Exit_Clearance_Min", "title": "Exit Clearance", "status": "fail"},
+            ]
+        }
+        fups_en = _compliance_follow_ups("Why is aisle failing?", "Aisle_Width_Min", failing_summary, [], {"doors": []})
+        assert any("fix" in f.lower() for f in fups_en)
+        assert any("exit clearance" in f.lower() for f in fups_en)
+
+        fups_tl = _compliance_follow_ups("Bakit bagsak ang lapad ng daanan?", "Aisle_Width_Min", failing_summary, [], {"doors": []})
+        assert any("paano" in f.lower() or "bakit" in f.lower() for f in fups_tl)
+
+    def test_greeting_skips_llm_calls(self, monkeypatch):
+        import asyncio
+        from app.assistant import llm, router
+        from app.schemas import AssistantChatRequest
+
+        harness_router, fake_db, user, proj_id = TestConversationalEventAssistant()._setup_router_harness(monkeypatch, proj_id=95)
+        called = []
+
+        async def spy_llm(*args, **kwargs):
+            called.append(True)
+            return None
+
+        monkeypatch.setattr(llm, "interpret_turn", spy_llm)
+        monkeypatch.setattr(llm, "parse_intent", spy_llm)
+
+        res = asyncio.run(
+            harness_router.assistant_chat(
+                proj_id,
+                AssistantChatRequest(message="Hello", preview=True, screen="layout"),
+                current_user=user,
+                db=fake_db,
+            )
+        )
+        assert res["reply"].startswith("Hi!")
+        assert called == []
+
+    def test_dynamic_assets_context_seating_add_and_configure(self):
+        from app.assistant.router import _model_context
+        from app.compliance.router import _compliance_numbers_grounded, compliance_project_answer_facts
+        from types import SimpleNamespace
+
+        dyn_assets = {
+            **ASSETS,
+            "Dynamic Round Table": (90, 1.8, 1.8, "Dynamic Assets"),
+            "Dynamic Rectangular Table": (91, 2.4, 1.0, "Dynamic Assets"),
+        }
+        # 1. Add dynamic asset with explicit chair count
+        cmds = parse_requests("add 2 dynamic round tables with 8 chairs", assets_by_name=dyn_assets)
+        assert len(cmds) == 1
+        assert cmds[0]["action"] == "add"
+        assert cmds[0]["asset"] == "Dynamic Round Table"
+        assert cmds[0]["chairs"] == 8
+
+        room = inputs([])
+        plan = executor.plan_command(cmds[0], room, dyn_assets)
+        assert len(plan["ops"]) == 2
+        assert all(op.get("config") == {"chairs": 8, "headChairs": False} for op in plan["ops"])
+        assert "16 more seats" in plan["message"]
+
+        # 1b. "an oval table with 3 seaters" -> 1 table with 3 chairs (NOT 3 tables)
+        #     and follow-up "instead of 3 seats, make it 6" -> configure 6 chairs (NOT Folding Chair)
+        from app.assistant.conversation import _detect_unavailable_assets
+        oval_assets = {**ASSETS, "Oval Table": (92, 2.2, 1.2, "Dynamic Assets")}
+        oval_cmds = parse_requests("can you add an oval table with 3 seaters?", assets_by_name=oval_assets)
+        assert len(oval_cmds) == 1
+        assert oval_cmds[0]["action"] == "add"
+        assert oval_cmds[0]["asset"] == "Oval Table"
+        assert oval_cmds[0]["count"] == 1
+        assert oval_cmds[0]["chairs"] == 3
+        oval_plan = executor.plan_command(oval_cmds[0], room, oval_assets)
+        assert len(oval_plan["ops"]) == 1
+        assert oval_plan["ops"][0]["config"] == {"chairs": 3, "headChairs": False}
+        assert "3 more seats" in oval_plan["message"]
+
+        rev_prompt = "instead of 3 seats, make it 6"
+        assert _detect_unavailable_assets(rev_prompt, oval_assets) == []
+        rev_cmds = parse_requests(rev_prompt, assets_by_name=oval_assets)
+        assert len(rev_cmds) == 1
+        assert rev_cmds[0]["action"] == "configure"
+        assert rev_cmds[0]["chairs"] == 6
+        assert rev_cmds[0]["asset"] is None
+
+        # 2. Placed dynamic assets report chairs in seating(), facts(), and _model_context()
+        placed_room = inputs([
+            {
+                "id": 501,
+                "name": "Dynamic Round Table",
+                "label": "Table 1",
+                "x": 5.0,
+                "y": 5.0,
+                "w": 1.8,
+                "h": 1.8,
+                "category": "Dynamic Assets",
+                "artwork_key": "dynamic-round-table",
+                "rotation": 0,
+                "config": {"chairs": 8, "headChairs": False},
+            },
+            {
+                "id": 502,
+                "name": "Dynamic Rectangular Table",
+                "label": "Table 2",
+                "x": 9.0,
+                "y": 5.0,
+                "w": 2.4,
+                "h": 1.0,
+                "category": "Dynamic Assets",
+                "artwork_key": "dynamic-rectangular-table",
+                "rotation": 0,
+                "config": {"chairs": 10, "headChairs": True},
+            },
+        ])
+        assert executor.seating(placed_room)["seats_placed"] == 18
+        facts = executor.facts(placed_room, SIM_SUMMARY)
+        assert facts["seats_placed"] == 18
+        assert len(facts["dynamic_placements"]) == 2
+        assert facts["dynamic_placements"][0]["chairs"] == 8
+        assert facts["dynamic_placements"][1]["head_chairs"] is True
+
+        ctx = _model_context(placed_room, SIM_SUMMARY, None, True, "layout", assets=dyn_assets)
+        assert len(ctx["dynamic_library_assets"]) == 2
+        assert ctx["placed_items"][0]["chairs"] == 8
+        assert ctx["placed_items"][1]["head_chairs"] is True
+
+        # 3. Configure existing dynamic asset chairs
+        cfg_cmds = parse_requests("set Table 1 to 12 chairs", assets_by_name=dyn_assets)
+        assert cfg_cmds[0]["action"] == "configure"
+        assert cfg_cmds[0]["chairs"] == 12
+        cfg_plan = executor.plan_command(cfg_cmds[0], placed_room, dyn_assets)
+        assert cfg_plan["ops"] == [{"kind": "configure_placement", "placement_id": 501, "config": {"chairs": 12, "headChairs": False}}]
+
+        # 4. Compliance facts & numeric guard include dynamic configured chairs
+        #    and safely handle dynamic placements with config=None
+        placed_room_with_null_cfg = {
+            **placed_room,
+            "placements": [
+                *placed_room["placements"],
+                {
+                    "id": 503,
+                    "name": "Oval Table",
+                    "label": "Oval 1",
+                    "x": 12.0,
+                    "y": 5.0,
+                    "w": 2.2,
+                    "h": 1.2,
+                    "category": "Dynamic Assets",
+                    "artwork_key": "dynamic-oval-table",
+                    "rotation": 0,
+                    "config": None,
+                },
+            ],
+        }
+        comp_facts = compliance_project_answer_facts(
+            {**placed_room_with_null_cfg, "rules": {}, "project": SimpleNamespace(Proj_Name="P", Proj_VenueName="V", Proj_OccupancyClass="A-1")},
+            [],
+            SIM_SUMMARY,
+            [],
+            "how many chairs?",
+        )
+        assert comp_facts["layout"]["total_configured_chairs"] == 18
+        assert comp_facts["layout"]["placements"][0]["configured_chairs"] == 8
+        assert comp_facts["layout"]["placements"][2]["is_dynamic"] is True
+        assert comp_facts["layout"]["placements"][2]["configured_chairs"] == 0
+        assert _compliance_numbers_grounded(
+            "Table 1 has 8 chairs and Table 2 has 10 chairs (18 chairs total).",
+            comp_facts,
+            placed_room,
+            [],
+            SIM_SUMMARY,
+        ) is True
+
+    def test_generate_layout_vague_setup_requests(self):
+        # Vague setup requests without a named asset map to `generate`
+        cmd = parse_command("set the room up for 120 guests")
+        assert cmd["action"] == "generate"
+        assert cmd["guests"] == 120
+
+        # Bare number after a generate headcount prompt continues `generate`
+        follow = parse_command("150", previous={"action": "generate"})
+        assert follow["action"] == "generate"
+        assert follow["guests"] == 150
+
+        # Empty room with occupancy -> rearrange op + opener
+        empty_room = inputs([])
+        plan = executor.plan_command(parse_command("set the room up"), empty_room, ASSETS)
+        assert plan["ops"] and plan["ops"][0]["kind"] == "rearrange"
+        assert "Setting the room up" in plan.get("opener", "")
+
+        # Empty room with no occupancy and no guests -> asks for headcount
+        no_occ_room = {**inputs([]), "occupancy": 0}
+        ask_plan = executor.plan_command(parse_command("set the room up"), no_occ_room, ASSETS)
+        assert ask_plan["ops"] == []
+        assert ask_plan["needs"] == "plan_headcount"
+
+        # Populated room -> refuses to silently wipe existing furniture
+        pop_room = inputs([
+            {"id": 1, "name": "Round Table (6-seater)", "label": "Table 1", "x": 5, "y": 5, "w": 1.5, "h": 1.5, "category": "Furniture & Seating"}
+        ])
+        guard_plan = executor.plan_command(parse_command("set the room up"), pop_room, ASSETS)
+        assert guard_plan["ops"] == []
+        assert guard_plan["needs"] == "confirm_replace"
+
+        # Model cannot widen a specific add into `generate`
+        kept = coerce(
+            {"action": "generate", "asset": None, "location": {"kind": "anywhere"}},
+            parse_command("add 4 tables"),
+        )
+        assert kept["action"] == "add"
+        assert kept["asset"] == "Round Table (6-seater)"
 
 
 

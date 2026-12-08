@@ -73,6 +73,78 @@ SEATS = {
 
 SEATING = tuple(SEATS)
 
+DYNAMIC_ASSET_SPECS = {
+    "dynamic-round-table": {"kind": "round", "default_chairs": 0, "max_chairs": 16, "supports_head_chairs": False},
+    "dynamic-rectangular-table": {"kind": "rect", "default_chairs": 0, "max_chairs": 20, "supports_head_chairs": True},
+    "dynamic-square-table": {"kind": "square", "default_chairs": 0, "max_chairs": 8, "supports_head_chairs": False},
+    "dynamic-oval-table": {"kind": "oval", "default_chairs": 0, "max_chairs": 16, "supports_head_chairs": False},
+}
+
+
+def dynamic_spec_for_asset(name=None, category=None, artwork_key=None):
+    """Return dynamic asset spec dict if this asset is a configurable Dynamic Asset, else None."""
+    key = (artwork_key or "").strip().lower()
+    if key in DYNAMIC_ASSET_SPECS:
+        return DYNAMIC_ASSET_SPECS[key]
+    low = (name or "").strip().lower()
+    if category == "Dynamic Assets" or "dynamic" in low:
+        if "rectangular" in low or "rect" in low:
+            return DYNAMIC_ASSET_SPECS["dynamic-rectangular-table"]
+        if "square" in low:
+            return DYNAMIC_ASSET_SPECS["dynamic-square-table"]
+        if "oval" in low:
+            return DYNAMIC_ASSET_SPECS["dynamic-oval-table"]
+        if "round" in low or "table" in low:
+            return DYNAMIC_ASSET_SPECS["dynamic-round-table"]
+    return None
+
+
+def normalize_dynamic_config(config, name=None, category=None, artwork_key=None):
+    """Normalize a dynamic placement config dict (`chairs`, `headChairs`) within spec bounds."""
+    spec = dynamic_spec_for_asset(name=name, category=category, artwork_key=artwork_key)
+    if not spec:
+        return None
+    raw = config if isinstance(config, dict) else {}
+    try:
+        chairs = int(raw.get("chairs", spec["default_chairs"]))
+    except (TypeError, ValueError):
+        chairs = spec["default_chairs"]
+    chairs = max(0, min(spec["max_chairs"], chairs))
+    head_chairs = bool(raw.get("headChairs") or raw.get("head_chairs")) if spec["supports_head_chairs"] else False
+    return {"chairs": chairs, "headChairs": head_chairs}
+
+
+def seats_for_asset(name):
+    """Seat capacity for a library asset, inferring from '<N>-seater' for custom items."""
+    if not name:
+        return 0
+    if name in SEATS:
+        return SEATS[name]
+    m = re.search(r"\b(\d{1,2})[\s-]?seater\b", str(name), re.I)
+    if m:
+        return max(1, int(m.group(1)))
+    low = str(name).lower()
+    if "chair" in low or "stool" in low:
+        return 1
+    if "sofa" in low or "couch" in low:
+        return 3
+    if "cocktail" in low and "table" in low:
+        return 4
+    return 0
+
+
+def seats_for_placement(placement):
+    """Seat capacity for a placed asset, honoring dynamic `config.chairs` when present."""
+    if not isinstance(placement, dict):
+        return 0
+    cfg = placement.get("config")
+    if isinstance(cfg, dict) and cfg.get("chairs") is not None:
+        try:
+            return max(0, int(cfg["chairs"]))
+        except (TypeError, ValueError):
+            pass
+    return seats_for_asset(placement.get("name", ""))
+
 # Ordered longest-intent-first: "high table" must resolve before "table", and
 # "exit sign" before the generic signage catch. First match wins.
 ASSET_ALIASES = (
@@ -96,7 +168,8 @@ ASSET_NAMES = tuple(dict.fromkeys(name for _, name in ASSET_ALIASES))
 
 ACTIONS = (
     "add", "remove", "move", "rotate", "resize", "rename", "duplicate", "replace",
-    "clear", "rearrange", "set_room", "edit_room", "fix_violations", "ask", "unknown",
+    "configure", "clear", "rearrange", "generate", "set_room", "edit_room",
+    "fix_violations", "ask", "unknown",
 )
 
 WALLS = ("top", "bottom", "left", "right")
@@ -173,12 +246,27 @@ _RESIZE = (
 )
 _RENAME = r"\b(?:rename|relabel|label)\b"
 _DUPLICATE = r"\b(?:duplicate|clone|copy)\b"
+_CONFIGURE = (
+    r"\b(?:set|change|update|configure|adjust|make)\b.*\b(?:chairs?|seaters?|seats?|head\s*chairs?)\b"
+    r"|\b(?:chairs?|seaters?|seats?|head\s*chairs?)\b.*\b(?:make\s+(?:it|that)|change\s+(?:it|that)|set\s+(?:it|that)|to\s+\d+)\b"
+    r"|\b(?:add|include|put|enable|remove|disable)\s+(?:\d+\s+)?(?:head\s*chairs?|chairs?)\s+(?:on|to|for|in)\b"
+)
 _REPLACE = r"\b(?:replace|swap|switch|convert)\b.*\b(?:with|to|for|into)\b"
 _REMOVE = r"\b(?:remove|delete|take out|take away|get rid of|drop|clear|tanggalin|alisin|burahin)\b"
 _MOVE = r"\b(?:move|relocate|shift|reposition|re-?place|slide|push|nudge|align|ilipat|lipat)\b"
 _ADD = r"\b(?:add|place|put|insert|set up|include|need|want|give me|more|another|fill|" \
        r"seat|sit|accommodate|magdagdag|dagdag|lagay|ilagay)\b"
 _QUESTION = r"^(?:how|what|why|where|when|which|who|is|are|can|could|does|do|should|will|would|am|any|ano|bakit|paano|saan|ilan)\b"
+
+_SETUP = re.compile(
+    r"\b(?:set|fill)\b(?:\s+up)?\s+"
+    r"(?:it|this|these|things|everything|the\s+room|the\s+hall|the\s+ballroom|"
+    r"the\s+venue|the\s+space|the\s+floor|our\s+room|my\s+room)\b(?:\s+up)?"
+    r"|\b(?:furnish|prepare)\b[^.;]{0,30}\b(?:room|hall|ballroom|venue|space|floor)\b"
+    r"|\b(?:set|prepare|plan)\b[^.;]{0,20}\bfor\s+(?:a|an|the)\s+"
+    r"(?:gathering|event|function|party|reception|conference|convention|"
+    r"expo|exhibition|trade\s*show|seminar|assembly)\b"
+)
 
 # ------------------------------------------------------------ room definition
 
@@ -346,11 +434,30 @@ def _subject(text):
     return _VERB_LEAD.sub("", head.strip()).strip()
 
 
+def live_asset_regex(name):
+    """Build a word-bounded regex matching a library asset name with flexible separators/plurals.
+
+    Allows spaces/hyphens/parentheses differences (e.g. "Round Table (8-seater)"
+    matches "round table (8 seater)" or "round tables 8-seater").
+    """
+    tokens = re.findall(r"[a-z0-9]+", (name or "").lower())
+    if not tokens:
+        return None
+    parts = [
+        f"{re.escape(tok)}s?" if (tok.isalpha() and len(tok) >= 3 and not tok.endswith("s")) else re.escape(tok)
+        for tok in tokens
+    ]
+    body = r"[\s\-_()]+".join(parts)
+    if (name or "").rstrip().endswith(")"):
+        body += r"(?:\s*\))?"
+    return rf"(?<!\w){body}(?!\w)"
+
+
 def resolve_asset(text, assets_by_name=None):
     """Library asset name a phrase refers to, or None.
 
     Matches live `assets_by_name` keys (exact case-insensitive, then longest
-    word-bounded substring) before falling back to hardcoded `ASSET_ALIASES`.
+    flexible word-bounded match) before falling back to hardcoded `ASSET_ALIASES`.
     """
     lower = (text or "").strip().lower()
     if assets_by_name and lower:
@@ -358,7 +465,10 @@ def resolve_asset(text, assets_by_name=None):
             if name and name.lower() == lower:
                 return name
         for name in sorted(assets_by_name, key=lambda n: len(n or ""), reverse=True):
-            if name and re.search(rf"(?<!\w){re.escape(name.lower())}(?!\w)", lower):
+            if not name:
+                continue
+            pattern = live_asset_regex(name)
+            if pattern and re.search(pattern, lower):
                 return name
     for pattern, name in ASSET_ALIASES:
         if re.search(pattern, lower):
@@ -512,6 +622,42 @@ def _parse_rename(raw_original):
     return None, None
 
 
+_CHAIR_QUALIFIER = re.compile(
+    r"\(\s*\d{1,2}[\s-]?(?:chairs?|seaters?|seats?)\s*\)"
+    r"|\b(?:with|of|to|for|at|have|set(?:\s+to)?)\s+\d{1,2}[\s-]?(?:chairs?|seaters?|seats?)\b"
+    r"|\b\d{1,2}[\s-]?seaters?\b"
+)
+
+
+def _parse_chairs(raw):
+    """Extract dynamic chair count and optional headChairs flag from a command."""
+    chairs = None
+    m_rev = None
+    if re.search(r"\b(?:chairs?|seaters?|seats?)\b", raw):
+        m_rev = re.search(
+            r"\b(?:make\s+(?:it|that)|change\s+(?:it|that)\s+to|set\s+(?:it|that)\s+to|instead\s+use)\s+(\d{1,2})\b",
+            raw,
+        )
+    if m_rev:
+        val = int(m_rev.group(1))
+        if 0 <= val <= 20:
+            chairs = val
+    else:
+        m = re.search(r"\b(?:with|to|for|at|have|set(?:\s+to)?)\s+(\d{1,2})[\s-]?(?:chairs?|seaters?|seats?)\b", raw)
+        if not m:
+            m = re.search(r"\b(\d{1,2})[\s-]?(?:chairs?|seaters?|seats?)\b", raw)
+        if m:
+            val = int(m.group(1))
+            if 0 <= val <= 20:
+                chairs = val
+    head_chairs = None
+    if re.search(r"\b(?:with|add|enable|include)\s+head\s*chairs?\b", raw):
+        head_chairs = True
+    elif re.search(r"\b(?:no|without|remove|disable)\s+head\s*chairs?\b", raw):
+        head_chairs = False
+    return chairs, head_chairs
+
+
 def _parse_replace_assets(raw, assets_by_name=None):
     """Extract (source_asset, target_asset) from 'replace X with Y'."""
     m = re.search(r"\b(?:replace|swap|switch|convert)\s+(.+?)\s+(?:with|to|for|into)\s+(.+)$", raw)
@@ -654,9 +800,10 @@ def parse_command(text, focus=None, previous=None, assets_by_name=None):
         assets_by_name=assets_by_name,
     )
     guests = _guests(raw)
-    # A stated headcount is not a quantity of furniture: "seat 150 guests" asks
-    # for as many tables as that needs, not for 150 tables.
-    requested = None if guests else _count(subject)
+    # A stated headcount or chair/seater qualifier is not a quantity of tables:
+    # "add an oval table with 3 seaters" asks for 1 table with 3 chairs, not 3 tables.
+    count_subject = _CHAIR_QUALIFIER.sub(" ", subject)
+    requested = None if guests else _count(count_subject)
     count = min(requested, MAX_PER_TURN) if requested else None
     location = parse_location(raw, focus, assets_by_name=assets_by_name)
     issue = _parse_issue(raw, location)
@@ -672,6 +819,7 @@ def parse_command(text, focus=None, previous=None, assets_by_name=None):
     new_label = None
     target_asset = None
     offset = None
+    chairs, head_chairs = _parse_chairs(raw)
 
     if re.search(_FIX_VIOLATIONS, raw):
         action = "fix_violations"
@@ -687,6 +835,8 @@ def parse_command(text, focus=None, previous=None, assets_by_name=None):
         # furniture with no asset named. Behind `asset`, so "add a rectangular
         # table to the 20 by 15 room" still adds a table.
         action = "set_room"
+    elif re.search(_SETUP, raw) and not asset:
+        action = "generate"
     elif re.search(_REPLACE, raw) and not _ROOM_WORD.search(raw):
         action = "replace"
         src_a, dst_a = _parse_replace_assets(raw, assets_by_name=assets_by_name)
@@ -704,6 +854,12 @@ def parse_command(text, focus=None, previous=None, assets_by_name=None):
     elif re.search(_ROTATE, raw):
         action = "rotate"
         angle = _parse_angle(raw)
+    elif re.search(_CONFIGURE, raw) and (chairs is not None or head_chairs is not None):
+        action = "configure"
+        if asset == "Folding Chair" and not re.search(r"\bfolding\s+chairs?\b", raw):
+            asset = None
+        count = None
+        requested = None
     elif re.search(_DUPLICATE, raw):
         action = "duplicate"
     elif (re.search(_RESIZE, raw) or (_DIMENSIONS.search(raw) and re.search(r"\b(?:make|set|change)\b", raw))) and not _ROOM_WORD.search(raw):
@@ -732,6 +888,20 @@ def parse_command(text, focus=None, previous=None, assets_by_name=None):
     # and the router says what it needs instead.
     if action in ("add", "remove", "move") and not asset and not issue and _OPENING_SUBJECT.search(subject):
         action = "unknown"
+
+    # The assistant asked how many guests the setup is for and the planner
+    # answered with just that. After that question a bare number is the answer
+    # to it, not a command of its own.
+    if action == "unknown" and previous and previous.get("action") == "generate":
+        if guests:
+            action = "generate"
+            count = requested = None
+        else:
+            bare = re.fullmatch(r"\d{1,4}", raw)
+            if bare and 1 <= int(bare.group(0)) <= 5000:
+                guests = int(bare.group(0))
+                action = "generate"
+                count = requested = None
 
     # "Seat the remaining 90 guests" names a headcount, not a piece of
     # furniture. Banquet rounds are the seating unit the solver plans in
@@ -796,6 +966,8 @@ def parse_command(text, focus=None, previous=None, assets_by_name=None):
         "target_asset": target_asset,
         "offset": offset,
         "edit_room": edit_room if action == "edit_room" else None,
+        "chairs": chairs,
+        "head_chairs": head_chairs,
     }
 
 
@@ -879,7 +1051,7 @@ def parse_requests(text, focus=None, previous=None, assets_by_name=None):
     return out
 
 
-def coerce_all(candidates, fallbacks):
+def coerce_all(candidates, fallbacks, assets_by_name=None):
     """Validate a model-proposed list of commands against the grammar.
 
     Paired with the deterministic reading by position, so a model command that
@@ -894,7 +1066,8 @@ def coerce_all(candidates, fallbacks):
     neutral = parse_command("")
     out = []
     for i, candidate in enumerate(candidates[:MAX_COMMANDS]):
-        out.append(coerce(candidate, fallbacks[i] if i < len(fallbacks) else neutral))
+        out.append(coerce(candidate, fallbacks[i] if i < len(fallbacks) else neutral,
+                          assets_by_name=assets_by_name))
     return out or fallbacks
 
 
@@ -950,7 +1123,7 @@ class _Rejected(ValueError):
     """A model-proposed room that is out of bounds. Never leaves this module."""
 
 
-def coerce(candidate, fallback):
+def coerce(candidate, fallback, assets_by_name=None):
     """Validate a model-proposed command against the grammar.
 
     Anything outside the vocabulary — an unknown action, an asset that is not
@@ -971,6 +1144,12 @@ def coerce(candidate, fallback):
 
     action = str(candidate.get("action", "")).lower().strip()
     if action not in ACTIONS or action == "unknown":
+        return fallback
+
+    # A model may recognise a general setup request the patterns missed, but it
+    # may not widen a specific instruction into a whole-room generate: when the
+    # patterns read the sentence as a concrete add/move/remove, that reading wins.
+    if action == "generate" and fallback.get("action") in ("add", "remove", "move"):
         return fallback
 
     width = height = None
@@ -1000,6 +1179,7 @@ def coerce(candidate, fallback):
     issue = candidate.get("issue")
     issue = issue if issue in ISSUES else fallback.get("issue")
 
+    allowed_assets = set(assets_by_name.keys()) if assets_by_name else set(ASSET_NAMES)
     loc = candidate.get("location")
     location = {"kind": "anywhere"}
     if isinstance(loc, dict):
@@ -1009,7 +1189,7 @@ def coerce(candidate, fallback):
             # may not invent the spot. Coordinates come from the click alone.
             location = dict(fallback["location"]) if fallback["location"]["kind"] == "point" \
                 else {"kind": "point", "point": None}
-        elif kind == "near" and loc.get("target") in ASSET_NAMES:
+        elif kind == "near" and loc.get("target") in allowed_assets:
             location = {"kind": "near", "target": loc["target"]}
         elif kind == "door" and loc.get("door") in DOORS:
             location = {"kind": "door", "door": loc["door"]}
@@ -1019,7 +1199,7 @@ def coerce(candidate, fallback):
             location = {"kind": "region", "region": loc["region"]}
 
     asset = candidate.get("asset")
-    asset = asset if asset in ASSET_NAMES else None
+    asset = asset if asset in allowed_assets else None
     if action == "add" and not asset:
         asset = fallback.get("asset")
         if not asset:
@@ -1066,7 +1246,7 @@ def coerce(candidate, fallback):
         new_label = str(new_label).strip()[:120]
 
     target_asset = candidate.get("target_asset")
-    target_asset = target_asset if target_asset in ASSET_NAMES else fallback.get("target_asset")
+    target_asset = target_asset if target_asset in allowed_assets else fallback.get("target_asset")
 
     offset = candidate.get("offset")
     if isinstance(offset, (list, tuple)) and len(offset) == 2:
@@ -1079,6 +1259,16 @@ def coerce(candidate, fallback):
         offset = fallback.get("offset")
 
     edit_room = candidate.get("edit_room") if isinstance(candidate.get("edit_room"), dict) else fallback.get("edit_room")
+
+    chairs = candidate.get("chairs")
+    try:
+        chairs = max(0, min(20, int(chairs))) if chairs is not None else fallback.get("chairs")
+    except (TypeError, ValueError):
+        chairs = fallback.get("chairs")
+
+    head_chairs = candidate.get("head_chairs")
+    if not isinstance(head_chairs, bool):
+        head_chairs = fallback.get("head_chairs")
 
     return {
         "action": action,
@@ -1102,4 +1292,6 @@ def coerce(candidate, fallback):
         "target_asset": target_asset,
         "offset": offset,
         "edit_room": edit_room if action == "edit_room" else None,
+        "chairs": chairs,
+        "head_chairs": head_chairs,
     }

@@ -258,7 +258,7 @@ def run_query(query, *, violations=None, articles=None, history=None):
     return asyncio.run(nlp_query(
         7,
         body=NlpQueryRequest(query=query, history=history or []),
-        current_user=SimpleNamespace(User_ID=1),
+        current_user=SimpleNamespace(User_ID=1, User_Type="admin"),
         db=db,
     ))
 
@@ -393,7 +393,7 @@ class TestEndpointDeterministic:
         response = asyncio.run(nlp_query(
             7,
             body=NlpQueryRequest(query="what colour are the chairs?"),
-            current_user=SimpleNamespace(User_ID=1),
+            current_user=SimpleNamespace(User_ID=1, User_Type="admin"),
             db=db,
         ))
         assert "Which part" in response.response

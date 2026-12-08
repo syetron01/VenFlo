@@ -299,12 +299,13 @@ export const assistantApi = {
   // "more" means; the server keeps no session of its own.
   chat: (projId, {
     message, history = [], focus = null, previous = null, screen = null,
-    preview = false, approve, proposal_id, layout_fingerprint,
+    preview = false, approve, proposal_id, layout_fingerprint, selected_placement_id,
   }) => {
     const body = { message, history, focus, previous, screen, preview };
     if (approve !== undefined) body.approve = approve;
     if (proposal_id !== undefined) body.proposal_id = proposal_id;
     if (layout_fingerprint !== undefined) body.layout_fingerprint = layout_fingerprint;
+    if (selected_placement_id !== undefined) body.selected_placement_id = selected_placement_id;
     return apiFetch(`/assistant/projects/${projId}/chat`, {
       method: 'POST', body,
     });
@@ -313,6 +314,10 @@ export const assistantApi = {
   // Reverses one turn using the inverse the server handed back with it.
   undo: (projId, undo) =>
     apiFetch(`/assistant/projects/${projId}/undo`, { method: 'POST', body: { undo } }),
+
+  // Clears the persisted planning session for a fresh conversation.
+  resetSession: (projId) =>
+    apiFetch(`/assistant/projects/${projId}/session`, { method: 'DELETE' }),
 };
 
 // ================================================================

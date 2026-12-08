@@ -49,10 +49,30 @@ from app.gemini_usage import extract_token_usage, record_gemini_usage
 
 logger = logging.getLogger(__name__)
 
-MODEL = "gemini-3.7-flash"
+MODEL = settings.GEMINI_MODEL or "gemini-3.7-flash"
 ENDPOINT = ("https://generativelanguage.googleapis.com/v1beta/models/"
             f"{MODEL}:generateContent")
 TIMEOUT = 20.0
+
+
+def _active_model() -> str:
+    return (getattr(settings, "GEMINI_MODEL", None) or MODEL or "gemini-3.7-flash").strip()
+
+
+def _fit_json(data, max_chars: int) -> str:
+    """Serialize `data` to compact valid JSON within `max_chars` without slicing mid-object."""
+    raw = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    if len(raw) <= max_chars:
+        return raw
+    if isinstance(data, dict):
+        trimmed = dict(data)
+        for key in ("placed_items", "active_violations", "doors_summary", "inventory"):
+            if key in trimmed and isinstance(trimmed[key], list) and len(trimmed[key]) > 4:
+                trimmed[key] = trimmed[key][:4]
+                raw = json.dumps(trimmed, ensure_ascii=False, separators=(",", ":"))
+                if len(raw) <= max_chars:
+                    return raw
+    return raw[:max_chars]
 
 # Turns of chat history sent for context. Enough to resolve "four more of
 # those" without paying for the whole conversation on every keystroke.
@@ -91,10 +111,12 @@ Allowed actions:
   rotate          rotate placed assets (set "angle" in degrees, e.g. 90, -90, 180)
   resize          change width/height of placed assets (set "item_width" and "item_height" in metres)
   rename          change the label of a placed asset (set "target_label" and "new_label")
+  configure       update chair count / head chairs on a Dynamic Asset (set "chairs" and/or "head_chairs")
   duplicate       clone a placed asset (set "count" for number of copies)
   replace         swap placed assets for another library asset (set "asset" and "target_asset")
   clear           remove everything
   rearrange       re-organize/re-place existing assets or re-solve the layout (e.g. "rearrange", "fix the layout", "the current assets are not properly placed, place them properly")
+  generate        the planner asked for the room to be set up or furnished in general terms ("set the room up", "fill the room") naming no asset; the solver lays out a standard compliant plan
   set_room        define a new/empty room — its size, its doors and windows
   edit_room       incrementally edit doors/windows or expand/resize an existing room (set "edit_room": {{"room_op": "add_door"|"add_window"|"widen_door"|"remove_door"|"remove_window"|"resize_room", ...}})
   fix_violations  auto-fix active RA 9514 fire-code compliance violations (doors, clearances, aisles, safety gear)
@@ -171,6 +193,8 @@ instruction, at most {max_commands}:
     "new_label": "<new label for rename, else null>",
     "target_asset": "<exact library asset string for replace, else null>",
     "offset": <[dx, dy] in metres for relative move, else null>,
+    "chairs": <integer 0-20 for Dynamic Asset chair count on add/configure, else null>,
+    "head_chairs": <boolean for Dynamic rectangular table head chairs, else null>,
     "question": "<the question, if action is ask, else empty string>"
   }}
 ]
@@ -191,7 +215,7 @@ Rules:
 - A description of ONE room is ONE command, however many doors it lists. \
 "20 by 15 m, entrance south, exit north" is a single set_room, not three.
 - "count" is a quantity of furniture. A headcount ("150 guests") goes in \
-"guests" and leaves "count" null.
+"guests" and leaves "count" null. A chair/seater qualifier on a table ("an oval table with 3 seaters", "2 tables with 8 chairs") goes in "chairs" (3 or 8) while "count" stays the number of tables (1 or 2).
 - A generic "add" request such as "place some assets for an event" does not name a \
 library item or specify enough to choose one. Return "unknown" with asset null; \
 never invent an asset name or treat the word "None" as an asset.
@@ -204,6 +228,11 @@ active_violations), and set "location" and "issue" accordingly.
 how many are needed.
 - Use "set_room" when the planner is telling you about the venue itself — its \
 size, its shape, or where its doors are — rather than about what goes in it.
+- Use "generate" only when the planner asks for the room to be prepared or set \
+up in general terms and names no asset. If they name one ("set up 4 booths", \
+"add tables"), use "add".
+- If the recent conversation asked for a guest count for a setup and the \
+planner answers with a number, return "generate" with that number in "guests".
 - "width"/"height"/"doors"/"windows" are for "set_room" and nothing else. Leave \
 them null or omitted for every other action.
 - If the message is not an instruction about this floor plan, use "ask".
@@ -211,22 +240,28 @@ them null or omitted for every other action.
 
 ANSWER_PROMPT = """You are the layout assistant inside VenFlo, a fire-safety \
 floor-planning tool for Philippine MICE events. Answer the planner's question \
-about their floor plan.
+about their floor plan conversationally and concisely.
 
 These facts are the ONLY things you know. They come from the RA 9514 rule \
 engine and the project's stored geometry:
 
 {facts}
 
+Recent conversation:
+{history}
+
 Question: {question}
 
 Rules you must follow:
 - Use only numbers that appear in the facts. Never estimate, round differently \
 or infer a figure that is not there.
+- Use recent conversation turns to resolve follow-ups like "what about the other \
+exit?" or "why did that drop the score?".
+- Match the planner's language (English, Filipino, or Taglish).
 - If the facts do not answer the question, say so plainly and say what you can \
 answer instead. Do not speculate about the venue or the fire code.
-- Two or three sentences. Plain professional English, no markdown, no bullet \
-lists, no greeting.
+- Keep ordinary answers to two or three natural sentences; no markdown, no bullet \
+lists, no robotic template phrasing.
 - Cite the rule section when you quote a threshold.
 - Simulation figures describe the most recent run only, and say which run they \
 came from. If "simulation" is null, say plainly that no simulation has been run \
@@ -344,8 +379,10 @@ Return ONLY a JSON object, no prose and no code fence:
 }}"""
 
 
-async def _call(prompt, temperature=0.0, *, operation="assistant"):
+async def _call(prompt, temperature=0.0, *, operation="assistant", feature="assistant"):
     key = (settings.GEMINI_API_KEY or "").strip()
+    model = _active_model()
+    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     body = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": temperature},
@@ -353,11 +390,11 @@ async def _call(prompt, temperature=0.0, *, operation="assistant"):
     started = time.perf_counter()
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-            resp = await client.post(ENDPOINT, params={"key": key}, json=body)
+            resp = await client.post(endpoint, params={"key": key}, json=body)
     except httpx.HTTPError:
         await record_gemini_usage(
-            model=MODEL,
-            feature="assistant",
+            model=model,
+            feature=feature,
             operation=operation,
             status="error",
             duration_ms=int((time.perf_counter() - started) * 1000),
@@ -366,8 +403,8 @@ async def _call(prompt, temperature=0.0, *, operation="assistant"):
     duration_ms = int((time.perf_counter() - started) * 1000)
     if resp.status_code != 200:
         await record_gemini_usage(
-            model=MODEL,
-            feature="assistant",
+            model=model,
+            feature=feature,
             operation=operation,
             status="rate_limited" if resp.status_code == 429 else "error",
             http_status=resp.status_code,
@@ -377,8 +414,8 @@ async def _call(prompt, temperature=0.0, *, operation="assistant"):
     payload = resp.json()
     prompt_tokens, candidates_tokens, total_tokens = extract_token_usage(payload)
     await record_gemini_usage(
-        model=MODEL,
-        feature="assistant",
+        model=model,
+        feature=feature,
         operation=operation,
         status="success",
         http_status=resp.status_code,
@@ -414,7 +451,7 @@ def _history_block(history):
                      f"{str(h.get('content', ''))[:300]}" for h in turns)
 
 
-async def parse_intent(message, history, context):
+async def parse_intent(message, history, context, available_assets=None):
     """Model reading of the message as a list of commands, or None.
 
     None means "no model reading" — no key, an outage, or a reply that was not
@@ -422,9 +459,10 @@ async def parse_intent(message, history, context):
     """
     if not available():
         return None
+    asset_list = list(available_assets) if available_assets else list(ASSET_NAMES)
     prompt = INTENT_PROMPT.format(
-        assets="\n".join(f"  {name}" for name in ASSET_NAMES),
-        context=json.dumps(context, indent=2)[:2500],
+        assets="\n".join(f"  {name}" for name in asset_list),
+        context=_fit_json(context, 3200),
         history=_history_block(history),
         message=json.dumps(message)[:1000],
         max_count=MAX_PER_TURN,
@@ -449,8 +487,8 @@ async def interpret_turn(message, history, context, session_state=None, availabl
     asset_list = list(available_assets) if available_assets else list(ASSET_NAMES)
     prompt = CONVERSATION_TURN_PROMPT.format(
         assets="\n".join(f"  {name}" for name in asset_list),
-        session=json.dumps(session_state or {}, indent=2)[:1500],
-        context=json.dumps(context or {}, indent=2)[:2000],
+        session=_fit_json(session_state or {}, 1500),
+        context=_fit_json(context or {}, 2600),
         history=_history_block(history),
         message=json.dumps(message)[:1000],
     )
@@ -468,14 +506,17 @@ async def interpret_turn(message, history, context, session_state=None, availabl
         return None
 
 
-async def compose_answer(question, facts):
-    """Model phrasing of an answer built only from `facts`, or None."""
+async def compose_answer(question, facts, history=None):
+    """Model phrasing of an answer built only from `facts` and recent `history`, or None."""
     if not available():
         return None
-    prompt = ANSWER_PROMPT.format(facts=json.dumps(facts, indent=2)[:6000],
-                                  question=question[:500])
+    prompt = ANSWER_PROMPT.format(
+        facts=_fit_json(facts, 7000),
+        history=_history_block(history),
+        question=question[:500],
+    )
     try:
-        text = (await _call(prompt, temperature=0.2, operation="compose_answer")).strip()
+        text = (await _call(prompt, temperature=0.2, operation="compose_answer", feature="assistant")).strip()
     except (httpx.HTTPError, RuntimeError, KeyError, IndexError) as exc:
         logger.warning("assistant answer fell back to the rule engine text: %s", exc)
         return None
@@ -537,7 +578,7 @@ async def compose_compliance_answer(question, facts, history=None):
         question=question[:500],
     )
     try:
-        text = (await _call(prompt, temperature=0.2, operation="compose_compliance_answer")).strip()
+        text = (await _call(prompt, temperature=0.2, operation="compose_compliance_answer", feature="compliance")).strip()
     except (httpx.HTTPError, RuntimeError, KeyError, IndexError) as exc:
         logger.warning("compliance answer fell back to the rule engine text: %s", exc)
         return None

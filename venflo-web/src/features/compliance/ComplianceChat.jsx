@@ -68,7 +68,7 @@ function IconCollapse() {
   );
 }
 
-export default function ComplianceChat({ projectId, open, onToggle, maximized, onToggleMaximize }) {
+export default function ComplianceChat({ projectId, open, onToggle, maximized, onToggleMaximize, locked = false }) {
   const dispatch = useDispatch();
   // The loaded reference set turns a citation's ids into the article the
   // Fire Code library can scroll to. Empty until that page is visited, in
@@ -117,7 +117,7 @@ export default function ComplianceChat({ projectId, open, onToggle, maximized, o
 
   const send = async (text, retry = false) => {
     const question = (text ?? input).trim();
-    if (!question || pendingRef.current) return;
+    if (!question || pendingRef.current || locked) return;
     pendingRef.current = true;
     const requestId = ++requestIdRef.current;
     const sentProject = projectId;
@@ -147,6 +147,7 @@ export default function ComplianceChat({ projectId, open, onToggle, maximized, o
         source: res.answerSource,
         citations: res.citations,
         checkedMeasurements: res.checkedMeasurements,
+        followUps: res.followUps || [],
       }]);
       setSuggestionsVisible(!suggestionsDismissed);
     } catch (err) {
@@ -199,6 +200,26 @@ export default function ComplianceChat({ projectId, open, onToggle, maximized, o
             <IconChevron />
           </span>
         </button>
+        {open && messages.length > 0 && !locked && (
+          <button
+            type="button"
+            onClick={() => {
+              requestIdRef.current += 1;
+              pendingRef.current = false;
+              setLoading(false);
+              setMessages([]);
+              setError('');
+              setFailedQuestion('');
+              setSuggestionsVisible(true);
+              setSuggestionsDismissed(false);
+            }}
+            title="Start a new conversation"
+            aria-label="New chat"
+            className="h-8 px-2 flex-shrink-0 rounded text-[11px] font-semibold text-venflo-text-soft hover:bg-venflo-navy-tint hover:text-venflo-blue focus-visible:outline-2 focus-visible:outline-venflo-blue"
+          >
+            New chat
+          </button>
+        )}
         {open && onToggleMaximize && (
           <button
             onClick={onToggleMaximize}
@@ -219,8 +240,23 @@ export default function ComplianceChat({ projectId, open, onToggle, maximized, o
               className="min-h-0 min-w-0 flex-1 overflow-y-auto pr-1 space-y-3"
               role="log" aria-label="Compliance conversation" aria-live="polite" aria-relevant="additions text">
               {messages.length === 0 && !loading && (
-                <div className="text-[13px] text-venflo-text-soft bg-venflo-bg rounded-lg p-3 leading-relaxed">
-                  Ask me about a flagged finding, an exit, or a fire code rule. I’ll use this project’s current check.
+                <div className="space-y-3">
+                  <div className="text-[13px] text-venflo-text-soft bg-venflo-bg rounded-lg p-3 leading-relaxed">
+                    Ask me about a flagged finding, an exit, or a fire code rule. I’ll use this project’s current check.
+                  </div>
+                  {locked && (
+                    <div className="rounded-lg border border-venflo-blue/20 bg-white p-3 text-center">
+                      <div className="mb-1.5 text-[20px] leading-none">🔒</div>
+                      <p className="text-[12px] font-bold text-venflo-text">A Premium feature</p>
+                      <p className="mt-1 text-[11.5px] leading-relaxed text-venflo-text-soft">
+                        Upgrade to ask the Fire Code Compliance assistant questions about your layout.
+                      </p>
+                      <Link to="/planner/settings/account"
+                        className="mt-3 inline-block rounded-lg bg-venflo-accent px-4 py-2 text-[12px] font-bold text-venflo-blue-dark transition-colors hover:bg-venflo-accent-light">
+                        Upgrade to Premium
+                      </Link>
+                    </div>
+                  )}
                 </div>
               )}
               {messages.map((message) => (
@@ -272,14 +308,17 @@ export default function ComplianceChat({ projectId, open, onToggle, maximized, o
                 <div>{error}</div>
                 <button type="button" onClick={() => send(failedQuestion, true)} className="mt-1 font-semibold underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-venflo-blue">Retry</button>
               </div>}
-              {suggestionsVisible && !loading && !error && (
+              {suggestionsVisible && !loading && !error && !locked && (
                 <div className="pt-1">
                   <div className="flex items-center justify-between gap-2 mb-2 text-[11px] text-venflo-text-soft">
                     <span>{messages.length ? 'You could ask' : 'Try asking'}</span>
                     <button type="button" onClick={() => { setSuggestionsVisible(false); setSuggestionsDismissed(true); }} className="rounded px-1 underline focus-visible:outline-2 focus-visible:outline-venflo-blue">Dismiss suggestions</button>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                  {(messages.length ? followUps(messages.at(-2)?.text || '') : SUGGESTIONS).map((suggestion) => (
+                  {(messages.length
+                    ? (messages.at(-1)?.followUps?.length ? messages.at(-1).followUps : followUps(messages.at(-2)?.text || ''))
+                    : SUGGESTIONS
+                  ).map((suggestion) => (
                     <button key={suggestion} onClick={() => send(suggestion)}
                       className="text-[11px] font-semibold text-venflo-blue bg-venflo-navy-tint rounded-full px-2.5 py-1.5 hover:bg-venflo-blue-tint focus-visible:outline-2 focus-visible:outline-venflo-blue">
                       {suggestion}
@@ -294,13 +333,14 @@ export default function ComplianceChat({ projectId, open, onToggle, maximized, o
               <input
                 type="text"
                 aria-label="Ask about fire code or this layout"
+                disabled={locked}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') send(); }}
-                placeholder='e.g. "Why is my aisle width failing?"'
-                className="min-w-0 flex-1 border border-venflo-border rounded-lg px-2.5 py-[10px] text-[13px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue"
+                placeholder={locked ? 'Upgrade to Premium to chat' : 'e.g. "Why is my aisle width failing?"'}
+                className="min-w-0 flex-1 border border-venflo-border rounded-lg px-2.5 py-[10px] text-[13px] text-venflo-text bg-white outline-none focus:ring-2 focus:ring-venflo-blue disabled:bg-venflo-gray-100 disabled:cursor-not-allowed"
               />
-              <button onClick={() => send()} disabled={loading || !input.trim()}
+              <button onClick={() => send()} disabled={locked || loading || !input.trim()}
                 className="min-h-10 bg-venflo-blue text-white border border-venflo-blue rounded-lg px-3.5 py-2 text-xs font-semibold hover:bg-venflo-blue-light disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue">
                 Send
               </button>

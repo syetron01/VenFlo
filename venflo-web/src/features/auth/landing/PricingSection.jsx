@@ -151,11 +151,6 @@ export default function PricingSection() {
             </span>
           ))}
         </Reveal>
-
-        <Reveal as="p" className="lv-pricing-note" delay={200}>
-          Sample price for design preview only. Online billing and self-service Premium upgrades
-          are not available yet; creating an account starts on Free.
-        </Reveal>
       </div>
     </section>
   );

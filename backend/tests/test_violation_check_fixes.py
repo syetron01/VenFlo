@@ -88,23 +88,83 @@ def test_fr3_wide_door_edge_blockage_is_critical():
 
 
 def test_d3_unequal_depth_row_spacing_and_pin_x():
-    """d3 must compute exact edge-to-edge row gap and place the pin over the rows, not at W/2."""
+    """d3 must compute exact clear front-to-back row gap (< 305 mm per §10.2.8.2 para H.1.a) and place the pin over the rows."""
     # Row 1: x=[1.0, 3.0], y=2.0, h=1.0 -> bottom=3.0
-    # Row 2: x=[1.0, 3.0], y=3.6, h=0.4 -> top=3.6 -> true gap = 0.60m (< 0.83m)
+    # Row 2: x=[1.0, 3.0], y=3.20, h=0.4 -> top=3.20 -> true clear gap = 0.20m (< 0.305m)
     inputs = _base_inputs(
         placements=[
             {"id": 1, "x": 1.0, "y": 2.0, "w": 2.0, "h": 1.0, "rotation": 0,
              "label": "Row 1", "category": "Furniture & Seating", "name": "Chairs"},
-            {"id": 2, "x": 1.0, "y": 3.6, "w": 2.0, "h": 0.4, "rotation": 0,
+            {"id": 2, "x": 1.0, "y": 3.20, "w": 2.0, "h": 0.4, "rotation": 0,
              "label": "Row 2", "category": "Furniture & Seating", "name": "Chairs"},
         ]
     )
     violations, _ = _evaluate(1, inputs)
-    d3_viols = [v for v in violations if "seating row spacing" in v["Vltn_Description"].lower()]
+    d3_viols = [v for v in violations if "seating rows" in v["Vltn_Description"].lower()]
     assert len(d3_viols) == 1
-    assert "0.60m" in d3_viols[0]["Vltn_Description"]
+    assert "0.20m" in d3_viols[0]["Vltn_Description"]
+    assert "10.2.8.2 para H.1.a" in d3_viols[0]["Vltn_Description"]
     assert d3_viols[0]["Vltn_X"] == 2.0  # horizontal center of rows [1..3], not W/2 (10.0)
-    assert d3_viols[0]["Vltn_Y"] == 3.3  # midpoint between 3.0 and 3.6
+    assert d3_viols[0]["Vltn_Y"] == 3.1  # midpoint between 3.0 and 3.20
+
+
+def test_d3_ignores_non_seating_tables_and_passes_at_305mm():
+    """Tables are not seating rows, and chair rows >= 305 mm clear gap must pass d3."""
+    inputs = _base_inputs(
+        placements=[
+            {"id": 1, "x": 1.0, "y": 2.0, "w": 2.0, "h": 1.0, "rotation": 0,
+             "label": "Table 1", "category": "Furniture & Seating", "name": "Rectangular Table"},
+            {"id": 2, "x": 1.0, "y": 3.20, "w": 2.0, "h": 1.0, "rotation": 0,
+             "label": "Table 2", "category": "Furniture & Seating", "name": "Rectangular Table"},
+            {"id": 3, "x": 6.0, "y": 2.0, "w": 2.0, "h": 0.5, "rotation": 0,
+             "label": "Chairs 1", "category": "Furniture & Seating", "name": "Folding Chair"},
+            {"id": 4, "x": 6.0, "y": 2.85, "w": 2.0, "h": 0.5, "rotation": 0,
+             "label": "Chairs 2", "category": "Furniture & Seating", "name": "Folding Chair"},
+        ]
+    )
+    _, summary = _evaluate(1, inputs)
+    d3 = next(c for c in summary["checks"] if c["rule_id"] == "d3")
+    assert d3["status"] == "pass"
+
+
+def test_d1_exact_rirr_exit_count_boundaries():
+    """RIRR 2019 §10.2.5.2 para G.2: <=500 -> 2 exits, 501-1000 -> 3 exits, >1000 -> 4 exits."""
+    two_doors = [
+        {"id": "d1", "wall": "bottom", "position": 4.0, "width": 1.2, "type": "exit"},
+        {"id": "d2", "wall": "top", "position": 16.0, "width": 1.2, "type": "exit"},
+    ]
+    three_doors = two_doors + [
+        {"id": "d3", "wall": "left", "position": 7.5, "width": 1.2, "type": "exit"},
+    ]
+    # 500 occupants -> 2 exits pass
+    _, s500 = _evaluate(1, _base_inputs(doors=two_doors, occupancy=500))
+    assert next(c for c in s500["checks"] if c["rule_id"] == "d1")["status"] == "pass"
+    # 501 occupants -> 2 exits fail, 3 exits pass
+    _, s501_fail = _evaluate(1, _base_inputs(doors=two_doors, occupancy=501))
+    assert next(c for c in s501_fail["checks"] if c["rule_id"] == "d1")["status"] == "fail"
+    _, s501_pass = _evaluate(1, _base_inputs(doors=three_doors, occupancy=501))
+    assert next(c for c in s501_pass["checks"] if c["rule_id"] == "d1")["status"] == "pass"
+    # 1000 occupants -> 3 exits pass (was off-by-one bug before!)
+    _, s1000 = _evaluate(1, _base_inputs(doors=three_doors, occupancy=1000))
+    assert next(c for c in s1000["checks"] if c["rule_id"] == "d1")["status"] == "pass"
+    # 1001 occupants -> 3 exits fail
+    _, s1001 = _evaluate(1, _base_inputs(doors=three_doors, occupancy=1001))
+    assert next(c for c in s1001["checks"] if c["rule_id"] == "d1")["status"] == "fail"
+
+
+def test_d2_nearest_edge_separation_measurement():
+    """RIRR 2019 §10.2.5.2 para H.4.b measures straight-line distance between nearest door edges."""
+    # 20x15 room -> diagonal = 25.0m; 1/2 diag = 12.5m, 1/3 diag = 8.33m.
+    # Two 2.0m-wide doors on bottom wall at x=3.0 ([2..4]) and x=16.0 ([15..17]):
+    # center-to-center = 13.0m (>= 12.5m), but nearest-edge = 15.0 - 4.0 = 11.0m (< 12.5m -> warn).
+    doors = [
+        {"id": "d1", "wall": "bottom", "position": 3.0, "width": 2.0, "type": "exit"},
+        {"id": "d2", "wall": "bottom", "position": 16.0, "width": 2.0, "type": "exit"},
+    ]
+    _, summary = _evaluate(1, _base_inputs(doors=doors))
+    d2 = next(c for c in summary["checks"] if c["rule_id"] == "d2")
+    assert d2["status"] == "warn"
+    assert "11.0m" in d2["detail"]
 
 
 def test_audit_exits_three_tier_status_and_pdf_with_space_syntax():

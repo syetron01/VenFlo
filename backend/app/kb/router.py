@@ -39,24 +39,16 @@ router = APIRouter(prefix="/kb", tags=["kb"])
 
 RA9514_SOURCE_PATH = "/kb/source-documents/ra-9514"
 _BUNDLED_RA9514 = Path(__file__).resolve().parents[2] / "reference" / "ra-9514-rirr-2019.pdf"
-_REPO_RA9514 = (
-    Path(__file__).resolve().parents[3]
-    / "manuscript"
-    / "Reference"
-    / "608192234-R-A-9514-FIRE-CODE-OF-THE-PHILIPPINES.pdf"
-)
 
 
 def _ra9514_pdf_path() -> Path | None:
     if _BUNDLED_RA9514.exists():
         return _BUNDLED_RA9514
-    if _REPO_RA9514.exists():
-        return _REPO_RA9514
     return None
 
 
 def resolve_source_url(raw_url: str | None) -> str:
-    """Return the bundled RA 9514 document endpoint when external URLs are missing/dead."""
+    """Return the bundled official BFP RA 9514 RIRR 2019 PDF endpoint when external URLs are missing/stale."""
     if not raw_url or not str(raw_url).strip():
         return RA9514_SOURCE_PATH
     text = str(raw_url).strip()

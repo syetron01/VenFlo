@@ -18,9 +18,10 @@ The authoritative specification for VenFlo's **Regulatory Logic Layer** (Constra
 ### 2.1 Citation Chain
 
 1. **Republic Act No. 9514** — "An Act Establishing a Comprehensive Fire Code of the Philippines," signed December 19, 2008. Sole statutory legal basis.
-2. **RA 9514 RIRR (2019 Revision)** — Revised Implementing Rules and Regulations, the operative administrative rules published by the Bureau of Fire Protection (BFP):
-   - Official BFP repository: https://bfp.gov.ph/wp-content/uploads/2019/10/RA-9514-RIRR-2019.pdf
-   - Operative chapters: Rule 10 ("Fire Safety Measure"), specifically Division 5 ("Means of Egress"), Division 6 ("Features of Fire Protection"), and Division 8 ("Places of Assembly").
+2. **RA 9514 RIRR (2019 Revision)** — Revised Implementing Rules and Regulations (official 448-page publication), the operative administrative rules published by the Bureau of Fire Protection (BFP):
+   - Official BFP repository: https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/
+   - Bundled official copy: `backend/reference/ra-9514-rirr-2019.pdf` (served at `/kb/source-documents/ra-9514`)
+   - Operative chapters: Rule 9 ("Enforcement and Administration of Fire Safety Measures") and Rule 10 ("Fire Safety Measures"), specifically Chapter 2, Division 2 ("General Requirements"), Division 3 ("Classification of Occupancy"), Division 5 ("Means of Egress"), Division 6 ("Features of Fire Protection"), and Division 8 ("Places of Assembly").
 3. **BFP Form BFP-QSF-FSED-061** — Fire Safety Inspection Checklist used by BFP inspectors. Referenced for inspection context and layout checks.
 4. **Subordinate / Research References** — Simulation methodologies (Helbing's Social Force Model, RiMEA test scenarios) are research tools and do not constitute statutory requirements.
 
@@ -28,16 +29,16 @@ The authoritative specification for VenFlo's **Regulatory Logic Layer** (Constra
 
 | Rule ID | Metric Name | Threshold | Legal Basis & Citation | Verification Status & Applicability Conditions |
 |---|---|---|---|---|
-| **fr1** | Exit_Width_Min | **0.71 m** statutory clear min<br>(0.91 m design threshold) | RA 9514 RIRR 2019 §10.2.5.3.B.1 | **Verified Statutory Minimum**: Clear opening < 0.71 m is a critical breach. Widths 0.71 m–0.91 m pass statutory minimum but trigger an advisory warning against VenFlo's 0.91 m design recommendation. Door leaves > 1.22 m trigger an advisory note requiring multi-leaf door verification (§10.2.5.3.B.1). |
-| **fr2** | Aisle_Width_Min | **1.12 m** clear corridor/aisle | RA 9514 RIRR 2019 §10.2.8.2.B / §10.2.5.2.D | **Verified Statutory Minimum**: Enforced for corridors/aisles serving ≥ 50 persons. Gap < 1.12 m between overlapping furniture clusters is a critical breach. If no furniture is placed, reports `warn` ("Requires Verification — layout contains no placed assets to measure clear aisle path"). |
-| **fr3** | Exit_Clearance_Min | **0.71 m** physical block<br>(1.5 m design buffer) | Statutory: RA 9514 RIRR 2019 §10.2.5.2.B / §10.2.5.3.B.1<br>Buffer: VenFlo Design Recommendation | **Split Evaluation**: Physical obstruction (`distance < 0.71 m`) in front of an exit door is a critical statutory breach. Distances from 0.71 m up to 1.5 m are reported as an advisory warning ("VenFlo Design Recommendation"), never as a statutory violation. |
-| **fr4** | Occupant_Load_Factor | **0.65 m²/person** (concentrated)<br>1.40 m²/person (unconcentrated) | RA 9514 RIRR 2019 §10.2.8.1.A (Table 10.2.8.1) | **Verified Statutory Minimum**: Max capacity = Net Floor Area / factor. Exceeding max capacity is a critical breach. If project occupancy is missing or 0, reports `warn` ("Requires Verification — occupant load not configured"). |
-| **fr5** | Travel_Dist_Max | **46.0 m** unsprinklered max<br>(61.0 m sprinklered; 30 m benchmark) | RA 9514 RIRR 2019 §10.2.8.2.C (Places of Assembly) | **Verified Statutory Threshold**: Measured travel distance > 46.0 m is a critical statutory fail. Measured distances 30.0 m–46.0 m trigger an advisory warning (within unsprinklered statutory limit, but exceeds conservative 30 m benchmark; requires on-site verification of automatic fire suppression). Distances ≤ 30.0 m pass. |
-| **fr6** | Extinguisher_Spacing_Max | **15.0 m** outer ceiling walk distance | RA 9514 RIRR 2019 §10.2.6.9.G.2 (Tables 7 & 8) | **Verified Ceiling / Requires Field Verification**: Farthest floor point > 15.0 m or blocked doorway approach is a critical fail. When ≤ 15.0 m, reports `warn` ("Requires Verification") because equipment UL ratings (2-A/3-A/4-A, 5-B/10-B/40-B), hazard classification, and mounting heights cannot be digitally verified and require BFP field inspection. |
-| **fr7** | DeadEnd_Corridor_Max | **6.0 m** max corridor depth | RA 9514 RIRR 2019 §10.2.5.2.E / §10.2.8.2.D | **Verified Statutory Limit / Requires Verification**: Maximum allowable dead-end corridor in assembly occupancies is 6.0 m. In single-room open-plan layouts without interior partitions, reports `warn` ("Requires Verification — corridor boundaries not modeled; verify partitions on site"). |
-| **d1** | Number_of_Exits | **2** (1–499 occ)<br>**3** (500–1000 occ)<br>**4** (>1000 occ) | RA 9514 RIRR 2019 §10.2.8.2.A | **Verified Statutory Threshold**: Missing doors below required count is a critical breach. If occupancy is 0 or unconfigured, reports `warn` ("Requires Verification"). |
-| **d2** | Exit_Separation | **≥ 1/2 diagonal** (unsprinklered)<br>≥ 1/3 diagonal (sprinklered) | RA 9514 RIRR 2019 §10.2.5.2.C | **Verified Statutory Threshold**: Separation < 1/3 diagonal fails critical. Separation between 1/3 and 1/2 diagonal reports `warn` ("Requires Verification — meets 1/3 diagonal for sprinklered buildings; requires verification of approved automatic suppression"). ≥ 1/2 diagonal passes. |
-| **d3** | Seating_Row_Spacing | **0.83 m** row spacing<br>14 seats between aisles | RA 9514 RIRR 2019 §10.2.8.2.B | **Verified Standard / Advisory Warning**: Back-to-back seat spacing < 0.83 m triggers an advisory warning. |
+| **fr1** | Exit_Width_Min | **0.71 m** statutory clear min<br>(0.91 m design threshold; 1.22 m max leaf) | RA 9514 RIRR 2019 §10.2.5.3 para E.1–E.2; §10.2.5.2 para F | **Verified Statutory Minimum**: Clear opening < 0.71 m is a critical breach. Widths 0.71 m–0.91 m pass statutory door clear minimum but trigger an advisory warning against VenFlo's 0.91 m recommended threshold. Door leaves > 1.22 m trigger an advisory note requiring multi-leaf door verification (§10.2.5.3 para E.2). |
+| **fr2** | Aisle_Width_Min | **1.12 m** corridor (≥ 50 occ)<br>**0.915 m** general (< 50 occ) | RA 9514 RIRR 2019 §10.2.8.2 para D; §10.2.5.2 para F; §10.2.8.2 para H.2 | **Verified Statutory Minimum**: Exit access corridor serving ≥ 50 persons must be ≥ 1.12 m; general means of egress minimum is 0.915 m (< 50 persons). Gap below threshold between overlapping furniture clusters is a critical breach. If no furniture is placed, reports `warn`. |
+| **fr3** | Exit_Clearance_Min | **0.71 m** physical block<br>(1.5 m design buffer) | Statutory: RA 9514 RIRR 2019 Rule 10, Div. 2, para 4; §10.2.5.2 para H.1; §10.2.5.3 para E.1<br>Buffer: VenFlo Design Recommendation | **Split Evaluation**: Physical obstruction (`distance < 0.71 m`) in front of an exit door is a critical statutory breach. Distances from 0.71 m up to 1.5 m are reported as an advisory warning ("VenFlo Design Recommendation"), never as a statutory violation. |
+| **fr4** | Occupant_Load_Factor | **0.65 m²/person** net (concentrated)<br>1.40 m²/person net (less concentrated) | RA 9514 RIRR 2019 §10.2.8.1 paras 1–3 | **Verified Statutory Minimum**: Max capacity = Net Floor Area / factor. Exceeding max capacity is a critical breach. If project occupancy is missing or 0, reports `warn`. VenFlo uses internal keys `A-1`/`A-2` for these two RIRR 2019 assembly categories. |
+| **fr5** | Travel_Dist_Max | **46.0 m** unsprinklered max<br>(61.0 m sprinklered; 30 m benchmark) | RA 9514 RIRR 2019 §10.2.8.2 para E; §10.2.5.2 para J | **Verified Statutory Threshold**: Measured travel distance > 46.0 m is a critical statutory fail. Measured distances 30.0 m–46.0 m trigger an advisory warning (within unsprinklered statutory limit, exceeds conservative 30 m benchmark; requires on-site verification of approved, supervised automatic sprinkler protection). Distances ≤ 30.0 m pass. |
+| **fr6** | Extinguisher_Spacing_Max | **15.0 m** outer ceiling walk distance | RA 9514 RIRR 2019 §10.2.6.9 para G.2 (Tables 7 & 8) & para E | **Verified Ceiling / Requires Field Verification**: Farthest floor point > 15.0 m or blocked doorway approach is a critical fail. When ≤ 15.0 m, reports `warn` ("Requires Verification") because equipment ratings (2-A/3-A/4-A, 5-B/10-B/40-B), hazard classification, and mounting heights (§10.2.6.9 para E.9) require BFP field inspection. |
+| **fr7** | DeadEnd_Corridor_Max | **6.0 m** corridor / **6.1 m** assembly aisle | RA 9514 RIRR 2019 §10.2.5.2 para I; §10.2.8.2 para H.2.d | **Verified Statutory Limit / Requires Verification**: Maximum allowable dead-end corridor/pocket is 6.0 m (and 6.1 m for assembly dead-end aisles). In single-room open-plan layouts without interior partitions, reports `warn`. |
+| **d1** | Number_of_Exits | **2** (≤ 500 occ)<br>**3** (501–1,000 occ)<br>**4** (> 1,000 occ) | RA 9514 RIRR 2019 §10.2.8.2 para B & §10.2.5.2 para G | **Verified Statutory Threshold**: Missing doors below required count is a critical breach. If occupancy is 0 or unconfigured, reports `warn`. |
+| **d2** | Exit_Separation | **≥ 1/2 diagonal** (unsprinklered)<br>≥ 1/3 diagonal (sprinklered) | RA 9514 RIRR 2019 §10.2.5.2 para H.4 (b, c, e) | **Verified Statutory Threshold**: Straight-line distance between the **nearest edges** of exit door openings. Separation < 1/3 diagonal fails critical; 1/3 to < 1/2 diagonal reports `warn` (requires verification of approved, supervised automatic sprinkler system); ≥ 1/2 diagonal passes. For 3+ exits, at least two must comply. |
+| **d3** | Seating_Row_Spacing | **0.305 m** (305 mm) clear aisle accessway | RA 9514 RIRR 2019 §10.2.8.2 para H.1.a | **Verified Statutory Minimum / Advisory Warning**: Clear front-to-back aisle accessway between seating rows < 0.305 m (305 mm) triggers a warning (+7.6 mm per seat over 14 up to 560 mm max; verify seat counts on site). |
 
 Reference dataset with per-value citations: `backend/reference/bfp_ra9514_rules.json`.
 
@@ -58,16 +59,16 @@ Reference dataset with per-value citations: `backend/reference/bfp_ra9514_rules.
 
 | ID | Metric | Op | Statutory Threshold | Design Threshold | Level | Legal Basis |
 |---|---|---|---|---|---|---|
-| fr1 | Exit_Width_Min | ≥ | 0.71 m | 0.91 m | mandatory | RA 9514 RIRR §10.2.5.3.B.1 |
-| fr2 | Aisle_Width_Min | ≥ | 1.12 m | 1.12 m | mandatory | RA 9514 RIRR §10.2.8.2.B |
-| fr3 | Exit_Clearance_Min | ≥ | 0.71 m | 1.50 m | recommended | RA 9514 RIRR §10.2.5.2.B (statutory) / VenFlo Design Rec |
-| fr4 | Occupant_Load_Factor | ≥ | 0.65 m²/p | 0.65 m²/p | mandatory | RA 9514 RIRR §10.2.8.1.A |
-| fr5 | Travel_Dist_Max | ≤ | 46.0 m | 30.0 m | mandatory | RA 9514 RIRR §10.2.8.2.C |
-| fr6 | Extinguisher_Spacing_Max | ≤ | 15.0 m | 10.0 m | mandatory | RA 9514 RIRR §10.2.6.9.G.2 |
-| fr7 | DeadEnd_Corridor_Max | ≤ | 6.0 m | 6.0 m | recommended | RA 9514 RIRR §10.2.5.2.E |
-| d1 | Number of Exits (derived) | ≥ | 2 / 3 / 4 | 2 / 3 / 4 | mandatory | RA 9514 RIRR §10.2.8.2.A |
-| d2 | Exit Separation (derived) | ≥ | ½ diag (⅓ spk) | ½ diag | mandatory | RA 9514 RIRR §10.2.5.2.C |
-| d3 | Seating Row Spacing (derived) | ≥ | 0.83 m | 0.83 m | recommended | RA 9514 RIRR §10.2.8.2.B |
+| fr1 | Exit_Width_Min | ≥ | 0.71 m (≤ 1.22 m leaf) | 0.91 m | mandatory | RA 9514 RIRR 2019 §10.2.5.3 para E |
+| fr2 | Aisle_Width_Min | ≥ | 1.12 m (≥50) / 0.915 m (<50) | 1.12 m | mandatory | RA 9514 RIRR 2019 §10.2.8.2 para D / §10.2.5.2 para F |
+| fr3 | Exit_Clearance_Min | ≥ | 0.71 m | 1.50 m | recommended | RA 9514 RIRR 2019 Div. 2 para 4 & §10.2.5.2 para H.1 / VenFlo Design Rec |
+| fr4 | Occupant_Load_Factor | ≥ | 0.65 / 1.40 m²/p net | 0.65 / 1.40 m²/p | mandatory | RA 9514 RIRR 2019 §10.2.8.1 paras 1–2 |
+| fr5 | Travel_Dist_Max | ≤ | 46.0 m (61.0 m spk) | 30.0 m | mandatory | RA 9514 RIRR 2019 §10.2.8.2 para E |
+| fr6 | Extinguisher_Spacing_Max | ≤ | 15.0 m | 10.0 m | mandatory | RA 9514 RIRR 2019 §10.2.6.9 para G.2 (Tables 7–8) |
+| fr7 | DeadEnd_Corridor_Max | ≤ | 6.0 m (6.1 m aisle) | 6.0 m | mandatory | RA 9514 RIRR 2019 §10.2.5.2 para I / §10.2.8.2 para H.2.d |
+| d1 | Number of Exits (derived) | ≥ | 2 (≤500) / 3 (501–1000) / 4 (>1000) | 2 / 3 / 4 | mandatory | RA 9514 RIRR 2019 §10.2.8.2 para B & §10.2.5.2 para G |
+| d2 | Exit Separation (derived) | ≥ | ½ diag (⅓ spk, nearest edges) | ½ diag | mandatory | RA 9514 RIRR 2019 §10.2.5.2 para H.4 |
+| d3 | Seating Row Spacing (derived) | ≥ | 0.305 m clear | 0.305 m | mandatory | RA 9514 RIRR 2019 §10.2.8.2 para H.1.a |
 
 ## 5. Check Algorithms
 
@@ -130,10 +131,10 @@ The endpoint `GET /compliance/projects/{id}/audit` generates a downloadable PDF 
 5. **Statutory Requirements Requiring Field Verification**: Explicitly details items that cannot be verified by 2D geometry and require physical BFP inspection:
    - Fire detection and alarm system (FDAS) audibility and pull stations (§10.2.6.6)
    - Automatic sprinkler coverage, hydraulic design, and riser valves (§10.2.6.7)
-   - Emergency egress lighting (minimum 10.8 lux) and illuminated EXIT signs (§10.2.5.11 / §10.2.5.12)
-   - Panic hardware and door swing directions (§10.2.5.3.C)
-   - Flame-spread ratings and fire-retardant certifications of draperies and interior finishes (§10.2.6.8)
-   - Portable fire extinguisher hydrostatic test dates, gauge pressure, mounting heights, and valid BFP inspection tags (§10.2.6.9)
+   - Emergency egress lighting (minimum 10.7 lux for 1.5 hours), illuminated EXIT signs, and posted evacuation plans (§10.2.5.11 / §10.2.5.12 / §10.2.5.13)
+   - Door swing directions (outward for ≥ 50 persons, max 178 mm projection) and panic hardware (§10.2.5.3 paras B & F; §10.2.8.2 para G)
+   - Interior finish flame-spread ratings (Class A in egress/assembly) and flame-retardant certifications of draperies and decorative materials (§10.2.8.8 para B, §10.2.6.4, §10.2.8.5 & §10.2.8.7)
+   - Portable fire extinguisher hydrostatic test dates, gauge pressure, mounting heights (§10.2.6.9 para E.9), and valid BFP inspection tags (§10.2.6.9)
 
 ## 8. Data Flow
 
@@ -148,5 +149,5 @@ The endpoint `GET /compliance/projects/{id}/audit` generates a downloadable PDF 
 ## Sources
 
 - Republic Act No. 9514 (Fire Code of the Philippines of 2008) — https://lawphil.net/statutes/repacts/ra2008/ra_9514_2008.html
-- RA 9514 2019 Revised Implementing Rules and Regulations (BFP official copy) — https://bfp.gov.ph/wp-content/uploads/2019/10/RA-9514-RIRR-2019.pdf
+- RA 9514 2019 Revised Implementing Rules and Regulations (official BFP page & 448-page PDF) — https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/
 - Bureau of Fire Protection (BFP) Forms & Publications — https://bfp.gov.ph/downloads/

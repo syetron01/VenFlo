@@ -453,6 +453,56 @@ def live_asset_regex(name):
     return rf"(?<!\w){body}(?!\w)"
 
 
+def _asset_area(asset_obj) -> float:
+    if asset_obj is None:
+        return 0.0
+    if isinstance(asset_obj, dict):
+        w = float(asset_obj.get("Asset_Width") or asset_obj.get("width") or 0)
+        h = float(asset_obj.get("Asset_Length") or asset_obj.get("height") or 0)
+        return w * h
+    w = float(getattr(asset_obj, "Asset_Width", 0) or 0)
+    h = float(getattr(asset_obj, "Asset_Length", 0) or 0)
+    return w * h
+
+
+def _fallback_live_family_asset(canonical: str, text_lower: str, assets_by_name: dict) -> str | None:
+    if not assets_by_name:
+        return None
+    c_low = (canonical or "").lower()
+    family_words = (
+        "stage", "table", "chair", "sofa", "booth", "desk", "buffet",
+        "extinguisher", "sign", "speaker", "podium", "bar", "bench",
+    )
+    matched_word = next((w for w in family_words if w in c_low), None)
+    if not matched_word:
+        return None
+    candidates = [name for name in assets_by_name if name and matched_word in name.lower()]
+    if not candidates:
+        return None
+    # For generic "table" requests, prefer seating tables over service/buffet tables
+    # unless the planner specifically mentioned buffet/cocktail.
+    if matched_word == "table" and not re.search(r"\b(?:buffet|cocktail|high|registration)\b", text_lower):
+        seating_tables = [
+            n for n in candidates
+            if not re.search(r"\b(?:buffet|cocktail|high|registration)\b", n.lower())
+        ]
+        if seating_tables:
+            candidates = seating_tables
+    # Prefer shape qualifier if mentioned ("round", "rectangular", "square", "oval").
+    for shape in ("round", "rect", "square", "oval"):
+        if shape in text_lower:
+            shaped = [n for n in candidates if shape in n.lower()]
+            if shaped:
+                candidates = shaped
+                break
+    # Prefer largest/smallest when size qualifier is mentioned.
+    if re.search(r"\b(?:large|big|main|grand)\b", text_lower):
+        return max(candidates, key=lambda n: (_asset_area(assets_by_name.get(n)), len(n)))
+    if re.search(r"\b(?:small|mini|compact)\b", text_lower):
+        return min(candidates, key=lambda n: (_asset_area(assets_by_name.get(n)) or 1e9, len(n)))
+    return candidates[0]
+
+
 def resolve_asset(text, assets_by_name=None):
     """Library asset name a phrase refers to, or None.
 
@@ -472,6 +522,10 @@ def resolve_asset(text, assets_by_name=None):
                 return name
     for pattern, name in ASSET_ALIASES:
         if re.search(pattern, lower):
+            if assets_by_name and name not in assets_by_name:
+                live_match = _fallback_live_family_asset(name, lower, assets_by_name)
+                if live_match:
+                    return live_match
             return name
     return None
 
@@ -978,8 +1032,8 @@ def parse_command(text, focus=None, previous=None, assets_by_name=None):
 # that join them is the first half of honouring all three; the second half is
 # knowing which fragments are not instructions at all — see `parse_requests`.
 _CLAUSE_SPLIT = re.compile(
-    r"\s*(?:;|\.\s+|,\s*(?:and\s+|then\s+|also\s+|plus\s+)?"
-    r"|\s+and\s+then\s+|\s+and\s+also\s+|\s+then\s+|\s+and\s+|\s+plus\s+)\s*")
+    r"\s*(?:;|\.\s+|,\s*(?:and\s+|then\s+|also\s+|plus\s+|at\s+the\s+same\s+time\s+)?"
+    r"|\s+at\s+the\s+same\s+time\s+|\s+and\s+then\s+|\s+and\s+also\s+|\s+then\s+|\s+and\s+|\s+plus\s+)\s*")
 
 # Ceiling on how many instructions one message may carry. A planner writing
 # more than this in a single breath is better served by being told the cap than
@@ -1015,9 +1069,19 @@ def parse_requests(text, focus=None, previous=None, assets_by_name=None):
     groups, buf = [], clauses[0]
     for clause in clauses[1:]:
         probe = parse_command(clause, focus=focus, assets_by_name=assets_by_name)
+        buf_probe = parse_command(buf, focus=focus, assets_by_name=assets_by_name)
+        is_opening_continuation = (
+            probe["action"] == "unknown"
+            and not probe["asset"]
+            and buf_probe["action"] == "edit_room"
+            and (buf_probe.get("edit_room") or {}).get("room_op") in ("add_window", "add_door", "remove_window", "remove_door")
+            and _OPENING_SUBJECT.search(_clean(clause))
+            and _extract_wall(_clean(clause)) is not None
+        )
         # No action and no subject: this qualifies the previous clause rather
-        # than asking for anything of its own.
-        if probe["action"] == "unknown" and not probe["asset"]:
+        # than asking for anything of its own (unless it's a second wall in an
+        # incremental opening edit like "Add 2 windows on the right and 2 windows on the left").
+        if probe["action"] == "unknown" and not probe["asset"] and not is_opening_continuation:
             buf = f"{buf}, {clause}"
         else:
             groups.append(buf)
@@ -1027,6 +1091,17 @@ def parse_requests(text, focus=None, previous=None, assets_by_name=None):
     out, prev = [], previous
     for group in groups[:MAX_COMMANDS]:
         cmd = parse_command(group, focus=focus, previous=prev, assets_by_name=assets_by_name)
+        # "Add 2 window on the right and 2 windows on the left" — inherit the
+        # add/remove opening verb from the previous edit_room clause.
+        if (
+            cmd["action"] == "unknown"
+            and prev
+            and prev.get("action") == "edit_room"
+            and (prev.get("edit_room") or {}).get("room_op") in ("add_window", "add_door", "remove_window", "remove_door")
+        ):
+            prev_op = prev["edit_room"]["room_op"]
+            verb = "add" if prev_op.startswith("add_") else "remove"
+            cmd = parse_command(f"{verb} {group}", focus=focus, previous=prev, assets_by_name=assets_by_name)
         # "Add 4 tables and 2 chairs" — the second clause names a subject but
         # no verb, because the verb was written once for both. Inheriting the
         # action is confined to compound messages: a standalone "2 chairs"

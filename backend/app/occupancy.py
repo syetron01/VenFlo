@@ -1,14 +1,17 @@
-"""RA 9514 occupancy classifications VenFlo supports.
+"""RA 9514 RIRR 2019 assembly occupant load categories VenFlo supports.
 
-The occupant load factor — how many square metres of floor a single person is
-allotted — is set by how the room is used, not by its size. RA 9514 RIRR 2019
-Section 10.2.8.1.A specifies occupant load factors for assembly occupancies:
+The occupant load factor — how many square metres of net floor area a single
+person is allotted — is set by how the room is used, not by its size. RA 9514
+RIRR 2019 Rule 10, Division 8, Section 10.2.8.1 specifies occupant load factors
+for places of assembly (gathering 50 or more persons per Division 3):
 
-    Concentrated assembly without fixed seats: 0.65 sqm/person
-    Less concentrated assembly (conference / exhibit): 1.40 sqm/person
+    Concentrated use without fixed seats (para 1): 0.65 m²/person (net)
+    Less concentrated use — conference / dining / exhibit (para 2): 1.40 m²/person (net)
 
-Note: Standing or waiting space is listed separately under RA 9514 RIRR §10.2.8.1.A
-at 0.28 m²/person and is omitted until spatial egress modeling is implemented.
+Note: Standing room or waiting space is listed under §10.2.8.1 para 3 at
+0.28 m²/person and is omitted until dedicated waiting-zone modeling is added.
+Internal keys "A-1" and "A-2" are VenFlo shorthand identifiers (RIRR 2019 does
+not use A-1/A-2 codes).
 """
 
 OCCUPANCY_CLASSES = {

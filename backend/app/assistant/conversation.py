@@ -493,6 +493,28 @@ def _extract_attendee_count(text: str, session: dict, assets_by_name: dict | Non
     return None
 
 
+_STRUCTURAL_NOUNS_RE = re.compile(
+    r"^(?:windows?|glass\s+panels?|doors?|doorways?|entrances?|exits?|"
+    r"fire\s+exits?|emergency\s+exits?|walls?|rooms?|spaces?|partitions?|"
+    r"columns?|pillars?)$",
+    re.I,
+)
+
+_FAMILY_KEYWORDS = (
+    "table", "stage", "chair", "sofa", "booth", "desk", "buffet",
+    "extinguisher", "sign", "speaker", "podium", "bar", "bench",
+)
+
+
+def _has_same_family_asset(canonical: str, assets_by_name: dict) -> bool:
+    c_low = (canonical or "").lower()
+    keys_low = [k.lower() for k in (assets_by_name or {}) if k]
+    for kw in _FAMILY_KEYWORDS:
+        if kw in c_low and any(kw in k for k in keys_low):
+            return True
+    return False
+
+
 def _detect_unavailable_assets(text: str, assets_by_name: dict) -> list[str]:
     """Detect assets the user asked to place that are not present in `assets_by_name`."""
     raw = (text or "").strip()
@@ -516,23 +538,36 @@ def _detect_unavailable_assets(text: str, assets_by_name: dict) -> list[str]:
         remaining = _CHAIR_QUALIFIER.sub(" ", remaining)
         remaining = re.sub(r"\b(?:chairs?|seats?|seaters?)\b", " ", remaining)
 
+    # Strip pure removal phrases ("remove 4 tables") so deleting placed items
+    # never triggers "isn't in the asset library, so I cannot place it".
+    remaining = re.sub(
+        r"\b(?:remove|delete|take\s+out|take\s+away|get\s+rid\s+of|drop|clear|tanggalin|alisin|burahin)\b"
+        r"[^,.;]*?(?=\b(?:and|then|also|plus|at\s+the\s+same\s+time)\b|[.;,]|$)",
+        " ",
+        remaining,
+    )
+
     # 1. Check if an alias matched a canonical asset name that is missing from `assets_by_name`
     for pattern, canonical in ASSET_ALIASES:
         if re.search(pattern, remaining):
-            # Ignore generic words if they are part of a venue/event phrase
-            if canonical not in (assets_by_name or {}):
+            # Ignore if the exact canonical asset exists OR a same-family asset
+            # exists in the live library (e.g., "Rectangular Table" for "tables",
+            # "Rectagular Stage" for "large stage").
+            if canonical not in (assets_by_name or {}) and not _has_same_family_asset(canonical, assets_by_name):
                 unavailable.append(canonical)
 
     # 2. Check known non-library event items (e.g. projector, podium, dance floor)
     # when the user is asking to add/place/use them.
     for m in KNOWN_UNAVAILABLE_NOUNS.finditer(raw):
         noun = m.group(1).strip()
+        if _STRUCTURAL_NOUNS_RE.match(noun):
+            continue
         # Check if this noun actually resolves to something in `assets_by_name`
         resolved = clean_library_asset(noun, assets_by_name)
         if not resolved and noun.lower() not in [u.lower() for u in unavailable]:
             unavailable.append(noun)
 
-    return [u for u in unavailable if clean_str(u)]
+    return [u for u in unavailable if clean_str(u) and not _STRUCTURAL_NOUNS_RE.match(u.strip())]
 
 
 def _extract_seating_preference(text: str, assets_by_name: dict) -> str | None:
@@ -614,7 +649,12 @@ def interpret_and_validate_turn(
             if isinstance(unavail_raw, list):
                 for item in unavail_raw[:3]:
                     cleaned_u = clean_str(item)
-                    if cleaned_u and not clean_library_asset(cleaned_u, assets_by_name):
+                    if (
+                        cleaned_u
+                        and not _STRUCTURAL_NOUNS_RE.match(cleaned_u.strip())
+                        and not clean_library_asset(cleaned_u, assets_by_name)
+                        and not _has_same_family_asset(cleaned_u, assets_by_name)
+                    ):
                         llm_unavailable.append(cleaned_u)
 
     event_type = det_event_type or llm_event_type

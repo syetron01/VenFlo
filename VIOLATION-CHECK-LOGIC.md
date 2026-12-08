@@ -107,23 +107,23 @@ The engine evaluates **11 checks** in sequence. Each check produces a status (`P
 
 ### Step 8 — Number of Exits
 - **What it checks**: Counts designated exterior exit/entrance doors (internal doors are excluded).
-- **Thresholds**:
-  - `1–499` occupants: requires at least **2** exits.
-  - `500–999` occupants: requires at least **3** exits.
-  - `1,000+` occupants: requires at least **4** exits.
+- **Thresholds** (`§10.2.8.2 para B & §10.2.5.2 para G`):
+  - `1–500` occupants: requires at least **2** exits.
+  - `501–1,000` occupants: requires at least **3** exits.
+  - `1,001+` occupants: requires at least **4** exits.
 - **Outcome**: Fewer exits than required = **Critical breach**. Headcount `≤ 0` = **Needs Verification**. Multi-room = **Not Assessed**.
 
 ### Step 9 — Exit Separation
-- **What it checks**: Measures the straight-line distance between the two farthest designated exits and compares it against the overall diagonal of the usable floor area.
+- **What it checks**: Measures the straight-line distance between the **nearest edges** of the two farthest designated exit openings (`§10.2.5.2 para H.4.b–e`) and compares it against the overall diagonal of the usable floor area.
 - **Thresholds**:
   - `< 1/3 diagonal`: **Critical breach**.
-  - `1/3 diagonal` to `< 1/2 diagonal`: **Advisory warning** (satisfies sprinklered buildings, requires verification of automatic fire suppression).
+  - `1/3 diagonal` to `< 1/2 diagonal`: **Advisory warning** (satisfies sprinklered buildings, requires verification of approved, supervised automatic fire suppression).
   - `≥ 1/2 diagonal`: **Pass**.
   - Fewer than 2 exits: **Needs Verification**. Multi-room: **Not Assessed**.
 
 ### Step 10 — Seating Row Spacing
-- **What it checks**: Groups axis-aligned Furniture & Seating items in the same room into horizontal rows (within `0.5 m` vertical alignment), sorts rows top-to-bottom, and measures the clear gap from one row's bottom edge to the next row's top edge.
-- **Outcome**: Any positive gap `< 0.83 m` emits an **advisory warning** pinned at the horizontal midpoint between the two rows.
+- **What it checks**: Groups axis-aligned chair/seating items in the same room into horizontal rows (within `0.5 m` vertical alignment), sorts rows top-to-bottom, and measures the clear front-to-back aisle accessway from one row's bottom edge to the next row's top edge (`§10.2.8.2 para H.1.a`).
+- **Outcome**: Any positive clear gap `< 0.305 m` (`305 mm`) emits an **advisory warning** pinned at the horizontal midpoint between the two rows.
 
 ---
 

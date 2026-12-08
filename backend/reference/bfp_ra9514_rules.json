@@ -2,63 +2,74 @@
   "legal_basis": "Republic Act No. 9514 (Fire Code of the Philippines of 2008)",
   "implementing_regulations": "Revised Implementing Rules and Regulations (RIRR 2019) of RA 9514",
   "jurisdiction": "Republic of the Philippines (Bureau of Fire Protection - BFP)",
-  "scope_and_applicability": "Indoor assembly occupancies (MICE events: conferences, exhibitions, banquets)",
+  "scope_and_applicability": "Indoor assembly occupancies (Rule 10, Ch. 2, Div. 3 & Div. 8: gathering 50 or more persons for MICE events — conferences, exhibitions, banquets)",
   "official_links": {
-    "ra_9514_rirr_2019": "https://bfp.gov.ph/wp-content/uploads/2019/10/RA-9514-RIRR-2019.pdf",
+    "bfp_rirr_page": "https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/",
     "bundled_ra_9514_pdf": "/kb/source-documents/ra-9514",
     "bfp_forms_and_standards": "https://bfp.gov.ph/downloads/"
   },
-  "legal_relationship_note": "Republic Act No. 9514 is the sole statutory legal basis for fire safety compliance in the Philippines. The 2019 RIRR constitutes its operative implementation, not an independent law. External standards (such as NFPA or UL) do not serve as independent legal bases; they apply only where explicitly referenced or incorporated by an applicable RA 9514 RIRR provision.",
+  "legal_relationship_note": "Republic Act No. 9514 is the sole statutory legal basis for fire safety compliance in the Philippines. The 2019 RIRR constitutes its operative administrative implementation, not an independent law. External standards (such as NFPA or UL) do not serve as independent legal bases; they apply only where explicitly referenced or incorporated by an applicable RA 9514 RIRR provision.",
   "rules": {
     "occupant_load_factors_sqm_per_person": {
       "concentrated_use_no_fixed_seats": {
         "value": 0.65,
-        "description": "Auditoriums, dance floors, places of worship, standing reception spaces",
-        "citation": "RA 9514 RIRR 2019 Rule 10, Division 8, Section 10.2.8.1.A"
+        "basis": "net floor area",
+        "description": "Assembly area of concentrated use without fixed seats (auditorium, place of worship, dance floor, lodge room)",
+        "citation": "RA 9514 RIRR 2019 Rule 10, Division 8, Section 10.2.8.1 para 1"
       },
       "less_concentrated_use": {
         "value": 1.4,
-        "description": "Conference rooms, dining rooms, banquet halls, exhibit spaces, gymnasiums",
-        "citation": "RA 9514 RIRR 2019 Rule 10, Division 8, Section 10.2.8.1.A"
+        "basis": "net floor area",
+        "description": "Assembly area of less concentrated use (conference room, dining room, drinking establishment, exhibit room, gymnasium, lounge)",
+        "citation": "RA 9514 RIRR 2019 Rule 10, Division 8, Section 10.2.8.1 para 2"
       },
       "standing_waiting_space": {
         "value": 0.28,
-        "description": "Standing room / waiting foyer space",
-        "citation": "RA 9514 RIRR 2019 Rule 10, Division 8, Section 10.2.8.1.A"
+        "basis": "net floor area",
+        "description": "Standing room or waiting space",
+        "citation": "RA 9514 RIRR 2019 Rule 10, Division 8, Section 10.2.8.1 para 3"
+      },
+      "maximum_density_caps": {
+        "up_to_930_sqm": 0.46,
+        "over_930_sqm": 0.65,
+        "citation": "RA 9514 RIRR 2019 Rule 10, Division 8, Section 10.2.8.1 para 7"
       }
     },
     "means_of_egress": {
       "statutory_min_door_clear_width_mm": 710,
       "max_single_door_leaf_width_mm": 1220,
-      "standard_egress_design_width_mm": 915,
+      "general_min_egress_width_mm": 915,
       "min_corridor_width_50plus_persons_mm": 1120,
-      "min_corridor_width_under_50_persons_mm": 910,
-      "max_dead_end_depth_m": 6.0,
+      "max_dead_end_corridor_depth_m": 6.0,
+      "max_dead_end_aisle_length_m": 6.1,
       "min_headroom_m": 2.0,
-      "citation": "RA 9514 RIRR 2019 Rule 10, Division 5, Section 10.2.5.2 & Section 10.2.5.3; Division 8, Section 10.2.8.2"
+      "egress_capacity_level_mm_per_person": 5.0,
+      "egress_capacity_theater_doorway_mm_per_seat": 5.6,
+      "citation": "RA 9514 RIRR 2019 Rule 10, Division 5, Section 10.2.5.2 (paras C, F, I, N) & Section 10.2.5.3 (para E); Division 8, Section 10.2.8.2 (paras A, D, H.2.d)"
     },
     "exit_clearance": {
-      "statutory_mandate": "Means of egress and access to exits shall be maintained continuously free of all obstructions (RA 9514 RIRR 2019 Rule 10, Section 10.2.5.2.B).",
+      "statutory_mandate": "Every exit of buildings or structures shall be arranged and maintained to provide free and unobstructed egress from all parts thereof at all times (Rule 10, Ch. 2, Div. 2, para 4); exits shall be readily accessible at all times (Section 10.2.5.2 para H.1).",
+      "direct_blockage_threshold_m": 0.71,
       "venflo_design_recommendation_zone_m": 1.5,
       "status": "VENFLO DESIGN RECOMMENDATION (not a statutory literal radius)"
     },
     "travel_distance": {
       "assembly_unsprinklered_max_m": 46.0,
       "assembly_sprinklered_max_m": 61.0,
-      "single_exit_room_max_m": 30.0,
       "conservative_design_benchmark_m": 30.0,
-      "citation": "RA 9514 RIRR 2019 Rule 10, Division 8, Section 10.2.8.2.C & Section 10.2.5.2"
+      "citation": "RA 9514 RIRR 2019 Rule 10, Division 8, Section 10.2.8.2 para E & Division 5, Section 10.2.5.2 para J"
     },
     "exit_count_thresholds": {
-      "occupants_1_to_499": 2,
-      "occupants_500_to_1000": 3,
+      "occupants_up_to_500": 2,
+      "occupants_501_to_1000": 3,
       "occupants_over_1000": 4,
-      "citation": "RA 9514 RIRR 2019 Rule 10, Division 8, Section 10.2.8.2.A"
+      "citation": "RA 9514 RIRR 2019 Rule 10, Division 8, Section 10.2.8.2 para B & Division 5, Section 10.2.5.2 para G"
     },
     "exit_separation": {
-      "non_sprinklered": "Not less than 1/2 of maximum overall diagonal dimension",
-      "with_approved_sprinklers": "Not less than 1/3 of maximum overall diagonal dimension",
-      "citation": "RA 9514 RIRR 2019 Rule 10, Division 5, Section 10.2.5.2.C"
+      "non_sprinklered": "Not less than 1/2 of maximum overall diagonal dimension, measured in a straight line between the nearest edges of the exit doors",
+      "with_approved_sprinklers": "Not less than 1/3 of maximum overall diagonal dimension, measured in a straight line between the nearest edges of the exit doors",
+      "more_than_two_exits": "At least two required exits or exit access doors shall comply with the minimum separation distance",
+      "citation": "RA 9514 RIRR 2019 Rule 10, Division 5, Section 10.2.5.2 para H.4 (b, c, e)"
     },
     "portable_extinguishers": {
       "class_a": {
@@ -72,45 +83,58 @@
         "high": {"min_rating": "40-B", "max_travel_m": 10, "max_area_sqm": 75}
       },
       "higher_rated_units_outer_ceiling_m": 15,
-      "class_d": {"max_travel_m": 15, "note": "measured from the hazard"},
-      "mounting": "Conspicuously located, readily accessible, along normal paths of travel including exits; bracket/wall mounted; top <= 1.5 m for units <= 18 kg and <= 1.0 m above that; >= 100 mm floor clearance.",
-      "citation": "RA 9514 RIRR 2019 Rule 10, Division 6, Section 10.2.6.9.G.2 (Tables 7-8) and Section 10.2.6.9.E"
+      "class_d": {"max_travel_m": 15, "note": "measured from the Class D hazard"},
+      "mounting": "Conspicuously located, readily accessible, along normal paths of travel including exits; bracket/wall mounted; top <= 1.5 m for units <= 18 kg and <= 1.0 m above 18 kg; >= 100 mm floor clearance.",
+      "citation": "RA 9514 RIRR 2019 Rule 10, Division 6, Section 10.2.6.9 para G.2 (Tables 7-8) & para E"
     },
     "seating_arrangements": {
-      "row_back_to_back_min_mm": 830,
-      "front_to_back_clearance_min_mm": 300,
-      "max_seats_between_aisles": 14,
-      "max_seats_between_wall_and_aisle": 7,
-      "chair_width_without_arms_mm": 600,
-      "citation": "RA 9514 RIRR 2019 Rule 10, Division 8, Section 10.2.8.2.F"
+      "clear_row_aisle_accessway_min_mm": 305,
+      "clear_row_increment_per_seat_over_14_mm": 7.6,
+      "clear_row_aisle_accessway_cap_mm": 560,
+      "max_seats_per_row_both_ends": 100,
+      "max_travel_to_aisle_one_end_m": 9.0,
+      "aisle_width_60_seats_or_less_mm": 760,
+      "aisle_width_over_60_seats_one_side_mm": 915,
+      "aisle_width_over_60_seats_both_sides_mm": 1220,
+      "aisle_width_taper_mm_per_m": 25,
+      "citation": "RA 9514 RIRR 2019 Rule 10, Division 8, Section 10.2.8.2 para H.1 & H.2"
+    },
+    "emergency_lighting_and_signage": {
+      "min_floor_illumination_lux": 10.7,
+      "emergency_power_duration_hours": 1.5,
+      "generator_max_delay_seconds": 10,
+      "exit_sign_min_letter_height_mm": 150,
+      "exit_sign_min_stroke_width_mm": 19,
+      "citation": "RA 9514 RIRR 2019 Rule 10, Division 5, Section 10.2.5.11 (paras A.3, C.1-2) & Section 10.2.5.12"
     },
     "evacuation_plan_poster_dimensions": {
-      "small_room_under_50sqm": {
-        "width_mm": 330.2,
-        "height_mm": 215.9
+      "small_room_up_to_50sqm": {
+        "height_mm": 215.9,
+        "width_mm": 330.2
       },
-      "medium_room_50_to_150sqm": {
-        "width_mm": 609.6,
+      "medium_room_51_to_150sqm": {
         "height_mm": 457.2,
+        "width_mm": 609.6,
         "interval_m": 15.0
       },
-      "large_room_over_151sqm": {
-        "width_mm": 609.6,
-        "height_mm": 914.4,
+      "large_room_151sqm_and_above": {
+        "height_mm": 609.6,
+        "width_mm": 914.4,
         "interval_m": 25.0
       },
-      "citation": "BFP Form BFP-QSF-FSED-061 & BFP Fire Safety Inspection Guidelines"
+      "citation": "RA 9514 RIRR 2019 Rule 10, Division 5, Section 10.2.5.13 para C"
     }
   },
   "verification_status": {
-    "exit_width_091m": "CONFIRMED STATUTORY MINIMUM 710 mm (0.71 m) clear opening under RA 9514 RIRR 2019 §10.2.5.3.B.1. The 915 mm (0.915 m) figure is standard egress door design width enforced as a conservative recommendation. Openings below 710 mm fail statutory check; openings between 710 mm and 915 mm meet statutory minimum but trigger an advisory recommendation. Net clear opening requires physical verification of door swing and frame hardware.",
-    "aisle_corridor_width": "CONFIRMED - 1120 mm minimum corridor/aisle width serving >= 50 persons; 910 mm for < 50 persons (RA 9514 RIRR 2019 §10.2.5.2 & §10.2.8.2). Requires verification during physical event setup.",
-    "occupant_load_factors": "CONFIRMED - 0.65 m2/person (concentrated A-1), 1.40 m2/person (less-concentrated A-2), 0.28 m2/person (standing) (RA 9514 RIRR 2019 §10.2.8.1). Requires verification if classification or headcount is missing.",
-    "travel_distance": "CONFIRMED STATUTORY ASSEMBLY LIMIT: 46 m for unsprinklered assembly, 61 m for sprinklered assembly (RA 9514 RIRR 2019 §10.2.8.2.C). The 30 m figure is a single-exit room / conservative in-house design benchmark. Requires verification of building sprinkler protection when travel distance is between 46 m and 61 m.",
-    "extinguisher_travel_rirr_2019": "PARTIAL / REQUIRES VERIFICATION - RA 9514 RIRR 2019 §10.2.6.9.G.2 Tables 7-8: Class A 15/12/10 m at 2-A/3-A/4-A (200/100/75 m2 per unit); Class B 10 m at 5-B/10-B/40-B (200/100/75 m2 per unit); higher-rated units permitted up to 15 m; Class D 15 m from hazard. VenFlo enforces 15 m as the outer ceiling. Because hazard classification and extinguisher UL ratings are not recorded in layout data, coverage <= 15 m requires physical verification by BFP or domain expert.",
-    "dead_end_6m": "CONFIRMED - 6.0 m maximum dead-end depth (RA 9514 RIRR 2019 §10.2.5.2.E & §10.2.8.2.D). In single-room layout models without corridors, corridor geometry is absent; reported as 'requires verification' on site if partitions/corridors are erected, not as a pass.",
-    "exit_clearance_1_5m": "VENFLO DESIGN RECOMMENDATION - Derived from the general unobstructed egress access mandate of RA 9514 RIRR 2019 Rule 10, §10.2.5.2.B. Direct physical blockage of doorway is a statutory violation; keeping a 1.5 m radius buffer is an advisory design recommendation, never a statutory violation.",
-    "exit_count_2_3_4": "CONFIRMED - 2 exits (50-499), 3 exits (500-1000), 4 exits (>1000) (RA 9514 RIRR 2019 §10.2.8.2.A).",
-    "exit_separation": "CONFIRMED - >= 1/2 room diagonal (non-sprinklered), >= 1/3 diagonal (sprinklered) (RA 9514 RIRR 2019 §10.2.5.2.C). Requires verification of automatic fire sprinkler system when separation is between 1/3 and 1/2 diagonal."
+    "exit_width_071m": "CONFIRMED — Statutory minimum clear opening 710 mm (0.71 m), max single leaf 1.22 m (RA 9514 RIRR 2019 §10.2.5.3 para E.1-E.2); general minimum means of egress width 915 mm (§10.2.5.2 para F). Openings < 0.71 m fail statutory check; openings 0.71 m to < 0.91 m meet statutory door clear minimum but trigger an advisory recommendation; openings > 1.22 m require multi-leaf verification.",
+    "aisle_corridor_width": "CONFIRMED — 1.12 m (1,120 mm) minimum exit access corridor serving >= 50 persons (RA 9514 RIRR 2019 §10.2.8.2 para D); 915 mm general minimum means of egress width (§10.2.5.2 para F). Seating aisles follow §10.2.8.2 para H.2 (760 mm / 915 mm / 1,220 mm).",
+    "occupant_load_factors": "CONFIRMED — 0.65 m2/person (concentrated without fixed seats), 1.40 m2/person (less concentrated), 0.28 m2/person (standing/waiting) on net floor area (RA 9514 RIRR 2019 §10.2.8.1 paras 1-3). VenFlo uses internal codes A-1/A-2 for these two assembly use categories.",
+    "travel_distance": "CONFIRMED — 46 m unsprinklered assembly, 61 m approved supervised sprinklered assembly (RA 9514 RIRR 2019 §10.2.8.2 para E; measured per §10.2.5.2 para J). VenFlo also flags 30 m–46 m as a conservative design warning requiring sprinkler verification.",
+    "extinguisher_travel_rirr_2019": "PARTIAL / REQUIRES FIELD VERIFICATION — RA 9514 RIRR 2019 §10.2.6.9 para G.2 Tables 7-8: Class A 15/12/10 m at 2-A/3-A/4-A (200/100/75 m2/unit); Class B 10 m at 5-B/10-B/40-B (200/100/75 m2/unit); higher-rated units permitted up to 15 m; Class D 15 m from hazard. VenFlo enforces 15 m as the outer ceiling and warns when <= 15 m because hazard class and UL ratings require field verification.",
+    "dead_end_6m": "CONFIRMED — 6.0 m maximum dead-end corridor/pocket depth (RA 9514 RIRR 2019 §10.2.5.2 para I) and 6.1 m maximum dead-end aisle in assembly occupancies (§10.2.8.2 para H.2.d). Reported as 'requires verification' on site in open-plan single-room models.",
+    "exit_clearance_1_5m": "VENFLO DESIGN RECOMMENDATION — Derived from the free and unobstructed egress mandate (Rule 10, Ch. 2, Div. 2, para 4 & §10.2.5.2 para H.1). Direct physical blockage (< 0.71 m, §10.2.5.3 para E.1) is a critical statutory violation; the 1.5 m buffer is an advisory design recommendation.",
+    "exit_count_2_3_4": "CONFIRMED — >= 2 exits (<= 500 occupants), >= 3 exits (501–1,000 occupants), >= 4 exits (> 1,000 occupants) (RA 9514 RIRR 2019 §10.2.8.2 para B & §10.2.5.2 para G).",
+    "exit_separation": "CONFIRMED — >= 1/2 maximum overall diagonal (non-sprinklered), >= 1/3 diagonal (approved supervised sprinklered), measured in a straight line between the nearest edges of exit doors; for 3+ exits, at least two must comply (RA 9514 RIRR 2019 §10.2.5.2 para H.4).",
+    "seating_row_spacing": "CONFIRMED — >= 305 mm clear aisle accessway between rows of seating, increased by 7.6 mm per seat over 14 up to 560 mm max (RA 9514 RIRR 2019 §10.2.8.2 para H.1.a)."
   }
 }

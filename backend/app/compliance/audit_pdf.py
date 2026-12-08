@@ -205,13 +205,13 @@ def build_audit_pdf(data) -> bytes:
         load_factor_str = "Not assessed"
         status_str = "NOT ASSESSED — SELECT AN OCCUPANCY CLASSIFICATION"
     elif multi_space:
-        load_factor_str = "Per-room assessment required (RA 9514 RIRR §10.2.8.1.A)"
+        load_factor_str = "Per-room assessment required (RA 9514 RIRR 2019 §10.2.8.1)"
         status_str = "REQUIRES ROOM-BY-ROOM OCCUPANT LOAD VERIFICATION"
     elif summary.get("occupancy_class_confirmed") is False:
-        load_factor_str = f"{load_factor:.2f} m² per person (RA 9514 RIRR §10.2.8.1.A)" if load_factor is not None else "Requires verification"
+        load_factor_str = f"{load_factor:.2f} m² per person net (RA 9514 RIRR 2019 §10.2.8.1)" if load_factor is not None else "Requires verification"
         status_str = "REQUIRES VERIFICATION / UNCONFIRMED DEFAULT"
     else:
-        load_factor_str = f"{load_factor:.2f} m² per person (RA 9514 RIRR §10.2.8.1.A)" if load_factor is not None else "Not assessed"
+        load_factor_str = f"{load_factor:.2f} m² per person net (RA 9514 RIRR 2019 §10.2.8.1)" if load_factor is not None else "Not assessed"
         if max_occ and occ and occ > 0 and occ <= max_occ:
             status_str = "WITHIN PERMITTED CAPACITY"
         elif max_occ and occ and occ > 0 and occ > max_occ:
@@ -228,7 +228,7 @@ def build_audit_pdf(data) -> bytes:
     ], [38 * mm, 140 * mm]))
 
     # ------------------------------------------------------- means of egress
-    story.append(Paragraph("4. Means of egress (RA 9514 RIRR §10.2.5.3.B.1)", st["h2"]))
+    story.append(Paragraph("4. Means of egress (RA 9514 RIRR 2019 §10.2.5.3 para E)", st["h2"]))
     if exits:
         rows = [["#", "Wall", "Type", "Clear width", "Statutory / Rec", "Result"]]
         for i, e in enumerate(exits, 1):

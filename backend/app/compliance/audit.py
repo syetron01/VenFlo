@@ -149,32 +149,32 @@ def assemble_audit_data(project, inputs, violations, summary=None, evacuation=No
 
     occ_label = summary.get("occupancy_class_label") or (occupancy_label(occ_class) if occ_class else None)
     if not occ_class:
-        occ_desc = "Occupancy Classification: Not assessed—select an occupancy classification (RA 9514 RIRR §10.2.8.1.A)."
+        occ_desc = "Occupancy Classification: Not assessed—select an occupancy classification (RA 9514 RIRR 2019 §10.2.8.1)."
     elif multi_space:
         occ_desc = (
             f"Occupancy Classification selected as {occ_label}; "
-            "facility contains multiple active spaces requiring individual room occupant load verification (RA 9514 RIRR §10.2.8.1.A)."
+            "facility contains multiple active spaces requiring individual room occupant load verification (RA 9514 RIRR 2019 §10.2.8.1)."
         )
     elif load_factor:
-        occ_desc = f"Occupancy Classification evaluated as {occ_label} with load factor {load_factor:.2f} m²/person (RA 9514 RIRR §10.2.8.1.A)."
+        occ_desc = f"Occupancy Classification evaluated as {occ_label} with load factor {load_factor:.2f} m²/person net (RA 9514 RIRR 2019 §10.2.8.1)."
     else:
-        occ_desc = "Occupancy Classification: Not assessed—select an occupancy classification (RA 9514 RIRR §10.2.8.1.A)."
+        occ_desc = "Occupancy Classification: Not assessed—select an occupancy classification (RA 9514 RIRR 2019 §10.2.8.1)."
 
     assumptions = [
         "Evaluation is a preliminary digital layout check against evaluated provisions of Republic Act No. 9514 and its 2019 Revised IRR. It is NOT an official Bureau of Fire Protection (BFP) inspection, clearance, or certification.",
         occ_desc,
-        "Layout evaluated under non-sprinklered baseline requirements (46 m travel distance maximum, 1/2 diagonal exit separation). Extended limits require verified automatic fire suppression.",
-        "Door opening dimensions represent nominal clear opening as modeled by user; net clear width at 90° swing must be field-verified.",
-        "Portable fire extinguishers evaluated for 15 m outer ceiling walk distance; physical UL ratings, hazard classification, and mounting heights require on-site verification.",
+        "Layout evaluated under non-sprinklered baseline requirements (46 m travel distance maximum per §10.2.8.2 para E, 1/2 diagonal exit separation per §10.2.5.2 para H.4). Extended limits require verified approved, supervised automatic sprinkler protection.",
+        "Door opening dimensions represent nominal clear opening as modeled by user; net clear width at 90° swing (§10.2.5.3 para E.1) and aggregate egress capacity (5.0 mm/person level per §10.2.5.2 para C Table 1; 5.6 mm/seat theater per §10.2.8.2 para A Table 9) must be field-verified.",
+        "Portable fire extinguishers evaluated for 15 m outer ceiling walk distance (§10.2.6.9 para G.2 Tables 7-8); physical UL ratings, hazard classification, and mounting heights (§10.2.6.9 para E.9) require on-site verification.",
     ]
     unchecked_requirements = [
-        "Fire alarm and detection systems (smoke/heat detectors, manual pull stations, alarm notification appliances) under RA 9514 RIRR §10.2.6.6.",
-        "Automatic fire suppression / sprinkler hydraulic calculations, pipe sizing, and head coverage under RA 9514 RIRR §10.2.6.7.",
-        "Emergency lighting levels (minimum 10.7 lux / 1 foot-candle along path of egress) and emergency power backup under RA 9514 RIRR §10.2.5.11.",
-        "Exit sign illumination, tactile signage, directional signs, and continuous battery/generator power under RA 9514 RIRR §10.2.5.12.",
-        "Door hardware, panic hardware latching, self-closing devices, and door swing direction under RA 9514 RIRR §10.2.5.3.B.",
-        "Interior finish flame-spread ratings, curtain fire-retardancy certifications, and stage drapery flammability under RA 9514 RIRR §10.2.8.3.",
-        "Fire extinguisher physical inspection tags, hydrostatic test dates, nozzle condition, and wall mounting bracket heights under RA 9514 RIRR §10.2.6.9.",
+        "Fire detection, alarm, and communication systems (FDAS: smoke/heat detectors, manual pull stations, alarm notification) under RA 9514 RIRR 2019 §10.2.6.6.",
+        "Automatic fire suppression / sprinkler hydraulic calculations, pipe sizing, and head coverage under RA 9514 RIRR 2019 §10.2.6.7.",
+        "Emergency lighting levels (minimum 10.7 lux at floor level) and 1.5-hour emergency power backup under RA 9514 RIRR 2019 §10.2.5.11 (paras A.3 & C.2).",
+        "Exit sign illumination (0.005 lumens/cm², 150 mm letter height), directional signage, and posted photo-luminescent evacuation diagrams under RA 9514 RIRR 2019 §10.2.5.12 & §10.2.5.13.",
+        "Door swing direction (>= 50 persons outward swing, max 178 mm projection when open), panic hardware (<= 7 kgf, 2/3 door width), and self-closing devices under RA 9514 RIRR 2019 §10.2.5.3 (paras B, F, G) & §10.2.8.2 para G.",
+        "Interior finish flame-spread ratings (Class A in egress/assembly) and flame-retardancy of decorative materials, stage curtains, and draperies under RA 9514 RIRR 2019 §10.2.8.8 para B, §10.2.6.4, §10.2.8.5 & §10.2.8.7.",
+        "Fire extinguisher physical inspection tags, hydrostatic test dates, nozzle condition, and wall mounting bracket heights (<= 1.5 m / <= 1.0 m, >= 100 mm floor clearance) under RA 9514 RIRR 2019 §10.2.6.9 para E.",
     ]
 
     report_title = "PRELIMINARY FIRE SAFETY COMPLIANCE REPORT (RA 9514)"

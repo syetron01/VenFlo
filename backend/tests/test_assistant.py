@@ -2211,6 +2211,56 @@ class TestPowerEditorCapabilities:
         assert res2["room_defined"] is True
         assert len(res2["placements"]) >= 2
 
+    def test_compound_remove_tables_add_large_stage_and_rearrange(self):
+        from app.assistant.conversation import interpret_and_validate_turn
+        from app.assistant.intent import parse_requests
+
+        live_assets = {
+            "Speaker": {"Asset_Width": 0.5, "Asset_Length": 0.5},
+            "Fire Extinguisher Station": {"Asset_Width": 0.4, "Asset_Length": 0.3},
+            "Rectagular Stage": {"Asset_Width": 6.0, "Asset_Length": 4.0},
+            "Round Stage": {"Asset_Width": 3.0, "Asset_Length": 3.0},
+            "Buffet Table": {"Asset_Width": 2.4, "Asset_Length": 0.8},
+            "Rectangular Table": {"Asset_Width": 2.0, "Asset_Length": 0.9},
+        }
+        msg = "Remove 4 tables and add the large stage at the same time rearrange the assets"
+        turn = interpret_and_validate_turn(msg, {}, live_assets, llm_payload=None)
+        assert turn["turn_kind"] == "direct_command"
+        assert turn["unavailable_assets"] == []
+
+        cmds = parse_requests(msg, assets_by_name=live_assets)
+        assert [(c["action"], c["asset"], c["count"]) for c in cmds] == [
+            ("remove", "Rectangular Table", 4),
+            ("add", "Rectagular Stage", None),
+            ("rearrange", None, None),
+        ]
+
+    def test_add_windows_on_multiple_walls_never_treated_as_unavailable_asset(self):
+        from app.assistant.conversation import interpret_and_validate_turn
+        from app.assistant.intent import parse_requests
+
+        live_assets = {"Speaker": {"Asset_Width": 0.5, "Asset_Length": 0.5}}
+        msg = "Add 2 window on the right and 2 windows on the left"
+        turn = interpret_and_validate_turn(
+            msg,
+            {},
+            live_assets,
+            llm_payload={"turn_kind": "unavailable_asset", "facts": {"unavailable_assets": ["window"]}},
+        )
+        assert turn["turn_kind"] == "direct_command"
+        assert turn["unavailable_assets"] == []
+
+        cmds = parse_requests(msg, assets_by_name=live_assets)
+        assert len(cmds) == 2
+        assert cmds[0]["action"] == "edit_room"
+        assert cmds[0]["edit_room"]["room_op"] == "add_window"
+        assert cmds[0]["edit_room"]["wall"] == "right"
+        assert cmds[0]["edit_room"]["count"] == 2
+        assert cmds[1]["action"] == "edit_room"
+        assert cmds[1]["edit_room"]["room_op"] == "add_window"
+        assert cmds[1]["edit_room"]["wall"] == "left"
+        assert cmds[1]["edit_room"]["count"] == 2
+
 
 
 

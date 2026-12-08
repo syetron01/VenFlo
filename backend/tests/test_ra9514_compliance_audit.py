@@ -128,7 +128,15 @@ class TestRA9514ReferenceData:
     def test_exit_clearance_marked_as_design_rule(self):
         clearance = self.data.get("rules", {}).get("exit_clearance", {})
         assert "VENFLO DESIGN RECOMMENDATION" in clearance.get("status", "")
-        assert "10.2.5.2.B" in clearance.get("statutory_mandate", "")
+        assert "10.2.5.2 para H.1" in clearance.get("statutory_mandate", "")
+        assert "Div. 2, para 4" in clearance.get("statutory_mandate", "")
+
+    def test_bundled_pdf_is_official_bfp_448_page_rirr(self):
+        from app.kb.router import _ra9514_pdf_path
+        pdf_path = _ra9514_pdf_path()
+        assert pdf_path is not None and pdf_path.exists()
+        # Official BFP 448-page PDF is ~24 MB; rejects the old 1.89 MB 21-page Scribd summary.
+        assert pdf_path.stat().st_size > 10_000_000
 
 
 # ========================================================================

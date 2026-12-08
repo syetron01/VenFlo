@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useBottomTabBarHeight, type BottomTabScreenProps } from '@react-navigation/bottom-tabs';
-import { Modal, SectionList, TextInput, TouchableOpacity, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Modal, Pressable, SectionList, TextInput, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { AppTabParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import {
@@ -123,10 +123,12 @@ export default function NotificationsScreen({ navigation }: Props) {
   const { notifications, status } = useAppSelector((state) => state.notifications);
   const { palette } = useTheme();
   const tabBarHeight = useBottomTabBarHeight();
+  const insets = useSafeAreaInsets();
   const prefs = useDateTimePrefs();
 
   const [filter, setFilter] = useState<FilterValue>('all');
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const [headerHeight, setHeaderHeight] = useState(0);
   const [search, setSearch] = useState('');
 
   const [applyTarget, setApplyTarget] = useState<NotificationOut | null>(null);
@@ -280,7 +282,10 @@ export default function NotificationsScreen({ navigation }: Props) {
 
   return (
     <SafeAreaView className="flex-1" style={{ backgroundColor: PAGE_BG }} edges={['top']}>
-      <View style={{ paddingHorizontal: 20, paddingTop: 8, gap: 14 }}>
+      <View
+        onLayout={(e) => setHeaderHeight(e.nativeEvent.layout.height)}
+        style={{ paddingHorizontal: 20, paddingTop: 8, gap: 14 }}
+      >
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
           <View style={{ flex: 1, minWidth: 0 }}>
             <AppText variant="display" style={{ fontSize: 28, lineHeight: 32, color: TEXT_PRIMARY }}>
@@ -435,19 +440,35 @@ export default function NotificationsScreen({ navigation }: Props) {
           </TouchableOpacity>
         </View>
 
-        {filterMenuOpen && (
-          <View
+      </View>
+
+      <Modal
+        visible={filterMenuOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setFilterMenuOpen(false)}
+      >
+        <Pressable
+          onPress={() => setFilterMenuOpen(false)}
+          style={{ flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.25)' }}
+        >
+          <Pressable
+            onPress={() => {}}
             style={{
+              position: 'absolute',
+              top: insets.top + headerHeight + 6,
+              right: 20,
+              width: 220,
               borderRadius: 14,
               borderWidth: 1,
               borderColor: BORDER,
               backgroundColor: '#FFFFFF',
               overflow: 'hidden',
               shadowColor: '#0F172A',
-              shadowOpacity: 0.06,
-              shadowRadius: 2,
-              shadowOffset: { width: 0, height: 1 },
-              elevation: 1,
+              shadowOpacity: 0.14,
+              shadowRadius: 14,
+              shadowOffset: { width: 0, height: 6 },
+              elevation: 6,
             }}
           >
             {FILTER_OPTIONS.map((option, index) => {
@@ -482,9 +503,9 @@ export default function NotificationsScreen({ navigation }: Props) {
                 </TouchableOpacity>
               );
             })}
-          </View>
-        )}
-      </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       <SectionList
         sections={sections}

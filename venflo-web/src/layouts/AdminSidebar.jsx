@@ -15,6 +15,7 @@ const NAV = [
   { to: '/admin/accounts', label: 'Manage Accounts', icon: IconUser },
   { to: '/admin/fire-code-rules', label: 'Fire Code Rules', icon: IconShield },
   { to: '/admin/display-management', label: 'Display Management', icon: IconMonitor },
+  { to: '/admin/profile', label: 'Manage Admin Account', icon: IconUser },
 ];
 
 function IconChevrons({ direction = 'left', size = 18 }) {
@@ -108,18 +109,6 @@ export default function AdminSidebar({
       </nav>
 
       <div className="pl-footer">
-        <NavLink
-          to="/admin/profile"
-          onClick={handleNavigate}
-          className={({ isActive }) => `pl-item${isActive ? ' is-active' : ''}`}
-          aria-label="Manage Admin Account"
-          title={collapsed ? 'Manage Admin Account' : undefined}
-          data-testid="admin-sidebar-profile"
-        >
-          <span className="pl-item-icon"><IconUser size={20} /></span>
-          <span className="pl-item-label">Manage Admin Account</span>
-        </NavLink>
-
         <div className="pl-user" data-tour="admin-profile">
           <span className="pl-avatar" style={{ color: '#FFFFFF', fontSize: 12, fontWeight: 700 }}>
             SA

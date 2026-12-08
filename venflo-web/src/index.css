@@ -211,6 +211,26 @@ h1, h2, h3, h4 {
   letter-spacing: -0.01em;
 }
 
+/* ── Shared native dropdown style ──
+   Every native <select> gets the same custom chevron, so the arrow never hugs
+   the right edge and new dropdowns inherit it automatically. `.vf-select-custom`
+   opts out only for intentionally bespoke compact controls. */
+select:not([multiple]):not([size]):not(.vf-select-custom) {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M6 9l6 6 6-6' stroke='%231B1D29' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 14px center;
+  background-size: 16px 16px;
+  padding-left: 14px !important;
+  padding-right: 40px !important;
+}
+/* Larger, full-width form selects get a little more breathing room. */
+select.w-full:not([multiple]):not([size]):not(.vf-select-custom) {
+  background-position: right 16px center;
+}
+
 /* AI Venue Capture surfaces: one wide, soft navy-tinted card shadow so every
    card on the capture flow shares the same elevation. Colour comes from the
    theme token, not a literal. */

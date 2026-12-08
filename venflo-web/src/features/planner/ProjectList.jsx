@@ -730,7 +730,7 @@ function StatusSelect({ project, busy, onChange }) {
         disabled={busy}
         onChange={(e) => e.target.value !== status && onChange(project, e.target.value)}
         aria-label={`Status of ${project.Proj_Name}`}
-        className="cursor-pointer appearance-none rounded-full bg-transparent py-1 pl-6 pr-6 text-[11px] font-bold uppercase tracking-wide outline-none focus:ring-2 focus:ring-venflo-blue/45 disabled:cursor-wait"
+        className="vf-select-custom cursor-pointer appearance-none rounded-full bg-transparent py-1 pl-6 pr-6 text-[11px] font-bold uppercase tracking-wide outline-none focus:ring-2 focus:ring-venflo-blue/45 disabled:cursor-wait"
       >
         {STATUSES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
       </select>

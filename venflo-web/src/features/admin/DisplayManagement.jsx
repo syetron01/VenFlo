@@ -12,7 +12,7 @@ import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import AdminVenueTemplateCanvasEditor from './AdminVenueTemplateCanvasEditor';
 import AssetBehaviorEditor from './AssetBehaviorEditor';
-import { IconSearch, IconChevronDown } from '../../components/icons/Icons';
+import { IconSearch } from '../../components/icons/Icons';
 import { readBehavior } from '../../utils/assetBehavior';
 import { canvasApi } from '../../api/endpoints';
 import Alert from '../../components/Alert';
@@ -523,7 +523,7 @@ export default function DisplayManagement() {
                                 <option>Structures</option>
                                 <option>Signage & Safety</option>
                               </select>
-                              <IconChevronDown size={10} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-venflo-text-soft" />
+                              
                             </div>
                           </div>
                           <div className="grid grid-cols-2 gap-4">
@@ -598,7 +598,7 @@ export default function DisplayManagement() {
                                 <option value="">{assetForm.Asset_ArtworkImage ? 'Custom artwork' : 'Automatic'}</option>
                                 {ARTWORK_CATALOG.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}
                               </select>
-                              <IconChevronDown size={10} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-venflo-text-soft" />
+                              
                             </div>
                           </div>
                           <div

@@ -127,8 +127,8 @@ class TestRA9514ReferenceData:
 
     def test_exit_clearance_marked_as_design_rule(self):
         clearance = self.data.get("rules", {}).get("exit_clearance", {})
-        assert "VENFLO DESIGN RECOMMENDATION" in clearance.get("status", "")
-        assert "10.2.5.2 para H.1" in clearance.get("statutory_mandate", "")
+        assert "CONFIRMED STATUTORY RULE" in clearance.get("status", "")
+        assert "10.2.5.3 para E.3" in clearance.get("statutory_mandate", "")
         assert "Div. 2, para 4" in clearance.get("statutory_mandate", "")
 
     def test_bundled_pdf_is_official_bfp_448_page_rirr(self):
@@ -173,7 +173,7 @@ class TestRA9514VerdictsAndEngine:
         fr1_violations = [v for v in violations if v["Frcode_ID"] == 1]
         assert len(fr1_violations) == 1
         assert fr1_violations[0]["Vltn_Severity"] == "warning"
-        assert "meets statutory 0.71m minimum clear opening" in fr1_violations[0]["Vltn_Description"]
+        assert "meets 0.71m door clear opening minimum" in fr1_violations[0]["Vltn_Description"]
 
         check = next(c for c in summary["checks"] if c["rule_id"] == "fr1")
         assert check["status"] == "warn"
@@ -249,7 +249,7 @@ class TestRA9514VerdictsAndEngine:
         assert fr3_blocked[0]["Vltn_Severity"] == "critical"
         assert "directly blocks exit door" in fr3_blocked[0]["Vltn_Description"]
 
-        # 2. Place asset within 1.5 m buffer zone (e.g. at y = 0.8 m, distance ~ 0.8 m)
+        # 2. Place asset within doorway leaf landing zone (1.2 m door, y = 0.8 m -> 0.80 m < 1.20 m)
         buffer_asset = {
             "id": 2, "x": 4.5, "y": 0.8, "w": 1.0, "h": 1.0, "rotation": 0,
             "label": "Buffer Item", "category": "Furniture & Seating", "name": "Sign"
@@ -259,7 +259,7 @@ class TestRA9514VerdictsAndEngine:
         fr3_buffer = [v for v in violations_buf if v["Frcode_ID"] == 3]
         assert len(fr3_buffer) == 1
         assert fr3_buffer[0]["Vltn_Severity"] == "warning"
-        assert "VenFlo Design Recommendation" in fr3_buffer[0]["Vltn_Description"]
+        assert "10.2.5.3 para E.3" in fr3_buffer[0]["Vltn_Description"]
 
     def test_fr4_occupant_load_unconfigured_requires_verification(self):
         """Occupancy load 0 or missing reports 'warn' (requires verification)."""

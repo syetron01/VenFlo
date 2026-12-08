@@ -1002,7 +1002,7 @@ def _evaluate(proj_id, inputs):
             elif dw < recommended_min:
                 advisory_warnings += 1
                 emit(rule, "warning", cx, cy,
-                     f"Door at {door_loc} is {dw:.2f}m wide — meets statutory 0.71m minimum clear opening (§10.2.5.3 para E.1), but below the {recommended_min}m recommended egress width ({rule.Frcode_Section}).")
+                     f"Door at {door_loc} is {dw:.2f}m wide — meets 0.71m door clear opening minimum (§10.2.5.3 para E.1), but below the {recommended_min}m general means of egress minimum (§10.2.5.2 para F).")
             elif dw > 1.22:
                 advisory_warnings += 1
                 emit(rule, "warning", cx, cy,
@@ -1071,20 +1071,20 @@ def _evaluate(proj_id, inputs):
 
     # ---- 3. fr3 Exit Clearance ----
     # Statutory requirement under RA 9514 RIRR 2019 Rule 10, Ch. 2, Div. 2, para 4 and
-    # §10.2.5.2 para H.1 mandates free and unobstructed egress at all times, and §10.2.5.3
-    # para E.1 requires at least 0.71 m clear door width. Anything closer than 0.71 m
-    # physically obstructs egress and is a critical statutory violation; distances from
-    # 0.71 m up to 1.5 m are advisory VenFlo design recommendations.
+    # §10.2.5.2 para H.1 mandates free and unobstructed egress at all times; §10.2.5.3
+    # para E.1 requires at least 0.71 m clear door width; and §10.2.5.3 para E.3 requires
+    # level landing clearance on both sides at least equal to the width of the widest door leaf.
     rule = rules.get("Exit_Clearance_Min")
     clearance_objects = [p for p in placements if p["category"] in BLOCKING_CATEGORIES]
     if rule:
         critical_blockages = 0
-        buffer_advisories = 0
+        landing_warnings = 0
         statutory_clear_min = 0.71
-        required = float(rule.Frcode_Value)
+        rule_floor = float(rule.Frcode_Value)
         for door in clearance_doors:
             ax, ay, bx, by = _door_segment(door, W, H)
             door_loc = door.get('wall') or 'edge ' + str(int(door.get('edge', 0)) + 1)
+            required = max(rule_floor, float(door.get("width") or statutory_clear_min))
             for p in clearance_objects:
                 d = _dist_segment_obb(ax, ay, bx, by,
                                       p["x"], p["y"], p["w"], p["h"],
@@ -1092,21 +1092,21 @@ def _evaluate(proj_id, inputs):
                 if d < statutory_clear_min:
                     critical_blockages += 1
                     emit(rule, "critical", p["x"] + p["w"] / 2, p["y"] + p["h"] / 2,
-                         f"'{p['label']}' is {d:.2f}m from door at {door_loc} — directly blocks exit door below the {statutory_clear_min:.2f}m statutory exit clearance (RA 9514 RIRR 2019 Div. 2 para 4 / §10.2.5.2 para H.1 / §10.2.5.3 para E.1).")
+                         f"'{p['label']}' is {d:.2f}m from door at {door_loc} — directly blocks exit door below the {statutory_clear_min:.2f}m statutory exit clearance (RA 9514 RIRR 2019 Div. 2 para 4 / §10.2.5.3 para E.1).")
                 elif d < required:
-                    buffer_advisories += 1
+                    landing_warnings += 1
                     emit(rule, "warning", p["x"] + p["w"] / 2, p["y"] + p["h"] / 2,
-                         f"'{p['label']}' is {d:.2f}m from door at {door_loc} — inside recommended {required}m exit clearance buffer (VenFlo Design Recommendation based on RA 9514 RIRR 2019 Div. 2 para 4 & §10.2.5.2 para H.1).")
+                         f"'{p['label']}' is {d:.2f}m from door at {door_loc} — intrudes into the {required:.2f}m doorway landing/approach clearance (RA 9514 RIRR 2019 §10.2.5.3 para E.3).")
         if critical_blockages > 0:
             status = "fail"
             detail = f"{critical_blockages} door(s) physically obstructed."
-        elif buffer_advisories > 0:
+        elif landing_warnings > 0:
             status = "warn"
-            detail = f"{buffer_advisories} placement(s) in recommended {required}m clearance buffer (VenFlo Design Recommendation)."
+            detail = f"{landing_warnings} placement(s) inside doorway landing clearance (§10.2.5.3 para E.3)."
         else:
             status = "pass"
-            detail = "Exit clearance zones are clear."
-        checks.append({"rule_id": "fr3", "metric": "Exit_Clearance_Min", "title": getattr(rule, "Frcode_Title", "Exit Clearance Buffer"),
+            detail = "Exit doorways and landing approaches are clear."
+        checks.append({"rule_id": "fr3", "metric": "Exit_Clearance_Min", "title": getattr(rule, "Frcode_Title", "Exit Doorway & Landing Clearance"),
                        "status": status,
                        "detail": detail})
     else:
@@ -1472,10 +1472,12 @@ def _evaluate(proj_id, inputs):
         checks.append({"rule_id": "d2", "metric": "Exit_Separation", "title": "Exit Separation",
                        "status": "warn", "detail": "Fewer than two exits placed — exit separation requires at least two remote exits (RA 9514 RIRR 2019 §10.2.5.2 para H.4)."})
 
-    # ---- 10. d3 Seating Row Spacing (derived) ----
+    # ---- 10. d3 Seating Row Spacing (derived / DB-backed) ----
     # RA 9514 RIRR 2019 §10.2.8.2 para H.1.a: clear aisle accessway between rows of
     # seating shall be not less than 305 mm (0.305 m), increasing by 7.6 mm per seat
     # over 14 up to 560 mm max. Applies to chair/seat rows (excluding banquet tables).
+    d3_rule = rules.get("Seating_Row_Clearance_Min")
+    row_min_clear = float(d3_rule.Frcode_Value) if d3_rule else 0.305
     seating = [
         p for p in placements
         if p["category"] in ("Furniture & Seating", "Dynamic Assets")
@@ -1504,7 +1506,7 @@ def _evaluate(proj_id, inputs):
             r1_bottom = max(p["y"] + p["h"] for p in row1)
             r2_top = min(p["y"] for p in row2)
             gap = r2_top - r1_bottom
-            if 0 < gap < 0.305:
+            if 0 < gap < row_min_clear:
                 row_fails += 1
                 x1_min = min(p["x"] for p in row1)
                 x1_max = max(p["x"] + p["w"] for p in row1)
@@ -1513,22 +1515,25 @@ def _evaluate(proj_id, inputs):
                 ov_min, ov_max = max(x1_min, x2_min), min(x1_max, x2_max)
                 pin_x = (ov_min + ov_max) / 2 if ov_max >= ov_min else (x1_min + x1_max + x2_min + x2_max) / 4
                 pin_y = (r1_bottom + r2_top) / 2
-                emit(None, "warning", pin_x, pin_y,
-                     f"Clear aisle accessway between seating rows is {gap:.2f}m — below the 0.305m (305 mm) minimum (RA 9514 RIRR 2019 §10.2.8.2 para H.1.a).", None)
-    checks.append({"rule_id": "d3", "metric": "Seating_Row_Spacing", "title": "Seating Row Spacing",
+                emit(d3_rule, "warning", pin_x, pin_y,
+                     f"Clear aisle accessway between seating rows is {gap:.2f}m — below the {row_min_clear:.3f}m ({int(round(row_min_clear * 1000))} mm) minimum (RA 9514 RIRR 2019 §10.2.8.2 para H.1.a).")
+    checks.append({"rule_id": "d3", "metric": "Seating_Row_Spacing", "title": getattr(d3_rule, "Frcode_Title", "Seating Row Spacing"),
                    "status": "warn" if row_fails else "pass",
-                   "detail": f"{row_fails} tight row gap(s) below 305 mm" if row_fails else "Seating row clear accessway meets 305 mm minimum."})
+                   "detail": f"{row_fails} tight row gap(s) below {int(round(row_min_clear * 1000))} mm" if row_fails else f"Seating row clear accessway meets {int(round(row_min_clear * 1000))} mm minimum."})
 
-    # ---- 11. d4 Egress Capacity & Main/Other Exit Distribution (derived) ----
+    # ---- 11. d4 Egress Capacity & Main/Other Exit Distribution (derived / DB-backed) ----
     # RA 9514 RIRR 2019 §10.2.5.2 para C Table 1 (5.0 mm/person level components/doors)
     # and §10.2.8.2 para C.1-C.2 (main exit >= 1/2 total occupant load; other exits >= 2/3).
+    d4_rule = rules.get("Egress_Capacity_Per_Person")
+    cap_mm_per_person = float(d4_rule.Frcode_Value) if d4_rule else 5.0
+    cap_m_per_person = cap_mm_per_person / 1000.0
     if occupancy <= 0:
         checks.append({
             "rule_id": "d4",
             "metric": "Egress_Capacity_Min",
             "title": "Egress Capacity & Exit Distribution",
             "status": "warn",
-            "detail": "Occupant load not set (0); combined exit width (5.0 mm/person) and main/secondary exit distribution (§10.2.8.2 para C) require verification.",
+            "detail": f"Occupant load not set (0); combined exit width ({cap_mm_per_person:.1f} mm/person) and main/secondary exit distribution (§10.2.8.2 para C) require verification.",
         })
     elif multi_space:
         checks.append({
@@ -1547,44 +1552,41 @@ def _evaluate(proj_id, inputs):
             "detail": "No designated exit doors placed to provide required egress capacity.",
         })
     else:
-        required_total_w = occupancy * 0.005
+        required_total_w = occupancy * cap_m_per_person
         widths = [(d, float(d.get("width") or 0.0)) for d in exit_doors]
         total_exit_w = sum(w_val for _, w_val in widths)
         main_door, main_w = max(widths, key=lambda item: item[1])
         other_w = total_exit_w - main_w
-        required_main_w = occupancy * 0.5 * 0.005
-        required_other_w = occupancy * (2.0 / 3.0) * 0.005
+        required_main_w = occupancy * 0.5 * cap_m_per_person
+        required_other_w = occupancy * (2.0 / 3.0) * cap_m_per_person
         d4_fails = 0
         if total_exit_w + 1e-6 < required_total_w:
             d4_fails += 1
             emit(
-                None,
+                d4_rule,
                 "critical",
                 W / 2,
                 H / 2,
-                f"Combined exit width is {total_exit_w:.2f}m — below {required_total_w:.2f}m required for {occupancy} occupants at 5.0 mm/person (RA 9514 RIRR 2019 §10.2.5.2 para C Table 1).",
-                None,
+                f"Combined exit width is {total_exit_w:.2f}m — below {required_total_w:.2f}m required for {occupancy} occupants at {cap_mm_per_person:.1f} mm/person (RA 9514 RIRR 2019 §10.2.5.2 para C Table 1).",
             )
         if main_w + 1e-6 < required_main_w:
             d4_fails += 1
             mx, my = _door_center(main_door, W, H)
             emit(
-                None,
+                d4_rule,
                 "critical",
                 mx,
                 my,
                 f"Main exit width is {main_w:.2f}m — below {required_main_w:.2f}m required to accommodate 1/2 of {occupancy} occupants (RA 9514 RIRR 2019 §10.2.8.2 para C.1).",
-                None,
             )
         if len(exit_doors) >= 2 and other_w + 1e-6 < required_other_w:
             d4_fails += 1
             emit(
-                None,
+                d4_rule,
                 "critical",
                 W / 2,
                 H / 2,
                 f"Secondary exits combined width is {other_w:.2f}m — below {required_other_w:.2f}m required to accommodate 2/3 of {occupancy} occupants (RA 9514 RIRR 2019 §10.2.8.2 para C.2).",
-                None,
             )
         checks.append({
             "rule_id": "d4",
@@ -1596,9 +1598,11 @@ def _evaluate(proj_id, inputs):
             ),
         })
 
-    # ---- 12. d5 Exit Door Swing Direction (derived) ----
+    # ---- 12. d5 Exit Door Swing Direction (derived / DB-backed) ----
     # RA 9514 RIRR 2019 §10.2.5.3 para B.1: doors serving >= 50 persons (all Assembly
     # occupancies) must swing in the direction of egress travel.
+    d5_rule = rules.get("Exit_Door_Swing_Min_Occ")
+    swing_occ_threshold = int(float(d5_rule.Frcode_Value)) if d5_rule else 50
     inward_doors = []
     missing_swing_doors = []
     for d in exit_doors:
@@ -1607,24 +1611,23 @@ def _evaluate(proj_id, inputs):
             inward_doors.append(d)
         elif swing_val != "outward":
             missing_swing_doors.append(d)
-    if inward_doors and (occupancy <= 0 or occupancy >= 50):
+    if inward_doors and (occupancy <= 0 or occupancy >= swing_occ_threshold):
         for d in inward_doors:
             cx, cy = _door_center(d, W, H)
             door_loc = d.get("wall") or f"edge {int(d.get('edge', 0)) + 1}"
             emit(
-                None,
+                d5_rule,
                 "critical",
                 cx,
                 cy,
-                f"Exit/entrance door at {door_loc} swings inward — doors serving 50 or more persons must swing in the direction of egress travel (RA 9514 RIRR 2019 §10.2.5.3 para B.1).",
-                None,
+                f"Exit/entrance door at {door_loc} swings inward — doors serving {swing_occ_threshold} or more persons must swing in the direction of egress travel (RA 9514 RIRR 2019 §10.2.5.3 para B.1).",
             )
         checks.append({
             "rule_id": "d5",
             "metric": "Exit_Door_Swing",
             "title": "Exit Door Swing Direction",
             "status": "fail",
-            "detail": f"{len(inward_doors)} door(s) swing inward; outward egress swing required for >= 50 persons (§10.2.5.3 para B.1).",
+            "detail": f"{len(inward_doors)} door(s) swing inward; outward egress swing required for >= {swing_occ_threshold} persons (§10.2.5.3 para B.1).",
         })
     elif missing_swing_doors:
         checks.append({
@@ -1643,18 +1646,24 @@ def _evaluate(proj_id, inputs):
             "detail": "All exit doors configured to swing outward in the direction of egress travel.",
         })
 
-    # ---- 13. d6 Threshold-Triggered Fire Protection Systems (derived) ----
+    # ---- 13. d6 Threshold-Triggered Fire Protection Systems (derived / DB-backed) ----
     # RA 9514 RIRR 2019 §10.2.8.8 (paras D.1, E.1-E.2), §10.2.8.15 para C, §10.2.6.8 para B.1.
+    fdas_max_occ = int(float(rules["FDAS_Auto_Occupancy_Max"].Frcode_Value)) if "FDAS_Auto_Occupancy_Max" in rules else 300
+    spk_max_occ = int(float(rules["Sprinkler_Assembly_Occupancy_Max"].Frcode_Value)) if "Sprinkler_Assembly_Occupancy_Max" in rules else 300
+    spk_max_area = float(rules["Sprinkler_Exhibit_Area_Max"].Frcode_Value) if "Sprinkler_Exhibit_Area_Max" in rules else 1394.0
+    standpipe_max_occ = int(float(rules["Standpipe_Assembly_Occupancy_Max"].Frcode_Value)) if "Standpipe_Assembly_Occupancy_Max" in rules else 1000
+
     triggered_systems = []
-    if occupancy > 300:
-        triggered_systems.append("Automatic fire detection & alarm system (FDAS) required for > 300 occupants (§10.2.8.8 para D.1).")
-        triggered_systems.append("Approved, supervised automatic sprinkler system required for > 300 occupants (§10.2.8.8 para E.2).")
+    if occupancy > fdas_max_occ:
+        triggered_systems.append(f"Automatic fire detection & alarm system (FDAS) required for > {fdas_max_occ} occupants (§10.2.8.8 para D.1).")
+    if occupancy > spk_max_occ:
+        triggered_systems.append(f"Approved, supervised automatic sprinkler system required for > {spk_max_occ} occupants (§10.2.8.8 para E.2).")
     elif occupancy >= 150:
         triggered_systems.append("Automatic sprinkler system required if venue operates as a bar with live entertainment, dance hall, discotheque, or festival seating at >= 150 occupants (§10.2.8.8 para E.1).")
-    if physical_area > 1394.0:
-        triggered_systems.append(f"Approved, supervised automatic sprinkler system required for exhibition/display spaces > 1,394 m² (venue is {physical_area:.1f} m²; §10.2.8.15 para C).")
-    if occupancy > 1000:
-        triggered_systems.append("Wet standpipe system required for assembly occupancies > 1,000 occupants (§10.2.6.8 para B.1).")
+    if physical_area > spk_max_area:
+        triggered_systems.append(f"Approved, supervised automatic sprinkler system required for exhibition/display spaces > {spk_max_area:,.0f} m² (venue is {physical_area:.1f} m²; §10.2.8.15 para C).")
+    if occupancy > standpipe_max_occ:
+        triggered_systems.append(f"Wet standpipe system required for assembly occupancies > {standpipe_max_occ:,} occupants (§10.2.6.8 para B.1).")
 
     if occupancy <= 0 and physical_area <= 1394.0:
         checks.append({
@@ -1893,7 +1902,7 @@ _RULE_QUERY_TOPICS = (
     (("aisle", "lapad", "corridor"), "Aisle_Width_Min",
      "RA 9514 RIRR 2019 §10.2.8.2 para D mandates minimum 1.12 m clear exit access corridor width for >= 50 persons (§10.2.5.2 para F sets 0.915 m general minimum; §10.2.8.2 para H.2 governs assembly seating aisles)."),
     (("clearance", "obstruct"), "Exit_Clearance_Min",
-     "Keep every exit free and unobstructed at all times under RA 9514 RIRR 2019 Rule 10, Div. 2, para 4 & §10.2.5.2 para H.1; VenFlo recommends a 1.5 m exit clearance buffer."),
+     "Keep every exit free and unobstructed at all times under RA 9514 RIRR 2019 Rule 10, Div. 2, para 4 & §10.2.5.2 para H.1, with clear doorway landing equal to the door leaf width (§10.2.5.3 para E.3)."),
     (("food", "pagkain"), "Exit_Clearance_Min",
      "Food stations near exits obstruct egress access under RA 9514 RIRR 2019 Rule 10, Div. 2, para 4 & §10.2.5.2 para H.1 — relocate them to a non-egress wall."),
     (("capacity", "occupant", "tao", "ilang"), "Occupant_Load_Factor",
@@ -1907,7 +1916,7 @@ _RULE_QUERY_TOPICS = (
      "ceiling VenFlo can enforce; it does not record the hazard class or "
      "rating, so the layout is never reported as fully verified."),
     (("travel", "distansya"), "Travel_Dist_Max",
-     "RA 9514 RIRR 2019 §10.2.8.2 para E limits travel distance in assembly occupancies to 46 m (unsprinklered) or 61 m (approved, supervised sprinklered). VenFlo flags distances over 30 m as a conservative advisory benchmark."),
+     "RA 9514 RIRR 2019 §10.2.8.2 para E limits travel distance in assembly occupancies to 46 m (unsprinklered) or 61 m (approved, supervised sprinklered), measured per §10.2.5.2 para J."),
     (("dead",), "DeadEnd_Corridor_Max",
      "RA 9514 RIRR 2019 §10.2.5.2 para I limits dead-end corridors/pockets to 6.0 m (§10.2.8.2 para H.2.d limits assembly dead-end aisles to 6.1 m)."),
 )

@@ -48,15 +48,14 @@
       "citation": "RA 9514 RIRR 2019 Rule 10, Division 5, Section 10.2.5.2 (paras C, F, I, N) & Section 10.2.5.3 (para E); Division 8, Section 10.2.8.2 (paras A, D, H.2.d)"
     },
     "exit_clearance": {
-      "statutory_mandate": "Every exit of buildings or structures shall be arranged and maintained to provide free and unobstructed egress from all parts thereof at all times (Rule 10, Ch. 2, Div. 2, para 4); exits shall be readily accessible at all times (Section 10.2.5.2 para H.1).",
+      "statutory_mandate": "Every exit of buildings or structures shall be arranged and maintained to provide free and unobstructed egress from all parts thereof at all times (Rule 10, Ch. 2, Div. 2, para 4); exits shall be readily accessible at all times (Section 10.2.5.2 para H.1); level landing on both sides shall extend at least equal to the width of the widest door leaf (Section 10.2.5.3 para E.3).",
       "direct_blockage_threshold_m": 0.71,
-      "venflo_design_recommendation_zone_m": 1.5,
-      "status": "VENFLO DESIGN RECOMMENDATION (not a statutory literal radius)"
+      "landing_clearance_basis": "Width of the door leaf (Section 10.2.5.3 para E.3)",
+      "status": "CONFIRMED STATUTORY RULE (RA 9514 RIRR 2019 Div. 2 para 4 & §10.2.5.3 para E.1, E.3)"
     },
     "travel_distance": {
       "assembly_unsprinklered_max_m": 46.0,
       "assembly_sprinklered_max_m": 61.0,
-      "conservative_design_benchmark_m": 30.0,
       "citation": "RA 9514 RIRR 2019 Rule 10, Division 8, Section 10.2.8.2 para E & Division 5, Section 10.2.5.2 para J"
     },
     "exit_count_thresholds": {
@@ -129,10 +128,10 @@
     "exit_width_071m": "CONFIRMED — Statutory minimum clear opening 710 mm (0.71 m), max single leaf 1.22 m (RA 9514 RIRR 2019 §10.2.5.3 para E.1-E.2); general minimum means of egress width 915 mm (§10.2.5.2 para F). Openings < 0.71 m fail statutory check; openings 0.71 m to < 0.91 m meet statutory door clear minimum but trigger an advisory recommendation; openings > 1.22 m require multi-leaf verification.",
     "aisle_corridor_width": "CONFIRMED — 1.12 m (1,120 mm) minimum exit access corridor serving >= 50 persons (RA 9514 RIRR 2019 §10.2.8.2 para D); 915 mm general minimum means of egress width (§10.2.5.2 para F). Seating aisles follow §10.2.8.2 para H.2 (760 mm / 915 mm / 1,220 mm).",
     "occupant_load_factors": "CONFIRMED — 0.65 m2/person (concentrated without fixed seats), 1.40 m2/person (less concentrated), 0.28 m2/person (standing/waiting) on net floor area (RA 9514 RIRR 2019 §10.2.8.1 paras 1-3). VenFlo uses internal codes A-1/A-2 for these two assembly use categories.",
-    "travel_distance": "CONFIRMED — 46 m unsprinklered assembly, 61 m approved supervised sprinklered assembly (RA 9514 RIRR 2019 §10.2.8.2 para E; measured per §10.2.5.2 para J). VenFlo also flags 30 m–46 m as a conservative design warning requiring sprinkler verification.",
+    "travel_distance": "CONFIRMED — 46 m unsprinklered assembly, 61 m approved supervised sprinklered assembly (RA 9514 RIRR 2019 §10.2.8.2 para E; measured per §10.2.5.2 para J).",
     "extinguisher_travel_rirr_2019": "PARTIAL / REQUIRES FIELD VERIFICATION — RA 9514 RIRR 2019 §10.2.6.9 para G.2 Tables 7-8: Class A 15/12/10 m at 2-A/3-A/4-A (200/100/75 m2/unit); Class B 10 m at 5-B/10-B/40-B (200/100/75 m2/unit); higher-rated units permitted up to 15 m; Class D 15 m from hazard. VenFlo enforces 15 m as the outer ceiling and warns when <= 15 m because hazard class and UL ratings require field verification.",
     "dead_end_6m": "CONFIRMED — 6.0 m maximum dead-end corridor/pocket depth (RA 9514 RIRR 2019 §10.2.5.2 para I) and 6.1 m maximum dead-end aisle in assembly occupancies (§10.2.8.2 para H.2.d). Reported as 'requires verification' on site in open-plan single-room models.",
-    "exit_clearance_1_5m": "VENFLO DESIGN RECOMMENDATION — Derived from the free and unobstructed egress mandate (Rule 10, Ch. 2, Div. 2, para 4 & §10.2.5.2 para H.1). Direct physical blockage (< 0.71 m, §10.2.5.3 para E.1) is a critical statutory violation; the 1.5 m buffer is an advisory design recommendation.",
+    "exit_clearance_landing": "CONFIRMED — Free and unobstructed egress at all times (Rule 10, Ch. 2, Div. 2, para 4 & §10.2.5.2 para H.1), minimum 0.71 m clear door opening (§10.2.5.3 para E.1), and level doorway landing at least equal to the widest door leaf (§10.2.5.3 para E.3).",
     "exit_count_2_3_4": "CONFIRMED — >= 2 exits (<= 500 occupants), >= 3 exits (501–1,000 occupants), >= 4 exits (> 1,000 occupants) (RA 9514 RIRR 2019 §10.2.8.2 para B & §10.2.5.2 para G).",
     "exit_separation": "CONFIRMED — >= 1/2 maximum overall diagonal (non-sprinklered), >= 1/3 diagonal (approved supervised sprinklered), measured in a straight line between the nearest edges of exit doors; for 3+ exits, at least two must comply (RA 9514 RIRR 2019 §10.2.5.2 para H.4).",
     "seating_row_spacing": "CONFIRMED — >= 305 mm clear aisle accessway between rows of seating, increased by 7.6 mm per seat over 14 up to 560 mm max (RA 9514 RIRR 2019 §10.2.8.2 para H.1.a)."

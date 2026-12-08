@@ -680,16 +680,6 @@ const MODES = [
   },
 ];
 
-const EVENT_KINDS = [
-  'Conference',
-  'Banquet / Gala',
-  'Workshop',
-  'Exhibition',
-  'Seminar',
-  'Wedding',
-  'Stage / Concert',
-];
-
 function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate }) {
   const [step, setStep] = useState('choose');
   const [name, setName] = useState('');
@@ -697,10 +687,6 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
   const [venueName, setVenueName] = useState('');
   const [eventDate, setEventDate] = useState('');
   const [guests, setGuests] = useState(100);
-  const [eventKind, setEventKind] = useState('');
-  const [roomWidth, setRoomWidth] = useState('');
-  const [roomLength, setRoomLength] = useState('');
-  const [exitCount, setExitCount] = useState('');
   const [eventDescription, setEventDescription] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -749,23 +735,23 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
 
   const buildAssistPrompt = () => {
     const parts = [];
-    const kindLabel = eventKind ? `${eventKind.toLowerCase()} event` : 'event';
-    parts.push(`Set up a ${kindLabel} floor plan for "${name.trim()}" with ${Number(guests)} guests`);
+    parts.push(`Set up a floor plan for "${name.trim()}" with ${Number(guests)} guests`);
     if (venueName.trim()) parts.push(`at ${venueName.trim()}`);
     if (eventDate) parts.push(`on ${eventDate}`);
     let sentence = parts.join(' ') + '.';
-    const hasDims = Number(roomWidth) > 0 && Number(roomLength) > 0;
-    if (hasDims || Number(exitCount) > 0) {
-      const roomBits = [];
-      if (hasDims) roomBits.push(`${Number(roomWidth)}m × ${Number(roomLength)}m room`);
-      if (Number(exitCount) > 0) roomBits.push(`${Number(exitCount)} exit${Number(exitCount) === 1 ? '' : 's'}`);
-      sentence += ` Room: ${roomBits.join(' with ')}.`;
-    }
     if (eventDescription.trim()) {
       sentence += ` Event details: ${eventDescription.trim()}`;
     }
     return sentence;
   };
+
+  const buildAssistBrief = () => ({
+    brief: eventDescription.trim(),
+    project_name: name.trim(),
+    expected_guests: Number(guests) || null,
+    venue_name: venueName.trim() || null,
+    event_date: eventDate || null,
+  });
 
   const createAndSolve = async () => {
     const project = await create();
@@ -774,6 +760,7 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
     navigate(review, {
       state: {
         mode: 'assist',
+        initialBrief: buildAssistBrief(),
         initialPrompt: buildAssistPrompt(),
       },
     });
@@ -787,9 +774,7 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
   const guestsNum = Number(guests);
   const guestsOk = Number.isInteger(guestsNum) && guestsNum > 0 && guestsNum <= maxGuests;
   const nameOk = name.trim().length > 0;
-  const hasAssistDetails = Boolean(
-    eventDescription.trim() || eventKind || (Number(roomWidth) > 0 && Number(roomLength) > 0)
-  );
+  const hasAssistDetails = eventDescription.trim().length > 0;
   const blocker = !nameOk ? 'Give the project a name to continue.'
     : guestsNum <= 0 || !Number.isInteger(guestsNum) ? 'Enter a whole number of expected guests.'
     : guestsNum > maxGuests ? (
@@ -799,7 +784,7 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
     )
       : null;
   const assistBlocker = blocker || (!hasAssistDetails
-    ? 'Select an event type, enter room dimensions, or describe your event setup.'
+    ? 'Describe your event and venue setup to continue.'
     : null);
 
   return (
@@ -949,53 +934,19 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
                        onChange={(e) => setGuests(e.target.value)} className={inputClass} />
               </Field>
             </div>
-            <div>
-              <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-wide text-venflo-text-soft">
-                Event type
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {EVENT_KINDS.map((kind) => {
-                  const active = eventKind === kind;
-                  return (
-                    <button
-                      key={kind}
-                      type="button"
-                      onClick={() => setEventKind(active ? '' : kind)}
-                      className={`rounded-full border px-3 py-1 text-[12px] font-semibold transition-colors ${
-                        active
-                          ? 'border-venflo-blue bg-venflo-blue text-white'
-                          : 'border-venflo-border bg-white text-venflo-text hover:border-venflo-blue hover:bg-venflo-blue-tint'
-                      }`}
-                    >
-                      {kind}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <Field label="Room width (m)">
-                <input type="number" min="3" max="200" step="0.5" value={roomWidth}
-                       onChange={(e) => setRoomWidth(e.target.value)} placeholder="e.g. 20" className={inputClass} />
-              </Field>
-              <Field label="Room length (m)">
-                <input type="number" min="3" max="200" step="0.5" value={roomLength}
-                       onChange={(e) => setRoomLength(e.target.value)} placeholder="e.g. 15" className={inputClass} />
-              </Field>
-              <Field label="Exit doors">
-                <input type="number" min="1" max="20" step="1" value={exitCount}
-                       onChange={(e) => setExitCount(e.target.value)} placeholder="e.g. 2" className={inputClass} />
-              </Field>
-            </div>
-            <Field label="Describe your event &amp; layout"
-                   hint="Include seating style, stage/podium, tables, booths, registration, AV, catering, or exit locations.">
+            <Field label="Describe your event &amp; layout" required
+                   hint="Include event type, room dimensions (width × length), exit/door locations, seating style, stage, tables, booths, registration, or catering.">
               <textarea
-                rows={3}
+                rows={5}
+                maxLength={6000}
                 value={eventDescription}
                 onChange={(e) => setEventDescription(e.target.value)}
                 placeholder="e.g. 20m × 15m hall with 2 exits on opposite walls, a front stage, registration desk near the entrance, round banquet tables for 100 guests, and a buffet area on the right."
                 className={`${inputClass} resize-y`}
               />
+              <div className="mt-1 text-right text-[10.5px] text-venflo-text-soft">
+                {eventDescription.length} / 6000
+              </div>
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Venue name">

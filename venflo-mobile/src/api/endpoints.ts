@@ -223,15 +223,45 @@ export const reportsApi = {
     projId: number,
     corner: import('./types').CaptureCornerKey,
     polygon: number[][] | null,
-    measurement?: import('./types').CaptureWallTraceMeasurement
+    measurement?: import('./types').CaptureWallTraceMeasurement,
+    confirmed?: boolean
   ) =>
     apiFetch<import('./types').CaptureSessionOut>(
       `/capture/projects/${projId}/walls/${encodeURIComponent(corner)}`,
       {
         method: 'PUT',
-        body: measurement === undefined ? { polygon } : { polygon, measurement },
+        body:
+          confirmed === undefined
+            ? measurement === undefined
+              ? { polygon }
+              : { polygon, measurement }
+            : { polygon, measurement, confirmed },
       }
     ),
+
+  detectWalls: (projId: number, onProgress?: (event: CaptureProgressEvent) => void) =>
+    apiFetchProgress<import('./types').CaptureWallDetectResponse>(
+      `/capture/projects/${projId}/walls/detect`,
+      onProgress,
+      undefined,
+      150_000
+    ),
+
+  saveWalls: (
+    projId: number,
+    walls: Record<
+      string,
+      {
+        polygon: number[][] | null;
+        confirmed?: boolean;
+        measurement?: import('./types').CaptureWallTraceMeasurement;
+      }
+    >
+  ) =>
+    apiFetch<import('./types').CaptureSessionOut>(`/capture/projects/${projId}/walls`, {
+      method: 'PUT',
+      body: { walls },
+    }),
 
   generate: (projId: number, body: ReportCreate) =>
     apiFetch<ReportOut>(`/reports/projects/${projId}`, { method: 'POST', body }),
@@ -429,15 +459,45 @@ export const captureApi = {
     projId: number,
     corner: import('./types').CaptureCornerKey,
     polygon: number[][] | null,
-    measurement?: import('./types').CaptureWallTraceMeasurement
+    measurement?: import('./types').CaptureWallTraceMeasurement,
+    confirmed?: boolean
   ) =>
     apiFetch<import('./types').CaptureSessionOut>(
       `/capture/projects/${projId}/walls/${encodeURIComponent(corner)}`,
       {
         method: 'PUT',
-        body: measurement === undefined ? { polygon } : { polygon, measurement },
+        body:
+          confirmed === undefined
+            ? measurement === undefined
+              ? { polygon }
+              : { polygon, measurement }
+            : { polygon, measurement, confirmed },
       }
     ),
+
+  detectWalls: (projId: number, onProgress?: (event: CaptureProgressEvent) => void) =>
+    apiFetchProgress<import('./types').CaptureWallDetectResponse>(
+      `/capture/projects/${projId}/walls/detect`,
+      onProgress,
+      undefined,
+      150_000
+    ),
+
+  saveWalls: (
+    projId: number,
+    walls: Record<
+      string,
+      {
+        polygon: number[][] | null;
+        confirmed?: boolean;
+        measurement?: import('./types').CaptureWallTraceMeasurement;
+      }
+    >
+  ) =>
+    apiFetch<import('./types').CaptureSessionOut>(`/capture/projects/${projId}/walls`, {
+      method: 'PUT',
+      body: { walls },
+    }),
 
   generate: (
     projId: number,
@@ -479,15 +539,45 @@ export const blueprintApi = {
     projId: number,
     corner: import('./types').CaptureCornerKey,
     polygon: number[][] | null,
-    measurement?: import('./types').CaptureWallTraceMeasurement
+    measurement?: import('./types').CaptureWallTraceMeasurement,
+    confirmed?: boolean
   ) =>
     apiFetch<import('./types').CaptureSessionOut>(
       `/capture/projects/${projId}/walls/${encodeURIComponent(corner)}`,
       {
         method: 'PUT',
-        body: measurement === undefined ? { polygon } : { polygon, measurement },
+        body:
+          confirmed === undefined
+            ? measurement === undefined
+              ? { polygon }
+              : { polygon, measurement }
+            : { polygon, measurement, confirmed },
       }
     ),
+
+  detectWalls: (projId: number, onProgress?: (event: CaptureProgressEvent) => void) =>
+    apiFetchProgress<import('./types').CaptureWallDetectResponse>(
+      `/capture/projects/${projId}/walls/detect`,
+      onProgress,
+      undefined,
+      150_000
+    ),
+
+  saveWalls: (
+    projId: number,
+    walls: Record<
+      string,
+      {
+        polygon: number[][] | null;
+        confirmed?: boolean;
+        measurement?: import('./types').CaptureWallTraceMeasurement;
+      }
+    >
+  ) =>
+    apiFetch<import('./types').CaptureSessionOut>(`/capture/projects/${projId}/walls`, {
+      method: 'PUT',
+      body: { walls },
+    }),
 
   generate: (projId: number, revision: number) =>
     apiFetch<import('./types').BlueprintDraftOut>(`/capture/projects/${projId}/blueprint/generate`, {

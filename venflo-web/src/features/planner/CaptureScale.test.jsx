@@ -101,4 +101,21 @@ describe('CaptureScale', () => {
     rerender(<CaptureScale {...props} active="Front-Right" />);
     expect(screen.getByText('Click one end of the object.')).toBeInTheDocument();
   });
+
+  it('switches in-place between AI detected and manual measurement modes', async () => {
+    captureApi.detectReference.mockResolvedValue({ candidates: [doorCandidate] });
+    render(<CaptureScale {...baseProps} capture={{
+      photos: { 'Front-Left': { url: null }, 'Front-Right': { url: null } },
+      captured_corners: ['Front-Left', 'Front-Right'],
+      calibration: null,
+    }} />);
+
+    expect(await screen.findByText(/use this scale/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /or measure it yourself/i }));
+    expect(screen.getByRole('button', { name: /save scale/i })).toBeInTheDocument();
+    expect(screen.getByText('Click one end of the object.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /ai detected \(1\)/i }));
+    expect(screen.getByRole('button', { name: /use this scale/i })).toBeInTheDocument();
+  });
 });

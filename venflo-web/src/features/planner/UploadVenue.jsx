@@ -11,6 +11,7 @@ import {
 import { Pill } from './captureUi';
 import CapturePhotos from './CapturePhotos';
 import CaptureScale from './CaptureScale';
+import CaptureWalls from './CaptureWalls';
 import CaptureResult from './CaptureResult';
 import BlueprintCapture from './BlueprintCapture';
 import { toast } from '../../utils/toast';
@@ -90,6 +91,7 @@ export default function UploadVenue() {
 
   const captured = capture?.captured_corners || [];
   const calibrated = !!capture?.calibration;
+  const tracedCount = Object.keys(capture?.traced_walls || {}).length;
   const derived = useMemo(() => result ?? resultFromCapture(capture), [result, capture]);
 
   // --- actions -------------------------------------------------------------
@@ -155,7 +157,7 @@ export default function UploadVenue() {
     try {
       await captureApi.apply(id);
       await dispatch(fetchProjects());
-      navigate(`/planner/projects/${id}/review`, { state: { mode: 'photos' } });
+      navigate(`/planner/projects/${id}/editor`, { state: { mode: 'photos' } });
     } catch (e) { setError({ kind: 'apply', message: e.message }); setBusy(''); }
   };
 
@@ -274,7 +276,7 @@ export default function UploadVenue() {
       ) : (
         <>
           <CaptureStepTracker step={step} captured={captured} calibrated={calibrated}
-            hasResult={!!derived} busy={busy} onPick={setStep} />
+            tracedCount={tracedCount} hasResult={!!derived} busy={busy} onPick={setStep} />
 
           <div className="flex-1 min-h-0">
             {!capture ? (
@@ -293,8 +295,15 @@ export default function UploadVenue() {
                 {step === 'scale' && (
                   <CaptureScale projectId={id} capture={capture} active={active}
                     references={references} onPick={setActive}
-                    onConfirmed={(next) => { setCapture(next); setResult(null); generate(); }}
+                    onConfirmed={(next) => { setCapture(next); setResult(null); setStep('walls'); }}
                     onGenerate={generate}
+                    onBackToPhotos={() => setStep('photos')} />
+                )}
+                {step === 'walls' && (
+                  <CaptureWalls projectId={id} capture={capture} active={active}
+                    onPick={setActive}
+                    onConfirmed={(next) => { setCapture(next); setResult(null); generate(); }}
+                    onBackToScale={() => setStep('scale')}
                     onBackToPhotos={() => setStep('photos')} />
                 )}
                 {step === 'result' && (
@@ -303,6 +312,8 @@ export default function UploadVenue() {
                     onGenerate={generate} onApply={apply}
                     onTrace={trace}
                     onClearTrace={(corner) => trace(corner, null)}
+                    onBackToWalls={() => setStep('walls')}
+                    onBackToScale={() => setStep('scale')}
                     onReshoot={reshoot} onStartOver={startOver} />
                 )}
               </>
@@ -314,13 +325,13 @@ export default function UploadVenue() {
   );
 }
 
-function CaptureStepTracker({ step, captured, calibrated, hasResult, busy, onPick }) {
+function CaptureStepTracker({ step, captured, calibrated, tracedCount, hasResult, busy, onPick }) {
   return (
     <nav aria-label="Capture steps"
       className="flex w-full shrink-0 items-center gap-2 sm:gap-3">
       {STEPS.map((s, i) => {
         const can = stepAvailable(s.id, { capturedCount: captured.length, calibrated });
-        const done = stepDone(s.id, { capturedCount: captured.length, calibrated, hasResult });
+        const done = stepDone(s.id, { capturedCount: captured.length, calibrated, tracedCount, hasResult });
         const current = step === s.id;
         const filled = current || done;
         return (

@@ -301,6 +301,23 @@ export const assistantChatAsync = createAsyncThunk(
   }
 );
 
+export const assistantBriefAsync = createAsyncThunk(
+  'projects/assistantBriefAsync',
+  async ({ projectId, ...payload }, { rejectWithValue }) => {
+    try {
+      const res = await assistantApi.generateFromBrief(projectId, payload);
+      return {
+        projectId,
+        ...res,
+        preview: Boolean(res?.preview),
+        placements: (res.placements || []).map(normalizePlacement),
+      };
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
 export const assistantUndoAsync = createAsyncThunk(
   'projects/assistantUndoAsync',
   async ({ projectId, undo }, { rejectWithValue }) => {
@@ -605,6 +622,7 @@ const projectSlice = createSlice({
       // planner just asked for.
       .addMatcher(
         (action) => action.type === assistantChatAsync.fulfilled.type
+          || action.type === assistantBriefAsync.fulfilled.type
           || action.type === assistantUndoAsync.fulfilled.type,
         (state, action) => {
           const { projectId, placements, summary, changed, preview } = action.payload || {};

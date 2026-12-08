@@ -37,7 +37,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.assistant import conversation, executor, llm
-from app.assistant.intent import coerce_all, dynamic_spec_for_asset, parse_requests
+from app.assistant.intent import (DEFAULT_DOOR_WIDTH, MAX_BRIEF_COMMANDS,
+                                  ROOM_MAX_M, ROOM_MIN_M, _distribute,
+                                  coerce_all, dynamic_spec_for_asset,
+                                  parse_requests, seats_for_asset)
 from app.auth.middleware import require_premium
 from app.canvas.router import _placement_to_response
 from app.compliance.router import (_evaluate, _load_engine_inputs, _parse_json,
@@ -45,7 +48,8 @@ from app.compliance.router import (_evaluate, _load_engine_inputs, _parse_json,
 from app.models import (Asset, AssetPlacement, FlowAnalyticsReport,
                         SimulationRun, User)
 from app.ownership import get_owned_project
-from app.schemas import AssistantChatRequest, AssistantUndoRequest
+from app.schemas import (AssistantBriefRequest, AssistantChatRequest,
+                         AssistantUndoRequest)
 from database import get_db
 
 logger = logging.getLogger(__name__)
@@ -531,6 +535,27 @@ async def assistant_chat(
     session = await conversation.load_session(proj_id, db)
     current_fp = conversation.compute_layout_fingerprint(inputs)
     history = [t.model_dump() for t in body.history]
+    pending_brief = ((session.get("preferences") or {}).get("pending_brief") or "").strip()
+    if (
+        pending_brief
+        and not room_defined
+        and not conversation.GREETING_RE.match((body.message or "").strip())
+        and not (session.get("pending_proposal") and conversation.REJECT_RE.match((body.message or "").strip()))
+    ):
+        combined_brief = f"{pending_brief}\n\n{body.message.strip()}".strip()
+        return await assistant_generate_from_brief(
+            proj_id,
+            AssistantBriefRequest(
+                brief=combined_brief,
+                project_name=getattr(project, "Proj_Name", None),
+                event_type=getattr(project, "Proj_EventType", None),
+                expected_guests=inputs.get("occupancy") or getattr(project, "Proj_Occupancy", None),
+                venue_name=getattr(project, "Proj_VenueName", None),
+            ),
+            current_user=current_user,
+            db=db,
+        )
+
     model_ctx = _model_context(
         inputs,
         summary,
@@ -1613,3 +1638,352 @@ async def reset_assistant_session(
     fresh = conversation.default_session_dict(proj_id)
     saved = await conversation.save_session(proj_id, fresh, db)
     return {"session": conversation.serialize_session_for_client(saved)}
+
+
+def _build_assets_catalog(assets: dict) -> list[dict]:
+    catalog = []
+    for name, meta in assets.items():
+        _id, w, l, cat = meta
+        entry = {
+            "name": name,
+            "category": cat,
+            "size_m": [round(float(w), 2), round(float(l), 2)],
+        }
+        seats = seats_for_asset(name)
+        if seats:
+            entry["seats"] = seats
+        dyn = dynamic_spec_for_asset(name=name, category=cat)
+        if dyn:
+            entry["dynamic"] = {
+                "kind": dyn["kind"],
+                "max_chairs": dyn["max_chairs"],
+                "supports_head_chairs": dyn["supports_head_chairs"],
+            }
+        catalog.append(entry)
+    return catalog
+
+
+def _build_rules_summary(rules: dict) -> list[dict]:
+    return [
+        {
+            "metric": metric,
+            "title": getattr(r, "Frcode_Title", metric),
+            "value": float(getattr(r, "Frcode_Value", 0.0)),
+            "unit": getattr(r, "Frcode_Unit", ""),
+            "operator": getattr(r, "Frcode_Operator", ""),
+            "section": getattr(r, "Frcode_Section", ""),
+        }
+        for metric, r in (rules or {}).items()
+    ]
+
+
+def _default_doors_for_exit_count(width: float, height: float, exit_count: int) -> list[dict]:
+    walls = ("bottom", "top", "right", "left")
+    raw = []
+    count = max(1, min(8, int(exit_count or 2)))
+    for idx in range(count):
+        dtype = "entrance" if idx == 0 else "exit"
+        raw.append({
+            "wall": walls[idx % len(walls)],
+            "type": dtype,
+            "width": DEFAULT_DOOR_WIDTH[dtype],
+        })
+    return _distribute(raw, width, height)
+
+
+@router.post("/projects/{proj_id}/generate-from-brief")
+async def assistant_generate_from_brief(
+    proj_id: int,
+    body: AssistantBriefRequest,
+    current_user: User = Depends(require_premium),
+    db: AsyncSession = Depends(get_db),
+):
+    """Generate an initial compliant layout from a multi-paragraph project creation brief."""
+    from app.billing.quotas import enforce_monthly_quota
+    from app.moderation.quotas import check_gemini_fair_use
+
+    await enforce_monthly_quota(db, current_user, "ai_tokens")
+    await check_gemini_fair_use(db, current_user)
+
+    user_id = int(current_user.User_ID)
+    project = await get_owned_project(proj_id, user_id, db)
+    inputs = await _load_engine_inputs(proj_id, db)
+    room_defined = _room_defined(project, inputs)
+    assets = await _assets_by_name(db)
+    session = await conversation.load_session(proj_id, db)
+
+    brief_text = (body.brief or "").strip()
+    form_meta = {
+        "project_name": body.project_name or getattr(project, "Proj_Name", None),
+        "event_type": body.event_type or getattr(project, "Proj_EventType", None),
+        "expected_guests": body.expected_guests or inputs.get("occupancy") or getattr(project, "Proj_Occupancy", None),
+        "room_width_m": body.room_width_m,
+        "room_length_m": body.room_length_m,
+        "exit_count": body.exit_count,
+        "venue_name": body.venue_name or getattr(project, "Proj_VenueName", None),
+        "event_date": body.event_date,
+    }
+    assets_catalog = _build_assets_catalog(assets)
+    rules_summary = _build_rules_summary(inputs.get("rules") or {})
+
+    # 1. Plan from Gemini (20s timeout) with full live asset + RA 9514 rule context
+    plan_payload = None
+    try:
+        plan_payload = await asyncio.wait_for(
+            llm.plan_project_brief(brief_text, form_meta, assets_catalog, rules_summary),
+            timeout=20.0,
+        )
+    except Exception as exc:
+        logger.debug("llm.plan_project_brief failed or timed out: %s", exc)
+
+    unavailable_requests = []
+    if isinstance(plan_payload, dict) and isinstance(plan_payload.get("unavailable_requests"), list):
+        unavailable_requests = [
+            conversation.clean_str(u) for u in plan_payload["unavailable_requests"][:10]
+        ]
+        unavailable_requests = [u for u in unavailable_requests if u]
+
+    det_fallbacks = parse_requests(brief_text, assets_by_name=assets) if brief_text else []
+    raw_cmds = plan_payload.get("commands") if isinstance(plan_payload, dict) else None
+    if isinstance(raw_cmds, list) and raw_cmds:
+        intents = coerce_all(
+            raw_cmds,
+            det_fallbacks or [raw_cmds[0]],
+            assets_by_name=assets,
+            max_commands=MAX_BRIEF_COMMANDS,
+        )
+        understood_by = "gemini"
+    else:
+        intents = det_fallbacks[:MAX_BRIEF_COMMANDS]
+        understood_by = "keywords"
+
+    # 2. Check required brief details: room dimensions, exits/doors, and event type
+    set_room_step = next(
+        (s for s in intents if s.get("action") == "set_room" and s.get("width") and s.get("height")),
+        None,
+    )
+    has_set_room = set_room_step is not None
+    if not room_defined and not has_set_room and body.room_width_m and body.room_length_m:
+        w = max(ROOM_MIN_M, min(ROOM_MAX_M, float(body.room_width_m)))
+        h = max(ROOM_MIN_M, min(ROOM_MAX_M, float(body.room_length_m)))
+        doors = _default_doors_for_exit_count(w, h, body.exit_count or 2)
+        set_room_step = {
+            "action": "set_room",
+            "asset": None,
+            "count": None,
+            "count_requested": None,
+            "guests": None,
+            "location": {"kind": "anywhere"},
+            "issue": None,
+            "width": w,
+            "height": h,
+            "doors": doors,
+            "windows": [],
+            "question": "",
+        }
+        intents.insert(0, set_room_step)
+        has_set_room = True
+
+    detected_event_type, _ = conversation._extract_event_type_and_noun(brief_text)
+    raw_event_type = conversation.clean_str(
+        body.event_type
+        or (plan_payload.get("event_type") if isinstance(plan_payload, dict) else None)
+        or detected_event_type
+        or (getattr(project, "Proj_EventType", None) if str(getattr(project, "Proj_EventType", "") or "").lower() not in ("", "other", "general", "custom") else None)
+    )
+    has_doors_info = bool(
+        room_defined
+        or body.exit_count
+        or (set_room_step and set_room_step.get("doors"))
+        or re.search(r"\b(?:exits?|entrances?|doors?|doorways?|egress|labasan|pultahan)\b", brief_text, re.I)
+    )
+    missing_items = []
+    if not room_defined and not has_set_room:
+        missing_items.append("room dimensions (width × length in metres)")
+    if not has_doors_info:
+        missing_items.append("door and exit locations (or number of exits)")
+    if not raw_event_type:
+        missing_items.append("event type (e.g. conference, banquet, wedding, workshop, exhibition)")
+
+    if missing_items:
+        session.setdefault("preferences", {})["pending_brief"] = brief_text
+        if raw_event_type:
+            session["event_type"] = raw_event_type.lower()
+        if form_meta.get("expected_guests"):
+            session["attendee_count"] = int(form_meta["expected_guests"])
+        session["awaiting_question"] = "brief_details"
+        if len(missing_items) == 1:
+            missing_str = missing_items[0]
+        elif len(missing_items) == 2:
+            missing_str = f"{missing_items[0]} and {missing_items[1]}"
+        else:
+            missing_str = ", ".join(missing_items[:-1]) + f", and {missing_items[-1]}"
+        ask_text = (
+            f"Before I generate the layout, I still need your {missing_str}. "
+            f"For example: “It’s a 20 by 15 m conference hall with the main entrance on the south wall and an emergency exit on the north wall.”"
+        )
+        payload = {
+            "reply": ask_text,
+            "intent": intents[-1] if intents else {"action": "unknown"},
+            "understood_by": understood_by,
+            "changed": False,
+            "preview": False,
+            "committed": False,
+            "venue": _venue(inputs, room_defined),
+            "room_defined": room_defined,
+            "seating": executor.seating(inputs) if room_defined else None,
+            "needs": "room_size" if (not room_defined and not has_set_room) else "brief_details",
+            "suggestions": list(executor.ROOM_SUGGESTIONS) if (not room_defined and not has_set_room) else [],
+            "follow_ups": list(executor.ROOM_SUGGESTIONS)[:2] if (not room_defined and not has_set_room) else [],
+            "placements": await _placements(proj_id, db),
+            "summary": {},
+            "layout_fingerprint": conversation.compute_layout_fingerprint(inputs),
+        }
+        user_msg = brief_text or "Generate layout from project details"
+        conversation.append_turn_to_session(session, user_msg, payload)
+        saved = await conversation.save_session(proj_id, session, db)
+        payload["session"] = conversation.serialize_session_for_client(saved)
+        return payload
+
+    if (session.get("preferences") or {}).get("pending_brief"):
+        session["preferences"].pop("pending_brief", None)
+    session["awaiting_question"] = None
+
+    # 3. Ensure there is at least a seating/event setup if brief only gave event type & guests
+    has_write_asset = any(s.get("action") in ("add", "generate", "rearrange") for s in intents)
+    if not has_write_asset:
+        ev_type = (raw_event_type or "").strip().lower()
+        guests_val = form_meta.get("expected_guests")
+        if ev_type or guests_val:
+            prop_cmds, _ = conversation.select_event_proposal_commands(
+                {"event_type": ev_type or "event", "attendee_count": guests_val or 12},
+                assets,
+            )
+            if prop_cmds:
+                intents.extend(prop_cmds)
+
+    # Sort so set_room always executes before placements
+    intents.sort(key=lambda s: 0 if s.get("action") == "set_room" else 1)
+
+    # 4. Execute validated commands via the constraint solver
+    lines, detail, undo, partial_notes = [], [], [], []
+    changed = False
+    defined = room_defined
+    needs = None
+    for step in intents:
+        action = step.get("action")
+        if action in ("ask", "unknown"):
+            continue
+        if _blocked_on_room(action, defined):
+            needs = "room_size"
+            continue
+        plan = executor.plan_command(step, inputs, assets)
+        if not plan["ops"]:
+            if plan.get("message"):
+                partial_notes.append(plan["message"])
+            needs = needs or plan.get("needs")
+            continue
+        step_undo, notes = await _apply(proj_id, project, plan["ops"], inputs, assets, db, commit=True)
+        undo = step_undo + undo
+        detail.extend(plan["detail"])
+        changed = True
+        if any(op["kind"] == "set_room" for op in plan["ops"]):
+            defined = True
+        inputs = await _load_engine_inputs(proj_id, db)
+        msg = _rearrange_message(notes, _evaluate(proj_id, inputs)[1], opener=plan.get("opener")) if notes else plan["message"]
+        if msg:
+            lines.append(msg)
+            if any(k in msg.lower() for k in ("only ", "could not fit", "short", "not placed")):
+                partial_notes.append(msg)
+
+    if not defined:
+        reply_text = (
+            "Tell me your room dimensions and where the doors are (for example, “20 by 15 m hall, "
+            "entrance on the south wall, fire exit on the north wall”) so I can generate the layout."
+        )
+        return {
+            "reply": reply_text,
+            "intent": intents[-1] if intents else {"action": "unknown"},
+            "understood_by": understood_by,
+            "changed": False,
+            "preview": False,
+            "committed": False,
+            "venue": None,
+            "room_defined": False,
+            "seating": None,
+            "needs": "room_size",
+            "suggestions": list(executor.ROOM_SUGGESTIONS),
+            "follow_ups": list(executor.ROOM_SUGGESTIONS)[:3],
+            "placements": await _placements(proj_id, db),
+            "summary": {},
+            "layout_fingerprint": conversation.compute_layout_fingerprint(inputs),
+        }
+
+    violations, new_summary = _evaluate(proj_id, inputs)
+    failing_checks = sorted(list(_failing(new_summary)))
+    await _persist_check(proj_id, violations, new_summary, db)
+
+    # 5. Compose natural walkthrough summary grounded in live engine facts
+    facts = executor.facts(inputs, new_summary, violations=violations)
+    facts["available_library_assets"] = [a["name"] for a in assets_catalog]
+    facts["project_name"] = form_meta["project_name"]
+
+    natural_summary = None
+    try:
+        natural_summary = await asyncio.wait_for(
+            llm.compose_brief_summary(brief_text, facts, unavailable_requests, partial_notes),
+            timeout=12.0,
+        )
+    except Exception as exc:
+        logger.debug("llm.compose_brief_summary failed or timed out: %s", exc)
+
+    if not natural_summary:
+        seating_info = executor.seating(inputs)
+        parts = [
+            f"I’ve set up your {inputs['width']:g} × {inputs['height']:g} m venue for "
+            f"{form_meta['project_name'] or 'your event'} with {seating_info['assets_placed']} placed assets "
+            f"({seating_info['seats_placed']} seats for {seating_info['planned_guests']} expected guests)."
+        ]
+        score_val = new_summary.get("score")
+        if failing_checks:
+            parts.append(f"Preliminary RA 9514 compliance is {score_val}% (flagging {', '.join(failing_checks)}).")
+        else:
+            parts.append(f"Preliminary RA 9514 compliance is {score_val}% with all evaluated checks passing.")
+        if unavailable_requests:
+            parts.append(
+                f"Note: {', '.join(unavailable_requests)} {'are' if len(unavailable_requests) > 1 else 'is'} "
+                f"not in your current asset library, so I skipped {'them' if len(unavailable_requests) > 1 else 'it'}."
+            )
+        if partial_notes:
+            parts.append(partial_notes[0])
+        natural_summary = " ".join(parts)
+
+    final_intent = intents[-1] if intents else {"action": "generate"}
+    follow_ups = _assistant_follow_ups(inputs, new_summary, defined, session, final_intent, changed, False)
+    user_label = brief_text if brief_text else (
+        f"Set up {form_meta['event_type'] or 'event'} for {form_meta['expected_guests'] or ''} guests".strip()
+    )
+
+    payload = {
+        "reply": natural_summary,
+        "intent": final_intent,
+        "understood_by": understood_by,
+        "changed": changed,
+        "preview": False,
+        "committed": changed,
+        "venue": _venue(inputs, defined),
+        "room_defined": defined,
+        "seating": executor.seating(inputs),
+        "detail": detail,
+        "undo": undo,
+        "placements": await _placements(proj_id, db),
+        "summary": new_summary,
+        "failing_checks": failing_checks,
+        "unavailable_requests": unavailable_requests,
+        "layout_fingerprint": conversation.compute_layout_fingerprint(inputs),
+        "follow_ups": follow_ups,
+    }
+    conversation.append_turn_to_session(session, user_label, payload)
+    saved = await conversation.save_session(proj_id, session, db)
+    payload["session"] = conversation.serialize_session_for_client(saved)
+    return payload

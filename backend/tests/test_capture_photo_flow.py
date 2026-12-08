@@ -408,3 +408,33 @@ def test_gemini_client_honors_settings_gemini_model(monkeypatch):
     monkeypatch.setattr(gemini.settings, "GEMINI_MODEL", "gemini-4-custom-test")
     assert gemini._active_model() == "gemini-4-custom-test"
     assert "gemini-4-custom-test:generateContent" in gemini._endpoint(gemini._active_model())
+
+
+def test_confirmed_planner_traces_measure_with_opencv_even_near_frame_edge(monkeypatch):
+    from app.capture.measure import estimate_room
+    from app.capture.vision import calibration_scale, wall_polygons
+
+    size = (1600, 1200)
+    scale = calibration_scale(2.0, 200.0, ref_image_width=1600)
+    per_corner = {}
+    for slot, target in CORNER_TARGETS.items():
+        # Front/Back span 1200 px (12 m), Left/Right touch both frame edges 0..1000 (16 m)
+        poly = [[250, 125], [250, 875], [750, 875], [750, 125]] if target in ("front", "back") else [
+            [250, 0], [250, 1000], [750, 1000], [750, 0]
+        ]
+        per_corner[slot] = wall_polygons({
+            "walls": [{
+                "label": target,
+                "orientation": "facing",
+                "polygon": poly,
+                "traced": True,
+                "confirmed": True,
+            }]
+        }, size)
+
+    room = estimate_room(per_corner, scale)
+    assert room["ok"] is True
+    assert room["width_m"] == pytest.approx(12.0, abs=0.1)
+    assert room["depth_m"] == pytest.approx(16.0, abs=0.1)
+    assert room["confidence"] == "low"
+    assert any("reaches the photo edge" in w for w in room["warnings"])

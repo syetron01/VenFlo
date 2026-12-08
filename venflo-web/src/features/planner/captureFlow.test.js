@@ -4,11 +4,10 @@ import {
 } from './captureFlow';
 
 describe('captureFlow', () => {
-  it('maps server stages onto the three steps', () => {
+  it('maps server stages onto the four steps', () => {
     expect(stageToStep('photos')).toBe('photos');
     expect(stageToStep('calibration')).toBe('scale');
-    // A set scale with nothing measured is the retry state of the scale step.
-    expect(stageToStep('generate')).toBe('scale');
+    expect(stageToStep('generate')).toBe('walls');
     expect(stageToStep('review')).toBe('result');
     expect(stageToStep('applied')).toBe('result');
     expect(stageToStep(undefined)).toBe('photos');
@@ -25,6 +24,8 @@ describe('captureFlow', () => {
     expect(stepAvailable('photos', {})).toBe(true);
     expect(stepAvailable('scale', { capturedCount: 3 })).toBe(false);
     expect(stepAvailable('scale', { capturedCount: 4 })).toBe(true);
+    expect(stepAvailable('walls', { calibrated: false })).toBe(false);
+    expect(stepAvailable('walls', { calibrated: true })).toBe(true);
     expect(stepAvailable('result', { calibrated: false })).toBe(false);
     expect(stepAvailable('result', { calibrated: true })).toBe(true);
   });
@@ -33,6 +34,7 @@ describe('captureFlow', () => {
     expect(stepDone('photos', { capturedCount: 4 })).toBe(true);
     expect(stepDone('photos', { capturedCount: 3 })).toBe(false);
     expect(stepDone('scale', { calibrated: true })).toBe(true);
+    expect(stepDone('walls', { tracedCount: 4 })).toBe(true);
     expect(stepDone('result', { hasResult: true })).toBe(true);
     expect(stepDone('result', { hasResult: false })).toBe(false);
   });

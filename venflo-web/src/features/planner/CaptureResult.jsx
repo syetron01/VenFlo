@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import TablePagination, { pageSlice } from '../../components/TablePagination';
 import { Card, Notice, PhotoCanvas, Pill, useMediaUrl } from './captureUi';
 import { WALLS, nextMissingWall, wallLabel, wallPhotoUrl } from './captureFlow';
 import CaptureAnalysis from './CaptureAnalysis';
 import CaptureWallDetections from './CaptureWallDetections';
+import LayoutPreview from '../canvas/LayoutPreview';
 
 function RecoveryAction({ label, help, onClick, disabled }) {
   const [showHelp, setShowHelp] = useState(false);
@@ -33,6 +33,7 @@ function RecoveryAction({ label, help, onClick, disabled }) {
  */
 export default function CaptureResult({ capture, result, error, busy, progress, active, onPick,
                                         onGenerate, onApply, onTrace, onClearTrace,
+                                        onBackToWalls, onBackToScale,
                                         onReshoot, onStartOver }) {
   const traced = capture?.traced_walls || {};
   const savedWalls = WALLS.filter(({ key }) => traced[key]).map(({ key }) => key);
@@ -40,9 +41,6 @@ export default function CaptureResult({ capture, result, error, busy, progress, 
   const [jumpToOutline, setJumpToOutline] = useState(false);
   const outlineHeading = useRef(null);
   const nextHintId = useId();
-  const [measurePage,setMeasurePage]=useState(1);
-  const measurements=result?.measurements||[];
-  const pagedMeasurements=pageSlice(measurements,measurePage);
   const [wallPoints, setWallPoints] = useState([]);
   const [wallMeasurement, setWallMeasurement] = useState(null);
   const [placingReference, setPlacingReference] = useState(false);
@@ -67,8 +65,18 @@ export default function CaptureResult({ capture, result, error, busy, progress, 
 
   const traceRequired = error?.kind === 'generate' ? (error.traceRequired || []) : [];
   const missingDimensions = error?.kind === 'generate' ? (error.estimate?.missing || []) : [];
+  const lowerBoundsByDim = (error?.estimate?.lower_bounds || []).reduce((acc, item) => {
+    if (item?.dimension && Number.isFinite(item.metres)) {
+      acc[item.dimension] = Math.max(acc[item.dimension] || 0, item.metres);
+    }
+    return acc;
+  }, {});
   const retakeWalls = WALLS.filter(({ wall }) =>
     missingDimensions.includes(wall === 'front' || wall === 'back' ? 'width' : 'depth'));
+  useEffect(() => {
+    if (result && error?.kind !== 'generate') setRefining(false);
+  }, [result, error?.kind]);
+
   useEffect(() => {
     if (traceRequired.length > 0) setRefining(true);
   }, [traceRequired.length]);
@@ -165,13 +173,13 @@ export default function CaptureResult({ capture, result, error, busy, progress, 
 
   return (
     <div className="grid gap-4 lg:h-full lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_minmax(17rem,26%)] lg:items-stretch">
-      {/* ---- Main card: wall detections, outline tools, and the measured room ---- */}
+      {/* ---- Main card: floorplan snapshot or error-recovery outlines ---- */}
       <div className="flex min-h-0 flex-col gap-4 overflow-y-auto">
-        {outlines && (
+        {generateError && outlines && (
           <CaptureWallDetections capture={capture} outlines={outlines} active={active} onPick={onPick} />
         )}
 
-        {refining && (
+        {refining && !(result && error?.kind !== 'generate') && (
         <div className="rounded-md bg-white p-4 vf-card-shadow">
           <h3 ref={outlineHeading} tabIndex={-1}
             className="mb-1 scroll-mt-6 text-base font-bold text-venflo-blue focus:outline-none">
@@ -305,79 +313,27 @@ export default function CaptureResult({ capture, result, error, busy, progress, 
       )}
 
       {result && error?.kind !== 'generate' && (
-        <div className="space-y-3">
-          <div className="overflow-hidden rounded-md bg-white ring-1 ring-venflo-border">
-            <div className="bg-venflo-navy-tint px-4 py-3 flex items-baseline gap-3 flex-wrap">
-              <span className="font-mono text-[22px] font-bold text-venflo-blue">
-                {result.width} × {result.height} m
-              </span>
-              <span className={`status-chip ${
-                result.confidence === 'high' ? 'complete'
-                  : result.confidence === 'medium' ? 'progress' : 'mandatory'}`}>
-                {result.confidence} confidence
-              </span>
-            </div>
-            {result.reasoning && (
-              <p className="px-4 py-2.5 text-[12.5px] text-venflo-gray-500 bg-white">{result.reasoning}</p>
-            )}
+        <div className="overflow-hidden rounded-md bg-white ring-1 ring-venflo-border">
+          <div className="bg-venflo-navy-tint px-4 py-3 flex items-baseline gap-3 flex-wrap">
+            <span className="font-mono text-[22px] font-bold text-venflo-blue">
+              {result.width} × {result.height} m
+            </span>
+            <span className="font-mono text-[12px] text-venflo-gray-600">
+              ({(Number(result.width) * Number(result.height)).toFixed(1)} m²)
+            </span>
           </div>
-
-          {result.doors && (
-            <p className="text-sm text-venflo-gray-700">
-              {result.doors.length
-                ? `${result.doors.length} detected ${result.doors.length === 1 ? 'door opening' : 'door openings'} on the room plan. Check placement and exit roles in the editor.`
-                : 'The photos did not provide enough evidence to place a door. Add visible doors in the editor.'}
-            </p>
-          )}
-          {result.measurements?.length > 0 && (
-            <details open className="rounded-md bg-white ring-1 ring-venflo-border">
-              <summary className="px-4 py-2.5 text-[12.5px] font-semibold text-venflo-gray-700 cursor-pointer">
-                Where these numbers came from
-              </summary>
-              <table className="w-full text-[12px] px-4 pb-3">
-                <thead>
-                  <tr className="text-left border-y border-venflo-border">
-                    {['Wall', 'From', 'Span', 'Reads'].map((h, i) => (
-                      <th key={h} className={`px-4 py-1.5 font-mono text-[10px] uppercase
-                        tracking-[0.12em] text-venflo-gray-500 ${i === 3 ? 'text-right' : ''}`}>{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {pagedMeasurements.map((m, i) => (
-                    <tr key={i} className="border-b border-venflo-gray-100 last:border-0">
-                      <td className="px-4 py-1.5 capitalize">
-                        {m.label}
-                        {m.perspective_corrected && (
-                          <span className="ml-1.5 text-[10px] text-venflo-gray-500">Perspective corrected</span>
-                        )}
-                        {m.orientation !== 'facing' && !m.perspective_corrected && (
-                          <span className="ml-1.5 font-mono text-[9.5px] text-[#7A5410] tracking-wider">
-                            {m.clipped?.length ? 'CUT OFF' : 'OBLIQUE'}
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-1.5 font-mono text-[11px] text-venflo-gray-500">{wallLabel(m.corner)}</td>
-                      <td className="px-4 py-1.5 font-mono text-[11px] text-venflo-gray-500">{m.span_px} px</td>
-                      <td className={`px-4 py-1.5 font-mono text-right font-bold ${
-                        m.orientation === 'facing' || m.perspective_corrected
-                          ? 'text-venflo-gray-900' : 'text-venflo-gray-300 line-through'}`}>
-                        {m.metres} m
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <TablePagination page={measurePage} total={measurements.length} onPageChange={setMeasurePage} />
-              <p className="px-4 pb-3 text-[11.5px] text-venflo-gray-500">
-                Struck-through readings never set a dimension. A wall shot at an
-                angle reads short, and one cut off by the edge of the frame was
-                never fully in shot — either way the number is a floor, not a
-                measurement.
-              </p>
-            </details>
-          )}
-
+          <div className="p-3">
+            <LayoutPreview
+              venue={{
+                width: result.width,
+                height: result.height,
+                boundary: { kind: 'rectangular' },
+                doors: result.doors || [],
+              }}
+              maxHeight={460}
+              showGrid
+            />
+          </div>
         </div>
       )}
 
@@ -390,17 +346,24 @@ export default function CaptureResult({ capture, result, error, busy, progress, 
       <Card className="flex min-h-0 flex-col overflow-y-auto p-5">
         {generateError ? (
           <>
-            <h2 className="text-xl font-bold text-venflo-blue">Check your wall photos</h2>
-            <p className="mt-1 text-sm text-venflo-gray-500">
-              Review any outlines below and resolve the issue before measuring again.
+            <h2 className="text-xl font-bold text-venflo-blue">
+              {missingDimensions.length > 0
+                ? `Need room ${missingDimensions.join(' & ')}`
+                : 'Check your wall photos'}
+            </h2>
+            <p className="mt-1 text-[13px] leading-snug text-venflo-gray-500">
+              {missingDimensions.length > 0
+                ? retakeWalls.length > 0 && lowerBoundsByDim[missingDimensions[0]]
+                  ? `The ${retakeWalls.map((w) => w.label.toLowerCase().replace(' wall', '')).join(' & ')} wall photos clipped at the edges (at least ${lowerBoundsByDim[missingDimensions[0]]} m visible).`
+                  : `Enter the missing ${missingDimensions.join(' and ')} below to finish your floor plan.`
+                : error.message}
             </p>
 
-            <div className="mt-4 rounded-md bg-venflo-red-tint px-4 py-3 text-[12.5px] leading-snug text-venflo-red">
-              {error.message}
-            </div>
-
             {error.unusable?.length > 0 && (
-              <div className="mt-4">
+              <div className="mt-4 space-y-3">
+                <div className="rounded-md bg-venflo-red-tint px-3.5 py-2.5 text-[12.5px] leading-snug text-venflo-red">
+                  {error.message}
+                </div>
                 <RecoveryAction label={`Retake ${error.unusable.map(wallLabel).join(', ')}`}
                   help="Return to the photo step and replace the photos that could not be used."
                   onClick={() => onReshoot(error.unusable)} disabled={!!busy} />
@@ -416,66 +379,97 @@ export default function CaptureResult({ capture, result, error, busy, progress, 
 
             {showActions && (
               <>
-                <div className="mt-4 flex flex-col gap-2">
-                  {retakeWalls.length > 0 && (
-                    <RecoveryAction label="Retake wall photos"
-                      help="Replace photos of the walls needed for the missing dimensions."
-                      onClick={() => onReshoot(retakeWalls.map(({ key }) => key))} disabled={!!busy} />
-                  )}
-                  {missingDimensions.length > 0 && (
-                    <RecoveryAction label="Refine the outline by hand"
-                      help="Open the wall editor and mark the four corners of the selected wall."
-                      onClick={() => openOutline(retakeWalls[0]?.key)} disabled={!!busy} />
-                  )}
-                  {retakeWalls.length > 0 && (
-                    <RecoveryAction label="Measure with a wall reference"
-                      help="Use a known width or height on a wall with both ends visible."
-                      onClick={() => openOutline(retakeWalls[0].key)} disabled={!!busy} />
-                  )}
-                  {(!refining || savedWalls.length < WALLS.length) && (
-                    <RecoveryAction label="Measure again"
-                      help="Try measuring the room again using the saved photos and outlines."
-                      onClick={() => onGenerate()} disabled={editingOutline || !!busy} />
-                  )}
-                </div>
-
                 {retakeWalls.length > 0 && (
-                  <form onSubmit={submitDimensions} className="mt-4">
-                    <p className="text-sm font-semibold text-venflo-blue">Enter the missing room dimensions</p>
-                    <p className="mt-1 text-[12.5px] text-venflo-gray-500">Use the full wall-to-wall measurements.</p>
-                    {missingDimensions.map((dimension, index) => (
-                      <label key={dimension} className="mt-3 block text-[12.5px] font-semibold text-venflo-blue">
-                        {dimension === 'depth' ? 'Room depth (m)' : 'Room width (m)'}
-                        <input ref={index === 0 ? manualInput : undefined}
-                          type="number" inputMode="decimal" min="1" max="200" step="any" required
-                          value={manualDimensions[dimension] ?? ''}
-                          onChange={(event) => setManualDimensions({ ...manualDimensions, [dimension]: event.target.value })}
-                          className="mt-1 block w-full rounded-full border-2 border-venflo-blue px-4 py-2.5 text-[13px] text-venflo-gray-900 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue" />
-                      </label>
-                    ))}
-                    <Pill type="submit" className="mt-4 w-full justify-center" disabled={editingOutline || !!wallMeasurement || !!busy}>
+                  <form onSubmit={submitDimensions} className="mt-4 rounded-md border border-venflo-border bg-venflo-gray-50 p-3.5">
+                    <p className="text-[13px] font-semibold text-venflo-blue">Enter the missing room dimensions</p>
+                    <p className="mt-0.5 text-[12px] text-venflo-gray-500">Wall-to-wall measurement in metres.</p>
+                    {missingDimensions.map((dimension, index) => {
+                      const bound = lowerBoundsByDim[dimension];
+                      return (
+                        <div key={dimension} className="mt-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <label htmlFor={`missing-${dimension}`} className="text-[12.5px] font-semibold text-venflo-blue">
+                              {dimension === 'depth' ? 'Room depth (m)' : 'Room width (m)'}
+                            </label>
+                            {bound && (
+                              <button
+                                type="button"
+                                onClick={() => setManualDimensions((prev) => ({ ...prev, [dimension]: String(bound) }))}
+                                className="rounded-full bg-venflo-navy-tint px-2.5 py-0.5 font-mono text-[11px] font-semibold text-venflo-blue hover:bg-venflo-blue hover:text-white motion-safe:transition"
+                              >
+                                Use ~{bound} m
+                              </button>
+                            )}
+                          </div>
+                          <input
+                            id={`missing-${dimension}`}
+                            ref={index === 0 ? manualInput : undefined}
+                            type="number" inputMode="decimal" min="1" max="200" step="any" required
+                            value={manualDimensions[dimension] ?? ''}
+                            onChange={(event) => setManualDimensions({ ...manualDimensions, [dimension]: event.target.value })}
+                            placeholder={bound ? `At least ${bound}` : 'e.g. 18.5'}
+                            className="mt-1.5 block w-full rounded-full border-2 border-venflo-blue bg-white px-4 py-2 text-[13px] font-mono text-venflo-gray-900 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue" />
+                        </div>
+                      );
+                    })}
+                    <Pill type="submit" className="mt-3.5 w-full justify-center" disabled={editingOutline || !!wallMeasurement || !!busy}>
                       Review floor plan
                     </Pill>
                   </form>
                 )}
+
+                <div className="mt-4 border-t border-venflo-border pt-3">
+                  <p className="mb-2 font-mono text-[10px] uppercase tracking-[0.14em] text-venflo-gray-500">
+                    Or fix the photos
+                  </p>
+                  <div className="flex flex-col gap-2">
+                    {retakeWalls.length > 0 && (
+                      <RecoveryAction label="Retake wall photos"
+                        help="Replace photos of the walls needed for the missing dimensions."
+                        onClick={() => onReshoot(retakeWalls.map(({ key }) => key))} disabled={!!busy} />
+                    )}
+                    {missingDimensions.length > 0 && (
+                      <RecoveryAction label="Refine the outline by hand"
+                        help="Open the wall editor and mark the four corners of the selected wall."
+                        onClick={() => openOutline(retakeWalls[0]?.key)} disabled={!!busy} />
+                    )}
+                    {retakeWalls.length > 0 && (
+                      <RecoveryAction label="Measure with a wall reference"
+                        help="Use a known width or height on a wall with both ends visible."
+                        onClick={() => openOutline(retakeWalls[0].key)} disabled={!!busy} />
+                    )}
+                    {(!refining || savedWalls.length < WALLS.length) && (
+                      <RecoveryAction label="Measure again"
+                        help="Try measuring the room again using the saved photos and outlines."
+                        onClick={() => onGenerate()} disabled={editingOutline || !!busy} />
+                    )}
+                  </div>
+                </div>
               </>
             )}
           </>
         ) : result ? (
           <div className="flex flex-col gap-2">
-            <h2 className="text-lg font-bold text-venflo-blue">Review the measured room</h2>
-            <p className="mb-2 text-sm text-venflo-gray-500">
-              Check the detected walls and the estimated dimensions before using the floor plan.
+            <p className="font-mono text-[10.5px] uppercase tracking-[0.16em] text-venflo-gray-500">
+              Step 04
             </p>
-            <Pill onClick={onApply} disabled={busy === 'apply'} className="w-full justify-center">
-              {busy === 'apply' ? 'Applying…' : 'Use this floor plan'}
+            <h2 className="text-lg font-bold text-venflo-blue">Venue snapshot</h2>
+            <p className="mb-2 text-sm text-venflo-gray-500">
+              Confirm the venue dimensions before opening the layout editor, or go back to adjust.
+            </p>
+            <Pill variant="primary" onClick={onApply} disabled={busy === 'apply'} className="w-full justify-center">
+              {busy === 'apply' ? 'Opening editor…' : 'Proceed to Layout Editor'}
             </Pill>
-            <Pill variant="secondary" onClick={() => refining ? setRefining(false) : openOutline()} className="w-full justify-center">
-              {refining ? 'Hide outline tools' : 'Refine outline'}
-            </Pill>
-            <Pill variant="secondary" onClick={() => onGenerate()} disabled={!!busy} className="w-full justify-center">
-              Analyze photos again
-            </Pill>
+            {onBackToWalls && (
+              <Pill variant="secondary" onClick={onBackToWalls} disabled={!!busy} className="w-full justify-center">
+                Back to adjust walls
+              </Pill>
+            )}
+            {onBackToScale && (
+              <Pill variant="secondary" onClick={onBackToScale} disabled={!!busy} className="w-full justify-center">
+                Adjust scale
+              </Pill>
+            )}
             <Pill variant="secondary" onClick={onStartOver} className="w-full justify-center">Start over</Pill>
           </div>
         ) : (

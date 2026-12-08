@@ -1070,10 +1070,30 @@ export interface CaptureGenerateErrorDetail {
   estimate?: {
     missing?: Array<'width' | 'depth'>;
     warnings?: string[];
+    lower_bounds?: Array<{
+      dimension?: 'width' | 'depth' | string;
+      metres?: number;
+      clipped?: string[];
+    }>;
   };
   analysis?: {
     per_corner?: Record<string, { quality?: CaptureQuality }>;
   };
+}
+
+export interface CaptureWallDraftOut {
+  label: string;
+  polygon: number[][] | null;
+  source: 'gemini' | 'planner' | 'none' | string;
+  confirmed?: boolean;
+  confidence?: string;
+}
+
+export interface CaptureWallDetectResponse {
+  walls: Record<string, CaptureWallDraftOut>;
+  warnings: string[];
+  ai_unavailable?: boolean;
+  capture: CaptureSessionOut;
 }
 
 export interface CapturePhotoUploadResponse {

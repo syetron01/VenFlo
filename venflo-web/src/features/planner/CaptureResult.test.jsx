@@ -23,7 +23,7 @@ const baseProps = {
 };
 
 describe('CaptureResult', () => {
-  it('shows the measured room with its confidence', () => {
+  it('shows the measured room snapshot', () => {
     render(<CaptureResult {...baseProps} result={{
       width: 20, height: 12, confidence: 'high',
       reasoning: 'Median of two facing readings per dimension.',
@@ -31,8 +31,8 @@ describe('CaptureResult', () => {
     }} />);
 
     expect(screen.getByText(/20 × 12 m/)).toBeInTheDocument();
-    expect(screen.getByText(/high confidence/i)).toBeInTheDocument();
-    expect(screen.getByText(/use this floor plan/i)).toBeInTheDocument();
+    expect(screen.getByText(/240\.0 m²/)).toBeInTheDocument();
+    expect(screen.getByText(/proceed to layout editor/i)).toBeInTheDocument();
   });
 
   it('auto-opens the outline tools when generation flags walls', () => {
@@ -161,5 +161,26 @@ describe('CaptureResult', () => {
 
     rerender(<CaptureResult {...props} active="Front-Right" />);
     expect(screen.getByText(/click the wall.s corners/i)).toBeInTheDocument();
+  });
+
+  it('offers a 1-tap visible lower-bound chip when a dimension is clipped', async () => {
+    const onGenerate = vi.fn().mockResolvedValue(true);
+    render(<CaptureResult {...baseProps} onGenerate={onGenerate} error={{
+      kind: 'generate',
+      message: 'Could not measure the room depth.',
+      traceRequired: [],
+      unusable: [],
+      estimate: {
+        missing: ['depth'],
+        lower_bounds: [{ dimension: 'depth', metres: 21.37, clipped: ['left', 'right'] }],
+      },
+    }} />);
+
+    expect(screen.getByText('Need room depth')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /use ~21\.37 m/i }));
+    expect(screen.getByLabelText(/room depth \(m\)/i)).toHaveValue(21.37);
+
+    fireEvent.click(screen.getByRole('button', { name: /review floor plan/i }));
+    expect(onGenerate).toHaveBeenCalledWith({ depth: 21.37 });
   });
 });

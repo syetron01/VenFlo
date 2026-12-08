@@ -32,6 +32,7 @@ export default function LayoutPreview({
   onPickPoint,           // (point|null) => void; omit for a plain read-only plan
   highlight = [],        // AsstP_IDs to mark as just-changed
   maxHeight = 420,
+  showGrid = false,
 }) {
   const wrapRef = useRef(null);
   const [box, setBox] = useState({ w: 0, h: maxHeight });
@@ -42,6 +43,7 @@ export default function LayoutPreview({
     if (!el) return undefined;
     const measure = () => setBox({ w: el.clientWidth, h: maxHeight });
     measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
@@ -79,6 +81,32 @@ export default function LayoutPreview({
       style={{ height: stageH || maxHeight, cursor: onPickPoint ? 'crosshair' : 'default' }}>
       {scale > 0 && (
         <Stage width={box.w} height={stageH} onClick={handleClick} onTap={handleClick}>
+          {showGrid && (
+            <Layer listening={false}>
+              {(() => {
+                const lines = [];
+                const startCol = -Math.ceil(originX / scale);
+                const endCol = Math.ceil((box.w - originX) / scale);
+                for (let c = startCol; c <= endCol; c += 1) {
+                  const x = originX + c * scale;
+                  lines.push(
+                    <Line key={`gx-${c}`} points={[x, 0, x, stageH]}
+                      stroke="#E5E7EB" strokeWidth={1} />
+                  );
+                }
+                const startRow = -Math.ceil(PAD / scale);
+                const endRow = Math.ceil((stageH - PAD) / scale);
+                for (let r = startRow; r <= endRow; r += 1) {
+                  const y = PAD + r * scale;
+                  lines.push(
+                    <Line key={`gy-${r}`} points={[0, y, box.w, y]}
+                      stroke="#E5E7EB" strokeWidth={1} />
+                  );
+                }
+                return lines;
+              })()}
+            </Layer>
+          )}
           <Layer>
             <Group x={originX} y={PAD}>
               <BlueprintVenue

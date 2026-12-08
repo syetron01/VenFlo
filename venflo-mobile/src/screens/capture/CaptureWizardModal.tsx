@@ -51,13 +51,45 @@ const LENGTH_PRESETS = [
   { label: 'Table', value: '1.50' },
 ];
 
-type WizardStep = 'calibrate' | 'recover' | 'preview';
+type WizardStep = 'calibrate' | 'walls' | 'recover' | 'preview';
 type CalibrateMode = 'ai' | 'manual';
 type PreviewTab = 'plan' | 'overlays';
+
+function candidateToLinePoints(candidate?: CaptureCalibrationCandidate | null): PointNorm[] {
+  const poly = candidate?.polygon;
+  const w = candidate?.image_width || 0;
+  const h = candidate?.image_height || 0;
+  if (!poly?.length || !w || !h) return [];
+  if (poly.length === 2) {
+    return poly.map(([px, py]) => ({
+      x: Math.max(0, Math.min(1, px / w)),
+      y: Math.max(0, Math.min(1, py / h)),
+    }));
+  }
+  const xs = poly.map(([px]) => px);
+  const ys = poly.map(([, py]) => py);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  if (candidate?.axis === 'horizontal') {
+    const midY = (minY + maxY) / 2;
+    return [
+      { x: Math.max(0, Math.min(1, minX / w)), y: Math.max(0, Math.min(1, midY / h)) },
+      { x: Math.max(0, Math.min(1, maxX / w)), y: Math.max(0, Math.min(1, midY / h)) },
+    ];
+  }
+  const midX = (minX + maxX) / 2;
+  return [
+    { x: Math.max(0, Math.min(1, midX / w)), y: Math.max(0, Math.min(1, minY / h)) },
+    { x: Math.max(0, Math.min(1, midX / w)), y: Math.max(0, Math.min(1, maxY / h)) },
+  ];
+}
 
 interface ParsedGenerateError {
   message: string;
   missingDimensions: Array<'width' | 'depth'>;
+  lowerBoundsByDim: Partial<Record<'width' | 'depth', number>>;
   traceRequired: CaptureCornerKey[];
   unusable: CaptureCornerKey[];
   wallOverlays: Record<string, CaptureWallOverlay[]> | null;
@@ -74,11 +106,18 @@ function parseGenerateError(err: unknown): ParsedGenerateError {
   const unusable = Object.entries(perCorner)
     .filter(([, v]) => v?.quality?.usable === false)
     .map(([k]) => k as CaptureCornerKey);
+  const lowerBoundsByDim: Partial<Record<'width' | 'depth', number>> = {};
+  for (const item of detail?.estimate?.lower_bounds || []) {
+    if ((item?.dimension === 'width' || item?.dimension === 'depth') && typeof item.metres === 'number') {
+      lowerBoundsByDim[item.dimension] = Math.max(lowerBoundsByDim[item.dimension] || 0, item.metres);
+    }
+  }
   return {
     message:
       detail?.message ||
       (err instanceof Error ? err.message : 'Could not generate the floor plan. Try adjusting the scale.'),
     missingDimensions: detail?.estimate?.missing || [],
+    lowerBoundsByDim,
     traceRequired: detail?.trace_required || [],
     unusable,
     wallOverlays: detail?.wall_overlays || null,
@@ -146,12 +185,22 @@ export default function CaptureWizardModal({
   const [candidateIdx, setCandidateIdx] = useState(0);
   const [detectWarnings, setDetectWarnings] = useState<string[]>([]);
   const [lengthInput, setLengthInput] = useState('2.03');
+  const [lockDetectedSize, setLockDetectedSize] = useState(true);
 
-  // Manual 2-tap calibration state
+  // Editable 2-point scale trace state
   const [manualCorner, setManualCorner] = useState<CaptureCornerKey>('Back-Right');
   const [manualPoints, setManualPoints] = useState<PointNorm[]>([]);
   const [manualLabel, setManualLabel] = useState('Custom reference');
   const [stageBox, setStageBox] = useState({ w: 0, h: 0 });
+  const [dragScaleIdx, setDragScaleIdx] = useState<number | null>(null);
+
+  // Step 3: Editable 4-corner wall trace review state
+  const [detectingWalls, setDetectingWalls] = useState(false);
+  const [wallEditCorner, setWallEditCorner] = useState<CaptureCornerKey>('Back-Right');
+  const [wallDrafts, setWallDrafts] = useState<Partial<Record<CaptureCornerKey, number[][]>>>({});
+  const [aiWallDrafts, setAiWallDrafts] = useState<Partial<Record<CaptureCornerKey, number[][]>>>({});
+  const [wallStageBox, setWallStageBox] = useState({ w: 0, h: 0 });
+  const [dragWallIdx, setDragWallIdx] = useState<number | null>(null);
 
   // Generated floor plan preview & 422 recovery state
   const [generated, setGenerated] = useState<CaptureGenerateResponse | null>(null);
@@ -237,9 +286,13 @@ export default function CaptureWizardModal({
       if (list.length > 0) {
         setCalibrateMode('ai');
         setLengthInput(String(list[0].suggested_length_m ?? 2.03));
+        setLockDetectedSize(true);
         setManualCorner(list[0].corner);
+        setManualPoints(candidateToLinePoints(list[0]));
       } else {
         setCalibrateMode('manual');
+        setLockDetectedSize(false);
+        setManualPoints([]);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not scan for scale references.');
@@ -265,10 +318,14 @@ export default function CaptureWizardModal({
       if (list.length > 0) {
         setCalibrateMode('ai');
         setLengthInput(String(list[0].suggested_length_m ?? 2.0));
+        setLockDetectedSize(true);
         setManualCorner(list[0].corner);
+        setManualPoints(candidateToLinePoints(list[0]));
       } else {
         setError('Could not estimate a scale from these photos. Tap 2 points manually instead.');
         setCalibrateMode('manual');
+        setLockDetectedSize(false);
+        setManualPoints([]);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not estimate scale.');
@@ -303,16 +360,53 @@ export default function CaptureWizardModal({
     triggerSelectionHaptic();
     setCandidateIdx(idx);
     setLengthInput(String(next.suggested_length_m ?? 2.03));
+    setLockDetectedSize(true);
     setManualCorner(next.corner);
+    setManualPoints(candidateToLinePoints(next));
   };
 
-  const handlePhotoTap = (e: GestureResponderEvent) => {
-    if (calibrateMode !== 'manual' || renderedRect.w <= 0 || renderedRect.h <= 0) return;
-    const { locationX, locationY } = e.nativeEvent;
-    const nx = Math.max(0, Math.min(1, (locationX - renderedRect.x) / renderedRect.w));
-    const ny = Math.max(0, Math.min(1, (locationY - renderedRect.y) / renderedRect.h));
+  const normFromStage = (
+    locationX: number,
+    locationY: number,
+    rect: { x: number; y: number; w: number; h: number }
+  ): PointNorm | null => {
+    if (rect.w <= 0 || rect.h <= 0) return null;
+    return {
+      x: Math.max(0, Math.min(1, (locationX - rect.x) / rect.w)),
+      y: Math.max(0, Math.min(1, (locationY - rect.y) / rect.h)),
+    };
+  };
+
+  const handleScaleResponderGrant = (e: GestureResponderEvent) => {
+    const pt = normFromStage(e.nativeEvent.locationX, e.nativeEvent.locationY, renderedRect);
+    if (!pt) return;
+    // Check if user grabbed an existing handle (within ~28 px)
+    let hitIdx: number | null = null;
+    let bestDist = 28;
+    manualPoints.forEach((p, i) => {
+      const dx = (p.x - pt.x) * renderedRect.w;
+      const dy = (p.y - pt.y) * renderedRect.h;
+      const d = Math.hypot(dx, dy);
+      if (d <= bestDist) {
+        bestDist = d;
+        hitIdx = i;
+      }
+    });
+    if (hitIdx !== null) {
+      setDragScaleIdx(hitIdx);
+      triggerSelectionHaptic();
+      return;
+    }
+    setDragScaleIdx(null);
     triggerSelectionHaptic();
-    setManualPoints((prev) => (prev.length >= 2 ? [{ x: nx, y: ny }] : [...prev, { x: nx, y: ny }]));
+    setManualPoints((prev) => (prev.length >= 2 ? [pt] : [...prev, pt]));
+  };
+
+  const handleScaleResponderMove = (e: GestureResponderEvent) => {
+    if (dragScaleIdx === null) return;
+    const pt = normFromStage(e.nativeEvent.locationX, e.nativeEvent.locationY, renderedRect);
+    if (!pt) return;
+    setManualPoints((prev) => prev.map((p, i) => (i === dragScaleIdx ? pt : p)));
   };
 
   const manualPixelSpan = useMemo(() => {
@@ -321,6 +415,37 @@ export default function CaptureWizardModal({
     const dy = (manualPoints[1].y - manualPoints[0].y) * activeImgH;
     return Math.round(Math.hypot(dx, dy) * 10) / 10;
   }, [manualPoints, activeImgW, activeImgH]);
+
+  const loadWallDrafts = useCallback(async (pid: number) => {
+    setDetectingWalls(true);
+    setError('');
+    setProgress({ percent: 1, message: 'Preparing editable wall traces…' });
+    try {
+      const res = await captureApi.detectWalls(pid, setProgress);
+      const nextAi: Partial<Record<CaptureCornerKey, number[][]>> = {};
+      const nextDrafts: Partial<Record<CaptureCornerKey, number[][]>> = {};
+      for (const w of CAPTURE_WALLS) {
+        const entry = res?.walls?.[w.key];
+        const saved = session?.traced_walls?.[w.key]?.polygon;
+        if (entry?.polygon?.length && entry.polygon.length >= 3) {
+          nextAi[w.key] = entry.polygon;
+          nextDrafts[w.key] = saved?.length && saved.length >= 3 ? saved : entry.polygon;
+        } else if (saved?.length && saved.length >= 3) {
+          nextDrafts[w.key] = saved;
+        }
+      }
+      setAiWallDrafts(nextAi);
+      setWallDrafts(nextDrafts);
+      if (res?.ai_unavailable && res?.warnings?.length) {
+        setError(res.warnings[0]);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load AI wall outlines. Tap 4 corners manually.');
+    } finally {
+      setDetectingWalls(false);
+      setProgress(null);
+    }
+  }, [session?.traced_walls]);
 
   const handleConfirmAndGenerate = async () => {
     if (!projectId || generating) return;
@@ -331,37 +456,23 @@ export default function CaptureWizardModal({
       return;
     }
 
-    let pixels = 0;
-    let imageWidth = activeImgW;
-    let imageHeight = activeImgH;
-    let label = 'Custom reference';
-    let estimated = false;
-    let corner: CaptureCornerKey = activeCorner;
-
-    if (calibrateMode === 'ai' && activeCandidate) {
-      pixels = activeCandidate.pixels;
-      imageWidth = activeCandidate.image_width;
-      imageHeight = activeCandidate.image_height;
-      label = activeCandidate.label;
-      estimated = Boolean(activeCandidate.estimated);
-      corner = activeCandidate.corner;
-    } else {
-      if (manualPoints.length !== 2 || manualPixelSpan < 10) {
-        setError('Tap the two ends of a known object on the photo first.');
-        triggerWarningHaptic();
-        return;
-      }
-      pixels = manualPixelSpan;
-      imageWidth = activeImgW;
-      imageHeight = activeImgH;
-      label = manualLabel;
-      estimated = false;
-      corner = manualCorner;
+    if (manualPoints.length !== 2 || manualPixelSpan < 10) {
+      setError('Mark or adjust the two ends of a known object on the photo first.');
+      triggerWarningHaptic();
+      return;
     }
+
+    const pixels = manualPixelSpan;
+    const imageWidth = activeImgW;
+    const imageHeight = activeImgH;
+    const label =
+      calibrateMode === 'ai' && activeCandidate ? activeCandidate.label : manualLabel;
+    const estimated = calibrateMode === 'ai' && activeCandidate ? Boolean(activeCandidate.estimated) : false;
+    const corner: CaptureCornerKey = activeCorner;
 
     setGenerating(true);
     setError('');
-    setProgress({ percent: 1, message: 'Analyzing wall photos…' });
+    setProgress({ percent: 1, message: 'Saving scale reference…' });
     try {
       const updatedSession = await captureApi.setCalibration(projectId, {
         length_m: parsedLength,
@@ -373,6 +484,92 @@ export default function CaptureWizardModal({
         corner,
       });
       onSessionUpdate(updatedSession);
+      setStep('walls');
+      setGenerating(false);
+      setProgress(null);
+      await loadWallDrafts(projectId);
+      return;
+    } catch (err) {
+      triggerWarningHaptic();
+      setError(err instanceof Error ? err.message : 'Could not save the scale reference.');
+    } finally {
+      setGenerating(false);
+      setProgress(null);
+    }
+  };
+
+  const wallEditSlot = session?.photos?.[wallEditCorner];
+  const wallEditImgW = wallEditSlot?.quality?.width || 1920;
+  const wallEditImgH = wallEditSlot?.quality?.height || 1440;
+  const wallEditRect = useMemo(
+    () => fitRect(wallStageBox.w, wallStageBox.h, wallEditImgW, wallEditImgH),
+    [wallStageBox.w, wallStageBox.h, wallEditImgW, wallEditImgH]
+  );
+
+  const currentWallPointsNorm: PointNorm[] = useMemo(() => {
+    const poly = wallDrafts[wallEditCorner] || [];
+    return poly.map(([y, x]) => ({
+      x: Math.max(0, Math.min(1, x / 1000)),
+      y: Math.max(0, Math.min(1, y / 1000)),
+    }));
+  }, [wallDrafts, wallEditCorner]);
+
+  const handleWallDraftResponderGrant = (e: GestureResponderEvent) => {
+    const pt = normFromStage(e.nativeEvent.locationX, e.nativeEvent.locationY, wallEditRect);
+    if (!pt) return;
+    let hitIdx: number | null = null;
+    let bestDist = 28;
+    currentWallPointsNorm.forEach((p, i) => {
+      const dx = (p.x - pt.x) * wallEditRect.w;
+      const dy = (p.y - pt.y) * wallEditRect.h;
+      const d = Math.hypot(dx, dy);
+      if (d <= bestDist) {
+        bestDist = d;
+        hitIdx = i;
+      }
+    });
+    if (hitIdx !== null) {
+      setDragWallIdx(hitIdx);
+      triggerSelectionHaptic();
+      return;
+    }
+    setDragWallIdx(null);
+    triggerSelectionHaptic();
+    const nextPts = currentWallPointsNorm.length >= 4 ? [pt] : [...currentWallPointsNorm, pt];
+    setWallDrafts((prev) => ({
+      ...prev,
+      [wallEditCorner]: nextPts.map((p) => [Math.round(p.y * 10000) / 10, Math.round(p.x * 10000) / 10]),
+    }));
+  };
+
+  const handleWallDraftResponderMove = (e: GestureResponderEvent) => {
+    if (dragWallIdx === null) return;
+    const pt = normFromStage(e.nativeEvent.locationX, e.nativeEvent.locationY, wallEditRect);
+    if (!pt) return;
+    const nextPts = currentWallPointsNorm.map((p, i) => (i === dragWallIdx ? pt : p));
+    setWallDrafts((prev) => ({
+      ...prev,
+      [wallEditCorner]: nextPts.map((p) => [Math.round(p.y * 10000) / 10, Math.round(p.x * 10000) / 10]),
+    }));
+  };
+
+  const allWallDraftsReady = CAPTURE_WALLS.every((w) => (wallDrafts[w.key]?.length || 0) >= 4);
+
+  const handleConfirmWallsAndMeasure = async () => {
+    if (!projectId || generating || !allWallDraftsReady) return;
+    setGenerating(true);
+    setError('');
+    setProgress({ percent: 5, message: 'Saving confirmed wall traces…' });
+    try {
+      const payload: Record<string, { polygon: number[][]; confirmed: boolean }> = {};
+      for (const w of CAPTURE_WALLS) {
+        payload[w.key] = {
+          polygon: wallDrafts[w.key]!,
+          confirmed: true,
+        };
+      }
+      const savedSession = await captureApi.saveWalls(projectId, payload);
+      onSessionUpdate(savedSession);
 
       const result = await captureApi.generate(projectId, undefined, setProgress);
       setGenerated(result);
@@ -392,14 +589,6 @@ export default function CaptureWizardModal({
         parsed.wallOverlays
       ) {
         setGenError(parsed);
-        const firstProblem =
-          parsed.unusable[0] ||
-          parsed.traceRequired[0] ||
-          (parsed.missingDimensions.includes('depth') ? 'Back-Left' : 'Back-Right');
-        setRecoverCorner(firstProblem);
-        setTracingMode(parsed.traceRequired.length > 0);
-        setWallPoints([]);
-        setWallRefPoints([]);
         setStep('recover');
       }
     } finally {
@@ -626,10 +815,12 @@ export default function CaptureWizardModal({
                   {mode === 'blueprint'
                     ? 'Blueprint Ready'
                     : step === 'calibrate'
-                      ? 'Step 1 · Confirm Scale Reference'
-                      : step === 'recover'
-                        ? 'Step 2 · Resolve Wall Measurements'
-                        : 'Step 2 · Review 2D Floor Plan'}
+                      ? 'Step 2 · Confirm Scale Reference'
+                      : step === 'walls'
+                        ? 'Step 3 · Review Wall Traces'
+                        : step === 'recover'
+                          ? 'Step 3 · Resolve Wall Measurements'
+                          : 'Step 4 · Venue Snapshot'}
                 </AppText>
                 <AppText className="text-[11px]" style={{ color: 'rgba(255,255,255,0.62)' }}>
                   {projectName}
@@ -728,9 +919,12 @@ export default function CaptureWizardModal({
                   ) : null}
                 </View>
 
-                {/* Interactive Photo Stage */}
-                <Pressable
-                  onPress={handlePhotoTap}
+                {/* Interactive Photo Stage (draggable 2-point scale trace) */}
+                <View
+                  onStartShouldSetResponder={() => true}
+                  onResponderGrant={handleScaleResponderGrant}
+                  onResponderMove={handleScaleResponderMove}
+                  onResponderRelease={() => setDragScaleIdx(null)}
                   onLayout={(e) => {
                     const { width: w, height: h } = e.nativeEvent.layout;
                     setStageBox({ w, h });
@@ -741,71 +935,31 @@ export default function CaptureWizardModal({
                     <Image source={photoSource} style={StyleSheet.absoluteFill} resizeMode="contain" />
                   ) : null}
 
-                  {/* SVG Overlay: AI polygon or Manual 2-tap line */}
+                  {/* SVG Overlay: Editable 2-point trace */}
                   {renderedRect.w > 0 && renderedRect.h > 0 ? (
                     <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
-                      {calibrateMode === 'ai' && activeCandidate?.polygon?.length === 2 ? (
-                        <>
-                          <Line
-                            x1={renderedRect.x + (activeCandidate.polygon[0][0] / activeImgW) * renderedRect.w}
-                            y1={renderedRect.y + (activeCandidate.polygon[0][1] / activeImgH) * renderedRect.h}
-                            x2={renderedRect.x + (activeCandidate.polygon[1][0] / activeImgW) * renderedRect.w}
-                            y2={renderedRect.y + (activeCandidate.polygon[1][1] / activeImgH) * renderedRect.h}
-                            stroke="#F59E0B"
-                            strokeWidth={3}
-                          />
-                          {activeCandidate.polygon.map(([px, py], idx) => (
-                            <Circle
-                              key={`est-pt-${idx}`}
-                              cx={renderedRect.x + (px / activeImgW) * renderedRect.w}
-                              cy={renderedRect.y + (py / activeImgH) * renderedRect.h}
-                              r={6}
-                              fill="#F59E0B"
-                              stroke="#FFFFFF"
-                              strokeWidth={2}
-                            />
-                          ))}
-                        </>
-                      ) : calibrateMode === 'ai' && activeCandidate?.polygon?.length ? (
-                        <Polygon
-                          points={activeCandidate.polygon
-                            .map(
-                              ([px, py]) =>
-                                `${renderedRect.x + (px / activeImgW) * renderedRect.w},${
-                                  renderedRect.y + (py / activeImgH) * renderedRect.h
-                                }`
-                            )
-                            .join(' ')}
-                          fill="rgba(56, 189, 248, 0.22)"
-                          stroke="#38BDF8"
-                          strokeWidth={2.5}
-                        />
-                      ) : null}
-
-                      {calibrateMode === 'manual' && manualPoints.length === 2 ? (
+                      {manualPoints.length === 2 ? (
                         <Line
                           x1={renderedRect.x + manualPoints[0].x * renderedRect.w}
                           y1={renderedRect.y + manualPoints[0].y * renderedRect.h}
                           x2={renderedRect.x + manualPoints[1].x * renderedRect.w}
                           y2={renderedRect.y + manualPoints[1].y * renderedRect.h}
-                          stroke="#38BDF8"
+                          stroke={activeCandidate?.estimated ? '#F59E0B' : '#38BDF8'}
                           strokeWidth={3}
                         />
                       ) : null}
 
-                      {calibrateMode === 'manual'
-                        ? manualPoints.map((pt, idx) => (
-                            <Circle
-                              key={`pt-${idx}`}
-                              cx={renderedRect.x + pt.x * renderedRect.w}
-                              cy={renderedRect.y + pt.y * renderedRect.h}
-                              r={7}
-                              fill="#38BDF8"
-                              stroke="#FFFFFF"
-                              strokeWidth={2}
-                            />
-                          ))
-                        : null}
+                      {manualPoints.map((pt, idx) => (
+                        <Circle
+                          key={`pt-${idx}`}
+                          cx={renderedRect.x + pt.x * renderedRect.w}
+                          cy={renderedRect.y + pt.y * renderedRect.h}
+                          r={8}
+                          fill={activeCandidate?.estimated ? '#F59E0B' : '#38BDF8'}
+                          stroke="#FFFFFF"
+                          strokeWidth={2.5}
+                        />
+                      ))}
                     </Svg>
                   ) : null}
 
@@ -815,7 +969,7 @@ export default function CaptureWizardModal({
                       <AppText variant="body-semibold" className="mt-2.5 text-center text-[12px] text-white">
                         {progress?.message ||
                           (generating
-                            ? 'Analyzing wall photos…'
+                            ? 'Saving scale…'
                             : estimating
                               ? 'Estimating room scale…'
                               : 'Scanning walls for known objects…')}
@@ -827,7 +981,7 @@ export default function CaptureWizardModal({
                       ) : null}
                     </View>
                   ) : null}
-                </Pressable>
+                </View>
               </View>
 
               {/* Right: Calibration Controls */}
@@ -950,7 +1104,7 @@ export default function CaptureWizardModal({
                     </View>
                   )}
 
-                  {/* Length input */}
+                  {/* Length input + Use detected size lock */}
                   <View>
                     <AppText className="mb-1 text-[11px]" style={{ color: 'rgba(255,255,255,0.72)' }}>
                       Real-world length (metres)
@@ -958,11 +1112,43 @@ export default function CaptureWizardModal({
                     <TextInput
                       value={lengthInput}
                       onChangeText={setLengthInput}
+                      editable={!(calibrateMode === 'ai' && activeCandidate && lockDetectedSize)}
                       keyboardType="decimal-pad"
                       placeholder="2.03"
                       placeholderTextColor="rgba(255,255,255,0.4)"
-                      style={styles.input}
+                      style={[
+                        styles.input,
+                        calibrateMode === 'ai' && activeCandidate && lockDetectedSize
+                          ? { opacity: 0.72 }
+                          : undefined,
+                      ]}
                     />
+                    {calibrateMode === 'ai' && activeCandidate ? (
+                      <Pressable
+                        onPress={() => {
+                          triggerSelectionHaptic();
+                          const next = !lockDetectedSize;
+                          setLockDetectedSize(next);
+                          if (next) {
+                            setLengthInput(String(activeCandidate.suggested_length_m ?? 2.03));
+                          }
+                        }}
+                        className="mt-2 flex-row items-center gap-2"
+                      >
+                        <View
+                          className="h-4 w-4 items-center justify-center rounded border"
+                          style={{
+                            borderColor: lockDetectedSize ? '#38BDF8' : 'rgba(255,255,255,0.4)',
+                            backgroundColor: lockDetectedSize ? '#38BDF8' : 'transparent',
+                          }}
+                        >
+                          {lockDetectedSize ? <IconCheck size={10} color="#0F172A" /> : null}
+                        </View>
+                        <AppText className="text-[11px] text-white">
+                          Use detected size (uncheck to edit)
+                        </AppText>
+                      </Pressable>
+                    ) : null}
                   </View>
 
                   {detectWarnings.length > 0 && !error ? (
@@ -1039,12 +1225,230 @@ export default function CaptureWizardModal({
                       <>
                         <IconSpark size={14} color={palette.blue} />
                         <AppText variant="body-semibold" className="text-[12.5px]" style={{ color: palette.blue }}>
-                          Confirm & Generate
+                          Confirm Scale →
                         </AppText>
                       </>
                     )}
                   </Pressable>
                 </ScrollView>
+              </View>
+            </View>
+          ) : mode === 'photos' && step === 'walls' ? (
+            /* Step 3: Editable 4-corner wall trace review */
+            <View className={isLandscape ? 'flex-1 flex-row' : 'flex-1'}>
+              <View className="flex-1 bg-black/70 p-2.5">
+                <View className="mb-1.5 flex-row items-center justify-between gap-1.5">
+                  <View className="flex-row gap-1">
+                    {CAPTURE_WALLS.map((tab) => {
+                      const active = wallEditCorner === tab.key;
+                      const pts = wallDrafts[tab.key]?.length || 0;
+                      const ready = pts >= 4;
+                      return (
+                        <Pressable
+                          key={tab.key}
+                          onPress={() => {
+                            triggerSelectionHaptic();
+                            setWallEditCorner(tab.key);
+                          }}
+                          className="rounded-full px-2.5 py-1"
+                          style={{
+                            backgroundColor: active
+                              ? '#FFFFFF'
+                              : ready
+                                ? 'rgba(34,197,94,0.22)'
+                                : 'rgba(255,255,255,0.1)',
+                          }}
+                        >
+                          <AppText
+                            variant="body-semibold"
+                            className="text-[10.5px]"
+                            style={{ color: active ? palette.blue : '#FFFFFF' }}
+                          >
+                            {ready ? '✓ ' : ''}
+                            {tab.shortLabel}
+                          </AppText>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  <View className="flex-row gap-1.5">
+                    {aiWallDrafts[wallEditCorner] ? (
+                      <Pressable
+                        onPress={() => {
+                          triggerSelectionHaptic();
+                          setWallDrafts((prev) => ({
+                            ...prev,
+                            [wallEditCorner]: aiWallDrafts[wallEditCorner],
+                          }));
+                        }}
+                        className="rounded-full px-2.5 py-1"
+                        style={{ backgroundColor: 'rgba(56,189,248,0.2)' }}
+                      >
+                        <AppText className="text-[10px] text-white">Reset AI</AppText>
+                      </Pressable>
+                    ) : null}
+                    {currentWallPointsNorm.length > 0 ? (
+                      <Pressable
+                        onPress={() =>
+                          setWallDrafts((prev) => ({ ...prev, [wallEditCorner]: [] }))
+                        }
+                        className="rounded-full px-2.5 py-1"
+                        style={{ backgroundColor: 'rgba(255,255,255,0.12)' }}
+                      >
+                        <AppText className="text-[10px] text-white">Clear</AppText>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                </View>
+
+                <View
+                  onStartShouldSetResponder={() => true}
+                  onResponderGrant={handleWallDraftResponderGrant}
+                  onResponderMove={handleWallDraftResponderMove}
+                  onResponderRelease={() => setDragWallIdx(null)}
+                  onLayout={(e) => {
+                    const { width: w, height: h } = e.nativeEvent.layout;
+                    setWallStageBox({ w, h });
+                  }}
+                  className="flex-1 overflow-hidden rounded-xl bg-black"
+                >
+                  {imageSourceForCorner(wallEditCorner) ? (
+                    <Image
+                      source={imageSourceForCorner(wallEditCorner)!}
+                      style={StyleSheet.absoluteFill}
+                      resizeMode="contain"
+                    />
+                  ) : null}
+
+                  {wallEditRect.w > 0 && wallEditRect.h > 0 ? (
+                    <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
+                      {currentWallPointsNorm.length >= 2 ? (
+                        <Polygon
+                          points={currentWallPointsNorm
+                            .map(
+                              (pt) =>
+                                `${wallEditRect.x + pt.x * wallEditRect.w},${
+                                  wallEditRect.y + pt.y * wallEditRect.h
+                                }`
+                            )
+                            .join(' ')}
+                          fill={
+                            currentWallPointsNorm.length === 4
+                              ? 'rgba(74,222,128,0.22)'
+                              : 'rgba(245,158,11,0.2)'
+                          }
+                          stroke={currentWallPointsNorm.length === 4 ? '#4ADE80' : '#F59E0B'}
+                          strokeWidth={2.5}
+                        />
+                      ) : null}
+                      {currentWallPointsNorm.map((pt, idx) => (
+                        <Circle
+                          key={`wep-${idx}`}
+                          cx={wallEditRect.x + pt.x * wallEditRect.w}
+                          cy={wallEditRect.y + pt.y * wallEditRect.h}
+                          r={8}
+                          fill={currentWallPointsNorm.length === 4 ? '#4ADE80' : '#F59E0B'}
+                          stroke="#FFFFFF"
+                          strokeWidth={2.5}
+                        />
+                      ))}
+                    </Svg>
+                  ) : null}
+
+                  {detectingWalls || generating ? (
+                    <View style={styles.overlaySpinner}>
+                      <ActivityIndicator size="large" color="#FFFFFF" />
+                      <AppText variant="body-semibold" className="mt-2.5 text-center text-[12px] text-white">
+                        {progress?.message ||
+                          (detectingWalls ? 'Detecting wall outlines…' : 'Measuring venue…')}
+                      </AppText>
+                      {progress?.percent ? (
+                        <AppText className="mt-1 text-[11px]" style={{ color: '#93C5FD' }}>
+                          {progress.percent}%
+                        </AppText>
+                      ) : null}
+                    </View>
+                  ) : null}
+                </View>
+              </View>
+
+              <View
+                style={isLandscape ? { width: 270 } : undefined}
+                className="justify-between border-l border-white/10 p-3"
+              >
+                <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                  <View className="rounded-xl p-2.5" style={{ backgroundColor: 'rgba(255,255,255,0.07)' }}>
+                    <AppText variant="body-semibold" className="text-[12px] text-white">
+                      Adjust Wall Outlines
+                    </AppText>
+                    <AppText className="mt-0.5 text-[10.5px] leading-4" style={{ color: 'rgba(255,255,255,0.72)' }}>
+                      Drag any corner handle if Gemini’s outline is off, then confirm to measure with OpenCV.
+                    </AppText>
+                  </View>
+
+                  <View className="gap-1.5">
+                    {CAPTURE_WALLS.map((w) => {
+                      const pts = wallDrafts[w.key]?.length || 0;
+                      const ready = pts >= 4;
+                      return (
+                        <Pressable
+                          key={`chk-${w.key}`}
+                          onPress={() => setWallEditCorner(w.key)}
+                          className="flex-row items-center justify-between rounded-lg px-2.5 py-1.5"
+                          style={{
+                            backgroundColor:
+                              wallEditCorner === w.key
+                                ? 'rgba(56,189,248,0.2)'
+                                : 'rgba(255,255,255,0.05)',
+                          }}
+                        >
+                          <AppText className="text-[11px] text-white">{w.label}</AppText>
+                          <AppText
+                            variant="body-semibold"
+                            className="text-[10.5px]"
+                            style={{ color: ready ? '#4ADE80' : '#FDE68A' }}
+                          >
+                            {ready ? '✓ 4 corners' : `${pts}/4`}
+                          </AppText>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  {error ? (
+                    <View className="flex-row items-start gap-1.5 rounded-lg p-2" style={{ backgroundColor: 'rgba(220,38,38,0.25)' }}>
+                      <IconAlertCircle size={13} color="#FCA5A5" />
+                      <AppText className="flex-1 text-[10.5px] leading-4" style={{ color: '#FECACA' }}>
+                        {error}
+                      </AppText>
+                    </View>
+                  ) : null}
+                </ScrollView>
+
+                <View className="mt-2 gap-1.5">
+                  <Pressable
+                    onPress={handleConfirmWallsAndMeasure}
+                    disabled={!allWallDraftsReady || generating || detectingWalls}
+                    className="h-11 flex-row items-center justify-center gap-2 rounded-xl bg-white"
+                    style={{ opacity: !allWallDraftsReady || generating || detectingWalls ? 0.5 : 1 }}
+                  >
+                    <IconSpark size={14} color={palette.blue} />
+                    <AppText variant="body-semibold" className="text-[12px]" style={{ color: palette.blue }}>
+                      {generating ? 'Measuring…' : 'Confirm & Measure'}
+                    </AppText>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setStep('calibrate')}
+                    disabled={generating || detectingWalls}
+                    className="h-9 items-center justify-center rounded-xl"
+                    style={{ backgroundColor: 'rgba(255,255,255,0.1)' }}
+                  >
+                    <AppText variant="body-semibold" className="text-[11px] text-white">
+                      ← Adjust Scale
+                    </AppText>
+                  </Pressable>
+                </View>
               </View>
             </View>
           ) : step === 'recover' ? (
@@ -1233,12 +1637,71 @@ export default function CaptureWizardModal({
                 className="justify-between border-l border-white/10 p-3"
               >
                 <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-                  <View className="flex-row items-start gap-1.5 rounded-xl p-2.5" style={{ backgroundColor: 'rgba(220,38,38,0.22)' }}>
-                    <IconAlertCircle size={13} color="#FCA5A5" />
-                    <AppText className="flex-1 text-[11px] leading-4" style={{ color: '#FECACA' }}>
-                      {error || genError?.message}
+                  <View className="rounded-xl p-2.5" style={{ backgroundColor: 'rgba(245,158,11,0.16)' }}>
+                    <AppText variant="body-semibold" className="text-[12px] text-white">
+                      {genError?.missingDimensions.length
+                        ? `Need room ${genError.missingDimensions.join(' & ')}`
+                        : 'Check your wall photos'}
+                    </AppText>
+                    <AppText className="mt-0.5 text-[10.5px] leading-4" style={{ color: '#FEF3C7' }}>
+                      {genError?.missingDimensions.length
+                        ? genError.lowerBoundsByDim[genError.missingDimensions[0]]
+                          ? `Wall photos clipped at edges — saw at least ${genError.lowerBoundsByDim[genError.missingDimensions[0]]} m.`
+                          : `Enter the missing ${genError.missingDimensions.join(' and ')} or retake those walls.`
+                        : error || genError?.message}
                     </AppText>
                   </View>
+
+                  {genError?.missingDimensions.length ? (
+                    <View className="gap-2 rounded-xl p-2.5" style={{ backgroundColor: 'rgba(255,255,255,0.09)' }}>
+                      <AppText variant="body-semibold" className="text-[11.5px] text-white">
+                        Enter missing dimension(s)
+                      </AppText>
+                      {genError.missingDimensions.map((dim) => {
+                        const bound = genError.lowerBoundsByDim[dim];
+                        return (
+                          <View key={dim}>
+                            <View className="mb-1 flex-row items-center justify-between gap-2">
+                              <AppText className="text-[10.5px] capitalize" style={{ color: 'rgba(255,255,255,0.78)' }}>
+                                Room {dim} (m)
+                              </AppText>
+                              {bound ? (
+                                <Pressable
+                                  onPress={() => {
+                                    triggerSelectionHaptic();
+                                    setManualDimsInput((prev) => ({ ...prev, [dim]: String(bound) }));
+                                  }}
+                                  className="rounded-full px-2 py-0.5"
+                                  style={{ backgroundColor: 'rgba(56,189,248,0.22)' }}
+                                >
+                                  <AppText variant="body-semibold" className="text-[10px]" style={{ color: '#93C5FD' }}>
+                                    Use ~{bound} m
+                                  </AppText>
+                                </Pressable>
+                              ) : null}
+                            </View>
+                            <TextInput
+                              value={manualDimsInput[dim] ?? ''}
+                              onChangeText={(txt) => setManualDimsInput((prev) => ({ ...prev, [dim]: txt }))}
+                              keyboardType="decimal-pad"
+                              placeholder={bound ? `At least ${bound}` : 'e.g. 12.5'}
+                              placeholderTextColor="rgba(255,255,255,0.4)"
+                              style={[styles.input, { height: 36, fontSize: 12.5 }]}
+                            />
+                          </View>
+                        );
+                      })}
+                      <Pressable
+                        onPress={handleSubmitMissingDimensions}
+                        disabled={generating}
+                        className="items-center rounded-lg bg-white py-2"
+                      >
+                        <AppText variant="body-semibold" className="text-[11.5px]" style={{ color: palette.blue }}>
+                          Review Floor Plan
+                        </AppText>
+                      </Pressable>
+                    </View>
+                  ) : null}
 
                   {tracingMode ? (
                     <View className="gap-2 rounded-xl p-2.5" style={{ backgroundColor: 'rgba(255,255,255,0.07)' }}>
@@ -1348,38 +1811,6 @@ export default function CaptureWizardModal({
                           </Pressable>
                         ) : null}
                       </View>
-                    </View>
-                  ) : null}
-
-                  {genError?.missingDimensions.length ? (
-                    <View className="gap-2 rounded-xl p-2.5" style={{ backgroundColor: 'rgba(255,255,255,0.07)' }}>
-                      <AppText variant="body-semibold" className="text-[11.5px] text-white">
-                        Enter missing dimension(s)
-                      </AppText>
-                      {genError.missingDimensions.map((dim) => (
-                        <View key={dim}>
-                          <AppText className="mb-1 text-[10px] capitalize" style={{ color: 'rgba(255,255,255,0.72)' }}>
-                            Room {dim} (metres)
-                          </AppText>
-                          <TextInput
-                            value={manualDimsInput[dim] ?? ''}
-                            onChangeText={(txt) => setManualDimsInput((prev) => ({ ...prev, [dim]: txt }))}
-                            keyboardType="decimal-pad"
-                            placeholder="e.g. 12.5"
-                            placeholderTextColor="rgba(255,255,255,0.4)"
-                            style={[styles.input, { height: 36, fontSize: 12.5 }]}
-                          />
-                        </View>
-                      ))}
-                      <Pressable
-                        onPress={handleSubmitMissingDimensions}
-                        disabled={generating}
-                        className="items-center rounded-lg bg-white py-2"
-                      >
-                        <AppText variant="body-semibold" className="text-[11.5px]" style={{ color: palette.blue }}>
-                          Measure with Entered Size
-                        </AppText>
-                      </Pressable>
                     </View>
                   ) : null}
                 </ScrollView>
@@ -1713,14 +2144,16 @@ export default function CaptureWizardModal({
                   {mode === 'photos' ? (
                     <View className="flex-row gap-2">
                       <Pressable
-                        onPress={() => handleRegenerate()}
+                        onPress={() => {
+                          setError('');
+                          setStep('walls');
+                        }}
                         disabled={generating || applying}
-                        className="h-10 flex-1 flex-row items-center justify-center gap-1.5 rounded-xl"
+                        className="h-10 flex-1 items-center justify-center rounded-xl"
                         style={{ backgroundColor: 'rgba(255,255,255,0.1)' }}
                       >
-                        <IconRefresh size={13} color="#FFFFFF" />
                         <AppText variant="body-semibold" className="text-[11.5px] text-white">
-                          {generating ? 'Working…' : 'Regenerate'}
+                          Adjust Walls
                         </AppText>
                       </Pressable>
                       <Pressable

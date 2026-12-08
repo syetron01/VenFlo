@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Btn, CaptureImg } from './captureUi';
+import { Card, CaptureImg, Pill, useContainBox } from './captureUi';
 import { WALLS, wallPhotoUrl } from './captureFlow';
-import WebCameraModal from './WebCameraModal';
+import VenuePlan from './VenuePlan';
 
 const ACCEPTED_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/pjpeg', 'image/png', 'image/webp']);
 const MAX_UPLOAD_BYTES = 12 * 1024 * 1024;
@@ -44,12 +44,12 @@ export default function CapturePhotos({
   const hintId = useId();
   const [pending, setPending] = useState(null);
   const [dragging, setDragging] = useState(false);
-  const [cameraOpen, setCameraOpen] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const photos = capture?.photos || {};
-  const count = capture?.captured_corners?.length || 0;
+  const captured = capture?.captured_corners || [];
+  const count = captured.length || 0;
   const allCaptured = count === WALLS.length;
   const wall = WALLS.find(({ key }) => key === active) || WALLS[0];
   const shot = photos[wall.key];
@@ -126,7 +126,7 @@ export default function CapturePhotos({
   // Support pasting an image directly from the clipboard (Ctrl+V / Cmd+V).
   useEffect(() => {
     const onPaste = (event) => {
-      if (busy || cameraOpen) return;
+      if (busy) return;
       const items = event.clipboardData?.items;
       if (!items) return;
       for (const item of items) {
@@ -142,7 +142,7 @@ export default function CapturePhotos({
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [busy, cameraOpen, uploadSingle, wall.key]);
+  }, [busy, uploadSingle, wall.key]);
 
   const chooseFile = async (event) => {
     const files = Array.from(event.target.files || []);
@@ -171,226 +171,275 @@ export default function CapturePhotos({
     }
   };
 
+  const natural = useRef({ width: 0, height: 0 });
+  const [stageRef, box, measure] = useContainBox(natural);
+  const hasImage = pending?.key === wall.key || Boolean(shot);
+
+  const cornerBrackets = [
+    'left-3 top-3 border-l-2 border-t-2 rounded-tl-md',
+    'right-3 top-3 border-r-2 border-t-2 rounded-tr-md',
+    'left-3 bottom-3 border-l-2 border-b-2 rounded-bl-md',
+    'right-3 bottom-3 border-r-2 border-b-2 rounded-br-md',
+  ];
+
   return (
-    <div>
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-bold text-venflo-blue">
-            {allCaptured ? 'All four wall photos saved' : 'Photograph each wall'}
-          </h2>
-          <p className="mt-1 max-w-lg text-sm text-venflo-gray-500">
-            {allCaptured
-              ? 'Check the framing on each photo, then confirm the scale.'
-              : 'Stand centered across from the wall and face it straight on. Keep the full wall and both adjoining edges in frame.'}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {capture?.method === 'Snap' && (
-            <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
-              Snapped via camera
-            </span>
+    <div className="grid gap-4 lg:h-full lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_minmax(15rem,23%)] lg:items-stretch">
+      {/* ---- Main card ---- */}
+      <Card className="flex min-h-0 flex-col overflow-hidden p-5">
+        {/* a. header */}
+        <div className="flex shrink-0 items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <p className="min-w-0 truncate text-[13px] text-venflo-gray-500">
+              Face the wall straight on, with both side edges in frame.
+            </p>
+            {qualityOkCurrent && (
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-venflo-green-tint px-2.5 py-1 text-[11px] font-semibold text-venflo-green">
+                <span aria-hidden className="size-1.5 rounded-full bg-venflo-green" />
+                Good quality
+              </span>
+            )}
+            {!qualityOkCurrent && needsRetakeCurrent && (
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-venflo-red-tint px-2.5 py-1 text-[11px] font-semibold text-venflo-red">
+                <span aria-hidden className="size-1.5 rounded-full bg-venflo-red" />
+                Retake advised
+              </span>
+            )}
+            {!qualityOkCurrent && !needsRetakeCurrent && hasAdvisoryCurrent && (
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-venflo-accent-light px-2.5 py-1 text-[11px] font-semibold text-[#7A5410]">
+                <span aria-hidden className="size-1.5 rounded-full bg-venflo-accent" />
+                Advisory
+              </span>
+            )}
+          </div>
+          {onRefresh && (
+            <button
+              type="button"
+              onClick={handleRefresh}
+              disabled={refreshing || !!busy}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-venflo-border bg-white px-3.5 py-2 text-[12.5px] font-semibold text-venflo-blue motion-safe:transition vf-lift hover:bg-venflo-navy-tint disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              {refreshing ? 'Refreshing…' : 'Refresh photos'}
+            </button>
           )}
-          <span className="rounded-full bg-venflo-navy-tint px-3 py-1 font-mono text-xs font-semibold text-venflo-blue">
-            {count} / {WALLS.length} saved
-          </span>
         </div>
-      </div>
 
-      <input
-        ref={input}
-        type="file"
-        accept="image/jpeg,image/png,image/webp"
-        multiple
-        className="hidden"
-        onChange={chooseFile}
-      />
+        {/* Keeps the existing capture status and guidance announced and queryable. */}
+        <p className="sr-only">
+          Stand centered across from the wall and face it straight on. Keep the full wall and both adjoining edges in frame.
+        </p>
+        {allCaptured
+          ? <p className="sr-only">All four wall photos saved</p>
+          : <p className="sr-only">Photograph each wall</p>}
 
-      <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          if (!busy) setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={handleDrop}
-        className={`overflow-hidden rounded-xl border transition-colors ${
-          dragging ? 'border-2 border-dashed border-venflo-blue ring-2 ring-venflo-blue/15' : 'border-venflo-border'
-        }`}
-      >
-        <div className="relative grid h-[clamp(13rem,38vw,24rem)] place-items-center bg-venflo-blue-dark">
-          {pending?.key === wall.key ? (
-            <img src={pending.url} alt={wall.label} className="absolute inset-0 size-full object-contain" />
-          ) : shot ? (
+        {warnings.length > 0 && (
+          <ul className="mt-2 shrink-0 space-y-0.5 text-xs text-venflo-red">
+            {warnings.map((w, idx) => <li key={`w-${idx}`}>{w}</li>)}
+          </ul>
+        )}
+        {advisories.length > 0 && (
+          <ul className="mt-2 shrink-0 space-y-0.5 text-xs text-[#7A5410]">
+            {advisories.map((a, idx) => <li key={`a-${idx}`}>{a}</li>)}
+          </ul>
+        )}
+
+        <input
+          ref={input}
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          multiple
+          className="hidden"
+          onChange={chooseFile}
+        />
+
+        {/* b. wall selector, above the image */}
+        <div className="mt-4 grid shrink-0 grid-cols-2 gap-1.5 sm:grid-cols-4 sm:gap-2">
+          {WALLS.map(({ key, label }) => {
+            const photo = photos[key];
+            const needsRetake = photo?.quality?.usable === false;
+            const status = needsRetake ? 'Retake advised' : photo ? 'Saved' : 'Add photo';
+            const selected = key === wall.key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => onPick(key)}
+                disabled={!!busy}
+                aria-pressed={selected}
+                aria-label={`${label}, ${status.toLowerCase()}`}
+                className={`inline-flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-2 text-[12px] font-bold
+                  motion-safe:transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue
+                  disabled:cursor-not-allowed sm:text-[12.5px] ${
+                  selected
+                    ? 'bg-venflo-blue text-white shadow-sm'
+                    : 'bg-venflo-navy-tint text-venflo-blue hover:bg-venflo-blue-tint'}`}
+              >
+                <span
+                  aria-hidden
+                  className={`size-2.5 shrink-0 rounded-full ${selected ? 'bg-venflo-green' : 'border border-venflo-gray-400'}`}
+                />
+                <span className="truncate">{label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* c. photo viewer */}
+        <div
+          ref={stageRef}
+          onDragOver={(e) => { e.preventDefault(); if (!busy) setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={handleDrop}
+          className={`relative mt-4 flex min-h-[45vh] flex-1 items-center justify-center overflow-hidden rounded-md lg:min-h-0 ${
+            hasImage ? 'bg-venflo-blue-dark' : 'bg-venflo-navy-tint'
+          } ${dragging ? 'ring-2 ring-venflo-blue/40' : ''}`}
+        >
+          {hasImage ? (
             <>
-              <CaptureImg url={wallPhotoUrl(shot)} alt={wall.label} className="absolute inset-0 size-full object-contain" />
+              {/* Layer 1 — decorative blurred backdrop */}
+              {pending?.key === wall.key ? (
+                <img src={pending.url} alt="" aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover blur-2xl opacity-70" />
+              ) : (
+                <CaptureImg url={wallPhotoUrl(shot)} alt="" aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover blur-2xl opacity-70" />
+              )}
+              <div aria-hidden="true" className="absolute inset-0 bg-venflo-blue-dark/45" />
+
+              {/* Layer 2 — the actual photo, contained */}
+              <div className="relative" style={box.w ? { width: box.w, height: box.h } : undefined}>
+                {pending?.key === wall.key ? (
+                  <img src={pending.url} alt={wall.label} draggable={false}
+                    className="block h-full w-full object-contain"
+                    onLoad={(event) => {
+                      natural.current = {
+                        width: event.currentTarget.naturalWidth,
+                        height: event.currentTarget.naturalHeight,
+                      };
+                      measure();
+                    }} />
+                ) : (
+                  <CaptureImg url={wallPhotoUrl(shot)} alt={wall.label}
+                    className="block h-full w-full object-contain"
+                    onLoad={(event) => {
+                      natural.current = {
+                        width: event.currentTarget.naturalWidth,
+                        height: event.currentTarget.naturalHeight,
+                      };
+                      measure();
+                    }} />
+                )}
+              </div>
+
               <button
                 type="button"
                 onClick={() => setLightboxOpen(true)}
                 aria-label={`Inspect ${wall.label} full screen`}
-                className="absolute right-3 top-3 rounded-lg bg-black/55 px-2.5 py-1.5 text-xs font-semibold text-white backdrop-blur-sm hover:bg-black/75"
+                className="absolute right-3 top-3 inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-venflo-blue-dark/70 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-sm hover:bg-venflo-blue-dark/85"
               >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"
+                    stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
                 Inspect full screen
               </button>
+
+              <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center rounded-full bg-white px-1 py-1 shadow-lg">
+                <button type="button" onClick={() => input.current?.click()} disabled={!!busy}
+                  className="whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold text-venflo-blue hover:bg-venflo-navy-tint disabled:opacity-40">
+                  {busy === wall.key ? 'Checking photo…' : 'Replace photo'}
+                </button>
+                {onDelete && (
+                  <>
+                    <span aria-hidden className="h-4 w-px bg-venflo-border" />
+                    <button type="button" onClick={() => onDelete(wall.key)} disabled={!!busy}
+                      aria-label={`Remove ${wall.label} photo`}
+                      className="whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold text-venflo-red hover:bg-venflo-red-tint disabled:opacity-40">
+                      Remove
+                    </button>
+                  </>
+                )}
+              </div>
             </>
           ) : (
-            <div className="grid place-items-center gap-3 px-4 text-center text-white/80">
-              <div className="relative h-16 w-28 rounded-sm border border-white/40 bg-white/5" aria-hidden="true">
-                <div className="absolute inset-y-2 left-[20%] right-[20%] border border-sky-300/80 bg-sky-400/15" />
-                <div className="absolute inset-x-0 top-1/2 border-t border-dashed border-white/30" />
+            <>
+              {cornerBrackets.map((cls) => (
+                <span key={cls} aria-hidden className={`vf-viewfinder-corner ${cls}`} />
+              ))}
+              <div className="relative flex flex-col items-center justify-center gap-3 px-4 text-center">
+                <p className="text-lg font-bold text-venflo-blue">
+                  {dragging ? `Drop photo(s) to save to ${wall.label.toLowerCase()}` : 'Keep the floor and ceiling lines visible'}
+                </p>
+                <p className="text-[13px] text-venflo-gray-500">snap, choose, drop, or paste (Ctrl+V)</p>
+                <Pill type="button" onClick={() => input.current?.click()} disabled={!!busy}>
+                  {busy === wall.key ? 'Checking photo…' : 'Choose photo'}
+                </Pill>
               </div>
-              <p className="text-xs">
-                {dragging
-                  ? `Drop photo(s) to save to ${wall.label.toLowerCase()}`
-                  : 'Keep the floor and ceiling lines visible — snap, choose, drop, or paste (Ctrl+V)'}
-              </p>
-            </div>
+            </>
           )}
 
           {busy === wall.key && (
-            <div className="absolute inset-0 overflow-hidden bg-venflo-blue-dark/40" aria-hidden="true">
+            <div className="absolute inset-0 overflow-hidden rounded-md bg-venflo-blue-dark/40" aria-hidden="true">
               <div className="capture-scan-line" />
             </div>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 sm:px-4">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-sm font-semibold text-venflo-blue">{wall.label}</p>
-              {qualityOkCurrent && (
-                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
-                  Good quality
-                </span>
-              )}
-              {hasAdvisoryCurrent && (
-                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-[#7A5410]">
-                  Advisory
-                </span>
-              )}
-              {needsRetakeCurrent && (
-                <span className="rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-venflo-red">
-                  Retake advised
-                </span>
-              )}
-            </div>
-            {warnings.length > 0 && (
-              <ul className="mt-1 space-y-0.5 text-xs text-venflo-red">
-                {warnings.map((w, idx) => (
-                  <li key={`w-${idx}`}>{w}</li>
-                ))}
-              </ul>
-            )}
-            {advisories.length > 0 && (
-              <ul className="mt-1 space-y-0.5 text-xs text-[#7A5410]">
-                {advisories.map((a, idx) => (
-                  <li key={`a-${idx}`}>{a}</li>
-                ))}
-              </ul>
-            )}
-          </div>
+        {/* d. footer */}
+        <p className="mt-3 shrink-0 text-xs text-venflo-gray-500">
+          Snapping walls on the VenFlo mobile app? Photos sync automatically to this project.
+        </p>
+      </Card>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setCameraOpen(true)}
-              disabled={!!busy}
-              className="rounded-lg border border-venflo-blue/30 bg-venflo-navy-tint px-3.5 py-2 text-sm font-semibold text-venflo-blue hover:bg-venflo-blue/10 disabled:opacity-40"
-            >
-              Snap photo
-            </button>
-            <Btn type="button" onClick={() => input.current?.click()} disabled={!!busy}>
-              {busy === wall.key ? 'Checking photo…' : shot ? 'Replace photo' : 'Choose photo'}
-            </Btn>
-            {shot && onDelete && (
-              <button
-                type="button"
-                onClick={() => onDelete(wall.key)}
-                disabled={!!busy}
-                aria-label={`Remove ${wall.label} photo`}
-                className="rounded-lg border border-venflo-border px-2.5 py-2 text-xs font-semibold text-venflo-gray-500 hover:border-venflo-red/40 hover:text-venflo-red disabled:opacity-40"
-              >
-                Remove
-              </button>
-            )}
-          </div>
+      {/* ---- Side card ---- */}
+      <Card className="flex min-h-0 flex-col overflow-hidden p-5">
+        <h2 className="shrink-0 text-lg font-bold text-venflo-blue">
+          {count} / {WALLS.length} saved
+        </h2>
+
+        <div className="mt-3 flex shrink-0 gap-1" aria-hidden="true">
+          {WALLS.map(({ key }) => (
+            <span key={key}
+              className={`h-1.5 flex-1 rounded-full ${captured.includes(key) ? 'bg-venflo-blue' : 'bg-venflo-gray-200'}`} />
+          ))}
         </div>
-      </div>
 
-      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Wall photos">
-        {WALLS.map(({ key, label }) => {
-          const photo = photos[key];
-          const needsRetake = photo?.quality?.usable === false;
-          const status = needsRetake ? 'Retake advised' : photo ? 'Saved' : 'Add photo';
-          return (
-            <button
-              key={key}
-              type="button"
-              onClick={() => onPick(key)}
-              disabled={!!busy}
-              aria-pressed={key === wall.key}
-              aria-label={`${label}, ${status.toLowerCase()}`}
-              className={`flex min-w-0 items-center gap-2 rounded-lg border p-2 text-left
-                focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue
-                ${key === wall.key
-                  ? 'border-venflo-blue bg-venflo-navy-tint'
-                  : 'border-venflo-border bg-white hover:bg-venflo-gray-50'}`}
-            >
-              <div className="hidden size-8 shrink-0 overflow-hidden rounded bg-venflo-gray-100 md:block">
-                {photo && <CaptureImg url={wallPhotoUrl(photo)} className="size-full object-cover" />}
-              </div>
-              <span className="min-w-0">
-                <span className="block truncate text-xs font-semibold text-venflo-blue">{label}</span>
-                <span className={`block text-[11px] ${needsRetake ? 'text-venflo-red' : 'text-venflo-gray-500'}`}>
-                  {status}
-                </span>
-              </span>
-            </button>
-          );
-        })}
-      </div>
+        <p className="mt-4 shrink-0 text-sm text-venflo-gray-500">
+          Face the {wall.label.toLowerCase()}. The dot shows where to stand.
+        </p>
 
-      {onRefresh && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-venflo-border/80 bg-venflo-gray-50 px-3 py-2 text-xs text-venflo-gray-500">
-          <span>Snapping walls on the VenFlo mobile app? Photos sync automatically to this project.</span>
+        <div className="mt-4 flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-md bg-venflo-navy-tint p-3">
+          <VenuePlan captured={captured} active={active} result={null} />
+        </div>
+
+        <div className="mt-auto flex flex-col gap-2 pt-4">
           <button
             type="button"
-            onClick={handleRefresh}
-            disabled={refreshing || !!busy}
-            className="font-semibold text-venflo-blue hover:underline disabled:opacity-40"
+            onClick={onContinue}
+            disabled={!allCaptured || !!busy}
+            aria-describedby={hintId}
+            className={`w-full rounded-full px-4 py-2.5 text-[13.5px] font-semibold motion-safe:transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue disabled:cursor-not-allowed ${
+              allCaptured && !busy
+                ? 'bg-venflo-blue text-white hover:bg-venflo-blue-light'
+                : 'bg-venflo-navy-tint text-venflo-gray-500'}`}
           >
-            {refreshing ? 'Refreshing…' : 'Refresh photos'}
+            Continue to the scale →
           </button>
-        </div>
-      )}
-
-      <div className="sticky bottom-0 z-10 mt-5 border-t border-venflo-border bg-white py-4">
-        <p id={hintId} role="status" className="mb-3 text-[13px] text-venflo-gray-500">
-          {busy
-            ? 'Saving your photo and checking its quality…'
-            : allCaptured
-              ? 'Next, confirm a known measurement to set the scale.'
-              : `Add all 4 wall photos to continue (${count}/4 saved).`}
-        </p>
-        <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center">
-          <Btn type="button" onClick={onContinue} disabled={!allCaptured || !!busy} aria-describedby={hintId}>
-            Continue to the scale
-          </Btn>
-          <Link to={editorHref} className="text-[12.5px] text-venflo-gray-500 hover:text-venflo-blue sm:ml-auto">
+          <Link to={editorHref}
+            className="text-center text-[12.5px] font-semibold text-venflo-blue underline underline-offset-2 hover:text-venflo-blue-light">
             Skip and type the dimensions instead
           </Link>
+          <p id={hintId} role="status" className="sr-only">
+            {busy
+              ? 'Saving your photo and checking its quality…'
+              : allCaptured
+                ? 'Next, confirm a known measurement to set the scale.'
+                : `Add all 4 wall photos to continue (${count}/4 saved).`}
+          </p>
         </div>
-      </div>
-
-      <WebCameraModal
-        open={cameraOpen}
-        mode="wall"
-        title={`Snap ${wall.label}`}
-        subtitle="Stand centered across from the wall with floor and ceiling lines visible."
-        onClose={() => setCameraOpen(false)}
-        onCapture={(file) => {
-          setCameraOpen(false);
-          uploadSingle(wall.key, file, 'Snap');
-        }}
-      />
+      </Card>
 
       {lightboxOpen && shot && (
         <div

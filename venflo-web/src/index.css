@@ -211,6 +211,40 @@ h1, h2, h3, h4 {
   letter-spacing: -0.01em;
 }
 
+/* AI Venue Capture surfaces: one wide, soft navy-tinted card shadow so every
+   card on the capture flow shares the same elevation. Colour comes from the
+   theme token, not a literal. */
+.vf-card-shadow {
+  box-shadow: 0 12px 34px -22px color-mix(in srgb, var(--color-venflo-blue) 38%, transparent);
+}
+
+/* Drop zones (wall photo + blueprint) use small navy viewfinder brackets. */
+.vf-viewfinder-corner {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  border-color: var(--color-venflo-blue);
+  border-style: solid;
+  border-width: 0;
+  pointer-events: none;
+}
+
+/* Blueprint review stage keeps the existing blueprint wash, token-driven. */
+.vf-blueprint-stage {
+  background: var(--color-venflo-gray-50);
+}
+
+/* A soft lift on interactive tiles/buttons, disabled under reduced motion by
+   the global rule. Only transform, so it never reflows the layout. */
+.vf-lift {
+  transition: transform 160ms ease;
+}
+@media (hover: hover) {
+  .vf-lift:hover {
+    transform: translateY(-1px);
+  }
+}
+
 /* Toggle Switch */
 .toggle-switch {
   position: relative;

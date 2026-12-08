@@ -6,6 +6,15 @@ import { setUserTier } from '../../store/authSlice';
 import PaymentSuccessAlert from '../../components/PaymentSuccessAlert';
 import { IconCheck, IconX, IconWarning, IconDocument, IconAward, IconSmartphone, IconBox, IconBuilding, IconLock } from '../../components/icons/Icons';
 
+const PREMIUM_QUOTAS = {
+  ai_tokens: { label: 'AI Tokens', limit: 1000000, unit: 'tokens' },
+  venue_captures: { label: 'AI Venue Captures', limit: 10, unit: 'captures' },
+  blueprint_generations: { label: 'AI Blueprint Generations', limit: 5, unit: 'generations' },
+  auto_fix_runs: { label: 'Heuristic Auto-Fix Runs', limit: 100, unit: 'runs' },
+  simulations: { label: 'Crowd Simulations', limit: 30, unit: 'runs' },
+  pdf_exports: { label: 'RA 9514 PDF Exports', limit: 25, unit: 'exports' },
+};
+
 const FALLBACK_PLANS = [
   {
     id: 'premium_monthly',
@@ -17,7 +26,18 @@ const FALLBACK_PLANS = [
     amount: 499,
     currency: 'PHP',
     badge: 'Flexible',
-    features: ['Unlimited projects', 'AI Capture & Auto-Fix', 'Simulation & PDF export'],
+    description: 'Full access to AI venue capture, crowd simulation, heuristic auto-fix, and RA 9514 PDF exports.',
+    features: [
+      'Unlimited active projects & Pro Asset Library',
+      '1,000,000 AI tokens / month (Layout Assistant & Compliance Q&A)',
+      '10 AI venue captures & 5 AI blueprint generations / month',
+      '100 Heuristic Auto-Fix runs & Auto-Arrange / month',
+      '30 crowd simulations & 2D heatmaps / month',
+      '25 preliminary RA 9514 PDF exports & Version CSV export / month',
+      'Mobile: full viewer and compliance report sharing',
+      'Priority email support (monthly limits reset every month; no rollover)',
+    ],
+    monthly_quotas: PREMIUM_QUOTAS,
   },
   {
     id: 'premium_annual',
@@ -29,9 +49,41 @@ const FALLBACK_PLANS = [
     amount: 4790,
     currency: 'PHP',
     badge: 'Save 20%',
-    features: ['Everything in Monthly', '2 months free', 'Priority updates'],
+    description: 'Same features and monthly limits as Premium Monthly — save ₱1,198 a year (limits reset monthly).',
+    features: [
+      'Save ₱1,198/year (~₱399/month, 20% off)',
+      'Same monthly limits as Premium Monthly (reset every month; not granted upfront)',
+      'Unlimited active projects & Pro Asset Library',
+      '1,000,000 AI tokens / month (Layout Assistant & Compliance Q&A)',
+      '10 AI venue captures & 5 AI blueprint generations / month',
+      '100 Heuristic Auto-Fix runs & Auto-Arrange / month',
+      '30 crowd simulations & 2D heatmaps / month',
+      '25 preliminary RA 9514 PDF exports & Version CSV export / month',
+      'Mobile: full viewer and compliance report sharing',
+      'Priority email support (monthly limits reset every month; no rollover)',
+    ],
+    monthly_quotas: PREMIUM_QUOTAS,
   },
 ];
+
+/* The Free tier is not a checkout option — it is shown for comparison, with
+   its full entitlement list and the fact that no AI quotas are included. */
+const FREE_PLAN = {
+  id: 'free',
+  name: 'Free',
+  tier: 'free',
+  billing_cycle: 'none',
+  amount_centavos: 0,
+  badge: 'Included',
+  description: 'Draw and check a venue before committing to a layout.',
+  features: [
+    'Up to 2 active projects',
+    'Standard floor plan and asset tools',
+    'Live fire-code checks and violation details',
+    'Fire Code knowledge base',
+  ],
+  monthly_quotas: {},
+};
 
 const FALLBACK_METHODS = [
   { id: 'gcash', label: 'GCash' },
@@ -642,6 +694,42 @@ export default function BillingCheckout() {
                 aria-labelledby="choose-cycle-title"
                 className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2"
               >
+                {/* Free is shown as a plan option with its full details; it is not
+                    a checkout target, so it is a plain card rather than a radio. */}
+                <div className="relative flex h-full flex-col overflow-hidden rounded-[20px] border-2 border-venflo-border bg-white p-6 text-left">
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="text-[15px] font-bold text-venflo-gray-900">{FREE_PLAN.name}</span>
+                    <span className="rounded-full bg-venflo-green-tint px-2.5 py-0.5 text-[10.5px] font-bold text-venflo-green ring-1 ring-venflo-green/20">
+                      {FREE_PLAN.badge}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 min-h-[18px] text-[12px] text-venflo-text-soft">{FREE_PLAN.description}</p>
+                  <div className="mt-4 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                    <span className="text-[32px] font-extrabold leading-none tracking-tight tabular-nums text-venflo-gray-900">
+                      {formatPeso(0)}
+                    </span>
+                    <span className="text-[13px] text-venflo-text-soft">/ forever</span>
+                  </div>
+                  <div aria-hidden="true" className="mt-4 border-t border-venflo-border" />
+                  <p className="mt-4 text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">
+                    What&rsquo;s included
+                  </p>
+                  <ul className="mt-2.5 space-y-2">
+                    {FREE_PLAN.features.map((feat) => (
+                      <li key={feat} className="flex items-start gap-2 text-[12px] leading-snug text-venflo-gray-700">
+                        <IconCheck size={13} className="mt-0.5 flex-shrink-0 text-venflo-green" />
+                        <span>{feat}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="mt-4 rounded-xl bg-venflo-bg p-3">
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-venflo-text-soft">Monthly limits</p>
+                    <p className="mt-1.5 text-[11.5px] leading-snug text-venflo-text-soft">
+                      No AI tokens or Premium quotas are included on Free — AI features are Premium-only.
+                    </p>
+                  </div>
+                </div>
+
                 {plans.map((plan) => {
                   const selected = plan.id === selectedPlanId;
                   const isAnnual = plan.billing_cycle === 'annual';
@@ -776,7 +864,7 @@ export default function BillingCheckout() {
                           What&rsquo;s included
                         </p>
                         <ul className="mt-2.5 space-y-2">
-                          {CORE_FEATURES.map((feat) => (
+                          {(Array.isArray(plan.features) && plan.features.length ? plan.features : CORE_FEATURES).map((feat) => (
                             <li
                               key={feat}
                               className={`flex items-start gap-2 text-[12px] leading-snug ${MOTION} ${
@@ -792,28 +880,27 @@ export default function BillingCheckout() {
                           ))}
                         </ul>
 
-                        {isAnnual && (
-                          <div className="mt-4">
+                        {plan.monthly_quotas && Object.keys(plan.monthly_quotas).length > 0 && (
+                          <div className={`mt-4 rounded-xl p-3 ${MOTION} ${selected ? 'bg-white/10' : 'bg-venflo-bg'}`}>
                             <p
-                              className={`text-[10px] font-semibold uppercase tracking-[0.12em] ${MOTION} ${
+                              className={`text-[10px] font-semibold uppercase tracking-[0.12em] ${
                                 selected ? 'text-white/60' : 'text-venflo-text-soft'
                               }`}
                             >
-                              Extra with Annual
+                              Monthly limits
                             </p>
-                            <ul className="mt-2.5 space-y-2">
-                              {ANNUAL_EXTRAS.map((feat) => (
+                            <ul className="mt-2 space-y-1">
+                              {Object.values(plan.monthly_quotas).map((q) => (
                                 <li
-                                  key={feat}
-                                  className={`flex items-start gap-2 text-[12px] leading-snug ${MOTION} ${
+                                  key={q.label}
+                                  className={`flex items-baseline justify-between gap-2 text-[11.5px] ${
                                     selected ? 'text-white/85' : 'text-venflo-gray-700'
                                   }`}
                                 >
-                                  <IconCheck
-                                    size={13}
-                                    className={`mt-0.5 flex-shrink-0 ${selected ? 'text-venflo-accent' : 'text-venflo-accent'}`}
-                                  />
-                                  <span>{feat}</span>
+                                  <span>{q.label}</span>
+                                  <span className="font-semibold tabular-nums">
+                                    {Number(q.limit).toLocaleString()} {q.unit}
+                                  </span>
                                 </li>
                               ))}
                             </ul>

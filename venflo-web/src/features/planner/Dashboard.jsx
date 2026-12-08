@@ -297,6 +297,8 @@ export default function Dashboard() {
 
   const userProjects = projects.filter((p) => p.Proj_UserID === currentUser?.User_ID);
   const active = userProjects.filter((p) => p.Proj_Status === 'active' || p.Proj_Status === 'draft');
+  // Free tier is capped at two projects total; the create entry is locked once full.
+  const createLocked = isFree && userProjects.length >= 2;
 
   // Average across CHECKED projects only. Including never-checked projects as
   // 0 dragged the figure down and misrepresented the portfolio.
@@ -344,16 +346,34 @@ export default function Dashboard() {
           )}
         </div>
 
-        <button
-          onClick={() => setShowCreateModal(true)}
-          data-tour="dashboard-create"
-          className="inline-flex shrink-0 items-center gap-2 rounded-full bg-venflo-blue px-[18px] py-[11px] text-[13px] font-semibold text-white shadow-[0_8px_20px_color-mix(in_srgb,var(--color-venflo-blue)_30%,transparent)] transition-colors hover:bg-venflo-blue-light focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45"
-        >
-          Create new project
-          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-            <path d="M2 6h8M6 2l4 4-4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </button>
+        {createLocked ? (
+          <button
+            type="button"
+            disabled
+            data-tour="dashboard-create"
+            title="Free plan is limited to 2 projects. Upgrade to Premium, or delete one to free a slot."
+            aria-label="Create new project — locked. Free plan allows 2 projects."
+            className="inline-flex shrink-0 cursor-not-allowed items-center gap-2 rounded-full border border-dashed border-venflo-blue/40 bg-venflo-navy-tint px-[18px] py-[11px] text-[13px] font-semibold text-venflo-gray-500"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="4.5" y="10.5" width="15" height="10" rx="2" stroke="currentColor" strokeWidth="1.7" />
+              <path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+            </svg>
+            Create new project
+            <span className="rounded-full bg-white px-2 py-0.5 text-[10.5px] font-bold text-venflo-blue">2 / 2</span>
+          </button>
+        ) : (
+          <button
+            onClick={() => setShowCreateModal(true)}
+            data-tour="dashboard-create"
+            className="inline-flex shrink-0 items-center gap-2 rounded-full bg-venflo-blue px-[18px] py-[11px] text-[13px] font-semibold text-white shadow-[0_8px_20px_color-mix(in_srgb,var(--color-venflo-blue)_30%,transparent)] transition-colors hover:bg-venflo-blue-light focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45"
+          >
+            Create new project
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M2 6h8M6 2l4 4-4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        )}
       </header>
 
       {/* ===== Overview ===== */}
@@ -380,15 +400,10 @@ export default function Dashboard() {
       </div>
 
       {/* ===== Venues, worst first ===== */}
-      <div className="mb-3 flex flex-col items-start justify-between gap-3 min-[640px]:flex-row min-[640px]:items-center">
+      <div className="mb-3 flex items-center">
         <p className="font-['JetBrains_Mono'] text-[11px] font-semibold uppercase tracking-[0.14em] text-venflo-gray-700">
           Venues · needing attention first
         </p>
-        <Link to="/planner/projects"
-              data-tour="dashboard-view-all"
-              className="rounded-full border-[1.5px] border-venflo-blue/30 bg-white px-3.5 py-2 text-xs font-semibold text-venflo-blue transition-colors hover:bg-venflo-blue-tint focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
-          View all
-        </Link>
       </div>
 
       <div className="mb-7 grid grid-cols-1 gap-4 min-[640px]:grid-cols-2 min-[980px]:grid-cols-3" data-tour="dashboard-venues">
@@ -419,111 +434,6 @@ export default function Dashboard() {
           </div>
         )}
       </div>
-
-      {/* ===== Activity and alerts (unified, bounded-height tabbed card) ===== */}
-      <section className="rounded-[20px] border border-venflo-border bg-white shadow-[0_1px_2px_rgba(15,40,100,0.05),0_8px_24px_rgba(15,40,100,0.05)] overflow-hidden" data-tour="dashboard-activity">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-venflo-border px-5 py-3">
-          <div className="flex items-center gap-1.5" role="tablist" aria-label="Activity and alerts">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={feedTab === 'activity'}
-              onClick={() => setFeedTab('activity')}
-              className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[12px] font-bold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 ${
-                feedTab === 'activity'
-                  ? 'bg-venflo-blue-tint text-venflo-blue'
-                  : 'text-venflo-text-soft hover:bg-venflo-bg hover:text-venflo-text'
-              }`}
-            >
-              <span>Recent activity</span>
-              <span className="rounded-full bg-white/80 px-1.5 py-0.5 text-[10px] tabular-nums text-venflo-text-soft">
-                {recentActivity.length}
-              </span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={feedTab === 'alerts'}
-              onClick={() => setFeedTab('alerts')}
-              className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[12px] font-bold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 ${
-                feedTab === 'alerts'
-                  ? 'bg-venflo-blue-tint text-venflo-blue'
-                  : 'text-venflo-text-soft hover:bg-venflo-bg hover:text-venflo-text'
-              }`}
-            >
-              <span>Alerts</span>
-              <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
-                openAlerts.length > 0
-                  ? 'bg-[#FEF3F2] text-[#B42318]'
-                  : 'bg-white/80 text-venflo-text-soft'
-              }`}>
-                {openAlerts.length}
-              </span>
-            </button>
-          </div>
-          <Link to="/planner/notifications" className="rounded text-[11.5px] font-bold text-venflo-blue hover:underline focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45">
-            View all →
-          </Link>
-        </div>
-
-        <div className="max-h-[230px] overflow-y-auto px-5 py-3">
-          {feedTab === 'activity' ? (
-            recentActivity.length > 0 ? (
-              recentActivity.map((n) => (
-                <div key={n.Notif_ID} className="flex items-start gap-3 border-b border-venflo-border py-2.5 last:border-b-0 last:pb-0">
-                  <span className={`mt-[6px] h-2 w-2 shrink-0 rounded-full ${
-                    n.Notif_Type === 'critical' ? 'bg-[#B42318]'
-                      : n.Notif_Type === 'warning' ? 'bg-[#F2A71B]' : 'bg-venflo-blue'
-                  }`} aria-hidden="true" />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[12.5px] font-semibold text-venflo-blue-dark">{n.Notif_Title}</p>
-                    <p className="mt-0.5 line-clamp-2 text-[12px] leading-relaxed text-venflo-text-soft">
-                      {alertSummary(n.Notif_Message)}
-                    </p>
-                  </div>
-                  <span className="ml-auto shrink-0 text-[10.5px] tabular-nums text-venflo-text-soft">
-                    {ago(n.Notif_CreatedAt) || ''}
-                  </span>
-                </div>
-              ))
-            ) : (
-              <p className="py-5 text-center text-[12.5px] text-venflo-text-soft">
-                Nothing yet. Activity appears here as you check and simulate your venues.
-              </p>
-            )
-          ) : openAlerts.length > 0 ? (
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              {openAlerts.map((n) => {
-                const critical = n.Notif_Type === 'critical';
-                return (
-                  <div key={n.Notif_ID}
-                       className={`rounded-xl p-3.5 ${critical ? 'bg-[#FEF3F2]' : 'bg-venflo-blue-tint'}`}>
-                    <p className={`mb-1 flex items-center gap-2 text-[12.5px] font-bold ${critical ? 'text-[#B42318]' : 'text-venflo-blue'}`}>
-                      {critical ? <IconAlert /> : <IconInfo />}
-                      {n.Notif_Title}
-                    </p>
-                    <p className="mb-2 line-clamp-2 text-[12px] leading-relaxed text-venflo-text-soft">
-                      {alertSummary(n.Notif_Message)}
-                    </p>
-                    {n.Notif_ActionLink && (
-                      <Link to={n.Notif_ActionLink}
-                            className={`rounded text-[12px] font-bold focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-venflo-blue/45 ${critical ? 'text-[#B42318]' : 'text-venflo-blue'}`}>
-                        Review Violations →
-                      </Link>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="rounded-xl bg-venflo-blue-tint p-3.5">
-              <p className="text-[12px] leading-relaxed text-venflo-blue">
-                No open alerts. Run a compliance check on a venue and its findings land here.
-              </p>
-            </div>
-          )}
-        </div>
-      </section>
 
       {showCreateModal && (
         <CreateProjectModal

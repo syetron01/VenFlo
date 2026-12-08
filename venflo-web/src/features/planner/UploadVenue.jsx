@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { captureApi } from '../../api/endpoints';
@@ -8,12 +8,14 @@ import {
   WALLS, STEPS, nextMissingWall, resultFromCapture,
   stageToStep, stepAvailable, stepDone, wallWithMostOutlines,
 } from './captureFlow';
-import { Eyebrow, Notice } from './captureUi';
-import VenuePlan from './VenuePlan';
+import { Pill } from './captureUi';
 import CapturePhotos from './CapturePhotos';
 import CaptureScale from './CaptureScale';
 import CaptureResult from './CaptureResult';
 import BlueprintCapture from './BlueprintCapture';
+
+// The wall the selector starts on before the planner picks another.
+const DEFAULT_WALL_KEY = WALLS.find((wall) => wall.label === 'Back wall')?.key || WALLS[0].key;
 
 /**
  * AI Venue Capture — the guided flow: four photos → one confirmed scale →
@@ -39,7 +41,7 @@ export default function UploadVenue() {
   const [capture, setCapture] = useState(null);
   const [references, setReferences] = useState([]);
   const [step, setStep] = useState(null);
-  const [active, setActive] = useState(WALLS[0].key);
+  const [active, setActive] = useState(DEFAULT_WALL_KEY);
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState('');
   const [progress, setProgress] = useState(null);
@@ -61,11 +63,13 @@ export default function UploadVenue() {
     if (capture && step === null) {
       const savedOutlines = Object.keys(capture.traced_walls || {});
       if (capture.stage === 'generate' && savedOutlines.length > 0) {
-        setActive(nextMissingWall(savedOutlines) || WALLS[0].key);
+        setActive(nextMissingWall(savedOutlines) || DEFAULT_WALL_KEY);
         setStep('result');
         return;
       }
-      const suggested = nextMissingWall(capture.captured_corners) || WALLS[0].key;
+      const suggested = capture.captured_corners?.length
+        ? (nextMissingWall(capture.captured_corners) || DEFAULT_WALL_KEY)
+        : DEFAULT_WALL_KEY;
       setActive(wallWithMostOutlines(capture.diagnostics?.wall_overlays, suggested));
       setStep(stageToStep(capture.stage));
     }
@@ -85,7 +89,6 @@ export default function UploadVenue() {
 
   const captured = capture?.captured_corners || [];
   const calibrated = !!capture?.calibration;
-  const activeWall = WALLS.find((wall) => wall.key === active) || WALLS[0];
   const derived = useMemo(() => result ?? resultFromCapture(capture), [result, capture]);
 
   // --- actions -------------------------------------------------------------
@@ -183,7 +186,7 @@ export default function UploadVenue() {
     try {
       const res = await captureApi.reset(id);
       setCapture(res);
-      setResult(null); setStep('photos'); setActive(WALLS[0].key);
+      setResult(null); setStep('photos'); setActive(DEFAULT_WALL_KEY);
     } catch (e) {
       setError({ message: e.message });
     }
@@ -217,110 +220,62 @@ export default function UploadVenue() {
   }
 
   return (
-    <div className="pb-12">
-      <header className="mb-6">
-        <Link to="/planner/projects"
-          className="font-mono text-[11px] tracking-wider text-venflo-gray-500 hover:text-venflo-blue">
-          ← PROJECTS
-        </Link>
-        <h1 className="text-[26px] font-bold text-venflo-blue mt-2 leading-tight">
-          AI Venue Capture
-        </h1>
-        <p className="text-[13.5px] text-venflo-gray-500 mt-1 max-w-xl">
-          Create a floor plan from venue photos or a blueprint image, then review
-          the generated draft before continuing to the Layout Editor.
-        </p>
-      </header>
-
-      {capture && <div className="mb-5" aria-label="Capture source">
-        <div className="flex flex-wrap gap-2">
-          {[['photos','Venue photos'],['blueprint','Blueprint photo / image']].map(([kind,label])=><button key={kind}
-            disabled={!!busy} aria-pressed={(capture.input_kind || 'photos')===kind} onClick={()=>chooseSource(kind)}
-            className={`rounded-lg border px-4 py-2.5 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue ${
-              (capture.input_kind || 'photos')===kind?'border-venflo-blue bg-venflo-navy-tint text-venflo-blue':'border-venflo-border bg-white text-venflo-text'}`}>{label}</button>)}
+    <div className="flex flex-col gap-4 pb-6 lg:h-[calc(100dvh-3.5rem)] lg:min-h-0 lg:pb-0">
+      <header className="flex flex-wrap items-end justify-between gap-4 shrink-0">
+        <div>
+          <Link to="/planner/projects"
+            className="text-[12px] font-medium text-venflo-gray-500 hover:text-venflo-blue">
+            ← Projects
+          </Link>
+          <h1 className="mt-1 text-[24px] font-bold leading-tight text-venflo-blue">
+            AI Venue Capture
+          </h1>
         </div>
-        {switchTo && <div className="mt-3 rounded-lg border border-venflo-border bg-white p-4">
-          <p className="text-sm text-venflo-text">Switching source discards this capture draft. Your applied floor plan stays in the project until you accept a replacement.</p>
-          <div className="mt-3 flex gap-2"><button className="rounded-lg bg-venflo-blue px-3 py-2 text-sm text-white" disabled={!!busy} onClick={()=>chooseSource(switchTo,true)}>Discard draft and switch</button>
-            <button className="rounded-lg border border-venflo-border px-3 py-2 text-sm" onClick={()=>setSwitchTo(null)}>Keep current source</button></div>
-        </div>}
-      </div>}
-      {error && (capture?.input_kind==='blueprint' || !capture || error.kind==='source') && <p role="alert" className="mb-4 text-sm text-venflo-red">{error.message}</p>}
 
-      {capture?.input_kind==='blueprint' ? <BlueprintCapture projectId={id} initialDraft={capture.blueprint}
-        onDraft={next=>setCapture(prev=>({...prev,blueprint:next}))}
-        onReview={()=>navigate(`/planner/projects/${id}/review?source=blueprint`,{state:{mode:'blueprint'}})}/> : <>
-
-      <div className="grid lg:grid-cols-[240px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)] gap-6 items-start">
-
-        {/* ---- The plan: instruction, progress, and finally the result ---- */}
-        <aside className="grid grid-cols-[minmax(6rem,8rem)_minmax(0,1fr)] items-center gap-x-4 rounded-xl border border-venflo-border bg-white px-3 py-2.5 lg:sticky lg:top-6 lg:block lg:p-4">
-          <div className="col-span-2"><Eyebrow>Room orientation</Eyebrow></div>
-          <div className="lg:mt-2">
-            <VenuePlan captured={captured} active={active}
-              result={busy !== 'generate' && derived?.width ? derived : null} />
-          </div>
-
-          <div className="lg:mt-1 lg:border-t lg:border-venflo-border lg:pt-3">
-            {step === 'photos' ? (
-              <p className="text-[13px] text-venflo-gray-900 leading-snug">
-                Face the <strong>{activeWall.label.toLowerCase()}</strong>. The dot shows where to stand.
-              </p>
-            ) : (
-              <p className="text-[13px] text-venflo-gray-900 leading-snug">
-                {step === 'scale'
-                  ? 'One known measurement fixes the size of every wall.'
-                  : 'Check the wall outlines before using the room dimensions.'}
-              </p>
-            )}
-          </div>
-
-          <dl className="col-span-2 hidden grid-cols-2 gap-px mt-3 bg-venflo-border rounded-[--radius-sm] overflow-hidden lg:grid">
-            {[['Photos', `${captured.length}/${WALLS.length}`], ['Scale', calibrated ? '✓' : '—']].map(([k, v]) => (
-              <div key={k} className="bg-white px-3 py-2">
-                <dt className="font-mono text-[10px] uppercase tracking-[0.14em] text-venflo-gray-500">{k}</dt>
-                <dd className="font-mono text-[15px] font-bold text-venflo-blue">{v}</dd>
-              </div>
-            ))}
-          </dl>
-        </aside>
-
-        {/* ---- Working pane ---- */}
-        <main>
-          <nav className="flex flex-wrap items-center gap-x-1 gap-y-2 mb-4" aria-label="Capture steps">
-            {STEPS.map((s, i) => {
-              const can = stepAvailable(s.id, { capturedCount: captured.length, calibrated });
-              const doneFlag = stepDone(s.id, {
-                capturedCount: captured.length, calibrated, hasResult: !!derived,
-              });
+        {capture && (
+          <div className="flex items-center rounded-full bg-venflo-navy-tint p-1" aria-label="Capture source">
+            {[['photos','Venue photos'],['blueprint','Blueprint photo / image']].map(([kind,label])=>{
+              const isActive = (capture.input_kind || 'photos') === kind;
               return (
-                <span key={s.id} className="flex items-center">
-                  <button onClick={() => setStep(s.id)} disabled={!can || !!busy}
-                    aria-current={step === s.id ? 'step' : undefined}
-                    className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[--radius-sm]
-                      motion-safe:transition focus-visible:outline-2 focus-visible:outline-offset-2
-                      focus-visible:outline-venflo-accent disabled:opacity-40 disabled:cursor-not-allowed ${
-                      step === s.id ? 'bg-venflo-blue text-white'
-                        : 'text-venflo-gray-500 hover:bg-venflo-gray-100'}`}>
-                    <span className={`font-mono text-[10px] font-bold ${
-                      doneFlag ? 'text-venflo-green' : ''}`}>
-                      {doneFlag ? '✓' : String(i + 1).padStart(2, '0')}
-                    </span>
-                    <span className="text-[12.5px] font-semibold">{s.label}</span>
-                  </button>
-                  {i < STEPS.length - 1 && (
-                    <span aria-hidden className="w-4 h-px bg-venflo-border mx-0.5" />
-                  )}
-                </span>
+                <button key={kind} type="button" disabled={!!busy}
+                  aria-pressed={isActive} onClick={()=>chooseSource(kind)}
+                  className={`rounded-full px-4 py-2 text-[13px] font-semibold motion-safe:transition vf-lift disabled:cursor-not-allowed disabled:opacity-40 ${
+                    isActive
+                      ? 'bg-venflo-blue text-white shadow-sm'
+                      : 'text-venflo-blue hover:bg-white/60'}`}>
+                  {label}
+                </button>
               );
             })}
-          </nav>
+          </div>
+        )}
+      </header>
 
-          {error && error.kind!=='source' && step === 'photos' && (
-            <div className="mb-4"><Notice tone="red" title={error.message} /></div>
-          )}
+      {switchTo && (
+        <div className="shrink-0 rounded-md bg-white p-4 vf-card-shadow">
+          <p className="text-sm text-venflo-text">Switching source discards this capture draft. Your applied floor plan stays in the project until you accept a replacement.</p>
+          <div className="mt-3 flex gap-2">
+            <Pill disabled={!!busy} onClick={()=>chooseSource(switchTo,true)}>Discard draft and switch</Pill>
+            <Pill variant="secondary" onClick={()=>setSwitchTo(null)}>Keep current source</Pill>
+          </div>
+        </div>
+      )}
+      {error && (capture?.input_kind==='blueprint' || !capture || error.kind==='source') && (
+        <p role="alert" className="shrink-0 text-sm text-venflo-red">{error.message}</p>
+      )}
 
-          <section className="bg-white rounded-[--radius-lg] border border-venflo-border p-3.5 sm:p-5">
+      {capture?.input_kind==='blueprint' ? (
+        <div className="flex-1 min-h-0">
+          <BlueprintCapture projectId={id} initialDraft={capture.blueprint}
+            onDraft={next=>setCapture(prev=>({...prev,blueprint:next}))}
+            onReview={()=>navigate(`/planner/projects/${id}/review?source=blueprint`,{state:{mode:'blueprint'}})}/>
+        </div>
+      ) : (
+        <>
+          <CaptureStepTracker step={step} captured={captured} calibrated={calibrated}
+            hasResult={!!derived} busy={busy} onPick={setStep} />
+
+          <div className="flex-1 min-h-0">
             {!capture ? (
               <p className="text-[13px] text-venflo-gray-500">Loading the capture…</p>
             ) : (
@@ -351,10 +306,41 @@ export default function UploadVenue() {
                 )}
               </>
             )}
-          </section>
-        </main>
-      </div>
-      </>}
+          </div>
+        </>
+      )}
     </div>
+  );
+}
+
+function CaptureStepTracker({ step, captured, calibrated, hasResult, busy, onPick }) {
+  return (
+    <nav aria-label="Capture steps"
+      className="flex w-full shrink-0 items-center gap-2 sm:gap-3">
+      {STEPS.map((s, i) => {
+        const can = stepAvailable(s.id, { capturedCount: captured.length, calibrated });
+        const done = stepDone(s.id, { capturedCount: captured.length, calibrated, hasResult });
+        const current = step === s.id;
+        const filled = current || done;
+        return (
+          <Fragment key={s.id}>
+            <button type="button" onClick={() => onPick(s.id)} disabled={!can || !!busy}
+              aria-current={current ? 'step' : undefined}
+              className="flex items-center gap-2 rounded-full px-1 py-1 text-left motion-safe:transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue disabled:cursor-not-allowed">
+              <span className={`grid size-7 shrink-0 place-items-center rounded-full text-[12px] font-bold ${
+                filled ? 'bg-venflo-blue text-white' : 'bg-venflo-navy-tint text-venflo-gray-500'}`}>
+                {done ? '✓' : i + 1}
+              </span>
+              <span className={`whitespace-nowrap text-[13px] font-bold ${filled ? 'text-venflo-blue' : 'text-venflo-gray-500'} ${can ? '' : 'opacity-60'}`}>
+                {s.label}
+              </span>
+            </button>
+            {i < STEPS.length - 1 && (
+              <span aria-hidden className={`h-1 flex-1 rounded-full ${done ? 'bg-venflo-blue' : 'bg-venflo-gray-200'}`} />
+            )}
+          </Fragment>
+        );
+      })}
+    </nav>
   );
 }

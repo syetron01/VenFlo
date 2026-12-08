@@ -18,7 +18,7 @@ const PLANS = [
     ],
   },
   {
-    name: 'Premium',
+    name: 'Premium Monthly',
     tag: 'For full event planning',
     description: 'Capture, simulate, and prepare a report from the same plan.',
     price: '₱499',
@@ -32,6 +32,21 @@ const PLANS = [
       'Preliminary RA 9514 report export',
     ],
     featured: true,
+  },
+  {
+    name: 'Premium Annual',
+    tag: 'Best value',
+    description: 'The same Premium toolkit, billed once for the year.',
+    price: '₱4,790',
+    cadence: '/ year',
+    sample: true,
+    action: 'Create an account',
+    features: [
+      'Everything in Premium Monthly',
+      '2 months free — save ₱1,198 a year',
+      'Same monthly AI limits, reset every month',
+      'Priority compliance rule and template updates',
+    ],
   },
 ];
 

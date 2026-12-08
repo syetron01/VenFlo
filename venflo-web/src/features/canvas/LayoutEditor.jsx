@@ -117,6 +117,7 @@ export default function LayoutEditor() {
   const [showAssetNames, setShowAssetNames] = useState(false);
   const [showClearModal, setShowClearModal] = useState(false);
   const [proUpsellAsset, setProUpsellAsset] = useState(null);
+  const [autoArrangeUpsell, setAutoArrangeUpsell] = useState(false);
   const [showSaveVersion, setShowSaveVersion] = useState(false);
   const [showVersionHistory, setShowVersionHistory] = useState(false);
   const [showShareLayout, setShowShareLayout] = useState(false);
@@ -2281,14 +2282,26 @@ export default function LayoutEditor() {
               </div>
               <div className="flex items-center gap-1 px-2.5 border-r border-venflo-border last:border-r-0">
                 <button
-                  onClick={handleAutoArrange}
+                  onClick={isFree ? () => setAutoArrangeUpsell(true) : handleAutoArrange}
                   aria-label="Auto-Arrange"
-                  disabled={!canAutoArrange || historyBusy || autoArrangeLoading}
-                  title={canAutoArrange ? 'Optimize asset spacing and resolve placement conflicts with minimal moves' : 'Place some assets first — Auto-Arrange works on what is on the canvas'}
-                  className="bg-white border border-venflo-border rounded-lg px-3.5 py-2 text-xs font-semibold text-venflo-text flex items-center gap-1.5 hover:bg-[#F7F8FC] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white cursor-pointer"
+                  aria-disabled={isFree || undefined}
+                  disabled={!isFree && (!canAutoArrange || historyBusy || autoArrangeLoading)}
+                  title={isFree
+                    ? 'Premium feature — upgrade to unlock Auto-Arrange'
+                    : (canAutoArrange ? 'Optimize asset spacing and resolve placement conflicts with minimal moves' : 'Place some assets first — Auto-Arrange works on what is on the canvas')}
+                  className={`rounded-lg px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                    isFree
+                      ? 'border border-venflo-accent/60 bg-venflo-accent-light text-[#9A5B00] hover:bg-venflo-accent-light'
+                      : 'bg-white border border-venflo-border text-venflo-text hover:bg-[#F7F8FC] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white'
+                  }`}
                 >
                   <IconThunder />
                   <span className="editor-tool-label">{autoArrangeLoading ? 'Analyzing...' : 'Auto-Arrange'}</span>
+                  {isFree && (
+                    <span className="rounded-[4px] bg-venflo-accent px-1 py-[1px] font-['JetBrains_Mono'] text-[8px] font-bold uppercase leading-none tracking-[0.06em] text-venflo-blue-dark">
+                      Pro
+                    </span>
+                  )}
                 </button>
                 {/* The assistant lives in the Asset tab's AI chat (AssetPlacementChat).
                     The floating launcher stands down on this screen so the editor
@@ -2694,6 +2707,49 @@ export default function LayoutEditor() {
           />
         </div>
       </DraggableFloatingWidget>
+
+      {/* ===== AUTO-ARRANGE UPGRADE MODAL ===== */}
+      {autoArrangeUpsell && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(19,32,87,0.45)' }}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="auto-arrange-upsell-title"
+            data-testid="auto-arrange-upgrade-modal"
+            className="w-full max-w-[400px] rounded-2xl bg-white p-6 shadow-[0_20px_50px_rgba(10,15,40,0.25)]"
+          >
+            <div className="mb-3.5 flex h-11 w-11 items-center justify-center rounded-full bg-venflo-accent/20">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z" stroke="#9A5B00" strokeWidth="1.7" strokeLinejoin="round" />
+              </svg>
+            </div>
+            <h2 id="auto-arrange-upsell-title" className="text-[16px] font-bold text-venflo-gray-900">
+              Unlock Auto-Arrange
+            </h2>
+            <p className="mt-2 text-[13px] leading-relaxed text-venflo-text-soft">
+              Auto-Arrange is a Premium feature. Upgrade to let the heuristic constraint solver
+              optimize your asset spacing and resolve placement conflicts — your current layout and
+              compliance checks stay exactly as they are.
+            </p>
+            <div className="mt-5 flex flex-wrap justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setAutoArrangeUpsell(false)}
+                className="rounded-lg border border-venflo-border bg-white px-3.5 py-2 text-xs font-semibold text-venflo-text hover:bg-[#F7F8FC]"
+              >
+                Not now
+              </button>
+              <Link
+                to="/planner/settings/billing"
+                onClick={() => setAutoArrangeUpsell(false)}
+                className="rounded-lg bg-venflo-blue px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-venflo-blue-light"
+              >
+                Manage Billing
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ===== PRO ASSET UPGRADE MODAL ===== */}
       {proUpsellAsset && (

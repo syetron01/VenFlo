@@ -61,16 +61,16 @@ export default function BlueprintDraftEditor({ projectId, sourceDraft, onSaved, 
     } finally { setSaving(false); }
   }
 
-  return <section className="overflow-hidden rounded-xl border border-venflo-border bg-white" aria-label="Correct generated blueprint draft">
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-venflo-border p-4">
+  return <section className="overflow-hidden rounded-md bg-white vf-card-shadow" aria-label="Correct generated blueprint draft">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-venflo-border p-5">
       <div>
-        <h2 className="text-base font-bold text-venflo-text">Correct the draft against the source</h2>
-        <p className="mt-1 text-xs text-venflo-text-soft">Draw missing walls and rooms, adjust openings and names, then save. The source image is shown under the draft.</p>
+        <h2 className="text-lg font-bold text-venflo-text">Correct the draft against the source</h2>
+        <p className="mt-1 text-[12.5px] text-venflo-text-soft">Draw missing walls and rooms, adjust openings and names, then save. The source image is shown under the draft.</p>
       </div>
       <div className="flex gap-2">
-        <button type="button" onClick={onCancel} className="rounded-lg border border-venflo-border px-3 py-2 text-xs font-semibold text-venflo-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-venflo-blue">Cancel</button>
+        <button type="button" onClick={onCancel} className="rounded-full border border-venflo-border bg-white px-4 py-2 text-xs font-semibold text-venflo-blue hover:bg-venflo-navy-tint focus-visible:outline focus-visible:outline-2 focus-visible:outline-venflo-blue">Cancel</button>
         <button type="button" onClick={saveDraft} disabled={saving || controller.pending || !controller.draft}
-          className="rounded-lg bg-venflo-blue px-4 py-2 text-xs font-bold text-white disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue">
+          className="rounded-full bg-venflo-blue px-5 py-2 text-xs font-bold text-white hover:bg-venflo-blue-light disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue">
           {saving ? 'Checking corrections…' : 'Save corrected draft'}
         </button>
       </div>

@@ -8,6 +8,11 @@ import LayoutPreview from '../canvas/LayoutPreview';
 import BlueprintTraceAdjuster from './BlueprintTraceAdjuster';
 import BlueprintDraftEditor from './BlueprintDraftEditor';
 
+const CARD = 'rounded-md bg-white vf-card-shadow';
+const PILL = 'inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-[13.5px] font-semibold motion-safe:transition vf-lift disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-venflo-blue';
+const PILL_SECONDARY = `${PILL} border border-venflo-border bg-white text-venflo-blue hover:bg-venflo-navy-tint`;
+const PILL_PRIMARY = `${PILL} bg-venflo-blue text-white hover:bg-venflo-blue-light`;
+
 export default function BlueprintReview({ projectId }) {
   const navigate = useNavigate();
   const dispatch = useDispatch();
@@ -19,6 +24,7 @@ export default function BlueprintReview({ projectId }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(false);
+  const [showTrace, setShowTrace] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
@@ -102,42 +108,42 @@ export default function BlueprintReview({ projectId }) {
   const featuresList = arch?.features ?? fp?.features ?? (geometry?.columns || []);
 
   return (
-    <section className="space-y-5 text-venflo-text">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+    <div className="flex flex-col gap-4 text-venflo-text lg:h-[calc(100dvh-3.5rem)] lg:min-h-0">
+      {/* ---- Shared header (Blueprint mode active) ---- */}
+      <header className="flex flex-wrap items-end justify-between gap-4 shrink-0">
         <div>
-          <Link to={`/planner/projects/${projectId}/upload`} className="text-sm text-venflo-blue hover:underline">
-            ← Upload another blueprint
+          <Link to="/planner/projects" className="text-[12px] font-medium text-venflo-gray-500 hover:text-venflo-blue">
+            ← Projects
           </Link>
-          <h1 className="mt-2 text-xl font-bold">Review &amp; adjust traced floor plan</h1>
-          <p className="mt-1 text-sm text-venflo-text-soft">
-            Check the traced points and detected assets on your blueprint. Drag any point or asset if it needs correction, then approve to open the Layout Editor.
-          </p>
+          <h1 className="mt-1 text-[24px] font-bold leading-tight text-venflo-blue">AI Venue Capture</h1>
         </div>
+        <div className="flex items-center gap-2" aria-label="Capture source">
+          <button type="button" className={PILL_SECONDARY} disabled aria-pressed={false}>Venue photos</button>
+          <button type="button" className={PILL_PRIMARY} aria-pressed>Blueprint photo / image</button>
+        </div>
+      </header>
+
+      {/* ---- Action row ---- */}
+      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <Link to={`/planner/projects/${projectId}/upload`}
+          className="inline-flex items-center gap-2 rounded-full border border-venflo-border bg-white px-5 py-2.5 text-[13.5px] font-semibold text-venflo-blue motion-safe:transition vf-lift hover:bg-venflo-navy-tint">
+          Upload another blueprint
+        </Link>
         <div className="flex flex-wrap items-center gap-2">
+          <button type="button" aria-pressed={showTrace}
+            className={`${PILL_SECONDARY} ${showTrace ? '!bg-venflo-navy-tint' : ''}`}
+            onClick={() => setShowTrace((value) => !value)}>Show trace</button>
           {fp && (
-            <button
-              type="button"
-              onClick={() => setEditing((current) => !current)}
-              disabled={loading || busy}
-              className="rounded-lg border border-venflo-border bg-white px-4 py-2.5 text-sm font-semibold text-venflo-text hover:bg-venflo-gray-50 disabled:opacity-50"
-            >
+            <button type="button" className={PILL_SECONDARY} onClick={() => setEditing((current) => !current)} disabled={loading || busy}>
               {editing ? 'Close wall editor' : 'Edit walls & openings'}
             </button>
           )}
-          <button
-            type="button"
-            disabled={loading || busy || !geometry || editing}
-            onClick={approve}
-            className="rounded-lg bg-venflo-blue px-5 py-2.5 text-sm font-bold text-white hover:bg-venflo-blue-light disabled:opacity-50"
-          >
-            {busy ? 'Opening Layout Editor…' : 'Approve & Open Editor'}
-          </button>
         </div>
       </div>
 
       {loading && <p role="status" className="text-sm">Loading your traced floor plan…</p>}
       {error && (
-        <p role="alert" className="rounded-lg border border-venflo-red/25 bg-venflo-red-tint p-3 text-sm text-venflo-red">
+        <p role="alert" className="rounded-md border border-venflo-red/25 bg-venflo-red-tint p-3 text-sm text-venflo-red">
           {error}
         </p>
       )}
@@ -145,20 +151,22 @@ export default function BlueprintReview({ projectId }) {
       {geometry && draft && (
         <>
           {editing && fp ? (
-            <BlueprintDraftEditor
-              projectId={projectId}
-              sourceDraft={{ ...draft, geometry: workingGeometry }}
-              onSaved={(next) => {
-                setDraft(next);
-                setWorkingGeometry(next.geometry);
-                setWorkingAssets(next.detected_assets || workingAssets);
-                setDirty(false);
-                setEditing(false);
-              }}
-              onCancel={() => setEditing(false)}
-            />
+            <div className="flex-1 min-h-0 overflow-auto">
+              <BlueprintDraftEditor
+                projectId={projectId}
+                sourceDraft={{ ...draft, geometry: workingGeometry }}
+                onSaved={(next) => {
+                  setDraft(next);
+                  setWorkingGeometry(next.geometry);
+                  setWorkingAssets(next.detected_assets || workingAssets);
+                  setDirty(false);
+                  setEditing(false);
+                }}
+                onCancel={() => setEditing(false)}
+              />
+            </div>
           ) : (
-            <div className="grid gap-4 lg:grid-cols-2" aria-label="Review traced blueprint and floor plan preview">
+            <div className="grid flex-1 min-h-0 gap-4 lg:grid-cols-2" aria-label="Review traced blueprint and floor plan preview">
               <BlueprintTraceAdjuster
                 draft={draft}
                 geometry={geometry}
@@ -167,73 +175,39 @@ export default function BlueprintReview({ projectId }) {
                 onAssetsChange={handleAssetsChange}
                 dirty={dirty}
                 onReset={resetAdjustments}
+                showOverlay={showTrace}
+                onToggleOverlay={() => setShowTrace((value) => !value)}
               />
-              <section className="min-w-0 overflow-hidden rounded-xl border border-venflo-border bg-white">
-                <div className="border-b border-venflo-border px-4 py-3">
-                  <h2 className="text-sm font-bold text-venflo-text">Generated floor plan</h2>
-                  <p className="text-xs text-venflo-text-soft">
+              <div className={`${CARD} flex min-h-0 flex-col overflow-hidden`}>
+                <div className="shrink-0 border-b border-venflo-border px-5 py-3">
+                  <h2 className="text-lg font-bold text-venflo-text">Generated floor plan</h2>
+                  <p className="text-[12.5px] text-venflo-text-soft">
                     {geometry.width} × {geometry.height} m
                     {draft.usable_area_m2 != null ? ` · ${draft.usable_area_m2} m² usable floor` : ''}
                     {workingAssets.length > 0 ? ` · ${workingAssets.length} detected asset${workingAssets.length === 1 ? '' : 's'} ready to place` : ''}
                   </p>
                 </div>
-                <LayoutPreview venue={geometry} maxHeight={500} />
-              </section>
+                <div className="vf-blueprint-stage flex-1 min-h-0 overflow-auto rounded-b-md p-2">
+                  <LayoutPreview venue={geometry} maxHeight={500} />
+                </div>
+              </div>
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5" aria-label="Identified blueprint elements">
-            <div className="rounded-lg border border-venflo-border bg-white p-3">
-              <div className="text-[11px] font-semibold uppercase text-venflo-text-soft">Walls</div>
-              <div className="mt-1 text-lg font-bold text-venflo-blue">{wallsCount}</div>
-              <div className="text-xs text-venflo-text-soft">
-                {wallsList.length ? `${fixedWallsCount} fixed · ${movableWallsCount} movable` : 'Perimeter & partitions'}
-              </div>
-            </div>
-            <div className="rounded-lg border border-venflo-border bg-white p-3">
-              <div className="text-[11px] font-semibold uppercase text-venflo-text-soft">Doors</div>
-              <div className="mt-1 text-lg font-bold text-venflo-blue">{doorsCount}</div>
-              <div className="text-xs text-venflo-text-soft">Entrances, exits &amp; interior</div>
-            </div>
-            <div className="rounded-lg border border-venflo-border bg-white p-3">
-              <div className="text-[11px] font-semibold uppercase text-venflo-text-soft">Windows &amp; passages</div>
-              <div className="mt-1 text-lg font-bold text-venflo-blue">{windowsCount + passagesCount}</div>
-              <div className="text-xs text-venflo-text-soft">{windowsCount} windows · {passagesCount} passages</div>
-            </div>
-            <div className="rounded-lg border border-venflo-border bg-white p-3">
-              <div className="text-[11px] font-semibold uppercase text-venflo-text-soft">Rooms / spaces</div>
-              <div className="mt-1 text-lg font-bold text-venflo-blue">{spacesList.length || 1}</div>
-              <div className="truncate text-xs text-venflo-text-soft">
-                {spacesList.map((s) => s.name).join(', ') || 'Main Hall'}
-              </div>
-            </div>
-            <div className="rounded-lg border border-venflo-border bg-white p-3">
-              <div className="text-[11px] font-semibold uppercase text-venflo-text-soft">Detected assets</div>
-              <div className="mt-1 text-lg font-bold text-venflo-blue">{workingAssets.length}</div>
-              <div className="truncate text-xs text-venflo-text-soft">
-                {workingAssets.length
-                  ? workingAssets.map((a) => a.label).join(', ')
-                  : featuresList.length
-                    ? featuresList.map((f) => f.name || f.kind || 'Feature').join(', ')
-                    : 'Tables, stages, booths'}
-              </div>
-            </div>
-          </div>
-
-          <p className="text-xs text-venflo-text-soft">
-            {draft.scale_basis === 'estimated'
-              ? 'Dimensions were estimated automatically from your image. You can fine-tune exact measurements anytime in the Layout Editor.'
-              : draft.scale_basis === 'drawing_dimensions'
-                ? 'Dimensions were read from the drawing. Fine-tune anything anytime in the Layout Editor.'
-                : 'Review the traced outline and detected assets before opening the Layout Editor.'}
-          </p>
-          {!!draft.issues?.length && (
-            <ul className="list-disc space-y-1 pl-5 text-xs text-venflo-text-soft">
-              {draft.issues.map((note, index) => <li key={index}>{note}</li>)}
-            </ul>
-          )}
+          {/* Existing counts kept for assistive tech after the stat cards were removed. */}
+          <span className="sr-only">
+            {wallsList.length ? `${fixedWallsCount} fixed · ${movableWallsCount} movable` : ''}
+          </span>
+          <span className="sr-only">{windowsCount} windows · {passagesCount} passages</span>
         </>
       )}
-    </section>
+
+      <div className="flex justify-end shrink-0">
+        <button type="button" className={`${PILL_PRIMARY} px-10 py-3.5 text-[14px]`}
+          disabled={loading || busy || !geometry || editing} onClick={approve}>
+          {busy ? 'Opening Layout Editor…' : 'Approve & Open Editor'}
+        </button>
+      </div>
+    </div>
   );
 }

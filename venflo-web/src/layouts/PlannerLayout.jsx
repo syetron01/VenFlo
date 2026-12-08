@@ -12,7 +12,6 @@ import ProjectLive from '../components/ProjectLive';
 import OfflineBanner from '../components/OfflineBanner';
 import { connectRules } from '../utils/rulesLive';
 import PlannerSidebar from './PlannerSidebar';
-import SystemTour from '../features/onboarding/SystemTour';
 import './PlannerShell.css';
 
 /* ---------- Workflow rail (project sub-steps) ---------- */
@@ -90,6 +89,7 @@ export default function PlannerLayout() {
   const projectMatch = useMatch('/planner/projects/:id/*');
   const id = projectMatch?.params?.id;
   const { currentUser } = useSelector((state) => state.auth);
+  const isFree = currentUser?.User_Tier === 'free';
   const { notifications } = useSelector((state) => state.notifications);
   const { projects } = useSelector((state) => state.projects);
   const maintenanceMode = useSelector((state) => Boolean(state.admin?.adminSettings?.maintenanceMode));
@@ -188,8 +188,8 @@ export default function PlannerLayout() {
   const workflowTiles = [
     { to: id ? `/planner/projects/${id}/editor` : '/planner/projects', label: 'Layout', sub: 'Design', icon: 'layout' },
     { to: id ? `/planner/projects/${id}/compliance` : '/planner/projects', label: 'Violation\nCheck', sub: 'Verify', icon: 'compliance' },
-    { to: id ? `/planner/projects/${id}/simulation` : '/planner/projects', label: 'Simulation', sub: 'Simulate', icon: 'sim' },
-    { to: id ? `/planner/projects/${id}/heatmap` : '/planner/projects', label: 'Heat Map', sub: 'Analyze', icon: 'analytics' },
+    { to: id ? `/planner/projects/${id}/simulation` : '/planner/projects', label: 'Simulation', sub: 'Simulate', icon: 'sim', pro: true },
+    { to: id ? `/planner/projects/${id}/heatmap` : '/planner/projects', label: 'Heat Map', sub: 'Analyze', icon: 'analytics', pro: true },
   ];
 
   const handleLogout = () => {
@@ -293,7 +293,7 @@ export default function PlannerLayout() {
                       key={tile.label}
                       to={tile.to}
                       className={({ isActive }) =>
-                        `flex flex-col items-center gap-[7px] py-[14px] px-1 mb-0.5 text-[11.5px] font-semibold cursor-pointer text-center leading-tight transition-colors ${
+                        `relative flex flex-col items-center gap-[7px] py-[14px] px-1 mb-0.5 text-[11.5px] font-semibold cursor-pointer text-center leading-tight transition-colors ${
                           isActive
                             ? 'bg-venflo-navy-tint text-venflo-blue'
                             : 'text-venflo-text-soft hover:bg-[#F7F8FC]'
@@ -302,6 +302,14 @@ export default function PlannerLayout() {
                     >
                       <IconComp size={20} />
                       <span style={{ whiteSpace: 'pre-line' }}>{tile.label}</span>
+                      {isFree && tile.pro && (
+                        <span
+                          className="absolute bottom-1 right-1 rounded-[4px] bg-venflo-accent px-1 py-[1px] font-['JetBrains_Mono'] text-[8px] font-bold uppercase leading-none tracking-[0.06em] text-venflo-blue-dark ring-1 ring-venflo-accent/60"
+                          aria-hidden="true"
+                        >
+                          Pro
+                        </span>
+                      )}
                     </NavLink>
                   );
                 })}
@@ -347,7 +355,6 @@ export default function PlannerLayout() {
           <Outlet />
         </main>
       </div>
-      <SystemTour role="planner" />
     </div>
   );
 }

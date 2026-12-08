@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { captureApi } from '../../api/endpoints';
-import { Btn, CaptureImg, Eyebrow, Notice, Overlay, PhotoCanvas, useMediaUrl } from './captureUi';
-import CaptureAnalysis from './CaptureAnalysis';
+import { Card, CaptureImg, Notice, Overlay, PhotoCanvas, Pill, SegmentedWalls, useMediaUrl } from './captureUi';
 import { WALLS, wallLabel, wallPhotoUrl } from './captureFlow';
 
 /**
@@ -128,167 +127,84 @@ export default function CaptureScale({ projectId, capture, active, references,
   const others = (offer?.candidates || []).filter((_, i) => i !== picked);
   const manualReadout = measured && picked < 0;
 
+  const percent = progress?.percent ?? 1;
+  const scanning = phase === 'scanning' || phase === 'estimating';
+  const manualMode = phase === 'manual';
+  const showManualCard = showing && !scanning;
+
   return (
-    <div>
-      <Eyebrow>Step 02</Eyebrow>
-      <h2 className="text-[17px] font-bold text-venflo-blue mt-1">Confirm the scale</h2>
-      <p className="text-[13px] text-venflo-gray-500 mt-1 mb-4 max-w-lg">
-        Photos give shape but not size. Confirm one measurement whose real
-        length you know — every wall is measured against it.
-      </p>
+    <div className="grid gap-4 lg:h-full lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_minmax(15rem,21%)] lg:items-stretch">
+      <Card className="flex min-h-0 flex-col overflow-hidden p-5">
+        <p className="sr-only">Confirm the scale</p>
 
-      {error && <div className="mb-4"><Notice tone="red" title={error.message} /></div>}
+        {error && <div className="mb-4 shrink-0"><Notice tone="red" title={error.message} /></div>}
 
-      {!showing ? (
-        <div className="space-y-4">
-          <Notice tone={calibrated.estimated ? 'amber' : 'green'}
-            title={calibrated.estimated ? 'Scale set from an estimate' : 'Scale set'}>
-            <span className="font-mono text-[12px]">
-              {calibrated.length_m} m over {calibrated.pixels} px
-              {' = '}{calibrated.scale?.metres_per_pixel} m/px
-            </span>
-            <span className="block">{calibrated.label}</span>
-            {calibrated.estimated && (
-              <span className="block mt-1">
-                The room will be capped below high confidence while the scale
-                rests on an estimated length.
+        {!showing ? (
+          <div className="min-h-0 overflow-y-auto">
+            <Notice tone={calibrated.estimated ? 'amber' : 'green'}
+              title={calibrated.estimated ? 'Scale set from an estimate' : 'Scale set'}>
+              <span className="font-mono text-[12px]">
+                {calibrated.length_m} m over {calibrated.pixels} px
+                {' = '}{calibrated.scale?.metres_per_pixel} m/px
               </span>
-            )}
-          </Notice>
-          <div className="flex items-center gap-3 flex-wrap">
-            {!capture.derived && (
-              <Btn variant="accent" onClick={() => onGenerate()} disabled={busy === 'generate'}>
-                Generate floor plan
-              </Btn>
-            )}
-            <Btn variant="ghost" onClick={() => { setReopening(true); scan(); }} disabled={busy === 'scan'}>
-              Update the scale
-            </Btn>
-            <button onClick={onBackToPhotos}
-              className="text-[12.5px] text-venflo-gray-500 hover:text-venflo-blue">
-              ← Retake a photo
-            </button>
-          </div>
-        </div>
-      ) : phase === 'scanning' || phase === 'estimating' ? (
-        <CaptureAnalysis capture={capture} active={active} progress={progress}
-          title={phase === 'scanning' ? 'Looking for a scale reference' : 'Checking for an estimated scale'}
-          description={phase === 'scanning'
-            ? 'Gemini is checking your photos for doors, door frames, and round tables.'
-            : 'Gemini is checking the visible features and room type for a usable estimate.'} />
-      ) : (
-        <div className="space-y-4">
-          {best && (
-            <div className="rounded-[--radius-md] border-2 border-venflo-accent overflow-hidden bg-white">
-              {capture?.photos?.[best.corner] && (
-                <div className="relative">
-                  <CaptureImg url={wallPhotoUrl(capture.photos[best.corner])} className="block w-full" />
-                  <Overlay polygon={best.polygon} width={best.image_width} height={best.image_height} />
-                </div>
+              <span className="block">{calibrated.label}</span>
+              {calibrated.estimated && (
+                <span className="block mt-1">
+                  The room will be capped below high confidence while the scale
+                  rests on an estimated length.
+                </span>
               )}
-              <div className="p-3.5">
-                <div className="flex items-start justify-between gap-1.5">
-                  <p className="text-[13.5px] font-semibold text-venflo-gray-900">{best.label}</p>
-                  {best.estimated && (
-                    <span className="font-mono text-[9px] tracking-wider text-[#7A5410]
-                      bg-venflo-accent-light px-1.5 py-0.5 rounded shrink-0">EST</span>
-                  )}
-                </div>
-                <p className="font-mono text-[10.5px] text-venflo-gray-500 mt-0.5">
-                  {wallLabel(best.corner).toUpperCase()} · {best.suggested_length_m} M OVER{' '}
-                  {Math.round(best.pixels)} PX
-                </p>
-                {best.basis && (
-                  <p className="text-[11.5px] text-venflo-gray-500 mt-1 leading-snug">{best.basis}</p>
-                )}
-                {best.oblique && (
-                  <p className="text-[11px] text-[#7A5410] mt-1">Seen at an angle — it will measure short.</p>
-                )}
-                <div className="flex items-end gap-4 flex-wrap mt-3 pt-3 border-t border-venflo-border">
-                  <label className="block">
-                    <span className="block font-mono text-[10px] uppercase tracking-[0.14em]
-                      text-venflo-gray-500 mb-1">Real length (m)</span>
-                    <input type="number" step="0.01" min="0.1" value={refLength}
-                      onChange={(e) => setRefLength(e.target.value)}
-                      className="w-28 px-3 py-2 border border-venflo-border rounded-[--radius-sm]
-                        text-[13px] font-mono" />
-                  </label>
-                  <Btn variant="accent" onClick={confirm}
-                    disabled={busy === 'scale' || !refLength || !measured}>
-                    {busy === 'scale' ? 'Saving…' : 'Use this scale'}
-                  </Btn>
-                </div>
+            </Notice>
+            <div className="mt-4 flex items-center gap-3 flex-wrap">
+              {!capture.derived && (
+                <Pill onClick={() => onGenerate()} disabled={busy === 'generate'}>
+                  Generate floor plan
+                </Pill>
+              )}
+              <Pill variant="secondary" onClick={() => { setReopening(true); scan(); }} disabled={busy === 'scan'}>
+                Update the scale
+              </Pill>
+              <button onClick={onBackToPhotos}
+                className="text-[12.5px] text-venflo-gray-500 hover:text-venflo-blue">
+                ← Retake a photo
+              </button>
+            </div>
+          </div>
+        ) : scanning ? (
+          <div className="flex min-h-0 flex-1 flex-col">
+            <h2 className="shrink-0 text-xl font-bold text-venflo-blue">
+              {phase === 'scanning' ? 'Looking for a scale reference' : 'Checking for an estimated scale'}
+            </h2>
+            <p className="mt-1 max-w-lg shrink-0 text-sm text-venflo-gray-500">
+              Photos give shape but not size. Confirm one measurement whose real
+              length you know — every wall is measured against it.
+            </p>
+            <div className="relative mt-4 flex min-h-[45vh] flex-1 items-center justify-center overflow-hidden rounded-md bg-venflo-blue-dark lg:min-h-0">
+              {activeShotSrc && <img src={activeShotSrc} alt="" className="absolute inset-0 h-full w-full object-contain" />}
+              <div className="absolute inset-0 overflow-hidden" aria-hidden="true">
+                <div className="capture-scan-line" />
               </div>
             </div>
-          )}
-
-          {best?.estimated && (
-            <Notice title="This length is an estimate, not a measurement">
-              Every dimension derived from it inherits that error, and the capture
-              is capped below high confidence because of it. If you can measure
-              anything in the room — a doorway, a court line, a tape run along one
-              wall — do that instead.
-              {best.reasoning && <p className="mt-1 italic">{best.reasoning}</p>}
-            </Notice>
-          )}
-
-          {!best && (
-            <Notice title={scanFailed
-              ? "AI detection isn't available right now"
-              : 'Nothing here had a size we could confirm'}>
-              {scanFailed
-                ? 'Measure a reference yourself below — it needs no AI.'
-                : 'Measure something yourself below, or retake a photo with a door or another known object fully in frame.'}
-            </Notice>
-          )}
-
-          {others.length > 0 && (
-            <details className="rounded-[--radius-md] border border-venflo-border bg-white">
-              <summary className="px-3.5 py-2.5 text-[12.5px] font-semibold text-venflo-gray-700 cursor-pointer">
-                Other objects found ({others.length})
-              </summary>
-              <div className="grid sm:grid-cols-3 gap-3 p-3 pt-0">
-                {offer.candidates.map((c, i) => i !== picked && (
-                  <button key={i} onClick={() => select(offer, i)}
-                    className="text-left rounded-[--radius-md] border-2 border-venflo-border
-                      overflow-hidden bg-white motion-safe:transition hover:border-venflo-gray-300">
-                    {capture?.photos?.[c.corner] && (
-                      <div className="relative">
-                        <CaptureImg url={wallPhotoUrl(capture.photos[c.corner])} className="block w-full" />
-                        <Overlay polygon={c.polygon} width={c.image_width} height={c.image_height} />
-                      </div>
-                    )}
-                    <div className="p-2.5">
-                      <p className="text-[12px] font-semibold text-venflo-gray-900">{c.label}</p>
-                      <p className="font-mono text-[10px] text-venflo-gray-500 mt-0.5">
-                        {wallLabel(c.corner).toUpperCase()} · {c.suggested_length_m} M OVER {Math.round(c.pixels)} PX
-                      </p>
-                    </div>
-                  </button>
-                ))}
+            <div className="mt-4 shrink-0">
+              <div role="progressbar"
+                aria-label={phase === 'scanning' ? 'Looking for a scale reference' : 'Checking for an estimated scale'}
+                aria-valuenow={percent} className="h-2.5 w-full overflow-hidden rounded-full bg-venflo-border">
+                <div className="h-full rounded-full bg-venflo-blue motion-safe:transition-[width]"
+                  style={{ width: `${percent}%` }} />
               </div>
-            </details>
-          )}
-
-          <details open={phase === 'manual'}
-            className="rounded-[--radius-md] border border-venflo-border bg-white">
-            <summary className="px-3.5 py-2.5 text-[12.5px] font-semibold text-venflo-gray-700 cursor-pointer">
-              Or measure it yourself
-            </summary>
-            <div className="p-3.5 pt-0">
-              <p className="text-[12.5px] text-venflo-gray-500 mt-1 mb-3">
-                Choose a wall photo, then click the two ends of the object.
-              </p>
-              <div className="mb-3 flex flex-wrap gap-2">
-                {WALLS.filter(({ key }) => capture?.photos?.[key]).map(({ key, label }) => (
-                  <Btn key={key} type="button" variant={active === key ? 'primary' : 'ghost'}
-                    aria-pressed={active === key} disabled={busy === 'scale'} onClick={() => onPick(key)}>
-                    {label}
-                  </Btn>
-                ))}
+              <div className="mt-2 flex items-center justify-between gap-3">
+                <span className="text-[13.5px] font-bold text-venflo-blue">Checking photos for scale references</span>
+                <span className="text-[13px] font-semibold text-venflo-blue">{percent}%</span>
               </div>
+              {progress?.message && <p className="mt-1 text-[12px] text-venflo-gray-500">{progress.message}</p>}
+            </div>
+          </div>
+        ) : manualMode ? (
+          <div className="flex min-h-0 flex-1 flex-col">
+            <SegmentedWalls walls={WALLS} photos={capture?.photos} active={active} busy={busy === 'scale'} onPick={onPick} />
+            <div className="mt-3 flex min-h-0 flex-1 flex-col">
               {activeShot ? (
-                <PhotoCanvas src={activeShotSrc} points={refPoints} onTap={tapRef} max={2} shape="line"
+                <PhotoCanvas fill src={activeShotSrc} points={refPoints} onTap={tapRef} max={2} shape="line"
                   onLoad={(e) => setRefNatural({
                     width: e.currentTarget.naturalWidth,
                     height: e.currentTarget.naturalHeight,
@@ -310,43 +226,171 @@ export default function CaptureScale({ projectId, capture, active, references,
                   Pick a saved photo above, or go back to add one.
                 </Notice>
               )}
-              <div className="flex items-end gap-4 flex-wrap mt-4">
-                <label className="block">
-                  <span className="block font-mono text-[10px] uppercase tracking-[0.14em]
-                    text-venflo-gray-500 mb-1">Object</span>
-                  <select value={refKey}
-                    onChange={(e) => {
-                      setRefKey(e.target.value);
-                      const r = references.find((x) => x.key === e.target.value);
-                      if (r?.length_m) setRefLength(String(r.length_m));
-                    }}
-                    className="px-3 py-2 border border-venflo-border rounded-[--radius-sm]
-                      text-[13px] bg-white min-w-[13rem]">
-                    {references.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
-                  </select>
-                </label>
-                <label className="block">
-                  <span className="block font-mono text-[10px] uppercase tracking-[0.14em]
-                    text-venflo-gray-500 mb-1">Real length (m)</span>
-                  <input type="number" step="0.01" min="0.1" value={refLength}
-                    onChange={(e) => setRefLength(e.target.value)}
-                    className="w-28 px-3 py-2 border border-venflo-border rounded-[--radius-sm]
-                      text-[13px] font-mono" />
-                </label>
-                <Btn onClick={confirm} disabled={busy === 'scale' || !refLength || !measured}>
-                  {busy === 'scale' ? 'Saving…' : 'Save scale'}
-                </Btn>
-                {manualReadout && (
-                  <p className="font-mono text-[11.5px] text-venflo-gray-500 pb-2.5">
-                    {measured.pixels} PX ·{' '}
-                    {refLength && `${(Number(refLength) / measured.pixels).toFixed(5)} M/PX`}
-                  </p>
-                )}
-              </div>
             </div>
-          </details>
-        </div>
-      )}
+          </div>
+        ) : (
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
+            {best && (
+              <div className="overflow-hidden rounded-md bg-white ring-1 ring-venflo-accent/40">
+                {capture?.photos?.[best.corner] && (
+                  <div className="relative bg-venflo-gray-100">
+                    <CaptureImg url={wallPhotoUrl(capture.photos[best.corner])} className="block w-full object-contain" />
+                    <Overlay polygon={best.polygon} width={best.image_width} height={best.image_height} />
+                  </div>
+                )}
+                <div className="p-3.5">
+                  <div className="flex items-start justify-between gap-1.5">
+                    <p className="text-[13.5px] font-semibold text-venflo-gray-900">{best.label}</p>
+                    {best.estimated && (
+                      <span className="shrink-0 rounded-full bg-venflo-accent-light px-2 py-0.5 font-mono text-[9px]
+                        tracking-wider text-[#7A5410]">EST</span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 font-mono text-[10.5px] text-venflo-gray-500">
+                    {wallLabel(best.corner).toUpperCase()} · {best.suggested_length_m} M OVER{' '}
+                    {Math.round(best.pixels)} PX
+                  </p>
+                  {best.basis && (
+                    <p className="mt-1 text-[11.5px] leading-snug text-venflo-gray-500">{best.basis}</p>
+                  )}
+                  {best.oblique && (
+                    <p className="mt-1 text-[11px] text-[#7A5410]">Seen at an angle — it will measure short.</p>
+                  )}
+                  <div className="mt-3 flex flex-wrap items-end gap-4 pt-3">
+                    <label className="block">
+                      <span className="mb-1 block font-mono text-[10px] uppercase tracking-[0.14em]
+                        text-venflo-gray-500">Real length (m)</span>
+                      <input type="number" step="0.01" min="0.1" value={refLength}
+                        onChange={(e) => setRefLength(e.target.value)}
+                        className="w-28 rounded-full border border-venflo-border bg-venflo-gray-50 px-3 py-2
+                          text-[13px] font-mono" />
+                    </label>
+                    <Pill onClick={confirm}
+                      disabled={busy === 'scale' || !refLength || !measured}>
+                      {busy === 'scale' ? 'Saving…' : 'Use this scale'}
+                    </Pill>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {best?.estimated && (
+              <Notice title="This length is an estimate, not a measurement">
+                Every dimension derived from it inherits that error, and the capture
+                is capped below high confidence because of it. If you can measure
+                anything in the room — a doorway, a court line, a tape run along one
+                wall — do that instead.
+                {best.reasoning && <p className="mt-1 italic">{best.reasoning}</p>}
+              </Notice>
+            )}
+
+            {others.length > 0 && (
+              <details className="rounded-md bg-white ring-1 ring-venflo-border">
+                <summary className="cursor-pointer px-3.5 py-2.5 text-[12.5px] font-semibold text-venflo-gray-700">
+                  Other objects found ({others.length})
+                </summary>
+                <div className="grid gap-3 p-3 pt-0 sm:grid-cols-3">
+                  {offer.candidates.map((c, i) => i !== picked && (
+                    <button key={i} onClick={() => select(offer, i)}
+                      className="overflow-hidden rounded-md bg-white text-left ring-1 ring-venflo-border motion-safe:transition hover:ring-venflo-blue/40">
+                      {capture?.photos?.[c.corner] && (
+                        <div className="relative bg-venflo-gray-100">
+                          <CaptureImg url={wallPhotoUrl(capture.photos[c.corner])} className="block w-full object-contain" />
+                          <Overlay polygon={c.polygon} width={c.image_width} height={c.image_height} />
+                        </div>
+                      )}
+                      <div className="p-2.5">
+                        <p className="text-[12px] font-semibold text-venflo-gray-900">{c.label}</p>
+                        <p className="mt-0.5 font-mono text-[10px] text-venflo-gray-500">
+                          {wallLabel(c.corner).toUpperCase()} · {c.suggested_length_m} M OVER {Math.round(c.pixels)} PX
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </details>
+            )}
+          </div>
+        )}
+      </Card>
+
+      <Card className="flex min-h-0 flex-col overflow-hidden p-5">
+        {(!showManualCard) ? (
+          <>
+            <h2 className="text-lg font-bold text-venflo-blue">
+              {capture?.captured_corners?.length || 0} / {WALLS.length} saved
+            </h2>
+            <div className="mt-4 flex flex-col gap-2">
+              {WALLS.map(({ key, label }) => (
+                <div key={key}
+                  className={`rounded-md px-3 py-2 ${key === active
+                    ? 'ring-2 ring-venflo-blue bg-venflo-navy-tint'
+                    : 'bg-venflo-gray-50'}`}>
+                  <span className="block text-[13px] font-bold text-venflo-blue">{label}</span>
+                </div>
+              ))}
+            </div>
+          </>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col">
+            {!best && (
+              <div className="shrink-0 rounded-md bg-venflo-accent-light px-4 py-3 text-[12.5px] leading-snug text-[#7A5410]">
+                <p className="font-semibold">
+                  {scanFailed ? "AI detection isn't available right now" : 'Nothing here had a size we could confirm'}
+                </p>
+                <p>
+                  {scanFailed
+                    ? 'Measure a reference yourself below — it needs no AI.'
+                    : 'Measure something yourself below, or retake a photo with a door or another known object fully in frame.'}
+                </p>
+              </div>
+            )}
+
+            <h2 className="mt-4 shrink-0 text-lg font-bold text-venflo-blue">Or measure it yourself</h2>
+            <p className="mt-1 shrink-0 text-[12.5px] text-venflo-gray-500">
+              Choose a wall photo, then click the two ends of the object.
+            </p>
+
+            <label className="mt-4 block shrink-0">
+              <span className="mb-1 block font-mono text-[10px] uppercase tracking-[0.14em]
+                text-venflo-gray-500">Object</span>
+              <select value={refKey}
+                onChange={(e) => {
+                  setRefKey(e.target.value);
+                  const r = references.find((x) => x.key === e.target.value);
+                  if (r?.length_m) setRefLength(String(r.length_m));
+                }}
+                className="w-full rounded-full border border-venflo-border bg-venflo-gray-50 px-3 py-2
+                  text-[13px] text-venflo-gray-900">
+                {references.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
+              </select>
+            </label>
+
+            <label className="mt-3 block shrink-0">
+              <span className="mb-1 block font-mono text-[10px] uppercase tracking-[0.14em]
+                text-venflo-gray-500">Real length (m)</span>
+              <input type="number" step="0.01" min="0.1" value={refLength}
+                onChange={(e) => setRefLength(e.target.value)}
+                className="w-full rounded-full border border-venflo-border bg-venflo-gray-50 px-3 py-2
+                  text-[13px] font-mono" />
+            </label>
+
+            {manualReadout && (
+              <p className="mt-2 shrink-0 font-mono text-[11.5px] text-venflo-gray-500">
+                {measured.pixels} PX ·{' '}
+                {refLength && `${(Number(refLength) / measured.pixels).toFixed(5)} M/PX`}
+              </p>
+            )}
+
+            <div className="mt-auto shrink-0 pt-4">
+              <Pill onClick={confirm} disabled={busy === 'scale' || !refLength || !measured}
+                variant={manualMode ? 'primary' : 'secondary'} className="w-full justify-center">
+                {busy === 'scale' ? 'Saving…' : 'Save scale'}
+              </Pill>
+            </div>
+          </div>
+        )}
+      </Card>
     </div>
   );
 }

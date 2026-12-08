@@ -825,7 +825,7 @@ export default function BillingCheckout() {
                 ))}
               </div>
 
-              <div className="sticky bottom-0 z-20 mt-4 border-t border-venflo-border bg-white/95 py-3 backdrop-blur">
+              <div className="mt-4 border-t border-venflo-border py-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <p className="min-w-0 text-[12.5px] text-venflo-text-soft">
                     Selected:{' '}

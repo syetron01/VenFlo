@@ -2167,6 +2167,44 @@ html:has(.lv) { scroll-behavior: smooth; }
   background: rgba(59, 130, 246, 0.12);
   color: var(--blue-soft);
 }
+.lv-price-usage {
+  margin-top: 2px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(148, 173, 220, 0.07);
+}
+.lv-price-usage-title {
+  display: block;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted-2);
+}
+.lv-price-usage ul {
+  display: grid;
+  gap: 7px;
+  margin: 9px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.lv-price-usage li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--card-text);
+}
+.lv-price-usage li span {
+  color: var(--muted-2);
+}
+.lv-price-usage li strong {
+  font-weight: 600;
+  white-space: nowrap;
+}
 .lv-price-card--featured .lv-price-amount strong {
   background: linear-gradient(100deg, #dbeafe, var(--blue-soft) 55%, var(--cyan));
   -webkit-background-clip: text;

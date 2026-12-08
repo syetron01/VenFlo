@@ -2,6 +2,23 @@ import { Link } from 'react-router-dom';
 import Icon from './Icon';
 import Reveal from './Reveal';
 
+const PREMIUM_FEATURES = [
+  'Unlimited active projects & Pro Asset Library',
+  'AI 4-corner venue capture and blueprint import',
+  'Heuristic constraint solver and AI Auto-Fix',
+  'Crowd simulation and flow analytics',
+  'Preliminary RA 9514 report / PDF export',
+];
+
+const PREMIUM_USAGE = [
+  ['AI tokens', '1,000,000 tokens'],
+  ['AI venue captures', '10 captures'],
+  ['AI blueprint generations', '5 generations'],
+  ['Heuristic Auto-Fix & Auto-Arrange runs', '100 runs'],
+  ['Crowd simulations & 2D heatmaps', '30 runs'],
+  ['RA 9514 PDF & CSV exports', '25 exports'],
+];
+
 const PLANS = [
   {
     name: 'Free',
@@ -25,12 +42,8 @@ const PLANS = [
     cadence: '/ month',
     sample: true,
     action: 'Create an account',
-    features: [
-      'Unlimited active projects and Pro assets',
-      'AI venue capture and layout assistance',
-      'Crowd simulation and flow analytics',
-      'Preliminary RA 9514 report export',
-    ],
+    features: PREMIUM_FEATURES,
+    usage: PREMIUM_USAGE,
     featured: true,
   },
   {
@@ -42,11 +55,11 @@ const PLANS = [
     sample: true,
     action: 'Create an account',
     features: [
-      'Everything in Premium Monthly',
-      '2 months free — save ₱1,198 a year',
-      'Same monthly AI limits, reset every month',
-      'Priority compliance rule and template updates',
+      ...PREMIUM_FEATURES,
+      '2 months free compared to monthly billing',
+      'Priority compliance rule & template updates',
     ],
+    usage: PREMIUM_USAGE,
   },
 ];
 
@@ -116,12 +129,26 @@ export default function PricingSection() {
                   </li>
                 ))}
               </ul>
+
+              {plan.usage?.length > 0 && (
+                <div className="lv-price-usage">
+                  <span className="lv-price-usage-title">Monthly usage</span>
+                  <ul>
+                    {plan.usage.map(([label, value]) => (
+                      <li key={label}>
+                        <span>{label}</span>
+                        <strong>{value}</strong>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </Reveal>
           ))}
         </div>
 
         <Reveal className="lv-price-included" delay={160}>
-          <span className="lv-price-included-title">Both plans include</span>
+          <span className="lv-price-included-title">Every plan includes</span>
           {INCLUDED.map((item) => (
             <span className="lv-price-included-item" key={item}>
               <Icon name="check" size={13} />

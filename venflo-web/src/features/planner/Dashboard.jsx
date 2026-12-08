@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { createProjectAsync } from '../../store/projectSlice';
 import { resolveVenueGeometry } from '../../utils/venueGeometry';
 import { canvasApi } from '../../api/endpoints';
+import { getToken } from '../../api/client';
 import LayoutPreviewSvg from '../canvas/LayoutPreviewSvg';
 
 /**
@@ -56,10 +57,13 @@ function useProjectPlacements(projects) {
   const [status, setStatus] = useState('loading');
   const idsRef = useRef([]);
   const notFoundIdsRef = useRef(new Set());
+  const unauthorizedTokenRef = useRef(null);
   idsRef.current = projects.map((p) => p.Proj_ID);
   const idsKey = idsRef.current.join(',');
 
   const load = useCallback(async () => {
+    const token = getToken();
+    if (!token || unauthorizedTokenRef.current === token) return;
     const ids = idsRef.current.filter((id) => !notFoundIdsRef.current.has(id));
     if (ids.length === 0) {
       if (idsRef.current.length === 0) setByProject({});
@@ -67,9 +71,14 @@ function useProjectPlacements(projects) {
       return;
     }
     let anyFail = false;
+    let unauthorized = false;
     const results = await Promise.all(ids.map((id) => canvasApi.listPlacements(id)
       .then((rows) => [id, Array.isArray(rows) ? rows : []])
       .catch((err) => {
+        if (err?.status === 401) {
+          unauthorized = true;
+          return [id, undefined];
+        }
         if (err?.status === 404) {
           notFoundIdsRef.current.add(id);
           return [id, []];
@@ -77,6 +86,10 @@ function useProjectPlacements(projects) {
         anyFail = true;
         return [id, undefined];
       })));
+    if (unauthorized) {
+      unauthorizedTokenRef.current = token;
+      return;
+    }
     setByProject((prev) => {
       const next = { ...prev };
       results.forEach(([id, rows]) => {

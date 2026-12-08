@@ -137,8 +137,9 @@ it('redirects to login instead of signing in after creating a new account', asyn
 
   const store = mount('/register');
   fireEvent.change(screen.getByLabelText('First name'), { target: { value: 'Ana' } });
-  fireEvent.change(screen.getByLabelText('Middle initial'), { target: { value: 'm' } });
   fireEvent.change(screen.getByLabelText('Last name'), { target: { value: 'Lim' } });
+  fireEvent.change(screen.getByLabelText(/Middle initial/i), { target: { value: 'm' } });
+  fireEvent.change(screen.getByLabelText(/Suffix/i), { target: { value: 'Jr.' } });
   fireEvent.change(screen.getByLabelText('Work email'), { target: { value: 'ana@venflo.com' } });
   fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Password123!' } });
   fireEvent.change(screen.getByLabelText('Confirm password'), { target: { value: 'Password123!' } });
@@ -148,7 +149,7 @@ it('redirects to login instead of signing in after creating a new account', asyn
   expect(await screen.findByText('Account created')).toBeInTheDocument();
   expect(authApi.register).toHaveBeenCalledWith(expect.objectContaining({
     firstName: 'Ana M.',
-    lastName: 'Lim',
+    lastName: 'Lim Jr.',
     email: 'ana@venflo.com',
   }));
   expect(screen.getByLabelText('Email')).toHaveValue('ana@venflo.com');

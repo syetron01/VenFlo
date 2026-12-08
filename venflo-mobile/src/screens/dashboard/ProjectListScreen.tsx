@@ -9,7 +9,7 @@ import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { fetchProjects, type Project } from '../../store/projectSlice';
 import EmptyState from '../../components/EmptyState';
 import AppText from '../../components/AppText';
-import { IconCalendar, IconCheck, IconChevronDown, IconChevronRight, IconSearch, IconUser, IconX } from '../../components/icons/Icons';
+import { IconCalendar, IconChart, IconCheck, IconChevronDown, IconChevronRight, IconSearch, IconUser, IconX } from '../../components/icons/Icons';
 import { useTheme } from '../../theme/ThemeProvider';
 import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
@@ -398,36 +398,46 @@ function ProjectCard({
               <AppText variant="body-semibold" style={{ fontSize: 12, color: tone }}>
                 {bandLabel}
               </AppText>
-              <TouchableOpacity
-                onPress={onOpenVersions}
-                accessibilityRole="button"
-                accessibilityLabel={`Open versions for ${project.Proj_Name}`}
-                hitSlop={8}
-              >
-                <AppText className="text-[12px]" style={{ color: TEXT_SECONDARY }}>
-                  · v{project.Proj_Version}
-                </AppText>
-              </TouchableOpacity>
             </>
           ) : (
-            <TouchableOpacity
-              onPress={onOpenVersions}
-              accessibilityRole="button"
-              accessibilityLabel={`Open versions for ${project.Proj_Name}`}
-              hitSlop={8}
-            >
-              <AppText className="text-[13px]" style={{ color: TEXT_SECONDARY }}>
-                Not measured · v{project.Proj_Version}
-              </AppText>
-            </TouchableOpacity>
+            <AppText className="text-[13px]" style={{ color: TEXT_SECONDARY }}>
+              Not measured
+            </AppText>
           )}
         </View>
+
+        <AppText className="text-[12px]" style={{ color: TEXT_SECONDARY }}>
+          v{project.Proj_Version}
+        </AppText>
+      </View>
+
+      <View className="mt-2.5 flex-row items-center" style={{ gap: 8 }}>
+        <TouchableOpacity
+          onPress={onOpenVersions}
+          accessibilityRole="button"
+          accessibilityLabel={`View statistics for ${project.Proj_Name}`}
+          className="flex-1 flex-row items-center justify-center"
+          style={{
+            minHeight: 40,
+            borderRadius: 12,
+            borderWidth: 1,
+            borderColor: '#CBD5E1',
+            backgroundColor: '#F8FAFC',
+            paddingHorizontal: 12,
+            gap: 6,
+          }}
+        >
+          <IconChart size={15} color={palette.blue} />
+          <AppText variant="body-semibold" style={{ fontSize: 13, color: palette.blue }}>
+            Statistics
+          </AppText>
+        </TouchableOpacity>
 
         <TouchableOpacity
           onPress={onPress}
           accessibilityRole="button"
           accessibilityLabel={`Open plan for ${project.Proj_Name}`}
-          className="flex-row items-center"
+          className="flex-1 flex-row items-center justify-center"
           style={{
             minHeight: 40,
             borderRadius: 12,

@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react';
-import { View } from 'react-native';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { InteractionManager, View } from 'react-native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -12,6 +12,7 @@ import FlowAnalyticsScreen from '../screens/simulation/FlowAnalyticsScreen';
 import ShareProjectScreen from '../screens/share/ShareProjectScreen';
 import ReportsScreen from '../screens/reports/ReportsScreen';
 import ProjectOptionsPanel, { type WorkflowKey } from '../components/ProjectOptionsPanel';
+import WorkflowLoadingOverlay from '../components/WorkflowLoadingOverlay';
 import { useTheme } from '../theme/ThemeProvider';
 
 const Stack = createNativeStackNavigator<ProjectStackParamList>();
@@ -38,18 +39,67 @@ function ProjectWorkspace({
 }) {
   const insets = useSafeAreaInsets();
   const [open, setOpen] = useState(false);
+  const [switchingTo, setSwitchingTo] = useState<{ key: WorkflowKey; label: string } | null>(null);
+  const navTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleSelectWorkflow = useCallback(
+    (item: { key: WorkflowKey; label: string; route: keyof ProjectStackParamList }) => {
+      if (navTimerRef.current) clearTimeout(navTimerRef.current);
+      setSwitchingTo({ key: item.key, label: item.label });
+      // Let the UI thread start the Reanimated spinner + pill glide before
+      // mounting the heavier destination screen.
+      requestAnimationFrame(() => {
+        navTimerRef.current = setTimeout(() => {
+          navigation.navigate(item.route, { projectId } as never);
+        }, 16);
+      });
+    },
+    [navigation, projectId]
+  );
+
+  useEffect(() => {
+    if (!switchingTo || active !== switchingTo.key) return undefined;
+    let cancelled = false;
+    const handle = InteractionManager.runAfterInteractions(() => {
+      setTimeout(() => {
+        if (!cancelled) setSwitchingTo(null);
+      }, 140);
+    });
+    const fallback = setTimeout(() => {
+      if (!cancelled) setSwitchingTo(null);
+    }, 650);
+    return () => {
+      cancelled = true;
+      handle.cancel();
+      clearTimeout(fallback);
+    };
+  }, [active, switchingTo]);
+
+  useEffect(() => {
+    return () => {
+      if (navTimerRef.current) clearTimeout(navTimerRef.current);
+    };
+  }, []);
 
   return (
     <View style={{ flex: 1, width: '100%' }}>
       <ProjectOptionsPanel
         projectId={projectId}
         active={active}
+        pendingKey={switchingTo?.key ?? null}
         open={open}
         onToggle={() => setOpen((value) => !value)}
+        onSelectWorkflow={handleSelectWorkflow}
         topInset={insets.top}
         navigation={navigation}
       />
-      <View style={{ flex: 1, minHeight: 0 }}>{children}</View>
+      <View style={{ flex: 1, minHeight: 0 }}>
+        {children}
+        <WorkflowLoadingOverlay
+          visible={Boolean(switchingTo)}
+          label={switchingTo ? `Opening ${switchingTo.label}…` : 'Loading workflow…'}
+        />
+      </View>
     </View>
   );
 }

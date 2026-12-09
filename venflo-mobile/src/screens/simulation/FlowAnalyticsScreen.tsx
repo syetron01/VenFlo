@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Switch, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import Svg from 'react-native-svg';
 import type { ProjectStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
@@ -87,7 +87,6 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
   const [selectedRunId, setSelectedRunId] = useState<number | null>(() => cachedRuns?.[0]?.Sim_ID ?? null);
   const [tab, setTab] = useState<Tab>('heatmap');
   const [selectedZone, setSelectedZone] = useState<string | null>(null);
-  const [showHeatmap, setShowHeatmap] = useState(true);
   const [exportBusy, setExportBusy] = useState(false);
   const [banner, setBanner] = useState<{ tone: 'error' | 'success' | 'info'; message: string } | null>(null);
   const [confirmDeleteRunId, setConfirmDeleteRunId] = useState<number | null>(null);
@@ -245,7 +244,7 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
   const spanH = Math.max(1, bounds.maxY - bounds.minY);
   const scale = containerWidth > 0 ? Math.min((containerWidth - 32) / spanW, 280 / spanH) : 14;
 
-  const heatmap = showHeatmap && !analytics?.stale ? analytics?.heatmap ?? null : null;
+  const heatmap = !analytics?.stale ? analytics?.heatmap ?? null : null;
 
   const worstCell = useMemo(() => {
     const grid = analytics?.heatmap?.grid;
@@ -385,24 +384,13 @@ export default function FlowAnalyticsScreen({ route, navigation }: Props) {
 
             {analytics && tab === 'heatmap' ? (
               <>
-                <View className="mt-3 rounded-xl border border-venflo-border bg-white px-3.5 py-2.5">
-                  <View className="flex-row items-center justify-between">
-                    <AppText variant="body-semibold" className="text-[12.5px]">
-                      Heatmap overlay
-                    </AppText>
-                    <Switch
-                      value={showHeatmap && !analytics.stale}
-                      onValueChange={setShowHeatmap}
-                      disabled={!analytics.heatmap || Boolean(analytics.stale)}
-                      trackColor={{ true: palette.blue, false: '#CDD1DC' }}
-                    />
-                  </View>
-                  {analytics.stale ? (
-                    <AppText tone="soft" className="mt-1 text-[11px]">
+                {analytics.stale ? (
+                  <View className="mt-3 rounded-xl border border-venflo-border bg-white px-3.5 py-2.5">
+                    <AppText tone="soft" className="text-[11px]">
                       Heatmap hidden while layout is modified — run a new simulation to update.
                     </AppText>
-                  ) : null}
-                </View>
+                  </View>
+                ) : null}
                 <Card className="mt-3 overflow-hidden p-2">
                   <View className="mb-1.5 flex-row items-center justify-between px-1">
                     <AppText variant="mono" tone="soft" className="text-[9.5px] uppercase tracking-[0.08em]">

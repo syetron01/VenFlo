@@ -6,7 +6,6 @@ import {
   StyleSheet,
   View,
   useWindowDimensions,
-  type LayoutRectangle,
 } from 'react-native';
 import Animated, {
   Easing,
@@ -42,11 +41,6 @@ interface RailItem {
   route: keyof ProjectStackParamList;
 }
 
-interface TabRect {
-  x: number;
-  width: number;
-}
-
 const ITEMS: RailItem[] = [
   { key: 'layout', label: 'Layout', icon: IconLayout, route: 'FloorPlanViewer' },
   { key: 'compliance', label: 'Violations', icon: IconCompliance, route: 'ComplianceReport' },
@@ -67,14 +61,15 @@ const PAGE_META: Record<WorkflowKey, { label: string; icon: ComponentType<IconPr
 const COLLAPSED_HEIGHT = 52;
 const EXPANDED_HEIGHT = 72;
 const TRANSITION_MS = 200;
-const PILL_TRANSITION_MS = 220;
 export const PANEL_TAB_HEIGHT = COLLAPSED_HEIGHT;
 
 interface ProjectOptionsPanelProps {
   projectId: number;
   active: WorkflowKey;
+  pendingKey?: WorkflowKey | null;
   open: boolean;
   onToggle: () => void;
+  onSelectWorkflow?: (item: { key: WorkflowKey; label: string; route: keyof ProjectStackParamList }) => void;
   topInset: number;
   navigation?: NativeStackNavigationProp<ProjectStackParamList>;
 }
@@ -141,7 +136,6 @@ function TabButton({
   labelSize,
   horizontalPadding,
   onPress,
-  onMeasure,
 }: {
   item: RailItem;
   active: boolean;
@@ -149,36 +143,26 @@ function TabButton({
   labelSize: number;
   horizontalPadding: number;
   onPress: () => void;
-  onMeasure: (layout: TabRect) => void;
 }) {
   const progress = useSharedValue(active ? 1 : 0);
   const [focused, setFocused] = useState(false);
-  const slotRect = useRef<LayoutRectangle | null>(null);
   const Icon = item.icon;
 
   useEffect(() => {
-    progress.value = withTiming(active ? 1 : 0, { duration: 150 });
+    progress.value = withTiming(active ? 1 : 0, { duration: 180, easing: Easing.out(Easing.quad) });
   }, [active, progress]);
 
+  const pillBgStyle = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(progress.value, [0, 1], ['rgba(255,255,255,0)', '#FFFFFF']),
+  }));
   const activeIconStyle = useAnimatedStyle(() => ({ opacity: progress.value }));
   const inactiveIconStyle = useAnimatedStyle(() => ({ opacity: 0.7 * (1 - progress.value) }));
   const labelStyle = useAnimatedStyle(() => ({
-    color: interpolateColor(progress.value, [0, 1], ['rgba(255,255,255,0.7)', '#0E1740']),
+    color: interpolateColor(progress.value, [0, 1], ['rgba(255,255,255,0.75)', '#0E1740']),
   }));
 
-  const reportSlot = () => {
-    if (!slotRect.current) return;
-    onMeasure({ x: slotRect.current.x, width: slotRect.current.width });
-  };
-
   return (
-    <View
-      style={styles.tabSlot}
-      onLayout={(event) => {
-        slotRect.current = event.nativeEvent.layout;
-        reportSlot();
-      }}
-    >
+    <View style={styles.tabSlot}>
       <Pressable
         onPress={onPress}
         focusable
@@ -192,32 +176,40 @@ function TabButton({
           pressed ? { opacity: 0.9 } : null,
         ]}
       >
-        {focused ? <FocusRing radius={999} /> : null}
-        <View style={[styles.tab, { paddingHorizontal: horizontalPadding }]}>
-          {showIcon ? (
-            <View style={{ width: 16, height: 16 }}>
-              <Animated.View style={[StyleSheet.absoluteFill, inactiveIconStyle]}>
-                <Icon size={16} color="#FFFFFF" />
-              </Animated.View>
-              <Animated.View style={[StyleSheet.absoluteFill, activeIconStyle]}>
-                <Icon size={16} color="#0E1740" />
-              </Animated.View>
-            </View>
-          ) : null}
-          <Animated.Text
-            numberOfLines={1}
-            style={[
-              styles.tabLabel,
-              {
-                fontSize: labelSize,
-                fontFamily: active ? 'Inter_600SemiBold' : 'Inter_500Medium',
-              },
-              labelStyle,
-            ]}
-          >
-            {item.label}
-          </Animated.Text>
-        </View>
+        <Animated.View
+          style={[
+            styles.tabPillFill,
+            pillBgStyle,
+            active ? styles.activePillShadow : null,
+          ]}
+        >
+          {focused ? <FocusRing radius={999} /> : null}
+          <View style={[styles.tab, { paddingHorizontal: horizontalPadding }]}>
+            {showIcon ? (
+              <View style={{ width: 16, height: 16 }}>
+                <Animated.View style={[StyleSheet.absoluteFill, inactiveIconStyle]}>
+                  <Icon size={16} color="#FFFFFF" />
+                </Animated.View>
+                <Animated.View style={[StyleSheet.absoluteFill, activeIconStyle]}>
+                  <Icon size={16} color="#0E1740" />
+                </Animated.View>
+              </View>
+            ) : null}
+            <Animated.Text
+              numberOfLines={1}
+              style={[
+                styles.tabLabel,
+                {
+                  fontSize: labelSize,
+                  fontFamily: active ? 'Inter_600SemiBold' : 'Inter_500Medium',
+                },
+                labelStyle,
+              ]}
+            >
+              {item.label}
+            </Animated.Text>
+          </View>
+        </Animated.View>
       </Pressable>
     </View>
   );
@@ -232,8 +224,10 @@ function TabButton({
 export default function ProjectOptionsPanel({
   projectId,
   active,
+  pendingKey,
   open,
   onToggle,
+  onSelectWorkflow,
   topInset,
   navigation: navigationProp,
 }: ProjectOptionsPanelProps) {
@@ -255,23 +249,18 @@ export default function ProjectOptionsPanel({
   }, [navigation]);
 
   const routeActive = ITEMS.find((item) => item.route === currentRouteName)?.key;
-  const effectiveActive = routeActive ?? active;
+  const effectiveActive = pendingKey ?? routeActive ?? active;
   const project = useAppSelector(
     (state) => state.projects.projects.find((p) => p.Proj_ID === projectId) || state.projects.currentProject
   );
 
   const progress = useSharedValue(0);
   const chevronProgress = useSharedValue(0);
-  const pillX = useSharedValue(0);
-  const pillWidth = useSharedValue(0);
-
-  const [tabRects, setTabRects] = useState<Record<string, TabRect>>({});
 
   const labelSize = Math.max(11, Math.min(13, 11 + ((viewportWidth - 640) / 290) * 2));
   const showInactiveIcons = viewportWidth >= 760;
   const tabHorizontalPadding = viewportWidth < 760 ? 6 : 8;
 
-  const activeItem = ITEMS.find((item) => item.key === effectiveActive);
   const activePage = PAGE_META[effectiveActive];
   const ActivePageIcon = activePage.icon;
 
@@ -294,16 +283,6 @@ export default function ProjectOptionsPanel({
     return () => sub.remove();
   }, [open, onToggle]);
 
-  useEffect(() => {
-    if (!activeItem) return;
-    const rect = tabRects[activeItem.key];
-    if (!rect) return;
-    const config = { duration: PILL_TRANSITION_MS, easing: Easing.inOut(Easing.quad) };
-    const hasPosition = pillWidth.value > 0;
-    pillX.value = hasPosition ? withTiming(rect.x, config) : rect.x;
-    pillWidth.value = hasPosition ? withTiming(rect.width, config) : rect.width;
-  }, [activeItem, tabRects, pillX, pillWidth]);
-
   const barHeightStyle = useAnimatedStyle(() => ({
     height: topInset + COLLAPSED_HEIGHT + progress.value * (EXPANDED_HEIGHT - COLLAPSED_HEIGHT),
   }));
@@ -313,14 +292,14 @@ export default function ProjectOptionsPanel({
   const chevronStyle = useAnimatedStyle(() => ({
     transform: [{ rotate: `${chevronProgress.value * 180}deg` }],
   }));
-  const pillStyle = useAnimatedStyle(() => ({
-    width: pillWidth.value,
-    transform: [{ translateX: pillX.value }],
-  }));
 
   const select = (item: RailItem) => {
     if (item.key !== effectiveActive) {
-      navigation.navigate(item.route, { projectId } as never);
+      if (onSelectWorkflow) {
+        onSelectWorkflow({ key: item.key, label: item.label, route: item.route });
+      } else {
+        navigation.navigate(item.route, { projectId } as never);
+      }
     }
   };
 
@@ -328,14 +307,6 @@ export default function ProjectOptionsPanel({
     if (open) onToggle();
     if (navigation.getState().routes.length > 1) navigation.popToTop();
     else navigation.replace('ProjectList');
-  };
-
-  const reportTabLayout = (key: string, layout: TabRect) => {
-    setTabRects((prev) => {
-      const current = prev[key];
-      if (current && current.x === layout.x && current.width === layout.width) return prev;
-      return { ...prev, [key]: layout };
-    });
   };
 
   const padLeft = Math.max(48, insets.left);
@@ -398,11 +369,7 @@ export default function ProjectOptionsPanel({
               </AppText>
             </View>
 
-            <View key={`tabs-${Math.round(viewportWidth)}`} style={styles.track}>
-              <Animated.View
-                pointerEvents="none"
-                style={[styles.activePill, pillStyle, activeItem ? null : { opacity: 0 }]}
-              />
+            <View style={styles.track}>
               {ITEMS.map((item) => (
                 <TabButton
                   key={item.key}
@@ -412,7 +379,6 @@ export default function ProjectOptionsPanel({
                   labelSize={labelSize}
                   horizontalPadding={tabHorizontalPadding}
                   onPress={() => select(item)}
-                  onMeasure={(layout) => reportTabLayout(item.key, layout)}
                 />
               ))}
             </View>
@@ -485,14 +451,14 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: 'rgba(255,255,255,0.10)',
   },
-  activePill: {
-    position: 'absolute',
-    top: 4,
-    left: 0,
+  tabPillFill: {
+    width: '100%',
     height: 44,
     borderRadius: 999,
-    backgroundColor: '#FFFFFF',
-    zIndex: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  activePillShadow: {
     shadowColor: '#000000',
     shadowOpacity: 0.25,
     shadowRadius: 3,

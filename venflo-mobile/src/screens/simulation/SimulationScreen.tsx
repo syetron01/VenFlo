@@ -475,13 +475,13 @@ export default function SimulationScreen({ route, navigation }: Props) {
 
   const blueprint = useBlueprint(project);
   const { width: venueWidth, height: venueHeight, doors: blueprintDoors, windows: blueprintWindows } = blueprint;
-  const exteriorMarginM = blueprintDoors.length ? 2.2 : 0;
+  const exteriorMarginM = blueprintDoors.length ? 2.2 : 1.6;
   const totalViewWidth = venueWidth + exteriorMarginM * 2;
   const totalViewHeight = venueHeight + exteriorMarginM * 2;
-  const scale = containerWidth > 0 ? Math.min((containerWidth - 20) / totalViewWidth, 260 / totalViewHeight) : 14;
-  const svgWidth = totalViewWidth * scale + 20;
-  const svgHeight = totalViewHeight * scale + 20;
-  const viewPadPx = exteriorMarginM * scale + 10;
+  const scale = containerWidth > 0 ? Math.min((containerWidth - 40) / totalViewWidth, 240 / totalViewHeight) : 14;
+  const viewPadPx = Math.max(exteriorMarginM * scale + 10, 34);
+  const svgWidth = venueWidth * scale + viewPadPx * 2;
+  const svgHeight = venueHeight * scale + viewPadPx * 2;
 
   const canvasPlacements: CanvasPlacement[] = useMemo(
     () =>
@@ -670,6 +670,7 @@ export default function SimulationScreen({ route, navigation }: Props) {
                     crowdPath={crowd?.normal ?? null}
                     crowdPathNear={crowd?.near ?? null}
                     showLabels={false}
+                    showDimensions
                   />
                   {canvasPlacements.filter((p) => affectedAssets.has(String(p.AsstP_ID))).map((p) => (
                     <G key={`issue-${p.AsstP_ID}`} transform={`translate(${p.x * scale} ${p.y * scale}) rotate(${p.rotation || 0} ${p.w * scale / 2} ${p.h * scale / 2})`}>

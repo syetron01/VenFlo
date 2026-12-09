@@ -5,7 +5,7 @@ import type { NlpQueryCitation } from '../../api/types';
 import AppText from '../../components/AppText';
 import Card from '../../components/Card';
 import SectionHeader from '../../components/SectionHeader';
-import { IconSend } from '../../components/icons/Icons';
+import { IconSpark, IconX } from '../../components/icons/Icons';
 import { useTheme } from '../../theme/ThemeProvider';
 import { CHAT_SUGGESTIONS, chatFollowUps } from './complianceReview';
 
@@ -17,10 +17,20 @@ interface ChatTurn {
   followUps?: string[];
 }
 
-export default function ComplianceChat({ projectId, onOpenCitation, variant = 'card', panelOpen, queuedQuestion, onQueuedQuestionSent }: {
+export default function ComplianceChat({
+  projectId,
+  onOpenCitation,
+  onClose,
+  variant = 'card',
+  panelOpen,
+  queuedQuestion,
+  onQueuedQuestionSent,
+}: {
   projectId: number;
   /** Opens the cited provision; omitted means citations stay plain text. */
   onOpenCitation?: (citation: NlpQueryCitation) => void;
+  /** Closes the side sheet when rendered in `panel` mode. */
+  onClose?: () => void;
   /** `panel` drops the card chrome so the conversation can fill the side sheet. */
   variant?: 'card' | 'panel';
   /** Whether the side sheet is visible; used to keep the empty intro in view. */
@@ -54,10 +64,20 @@ export default function ComplianceChat({ projectId, onOpenCitation, variant = 'c
     return () => { active = false; listener.remove(); };
   }, []);
 
-  useEffect(() => {
+  const resetChat = () => {
     requestId.current += 1;
     pending.current = false;
-    setTurns([]); setInput(''); setBusy(false); setError(''); setFailedQuestion(''); setDismissed(false); setExpanded([]);
+    setTurns([]);
+    setInput('');
+    setBusy(false);
+    setError('');
+    setFailedQuestion('');
+    setDismissed(false);
+    setExpanded([]);
+  };
+
+  useEffect(() => {
+    resetChat();
     return () => { requestId.current += 1; };
   }, [projectId]);
 
@@ -118,11 +138,57 @@ export default function ComplianceChat({ projectId, onOpenCitation, variant = 'c
     ? (latestFollowUps && latestFollowUps.length > 0 ? latestFollowUps : chatFollowUps(turns.at(-2)?.content ?? ''))
     : CHAT_SUGGESTIONS;
 
-  const intro = (
-    <AppText tone="soft" className="mb-3 text-[12px] leading-relaxed">
-      Talk through this layout’s preliminary checks. Ask about a finding, an exit, or an RA 9514 rule.
-    </AppText>
-  );
+  const webHeader = panel ? (
+    <View className="mb-3 flex-row items-center gap-1.5">
+      <View
+        className="flex-1 flex-row items-center gap-2.5 rounded-lg px-2.5 py-2"
+        style={{ backgroundColor: '#EEF1FB' }}
+      >
+        <IconSpark size={15} color={palette.blue} />
+        <View className="flex-1 min-w-0">
+          <AppText variant="body-bold" className="text-[12.5px] text-venflo-text" numberOfLines={1}>
+            Ask about this check
+          </AppText>
+          <AppText tone="soft" className="text-[10.5px] leading-snug" numberOfLines={1}>
+            Answers from this layout and its rules
+          </AppText>
+        </View>
+      </View>
+
+      {turns.length > 0 ? (
+        <TouchableOpacity
+          onPress={resetChat}
+          accessibilityRole="button"
+          accessibilityLabel="New chat"
+          className="h-9 items-center justify-center rounded-lg px-2"
+        >
+          <AppText variant="body-semibold" tone="soft" className="text-[11px]">
+            New chat
+          </AppText>
+        </TouchableOpacity>
+      ) : null}
+
+      {onClose ? (
+        <TouchableOpacity
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Close Fire Code assistant"
+          hitSlop={8}
+          className="h-9 w-9 items-center justify-center rounded-lg"
+        >
+          <IconX size={16} color="#6B7280" />
+        </TouchableOpacity>
+      ) : null}
+    </View>
+  ) : null;
+
+  const intro = turns.length === 0 && !busy ? (
+    <View className="mb-3 rounded-lg bg-venflo-bg p-3">
+      <AppText tone="soft" className="text-[13px] leading-relaxed">
+        Ask me about a flagged finding, an exit, or a fire code rule. I’ll use this project’s current check.
+      </AppText>
+    </View>
+  ) : null;
 
   const transcript = (
     <ScrollView
@@ -139,25 +205,38 @@ export default function ComplianceChat({ projectId, onOpenCitation, variant = 'c
     >
       {panel ? intro : null}
       {turns.map((turn, index) => (
-        <View key={index} className={`mb-3 ${turn.role === 'user' ? 'max-w-[94%] self-end' : 'w-full self-start'}`}>
-          <View style={turn.role === 'user' ? { backgroundColor: palette.blue } : undefined}
-            className="rounded-xl bg-venflo-gray-100 px-3.5 py-3">
-            <AppText tone={turn.role === 'user' ? 'white' : undefined}
+        <View key={index} className={`mb-3 ${turn.role === 'user' ? 'max-w-[94%] self-end' : 'max-w-[96%] self-start'}`}>
+          <View
+            style={turn.role === 'user' ? { backgroundColor: palette.blue } : undefined}
+            className={`px-3 py-2.5 ${
+              turn.role === 'user'
+                ? 'rounded-xl rounded-br-sm'
+                : 'rounded-xl rounded-bl-sm bg-venflo-bg'
+            }`}
+          >
+            <AppText
+              tone={turn.role === 'user' ? 'white' : undefined}
               accessibilityLiveRegion={turn.role === 'assistant' ? 'polite' : undefined}
-              className="text-[13px] leading-relaxed">{turn.content}</AppText>
+              className="text-[13px] leading-relaxed"
+            >
+              {turn.content}
+            </AppText>
           </View>
           {turn.role === 'assistant' && (
-            <View className="mt-1.5">
-              <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: expanded.includes(index) }}
+            <View className="mt-1">
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityState={{ expanded: expanded.includes(index) }}
                 onPress={() => setExpanded((current) => current.includes(index) ? current.filter((item) => item !== index) : [...current, index])}
                 accessibilityLabel="Sources / How this was checked"
-                className="min-h-11 justify-center rounded-lg px-1">
-                <AppText variant="body-semibold" tone="blue" className="text-[12px]">
+                className="min-h-9 justify-center rounded px-1"
+              >
+                <AppText variant="body-semibold" tone="blue" className="text-[11px]">
                   {expanded.includes(index) ? '▾' : '▸'} Sources / How this was checked
                 </AppText>
               </TouchableOpacity>
               {expanded.includes(index) && (
-                <View className="gap-2 rounded-lg border border-venflo-border p-3">
+                <View className="mt-1 gap-2 rounded-lg border border-venflo-border bg-white p-2.5">
                   {turn.citations?.length ? turn.citations.map((citation, citationIndex) => {
                     const section = `${citation.title}${citation.section ? ` · ${citation.section}` : ''}`;
                     return (
@@ -168,21 +247,21 @@ export default function ComplianceChat({ projectId, onOpenCitation, variant = 'c
                             accessibilityLabel={`Open ${section} in Fire Code References`}
                             accessibilityHint="Shows this provision in the code library"
                             onPress={() => onOpenCitation(citation)}
-                            className="min-h-11 justify-center rounded-lg"
+                            className="min-h-9 justify-center rounded"
                           >
-                            <AppText variant="body-semibold" tone="blue" className="text-[11.5px] underline">
+                            <AppText variant="body-semibold" tone="blue" className="text-[11px] underline">
                               {section} ↗
                             </AppText>
                           </TouchableOpacity>
                         ) : (
-                          <AppText variant="body-semibold" className="text-[11.5px]">{section}</AppText>
+                          <AppText variant="body-semibold" className="text-[11px]">{section}</AppText>
                         )}
-                        {citation.value != null && <AppText tone="soft" className="text-[11.5px]">Configured threshold: {citation.value} {citation.unit ?? ''}</AppText>}
+                        {citation.value != null && <AppText tone="soft" className="text-[11px]">Configured threshold: {citation.value} {citation.unit ?? ''}</AppText>}
                       </View>
                     );
-                  }) : <AppText tone="soft" className="text-[11.5px]">No specific rule citation applies to this reply.</AppText>}
-                  {turn.measurements?.map((measurement, i) => <AppText key={i} className="text-[11.5px]">Checked: {measurement}</AppText>)}
-                  <AppText tone="soft" className="text-[11px]">Preliminary layout assessment; site details may need verification. BFP approval requires its own review.</AppText>
+                  }) : <AppText tone="soft" className="text-[11px]">No specific rule citation applies to this reply.</AppText>}
+                  {turn.measurements?.map((measurement, i) => <AppText key={i} className="text-[11px]">Checked: {measurement}</AppText>)}
+                  <AppText tone="soft" className="text-[11px]">Preliminary layout assessment; site details may need verification.</AppText>
                 </View>
               )}
             </View>
@@ -190,15 +269,15 @@ export default function ComplianceChat({ projectId, onOpenCitation, variant = 'c
         </View>
       ))}
       {busy && (
-        <View accessibilityRole="progressbar" accessibilityLiveRegion="polite" className="mb-3 flex-row items-center gap-2 rounded-xl bg-venflo-gray-100 p-3">
-          <Animated.View style={{ opacity: pulse }} accessible={false}><AppText tone="blue">●</AppText></Animated.View>
+        <View accessibilityRole="progressbar" accessibilityLiveRegion="polite" className="mb-3 mr-auto flex-row items-center gap-1.5 rounded-xl rounded-bl-sm bg-venflo-bg px-3 py-2.5">
+          <Animated.View style={{ opacity: pulse }} accessible={false}><AppText tone="soft" className="text-[12px]">✦</AppText></Animated.View>
           <AppText tone="soft" className="text-[12px]">Checking the layout and rules…</AppText>
         </View>
       )}
       {!!error && (
-        <View accessibilityRole="alert" accessibilityLiveRegion="assertive" className="mb-3 rounded-lg border border-venflo-red/25 bg-venflo-red-tint p-3">
+        <View accessibilityRole="alert" accessibilityLiveRegion="assertive" className="mb-3 rounded-lg border border-venflo-red/25 bg-venflo-red-tint p-2.5">
           <AppText tone="red" className="text-[12px]">{error}</AppText>
-          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Retry your question" onPress={() => send(failedQuestion, true)} className="min-h-11 justify-center">
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Retry your question" onPress={() => send(failedQuestion, true)} className="mt-1 min-h-9 justify-center">
             <AppText tone="blue" variant="body-semibold" className="text-[12px] underline">Retry</AppText>
           </TouchableOpacity>
         </View>
@@ -207,32 +286,28 @@ export default function ComplianceChat({ projectId, onOpenCitation, variant = 'c
   );
 
   const suggestionsBlock = !dismissed && !busy && !error ? (
-    <View className="mt-1">
-      <View className="flex-row items-center justify-between">
+    <View className="pt-1">
+      <View className="mb-2 flex-row items-center justify-between gap-2">
         <AppText tone="soft" className="text-[11px]">{turns.length ? 'You could ask' : 'Try asking'}</AppText>
-        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Dismiss suggestions" onPress={() => setDismissed(true)} className="min-h-11 justify-center px-2">
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Dismiss suggestions" onPress={() => setDismissed(true)} className="min-h-8 justify-center px-1">
           <AppText tone="soft" className="text-[11px] underline">Dismiss suggestions</AppText>
         </TouchableOpacity>
       </View>
-      {panel ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingRight: 8 }}>
-          {suggestions.map((suggestion) => (
-            <TouchableOpacity key={suggestion} accessibilityRole="button" onPress={() => send(suggestion)}
-              className="min-h-11 justify-center rounded-xl border border-venflo-border px-3 py-2">
-              <AppText tone="blue" className="text-[12px]">{suggestion}</AppText>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-      ) : (
-        <View className="flex-row flex-wrap gap-2">
-          {suggestions.map((suggestion) => (
-            <TouchableOpacity key={suggestion} accessibilityRole="button" onPress={() => send(suggestion)}
-              className="min-h-11 justify-center rounded-xl border border-venflo-border px-3 py-2">
-              <AppText tone="blue" className="text-[12px]">{suggestion}</AppText>
-            </TouchableOpacity>
-          ))}
-        </View>
-      )}
+      <View className="flex-row flex-wrap gap-1.5">
+        {suggestions.map((suggestion) => (
+          <TouchableOpacity
+            key={suggestion}
+            accessibilityRole="button"
+            onPress={() => send(suggestion)}
+            style={{ backgroundColor: '#EEF1FB' }}
+            className="rounded-full px-2.5 py-1.5"
+          >
+            <AppText variant="body-semibold" tone="blue" className="text-[11px]">
+              {suggestion}
+            </AppText>
+          </TouchableOpacity>
+        ))}
+      </View>
     </View>
   ) : null;
 
@@ -241,17 +316,29 @@ export default function ComplianceChat({ projectId, onOpenCitation, variant = 'c
       <TextInput
         accessibilityLabel="Ask about fire code or this layout"
         style={{ borderColor: focused ? palette.blue : '#E2E5EE' }}
-        className="min-h-11 flex-1 rounded-xl border bg-white px-3.5 py-2.5 font-body text-[13px] text-venflo-text"
-        placeholder="Ask about this layout…" placeholderTextColor="#6E7689"
-        value={input} onChangeText={setInput} editable={!busy}
-        onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-        returnKeyType="send" onSubmitEditing={() => send()}
+        className="min-h-10 flex-1 rounded-lg border bg-white px-2.5 py-2 font-body text-[13px] text-venflo-text"
+        placeholder='e.g. "Why is my aisle width failing?"'
+        placeholderTextColor="#6E7689"
+        value={input}
+        onChangeText={setInput}
+        editable={!busy}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        returnKeyType="send"
+        onSubmitEditing={() => send()}
       />
-      <TouchableOpacity accessibilityRole="button" accessibilityLabel="Send question"
-        accessibilityState={{ disabled: busy || !input.trim() }} disabled={busy || !input.trim()}
-        onPress={() => send()} style={{ backgroundColor: palette.blue }}
-        className={`h-11 w-11 items-center justify-center rounded-xl ${busy || !input.trim() ? 'opacity-40' : ''}`}>
-        <IconSend size={16} color="#FFFFFF" />
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel="Send question"
+        accessibilityState={{ disabled: busy || !input.trim() }}
+        disabled={busy || !input.trim()}
+        onPress={() => send()}
+        style={{ backgroundColor: palette.blue }}
+        className={`min-h-10 items-center justify-center rounded-lg px-3.5 py-2 ${busy || !input.trim() ? 'opacity-60' : ''}`}
+      >
+        <AppText variant="body-semibold" tone="white" className="text-[12px]">
+          Send
+        </AppText>
       </TouchableOpacity>
     </View>
   );
@@ -259,6 +346,7 @@ export default function ComplianceChat({ projectId, onOpenCitation, variant = 'c
   if (panel) {
     return (
       <View className="flex-1">
+        {webHeader}
         <View className="flex-1">
           {transcript}
         </View>

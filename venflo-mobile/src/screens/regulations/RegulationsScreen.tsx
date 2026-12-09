@@ -100,8 +100,8 @@ export default function RegulationsScreen({ navigation, route }: Props) {
   const tabBarHeight = useBottomTabBarHeight();
   const { articles, guidelines, factors, articlesStatus, guidelinesStatus, error } = useAppSelector((state) => state.kb);
   const projects = useAppSelector(state => state.projects.projects);
-  const [selectedProjectId, setSelectedProjectId] = useState<number | undefined>();
-  const projectId = selectedProjectId ?? [...projects].sort((a, b) =>
+  // The most recently touched project is the one the references measure.
+  const projectId = [...projects].sort((a, b) =>
     new Date(b.Proj_UpdatedAt || 0).getTime() - new Date(a.Proj_UpdatedAt || 0).getTime() || b.Proj_ID - a.Proj_ID)[0]?.Proj_ID;
   const live = useLiveCompliance(projectId);
   const verdicts = new Map(live.summary?.checks.map(check => [check.metric, check]) || []);
@@ -112,7 +112,6 @@ export default function RegulationsScreen({ navigation, route }: Props) {
   const [guidelineSearch, setGuidelineSearch] = useState('');
   const [guidelineFilter, setGuidelineFilter] = useState<GuidelineFilter>('all');
   const [showOccupancy, setShowOccupancy] = useState(false);
-  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [showProvenance, setShowProvenance] = useState(false);
   const [downloadingChecklist, setDownloadingChecklist] = useState(false);
   const [checklistBanner, setChecklistBanner] = useState<{ tone: 'success' | 'error'; message: string } | null>(null);
@@ -323,98 +322,6 @@ export default function RegulationsScreen({ navigation, route }: Props) {
           })}
         </View>
 
-        {/* One project control shared by Fire Codes and Guidelines. */}
-        {projects.length > 0 ? (
-          <View>
-            <TouchableOpacity
-              onPress={() => setProjectMenuOpen((open) => !open)}
-              accessibilityRole="button"
-              accessibilityLabel="Select a project"
-              accessibilityState={{ expanded: projectMenuOpen }}
-              style={{
-                minHeight: 48,
-                borderRadius: 14,
-                borderWidth: 1,
-                borderColor: projectMenuOpen ? palette.blue : BORDER,
-                backgroundColor: '#FFFFFF',
-                paddingHorizontal: 14,
-                paddingVertical: 8,
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 10,
-              }}
-            >
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <AppText variant="mono" tone="soft" style={{ fontSize: 9.5, letterSpacing: 1.2, textTransform: 'uppercase' }}>
-                  Measuring against
-                </AppText>
-                <AppText
-                  variant="body-semibold"
-                  numberOfLines={1}
-                  style={{ marginTop: 1, fontSize: 14, color: TEXT_PRIMARY }}
-                >
-                  {selectedProject?.Proj_Name ?? 'Select a project'}
-                </AppText>
-              </View>
-              <IconChevronDown size={16} color={TEXT_SECONDARY} />
-            </TouchableOpacity>
-
-            {projectMenuOpen ? (
-              <View
-                style={{
-                  marginTop: 6,
-                  borderRadius: 14,
-                  borderWidth: 1,
-                  borderColor: BORDER,
-                  backgroundColor: '#FFFFFF',
-                  overflow: 'hidden',
-                  shadowColor: '#0F172A',
-                  shadowOpacity: 0.08,
-                  shadowRadius: 8,
-                  shadowOffset: { width: 0, height: 4 },
-                  elevation: 3,
-                }}
-              >
-                <ScrollView style={{ maxHeight: 220 }} nestedScrollEnabled>
-                  {projects.map((project, index) => {
-                    const selected = project.Proj_ID === projectId;
-                    return (
-                      <TouchableOpacity
-                        key={project.Proj_ID}
-                        onPress={() => {
-                          setSelectedProjectId(project.Proj_ID);
-                          setProjectMenuOpen(false);
-                        }}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected }}
-                        style={{
-                          minHeight: 44,
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          paddingHorizontal: 14,
-                          borderTopWidth: index === 0 ? 0 : 1,
-                          borderTopColor: DIVIDER,
-                          backgroundColor: selected ? '#EEF1FB' : undefined,
-                        }}
-                      >
-                        <AppText
-                          variant={selected ? 'body-semibold' : 'body'}
-                          style={{ flex: 1, fontSize: 14, color: selected ? palette.blue : TEXT_PRIMARY }}
-                          numberOfLines={1}
-                        >
-                          {project.Proj_Name}
-                        </AppText>
-                        {selected ? <IconCheck size={16} color={palette.blue} /> : null}
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
-              </View>
-            ) : null}
-          </View>
-        ) : null}
-
         {error ? <Banner tone="error" message={error} /> : null}
       </View>
 
@@ -543,8 +450,8 @@ export default function RegulationsScreen({ navigation, route }: Props) {
               backgroundColor: PAGE_BG,
             }}
             ListHeaderComponent={
+              pinnedArticles.length > 0 ? (
               <View style={{ gap: 14 }}>
-              {pinnedArticles.length > 0 ? (
                 <View
                   style={{
                     backgroundColor: '#FFFFFF',
@@ -602,8 +509,8 @@ export default function RegulationsScreen({ navigation, route }: Props) {
                     </TouchableOpacity>
                   ))}
                 </View>
-              ) : null}
               </View>
+              ) : null
             }
             ListEmptyComponent={
               articlesStatus === 'loading' || pinnedArticles.length > 0 ? null : (

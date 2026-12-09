@@ -6,10 +6,13 @@ import { type WorkflowKey } from './ProjectOptionsPanel';
 import RotateIntroOverlay from './RotateIntroOverlay';
 import { isLandscape, lockLandscape } from '../utils/orientation';
 import ProjectLive from './ProjectLive';
+import WorkflowLoadingOverlay from './WorkflowLoadingOverlay';
 
 interface ProjectShellProps {
   projectId: number;
   active: WorkflowKey;
+  loading?: boolean;
+  loadingLabel?: string;
   children: ReactNode;
 }
 
@@ -21,7 +24,7 @@ interface ProjectShellProps {
  * - The persistent navbar is mounted once by the project stack above this
  *   content, so the page starts directly below the bar.
  */
-export default function ProjectShell({ projectId, children }: ProjectShellProps) {
+export default function ProjectShell({ projectId, loading = false, loadingLabel, children }: ProjectShellProps) {
   const isFocused = useIsFocused();
   const [intro, setIntro] = useState(false);
 
@@ -53,6 +56,7 @@ export default function ProjectShell({ projectId, children }: ProjectShellProps)
           <ProjectLive projectId={projectId} focused={isFocused} />
         </View>
         {children}
+        <WorkflowLoadingOverlay visible={loading} label={loadingLabel} />
       </View>
 
       {intro ? <RotateIntroOverlay onFinished={() => setIntro(false)} /> : null}

@@ -21,13 +21,12 @@ import { fetchArticles } from '../../store/kbSlice';
 import { complianceApi } from '../../api/endpoints';
 import FloorPlanCanvas, { type CanvasPlacement, type CanvasViolation } from '../floorplan/FloorPlanCanvas';
 import { useBlueprint } from '../floorplan/useBlueprint';
+import { fitPlanScale } from '../floorplan/blueprint';
 import EmptyState from '../../components/EmptyState';
 import ProjectShell from '../../components/ProjectShell';
 import AppText from '../../components/AppText';
 import Banner from '../../components/Banner';
 import Card from '../../components/Card';
-import SegmentedControl from '../../components/SegmentedControl';
-import type { ChipOption } from '../../components/FilterChips';
 import {
   IconChart,
   IconChevronDown,
@@ -64,8 +63,6 @@ const PLAN_MIN_HEIGHT = 220;
 const TOOLBAR_HEIGHT = 40;
 
 type BannerState = { tone: 'error' | 'success' | 'info'; message: string } | null;
-type ListTab = 'violations' | 'rules';
-type RuleFilter = 'all' | 'flagged' | 'review' | 'passed';
 
 interface ViolationGroup {
   key: string;
@@ -74,21 +71,7 @@ interface ViolationGroup {
   items: ViolationOut[];
 }
 
-const RULE_FILTERS: ChipOption<RuleFilter>[] = [
-  { value: 'all', label: 'All' },
-  { value: 'flagged', label: 'Flagged' },
-  { value: 'review', label: 'Needs review' },
-  { value: 'passed', label: 'Passed' },
-];
-
 const EMPTY_LIST: never[] = [];
-
-const CHECK_RANK: Record<ComplianceCheckItem['status'], number> = {
-  fail: 0,
-  warn: 1,
-  not_evaluated: 2,
-  pass: 3,
-};
 
 const CATEGORY_COLOR: Record<string, string> = {
   table: '#4FA8E8',
@@ -142,8 +125,6 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
   const [popoverHeight, setPopoverHeight] = useState(150);
   const [review, setReview] = useState<LayoutReview | null>(null);
   const [analysisStale, setAnalysisStale] = useState(false);
-  const [listTab, setListTab] = useState<ListTab>('violations');
-  const [ruleFilter, setRuleFilter] = useState<RuleFilter>('all');
   const [expandedGroupKeys, setExpandedGroupKeys] = useState<string[]>([]);
   const [expandedViolationIds, setExpandedViolationIds] = useState<number[]>([]);
   const [chatOpen, setChatOpen] = useState(false);
@@ -172,7 +153,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
     checkRequest.current += 1; checkPending.current = false; setChecking(false);
     setReview(null); setFocusMode(null); setTraceOn(false); setAnalysisStale(false); setSelectedViolationId(null);
     setReferenceRuleId(null); setReferenceArticleId(null);
-    setListTab('violations'); setRuleFilter('all'); setExpandedGroupKeys([]); setExpandedViolationIds([]);
+    setExpandedGroupKeys([]); setExpandedViolationIds([]);
     setChatOpen(false); setAiQuestion(''); groupsInitialized.current = false;
     return () => { checkRequest.current += 1; checkPending.current = false; };
   }, [projectId]);
@@ -402,14 +383,16 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
 
   const selectedViolation = selectedViolationId != null ? activeViolations.find((v) => v.Vltn_ID === selectedViolationId) ?? null : null;
 
-  const scale = containerWidth > 0 ? Math.min((containerWidth - 32) / venueWidth, planHeight / venueHeight) : 16;
+  const { scale, pad } = containerWidth > 0
+    ? fitPlanScale(containerWidth - 16, planHeight - 8, venueWidth, venueHeight)
+    : { scale: 16, pad: 42 };
 
   // Popover anchoring — the pin tip is at (pad + x·scale) in the SVG; the SVG
   // is centred in the plan canvas box.
-  const svgWidth = venueWidth * scale + 20;
-  const svgHeight = venueHeight * scale + 20;
-  const originX = containerWidth > 0 ? (containerWidth - svgWidth) / 2 + 10 : 10;
-  const originY = (planHeight - svgHeight) / 2 + 10;
+  const svgWidth = venueWidth * scale + 2 * pad;
+  const svgHeight = venueHeight * scale + 2 * pad;
+  const originX = containerWidth > 0 ? (containerWidth - svgWidth) / 2 + pad : pad;
+  const originY = (planHeight - svgHeight) / 2 + pad;
   const popoverWidth = containerWidth > 0 ? Math.min(236, containerWidth - 24) : 236;
   const popoverPos =
     selectedViolation && selectedViolation.Vltn_X != null && selectedViolation.Vltn_Y != null
@@ -519,21 +502,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
     });
   }, [activeViolations, ruleFor]);
 
-  const ruleChecks = useMemo(() => {
-    const checks = summary?.checks ?? [];
-    const filtered = checks.filter((check) => {
-      if (ruleFilter === 'all') return true;
-      if (ruleFilter === 'flagged') return check.status === 'fail';
-      if (ruleFilter === 'review') return check.status === 'warn' || check.status === 'not_evaluated';
-      return check.status === 'pass';
-    });
-    return [...filtered].sort((a, b) => CHECK_RANK[a.status] - CHECK_RANK[b.status]);
-  }, [ruleFilter, summary]);
-
-  const listTabOptions = useMemo<ChipOption<ListTab>[]>(() => [
-    { value: 'violations', label: `Findings (${activeViolations.length})` },
-    { value: 'rules', label: `Rule (${summary?.checks.length ?? 0})` },
-  ], [activeViolations.length, summary?.checks.length]);
+    /* Findings list only — Rule tab removed */
 
   useEffect(() => {
     if (groupsInitialized.current || violationGroups.length === 0) return;
@@ -548,7 +517,6 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
     if (selectedViolationId == null) return undefined;
     const group = violationGroups.find((item) => item.items.some((violation) => violation.Vltn_ID === selectedViolationId));
     if (!group) return undefined;
-    setListTab('violations');
     setExpandedGroupKeys((current) => current.includes(group.key) ? current : [...current, group.key]);
     const timer = setTimeout(() => {
       const row = rowRefs.current[selectedViolationId] as {
@@ -674,7 +642,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
           onLayout={(e) => setContainerWidth(e.nativeEvent.layout.width)}
         >
           {containerWidth > 0 && project ? (
-            <Svg width={venueWidth * scale + 20} height={venueHeight * scale + 20} viewBox={`-10 -10 ${venueWidth * scale + 20} ${venueHeight * scale + 20}`}>
+            <Svg width={svgWidth} height={svgHeight} viewBox={`${-pad} ${-pad} ${svgWidth} ${svgHeight}`}>
               <FloorPlanCanvas
                 boundary={blueprint.boundary}
                 width={venueWidth}
@@ -689,6 +657,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
                 unreachableAt={currentReview?.kind === 'egress' ? describeEgress(currentReview.summary).unreachableAt : null}
                 selectedViolationId={selectedViolationId}
                 showLabels={false}
+                showDimensions
                 onSelectViolation={(id) => setSelectedViolationId(id === selectedViolationId ? null : id)}
                 onPressBackground={() => setSelectedViolationId(null)}
               />
@@ -860,128 +829,78 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
 
   const listNode = (
     <View className="mt-3">
-      <View className="w-full">
-        <SegmentedControl options={listTabOptions} value={listTab} onChange={setListTab} />
+      <View className="flex-row items-center justify-between">
+        <AppText variant="body-semibold" className="text-[13px] text-venflo-text">
+          Findings ({activeViolations.length})
+        </AppText>
       </View>
-      {listTab === 'violations' ? (
-        <View className="mt-2">
-          {activeViolations.length === 0 ? (
-            <EmptyState title="No active violations" body="Everything on record is resolved, or no check has found a breach. Re-check to validate the current layout." />
-          ) : (
-            <View>
-              {violationGroups.map((group) => {
-                const expanded = expandedGroupKeys.includes(group.key);
-                const isCritical = group.severity === 'critical';
-                const accent = isCritical ? '#D33B3B' : '#9A6B00';
-                return (
-                  <View key={group.key} className="mb-2">
-                    <TouchableOpacity
-                      accessibilityRole="button"
-                      accessibilityState={{ expanded }}
-                      onPress={() => toggleGroup(group.key)}
-                      className={`flex-row items-center gap-2 rounded-lg px-2.5 py-2 ${isCritical ? 'bg-venflo-red-tint' : 'bg-venflo-accent-light'}`}
-                    >
-                      <IconWarning size={13} color={accent} />
-                      <AppText variant="body-semibold" numberOfLines={1} className="min-w-0 flex-1 text-[11.5px]" style={{ color: accent }}>
-                        {group.ruleTitle}
-                      </AppText>
-                      <View className="min-w-[20px] items-center rounded-full bg-white/70 px-1.5 py-0.5">
-                        <AppText variant="mono" className="text-[9px]" style={{ color: accent }}>{group.items.length}</AppText>
-                      </View>
-                      {expanded ? <IconChevronDown size={14} color={accent} /> : <IconChevronRight size={14} color={accent} />}
-                    </TouchableOpacity>
-                    {expanded ? (
-                      <View className="mt-1 gap-1.5">
-                        {group.items.map((violation) => {
-                          const selected = violation.Vltn_ID === selectedViolationId;
-                          const messageExpanded = expandedViolationIds.includes(violation.Vltn_ID);
-                          return (
-                            <View
-                              key={violation.Vltn_ID}
-                              ref={(node) => { rowRefs.current[violation.Vltn_ID] = node; }}
-                              style={selected ? { borderColor: '#1A2B6D' } : undefined}
-                              className={`rounded-lg border bg-white p-2.5 ${selected ? 'border-venflo-blue' : 'border-venflo-border'}`}
-                            >
-                              <Pressable onPress={() => toggleViolation(violation.Vltn_ID)} accessibilityRole="button" accessibilityState={{ expanded: messageExpanded }}>
-                                <AppText tone="soft" numberOfLines={messageExpanded ? undefined : 2} className="text-[11.5px] leading-relaxed">
-                                  {violation.Vltn_Description}
-                                </AppText>
-                              </Pressable>
-                              <View className="mt-2 flex-row items-center gap-4">
-                                <TouchableOpacity onPress={() => setSelectedViolationId(violation.Vltn_ID)} accessibilityRole="link">
-                                  <AppText variant="body-bold" tone="blue" className="text-[11px]">View on plan</AppText>
-                                </TouchableOpacity>
-                                {violation.Frcode_ID != null && (
-                                  <TouchableOpacity onPress={() => openRule(violation.Frcode_ID as number)} accessibilityRole="link">
-                                    <AppText variant="body-bold" tone="blue" className="text-[11px]">See Reference</AppText>
-                                  </TouchableOpacity>
-                                )}
-                                <TouchableOpacity onPress={() => askAi(violation)} accessibilityRole="link">
-                                  <AppText variant="body-bold" tone="blue" className="text-[11px]">Ask AI</AppText>
-                                </TouchableOpacity>
-                              </View>
-                            </View>
-                          );
-                        })}
-                      </View>
-                    ) : null}
-                  </View>
-                );
-              })}
-            </View>
-          )}
-        </View>
-      ) : (
-        <View className="mt-2">
-          <View className="flex-row gap-1">
-            {RULE_FILTERS.map((option) => {
-              const active = option.value === ruleFilter;
+      <View className="mt-2">
+        {activeViolations.length === 0 ? (
+          <EmptyState title="No active violations" body="Everything on record is resolved, or no check has found a breach. Re-check to validate the current layout." />
+        ) : (
+          <View>
+            {violationGroups.map((group) => {
+              const expanded = expandedGroupKeys.includes(group.key);
+              const isCritical = group.severity === 'critical';
+              const accent = isCritical ? '#D33B3B' : '#9A6B00';
               return (
-                <TouchableOpacity
-                  key={option.value}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  onPress={() => setRuleFilter(option.value)}
-                  style={{
-                    flex: 1,
-                    backgroundColor: active ? palette.blue : '#FFFFFF',
-                    borderColor: active ? palette.blue : '#E2E5EE',
-                  }}
-                  className="min-h-[36px] items-center justify-center rounded-full border px-1 py-1"
-                >
-                  <AppText
-                    variant="body-semibold"
-                    numberOfLines={1}
-                    className="text-[9.5px]"
-                    style={{ color: active ? '#FFFFFF' : '#6B7280' }}
+                <View key={group.key} className="mb-2">
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded }}
+                    onPress={() => toggleGroup(group.key)}
+                    className={`flex-row items-center gap-2 rounded-lg px-2.5 py-2 ${isCritical ? 'bg-venflo-red-tint' : 'bg-venflo-accent-light'}`}
                   >
-                    {option.label}
-                  </AppText>
-                </TouchableOpacity>
+                    <IconWarning size={13} color={accent} />
+                    <AppText variant="body-semibold" numberOfLines={1} className="min-w-0 flex-1 text-[11.5px]" style={{ color: accent }}>
+                      {group.ruleTitle}
+                    </AppText>
+                    <View className="min-w-[20px] items-center rounded-full bg-white/70 px-1.5 py-0.5">
+                      <AppText variant="mono" className="text-[9px]" style={{ color: accent }}>{group.items.length}</AppText>
+                    </View>
+                    {expanded ? <IconChevronDown size={14} color={accent} /> : <IconChevronRight size={14} color={accent} />}
+                  </TouchableOpacity>
+                  {expanded ? (
+                    <View className="mt-1 gap-1.5">
+                      {group.items.map((violation) => {
+                        const selected = violation.Vltn_ID === selectedViolationId;
+                        const messageExpanded = expandedViolationIds.includes(violation.Vltn_ID);
+                        return (
+                          <View
+                            key={violation.Vltn_ID}
+                            ref={(node) => { rowRefs.current[violation.Vltn_ID] = node; }}
+                            style={selected ? { borderColor: '#1A2B6D' } : undefined}
+                            className={`rounded-lg border bg-white p-2.5 ${selected ? 'border-venflo-blue' : 'border-venflo-border'}`}
+                          >
+                            <Pressable onPress={() => toggleViolation(violation.Vltn_ID)} accessibilityRole="button" accessibilityState={{ expanded: messageExpanded }}>
+                              <AppText tone="soft" numberOfLines={messageExpanded ? undefined : 2} className="text-[11.5px] leading-relaxed">
+                                {violation.Vltn_Description}
+                              </AppText>
+                            </Pressable>
+                            <View className="mt-2 flex-row items-center gap-4">
+                              <TouchableOpacity onPress={() => setSelectedViolationId(violation.Vltn_ID)} accessibilityRole="link">
+                                <AppText variant="body-bold" tone="blue" className="text-[11px]">View on plan</AppText>
+                              </TouchableOpacity>
+                              {violation.Frcode_ID != null && (
+                                <TouchableOpacity onPress={() => openRule(violation.Frcode_ID as number)} accessibilityRole="link">
+                                  <AppText variant="body-bold" tone="blue" className="text-[11px]">See Reference</AppText>
+                                </TouchableOpacity>
+                              )}
+                              <TouchableOpacity onPress={() => askAi(violation)} accessibilityRole="link">
+                                <AppText variant="body-bold" tone="blue" className="text-[11px]">Ask AI</AppText>
+                              </TouchableOpacity>
+                            </View>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  ) : null}
+                </View>
               );
             })}
           </View>
-          {ruleChecks.length === 0 ? (
-            <AppText tone="soft" className="mt-3 text-[12px]">
-              {summary ? 'No checks match this filter.' : (checking ? 'Running the compliance engine…' : 'Run a re-check to see the rule-by-rule verdict.')}
-            </AppText>
-          ) : (
-            <View className="mt-2">
-              {ruleChecks.map((check) => {
-                const ruleId = typeof check.rule_id === 'number' ? check.rule_id : Number(check.rule_id);
-                const canOpen = Number.isFinite(ruleId) && ruleId > 0;
-                return (
-                  <RuleCheckRow
-                    key={`${check.rule_id}-${check.metric}`}
-                    check={check}
-                    onPress={canOpen ? () => openRule(ruleId) : undefined}
-                  />
-                );
-              })}
-            </View>
-          )}
-        </View>
-      )}
+        )}
+      </View>
     </View>
   );
 

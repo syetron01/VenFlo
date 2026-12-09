@@ -1,7 +1,6 @@
 ﻿import { useEffect, useRef, useState } from 'react';
 import {
   Animated,
-  Image,
   KeyboardAvoidingView,
   PanResponder,
   Platform,
@@ -11,15 +10,12 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NlpQueryCitation } from '../../api/types';
-import AppText from '../../components/AppText';
-import { IconX } from '../../components/icons/Icons';
 import ComplianceChat from './ComplianceChat';
+import FireCodeBotArtwork from './FireCodeBotArtwork';
 
-export const BOT_SIZE = 96;
-export const BOT_MARGIN = 12;
+export const BOT_SIZE = 104;
+export const BOT_MARGIN = 10;
 export const CHAT_PANEL_WIDTH = 360;
-
-const aiFireCodeBot = require('../../../assets/AIfirecodebot.png');
 
 interface FloatingFireCodeBotProps {
   projectId: number;
@@ -42,7 +38,6 @@ export default function FloatingFireCodeBot({
 }: FloatingFireCodeBotProps) {
   const insets = useSafeAreaInsets();
   const [bounds, setBounds] = useState({ width: 0, height: 0 });
-  const [hidden, setHidden] = useState(false);
   const boundsRef = useRef(bounds);
   const insetsRef = useRef(insets);
   boundsRef.current = bounds;
@@ -50,11 +45,15 @@ export default function FloatingFireCodeBot({
 
   const slide = useRef(new Animated.Value(0)).current;
   const pan = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
 
   const panResponder = useRef(
     PanResponder.create({
-      onStartShouldSetPanResponder: () => false,
-      onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dx) > 5 || Math.abs(gesture.dy) > 5,
+      // Capture both taps and drags on the bot so moving anywhere on screen
+      // works seamlessly without a separate close button.
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dx) > 4 || Math.abs(gesture.dy) > 4,
       onPanResponderGrant: () => {
         pan.setOffset({
           x: (pan.x as unknown as { __getValue: () => number }).__getValue(),
@@ -63,8 +62,13 @@ export default function FloatingFireCodeBot({
         pan.setValue({ x: 0, y: 0 });
       },
       onPanResponderMove: Animated.event([null, { dx: pan.x, dy: pan.y }], { useNativeDriver: false }),
-      onPanResponderRelease: () => {
+      onPanResponderRelease: (_, gesture) => {
         pan.flattenOffset();
+        const moved = Math.hypot(gesture.dx, gesture.dy);
+        if (moved < 6) {
+          onOpenRef.current();
+          return;
+        }
         const x = (pan.x as unknown as { __getValue: () => number }).__getValue();
         const y = (pan.y as unknown as { __getValue: () => number }).__getValue();
         const { width, height } = boundsRef.current;
@@ -152,22 +156,10 @@ export default function FloatingFireCodeBot({
         }, panelStyle]}
       >
         <KeyboardAvoidingView
-          style={{ flex: 1, paddingTop: 8, paddingRight: insets.right, paddingBottom: insets.bottom }}
+          style={{ flex: 1, paddingTop: 12, paddingRight: insets.right, paddingBottom: Math.max(insets.bottom, 12) }}
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
-          <View className="flex-row items-center justify-between px-4 pb-2">
-            <AppText variant="body-bold" className="text-[14px]">Fire code conversation</AppText>
-            <Pressable
-              onPress={onClose}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="Close Fire Code assistant"
-              className="h-10 w-10 items-center justify-center rounded-full"
-            >
-              <IconX size={16} color="#6B7280" />
-            </Pressable>
-          </View>
-          <View style={{ flex: 1 }} className="px-4">
+          <View style={{ flex: 1 }} className="px-3.5">
             <ComplianceChat
               projectId={projectId}
               variant="panel"
@@ -175,13 +167,17 @@ export default function FloatingFireCodeBot({
               queuedQuestion={open ? question : ''}
               onQueuedQuestionSent={onQuestionHandled}
               onOpenCitation={onOpenCitation}
+              onClose={onClose}
             />
           </View>
         </KeyboardAvoidingView>
       </Animated.View>
 
-      {!open && !hidden ? (
+      {!open ? (
         <Animated.View
+          accessible
+          accessibilityRole="button"
+          accessibilityLabel="Open Fire Code assistant. Drag to move."
           style={[
             styles.launcher,
             {
@@ -192,28 +188,7 @@ export default function FloatingFireCodeBot({
           ]}
           {...panResponder.panHandlers}
         >
-          <Pressable
-            onPress={onOpen}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Open Fire Code assistant"
-            style={styles.botTap}
-          >
-            <Image
-              source={aiFireCodeBot}
-              resizeMode="contain"
-              style={{ width: BOT_SIZE, height: BOT_SIZE }}
-            />
-          </Pressable>
-          <Pressable
-            onPress={() => setHidden(true)}
-            hitSlop={6}
-            accessibilityRole="button"
-            accessibilityLabel="Hide Fire Code assistant"
-            style={styles.closeButton}
-          >
-            <IconX size={11} color="#FFFFFF" />
-          </Pressable>
+          <FireCodeBotArtwork size={BOT_SIZE} />
         </Animated.View>
       ) : null}
     </View>
@@ -226,20 +201,5 @@ const styles = StyleSheet.create({
     width: BOT_SIZE,
     height: BOT_SIZE,
     zIndex: 30,
-  },
-  botTap: {
-    width: BOT_SIZE,
-    height: BOT_SIZE,
-  },
-  closeButton: {
-    position: 'absolute',
-    right: -4,
-    bottom: -4,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: 'rgba(10,15,40,0.60)',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
 });

@@ -9,10 +9,11 @@
  *
  * All dimensions in props are meters; `scale` is pixels per meter.
  */
-import { Circle, G, Line, Path, Polyline, Rect, Text as SvgText, Defs, ClipPath } from 'react-native-svg';
-import { useId } from 'react';
+import { Circle, G, Image as SvgImage, Line, Path, Polyline, Rect, Text as SvgText, Defs, ClipPath } from 'react-native-svg';
+import { useId, useMemo } from 'react';
 import ArchitectureVenue, { meshPath, type VenueBoundary } from './ArchitectureVenue';
-import { colors, heatColor } from '../../theme/colors';
+import { colors } from '../../theme/colors';
+import { buildSmoothHeatmapUri } from './heatmapImage';
 import AssetArtwork from './AssetArtwork';
 import type { DynamicAssetConfig } from './dynamicAssets';
 import type { Bottleneck, Door, HeatmapData, TravelTrace, Window as VenueWindow, ZoneAnchors } from '../../api/types';
@@ -167,6 +168,7 @@ export default function FloorPlanCanvas({
   const H = height * scale;
   const t = WALL_T * scale;
   const dim1 = 1.2 * scale;
+  const heatmapUri = useMemo(() => buildSmoothHeatmapUri(heatmap), [heatmap]);
 
   const openingsFor = (wall: string) => [
     ...doors.filter((d) => d.wall === wall).map((d) => ({ start: d.position - d.width / 2, end: d.position + d.width / 2 })),
@@ -419,29 +421,20 @@ export default function FloorPlanCanvas({
         );
       })}
 
-      {/* Heatmap overlay drawn ABOVE muted placements (matching web & PDF z-order) */}
-      <G clipPath={boundary?.walkable?`url(#${clipId})`:undefined}>
-        {heatmap?.grid
-          ? heatmap.grid.map((v, i) => {
-              const color = heatColor(heatmap.max > 0 ? v / heatmap.max : 0);
-              if (!color) return null;
-              const cx = i % heatmap.gx;
-              const cy = Math.floor(i / heatmap.gx);
-              return (
-                <Rect
-                  key={`h${i}`}
-                  x={cx * heatmap.cell * scale}
-                  y={cy * heatmap.cell * scale}
-                  width={heatmap.cell * scale}
-                  height={heatmap.cell * scale}
-                  fill={color}
-                  opacity={0.45}
-                />
-              );
-            })
-          : null}
+      {/* Smooth bilinear heatmap overlay drawn ABOVE muted placements (matching web & PDF z-order) */}
+      <G clipPath={boundary?.walkable ? `url(#${clipId})` : undefined}>
+        {heatmapUri && heatmap && heatmap.gx > 0 ? (
+          <SvgImage
+            x={0}
+            y={0}
+            width={heatmap.gx * heatmap.cell * scale}
+            height={Math.ceil(heatmap.grid.length / heatmap.gx) * heatmap.cell * scale}
+            href={{ uri: heatmapUri }}
+            preserveAspectRatio="none"
+          />
+        ) : null}
       </G>
-      {architecture&&<ArchitectureVenue boundary={boundary} scale={scale}/>}
+      {architecture&&<ArchitectureVenue boundary={boundary} scale={scale} dimensions={showDimensions}/>}
 
       {/* Egress travel trace (fr5) — drawn above placements so the route stays visible */}
       {travelTrace && travelTrace.path.length > 1 ? (
@@ -477,7 +470,7 @@ export default function FloorPlanCanvas({
 
       {/* Crowd agents — two prebuilt paths keep playback to two node updates */}
       {crowdPath ? <Path d={crowdPath} fill="#1E8E5A" opacity={0.9} /> : null}
-      {crowdPathNear ? <Path d={crowdPathNear} fill="#1A2B6D" opacity={0.9} /> : null}
+      {crowdPathNear ? <Path d={crowdPathNear} fill="#1E8E5A" opacity={0.9} /> : null}
 
       {/* Simulation zone anchors */}
       {zoneAnchors

@@ -15,7 +15,7 @@ export function meshPath(mesh?:FloorMesh):string {
   const polygons=mesh?.type==='Polygon'?[mesh.coordinates as number[][][]]:mesh?.type==='MultiPolygon'?mesh.coordinates as number[][][][]:[];
   return polygons.flatMap(poly=>poly.map(ring=>`M ${ring.map(p=>p.join(' ')).join(' L ')} Z`)).join(' ');
 }
-export default function ArchitectureVenue({boundary,scale,background=false}:{boundary?:VenueBoundary|null;scale:number;background?:boolean}) {
+export default function ArchitectureVenue({boundary,scale,background=false,dimensions=false}:{boundary?:VenueBoundary|null;scale:number;background?:boolean;dimensions?:boolean}) {
   const a=boundary?.architecture;if(!a)return null;
   const fills:Record<string,string>={event:'#F8FAFD',corridor:'#F0F4F8',foyer:'#F1F6FA',support:'#EEEEF0',outdoor:'#F4F4F1'};
   return <G scale={scale}>
@@ -32,6 +32,12 @@ export default function ArchitectureVenue({boundary,scale,background=false}:{bou
         }))}</G>;
       })}
       {a.spaces.map(s=><G key={s.id}><Text x={s.label_point[0]} y={s.label_point[1]-.1} fontSize={Math.max(.18,10/scale)} fontWeight="bold" fill="#334859" textAnchor="middle">{s.name}</Text><Text x={s.label_point[0]} y={s.label_point[1]+.3} fontSize={Math.max(.13,8/scale)} fill="#6E7C8C" textAnchor="middle">{s.area.toFixed(1)} m²{!s.active||s.use==='outdoor'?' · excluded':''}</Text></G>)}
+      {dimensions && a.dimensions?.length ? a.dimensions.map((d,i)=>(
+        <G key={`dim-${i}`}>
+          <Line x1={d.start[0]} y1={d.start[1]} x2={d.end[0]} y2={d.end[1]} stroke="#8693A5" strokeWidth={0.015} />
+          <Text x={(d.start[0]+d.end[0])/2} y={(d.start[1]+d.end[1])/2-0.15} fontSize={Math.max(0.16,10/scale)} fill="#637285" textAnchor="middle">{d.text}</Text>
+        </G>
+      )) : null}
     </>}
   </G>;
 }

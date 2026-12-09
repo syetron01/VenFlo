@@ -73,7 +73,7 @@ from app.simulation.engine import (
     ACTIVITY_ZONES, SCENARIO_BUCKETS,
     _centers_dist2, _door_inside_point, _empty_result, _grid_spawn, _jitter_around,
     _nearest_exit, _obb_corners, _patience_factor, _primary_zone, _seat_ring,
-    _zone_payload, assign_nearest, booth_sequence, build_zone_cell_map, holding_positions,
+    _zone_payload, assign_nearest, booth_sequence, build_zone_cell_map, choose_queue, holding_positions,
     normalize_distribution, phase_buckets, placement_behavior, resolve_scenario,
     resolve_zone_anchors, seat_order, zone_share_payload,
 )
@@ -826,9 +826,9 @@ def _simulate(inputs, config):
     if scenario == "Arrival & Settling":
         # Attendees stream in through the entrance on the builtin stagger
         # (occupant i activates at tick int(i * 1.2), engine.py `pending`) and
-        # walk to the nearest registration desk's line (survey Q7/Q9/Q15).
-        # When the line is full they wait at a dispersed holding spot around
-        # the desk and retry as slots free; served and balked attendees walk
+        # walk to the shortest check-in line (nearest desk on a tie; survey
+        # Q7/Q9/Q15). When the line is full they wait at a dispersed holding
+        # spot around that same desk and retry as slots free; served and balked attendees walk
         # to their own chair or separate standing destination. No check-in asset in
         # the layout (`sources["registration"] == "fallback"`): nobody queues
         # — guests walk directly to their assigned seat or standing spot.
@@ -905,27 +905,31 @@ def _simulate(inputs, config):
                 queues.append({"stage": qid, "slots": q_slots, "post": post,
                                "post_sid": post_sid, "post_jid": post_jid,
                                "enter_jid": sim.add_journey(enter),
-                               "service": service, "zone": "registration"})
+                               "service": service, "zone": "registration",
+                               "anchor": q_anchor})
 
-            # Deterministic dispersed holding band around the primary desk
-            # (builtin `holding_positions`); every attendee gets its own spot.
-            holding = holding_positions(anchors["registration"], w, h, rects, n, doors=doors,
-                                        walkable=routing_walkable)
-            queue_tails = [q["slots"][0] for q in queues]
+            # Every desk owns its dispersed holding band. An attendee waiting
+            # for queue 2 must wait beside desk 2, not walk to the primary desk
+            # first and then cross back when a slot frees.
+            for q in queues:
+                q["holding"] = holding_positions(
+                    q["anchor"], w, h, rects, n, doors=doors, walkable=routing_walkable)
+            assigned = [0] * len(queues)
 
             for i in range(n):
-                hold_pt = _project(holding[i], routing_walkable, holes, w, h)
-                hold_sid = sim.add_waypoint_stage(hold_pt, ZONE_RADIUS)
-                hold_jid = sim.add_journey(jps.JourneyDescription([hold_sid]))
                 seat = seat_for(i)
                 destination = destination_for(i)
                 if destination is None:
                     arrival_plans.append(None)
                     continue
-                # nearest-queue assignment from the spawn point, exactly as
-                # the builtin does at activation
-                qi = assign_nearest(stream_positions[i % len(stream_positions)], queue_tails)
+                # Balanced nearest-tail assignment from the spawn point,
+                # exactly as the builtin does at activation.
+                qi = choose_queue(stream_positions[i % len(stream_positions)], queues, assigned)
+                assigned[qi] += 1
                 q = queues[qi]
+                hold_pt = _project(q["holding"][i], routing_walkable, holes, w, h)
+                hold_sid = sim.add_waypoint_stage(hold_pt, ZONE_RADIUS)
+                hold_jid = sim.add_journey(jps.JourneyDescription([hold_sid]))
                 if seat is None:
                     post_sid = sim.add_waypoint_stage(destination, STANDING_RADIUS)
                     enter = jps.JourneyDescription([q["stage"], post_sid])

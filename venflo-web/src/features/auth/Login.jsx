@@ -158,7 +158,7 @@ export default function Login() {
       await dispatch(verify2FA({ code })).unwrap();
       navigate('/admin', { replace: true });
     } catch (err) {
-      throw typeof err === 'string' ? err : 'That code is incorrect or has expired.';
+      throw typeof err === 'string' ? err : err?.message || 'That code is incorrect or has expired.';
     }
   };
 
@@ -289,8 +289,16 @@ export default function Login() {
       </form>
 
       {is2FARequired && currentUser && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/45 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-xl rounded-[24px] bg-white shadow-[0_30px_80px_-24px_rgba(2,6,18,0.55)]">
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto p-4 backdrop-blur-sm"
+          style={{ background: 'rgba(14,23,64,0.55)' }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Two-Factor Verification"
+            className="w-full max-w-[440px] overflow-hidden rounded-[22px] bg-white shadow-[0_30px_80px_-24px_rgba(2,6,18,0.55)]"
+          >
             <AdminTwoFactor
               challenge
               signIn

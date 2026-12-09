@@ -106,6 +106,24 @@ it('requires clock 2FA after Firebase sign-in for admin accounts', async () => {
   expect(sessionStorage.getItem('venflo_auth_mode')).toBe('session');
 });
 
+it('keeps the 2FA modal open and displays the error when /auth/2fa/verify returns 401', async () => {
+  firebaseMocks.firebaseSignIn.mockResolvedValue({ idToken: 'admin-fb-tok', user: { uid: 'firebase-uid-admin' } });
+  authApi.login.mockResolvedValue({ requires_2fa: true, challenge_token: 'chal-fb', user: admin });
+  authApi.verify2FA.mockRejectedValue(new Error('That code is incorrect or has expired.'));
+
+  mount('/login');
+  fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'admin@venflo.com' } });
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'VenFloAdmin!2026' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Log in', exact: true }));
+
+  expect(await screen.findByRole('heading', { name: 'Verify your identity' })).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Verification code'), { target: { value: '111111' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Verify and continue' }));
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('That code is incorrect or has expired.');
+  expect(screen.getByRole('heading', { name: 'Verify your identity' })).toBeInTheDocument();
+});
+
 it('rolls back orphaned Firebase Auth user if backend registration fails', async () => {
   const deleteMock = vi.fn(() => Promise.resolve());
   firebaseMocks.firebaseSignUp.mockResolvedValue({

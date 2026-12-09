@@ -145,7 +145,12 @@ function handleUnauthorized(status, path) {
   // Login endpoints: a 401 is "wrong credentials", not an expired session.
   // Share endpoints: a 401 is "wrong passcode" on a public page, and signing
   // out a responder who has no account would be nonsense.
-  if (path.startsWith('/auth/dev-login') || path.startsWith('/auth/login') || path.startsWith('/auth/register')) return;
+  if (
+    path.startsWith('/auth/dev-login') ||
+    path.startsWith('/auth/login') ||
+    path.startsWith('/auth/register') ||
+    path.startsWith('/auth/2fa/verify')
+  ) return;
   if (path.startsWith('/share/')) return;
   clearToken();
   if (onUnauthorized) onUnauthorized();

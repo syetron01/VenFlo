@@ -461,57 +461,114 @@ export default function AdminTwoFactor({
   }
 
   return (
-    <section id="two-factor" className="admin-two-factor" aria-labelledby={`${id}-title`}>
-      <header className="atf-header">
-        <div className="atf-title-row">
-          <IconShield size={22} />
-          <h2 id={`${id}-title`}>Verify your identity</h2>
+    <section id="two-factor" className="bg-white text-venflo-text" aria-labelledby={`${id}-title`}>
+      <header className="flex items-center justify-between gap-3 border-b border-venflo-border bg-venflo-blue-tint/70 px-6 py-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-white text-venflo-blue shadow-sm border border-venflo-border/60">
+            <IconShield size={20} />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2
+                id={`${id}-title`}
+                className="text-[16px] font-bold text-venflo-blue-dark leading-tight"
+                style={{ fontFamily: "'Space Grotesk', sans-serif" }}
+              >
+                Verify your identity
+              </h2>
+              <span className="rounded-full bg-white border border-venflo-border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-venflo-blue">
+                Authenticator 2FA
+              </span>
+            </div>
+            <p className="text-[11.5px] text-venflo-text-soft mt-0.5 truncate">
+              For {destination}
+            </p>
+          </div>
         </div>
-        <span className="atf-badge">Authenticator 2FA</span>
+        {onCancel && (
+          <button
+            type="button"
+            aria-label="Cancel verification"
+            disabled={busy}
+            onClick={onCancel}
+            className="rounded-lg p-1.5 text-venflo-text-soft hover:bg-white hover:text-venflo-gray-900 transition-colors disabled:opacity-50"
+          >
+            ✕
+          </button>
+        )}
       </header>
 
-      <div className="atf-otp-sent" role="status">
-        <IconCheck size={16} />
-        <p>
-          Open your authenticator app (Google Authenticator, Authy, or Microsoft Authenticator) for <strong>{destination}</strong> and enter the 6-digit verification code.
-        </p>
-      </div>
-
-      <div className="atf-workspace atf-challenge">
-        <div className="atf-content">
-          <form onSubmit={verify} noValidate>
-            <h3>{challenge ? 'Enter the verification code' : 'Check your authenticator app'}</h3>
-            <p>Codes refresh automatically every 30 seconds.</p>
-            <label htmlFor={codeId} className="atf-label">Verification code</label>
-            <input
-              id={codeId}
-              className="atf-input atf-code"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              value={code}
-              onChange={(event) => { setCode(event.target.value.replace(/\D/g, '')); setError(''); }}
-              aria-invalid={Boolean(error)}
-              aria-describedby={`${id}-help${error ? ` ${errorId}` : ''}`}
-              placeholder="••••••"
-            />
-            <p id={`${id}-help`} className="atf-field-help">
-              Enter the current 6-digit code from your authenticator app.
-            </p>
-            {error && <p id={errorId} role="alert" className="atf-error">{error}</p>}
-            <div className="atf-actions">
-              <button className="atf-primary" type="submit" disabled={busy}>
-                {busy ? 'Verifying…' : 'Verify and continue'}
-              </button>
-              {showSignOut && (
-                <button type="button" className="atf-link" onClick={onCancel}>
-                  Sign out
-                </button>
-              )}
-            </div>
-          </form>
+      <form onSubmit={verify} noValidate className="p-6 space-y-4">
+        <div className="flex items-start gap-2.5 rounded-xl border border-venflo-border bg-venflo-blue-tint/45 px-3.5 py-3 text-[12px] leading-relaxed text-venflo-gray-700" role="status">
+          <IconCheck size={16} className="mt-0.5 flex-shrink-0 text-venflo-blue" />
+          <p className="m-0">
+            Open your authenticator app (Google Authenticator, Authy, or Microsoft Authenticator) and enter the current 6-digit code.
+          </p>
         </div>
-      </div>
+
+        <div>
+          <div className="flex items-center justify-between mb-1.5">
+            <label htmlFor={codeId} className="text-[11px] font-bold uppercase tracking-wider text-venflo-text-soft">
+              Verification code
+            </label>
+            <span className="text-[11px] text-venflo-text-soft">Refreshes every 30s</span>
+          </div>
+          <input
+            id={codeId}
+            autoFocus
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
+            value={code}
+            onChange={(event) => { setCode(event.target.value.replace(/\D/g, '')); setError(''); }}
+            aria-invalid={Boolean(error)}
+            aria-describedby={`${id}-help${error ? ` ${errorId}` : ''}`}
+            placeholder="000000"
+            className={`w-full rounded-xl border px-4 py-3 text-center font-mono text-[24px] font-bold tracking-[0.4em] outline-none transition-colors ${
+              error
+                ? 'border-venflo-red bg-venflo-red-tint/50 text-venflo-red focus:border-venflo-red'
+                : 'border-venflo-border bg-white text-venflo-blue-dark focus:border-venflo-blue focus:ring-4 focus:ring-venflo-blue/15'
+            }`}
+          />
+          <p id={`${id}-help`} className="mt-1.5 text-[11px] text-venflo-text-soft">
+            {challenge ? 'Enter the 6-digit verification code to finish signing in.' : 'Check your authenticator app for the current code.'}
+          </p>
+        </div>
+
+        {error && (
+          <div
+            id={errorId}
+            role="alert"
+            className="flex items-start gap-2 rounded-xl border border-venflo-red/30 bg-venflo-red-tint px-3.5 py-2.5 text-[12px] font-semibold text-venflo-red"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" className="mt-0.5 flex-shrink-0" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.8" />
+              <path d="M12 8v5M12 16h.01" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            </svg>
+            <span>{error}</span>
+          </div>
+        )}
+
+        <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2.5 pt-2 border-t border-venflo-border">
+          {(showSignOut || onCancel) && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onCancel}
+              className="rounded-lg border border-venflo-border px-4 py-2.5 text-[12.5px] font-semibold text-venflo-text hover:bg-[#F7F8FC] transition-colors disabled:opacity-50"
+            >
+              {showSignOut ? 'Sign out' : 'Back to login'}
+            </button>
+          )}
+          <button
+            type="submit"
+            disabled={busy}
+            className="flex-1 sm:flex-initial rounded-lg bg-venflo-blue px-6 py-2.5 text-[13px] font-bold text-white hover:bg-venflo-blue-light transition-colors disabled:opacity-50"
+          >
+            {busy ? 'Verifying…' : 'Verify and continue'}
+          </button>
+        </div>
+      </form>
     </section>
   );
 }

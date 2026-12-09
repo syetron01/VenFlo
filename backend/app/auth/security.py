@@ -12,9 +12,13 @@ the database.
 """
 
 from datetime import datetime, timedelta, timezone
+import base64
 import hashlib
 import hmac
 import secrets
+import struct
+import time
+from urllib.parse import quote
 
 from jose import JWTError, jwt
 
@@ -82,6 +86,52 @@ def time_code(moment: datetime) -> str:
 def accepted_time_codes(now: datetime | None = None) -> set[str]:
     now = now or datetime.now(timezone.utc)
     return {time_code(now + timedelta(minutes=offset)) for offset in (-1, 0, 1)}
+
+
+def generate_totp_secret() -> str:
+    """Generate a 160-bit Base32 secret (unpadded) compatible with Google Authenticator / Authy."""
+    return base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
+
+
+def _decode_base32_secret(secret: str) -> bytes:
+    normalized = secret.strip().replace(" ", "").upper()
+    pad = "=" * ((8 - len(normalized) % 8) % 8)
+    return base64.b32decode(normalized + pad, casefold=True)
+
+
+def totp_code(secret: str, for_time: int | None = None, step: int = 30, digits: int = 6) -> str:
+    """Compute an RFC 6238 HMAC-SHA1 TOTP code."""
+    key = _decode_base32_secret(secret)
+    counter = int((time.time() if for_time is None else for_time) // step)
+    msg = struct.pack(">Q", counter)
+    digest = hmac.new(key, msg, hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    code_int = struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF
+    return str(code_int % (10 ** digits)).zfill(digits)
+
+
+def verify_totp(secret: str | None, candidate: str | None, *, window: int = 1, for_time: int | None = None) -> bool:
+    """Verify a 6-digit TOTP code in constant time within +-window 30-second steps."""
+    if not secret or not candidate:
+        return False
+    code = candidate.strip()
+    if len(code) != 6 or not code.isdigit():
+        return False
+    now = int(time.time() if for_time is None else for_time)
+    try:
+        return any(
+            hmac.compare_digest(code, totp_code(secret, for_time=now + offset * 30))
+            for offset in range(-window, window + 1)
+        )
+    except Exception:
+        return False
+
+
+def totp_provisioning_uri(secret: str, email: str, issuer: str = "VenFlo") -> str:
+    """Build an otpauth:// URI for QR code enrollment in Authenticator apps."""
+    label = quote(f"{issuer}:{email}")
+    iss = quote(issuer)
+    return f"otpauth://totp/{label}?secret={secret}&issuer={iss}&algorithm=SHA1&digits=6&period=30"
 
 
 def issue_challenge(user_id: int) -> str:

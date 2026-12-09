@@ -12,6 +12,7 @@ import {
 import { THEMES, applyTheme } from '../../utils/theme';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
 import { changeAdminPassword, validatePasswordChange } from './adminPassword';
+import AdminTwoFactor from './AdminTwoFactor';
 import { toast } from '../../utils/toast';
 
 const CARD_STYLE = {
@@ -222,7 +223,7 @@ export default function AdminProfile() {
                 <div className="flex items-center justify-between gap-2">
                   <dt className="text-venflo-text-soft">Two-factor auth</dt>
                   <dd>
-                    <a href="#admin-account" className="font-semibold text-venflo-blue hover:underline">
+                    <a href="#two-factor" className="font-semibold text-venflo-blue hover:underline">
                       Enabled
                     </a>
                   </dd>
@@ -502,6 +503,9 @@ export default function AdminProfile() {
           </div>
         </div>
       </form>
+
+      {/* Authenticator App (TOTP 2FA) enrollment & reset */}
+      <AdminTwoFactor showPasswordForm={false} />
     </div>
   );
 }

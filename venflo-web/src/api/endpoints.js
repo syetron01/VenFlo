@@ -21,6 +21,14 @@ export const authApi = {
 
   twoFactorInfo: () => apiFetch('/auth/2fa/info'),
 
+  twoFactorStatus: () => apiFetch('/auth/2fa/status'),
+
+  setup2FA: () => apiFetch('/auth/2fa/setup', { method: 'POST' }),
+
+  confirm2FA: (code) => apiFetch('/auth/2fa/confirm', { method: 'POST', body: { code } }),
+
+  disable2FA: (code) => apiFetch('/auth/2fa/disable', { method: 'POST', body: { code } }),
+
   changeAdminPassword: (data) =>
     apiFetch('/auth/admin/change-password', { method: 'POST', body: data }),
 

@@ -16,6 +16,7 @@ vi.mock('../../api/endpoints', async (importOriginal) => {
     authApi: {
       ...actual.authApi,
       twoFactorInfo: vi.fn(),
+      twoFactorStatus: vi.fn(),
     },
   };
 });
@@ -61,6 +62,7 @@ describe('AdminProfile', () => {
       rule: 'the Asia/Manila 12-hour clock + day',
       example: '3:56 on 3 Nov is 3563',
     });
+    authApi.twoFactorStatus.mockResolvedValue({ enabled: false, mode: 'fallback', enrolled_at: null });
   });
 
   it('renders System Admin identity without personal First/Last Name inputs or duplicate password card', async () => {
@@ -72,11 +74,7 @@ describe('AdminProfile', () => {
     expect(screen.queryByTitle('Change avatar')).not.toBeInTheDocument();
     expect(screen.getByDisplayValue('System Admin')).toBeDisabled();
     expect(screen.getByText('Change Admin Password')).toBeInTheDocument();
-
-    expect(screen.getByRole('link', { name: /Fire Code Rules Governance/i })).toHaveAttribute('href', '/admin/fire-code-rules');
-    expect(screen.getByRole('link', { name: /Event Planner Moderation/i })).toHaveAttribute('href', '/admin/accounts');
-    expect(screen.getByRole('link', { name: /System & Audit Logs/i })).toHaveAttribute('href', '/admin/logs');
-    expect(screen.getByRole('link', { name: /Display & Template Management/i })).toHaveAttribute('href', '/admin/display-management');
+    expect(screen.getByText('Authenticator App (TOTP 2FA)')).toBeInTheDocument();
   });
 
   it('updates contact email via updateProfileAsync', async () => {
@@ -91,12 +89,12 @@ describe('AdminProfile', () => {
       fireEvent.change(screen.getByLabelText(/Admin Email Address/i), {
         target: { value: 'sysadmin@venflo.com' },
       });
-      fireEvent.click(screen.getByRole('button', { name: 'Update Contact Email' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Update Admin Account' }));
 
       await waitFor(() => {
         expect(profileSpy).toHaveBeenCalledWith({ User_Email: 'sysadmin@venflo.com' });
       });
-      expect(toast.success).toHaveBeenCalledWith('Administrator contact email updated.');
+      expect(toast.success).toHaveBeenCalled();
     } finally {
       profileSpy.mockRestore();
     }

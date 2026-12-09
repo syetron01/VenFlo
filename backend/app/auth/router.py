@@ -24,8 +24,9 @@ from app.auth.middleware import (
     verify_firebase_token,
 )
 from app.auth.security import (
-    accepted_time_codes, hash_admin_password, issue_challenge, issue_session,
-    password_matches, read_challenge,
+    accepted_time_codes, generate_totp_secret, hash_admin_password,
+    issue_challenge, issue_session, password_matches, read_challenge,
+    totp_provisioning_uri, verify_totp,
 )
 from app.auth.throttle import auth_throttle, block_status_throttle
 from app.config import settings
@@ -385,7 +386,14 @@ async def verify_time_code(
     ip = client_ip_from_request(request) or "unknown"
     auth_throttle.check("admin-2fa-ip", ip)
     auth_throttle.check("admin-2fa-user", str(user.User_ID))
-    if body.code.strip() not in accepted_time_codes():
+    prefs = parse_json(user.User_Preferences)
+    totp_secret = prefs.get("admin_totp_secret")
+    code_valid = (
+        verify_totp(totp_secret, body.code)
+        if totp_secret
+        else body.code.strip() in accepted_time_codes()
+    )
+    if not code_valid:
         auth_throttle.record_failure("admin-2fa-ip", ip)
         auth_throttle.record_failure("admin-2fa-user", str(user.User_ID))
         write_log(
@@ -423,6 +431,108 @@ async def two_factor_info(current_user: User = Depends(require_admin)):
         "rule": "hour + minutes + day, 12-hour clock without AM/PM",
         "example": "3:56 on Nov 3 is 3563",
     }
+
+
+class TwoFACodeBody(BaseModel):
+    code: str
+
+
+@router.get("/2fa/status")
+async def two_factor_status(current_user: User = Depends(require_admin)):
+    """Return whether RFC 6238 Authenticator TOTP is enrolled for System Admin."""
+    prefs = parse_json(current_user.User_Preferences)
+    enrolled = bool(prefs.get("admin_totp_secret"))
+    return {
+        "enabled": enrolled,
+        "mode": "totp" if enrolled else "fallback",
+        "enrolled_at": prefs.get("admin_totp_enrolled_at") if enrolled else None,
+    }
+
+
+@router.post("/2fa/setup")
+async def setup_totp_2fa(
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Generate a pending TOTP secret & otpauth URI for QR enrollment."""
+    secret = generate_totp_secret()
+    prefs = dict(parse_json(current_user.User_Preferences))
+    prefs["admin_totp_pending_secret"] = secret
+    current_user.User_Preferences = prefs
+    await db.commit()
+    return {
+        "secret": secret,
+        "otpauth_uri": totp_provisioning_uri(secret, current_user.User_Email, issuer="VenFlo"),
+    }
+
+
+@router.post("/2fa/confirm")
+async def confirm_totp_2fa(
+    body: TwoFACodeBody,
+    request: Request,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Verify the first 6-digit Authenticator code and enforce TOTP 2FA on admin sign-in."""
+    prefs = dict(parse_json(current_user.User_Preferences))
+    pending = prefs.get("admin_totp_pending_secret")
+    if not pending:
+        raise HTTPException(status_code=400, detail="Start authenticator setup first.")
+    if not verify_totp(pending, body.code):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid 6-digit authenticator code. Check your app and try again.",
+        )
+
+    enrolled_at = datetime.now(timezone.utc).isoformat()
+    prefs["admin_totp_secret"] = pending
+    prefs.pop("admin_totp_pending_secret", None)
+    prefs["admin_totp_enrolled_at"] = enrolled_at
+    current_user.User_Preferences = prefs
+    current_user.User_2FAEnabled = True
+    write_log(
+        db,
+        severity="warning",
+        module="Security",
+        event="Authenticator 2FA enabled for System Admin",
+        source=current_user.User_ID,
+        subject=current_user.User_ID,
+        ip=client_ip_from_request(request),
+    )
+    await db.commit()
+    return {"enabled": True, "mode": "totp", "enrolled_at": enrolled_at}
+
+
+@router.post("/2fa/disable")
+async def disable_totp_2fa(
+    body: TwoFACodeBody,
+    request: Request,
+    current_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Reset enrolled Authenticator 2FA after confirming the current 6-digit code."""
+    prefs = dict(parse_json(current_user.User_Preferences))
+    secret = prefs.get("admin_totp_secret")
+    if not secret:
+        raise HTTPException(status_code=400, detail="Authenticator 2FA is not currently enrolled.")
+    if not verify_totp(secret, body.code):
+        raise HTTPException(status_code=401, detail="Invalid 6-digit authenticator code.")
+
+    prefs.pop("admin_totp_secret", None)
+    prefs.pop("admin_totp_pending_secret", None)
+    prefs.pop("admin_totp_enrolled_at", None)
+    current_user.User_Preferences = prefs
+    write_log(
+        db,
+        severity="warning",
+        module="Security",
+        event="Authenticator 2FA reset for System Admin",
+        source=current_user.User_ID,
+        subject=current_user.User_ID,
+        ip=client_ip_from_request(request),
+    )
+    await db.commit()
+    return {"enabled": False, "mode": "fallback", "enrolled_at": None}
 
 
 class AdminPasswordChangeBody(BaseModel):
@@ -643,6 +753,8 @@ def parse_json(value, default=None):
 def _public_preferences(raw) -> dict:
     prefs = dict(parse_json(raw))
     prefs.pop("admin_password_hash", None)
+    prefs.pop("admin_totp_secret", None)
+    prefs.pop("admin_totp_pending_secret", None)
     return prefs
 
 

@@ -12,16 +12,11 @@ import EmptyState from '../../components/EmptyState';
 import SectionHeader from '../../components/SectionHeader';
 import { IconBookmark, IconExport } from '../../components/icons/Icons';
 import { useTheme } from '../../theme/ThemeProvider';
-import { useLiveCompliance } from './useLiveCompliance';
-import ProjectLive from '../../components/ProjectLive';
-import PrimaryButton from '../../components/PrimaryButton';
-import Banner from '../../components/Banner';
 
 type Props = NativeStackScreenProps<RegulationsStackParamList, 'FireCodeArticle'>;
 
 export default function FireCodeArticleScreen({ route }: Props) {
-  const { articleId, projectId } = route.params;
-  const live = useLiveCompliance(projectId);
+  const { articleId } = route.params;
   const dispatch = useAppDispatch();
   const { palette } = useTheme();
   const tabBarHeight = useBottomTabBarHeight();
@@ -57,27 +52,6 @@ export default function FireCodeArticleScreen({ route }: Props) {
         <AppText variant="display" className="mt-1 text-[21px] leading-[26px] text-venflo-blue-dark">
           {article.FrcA_Title}
         </AppText>
-        {projectId != null && <View
-          className="mt-4 gap-2 rounded-[20px] border border-venflo-border bg-white p-4"
-          style={{
-            shadowColor: '#0F285F',
-            shadowOpacity: 0.05,
-            shadowRadius: 16,
-            shadowOffset: { width: 0, height: 8 },
-            elevation: 2,
-          }}
-        >
-          <AppText variant="body-bold" className="text-[13px] text-venflo-blue-dark">
-            This project's layout check
-          </AppText>
-          <ProjectLive projectId={projectId} focused={live.focused} />
-          <AppText accessibilityLiveRegion="polite" className="text-[11.5px] leading-relaxed text-venflo-text-soft">{live.checking ? 'Checking the latest layout…'
-            : live.error ? 'Check unavailable'
-            : live.summary?.checks.find(check => check.metric === article.FrcA_Metric)?.detail || 'This rule needs site verification.'}</AppText>
-          {live.error ? <Banner tone="error" message={live.error} /> : null}
-          <PrimaryButton label="Recheck layout" busy={live.checking} onPress={live.refresh} />
-        </View>}
-
         <View className="mt-3 flex-row items-center gap-2">
           <View
             style={{ backgroundColor: article.FrcA_Compliance === 'mandatory' ? '#FCEBEB' : '#EEF0F4' }}

@@ -851,11 +851,6 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
                       style={{ backgroundImage: 'linear-gradient(160deg, #eef0fb, #dfe3f7)' }}
                     >
                       <ModeSchematic kind={m.id} />
-                      {m.id === 'assist' && (
-                        <span className="absolute left-[10px] top-[10px] rounded-full bg-[#f2b632] px-2 py-[2px] text-[10px] font-bold text-[#3b2a00]">
-                          Recommended
-                        </span>
-                      )}
                       {locked && (
                         <span className="absolute right-[10px] top-[10px] inline-flex items-center gap-1 rounded-full bg-[#1a237e] px-2 py-[3px] text-[9.5px] font-bold uppercase tracking-[0.06em] text-white shadow-sm">
                           <svg width="9" height="9" viewBox="0 0 24 24" fill="none" aria-hidden="true">

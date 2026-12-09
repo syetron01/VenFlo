@@ -37,7 +37,7 @@ the exception: everyone streams in through the entrance).
 
 | Scenario | Distribution keys | Behavior |
 |---|---|---|
-| `Arrival & Settling` | not consumed (`queue` accepted; empty allowed) | Attendees stream in through the entrance one at a time (0.12 s per attendee — see Engines), walk to the nearest check-in desk's line, queue, and take **their own seat** once served. When a line is full the overflow waits in a **dispersed holding area** around the desks and retries as slots free instead of pressing in. With no check-in asset in the layout, nobody queues: the unseated step aside to the post point and stand it out. |
+| `Arrival & Settling` | not consumed (`queue` accepted; empty allowed) | Attendees stream in through the entrance one at a time (0.12 s per attendee - see Engines), join the shortest check-in line (nearest desk on a tie), and take **their own seat** once served. When a line is full the overflow waits in a **dispersed holding area around the desk it chose** and retries as slots free instead of pressing in. With no check-in asset in the layout, nobody queues: the unseated step aside to the post point and stand it out. |
 | `Circulation & Activity` | `{food, booth, stage, comfort, exit, seated}` | Occupants start seated; each share does exactly one thing. `food` queues at the nearest buffet and returns to its own seat; `booth` tours the exhibition (nearest booth first, then a co-prime stride, holding `dwell_s` at every stop) and returns to its own seat; `stage` gathers at the nearest stage; `comfort` walks to the comfort room; `exit` leaves through the nearest door (a casual leaving, no RSET); `seated` sits the transition out. |
 | `Disperse` | `{exit, stay}` | Casual end-of-event leaving: the `exit` share walks out through the nearest door; `stay` sits it out. No RSET — nothing was evacuated under threat. |
 | `Evacuation` | `{exit, stay}` | The `exit` share evacuates past the nearest door; `stay` sits it out and is reported as `seated_static_count`. Complete evacuation travel time is populated only if all requested occupants exit and the run passes integrity checks. Full RSET is not measured. |
@@ -159,15 +159,16 @@ edits are never overwritten:
 | Stage Platform (Small/Large) | `{"type": "attract", "zone": "stage"}` |
 | Exhibition Booth (3x3m) | `{"type": "dwell", "zone": "booth", "dwell_s": 120}` |
 
-**Multiple assets of a kind split the crowd by nearest assignment.** Each occupant
-is assigned to the nearest anchor *measured from its own origin* (spawn point, or
-seat for booth tours), not to the shortest line — deterministic and explainable,
-accepted v1 behavior. Anchors are in placement order (the router loads placements
-ordered by `AsstP_ID`) and ties keep the earliest index, so a tie anchors on the
-first-placed (lowest placement id) asset. Booth tours start at the nearest booth
-and stride through the hall with a step co-prime to the booth count (7, increased
-until co-prime), so every booth is visited exactly once and consecutive visitors
-spread across the exhibition.
+**Multiple activity assets split the crowd deterministically.** Food, stage and
+booth destinations use the nearest anchor measured from the occupant's origin
+(spawn point, or seat for booth tours), with ties on the earliest placement.
+Registration is load-balanced: each attendee joins the check-in line with the
+fewest already assigned guests, and the nearest tail breaks a tie, so two desks
+share the crowd instead of sending everyone to the first desk. Holding spots are
+per desk, so overflow waits beside the desk it chose. Booth tours start at the
+nearest booth and stride through the hall with a step co-prime to the booth count
+(7, increased until co-prime), so every booth is visited exactly once and
+consecutive visitors spread across the exhibition.
 
 ## Destination resolution (anchors, overrides, provenance)
 
@@ -282,8 +283,9 @@ SFM behavioral parameters:
 
 - **Per-desk queues.** Arrival builds one queue per registration anchor, in
   placement order, each with its own service clock (the asset's `service_s`, or
-  the 10 s survey default for an override/fallback anchor). An attendee picks the
-  nearest queue from where it activates. Circulation builds one queue per food
+  the 10 s survey default for an override/fallback anchor). An attendee joins
+  the shortest line from where it activates, using the nearest tail only to
+  break a tie. Circulation builds one queue per food
   anchor the same way. When the registration source is `fallback` (no check-in
   asset placed) there is no queue at all — the design says walk straight to
   seats, and the unseated step aside to the post point.
@@ -299,8 +301,8 @@ SFM behavioral parameters:
   entrance door and recycles them; an add-time proximity failure defers that
   attendee deterministically to a later tick.
 - **Dispersed holding area.** Overflow that cannot take a queue slot waits at its
-  own holding spot in a 1.5–4 m band around the primary desk (0.5 m minimum
-  spacing, rings packed nearest-first). When the band is full or blocked the scan
+  own holding spot in a 1.5–4 m band around the desk whose line it is waiting for
+  (0.5 m minimum spacing, rings packed nearest-first). When the band is full or blocked the scan
   continues on a fixed grid over the whole venue; a room too cramped even for the
   grid reuses the packed spots in order rather than crashing the run. A holding
   attendee retries the line once it has settled at its

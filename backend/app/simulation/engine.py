@@ -872,6 +872,27 @@ def assign_nearest(origin, anchors):
     return best_i
 
 
+def choose_queue(origin, queues, assigned):
+    """Assign an occupant to the shortest check-in line, nearest on a tie.
+
+    ``assigned`` is the number of occupants already planned for each queue.
+    The first key balances the desks (so two adjacent desks do not send every
+    guest to the first line); the second key uses the current tail position so
+    a guest still walks to the closer of equally short lines. Deterministic:
+    the final tie keeps the earliest placement.
+    """
+    ox, oy = origin
+    best_i, best_key = 0, None
+    for qi, queue in enumerate(queues):
+        slots = queue["slots"]
+        tail = slots[min(assigned[qi], len(slots) - 1)]
+        d2 = (ox - tail[0]) ** 2 + (oy - tail[1]) ** 2
+        key = (assigned[qi], d2, qi)
+        if best_key is None or key < best_key:
+            best_i, best_key = qi, key
+    return best_i
+
+
 def holding_positions(anchor, w, h, rects, count, doors=None, walkable=None):
     """Deterministic holding spots in a 1.5-4 m band around the queue anchor.
 
@@ -1554,10 +1575,9 @@ def _simulate(inputs, config):
         # geometry and survey-calibrated service clock (survey Q7/Q9/Q15).
         # Attendees stream in through the entrance over the configured
         # arrival period (legacy requests retain their original stagger).
-        # They walk to the nearest desk's
-        # line; when the line is full
-        # they wait at a dispersed holding spot around the first desk and
-        # retry when a slot frees instead of pressing in. Served and balked
+        # They walk to the shortest line (nearest desk on a tie); when the line
+        # is full they wait at a dispersed holding spot around that same desk
+        # and retry when a slot frees instead of pressing in. Served and balked
         # attendees walk to their own seat or separate standing destination.
         # No check-in point in the layout (source fallback): nobody queues -
         # guests walk directly to their seat or standing spot.
@@ -1608,20 +1628,28 @@ def _simulate(inputs, config):
                                "post": (*post, None, "registration"),
                                "service": service, "zone": "registration",
                                "list": [], "head": None})
-            holding = holding_positions(anchors["registration"], w, h, rects, n, doors=doors)
+            # Holding spots belong to each desk, not to the primary desk. A
+            # guest waiting for queue 2 must wait beside desk 2 instead of
+            # walking to desk 1 and then crossing the room when a slot frees.
+            holding_by_queue = [
+                holding_positions(q_anchor, w, h, rects, n, doors=doors)
+                for q_anchor in q_anchors
+            ]
+            assigned = [0] * len(queues)
             for i in range(n):
                 destination = arrival_destination(i)
                 if destination is None:
                     continue
                 tx, ty = _outside_spawn(i)
-                qi = assign_nearest((tx, ty), [q["slots"][0] for q in queues])
+                qi = choose_queue((tx, ty), queues, assigned)
+                assigned[qi] += 1
                 ag = _Agent(tx, ty, [(*queues[qi]["slots"][0], None, "registration")],
                             patience=_patience_factor(i))
                 ag.q_skip_arrival = True
                 ag.strict_arrival = True
                 ag.seat = seat_for(i)
                 ag.post_wp = destination
-                qstate[id(ag)] = {"queue": qi, "hold": holding[i], "target": "tail",
+                qstate[id(ag)] = {"queue": qi, "hold": holding_by_queue[qi][i], "target": "tail",
                                   "joined": False, "served": False, "balked": False}
                 pending.append((release_tick(i, n, config.get("arrival_window_s"), DT,
                                              legacy_arrival=True), ag))

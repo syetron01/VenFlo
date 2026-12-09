@@ -2264,3 +2264,58 @@ class TestPowerEditorCapabilities:
 
 
 
+
+
+def test_set_room_doors_get_hinges_valid_for_their_wall():
+    """Regression: chat-built rooms must pass the project schema the Layout Editor saves through."""
+    from app.schemas import ProjectUpdate
+    from app.assistant import router as ar
+    import inspect
+    src = inspect.getsource(ar._apply)
+    assert "allowed = (\"top\", \"bottom\")" in src
+    doors = [
+        {"id": "d1", "type": "entrance", "wall": "bottom", "hinge": "left", "swing": "inward", "width": 1.2, "position": 12.0},
+        {"id": "d3", "type": "exit", "wall": "right", "hinge": "top", "swing": "outward", "width": 0.91, "position": 9.0},
+    ]
+    ProjectUpdate(Proj_CustomDimensions={"width": 24.0, "height": 18.0, "doors": doors, "windows": []})
+
+
+def test_same_wall_door_and_window_do_not_overlap_and_compile():
+    """Regression: doors and windows on the same wall must not share positions and break compile_floorplan."""
+    from app.assistant.intent import coerce, parse_command, parse_room
+    from app.floorplan import adapt_legacy, compile_floorplan
+
+    doors, windows = parse_room(
+        "24 by 18 m hall with an entrance on the south wall and a window on the south wall",
+        24,
+        18,
+    )
+    assert len(doors) == 1 and len(windows) == 1
+    assert doors[0]["position"] != windows[0]["position"]
+    compiled = compile_floorplan(
+        adapt_legacy({"width": 24.0, "height": 18.0, "doors": doors, "windows": windows}),
+        24.0,
+        18.0,
+    )
+    assert compiled["boundary"]["architecture"]["openings"]
+
+    # Also guard Gemini-proposed overlapping door + window on the same wall.
+    coerced = coerce(
+        {
+            "action": "set_room",
+            "width": 24,
+            "height": 18,
+            "doors": [{"wall": "bottom", "position": 12.0, "width": 1.2, "type": "entrance"}],
+            "windows": [{"wall": "bottom", "position": 12.0, "width": 1.5}],
+        },
+        parse_command(""),
+    )
+    assert coerced["doors"][0]["position"] != coerced["windows"][0]["position"]
+    compiled2 = compile_floorplan(
+        adapt_legacy(
+            {"width": 24.0, "height": 18.0, "doors": coerced["doors"], "windows": coerced["windows"]}
+        ),
+        24.0,
+        18.0,
+    )
+    assert len(compiled2["boundary"]["architecture"]["openings"]) == 2

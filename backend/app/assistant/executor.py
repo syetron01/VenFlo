@@ -1559,9 +1559,18 @@ def _opening_wall_position(wall, opening_w, width, height, existing_on_wall):
     if lo > hi:
         return round(length / 2, 2)
     candidates = [length / 2, length * 0.25, length * 0.75, length * 0.35, length * 0.65]
+    # Also scan along the wall in 0.5m steps if all 5 preset spots are occupied.
+    step = lo
+    while step <= hi + 1e-6:
+        candidates.append(step)
+        step += 0.5
     for pos in candidates:
         pos = max(lo, min(hi, round(pos, 2)))
         if all(abs(pos - float(e.get("position", 0))) >= (opening_w + float(e.get("width", 1.0))) / 2 + 0.5 for e in existing_on_wall):
+            return pos
+    for pos in candidates:
+        pos = max(lo, min(hi, round(pos, 2)))
+        if all(abs(pos - float(e.get("position", 0))) >= (opening_w + float(e.get("width", 1.0))) / 2 + 0.05 for e in existing_on_wall):
             return pos
     return max(lo, min(hi, round(length / 2, 2)))
 

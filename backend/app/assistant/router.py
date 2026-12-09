@@ -1434,8 +1434,21 @@ async def _apply(proj_id, project, ops, inputs, assets, db, commit: bool = True)
             # the new room, and the turn would be unrevertable.
             undo.append({"kind": "restore_room", "custom": dict(stored)})
             custom = dict(stored)
+            # The Layout Editor's `doorOrientation` reads hinge along the wall:
+            # left/right edges swing from a top/bottom jamb, horizontal edges
+            # from a left/right jamb. Normalise here, at the write boundary, so
+            # a chat-built or Gemini-proposed room is stored in the same shape
+            # the editor and the simulation already consume.
+            doors = []
+            for door in op["doors"]:
+                item = dict(door)
+                wall = str(item.get("wall") or "bottom").lower()
+                allowed = ("top", "bottom") if wall in ("left", "right") else ("left", "right")
+                hinge = str(item.get("hinge") or allowed[0]).lower()
+                item["hinge"] = hinge if hinge in allowed else allowed[0]
+                doors.append(item)
             custom.update({"width": op["width"], "height": op["height"],
-                           "doors": op["doors"], "windows": op["windows"]})
+                           "doors": doors, "windows": [dict(w) for w in op["windows"]]})
             project.Proj_CustomDimensions = custom
             continue
 

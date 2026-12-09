@@ -349,6 +349,30 @@ def _opening_count(word):
     return NUMBER_WORDS.get(word, 1)
 
 
+def _space_wall_openings(group, length):
+    """Place a wall's openings evenly without overlapping each other."""
+    n = len(group)
+    placed = []
+    for i, op in enumerate(group):
+        span = length * (i + 1) / (n + 1)
+        low = WALL_MARGIN + op["width"] / 2
+        high = length - WALL_MARGIN - op["width"] / 2
+        pos = span if low > high else min(high, max(low, span))
+        placed.append((op, pos, low, high))
+
+    # Ensure adjacent openings on the same wall never overlap even on short walls.
+    min_gap = 0.05
+    for idx in range(1, len(placed)):
+        prev_op, prev_pos, _, _ = placed[idx - 1]
+        cur_op, cur_pos, low, high = placed[idx]
+        min_pos = prev_pos + (prev_op["width"] + cur_op["width"]) / 2 + min_gap
+        if cur_pos < min_pos:
+            placed[idx] = (cur_op, min(high, max(low, min_pos)), low, high)
+
+    for op, pos, _, _ in placed:
+        op["position"] = round(pos, 2)
+
+
 def _distribute(openings, width, height):
     """Space each wall's openings evenly along it, inside the 0.5 m margin.
 
@@ -361,17 +385,29 @@ def _distribute(openings, width, height):
     for op in openings:
         by_wall.setdefault(op["wall"], []).append(op)
     for wall, group in by_wall.items():
-        length = wall_length(wall, width, height)
-        for i, op in enumerate(group):
-            span = length * (i + 1) / (len(group) + 1)
-            low = WALL_MARGIN + op["width"] / 2
-            high = length - WALL_MARGIN - op["width"] / 2
-            # A leaf wider than the wall it sits on cannot be placed politely;
-            # centring it is the least wrong answer, and the rule engine reports
-            # the geometry as it stands rather than this module hiding it.
-            op["position"] = round(span if low > high else min(high, max(low, span)), 2)
-            out.append(op)
+        _space_wall_openings(group, wall_length(wall, width, height))
+        out.extend(group)
     return out
+
+
+def _resolve_opening_overlaps(doors, windows, width, height):
+    """Separate any doors and windows that overlap on the same wall."""
+    by_wall = {}
+    for op in doors:
+        by_wall.setdefault(op["wall"], []).append(op)
+    for op in windows:
+        by_wall.setdefault(op["wall"], []).append(op)
+    for wall, group in by_wall.items():
+        if len(group) < 2:
+            continue
+        ordered = sorted(group, key=lambda o: float(o.get("position", 0)))
+        has_overlap = any(
+            float(a["position"]) + float(a["width"]) / 2 >= float(b["position"]) - float(b["width"]) / 2 - 0.01
+            for a, b in zip(ordered, ordered[1:])
+        )
+        if has_overlap:
+            _space_wall_openings(ordered, wall_length(wall, width, height))
+    return doors, windows
 
 
 def parse_room(text, width=None, height=None):
@@ -399,8 +435,16 @@ def parse_room(text, width=None, height=None):
         for _ in range(_opening_count(m.group(1))):
             windows.append({"wall": wall, "width": 1.5})
 
-    return (_distribute(doors[:MAX_DOORS], width, height),
-            _distribute(windows[:MAX_DOORS], width, height))
+    doors = doors[:MAX_DOORS]
+    windows = windows[:MAX_DOORS]
+    by_wall = {}
+    for op in doors:
+        by_wall.setdefault(op["wall"], []).append(op)
+    for op in windows:
+        by_wall.setdefault(op["wall"], []).append(op)
+    for wall, group in by_wall.items():
+        _space_wall_openings(group, wall_length(wall, width, height))
+    return doors, windows
 
 
 def _clean(text):
@@ -1246,6 +1290,7 @@ def coerce(candidate, fallback, assets_by_name=None):
                                     f"[{ROOM_MIN_M}, {ROOM_MAX_M}] m")
                 doors = _coerce_openings(candidate.get("doors"), width, height, "doors")
                 windows = _coerce_openings(candidate.get("windows"), width, height, "windows")
+                doors, windows = _resolve_opening_overlaps(doors, windows, width, height)
         except (_Rejected, TypeError, ValueError):
             # Reject the payload whole rather than keeping the parts that
             # happened to pass: a room with its exits dropped is not a smaller

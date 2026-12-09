@@ -6,7 +6,6 @@ import SimulationReadiness from '../flow/SimulationReadiness';
 import SimulationAssetEffects from '../flow/SimulationAssetEffects';
 import SimulationRunLoading from '../flow/SimulationRunLoading';
 import SimulationCalibration from './SimulationCalibration';
-import ArrivalOutcome from '../flow/ArrivalOutcome';
 import { DEFAULT_CALIBRATION, calibrationError, calibrationRequest } from './simulationSettings';
 import AssetFootprint from '../canvas/AssetFootprint';
 import BlueprintVenue from '../canvas/BlueprintVenue';
@@ -1200,7 +1199,6 @@ export default function Simulation() {
               </div>
             </div>
 
-            {run && <ArrivalOutcome counts={run.arrival} />}
             {caveats.length > 0 && (
               <ul className="mt-2.5 pt-2.5 border-t border-venflo-border text-[10.5px] text-venflo-text-soft leading-relaxed list-disc pl-4">
                 {caveats.map((c) => <li key={c}>{c}</li>)}

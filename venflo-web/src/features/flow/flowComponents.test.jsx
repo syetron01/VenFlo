@@ -27,8 +27,7 @@ describe('RunStatsCards', () => {
         settling: 0, waiting_to_enter: 158 },
         integrity: { participantCount: 43, reachDenominator: 201, reachedCount: 43 } }} />);
     expect(screen.getByText('43 of 201 requested people')).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Arrival outcome' })).toHaveTextContent('Waiting to enter158');
-    expect(screen.getByText('Standing at destination')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Arrival outcome' })).toBeNull();
     expect(screen.queryByText('43 of 43 participants')).toBeNull();
   });
   it('never fabricates a passing evacuation from missing metrics', () => {

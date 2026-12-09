@@ -1,6 +1,5 @@
 import { formatSeconds } from './heat';
 import RunReliability from './RunReliability';
-import ArrivalOutcome from './ArrivalOutcome';
 
 export default function RunStatsCards({ report, agentCount = 0, simulation = {} }) {
   if (!report) {
@@ -22,7 +21,6 @@ export default function RunStatsCards({ report, agentCount = 0, simulation = {} 
 
   return (
     <>
-      <ArrivalOutcome counts={simulation.arrival} />
       <div className="border border-venflo-border rounded-lg p-3 flex flex-col gap-[5px] mb-2.5">
         <div className="w-7 h-7 rounded-[7px] bg-venflo-navy-tint flex items-center justify-center mb-0.5">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#1A2B6D" strokeWidth="1.7"/><path d="M12 7v5l3.5 2" stroke="#1A2B6D" strokeWidth="1.7" strokeLinecap="round"/></svg>

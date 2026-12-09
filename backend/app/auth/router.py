@@ -616,13 +616,22 @@ async def update_profile(
     if data.User_LastName is not None and data.User_LastName != current_user.User_LastName:
         current_user.User_LastName = data.User_LastName
         changed.append("last name")
-    if data.User_Email is not None and data.User_Email != current_user.User_Email:
+    if data.User_Email is not None and data.User_Email.strip().lower() != (current_user.User_Email or "").strip().lower():
+        if is_firebase_configured() and current_user.User_Type != "admin":
+            raise HTTPException(
+                status_code=400,
+                detail="Changing your email requires verification. Send a verification link to your new email address first.",
+            )
+        normalized_email = data.User_Email.strip()
         existing = await db.execute(
-            select(User).where(User.User_Email == data.User_Email, User.User_ID != current_user.User_ID)
+            select(User).where(
+                func.lower(User.User_Email) == normalized_email.lower(),
+                User.User_ID != current_user.User_ID,
+            )
         )
         if existing.scalar_one_or_none():
             raise HTTPException(status_code=409, detail="Email already in use")
-        current_user.User_Email = data.User_Email
+        current_user.User_Email = normalized_email
         changed.append("email")
     if data.User_Company is not None and data.User_Company != current_user.User_Company:
         current_user.User_Company = data.User_Company

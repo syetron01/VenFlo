@@ -20,7 +20,7 @@ import anyio
 from fastapi import Depends, HTTPException, status, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import func, select
 from app.models import User
 from app.config import settings
 from app.auth.security import read_session
@@ -223,6 +223,8 @@ async def get_current_user(
         user = result.scalar_one_or_none()
     else:
         firebase_uid: str | None = None
+        decoded_email: str | None = None
+        decoded_email_verified = False
 
         # Outside the try: a production misconfiguration must surface as itself,
         # not be laundered into a misleading "invalid token" 401.
@@ -233,6 +235,9 @@ async def get_current_user(
                 lambda: verify_firebase_token(token, check_revoked=False)
             )
             firebase_uid = decoded.get("uid")
+            raw_email = (decoded.get("email") or "").strip()
+            decoded_email = raw_email or None
+            decoded_email_verified = bool(decoded.get("email_verified"))
         else:
             # Dev mode only (ENV != production, enforced above) — treat the
             # token as the Firebase UID directly.
@@ -243,6 +248,24 @@ async def get_current_user(
 
         result = await db.execute(select(User).where(User.User_FirebaseUID == firebase_uid))
         user = result.scalar_one_or_none()
+
+        # Sync verified Firebase email updates back into PostgreSQL once the
+        # user completes Firebase's verifyBeforeUpdateEmail link.
+        if (
+            user is not None
+            and decoded_email
+            and decoded_email_verified
+            and decoded_email.lower() != (user.User_Email or "").strip().lower()
+        ):
+            conflict = await db.execute(
+                select(User.User_ID).where(
+                    func.lower(User.User_Email) == decoded_email.lower(),
+                    User.User_ID != user.User_ID,
+                )
+            )
+            if conflict.scalar_one_or_none() is None:
+                user.User_Email = decoded_email
+                await db.commit()
 
         # A raw UID is not strong enough for the admin surface. Admins must
         # complete the password + clock-code challenge, which issues the signed

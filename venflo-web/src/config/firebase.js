@@ -13,6 +13,7 @@ import {
   signOut,
   updatePassword,
   updateProfile,
+  verifyBeforeUpdateEmail,
 } from 'firebase/auth';
 
 const firebaseConfig = {
@@ -138,6 +139,35 @@ export async function firebaseChangePassword(currentPassword, newPassword) {
     const credential = EmailAuthProvider.credential(user.email, currentPassword);
     await reauthenticateWithCredential(user, credential);
     await updatePassword(user, newPassword);
+  } catch (err) {
+    const code = err?.code || '';
+    if (
+      code === 'auth/wrong-password' ||
+      code === 'auth/invalid-credential' ||
+      code === 'auth/invalid-login-credentials' ||
+      /INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD/i.test(err?.message || '')
+    ) {
+      throw new Error('Current password is incorrect.');
+    }
+    throw new Error(formatFirebaseAuthError(err));
+  }
+}
+
+export async function firebaseRequestEmailChange(currentPassword, newEmail) {
+  const auth = getFirebaseAuth();
+  if (!auth) throw new Error('Firebase is not configured.');
+  const user = auth.currentUser;
+  if (!user?.email) {
+    throw new Error('Your sign-in session has expired. Please sign out and sign in again.');
+  }
+  const targetEmail = String(newEmail || '').trim();
+  if (!targetEmail || !targetEmail.includes('@')) {
+    throw new Error('Enter a valid email address.');
+  }
+  try {
+    const credential = EmailAuthProvider.credential(user.email, currentPassword);
+    await reauthenticateWithCredential(user, credential);
+    await verifyBeforeUpdateEmail(user, targetEmail);
   } catch (err) {
     const code = err?.code || '';
     if (

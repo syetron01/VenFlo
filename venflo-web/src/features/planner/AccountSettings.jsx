@@ -7,6 +7,7 @@ import Alert from '../../components/Alert';
 import { toast } from '../../utils/toast';
 import { formatDate } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
+import { isFirebaseConfigured, firebaseRequestEmailChange } from '../../config/firebase';
 
 const fieldClass =
   'w-full rounded-lg border border-venflo-border bg-white px-3 py-2.5 text-[13px] text-venflo-gray-900 outline-none transition-colors hover:border-venflo-blue/40 focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/30';
@@ -244,6 +245,12 @@ export default function AccountSettings() {
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
   const [legalDoc, setLegalDoc] = useState(null);
   const [avatarDraft, setAvatarDraft] = useState(avatarId);
+  const [emailChangeOpen, setEmailChangeOpen] = useState(false);
+  const [newEmail, setNewEmail] = useState('');
+  const [emailPassword, setEmailPassword] = useState('');
+  const [emailChangeBusy, setEmailChangeBusy] = useState(false);
+  const [emailChangeError, setEmailChangeError] = useState('');
+  const [emailChangeNotice, setEmailChangeNotice] = useState('');
 
   /* Original values for Discard */
   const origFirstName = currentUser?.User_FirstName || '';
@@ -252,7 +259,12 @@ export default function AccountSettings() {
   const origCompany = currentUser?.User_Company || '';
   const origAvatar = findPlannerAvatar(currentUser?.User_Avatar)?.id || plannerAvatars[0].id;
 
-  const isDirty = firstName !== origFirstName || lastName !== origLastName || email !== origEmail || company !== origCompany || avatarId !== origAvatar;
+  const emailLockedByFirebase = isFirebaseConfigured && currentUser?.User_Type !== 'admin';
+  const isDirty = firstName !== origFirstName
+    || lastName !== origLastName
+    || (!emailLockedByFirebase && email !== origEmail)
+    || company !== origCompany
+    || avatarId !== origAvatar;
 
   const handleDiscard = () => {
     setFirstName(origFirstName);
@@ -268,18 +280,57 @@ export default function AccountSettings() {
     if (saving) return;
     setSaving(true);
     setSaveError('');
-    // Only report success once the server has actually accepted the change.
-    const result = await dispatch(updateProfileAsync({
-      User_FirstName: firstName, User_LastName: lastName,
-      User_Email: email, User_Company: company,
+    const payload = {
+      User_FirstName: firstName,
+      User_LastName: lastName,
+      User_Company: company,
       User_Avatar: avatarId,
-    }));
+    };
+    if (!emailLockedByFirebase) {
+      payload.User_Email = email;
+    }
+    // Only report success once the server has actually accepted the change.
+    const result = await dispatch(updateProfileAsync(payload));
     setSaving(false);
     if (updateProfileAsync.rejected.match(result)) {
       setSaveError(result.payload || 'Could not save your changes.');
       return;
     }
     toast.success('Changes saved successfully.');
+  };
+
+  const handleRequestEmailChange = async (e) => {
+    e.preventDefault();
+    if (emailChangeBusy) return;
+    const trimmed = newEmail.trim();
+    if (!trimmed || !trimmed.includes('@')) {
+      setEmailChangeError('Enter a valid email address.');
+      return;
+    }
+    if (trimmed.toLowerCase() === origEmail.trim().toLowerCase()) {
+      setEmailChangeError('Enter a different email address than your current one.');
+      return;
+    }
+    if (!emailPassword) {
+      setEmailChangeError('Enter your current password to verify this change.');
+      return;
+    }
+    setEmailChangeBusy(true);
+    setEmailChangeError('');
+    try {
+      await firebaseRequestEmailChange(emailPassword, trimmed);
+      setEmailChangeNotice(
+        `Verification link sent to ${trimmed}. Your account email remains ${origEmail} until you open the link and sign in again.`
+      );
+      setEmailChangeOpen(false);
+      setNewEmail('');
+      setEmailPassword('');
+      toast.success(`Verification email sent to ${trimmed}.`);
+    } catch (err) {
+      setEmailChangeError(err?.message || 'Could not send email verification link.');
+    } finally {
+      setEmailChangeBusy(false);
+    }
   };
 
   const openAvatarModal = () => {
@@ -358,10 +409,85 @@ export default function AccountSettings() {
         </div>
         <div className="mt-4 grid grid-cols-2 gap-4">
           <div>
-            <label className="mb-1 block text-[12.5px] font-semibold text-venflo-gray-700">Email</label>
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)}
-              className={fieldClass} />
-            <p className="mt-1 text-[11px] text-venflo-text-soft">Changing your email will require re-verification.</p>
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <label className="block text-[12.5px] font-semibold text-venflo-gray-700">Email</label>
+              {emailLockedByFirebase && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmailChangeOpen((open) => !open);
+                    setEmailChangeError('');
+                  }}
+                  className="text-[11.5px] font-semibold text-venflo-blue hover:underline cursor-pointer"
+                >
+                  {emailChangeOpen ? 'Cancel' : 'Change email'}
+                </button>
+              )}
+            </div>
+            <input
+              type="email"
+              value={emailLockedByFirebase ? origEmail : email}
+              onChange={(e) => setEmail(e.target.value)}
+              readOnly={emailLockedByFirebase}
+              aria-readonly={emailLockedByFirebase || undefined}
+              className={emailLockedByFirebase
+                ? `${fieldClass} bg-venflo-bg/70 text-venflo-text-soft cursor-not-allowed`
+                : fieldClass}
+            />
+            <p className="mt-1 text-[11px] text-venflo-text-soft">
+              {emailLockedByFirebase
+                ? 'Changing your email sends a verification link and updates only after you verify.'
+                : 'Changing your email will require re-verification.'}
+            </p>
+            {emailChangeNotice && (
+              <p role="status" className="mt-2 rounded-lg border border-[#B6EBD0] bg-[#E6F8EF] px-3 py-2 text-[11.5px] font-medium text-[#0E7A45]">
+                {emailChangeNotice}
+              </p>
+            )}
+            {emailLockedByFirebase && emailChangeOpen && (
+              <form onSubmit={handleRequestEmailChange} className="mt-2.5 space-y-2.5 rounded-xl border border-venflo-border bg-venflo-bg/50 p-3">
+                {emailChangeError && (
+                  <p role="alert" className="text-[11.5px] font-medium text-venflo-red">
+                    {emailChangeError}
+                  </p>
+                )}
+                <div>
+                  <label htmlFor="account-new-email" className="mb-1 block text-[11.5px] font-semibold text-venflo-gray-700">
+                    New Email Address
+                  </label>
+                  <input
+                    id="account-new-email"
+                    type="email"
+                    required
+                    value={newEmail}
+                    onChange={(e) => setNewEmail(e.target.value)}
+                    placeholder="new.email@example.com"
+                    className={fieldClass}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="account-email-password" className="mb-1 block text-[11.5px] font-semibold text-venflo-gray-700">
+                    Current Password
+                  </label>
+                  <input
+                    id="account-email-password"
+                    type="password"
+                    required
+                    value={emailPassword}
+                    onChange={(e) => setEmailPassword(e.target.value)}
+                    placeholder="Enter current password"
+                    className={fieldClass}
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={emailChangeBusy}
+                  className="rounded-lg bg-venflo-blue px-3.5 py-2 text-[12px] font-semibold text-white hover:bg-venflo-blue-light disabled:opacity-60 cursor-pointer"
+                >
+                  {emailChangeBusy ? 'Sending verification…' : 'Send verification link'}
+                </button>
+              </form>
+            )}
           </div>
           <div>
             <label className="mb-1 block text-[12.5px] font-semibold text-venflo-gray-700">Company</label>

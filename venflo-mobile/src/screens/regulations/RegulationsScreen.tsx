@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { ActivityIndicator, Alert, FlatList, Linking, Modal, ScrollView, TextInput, TouchableOpacity, View } from 'react-native';
+import { Alert, FlatList, Linking, Modal, ScrollView, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useBottomTabBarHeight } from '@react-navigation/bottom-tabs';
 import * as Sharing from 'expo-sharing';
@@ -30,14 +30,12 @@ import {
   IconChevronUp,
   IconExport,
   IconInfo,
-  IconRefresh,
   IconSearch,
   IconX,
 } from '../../components/icons/Icons';
 import { useTheme } from '../../theme/ThemeProvider';
 import type { FireCodeArticleOut } from '../../api/types';
 import { fetchProjects } from '../../store/projectSlice';
-import ProjectLive from '../../components/ProjectLive';
 import { useLiveCompliance } from './useLiveCompliance';
 
 type Props = NativeStackScreenProps<RegulationsStackParamList, 'RegulationsHome'>;
@@ -53,7 +51,6 @@ const PAGE_BG = '#F3F5FA';
 const TEXT_PRIMARY = '#0F172A';
 const TEXT_SECONDARY = '#475569';
 const BORDER = '#E2E8F0';
-const LIGHT_TEXT = '#DDE3F8';
 const DIVIDER = '#EEF1F6';
 
 const STATUS_STYLE: Record<string, { label: string; bg: string; fg: string }> = {
@@ -547,73 +544,6 @@ export default function RegulationsScreen({ navigation, route }: Props) {
             }}
             ListHeaderComponent={
               <View style={{ gap: 14 }}>
-              <View style={{ backgroundColor: palette.blue, borderRadius: 18, padding: 16, gap: 12 }}>
-                <AppText variant="body-semibold" style={{ fontSize: 16, color: '#FFFFFF' }}>
-                  Check a project against these rules
-                </AppText>
-
-                {projects.length ? (
-                  <AppText
-                    style={{ fontSize: 12.5, lineHeight: 18, color: LIGHT_TEXT }}
-                    numberOfLines={2}
-                  >
-                    Measuring against {selectedProject?.Proj_Name ?? 'the selected project'}.
-                  </AppText>
-                ) : (
-                  <AppText style={{ fontSize: 13, color: LIGHT_TEXT }}>
-                    Create a project to see its layout checks here.
-                  </AppText>
-                )}
-
-                {projectId != null && (
-                  <>
-                    <ProjectLive
-                      projectId={projectId}
-                      focused={live.focused}
-                      color={LIGHT_TEXT}
-                      fontSize={12}
-                      showDot
-                      className="py-0"
-                    />
-                    <AppText accessibilityLiveRegion="polite" style={{ fontSize: 13, lineHeight: 20, color: LIGHT_TEXT }}>
-                      {live.checking
-                        ? 'Checking the latest layout…'
-                        : live.summary
-                          ? 'Preliminary results update when the layout changes. Rules without a measured check need site verification.'
-                          : 'Check this project to see its preliminary results.'}
-                    </AppText>
-                    {live.error ? <Banner tone="error" message={live.error} /> : null}
-                    <TouchableOpacity
-                      onPress={live.refresh}
-                      disabled={live.checking}
-                      accessibilityRole="button"
-                      accessibilityState={{ busy: live.checking, disabled: live.checking }}
-                      style={{
-                        height: 48,
-                        borderRadius: 14,
-                        backgroundColor: '#FFFFFF',
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: 8,
-                        opacity: live.checking ? 0.7 : 1,
-                      }}
-                    >
-                      {live.checking ? (
-                        <ActivityIndicator color={palette.blue} />
-                      ) : (
-                        <>
-                          <IconRefresh size={18} color={palette.blue} />
-                          <AppText variant="body-semibold" style={{ fontSize: 15, color: palette.blue }}>
-                            Recheck layout
-                          </AppText>
-                        </>
-                      )}
-                    </TouchableOpacity>
-                  </>
-                )}
-              </View>
-
               {pinnedArticles.length > 0 ? (
                 <View
                   style={{

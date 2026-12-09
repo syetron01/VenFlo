@@ -851,11 +851,6 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
                       style={{ backgroundImage: 'linear-gradient(160deg, #eef0fb, #dfe3f7)' }}
                     >
                       <ModeSchematic kind={m.id} />
-                      {m.id === 'assist' && (
-                        <span className="absolute left-[10px] top-[10px] rounded-full bg-[#f2b632] px-2 py-[2px] text-[10px] font-bold text-[#3b2a00]">
-                          Recommended
-                        </span>
-                      )}
                       {locked && (
                         <span className="absolute right-[10px] top-[10px] inline-flex items-center gap-1 rounded-full bg-[#1a237e] px-2 py-[3px] text-[9.5px] font-bold uppercase tracking-[0.06em] text-white shadow-sm">
                           <svg width="9" height="9" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -881,28 +876,22 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
                     <div className="flex flex-1 flex-col gap-1 px-4 pb-4 pt-3.5">
                       <span className="text-[14px] font-bold text-[#111a4a]">{m.title}</span>
                       <span className="text-[12px] leading-[1.45] text-[#4b5278]">{m.tagline}</span>
-                      <span className="mt-auto flex items-center justify-between pt-2">
-                        <span className={`inline-flex items-center gap-1 text-[12.5px] font-bold ${locked ? 'text-[#8a6a00]' : 'text-[#1a237e]'}`}>
-                          {locked && (
-                            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                              <rect x="4.5" y="10.5" width="15" height="10" rx="2" stroke="currentColor" strokeWidth="2.4" />
-                              <path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+                      {!locked && (
+                        <span className="mt-auto flex items-center justify-between pt-2">
+                          <span className="inline-flex items-center gap-1 text-[12.5px] font-bold text-[#1a237e]">
+                            {m.cta}
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#eef0fb] text-[#1a237e] transition-colors motion-reduce:transition-none group-hover:bg-[#1a237e] group-hover:text-white group-focus-visible:bg-[#1a237e] group-focus-visible:text-white"
+                          >
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                              <path d="M5 12h13M12 6l6 6-6 6" stroke="currentColor" strokeWidth="2"
+                                    strokeLinecap="round" strokeLinejoin="round" />
                             </svg>
-                          )}
-                          {locked ? 'Premium — upgrade to unlock' : m.cta}
+                          </span>
                         </span>
-                        <span
-                          aria-hidden="true"
-                          className={`flex h-7 w-7 flex-none items-center justify-center rounded-full bg-[#eef0fb] text-[#1a237e] transition-colors motion-reduce:transition-none ${
-                            locked ? '' : 'group-hover:bg-[#1a237e] group-hover:text-white group-focus-visible:bg-[#1a237e] group-focus-visible:text-white'
-                          }`}
-                        >
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                            <path d="M5 12h13M12 6l6 6-6 6" stroke="currentColor" strokeWidth="2"
-                                  strokeLinecap="round" strokeLinejoin="round" />
-                          </svg>
-                        </span>
-                      </span>
+                      )}
                     </div>
                   </button>
                 );

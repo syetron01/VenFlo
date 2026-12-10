@@ -40,6 +40,8 @@ function normalizeViolation(apiViolation) {
     CmpV_Severity: apiViolation.Vltn_Severity,
     CmpV_Message: apiViolation.Vltn_Description,
     CmpV_Resolved: apiViolation.Vltn_ResolvedFlag,
+    CmpV_Fingerprint: apiViolation.Vltn_Fingerprint ?? null,
+    CmpV_Acknowledged: Boolean(apiViolation.Vltn_AcknowledgedFlag),
     CmpV_DetectedAt: apiViolation.Vltn_DetectedAt,
   };
 }
@@ -124,6 +126,17 @@ export const resolveViolationAsync = createAsyncThunk(
   async (violationId, { rejectWithValue }) => {
     try {
       return await complianceApi.resolveViolation(violationId);
+    } catch (err) {
+      return rejectWithValue(err.message);
+    }
+  }
+);
+
+export const acknowledgeViolationAsync = createAsyncThunk(
+  'compliance/acknowledgeViolationAsync',
+  async ({ violationId, acknowledged = true }, { rejectWithValue }) => {
+    try {
+      return await complianceApi.acknowledgeViolation(violationId, acknowledged);
     } catch (err) {
       return rejectWithValue(err.message);
     }
@@ -335,6 +348,18 @@ const complianceSlice = createSlice({
         }
         if (v.Proj_SafetyScore !== undefined && state.checkSummary[v.Proj_ID]) {
           state.checkSummary[v.Proj_ID].score = v.Proj_SafetyScore;
+        }
+      })
+      // acknowledgeViolationAsync
+      .addCase(acknowledgeViolationAsync.fulfilled, (state, action) => {
+        const v = action.payload;
+        const list = state.violations[v.Proj_ID];
+        if (list) {
+          const item = list.find((x) => x.CmpV_ID === v.Vltn_ID);
+          if (item) {
+            item.CmpV_Acknowledged = Boolean(v.Vltn_AcknowledgedFlag);
+            if (v.Vltn_Fingerprint !== undefined) item.CmpV_Fingerprint = v.Vltn_Fingerprint;
+          }
         }
       })
       // runCheckAsync

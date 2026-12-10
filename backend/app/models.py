@@ -109,6 +109,7 @@ class Project(Base):
     Proj_SafetyScore       = Column("Proj_SafetyScore", Float, nullable=True, quote=False)
     Proj_OptimizationScore = Column("Proj_OptimizationScore", Float, nullable=True, quote=False)
     Proj_LastCheckedAt     = Column("Proj_LastCheckedAt", DateTime(timezone=True), nullable=True, quote=False)
+    Proj_AcknowledgedWarnings = Column("Proj_AcknowledgedWarnings", JSONB, nullable=False, default=list, server_default="[]", quote=False)
 
     # Relationships
     owner           = relationship("User", back_populates="projects", foreign_keys=[Owner_ID])
@@ -308,6 +309,8 @@ class ComplianceViolation(Base):
     Vltn_Severity       = Column("Vltn_Severity", String(20), nullable=False, default="warning", quote=False)
     Vltn_Description    = Column("Vltn_Description", Text, nullable=False, quote=False)
     Vltn_ResolvedFlag   = Column("Vltn_ResolvedFlag", Boolean, nullable=False, default=False, quote=False)
+    Vltn_Fingerprint    = Column("Vltn_Fingerprint", String(160), nullable=True, quote=False)
+    Vltn_AcknowledgedFlag = Column("Vltn_AcknowledgedFlag", Boolean, nullable=False, default=False, server_default="false", quote=False)
     Vltn_DetectedAt     = Column("Vltn_DetectedAt", DateTime(timezone=True), server_default=func.now(), quote=False)
     Vltn_Geometry       = Column("Vltn_Geometry", Geometry("POINT", 4326), nullable=True, quote=False)
 

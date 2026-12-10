@@ -16,7 +16,7 @@ import type { ProjectStackParamList } from '../../navigation/types';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { updatePreferencesAsync } from '../../store/authSlice';
 import { fetchAssets, fetchPlacements, fetchProject, fetchVenueTypes } from '../../store/projectSlice';
-import { fetchRules, fetchViolations, resolveViolationAsync, runCheck, setCheckSummary } from '../../store/complianceSlice';
+import { acknowledgeViolationAsync, fetchRules, fetchViolations, runCheck, setCheckSummary } from '../../store/complianceSlice';
 import { fetchArticles } from '../../store/kbSlice';
 import { complianceApi } from '../../api/endpoints';
 import FloorPlanCanvas, { type CanvasPlacement, type CanvasViolation } from '../floorplan/FloorPlanCanvas';
@@ -352,11 +352,13 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
 
   /** Only unresolved breaches are plotted, listed, and counted — like web. */
   const activeViolations = useMemo(() => violations.filter((v) => !v.Vltn_ResolvedFlag), [violations]);
+  const visibleViolations = useMemo(() => activeViolations.filter((v) => !v.Vltn_AcknowledgedFlag), [activeViolations]);
+  const acknowledgedWarnings = useMemo(() => activeViolations.filter((v) => v.Vltn_AcknowledgedFlag && v.Vltn_Severity === 'warning'), [activeViolations]);
 
   const canvasViolations: CanvasViolation[] = useMemo(
     () =>
       activeViolations
-        .filter((v) => v.Vltn_X != null && v.Vltn_Y != null)
+        .filter((v) => (!v.Vltn_AcknowledgedFlag || v.Vltn_ID === selectedViolationId) && v.Vltn_X != null && v.Vltn_Y != null)
         .map((v) => {
           const metric = v.Frcode_ID ? ruleMetricById.get(v.Frcode_ID) ?? null : null;
           return {
@@ -368,7 +370,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
             dimmed: focusMode === 'clearance' && !(metric != null && CLEARANCE_METRICS.has(metric)),
           };
         }),
-    [activeViolations, ruleMetricById, focusMode]
+    [activeViolations, selectedViolationId, ruleMetricById, focusMode]
   );
 
   // The stored project score is a valid reading too: opening Violations must
@@ -406,15 +408,17 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
         })()
       : null;
 
-  const handleResolveViolation = async (violationId: number) => {
+  const handleAcknowledgeViolation = async (violationId: number, acknowledged = true) => {
     setResolvingId(violationId);
     try {
-      await dispatch(resolveViolationAsync(violationId)).unwrap();
-      setReview(null); setTraceOn(false); setFocusMode(null); setAnalysisStale(true);
-      setSelectedViolationId(null);
-      setBanner({ tone: 'success', message: 'Violation marked as resolved.' });
+      await dispatch(acknowledgeViolationAsync({ violationId, acknowledged })).unwrap();
+      if (acknowledged) setSelectedViolationId(null);
+      setBanner({
+        tone: 'info',
+        message: acknowledged ? 'Warning silenced — moved to the bottom of Findings.' : 'Warning restored to active findings.',
+      });
     } catch (err) {
-      setBanner({ tone: 'error', message: typeof err === 'string' ? err : 'Could not resolve the violation.' });
+      setBanner({ tone: 'error', message: typeof err === 'string' ? err : 'Could not update the warning state.' });
     } finally {
       setResolvingId(null);
     }
@@ -484,7 +488,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
 
   const violationGroups = useMemo<ViolationGroup[]>(() => {
     const groups = new Map<string, ViolationGroup>();
-    activeViolations.forEach((violation) => {
+    visibleViolations.forEach((violation) => {
       const rule = violation.Frcode_ID != null ? ruleFor.get(violation.Frcode_ID) : undefined;
       const ruleTitle = rule?.Frcode_Title || 'Rule';
       const key = violation.Frcode_ID != null ? `rule-${violation.Frcode_ID}` : `other-${ruleTitle}`;
@@ -500,7 +504,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
       const severity = (a.severity === 'critical' ? 0 : 1) - (b.severity === 'critical' ? 0 : 1);
       return severity || a.ruleTitle.localeCompare(b.ruleTitle);
     });
-  }, [activeViolations, ruleFor]);
+  }, [visibleViolations, ruleFor]);
 
     /* Findings list only — Rule tab removed */
 
@@ -701,7 +705,7 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
               <View className="flex-row items-center gap-1.5">
                 <IconWarning size={13} color={selectedViolation.Vltn_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} />
                 <AppText variant="body-bold" className="flex-1 text-[12px]" style={{ color: selectedViolation.Vltn_Severity === 'critical' ? '#D33B3B' : '#9A6B00' }}>
-                  {selectedViolation.Vltn_Severity === 'critical' ? 'Critical' : 'Warning'} Violation
+                  {selectedViolation.Vltn_Severity === 'critical' ? 'Critical' : 'Warning'} Violation{selectedViolation.Vltn_AcknowledgedFlag ? ' (Silenced)' : ''}
                 </AppText>
                 <TouchableOpacity onPress={() => setSelectedViolationId(null)} hitSlop={8} accessibilityLabel="Close violation details">
                   <IconX size={13} color="#6B7280" />
@@ -711,19 +715,25 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
               {selectedViolation.Frcode_ID != null && ruleFor.get(selectedViolation.Frcode_ID) ? (
                 <TouchableOpacity onPress={() => openRule(selectedViolation.Frcode_ID as number)} className="mt-2">
                   <AppText variant="body-bold" tone="blue" className="text-[11.5px]">
-                    See Rule ({ruleFor.get(selectedViolation.Frcode_ID)?.Frcode_Section || 'RA 9514'}) â†’
+                    See Rule ({ruleFor.get(selectedViolation.Frcode_ID)?.Frcode_Section || 'RA 9514'}) →
                   </AppText>
                 </TouchableOpacity>
               ) : null}
-              <TouchableOpacity
-                onPress={() => handleResolveViolation(selectedViolation.Vltn_ID)}
-                disabled={resolvingId === selectedViolation.Vltn_ID}
-                className={`mt-2 items-center rounded-md border border-venflo-green/30 bg-venflo-green-tint py-1.5 ${resolvingId === selectedViolation.Vltn_ID ? 'opacity-60' : ''}`}
-              >
-                <AppText variant="body-bold" tone="green" className="text-[11.5px]">
-                  {resolvingId === selectedViolation.Vltn_ID ? 'Resolving…' : 'Mark as Resolved'}
-                </AppText>
-              </TouchableOpacity>
+              {selectedViolation.Vltn_Severity === 'warning' ? (
+                <TouchableOpacity
+                  onPress={() => handleAcknowledgeViolation(selectedViolation.Vltn_ID, !selectedViolation.Vltn_AcknowledgedFlag)}
+                  disabled={resolvingId === selectedViolation.Vltn_ID}
+                  className={`mt-2 items-center rounded-md border border-amber-300 bg-amber-50 py-1.5 ${resolvingId === selectedViolation.Vltn_ID ? 'opacity-60' : ''}`}
+                >
+                  <AppText variant="body-bold" className="text-[11.5px]" style={{ color: '#9A6B00' }}>
+                    {selectedViolation.Vltn_AcknowledgedFlag ? 'Un-silence' : 'Silence'}
+                  </AppText>
+                </TouchableOpacity>
+              ) : (
+                <View className="mt-2 rounded-md bg-venflo-red-tint px-2.5 py-1.5">
+                  <AppText tone="red" className="text-[10.5px]">Fix this in the layout or use Auto-Resolve.</AppText>
+                </View>
+              )}
             </View>
           ) : null}
         </View>
@@ -831,12 +841,17 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
     <View className="mt-3">
       <View className="flex-row items-center justify-between">
         <AppText variant="body-semibold" className="text-[13px] text-venflo-text">
-          Findings ({activeViolations.length})
+          Findings ({visibleViolations.length})
         </AppText>
       </View>
       <View className="mt-2">
-        {activeViolations.length === 0 ? (
-          <EmptyState title="No active violations" body="Everything on record is resolved, or no check has found a breach. Re-check to validate the current layout." />
+        {visibleViolations.length === 0 ? (
+          <EmptyState
+            title={acknowledgedWarnings.length > 0 ? 'No active findings shown' : 'No active violations'}
+            body={acknowledgedWarnings.length > 0
+              ? `${acknowledgedWarnings.length} acknowledged warning${acknowledgedWarnings.length === 1 ? '' : 's'} tracked below.`
+              : 'Everything on record is resolved, or no check has found a breach. Re-check to validate the current layout.'}
+          />
         ) : (
           <View>
             {violationGroups.map((group) => {
@@ -889,6 +904,11 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
                               <TouchableOpacity onPress={() => askAi(violation)} accessibilityRole="link">
                                 <AppText variant="body-bold" tone="blue" className="text-[11px]">Ask AI</AppText>
                               </TouchableOpacity>
+                              {violation.Vltn_Severity === 'warning' && (
+                                <TouchableOpacity onPress={() => handleAcknowledgeViolation(violation.Vltn_ID, true)} accessibilityRole="button">
+                                  <AppText variant="body-bold" className="text-[11px]" style={{ color: '#9A6B00' }}>Silence</AppText>
+                                </TouchableOpacity>
+                              )}
                             </View>
                           </View>
                         );
@@ -901,6 +921,33 @@ export default function ComplianceReportScreen({ route, navigation }: Props) {
           </View>
         )}
       </View>
+      {acknowledgedWarnings.length > 0 && (
+        <View className="mt-3 border-t border-venflo-border pt-3 gap-2">
+          <AppText variant="body-semibold" tone="soft" className="text-[11px] uppercase tracking-wider">
+            Silenced ({acknowledgedWarnings.length})
+          </AppText>
+          {acknowledgedWarnings.map((v) => {
+            const selected = v.Vltn_ID === selectedViolationId;
+            return (
+              <View
+                key={v.Vltn_ID}
+                style={{ opacity: selected ? 0.95 : 0.55, ...(selected ? { borderColor: '#1A2B6D' } : {}) }}
+                className={`rounded-lg border bg-white p-2.5 ${selected ? 'border-venflo-blue' : 'border-venflo-border'}`}
+              >
+                <AppText tone="soft" className="text-[11px] leading-relaxed">{v.Vltn_Description}</AppText>
+                <View className="mt-2 flex-row items-center gap-4">
+                  <TouchableOpacity onPress={() => setSelectedViolationId(v.Vltn_ID)} accessibilityRole="link">
+                    <AppText variant="body-bold" tone="blue" className="text-[11px]">View on plan</AppText>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => handleAcknowledgeViolation(v.Vltn_ID, false)} accessibilityRole="button">
+                    <AppText variant="body-bold" tone="blue" className="text-[11px]">Un-silence</AppText>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            );
+          })}
+        </View>
+      )}
     </View>
   );
 

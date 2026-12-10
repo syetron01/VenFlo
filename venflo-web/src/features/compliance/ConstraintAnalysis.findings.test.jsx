@@ -27,6 +27,7 @@ vi.mock('../../api/endpoints', () => ({
     listViolations: vi.fn().mockResolvedValue({ violations: [] }),
     runCheck: vi.fn(),
     resolveViolation: vi.fn(),
+    acknowledgeViolation: vi.fn(),
     previewAutoResolve: vi.fn(),
     applyAutoResolve: vi.fn(),
     undoAutoResolve: vi.fn(),
@@ -268,5 +269,79 @@ describe('ConstraintAnalysis Findings loading state', () => {
     await waitFor(() => {
       expect(authApi.updatePreferences).toHaveBeenCalledWith({ realTimeAuditor: false });
     });
+  });
+
+  it('silences warnings to the bottom of Findings with reduced opacity, reveals marker on click, and never renders Mark as Resolved', async () => {
+    complianceApi.runCheck.mockResolvedValue({
+      violations: [
+        { Vltn_ID: 1, Proj_ID: 14, Vltn_Severity: 'critical', Vltn_Description: 'Blocked exit door.', Vltn_X: 2, Vltn_Y: 2, Vltn_ResolvedFlag: false, Vltn_AcknowledgedFlag: false },
+        { Vltn_ID: 2, Proj_ID: 14, Vltn_Severity: 'warning', Vltn_Description: 'Stage inside 1.5m buffer.', Vltn_X: 5, Vltn_Y: 5, Vltn_ResolvedFlag: false, Vltn_AcknowledgedFlag: false },
+      ],
+      summary: { score: 80, checks: [] },
+    });
+    complianceApi.acknowledgeViolation
+      .mockResolvedValueOnce({
+        Vltn_ID: 2, Proj_ID: 14, Vltn_Severity: 'warning', Vltn_Description: 'Stage inside 1.5m buffer.',
+        Vltn_X: 5, Vltn_Y: 5, Vltn_ResolvedFlag: false, Vltn_AcknowledgedFlag: true, Vltn_Fingerprint: 'fr3:d1:2',
+      })
+      .mockResolvedValueOnce({
+        Vltn_ID: 2, Proj_ID: 14, Vltn_Severity: 'warning', Vltn_Description: 'Stage inside 1.5m buffer.',
+        Vltn_X: 5, Vltn_Y: 5, Vltn_ResolvedFlag: false, Vltn_AcknowledgedFlag: false, Vltn_Fingerprint: 'fr3:d1:2',
+      });
+
+    const store = configureStore({
+      reducer: {
+        projects: projectReducer,
+        compliance: complianceReducer,
+        assets: assetReducer,
+        auth: () => ({ currentUser: { User_ID: 1, User_Tier: 'pro' } }),
+      },
+      preloadedState: {
+        projects: {
+          projects: [{
+            Proj_ID: 14,
+            Proj_Name: 'Test Hall',
+            Proj_CustomDimensions: { width: 20, height: 15, doors: [], windows: [] },
+          }],
+          placements: { 14: [] },
+        },
+      },
+    });
+
+    const { container } = render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/planner/projects/14/compliance']}>
+          <Routes>
+            <Route path="/planner/projects/:id/compliance" element={<ConstraintAnalysis />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+
+    expect(await screen.findByText('Stage inside 1.5m buffer.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Mark as Resolved/i })).toBeNull();
+    // Only the warning has a "Silence" button (critical cannot be silenced)
+    const silenceButtons = screen.getAllByRole('button', { name: 'Silence' });
+    expect(silenceButtons).toHaveLength(1);
+    expect(container.querySelectorAll('[data-violation-pin]')).toHaveLength(2);
+
+    fireEvent.click(silenceButtons[0]);
+    await waitFor(() => expect(complianceApi.acknowledgeViolation).toHaveBeenCalledWith(2, true));
+
+    // Silenced section appears at the bottom of Findings with reduced opacity, and pin is hidden
+    const silencedSection = await screen.findByTestId('silenced-findings-section');
+    expect(silencedSection).toHaveTextContent('Silenced (1)');
+    expect(silencedSection).toHaveTextContent('Stage inside 1.5m buffer.');
+    expect(silencedSection.querySelector('.opacity-55')).not.toBeNull();
+    expect(container.querySelectorAll('[data-violation-pin]')).toHaveLength(1);
+
+    // Clicking the silenced item in Findings reveals its marker and details popover on the canvas
+    fireEvent.click(silencedSection.querySelector('[data-violation-trigger]'));
+    expect(container.querySelectorAll('[data-violation-pin]')).toHaveLength(2);
+    expect(screen.getByRole('region', { name: 'Violation details' })).toHaveTextContent('Silenced');
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Un-silence' })[0]);
+    await waitFor(() => expect(complianceApi.acknowledgeViolation).toHaveBeenCalledWith(2, false));
+    expect(screen.queryByTestId('silenced-findings-section')).toBeNull();
   });
 });

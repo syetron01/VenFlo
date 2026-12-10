@@ -35,7 +35,7 @@ from app.compliance.space_syntax import analyze_space_syntax
 from app.compliance.custom_rules import BUILTIN_METRICS, CUSTOM_METRIC_KEYS, evaluate_custom_rules
 from app.models import (User, FireCodeRule, ComplianceViolation, Project, VenueType,
                         AssetPlacement, Asset, FireCodeArticle)
-from app.schemas import FireCodeRuleOut, ViolationOut, NlpQueryRequest, NlpQueryResponse
+from app.schemas import FireCodeRuleOut, ViolationOut, AcknowledgeViolationRequest, NlpQueryRequest, NlpQueryResponse
 from app.auth.middleware import get_current_user, require_premium
 from app.occupancy import (OCCUPANCY_CLASSES, normalize_occupancy_class,
                            occupancy_label)
@@ -960,7 +960,7 @@ def _evaluate(proj_id, inputs):
     physical_area = floor.area
     diagonal = _area_diagonal(floor, W, H)
 
-    def emit(rule, severity, x, y, description, frcode_id=None):
+    def emit(rule, severity, x, y, description, frcode_id=None, fingerprint=None):
         violations.append({
             "Proj_ID": proj_id,
             "Frcode_ID": frcode_id if frcode_id is not None else getattr(rule, "Frcode_ID", None),
@@ -969,6 +969,8 @@ def _evaluate(proj_id, inputs):
             "Vltn_Severity": severity,
             "Vltn_Description": description,
             "Vltn_ResolvedFlag": False,
+            "Vltn_Fingerprint": fingerprint,
+            "Vltn_AcknowledgedFlag": False,
         })
 
     def level_of(rule):
@@ -995,18 +997,22 @@ def _evaluate(proj_id, inputs):
             dw = float(door["width"])
             cx, cy = _door_center(door, W, H)
             door_loc = door.get('wall') or 'edge ' + str(int(door.get('edge', 0)) + 1)
+            door_fp = f"fr1:{door.get('id') or door_loc}"
             if dw < statutory_min:
                 critical_fails += 1
                 emit(rule, "critical", cx, cy,
-                     f"Door at {door_loc} clear opening is {dw:.2f}m — below the 0.71m statutory clear width minimum (RA 9514 RIRR 2019 §10.2.5.3 para E.1).")
+                     f"Door at {door_loc} clear opening is {dw:.2f}m — below the 0.71m statutory clear width minimum (RA 9514 RIRR 2019 §10.2.5.3 para E.1).",
+                     fingerprint=door_fp)
             elif dw < recommended_min:
                 advisory_warnings += 1
                 emit(rule, "warning", cx, cy,
-                     f"Door at {door_loc} is {dw:.2f}m wide — meets 0.71m door clear opening minimum (§10.2.5.3 para E.1), but below the {recommended_min}m general means of egress minimum (§10.2.5.2 para F).")
+                     f"Door at {door_loc} is {dw:.2f}m wide — meets 0.71m door clear opening minimum (§10.2.5.3 para E.1), but below the {recommended_min}m general means of egress minimum (§10.2.5.2 para F).",
+                     fingerprint=door_fp)
             elif dw > 1.22:
                 advisory_warnings += 1
                 emit(rule, "warning", cx, cy,
-                     f"Door at {door_loc} is {dw:.2f}m wide — single door leaf exceeds 1.22m statutory maximum; requires verification of multi-leaf configuration (RA 9514 RIRR 2019 §10.2.5.3 para E.2).")
+                     f"Door at {door_loc} is {dw:.2f}m wide — single door leaf exceeds 1.22m statutory maximum; requires verification of multi-leaf configuration (RA 9514 RIRR 2019 §10.2.5.3 para E.2).",
+                     fingerprint=door_fp)
         if critical_fails > 0:
             status = "fail"
             detail = f"{critical_fails} door(s) below statutory 0.71m clear width minimum."
@@ -1089,14 +1095,17 @@ def _evaluate(proj_id, inputs):
                 d = _dist_segment_obb(ax, ay, bx, by,
                                       p["x"], p["y"], p["w"], p["h"],
                                       p.get("rotation") or 0)
+                clr_fp = f"fr3:{door.get('id') or door_loc}:{p.get('id')}"
                 if d < statutory_clear_min:
                     critical_blockages += 1
                     emit(rule, "critical", p["x"] + p["w"] / 2, p["y"] + p["h"] / 2,
-                         f"'{p['label']}' is {d:.2f}m from door at {door_loc} — directly blocks exit door below the {statutory_clear_min:.2f}m statutory exit clearance (RA 9514 RIRR 2019 Div. 2 para 4 / §10.2.5.3 para E.1).")
+                         f"'{p['label']}' is {d:.2f}m from door at {door_loc} — directly blocks exit door below the {statutory_clear_min:.2f}m statutory exit clearance (RA 9514 RIRR 2019 Div. 2 para 4 / §10.2.5.3 para E.1).",
+                         fingerprint=clr_fp)
                 elif d < required:
                     landing_warnings += 1
                     emit(rule, "warning", p["x"] + p["w"] / 2, p["y"] + p["h"] / 2,
-                         f"'{p['label']}' is {d:.2f}m from door at {door_loc} — intrudes into the {required:.2f}m doorway landing/approach clearance (RA 9514 RIRR 2019 §10.2.5.3 para E.3).")
+                         f"'{p['label']}' is {d:.2f}m from door at {door_loc} — intrudes into the {required:.2f}m doorway landing/approach clearance (RA 9514 RIRR 2019 §10.2.5.3 para E.3).",
+                         fingerprint=clr_fp)
         if critical_blockages > 0:
             status = "fail"
             detail = f"{critical_blockages} door(s) physically obstructed."
@@ -1267,7 +1276,8 @@ def _evaluate(proj_id, inputs):
                 wx, wy = _cell_center(worst_idx, gx, cs)
                 emit(rule, "warning", wx, wy,
                      f"Farthest walking distance is {worst:.1f}m — exceeds the {conservative_limit:g}m conservative design benchmark, "
-                     f"but within the 46m unsprinklered statutory limit ({rule.Frcode_Section}). Sprinkler coverage verification required for extended distances.")
+                     f"but within the 46m unsprinklered statutory limit ({rule.Frcode_Section}). Sprinkler coverage verification required for extended distances.",
+                     fingerprint="fr5:benchmark")
             detail = f"Max walking distance {worst:.1f}m"
             if unreachable:
                 detail += f"; {unreachable * cs * cs:.1f} sqm unreachable"
@@ -1462,7 +1472,8 @@ def _evaluate(proj_id, inputs):
             mx = (best_pair[0][0] + best_pair[1][0]) / 2
             my = (best_pair[0][1] + best_pair[1][1]) / 2
             emit(None, "warning", mx, my,
-                 f"Best-separated exits are {best_dist:.1f}m apart (nearest edges) — meets 1/3 diagonal ({required_sep_sprinklered:.1f}m) for sprinklered buildings, but below 1/2 diagonal ({required_sep_unsprinklered:.1f}m) for unsprinklered buildings. Verify approved, supervised automatic sprinkler system under RA 9514 RIRR 2019 §10.2.5.2 para H.4.", None)
+                 f"Best-separated exits are {best_dist:.1f}m apart (nearest edges) — meets 1/3 diagonal ({required_sep_sprinklered:.1f}m) for sprinklered buildings, but below 1/2 diagonal ({required_sep_unsprinklered:.1f}m) for unsprinklered buildings. Verify approved, supervised automatic sprinkler system under RA 9514 RIRR 2019 §10.2.5.2 para H.4.", None,
+                 fingerprint="d2:separation")
             checks.append({"rule_id": "d2", "metric": "Exit_Separation", "title": "Exit Separation",
                            "status": "warn", "detail": f"Nearest-edge separation {best_dist:.1f}m meets sprinklered 1/3 diag ({required_sep_sprinklered:.1f}m); requires verification of sprinkler protection to satisfy 1/2 diag ({required_sep_unsprinklered:.1f}m)."})
         else:
@@ -1515,8 +1526,10 @@ def _evaluate(proj_id, inputs):
                 ov_min, ov_max = max(x1_min, x2_min), min(x1_max, x2_max)
                 pin_x = (ov_min + ov_max) / 2 if ov_max >= ov_min else (x1_min + x1_max + x2_min + x2_max) / 4
                 pin_y = (r1_bottom + r2_top) / 2
+                d3_fp = f"d3:{ry1[0]}:{','.join(str(p.get('id')) for p in row1)}:{','.join(str(p.get('id')) for p in row2)}"[:160]
                 emit(d3_rule, "warning", pin_x, pin_y,
-                     f"Clear aisle accessway between seating rows is {gap:.2f}m — below the {row_min_clear:.3f}m ({int(round(row_min_clear * 1000))} mm) minimum (RA 9514 RIRR 2019 §10.2.8.2 para H.1.a).")
+                     f"Clear aisle accessway between seating rows is {gap:.2f}m — below the {row_min_clear:.3f}m ({int(round(row_min_clear * 1000))} mm) minimum (RA 9514 RIRR 2019 §10.2.8.2 para H.1.a).",
+                     fingerprint=d3_fp)
     checks.append({"rule_id": "d3", "metric": "Seating_Row_Spacing", "title": getattr(d3_rule, "Frcode_Title", "Seating Row Spacing"),
                    "status": "warn" if row_fails else "pass",
                    "detail": f"{row_fails} tight row gap(s) below {int(round(row_min_clear * 1000))} mm" if row_fails else f"Seating row clear accessway meets {int(round(row_min_clear * 1000))} mm minimum."})
@@ -1788,6 +1801,16 @@ async def apply_check_state(proj_id, violations, summary, db):
     """
     await _lock_project(proj_id, db)
     project = await db.get(Project, proj_id)
+    acked_fps = {
+        item.get("fingerprint")
+        for item in (getattr(project, "Proj_AcknowledgedWarnings", None) or [])
+        if isinstance(item, dict) and item.get("fingerprint")
+    } if project is not None else set()
+    for v in violations:
+        if v.get("Vltn_Severity") == "warning" and v.get("Vltn_Fingerprint") and v.get("Vltn_Fingerprint") in acked_fps:
+            v["Vltn_AcknowledgedFlag"] = True
+        else:
+            v["Vltn_AcknowledgedFlag"] = False
     await db.execute(delete(ComplianceViolation).where(ComplianceViolation.Proj_ID == proj_id))
     rows = [ComplianceViolation(**v) for v in violations]
     db.add_all(rows)
@@ -1890,6 +1913,57 @@ async def resolve_violation(
     resp = _violation_to_response(violation)
     resp["Proj_SafetyScore"] = updated_score
     return resp
+
+
+@router.patch("/violations/{violation_id}/acknowledge", response_model=ViolationOut)
+async def acknowledge_violation(
+    violation_id: int,
+    body: AcknowledgeViolationRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Silence or un-silence an advisory warning across re-checks.
+
+    Critical statutory breaches can never be silenced. Acknowledgements are
+    keyed by `Vltn_Fingerprint` on the project so dragging unrelated furniture
+    never brings the same warning back, while escalating to critical auto-unmutes.
+    """
+    result = await db.execute(
+        select(ComplianceViolation)
+        .join(Project, Project.Proj_ID == ComplianceViolation.Proj_ID)
+        .where(
+            ComplianceViolation.Vltn_ID == violation_id,
+            Project.Owner_ID == current_user.User_ID,
+            Project.Proj_DeletedAt.is_(None),
+        )
+    )
+    violation = result.scalar_one_or_none()
+    if not violation:
+        raise HTTPException(status_code=404, detail="Violation not found")
+    if violation.Vltn_Severity == "critical":
+        raise HTTPException(status_code=400, detail="Critical statutory violations cannot be silenced.")
+
+    fp = violation.Vltn_Fingerprint or f"desc:{violation.Frcode_ID}:{violation.Vltn_Description[:80]}"
+    violation.Vltn_Fingerprint = fp
+    violation.Vltn_AcknowledgedFlag = bool(body.acknowledged)
+
+    project = await db.get(Project, violation.Proj_ID)
+    if project is not None:
+        existing = [
+            item for item in (getattr(project, "Proj_AcknowledgedWarnings", None) or [])
+            if isinstance(item, dict) and item.get("fingerprint") != fp
+        ]
+        if body.acknowledged:
+            existing.append({
+                "fingerprint": fp,
+                "acknowledged_at": datetime.now(timezone.utc).isoformat(),
+                "description": violation.Vltn_Description,
+            })
+        project.Proj_AcknowledgedWarnings = existing
+
+    await db.commit()
+    await db.refresh(violation)
+    return _violation_to_response(violation)
 
 
 # ========================================================================
@@ -3004,5 +3078,7 @@ def _violation_to_response(v: ComplianceViolation) -> dict:
         "Vltn_Severity": v.Vltn_Severity,
         "Vltn_Description": v.Vltn_Description,
         "Vltn_ResolvedFlag": v.Vltn_ResolvedFlag,
+        "Vltn_Fingerprint": getattr(v, "Vltn_Fingerprint", None),
+        "Vltn_AcknowledgedFlag": bool(getattr(v, "Vltn_AcknowledgedFlag", False)),
         "Vltn_DetectedAt": v.Vltn_DetectedAt.isoformat() if v.Vltn_DetectedAt else None,
     }

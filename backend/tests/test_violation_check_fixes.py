@@ -280,3 +280,88 @@ def test_dynamic_assets_evaluated_for_exit_clearance_aisle_and_travel():
 
     actions, _stuck, _work = _plan_moves(inputs["placements"], inputs["doors"], 20.0, 15.0, 1.12, 1.5)
     assert len(actions) >= 1
+
+
+def test_acknowledge_warning_persists_across_recheck_and_unmutes_on_critical():
+    """Silenced warnings stay acknowledged across re-checks, auto-unmute on critical, and stay in PDF."""
+    import asyncio
+    from types import SimpleNamespace
+    import pytest
+    from fastapi import HTTPException
+    from app.compliance import router as cr
+    from app.schemas import AcknowledgeViolationRequest
+
+    # 1. Warning placement at 1.00 m from door (>= 0.71m, < 1.50m) -> fr3 warning with stable fingerprint
+    warn_inputs = _base_inputs(
+        placements=[
+            {"id": 42, "x": 9.5, "y": 13.0, "w": 1.0, "h": 1.0, "rotation": 0,
+             "label": "Stage", "category": "Structures", "name": "Stage"}
+        ],
+    )
+    viols_warn, summary_warn = _evaluate(1, warn_inputs)
+    fr3_warn = [v for v in viols_warn if v["Frcode_ID"] == 3]
+    assert len(fr3_warn) == 1
+    assert fr3_warn[0]["Vltn_Severity"] == "warning"
+    fp = fr3_warn[0]["Vltn_Fingerprint"]
+    assert fp == "fr3:d-wide:42"
+
+    # 2. Simulate apply_check_state with that fingerprint acknowledged on Project
+    fake_proj = SimpleNamespace(
+        Proj_ID=1,
+        Proj_SafetyScore=summary_warn["score"],
+        Proj_LastCheckedAt=None,
+        Proj_AcknowledgedWarnings=[{"fingerprint": fp}],
+    )
+
+    class _FakeDb:
+        def __init__(self, proj):
+            self.proj = proj
+        async def execute(self, stmt, *a, **kw):
+            return SimpleNamespace()
+        async def get(self, model, ident):
+            return self.proj
+        def add_all(self, rows):
+            pass
+
+    score_before = summary_warn["score"]
+    asyncio.run(cr.apply_check_state(1, viols_warn, summary_warn, _FakeDb(fake_proj)))
+    assert fr3_warn[0]["Vltn_AcknowledgedFlag"] is True
+    # Score stays honest (not boosted to 100)
+    assert summary_warn["score"] == score_before
+    assert summary_warn["score"] < 100
+
+    # 3. PDF audit still includes the acknowledged warning tagged as Acknowledged
+    payload = assemble_audit_data(fake_proj, warn_inputs, viols_warn, summary_warn)
+    stage_pdf = next(v for v in payload["violations"] if "Stage" in v["description"])
+    assert stage_pdf["acknowledged"] is True
+    pdf_bytes = build_audit_pdf(payload)
+    assert pdf_bytes.startswith(b"%PDF")
+
+    # 4. Escalate same placement to 0.20 m from door (< 0.71m -> critical) -> auto-unmutes!
+    crit_inputs = _base_inputs(
+        placements=[
+            {"id": 42, "x": 9.5, "y": 13.8, "w": 1.0, "h": 1.0, "rotation": 0,
+             "label": "Stage", "category": "Structures", "name": "Stage"}
+        ],
+    )
+    viols_crit, summary_crit = _evaluate(1, crit_inputs)
+    fr3_crit = [v for v in viols_crit if v["Frcode_ID"] == 3]
+    assert fr3_crit[0]["Vltn_Severity"] == "critical"
+    assert fr3_crit[0]["Vltn_Fingerprint"] == fp
+    asyncio.run(cr.apply_check_state(1, viols_crit, summary_crit, _FakeDb(fake_proj)))
+    assert fr3_crit[0]["Vltn_AcknowledgedFlag"] is False
+
+    # 5. Endpoint rejects acknowledging a critical violation
+    crit_row = SimpleNamespace(
+        Vltn_ID=99, Proj_ID=1, Frcode_ID=3, Vltn_Severity="critical",
+        Vltn_Description="Blocked", Vltn_Fingerprint=fp, Vltn_AcknowledgedFlag=False,
+    )
+    class _CritDb:
+        async def execute(self, stmt, *a, **kw):
+            return SimpleNamespace(scalar_one_or_none=lambda: crit_row)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(cr.acknowledge_violation(
+            99, AcknowledgeViolationRequest(acknowledged=True),
+            SimpleNamespace(User_ID=1), _CritDb(),
+        ))
+    assert exc.value.status_code == 400

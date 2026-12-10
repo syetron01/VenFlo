@@ -191,6 +191,12 @@ export const complianceApi = {
   resolveViolation: (violationId) =>
     apiFetch(`/compliance/violations/${violationId}/resolve`, { method: 'PATCH' }),
 
+  acknowledgeViolation: (violationId, acknowledged = true) =>
+    apiFetch(`/compliance/violations/${violationId}/acknowledge`, {
+      method: 'PATCH',
+      body: { acknowledged },
+    }),
+
   runCheck: (projId) => apiFetch(`/compliance/projects/${projId}/check`, { method: 'POST' }),
 
   // Auto-resolve is a three-step contract on purpose: preview writes nothing,

@@ -146,6 +146,12 @@ export const complianceApi = {
   resolveViolation: (violationId: number) =>
     apiFetch<ViolationOut>(`/compliance/violations/${violationId}/resolve`, { method: 'PATCH' }),
 
+  acknowledgeViolation: (violationId: number, acknowledged = true) =>
+    apiFetch<ViolationOut>(`/compliance/violations/${violationId}/acknowledge`, {
+      method: 'PATCH',
+      body: { acknowledged },
+    }),
+
   runCheck: (projId: number) =>
     apiFetch<ComplianceCheckResponse>(`/compliance/projects/${projId}/check`, { method: 'POST' }),
 

@@ -17,6 +17,7 @@ Deliberately NOT included:
 import io
 from datetime import datetime, timezone
 
+from app.pdf_branding import brand_header
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY
 from reportlab.lib.pagesizes import A4
@@ -100,10 +101,13 @@ def build_audit_pdf(data) -> bytes:
     story = []
 
     # ---------------------------------------------------------------- header
-    story.append(Paragraph("PRELIMINARY FIRE SAFETY COMPLIANCE REPORT (RA 9514)", st["title"]))
-    story.append(Paragraph(
+    story.extend(brand_header(
+        "PRELIMINARY FIRE SAFETY COMPLIANCE REPORT (RA 9514)",
         "Preliminary layout evaluation against Republic Act No. 9514 (Fire Code of the Philippines) "
-        "and its Revised IRR (2019) · Not an official BFP inspection, certificate, or filing", st["subtitle"]))
+        "and its Revised IRR (2019) · Not an official BFP inspection, certificate, or filing",
+        st["title"],
+        st["subtitle"],
+    ))
 
     # ------------------------------------------------ disclaimer banner
     disclaimer_p = Paragraph(
@@ -301,7 +305,12 @@ def build_audit_pdf(data) -> bytes:
             loc = ("—" if v.get("x") is None or v.get("y") is None
                    else f"{v['x']:.1f}, {v['y']:.1f} m")
             sev = v.get("severity")
-            sev_label = "CRITICAL BREACH" if sev == "critical" else "DESIGN REC"
+            if sev == "critical":
+                sev_label = "CRITICAL BREACH"
+            elif v.get("acknowledged"):
+                sev_label = "DESIGN REC\n(Acknowledged)"
+            else:
+                sev_label = "DESIGN REC"
             rows.append([
                 sev_label,
                 loc,

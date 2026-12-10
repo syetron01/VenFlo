@@ -88,7 +88,14 @@ const VERDICT = {
 };
 
 const OPERATOR = { '>=': '≥', '<=': '≤', '>': '>', '<': '<', '=': '=' };
-const UNIT = { meters: 'm', metres: 'm', 'sqm/person': 'sqm/pax' };
+const UNIT = {
+  meters: 'm',
+  metres: 'm',
+  'sqm/person': 'sqm/pax',
+  'mm/person': 'mm/pax',
+  persons: 'pax',
+  sqm: 'm²',
+};
 
 /* Which of the three plates this rule earns. `metric` is the join to an engine
    check, so it — not the presence of a number — decides whether the rule is

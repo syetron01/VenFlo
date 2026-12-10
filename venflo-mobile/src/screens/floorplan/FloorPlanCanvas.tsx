@@ -555,16 +555,21 @@ export default function FloorPlanCanvas({
             (a.Vltn_ID === selectedViolationId ? 1 : 0) - (b.Vltn_ID === selectedViolationId ? 1 : 0)
         )
         .map((v) => {
+          const isSelected = v.Vltn_ID === selectedViolationId;
           const color = v.severity === 'critical' ? colors.red : colors.accent;
-          const s = 26 / 24; // authored in a 24 viewBox, tip at (12, 22)
+          const s = (isSelected ? 32 : 26) / 24; // authored in a 24 viewBox, tip at (12, 22)
+          const opacity = v.dimmed || (selectedViolationId != null && !isSelected) ? 0.3 : 1;
           return (
             <G
               key={v.Vltn_ID}
               onPress={() => onSelectViolation?.(v.Vltn_ID)}
-              opacity={v.dimmed ? 0.25 : 1}
+              opacity={opacity}
               transform={`translate(${v.x * scale} ${v.y * scale}) scale(${s}) translate(-12 -22)`}
             >
-              <Path d="M12 2C8 2 5 5.2 5 9.2 5 14.5 12 22 12 22s7-7.5 7-12.8C19 5.2 16 2 12 2z" fill={color} />
+              {isSelected ? (
+                <Circle cx={12} cy={10} r={13} fill={color} fillOpacity={0.18} stroke="#1A2B6D" strokeWidth={1.6} />
+              ) : null}
+              <Path d="M12 2C8 2 5 5.2 5 9.2 5 14.5 12 22 12 22s7-7.5 7-12.8C19 5.2 16 2 12 2z" fill={color} stroke={isSelected ? '#1A2B6D' : 'none'} strokeWidth={isSelected ? 1.4 : 0} />
               <Path
                 d="M9.3 9.3l5.4 5.4M14.7 9.3l-5.4 5.4"
                 stroke="#FFFFFF"

@@ -491,17 +491,16 @@ class TestComplianceVersionHistory:
         ))
         assert len(rows) == 1
 
-        # Third check with a new score creates v2.
-        v2 = asyncio.run(record_compliance_version(
+        # Third check with a new score does NOT auto-create v2 without Save Version.
+        res = asyncio.run(record_compliance_version(
             proj,
             [],
             {"score": 100.0, "status": "safe"},
             db,
         ))
-        assert len(rows) == 2
-        assert v2.ProjV_Version == 2
-        assert v2.ProjV_SafetyCompliance == 100.0
-        assert proj.Proj_Version == 2
+        assert len(rows) == 1
+        assert res.ProjV_Version == 1
+        assert proj.Proj_Version == 1
 
 
 def test_diff_snapshots_handles_legacy_snapshot_without_geometry_dimensions():

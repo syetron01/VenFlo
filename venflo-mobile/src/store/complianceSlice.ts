@@ -67,6 +67,17 @@ export const resolveViolationAsync = createAsyncThunk(
   }
 );
 
+export const acknowledgeViolationAsync = createAsyncThunk(
+  'compliance/acknowledgeViolationAsync',
+  async ({ violationId, acknowledged = true }: { violationId: number; acknowledged?: boolean }, { rejectWithValue }) => {
+    try {
+      return await complianceApi.acknowledgeViolation(violationId, acknowledged);
+    } catch (err) {
+      return rejectWithValue((err as Error).message);
+    }
+  }
+);
+
 const complianceSlice = createSlice({
   name: 'compliance',
   initialState,
@@ -98,6 +109,12 @@ const complianceSlice = createSlice({
         state.lastCheckByProject[action.payload.projId] = action.payload.summary;
       })
       .addCase(resolveViolationAsync.fulfilled, (state, action: PayloadAction<ViolationOut>) => {
+        const list = state.violationsByProject[action.payload.Proj_ID];
+        if (!list) return;
+        const index = list.findIndex((v) => v.Vltn_ID === action.payload.Vltn_ID);
+        if (index !== -1) list[index] = action.payload;
+      })
+      .addCase(acknowledgeViolationAsync.fulfilled, (state, action: PayloadAction<ViolationOut>) => {
         const list = state.violationsByProject[action.payload.Proj_ID];
         if (!list) return;
         const index = list.findIndex((v) => v.Vltn_ID === action.payload.Vltn_ID);

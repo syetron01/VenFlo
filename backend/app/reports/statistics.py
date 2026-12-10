@@ -20,6 +20,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import (KeepTogether, Paragraph, SimpleDocTemplate,
                                 Spacer, Table, TableStyle)
 
+from app.pdf_branding import brand_header
 from app.reports.format import csv_cell, display_metric
 from app.venue_types import resolve_geometry
 
@@ -179,11 +180,13 @@ def build_statistics_pdf(project, versions, generated_at=None, venue_type=None) 
         author="VenFlo",
     )
     story = [
-        Paragraph("PROJECT STATISTICS REPORT", st["title"]),
-        Paragraph(
+        *brand_header(
+            "PROJECT STATISTICS REPORT",
             f"Saved-version history and compliance-score trend · generated "
             f"{generated_at.strftime('%d %B %Y, %H:%M UTC')}",
-            st["subtitle"]),
+            st["title"],
+            st["subtitle"],
+        ),
         Paragraph("1. Project and venue", st["h2"]),
         _kv_table(project_venue_rows(project, venue_type), [42 * mm, 126 * mm]),
     ]

@@ -23,6 +23,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import (KeepTogether, Paragraph, SimpleDocTemplate,
                                 Spacer, Table, TableStyle)
 
+from app.pdf_branding import brand_header
 from app.reports.format import csv_cell, display_metric
 from app.simulation.flow_canvas import flow_snapshot_drawing, heat_color
 from app.simulation.quality import qualify_legacy_payload
@@ -409,11 +410,13 @@ def build_flow_pdf(payload: dict, run, project, layout=None, generated_at=None) 
         author="VenFlo",
     )
     story = [
-        Paragraph("HEAT MAP REPORT", st["title"]),
-        Paragraph(
+        *brand_header(
+            "HEAT MAP REPORT",
             f"{escape(str(project_name))} · {escape(str(getattr(project, 'Proj_VenueName', None) or 'Venue'))} · "
             f"generated {generated_at.strftime('%d %B %Y, %H:%M UTC')}",
-            st["subtitle"]),
+            st["title"],
+            st["subtitle"],
+        ),
         Paragraph("1. Simulation configuration", st["h2"]),
         _kv_table(_run_config_rows(payload, run), [42 * mm, 126 * mm]),
     ]

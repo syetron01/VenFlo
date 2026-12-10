@@ -204,6 +204,8 @@ export interface ViolationOut {
   Vltn_Severity: 'critical' | 'warning';
   Vltn_Description: string;
   Vltn_ResolvedFlag: boolean;
+  Vltn_Fingerprint?: string | null;
+  Vltn_AcknowledgedFlag?: boolean;
   Vltn_DetectedAt?: string | null;
 }
 

@@ -408,8 +408,14 @@ class ViolationOut(BaseModel):
     Vltn_Severity: str
     Vltn_Description: str
     Vltn_ResolvedFlag: bool = False
+    Vltn_Fingerprint: Optional[str] = None
+    Vltn_AcknowledgedFlag: bool = False
     Vltn_DetectedAt: Optional[datetime] = None
     Proj_SafetyScore: Optional[int] = None
+
+
+class AcknowledgeViolationRequest(BaseModel):
+    acknowledged: bool = True
 
     class Config:
         from_attributes = True

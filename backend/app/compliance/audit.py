@@ -135,16 +135,26 @@ def assemble_audit_data(project, inputs, violations, summary=None, evacuation=No
 
     # Map each violation back to the citation on its rule, so every finding in
     # the document is traceable to a clause.
+    acked_fps = {
+        item.get("fingerprint")
+        for item in (getattr(project, "Proj_AcknowledgedWarnings", None) or [])
+        if isinstance(item, dict) and item.get("fingerprint")
+    } if project is not None else set()
     rules_by_id = {r.Frcode_ID: r for r in rules.values() if hasattr(r, "Frcode_ID")}
     findings = []
     for v in (violations or []):
         rule = rules_by_id.get(v.get("Frcode_ID"))
+        is_acked = bool(
+            v.get("Vltn_Severity") == "warning"
+            and (v.get("Vltn_AcknowledgedFlag") or (v.get("Vltn_Fingerprint") and v.get("Vltn_Fingerprint") in acked_fps))
+        )
         findings.append({
             "severity": v.get("Vltn_Severity"),
             "description": v.get("Vltn_Description"),
             "x": float(v["Vltn_X"]) if v.get("Vltn_X") is not None else None,
             "y": float(v["Vltn_Y"]) if v.get("Vltn_Y") is not None else None,
             "citation": (getattr(rule, "Frcode_Section", None) or "RA 9514 RIRR 2019"),
+            "acknowledged": is_acked,
         })
 
     occ_label = summary.get("occupancy_class_label") or (occupancy_label(occ_class) if occ_class else None)

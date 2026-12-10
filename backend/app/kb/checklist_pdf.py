@@ -9,6 +9,7 @@ import io
 from datetime import datetime, timezone
 from xml.sax.saxutils import escape
 
+from app.pdf_branding import brand_header
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.pagesizes import A4
@@ -87,13 +88,12 @@ def build_checklist_pdf(stages: list[dict], project: dict | None = None) -> byte
     pct = round((done_count / total_count) * 100) if total_count else 0
 
     generated = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    story = [
-        Paragraph("RA 9514 BFP Compliance Checklist", st["title"]),
-        Paragraph(
-            f"Republic Act No. 9514 (Fire Code of the Philippines) · Generated {generated}",
-            st["subtitle"],
-        ),
-    ]
+    story = brand_header(
+        "RA 9514 BFP Compliance Checklist",
+        f"Republic Act No. 9514 (Fire Code of the Philippines) · Generated {generated}",
+        st["title"],
+        st["subtitle"],
+    )
 
     meta_rows = []
     if project:

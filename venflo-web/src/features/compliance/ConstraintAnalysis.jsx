@@ -13,7 +13,7 @@ import { roomFaces } from '../canvas/floorplanInteraction';
 import { CANVAS_SCALE } from '../canvas/canvasScale';
 import { formatDateTime } from '../../utils/datetime';
 import { useDateTimePrefs } from '../../utils/useDateTimePrefs';
-import { fetchRules, fetchViolations, fetchArticles, runCheckAsync, resolveViolationAsync, setCheckedLayout, setCheckSummary } from '../../store/complianceSlice';
+import { fetchRules, fetchViolations, fetchArticles, runCheckAsync, acknowledgeViolationAsync, setCheckedLayout, setCheckSummary } from '../../store/complianceSlice';
 import { updatePreferencesAsync } from '../../store/authSlice';
 import { citationHref } from '../kb/citationTarget';
 import { TourButton } from '../../components/GuidedTour';
@@ -581,13 +581,13 @@ export default function ConstraintAnalysis() {
     }
   };
 
-  const handleResolve = async (violationId) => {
+  const handleAcknowledge = async (violationId, acknowledged = true) => {
     try {
-      await dispatch(resolveViolationAsync(violationId)).unwrap();
-      setOpenPin(null);
-      invalidateReview();
+      await dispatch(acknowledgeViolationAsync({ violationId, acknowledged })).unwrap();
+      if (acknowledged) setOpenPin(null);
+      toast.info(acknowledged ? 'Warning silenced — moved to the bottom of Findings.' : 'Warning restored to active findings.');
     } catch (err) {
-      toast.error(isOfflineError(err) || err === OFFLINE_MESSAGE ? OFFLINE_MESSAGE : 'Could not resolve violation.');
+      toast.error(isOfflineError(err) || err === OFFLINE_MESSAGE ? OFFLINE_MESSAGE : 'Could not update warning state.');
     }
   };
 
@@ -626,6 +626,8 @@ export default function ConstraintAnalysis() {
   const score = incomplete ? 0 : summary?.score ?? 100;
   const occupantLoad = summary?.occupant_load ?? project.Proj_Occupancy ?? 0;
   const activeViolations = projectViolations.filter((v) => !v.CmpV_Resolved);
+  const visibleViolations = activeViolations.filter((v) => !v.CmpV_Acknowledged);
+  const acknowledgedWarnings = activeViolations.filter((v) => v.CmpV_Acknowledged && v.CmpV_Severity === 'warning');
   const clearanceIds = clearanceRuleIds(fireCodeRules);
   const traceColor = traceReview?.check?.status === 'fail' ? '#D33B3B'
     : traceReview?.check?.status === 'warn' ? '#9A6B00' : '#1E8E5A';
@@ -829,22 +831,6 @@ export default function ConstraintAnalysis() {
                 <div className="text-[12.5px] font-bold text-venflo-text">
                   {incomplete ? 'Assessment incomplete' : `${score}% — Overall layout & space compliance`}
                 </div>
-                {summary?.space_syntax && (
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5" data-testid="space-syntax-pills">
-                    <span
-                      title="Space Syntax Isovist: percentage of walkable floor space with an unobstructed line of sight to an exit door."
-                      className="inline-flex items-center gap-1 rounded-full bg-[#F4F6FB] border border-venflo-border px-2 py-0.5 text-[10px] font-semibold text-venflo-text-soft"
-                    >
-                      Exit sightline <strong className="text-venflo-text">{summary.space_syntax.exit_visibility_pct}%</strong>
-                    </span>
-                    <span
-                      title="Space Syntax Integration: topological connectivity of walkable space relative to exits (higher = fewer hidden dead-end pockets)."
-                      className="inline-flex items-center gap-1 rounded-full bg-[#F4F6FB] border border-venflo-border px-2 py-0.5 text-[10px] font-semibold text-venflo-text-soft"
-                    >
-                      Integration <strong className="text-venflo-text">{Math.round((summary.space_syntax.mean_integration ?? 0) * 100)}%</strong>
-                    </span>
-                  </div>
-                )}
               </div>
             </div>
           </div>
@@ -1218,37 +1204,54 @@ export default function ConstraintAnalysis() {
           )}
 
           {/* Violation pins (HTML overlay, meter coords → px) */}
-          {activeViolations.map((v) => {
+          {activeViolations.filter((v) => !v.CmpV_Acknowledged || openPin === v.CmpV_ID).map((v) => {
             const isClearanceRule = clearanceIds.has(String(v.CmpV_FrcodeID));
-            const dimmed = focusMode === 'clearance' && !isClearanceRule;
+            const isOpen = openPin === v.CmpV_ID;
+            const dimmed = (focusMode === 'clearance' && !isClearanceRule) || (openPin != null && !isOpen);
             const pinX = offsetX + v.CmpV_X * scale;
             const pinY = offsetY + v.CmpV_Y * scale;
             const popLeft = canvasSize.w > 0
               ? Math.max(12 - pinX, Math.min(-100, canvasSize.w - 248 - pinX))
               : -100;
+            const caretLeft = Math.max(14, Math.min(210, -popLeft - 6));
             const placeAbove = canvasSize.h > 0 && pinY > canvasSize.h * 0.55;
+            const pinColor = v.CmpV_Severity === 'critical' ? '#D33B3B' : '#E0A82E';
             return v.CmpV_X != null && v.CmpV_Y != null && (
-              <div key={v.CmpV_ID} data-violation-pin className={`absolute transition-opacity ${openPin === v.CmpV_ID ? 'z-40' : 'z-30'} ${dimmed ? 'opacity-25' : ''}`} style={{ left: pinX, top: pinY }}>
-                <button type="button" className="block w-[26px] h-[26px] -ml-[13px] -mt-[26px] cursor-pointer"
-                  aria-label={openPin === v.CmpV_ID ? 'Hide violation details' : 'Show violation details'}
-                  aria-expanded={openPin === v.CmpV_ID}
+              <div key={v.CmpV_ID} data-violation-pin className={`absolute transition-opacity ${isOpen ? 'z-40' : 'z-30'} ${dimmed ? 'opacity-30' : v.CmpV_Acknowledged ? 'opacity-75' : ''}`} style={{ left: pinX, top: pinY }}>
+                {isOpen && (
+                  <span aria-hidden="true" className="pointer-events-none absolute -left-[18px] -top-[34px] flex h-[36px] w-[36px] items-center justify-center">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full opacity-45" style={{ backgroundColor: pinColor }} />
+                    <span className="relative inline-flex h-[32px] w-[32px] rounded-full border-2 border-[#1A2B6D] bg-white/75 shadow-sm" />
+                  </span>
+                )}
+                <button type="button" className={`relative block w-[26px] h-[26px] -ml-[13px] -mt-[26px] cursor-pointer transition-transform ${isOpen ? 'scale-125 drop-shadow-[0_4px_10px_rgba(26,43,109,0.45)]' : ''}`}
+                  aria-label={isOpen ? 'Hide violation details' : 'Show violation details'}
+                  aria-expanded={isOpen}
                   onClick={() => setOpenPin((current) => current === v.CmpV_ID ? null : v.CmpV_ID)}>
                   <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
-                    <path d="M12 2C8 2 5 5.2 5 9.2 5 14.5 12 22 12 22s7-7.5 7-12.8C19 5.2 16 2 12 2z" fill={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#E0A82E'} />
+                    <path d="M12 2C8 2 5 5.2 5 9.2 5 14.5 12 22 12 22s7-7.5 7-12.8C19 5.2 16 2 12 2z" fill={pinColor} stroke={isOpen ? '#1A2B6D' : 'none'} strokeWidth={isOpen ? '1.5' : '0'} />
                     <path d="M9.3 9.3l5.4 5.4M14.7 9.3l-5.4 5.4" stroke="white" strokeWidth="1.6" strokeLinecap="round" />
                   </svg>
                 </button>
-                {openPin === v.CmpV_ID && (
+                {isOpen && (
                   <div
                     role="region"
                     aria-label="Violation details"
                     className="absolute w-[236px] bg-white border border-venflo-border rounded-lg shadow-[0_12px_28px_rgba(10,15,40,0.18)] p-3 z-10"
-                    style={{ left: popLeft, ...(placeAbove ? { bottom: 32 } : { top: 8 }) }}
+                    style={{ left: popLeft, ...(placeAbove ? { bottom: 40 } : { top: 14 }) }}
                   >
+                    <span
+                      aria-hidden="true"
+                      className={`absolute h-3 w-3 rotate-45 bg-white border-venflo-border ${placeAbove ? '-bottom-[7px] border-r border-b' : '-top-[7px] border-l border-t'}`}
+                      style={{ left: caretLeft }}
+                    />
                     <div className="mb-[5px] flex items-start justify-between gap-2">
                       <div className={`text-xs font-bold flex items-center gap-1.5 ${v.CmpV_Severity === 'critical' ? 'text-venflo-red' : 'text-[#9A6B00]'}`}>
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 3l9 16H3l9-16z" stroke={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} strokeWidth="1.8" strokeLinejoin="round" /><path d="M12 10v4" stroke={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} strokeWidth="1.8" strokeLinecap="round" /><circle cx="12" cy="17" r="0.9" fill={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} /></svg>
                         {v.CmpV_Severity === 'critical' ? 'Critical' : 'Warning'} Violation
+                        {v.CmpV_Acknowledged && (
+                          <span className="rounded bg-venflo-bg px-1.5 py-0.5 text-[9.5px] font-semibold text-venflo-text-soft">Silenced</span>
+                        )}
                       </div>
                       <button type="button" aria-label="Close violation details" onClick={() => setOpenPin(null)} className="-mr-1 -mt-1 rounded p-1 text-venflo-text-soft hover:bg-venflo-bg hover:text-venflo-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-venflo-blue">✕</button>
                     </div>
@@ -1266,10 +1269,19 @@ export default function ConstraintAnalysis() {
                         See Rule ({ruleFor(v).Frcode_Section}) →
                       </Link>
                     )}
-                    <button onClick={() => handleResolve(v.CmpV_ID)}
-                      className="w-full py-1.5 bg-venflo-green-tint border border-venflo-green/30 rounded-md text-[11.5px] font-bold text-venflo-green hover:bg-[#D8EEE2]">
-                      Mark as Resolved
-                    </button>
+                    {v.CmpV_Severity === 'warning' ? (
+                      <button
+                        type="button"
+                        onClick={() => handleAcknowledge(v.CmpV_ID, !v.CmpV_Acknowledged)}
+                        className="w-full py-1.5 bg-amber-50 border border-amber-300 rounded-md text-[11.5px] font-bold text-amber-900 hover:bg-amber-100"
+                      >
+                        {v.CmpV_Acknowledged ? 'Un-silence' : 'Silence'}
+                      </button>
+                    ) : (
+                      <div className="rounded-md bg-venflo-red-tint/60 px-2.5 py-1.5 text-[10.5px] font-medium text-venflo-red">
+                        Fix this in the layout or use Auto-Resolve.
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1335,11 +1347,11 @@ export default function ConstraintAnalysis() {
               <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${
                 checking
                   ? 'bg-venflo-navy-tint text-venflo-blue'
-                  : activeViolations.length > 0
+                  : visibleViolations.length > 0
                     ? 'bg-venflo-red-tint text-venflo-red'
                     : 'bg-venflo-green-tint text-venflo-green'
               }`}>
-                {checking ? 'Checking…' : `${activeViolations.length} active`}
+                {checking ? 'Checking…' : `${visibleViolations.length} active`}
               </span>
             </div>
             {checking && activeViolations.length === 0 ? (
@@ -1375,28 +1387,82 @@ export default function ConstraintAnalysis() {
                     Layout changed since the last check. Click <span className="font-bold">Run check</span> to refresh findings.
                   </div>
                 )}
-                {activeViolations.length === 0 && (
-                  <div className="text-xs leading-relaxed text-venflo-text-soft bg-venflo-green-tint rounded-lg p-4">
-                    {summary ? 'No active findings. Run a check after changing the layout.' : 'No findings recorded yet. Run a check to review this layout.'}
+                {visibleViolations.length === 0 && (
+                  <div className="mb-2 text-xs leading-relaxed text-venflo-text-soft bg-venflo-green-tint rounded-lg p-4">
+                    {acknowledgedWarnings.length > 0
+                      ? `No active findings (${acknowledgedWarnings.length} silenced below).`
+                      : summary ? 'No active findings. Run a check after changing the layout.' : 'No findings recorded yet. Run a check to review this layout.'}
                   </div>
                 )}
                 <div className={`max-h-[540px] overflow-y-auto pr-1 space-y-2 transition-opacity ${checking ? 'opacity-60 pointer-events-none' : ''}`}>
-                  {activeViolations.map((v) => (
-                    <button key={v.CmpV_ID} type="button" data-violation-trigger onClick={() => setOpenPin((current) => current === v.CmpV_ID ? null : v.CmpV_ID)}
-                      aria-expanded={openPin === v.CmpV_ID}
-                      className={`block w-full text-left rounded-lg p-3 border-l-[3px] border-y border-r cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-venflo-blue ${
+                  {visibleViolations.map((v) => (
+                    <div key={v.CmpV_ID}
+                      className={`rounded-lg p-3 border-l-[3px] border-y border-r transition-colors ${
                         openPin === v.CmpV_ID ? 'bg-venflo-navy-tint border-venflo-blue' :
                         v.CmpV_Severity === 'critical' ? 'bg-white border-l-venflo-red border-y-venflo-border border-r-venflo-border hover:bg-venflo-red-tint' :
                           'bg-white border-l-venflo-accent border-y-venflo-border border-r-venflo-border hover:bg-venflo-accent-light'
                       }`}>
-                      <div className={`flex items-center gap-[7px] text-[11.5px] font-bold mb-[5px] ${v.CmpV_Severity === 'critical' ? 'text-venflo-red' : 'text-[#9A6B00]'}`}>
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 3l9 16H3l9-16z" stroke={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} strokeWidth="1.8" strokeLinejoin="round" /><path d="M12 10v4" stroke={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} strokeWidth="1.8" strokeLinecap="round" /><circle cx="12" cy="17" r="0.9" fill={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} /></svg>
-                        {v.CmpV_Severity === 'critical' ? 'Critical' : 'Warning'} — {ruleFor(v)?.Frcode_Title || 'Rule'}
+                      <button type="button" data-violation-trigger onClick={() => setOpenPin((current) => current === v.CmpV_ID ? null : v.CmpV_ID)}
+                        aria-expanded={openPin === v.CmpV_ID}
+                        className="block w-full text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-venflo-blue">
+                        <div className={`flex items-center gap-[7px] text-[11.5px] font-bold mb-[5px] ${v.CmpV_Severity === 'critical' ? 'text-venflo-red' : 'text-[#9A6B00]'}`}>
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 3l9 16H3l9-16z" stroke={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} strokeWidth="1.8" strokeLinejoin="round" /><path d="M12 10v4" stroke={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} strokeWidth="1.8" strokeLinecap="round" /><circle cx="12" cy="17" r="0.9" fill={v.CmpV_Severity === 'critical' ? '#D33B3B' : '#9A6B00'} /></svg>
+                          {v.CmpV_Severity === 'critical' ? 'Critical' : 'Warning'} — {ruleFor(v)?.Frcode_Title || 'Rule'}
+                        </div>
+                        <div className="text-[11.5px] text-venflo-text-soft leading-relaxed line-clamp-2">{v.CmpV_Message}</div>
+                      </button>
+                      <div className="mt-1.5 flex items-center justify-between gap-2">
+                        <button type="button" data-violation-trigger onClick={() => setOpenPin((current) => current === v.CmpV_ID ? null : v.CmpV_ID)}
+                          className="text-[10.5px] font-semibold text-venflo-blue hover:underline">
+                          View on plan →
+                        </button>
+                        {v.CmpV_Severity === 'warning' && (
+                          <button type="button" onClick={() => handleAcknowledge(v.CmpV_ID, true)}
+                            className="text-[10.5px] font-semibold text-amber-800 hover:text-amber-950 hover:underline">
+                            Silence
+                          </button>
+                        )}
                       </div>
-                      <div className="text-[11.5px] text-venflo-text-soft leading-relaxed line-clamp-2">{v.CmpV_Message}</div>
-                      <div className="mt-1 text-[10.5px] font-semibold text-venflo-blue">View on plan →</div>
-                    </button>
+                    </div>
                   ))}
+                  {acknowledgedWarnings.length > 0 && (
+                    <div className="pt-2 border-t border-venflo-border space-y-2" data-testid="silenced-findings-section">
+                      <div className="text-[10.5px] font-bold uppercase tracking-[0.05em] text-venflo-text-soft px-0.5">
+                        Silenced ({acknowledgedWarnings.length})
+                      </div>
+                      {acknowledgedWarnings.map((v) => (
+                        <div key={v.CmpV_ID}
+                          className={`rounded-lg p-3 border-l-[3px] border-y border-r transition-opacity opacity-55 hover:opacity-90 ${
+                            openPin === v.CmpV_ID
+                              ? 'bg-venflo-navy-tint border-venflo-blue opacity-95'
+                              : 'bg-white border-l-venflo-accent border-y-venflo-border border-r-venflo-border'
+                          }`}>
+                          <button type="button" data-violation-trigger onClick={() => setOpenPin((current) => current === v.CmpV_ID ? null : v.CmpV_ID)}
+                            aria-expanded={openPin === v.CmpV_ID}
+                            className="block w-full text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-venflo-blue">
+                            <div className="flex items-center justify-between gap-2 mb-[5px]">
+                              <span className="flex items-center gap-[7px] text-[11.5px] font-bold text-[#9A6B00]">
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 3l9 16H3l9-16z" stroke="#9A6B00" strokeWidth="1.8" strokeLinejoin="round" /><path d="M12 10v4" stroke="#9A6B00" strokeWidth="1.8" strokeLinecap="round" /><circle cx="12" cy="17" r="0.9" fill="#9A6B00" /></svg>
+                                Warning — {ruleFor(v)?.Frcode_Title || 'Rule'}
+                              </span>
+                              <span className="rounded bg-venflo-bg px-1.5 py-0.5 text-[9.5px] font-semibold text-venflo-text-soft">Silenced</span>
+                            </div>
+                            <div className="text-[11.5px] text-venflo-text-soft leading-relaxed line-clamp-2">{v.CmpV_Message}</div>
+                          </button>
+                          <div className="mt-1.5 flex items-center justify-between gap-2">
+                            <button type="button" data-violation-trigger onClick={() => setOpenPin((current) => current === v.CmpV_ID ? null : v.CmpV_ID)}
+                              className="text-[10.5px] font-semibold text-venflo-blue hover:underline">
+                              View on plan →
+                            </button>
+                            <button type="button" onClick={() => handleAcknowledge(v.CmpV_ID, false)}
+                              className="text-[10.5px] font-semibold text-venflo-blue hover:underline">
+                              Un-silence
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </>
             )}

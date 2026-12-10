@@ -25,6 +25,7 @@ const CATEGORY_CHIP = {
   'Structure': 'bg-venflo-blue-tint text-venflo-blue',
   'Signage & Safety': 'bg-venflo-accent-light text-venflo-accent',
   'Signage': 'bg-venflo-accent-light text-venflo-accent',
+  'Extras': 'bg-venflo-gray-100 text-venflo-gray-700',
 };
 
 function structureSummary(vt) {
@@ -522,6 +523,7 @@ export default function DisplayManagement() {
                                 <option>Furniture & Seating</option>
                                 <option>Structures</option>
                                 <option>Signage & Safety</option>
+                                <option>Extras</option>
                               </select>
                               
                             </div>

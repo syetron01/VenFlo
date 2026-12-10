@@ -59,6 +59,7 @@ from app.compliance.router import (
 from app.venue_types import point_in_polygon
 from app.venue_geometry import structural_floor, structural_placements, placement_polygon, room_polygon
 from app.compliance.space_syntax import sightline_corridor_penalty
+from app.compliance.seating import is_seating_pair
 from shapely.ops import unary_union
 
 __all__ = ["plan_resolution", "plan_venue_and_event", "apply_to_inputs",
@@ -127,6 +128,11 @@ def _clears_neighbours(x, y, p, others, aisle_min):
     prot = p.get("rotation") or 0
     footprint = (x, y, p["w"], p["h"], prot)
     for o in others:
+        # A row of seats is d3's 305 mm accessway, not fr2's 1.12 m aisle. If
+        # auto-resolve treated it as an aisle it would drag chairs out of the
+        # row the engine just passed.
+        if is_seating_pair(p, o):
+            continue
         other = (*_rect(o), o.get("rotation") or 0)
         overlaps, gap = _pair_clearance(footprint, other, aisle_min)
         if overlaps or (gap is not None and gap < aisle_min):

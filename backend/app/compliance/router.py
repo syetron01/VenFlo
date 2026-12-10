@@ -33,6 +33,8 @@ from app.compliance.audit import collect_audit_data
 from app.compliance.audit_pdf import build_audit_pdf
 from app.compliance.space_syntax import analyze_space_syntax
 from app.compliance.custom_rules import BUILTIN_METRICS, CUSTOM_METRIC_KEYS, evaluate_custom_rules
+from app.compliance.deadend import analyze_dead_ends, dead_end_analysis_available
+from app.compliance.seating import is_row_seating, seating_bounds
 from app.models import (User, FireCodeRule, ComplianceViolation, Project, VenueType,
                         AssetPlacement, Asset, FireCodeArticle)
 from app.schemas import FireCodeRuleOut, ViolationOut, AcknowledgeViolationRequest, NlpQueryRequest, NlpQueryResponse
@@ -828,6 +830,7 @@ async def _load_engine_inputs(proj_id, db, project=None):
             Asset.Asset_Category,
             Asset.Asset_Name,
             Asset.Asset_ArtworkKey,
+            Asset.Asset_BehaviorRules,
         )
         .join(Asset, AssetPlacement.Asset_ID == Asset.Asset_ID)
         .where(AssetPlacement.Proj_ID == proj_id)
@@ -852,6 +855,9 @@ async def _load_engine_inputs(proj_id, db, project=None):
             "category": p.Asset_Category,
             "name": p.Asset_Name,
             "artwork_key": p.Asset_ArtworkKey,
+            # Admin-declared simulation role. fr2/d3 use it to tell a seat row
+            # from a table that merely provides seats around it.
+            "behavior_rules": p.Asset_BehaviorRules,
         })
 
     return {
@@ -1034,12 +1040,18 @@ def _evaluate(proj_id, inputs):
     rule = rules.get("Aisle_Width_Min")
     # Wall-mounted signage & safety items don't form aisles — only furniture/structures/dynamic assets count
     aisle_objects = [p for p in placements if p["category"] in BLOCKING_CATEGORIES]
+    # Seat-to-seat spacing is the 305 mm accessway of §10.2.8.2 para H.1.a, not a
+    # 1.12 m egress aisle; d3 owns it. The classification is computed once so a
+    # chair-heavy layout costs less than the old every-pair measurement.
+    row_seat = [is_row_seating(p) for p in aisle_objects]
     if rule:
         fails = 0
         required = min(float(rule.Frcode_Value), 0.915) if 0 < occupancy < 50 else float(rule.Frcode_Value)
         for i in range(len(aisle_objects)):
             for j in range(i + 1, len(aisle_objects)):
                 a, b = aisle_objects[i], aisle_objects[j]
+                if row_seat[i] and row_seat[j]:
+                    continue
                 if multi_space and space_for(a)!=space_for(b):continue
                 gap = _aisle_gap(a["x"], a["y"], a["w"], a["h"], a.get("rotation") or 0,
                                  b["x"], b["y"], b["w"], b["h"], b.get("rotation") or 0)
@@ -1407,16 +1419,63 @@ def _evaluate(proj_id, inputs):
                        "detail": "Extinguisher rules not configured — coverage cannot be evaluated."})
 
     # ---- 7. fr7 Dead-End Corridor Limit ----
-    has_corridors = any(s.get('use') in ('corridor','foyer') for s in active_spaces)
-    dead_end_status = 'not_evaluated' if multi_space else 'warn'
-    if has_corridors:
-        checks.append({"rule_id": "fr7", "metric": "DeadEnd_Corridor_Max", "title": "Dead-End Corridor Limit",
-                       "status": dead_end_status,
-                       "detail": "Corridor dead ends require a verified route-based assessment (max 6.0m corridors under RA 9514 RIRR 2019 §10.2.5.2 para I; max 6.1m assembly aisles under §10.2.8.2 para H.2.d)."})
+    # RA 9514 RIRR 2019 §10.2.5.2 para I: no dead-end pocket, hallway,
+    # corridor, passageway, or court may exceed 6.0 m in depth (assembly
+    # dead-end aisles 6.1 m under §10.2.8.2 para H.2.d). Depth is measured on
+    # the same walkable grid the travel check uses: the skeleton of the free
+    # floor gives each pocket's tip, and its distance to the nearest opening
+    # (wider than 5 m, or within 1.5 m of an exit) is the pocket depth.
+    rule = rules.get("DeadEnd_Corridor_Max")
+    fr7_title = getattr(rule, "Frcode_Title", None) or "Dead-End Corridor Limit"
+    if "DeadEnd_Corridor_Max" in disabled_metrics and rule is None:
+        checks.append({"rule_id": "fr7", "metric": "DeadEnd_Corridor_Max", "title": fr7_title,
+                       "status": "pass", "detail": "Disabled by administrator."})
+    elif multi_space:
+        checks.append({"rule_id": "fr7", "metric": "DeadEnd_Corridor_Max", "title": fr7_title,
+                       "status": "not_evaluated",
+                       "detail": "Room-level dead ends require per-space assessment; internal doors and partitions are excluded from this single-room analysis (RA 9514 RIRR 2019 §10.2.5.2 para I)."})
+    elif rule is None:
+        checks.append({"rule_id": "fr7", "metric": "DeadEnd_Corridor_Max", "title": fr7_title,
+                       "status": "warn",
+                       "detail": "Rule not configured; dead-end corridors require verification."})
+    elif not exit_doors:
+        checks.append({"rule_id": "fr7", "metric": "DeadEnd_Corridor_Max", "title": fr7_title,
+                       "status": "warn",
+                       "detail": "No designated exit door placed; dead-end depth cannot be referenced to an egress route (RA 9514 RIRR 2019 §10.2.5.2 para I)."})
+    elif not dead_end_analysis_available():
+        checks.append({"rule_id": "fr7", "metric": "DeadEnd_Corridor_Max", "title": fr7_title,
+                       "status": "warn",
+                       "detail": "Dead-end analysis is unavailable in this deployment; verify corridor depth on site (RA 9514 RIRR 2019 §10.2.5.2 para I)."})
     else:
-        checks.append({"rule_id": "fr7", "metric": "DeadEnd_Corridor_Max", "title": "Dead-End Corridor Limit",
-                       "status": dead_end_status,
-                       "detail": "No interior corridors defined; dead-end corridors are limited to max 6.0m (RA 9514 RIRR 2019 §10.2.5.2 para I; assembly aisles 6.1m under §10.2.8.2 para H.2.d) and require on-site verification if partitions are installed."})
+        max_depth = float(rule.Frcode_Value)
+        # Large venues use a coarser grid so the skeleton stays bounded; the
+        # 0.5 m step still resolves the 6.0 m limit to within half a metre.
+        fr7_cell = TRAVEL_CELL if W * H <= 1600 else 0.5
+        if fr7_cell == TRAVEL_CELL and shared_blocked is not None:
+            fr7_blocked = shared_blocked
+        else:
+            fr7_blocked, _, _ = _build_blocked_grid(
+                W, H, blocking_rects, obbs=blocking_obbs, cell=fr7_cell, floor=floor)
+        findings = analyze_dead_ends(
+            fr7_blocked, fr7_cell,
+            [_door_segment(door, W, H) for door in exit_doors],
+            max_depth,
+        ) or []
+        if findings:
+            worst = max(finding["depth"] for finding in findings)
+            for finding in findings:
+                emit(rule, level_of(rule), finding["x"], finding["y"],
+                     f"Dead-end pocket extends {finding['depth']:.1f}m from the nearest through-route — "
+                     f"exceeds the {max_depth:g}m maximum (RA 9514 RIRR 2019 §10.2.5.2 para I; "
+                     f"assembly aisles 6.1m under §10.2.8.2 para H.2.d).",
+                     fingerprint=f"fr7:{finding['x']:.1f}:{finding['y']:.1f}")
+            checks.append({"rule_id": "fr7", "metric": "DeadEnd_Corridor_Max", "title": fr7_title,
+                           "status": "fail" if level_of(rule) == "critical" else "warn",
+                           "detail": f"Deepest dead-end pocket is {worst:.1f}m — exceeds the {max_depth:g}m maximum; {len(findings)} pocket(s) flagged."})
+        else:
+            checks.append({"rule_id": "fr7", "metric": "DeadEnd_Corridor_Max", "title": fr7_title,
+                           "status": "pass",
+                           "detail": f"No dead-end pocket exceeds {max_depth:g}m (RA 9514 RIRR 2019 §10.2.5.2 para I; assembly aisles 6.1m under §10.2.8.2 para H.2.d)."})
 
     # ---- 8. d1 Number of Exits (derived) ----
     # RA 9514 RIRR 2019 §10.2.8.2 para B & §10.2.5.2 para G.1-G.2:
@@ -1486,57 +1545,53 @@ def _evaluate(proj_id, inputs):
     # ---- 10. d3 Seating Row Spacing (derived / DB-backed) ----
     # RA 9514 RIRR 2019 §10.2.8.2 para H.1.a: clear aisle accessway between rows of
     # seating shall be not less than 305 mm (0.305 m), increasing by 7.6 mm per seat
-    # over 14 up to 560 mm max. Applies to chair/seat rows (excluding banquet tables).
+    # over 14 up to 560 mm max. Row membership comes from the Admin's Simulation
+    # behavior (Asset_BehaviorRules): a "seating" table keeps its seats around it and
+    # stays with the aisle rule; chairs, benches, pews and sofas form rows.
     d3_rule = rules.get("Seating_Row_Clearance_Min")
     if "Seating_Row_Clearance_Min" in disabled_metrics and d3_rule is None:
         checks.append({"rule_id": "d3", "metric": "Seating_Row_Spacing", "title": "Seating Row Spacing",
                        "status": "pass", "detail": "Disabled by administrator."})
     else:
         row_min_clear = float(d3_rule.Frcode_Value) if d3_rule else 0.305
-    seating = [
-        p for p in placements
-        if p["category"] in ("Furniture & Seating", "Dynamic Assets")
-        and _axis_aligned(p)
-        and any(tok in f"{p.get('name', '')} {p.get('label', '')}".lower() for tok in ("chair", "seat", "bench", "pew"))
-    ]
-    row_fails = 0
-    if len(seating) >= 2:
-        # Group by row (same y within 0.5m), sort rows, check clear front-to-back gaps
-        rows = {}
-        for p in seating:
-            key = None
-            room_id=(space_for(p) or '') if multi_space else ''
-            for rk in rows:
-                if rk[0]==room_id and abs(rk[1] - p["y"]) <= 0.5:
-                    key = rk
-                    break
-            if key is None:
-                key = (room_id,p["y"])
-                rows[key] = []
-            rows[key].append(p)
-        sorted_rows = sorted(rows.items())
-        for (ry1, row1), (ry2, row2) in zip(sorted_rows, sorted_rows[1:]):
-            if ry1[0] != ry2[0]:
-                continue
-            r1_bottom = max(p["y"] + p["h"] for p in row1)
-            r2_top = min(p["y"] for p in row2)
-            gap = r2_top - r1_bottom
-            if 0 < gap < row_min_clear:
-                row_fails += 1
-                x1_min = min(p["x"] for p in row1)
-                x1_max = max(p["x"] + p["w"] for p in row1)
-                x2_min = min(p["x"] for p in row2)
-                x2_max = max(p["x"] + p["w"] for p in row2)
-                ov_min, ov_max = max(x1_min, x2_min), min(x1_max, x2_max)
-                pin_x = (ov_min + ov_max) / 2 if ov_max >= ov_min else (x1_min + x1_max + x2_min + x2_max) / 4
-                pin_y = (r1_bottom + r2_top) / 2
-                d3_fp = f"d3:{ry1[0]}:{','.join(str(p.get('id')) for p in row1)}:{','.join(str(p.get('id')) for p in row2)}"[:160]
-                emit(d3_rule, "warning", pin_x, pin_y,
-                     f"Clear aisle accessway between seating rows is {gap:.2f}m — below the {row_min_clear:.3f}m ({int(round(row_min_clear * 1000))} mm) minimum (RA 9514 RIRR 2019 §10.2.8.2 para H.1.a).",
-                     fingerprint=d3_fp)
-    checks.append({"rule_id": "d3", "metric": "Seating_Row_Spacing", "title": getattr(d3_rule, "Frcode_Title", "Seating Row Spacing"),
-                   "status": "warn" if row_fails else "pass",
-                   "detail": f"{row_fails} tight row gap(s) below {int(round(row_min_clear * 1000))} mm" if row_fails else f"Seating row clear accessway meets {int(round(row_min_clear * 1000))} mm minimum."})
+        seating = [p for p in placements if is_row_seating(p) and seating_bounds(p) is not None]
+        row_fails = 0
+        if len(seating) >= 2:
+            # Group seats into rows by their footprint centre (0.25 m), so a
+            # quarter-turned chair or a deeper bench still joins its row.
+            rows = {}
+            for p in seating:
+                x0, y0, x1, y1 = seating_bounds(p)
+                center_y = (y0 + y1) / 2.0
+                room_id = (space_for(p) or '') if multi_space else ''
+                key = next((rk for rk in rows if rk[0] == room_id and abs(rk[1] - center_y) <= 0.25), None)
+                if key is None:
+                    key = (room_id, round(center_y, 2))
+                    rows[key] = []
+                rows[key].append((p, x0, y0, x1, y1))
+            sorted_rows = sorted(rows.items())
+            for (ry1, row1), (ry2, row2) in zip(sorted_rows, sorted_rows[1:]):
+                if ry1[0] != ry2[0]:
+                    continue
+                r1_bottom = max(bounds[3] for _, *bounds in row1)
+                r2_top = min(bounds[1] for _, *bounds in row2)
+                gap = r2_top - r1_bottom
+                if 0 < gap < row_min_clear:
+                    row_fails += 1
+                    x1_min = min(bounds[0] for _, *bounds in row1)
+                    x1_max = max(bounds[2] for _, *bounds in row1)
+                    x2_min = min(bounds[0] for _, *bounds in row2)
+                    x2_max = max(bounds[2] for _, *bounds in row2)
+                    ov_min, ov_max = max(x1_min, x2_min), min(x1_max, x2_max)
+                    pin_x = (ov_min + ov_max) / 2 if ov_max >= ov_min else (x1_min + x1_max + x2_min + x2_max) / 4
+                    pin_y = (r1_bottom + r2_top) / 2
+                    d3_fp = f"d3:{ry1[0]}:{','.join(str(p.get('id')) for p, *_ in row1)}:{','.join(str(p.get('id')) for p, *_ in row2)}"[:160]
+                    emit(d3_rule, "warning", pin_x, pin_y,
+                         f"Clear aisle accessway between seating rows is {gap:.2f}m — below the {row_min_clear:.3f}m ({int(round(row_min_clear * 1000))} mm) minimum (RA 9514 RIRR 2019 §10.2.8.2 para H.1.a).",
+                         fingerprint=d3_fp)
+        checks.append({"rule_id": "d3", "metric": "Seating_Row_Spacing", "title": getattr(d3_rule, "Frcode_Title", "Seating Row Spacing"),
+                       "status": "warn" if row_fails else "pass",
+                       "detail": f"{row_fails} tight row gap(s) below {int(round(row_min_clear * 1000))} mm" if row_fails else f"Seating row clear accessway meets {int(round(row_min_clear * 1000))} mm minimum."})
 
     # ---- 11. d4 Egress Capacity & Main/Other Exit Distribution (derived / DB-backed) ----
     # RA 9514 RIRR 2019 §10.2.5.2 para C Table 1 (5.0 mm/person level components/doors)

@@ -362,3 +362,179 @@ def test_acknowledge_warning_persists_across_recheck_and_unmutes_on_critical():
             SimpleNamespace(User_ID=1), _CritDb(),
         ))
     assert exc.value.status_code == 400
+
+
+# ---- Row seating: Admin Simulation behavior drives fr2/d3 -------------------
+
+def _seating_rules(**overrides):
+    rules = {
+        "Exit_Width_Min": _rule("Exit_Width_Min", 0.91, rid=1),
+        "Aisle_Width_Min": _rule("Aisle_Width_Min", 1.12, rid=2),
+        "Exit_Clearance_Min": _rule("Exit_Clearance_Min", 0.71, rid=3),
+        "Seating_Row_Clearance_Min": _rule("Seating_Row_Clearance_Min", 0.305, rid=8),
+    }
+    rules.update(overrides)
+    return rules
+
+
+def test_d3_sofa_rows_use_admin_seating_behavior():
+    """A sofa declares seats in Asset_BehaviorRules; two tight rows are d3, not fr2."""
+    sofas = [
+        {"id": 1, "x": 5.0, "y": 2.0, "w": 2.0, "h": 0.8, "rotation": 0,
+         "label": "Sofa 1", "category": "Furniture & Seating", "name": "VIP Lounge Sofa",
+         "behavior_rules": '{"seats":3,"seat_radius":0.5}'},
+        {"id": 2, "x": 5.0, "y": 3.0, "w": 2.0, "h": 0.8, "rotation": 0,
+         "label": "Sofa 2", "category": "Furniture & Seating", "name": "VIP Lounge Sofa",
+         "behavior_rules": '{"seats":3,"seat_radius":0.5}'},
+    ]
+    inputs = _base_inputs(placements=sofas, rules=_seating_rules())
+    violations, summary = _evaluate(1, inputs)
+    assert any("seating rows" in v["Vltn_Description"].lower() for v in violations)
+    # The sofa pair is a seat row, so fr2 must not report it as a 0.2 m aisle.
+    assert not any("VIP Lounge Sofa" in v["Vltn_Description"] for v in violations)
+    assert next(c for c in summary["checks"] if c["rule_id"] == "fr2")["status"] == "pass"
+    assert next(c for c in summary["checks"] if c["rule_id"] == "d3")["status"] == "warn"
+
+
+def test_table_seating_behavior_stays_on_the_aisle_rule():
+    """A table also declares seats, but its footprint is an aisle edge, not a seat row."""
+    tables = [
+        {"id": 1, "x": 5.0, "y": 5.0, "w": 1.5, "h": 1.5, "rotation": 0,
+         "label": "Table 1", "category": "Furniture & Seating", "name": "Round Table",
+         "behavior_rules": '{"seats":6,"seat_radius":0.55}'},
+        {"id": 2, "x": 7.0, "y": 5.0, "w": 1.5, "h": 1.5, "rotation": 0,
+         "label": "Table 2", "category": "Furniture & Seating", "name": "Round Table",
+         "behavior_rules": '{"seats":6,"seat_radius":0.55}'},
+    ]
+    inputs = _base_inputs(placements=tables, rules=_seating_rules())
+    violations, summary = _evaluate(1, inputs)
+    assert next(c for c in summary["checks"] if c["rule_id"] == "fr2")["status"] == "fail"
+    assert next(c for c in summary["checks"] if c["rule_id"] == "d3")["status"] == "pass"
+    assert not any("seating rows" in v["Vltn_Description"].lower() for v in violations)
+
+
+def test_barrier_behavior_overrides_a_seat_name():
+    """Obstacle-only is the Admin's explicit decision; the name alone must not reseat it."""
+    blockers = [
+        {"id": 1, "x": 5.0, "y": 5.0, "w": 1.0, "h": 1.0, "rotation": 0,
+         "label": "Chair 1", "category": "Furniture & Seating", "name": "Chair",
+         "behavior_rules": '{"type":"barrier"}'},
+        {"id": 2, "x": 6.5, "y": 5.0, "w": 1.0, "h": 1.0, "rotation": 0,
+         "label": "Chair 2", "category": "Furniture & Seating", "name": "Chair",
+         "behavior_rules": '{"type":"barrier"}'},
+    ]
+    inputs = _base_inputs(placements=blockers, rules=_seating_rules())
+    _, summary = _evaluate(1, inputs)
+    assert next(c for c in summary["checks"] if c["rule_id"] == "fr2")["status"] == "fail"
+    assert next(c for c in summary["checks"] if c["rule_id"] == "d3")["status"] == "pass"
+
+
+def test_turned_bench_rows_are_measured():
+    """A 90-degree bench is still a bench in a row; its rotated depth sets the gap."""
+    benches = [
+        {"id": 1, "x": 5.0, "y": 2.0, "w": 2.0, "h": 0.5, "rotation": 90,
+         "label": "Bench 1", "category": "Furniture & Seating", "name": "Bench",
+         "behavior_rules": '{"seats":4,"seat_radius":0.5}'},
+        {"id": 2, "x": 5.0, "y": 4.25, "w": 2.0, "h": 0.5, "rotation": 90,
+         "label": "Bench 2", "category": "Furniture & Seating", "name": "Bench",
+         "behavior_rules": '{"seats":4,"seat_radius":0.5}'},
+    ]
+    inputs = _base_inputs(placements=benches, rules=_seating_rules())
+    violations, summary = _evaluate(1, inputs)
+    assert any("seating rows" in v["Vltn_Description"].lower() for v in violations)
+    assert next(c for c in summary["checks"] if c["rule_id"] == "d3")["status"] == "warn"
+
+
+def test_autoresolve_does_not_move_a_legal_chair_row():
+    """Auto-resolve must leave a seat row alone; d3 owns its spacing."""
+    chairs = [
+        {"id": 1, "x": 5.0, "y": 2.0, "w": 0.45, "h": 0.45, "rotation": 0,
+         "label": "Chair 1", "category": "Furniture & Seating", "name": "Folding Chair",
+         "behavior_rules": '{"seats":1,"seat_radius":0.2}'},
+        {"id": 2, "x": 5.0, "y": 2.7, "w": 0.45, "h": 0.45, "rotation": 0,
+         "label": "Chair 2", "category": "Furniture & Seating", "name": "Folding Chair",
+         "behavior_rules": '{"seats":1,"seat_radius":0.2}'},
+    ]
+    actions, stuck, _work = _plan_moves(chairs, [], 20.0, 15.0, 1.12, 0.71)
+    assert actions == []
+    assert stuck == []
+
+
+# ---- fr7: geometric dead-end detection -------------------------------------
+
+def _fr7_rules():
+    return {
+        "Exit_Width_Min": _rule("Exit_Width_Min", 0.91, rid=1),
+        "DeadEnd_Corridor_Max": _rule("DeadEnd_Corridor_Max", 6.0, rid=7),
+    }
+
+
+def _alcove_boundary():
+    # 20 x 8 m room with a 1.5 m wide, 8 m deep alcove on its top wall.
+    return {
+        "kind": "polygon",
+        "points": [
+            [0, 0], [20, 0], [20, 8], [10.75, 8],
+            [10.75, 16], [9.25, 16], [9.25, 8], [0, 8],
+        ],
+    }
+
+
+def test_fr7_deep_alcove_emits_critical():
+    """An 8 m dead-end pocket exceeds the 6.0 m limit and is pinned inside it."""
+    doors = [
+        {"id": "d1", "wall": "bottom", "position": 4.0, "width": 1.2, "type": "exit",
+         "segment": [3.4, 0.0, 4.6, 0.0]},
+        {"id": "d2", "wall": "bottom", "position": 16.0, "width": 1.2, "type": "exit",
+         "segment": [15.4, 0.0, 16.6, 0.0]},
+    ]
+    inputs = _base_inputs(width=20.0, height=16.0, doors=doors,
+                          boundary=_alcove_boundary(), rules=_fr7_rules())
+    violations, summary = _evaluate(1, inputs)
+    fr7 = [v for v in violations if v["Frcode_ID"] == 7]
+    assert len(fr7) == 1
+    assert fr7[0]["Vltn_Severity"] == "critical"
+    assert fr7[0]["Vltn_Y"] > 8.0
+    check = next(c for c in summary["checks"] if c["rule_id"] == "fr7")
+    assert check["status"] == "fail"
+    assert "dead-end pocket" in check["detail"].lower()
+
+
+def test_fr7_corridor_with_exits_at_both_ends_passes():
+    """A short corridor open at both ends is a route, not a dead end."""
+    doors = [
+        {"id": "d1", "wall": "left", "position": 2.0, "width": 1.2, "type": "exit",
+         "segment": [0.0, 1.4, 0.0, 2.6]},
+        {"id": "d2", "wall": "right", "position": 2.0, "width": 1.2, "type": "exit",
+         "segment": [20.0, 1.4, 20.0, 2.6]},
+    ]
+    inputs = _base_inputs(width=20.0, height=4.0, doors=doors, rules=_fr7_rules())
+    violations, summary = _evaluate(1, inputs)
+    assert not any(v["Frcode_ID"] == 7 for v in violations)
+    assert next(c for c in summary["checks"] if c["rule_id"] == "fr7")["status"] == "pass"
+
+
+def test_fr7_corridor_with_one_exit_flags_the_far_end():
+    """A 20 m single-exit corridor is a dead end measured from its far end."""
+    doors = [
+        {"id": "d1", "wall": "left", "position": 2.0, "width": 1.2, "type": "exit",
+         "segment": [0.0, 1.4, 0.0, 2.6]},
+    ]
+    inputs = _base_inputs(width=20.0, height=4.0, doors=doors, rules=_fr7_rules())
+    violations, summary = _evaluate(1, inputs)
+    fr7 = [v for v in violations if v["Frcode_ID"] == 7]
+    assert fr7 and all(v["Vltn_Severity"] == "critical" for v in fr7)
+    assert any(v["Vltn_X"] > 10.0 for v in fr7)
+    assert next(c for c in summary["checks"] if c["rule_id"] == "fr7")["status"] == "fail"
+
+
+def test_fr7_disabled_by_administrator_reports_disabled():
+    """A rule the admin switched off must say so instead of looking unconfigured."""
+    inputs = _base_inputs(
+        rules={"Exit_Width_Min": _rule("Exit_Width_Min", 0.91, rid=1)},
+        disabled_builtin_rules=[SimpleNamespace(Frcode_Metric="DeadEnd_Corridor_Max")],
+    )
+    _, summary = _evaluate(1, inputs)
+    check = next(c for c in summary["checks"] if c["rule_id"] == "fr7")
+    assert check["status"] == "pass"
+    assert check["detail"] == "Disabled by administrator."

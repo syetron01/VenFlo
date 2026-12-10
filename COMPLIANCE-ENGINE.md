@@ -71,7 +71,7 @@ Reference dataset with per-value citations: `backend/reference/bfp_ra9514_rules.
 | fr7 | DeadEnd_Corridor_Max | ≤ | 6.0 m (6.1 m aisle) | 6.0 m | mandatory | RA 9514 RIRR 2019 §10.2.5.2 para I / §10.2.8.2 para H.2.d |
 | d1 | Number of Exits (derived) | ≥ | 2 (≤500) / 3 (501–1000) / 4 (>1000) | 2 / 3 / 4 | mandatory | RA 9514 RIRR 2019 §10.2.8.2 para B & §10.2.5.2 para G |
 | d2 | Exit Separation (derived) | ≥ | ½ diag (⅓ spk, nearest edges) | ½ diag | mandatory | RA 9514 RIRR 2019 §10.2.5.2 para H.4 |
-| d3 | Seating Row Spacing (derived) | ≥ | 0.305 m clear | 0.305 m | mandatory | RA 9514 RIRR 2019 §10.2.8.2 para H.1.a |
+| d3 | Seating Row Spacing (derived) | ≥ | 0.305 m clear | 0.305 m | mandatory (advisory finding in v1) | RA 9514 RIRR 2019 §10.2.8.2 para H.1.a |
 
 ## 5. Check Algorithms
 
@@ -84,6 +84,7 @@ Coordinates in meters. Door opening = segment on its wall centered at `position`
    - If width ≥ 0.91 m: pass.
 2. **fr2 Aisle Width** —
    - For every pair of placements that overlap on one axis and are separated on the other: if gap < 1.12 m, critical statutory breach.
+   - Seat-to-seat pairs are excluded: the 305 mm clear accessway between rows of seating is d3's scope (§10.2.8.2 para H.1.a), not a 1.12 m egress aisle. Tables, structures and seat-to-table pairs remain measured here.
    - If no furniture is placed on the canvas: reports `warn` ("Requires Verification — no furniture placed to evaluate aisle clearances").
 3. **fr3 Exit Clearance** —
    - Distance from placement bounding box to door segment `d < 0.71 m`: critical statutory breach (physical exit obstruction under §10.2.5.2.B / §10.2.5.3.B.1).
@@ -104,8 +105,10 @@ Coordinates in meters. Door opening = segment on its wall centered at `position`
    - If farthest floor point > 15.0 m outer ceiling: critical breach.
    - If all floor points ≤ 15.0 m: reports `warn` ("Requires Verification — walk distance within 15 m outer ceiling, but physical equipment ratings (UL 2-A/4-A), hazard class, and mounting heights require on-site BFP verification").
 7. **fr7 Dead-End Corridor** —
-   - Maximum allowable depth is 6.0 m under §10.2.5.2.E / §10.2.8.2.D.
-   - In open-plan single rooms without interior walls, reports `warn` ("Requires Verification — corridor boundaries not modeled; verify partitions on site").
+   - Maximum allowable depth is 6.0 m under §10.2.5.2 para I (assembly dead-end aisles 6.1 m under §10.2.8.2 para H.2.d).
+   - The walkable floor is thinned to a skeleton; each endpoint is a pocket tip. A tip's depth is its walking distance to the nearest opening — free half-width > 2.5 m, or within 1.5 m of a designated exit. Tips in passages narrower than 0.7 m are ignored, and tips within 2 m are one pocket.
+   - Any pocket deeper than the rule value: critical statutory breach pinned at the tip (warning when the rule row is configured as recommended).
+   - No exit door, or the rule is not configured: reports `warn`. Multi-room layouts: `not_evaluated`.
 8. **d1 Number of Exits** —
    - If occupancy ≤ 0: reports `warn`.
    - If door count < required (2 for 1–499, 3 for 500–1000, 4 for >1000): critical breach under §10.2.8.2.A.
@@ -114,7 +117,9 @@ Coordinates in meters. Door opening = segment on its wall centered at `position`
    - If 1/3 diagonal ≤ separation < 1/2 diagonal: reports `warn` ("Requires Verification — meets 1/3 diagonal for sprinklered buildings; verify approved automatic suppression on site").
    - If separation ≥ 1/2 diagonal: pass.
 10. **d3 Seating Rows** —
-    - Clustered table/chair rows: back-to-back spacing < 0.83 m triggers advisory warning under §10.2.8.2.B.
+    - Row membership comes from the Admin's Simulation behavior (`Asset_BehaviorRules`): a `seating` role or declared seats makes an asset a seat, unless its name identifies a table (seats around a table stay on fr2's aisle rule). Explicit `barrier`/`queue`/`dwell`/`attract` roles are not seats. Assets without behavior rules fall back to chair/seat/bench/pew/sofa/couch/armchair/settee/stool name tokens.
+    - Footprints are normalised for 0°/90°/180°/270° rotation and grouped by centre within 0.25 m; the clear front-to-back gap below 305 mm triggers an advisory warning under §10.2.8.2 para H.1.a.
+    - v1 evaluates only the 305 mm base dimension, not the +7.6 mm per seat over 14 (up to 560 mm) escalation.
 
 ## 6. Severity & Scoring
 

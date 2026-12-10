@@ -395,13 +395,14 @@ class TestRA9514VerdictsAndEngine:
         assert "within the rirr outer ceiling of 15m" in check["detail"].lower()
         assert "were not evaluated" in check["detail"].lower()
 
-    def test_fr7_dead_end_corridor_requires_verification_in_single_room(self):
-        """Single room layout reports status 'warn' (requires verification if partitions installed), never 'pass'."""
+    def test_fr7_dead_end_corridor_passes_for_open_room(self):
+        """An open room with no pocket now measures its dead-end depth: no pocket exceeds 6.0 m."""
         inputs = _base_inputs()
         violations, summary = _evaluate(1, inputs)
         check = next(c for c in summary["checks"] if c["rule_id"] == "fr7")
-        assert check["status"] == "warn"
-        assert "require on-site verification" in check["detail"].lower()
+        assert check["status"] == "pass"
+        assert "no dead-end pocket exceeds" in check["detail"].lower()
+        assert not any("dead-end pocket" in v["Vltn_Description"].lower() for v in violations)
 
     def test_d1_exit_count_statutory_threshold(self):
         """1 exit for 150 occupants is a critical statutory failure (requires 2)."""

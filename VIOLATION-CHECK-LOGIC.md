@@ -52,6 +52,7 @@ The engine evaluates **11 checks** in sequence. Each check produces a status (`P
 
 ### Step 2 — Aisle Width
 - **What it checks**: Measures the walkable gap between every pair of blocking items (Furniture & Seating / Structures) within the same room.
+- **Seat rows are excluded**: A pair of seats (chair, bench, pew, sofa) is governed by the 305 mm accessway of Step 10 (§10.2.8.2 para H.1.a), not by the 1.12 m aisle minimum. Tables, structures, and seat-to-table pairs are still measured here; seat classification comes from the Admin's Simulation behavior (see Step 10).
 - **How pairs are evaluated**:
   - Diagonal neighbors (items separated on both horizontal and vertical axes) do not form a constrained passage and are ignored.
   - Overlapping items have a `0.0 m` gap.
@@ -102,8 +103,17 @@ The engine evaluates **11 checks** in sequence. Each check produces a status (`P
   5. **Mandatory field verification**: Even when all distances are `≤ 15.0 m`, this check reports **Needs Verification** (never a flat pass) because hazard class, extinguisher UL ratings, and mounting heights cannot be verified digitally. It also flags doors missing swing/hinge data.
 
 ### Step 7 — Dead-End Corridor Limit
-- **What it checks**: Records the `6.0 m` statutory dead-end corridor limit.
-- **Outcome**: Reports **Needs Verification** in open-plan venues (or **Not Assessed** in multi-room layouts) because interior partitions and corridor boundaries require route-based / on-site verification.
+- **What it checks**: Measures the depth of every dead-end pocket on the walkable floor against the `6.0 m` statutory limit (`§10.2.5.2 para I`; assembly dead-end aisles `6.1 m` under `§10.2.8.2 para H.2.d`).
+- **How it works**:
+  1. Reuses the walkable grid from Step 5 (floor polygon, columns, partitions, and blocking furniture at `0.25 m`; `0.5 m` for venue footprints larger than `1,600 m²`).
+  2. Thins the free floor to a one-cell skeleton; each skeleton endpoint is the tip of a pocket.
+  3. A cell counts as an opening when its free half-width exceeds `2.5 m` (it is a room, not a passage) or when it lies within `1.5 m` of a designated exit. One multi-source shortest-path search from all opening cells gives every tip its pocket depth.
+  4. Tips in passages narrower than `0.7 m` are ignored (furniture slivers are not walkable routes); findings within `2 m` of each other are one pocket.
+- **Outcome**:
+  - Any pocket `> 6.0 m` deep: **Critical breach** pinned at the tip (warning if the rule row is configured as recommended).
+  - No pocket deeper than the limit: **Pass**.
+  - No designated exit door, or the rule is not configured: **Needs Verification**.
+  - Multi-room layouts: **Not Assessed** (room-level dead ends need per-space assessment).
 
 ### Step 8 — Number of Exits
 - **What it checks**: Counts designated exterior exit/entrance doors (internal doors are excluded).
@@ -122,8 +132,10 @@ The engine evaluates **11 checks** in sequence. Each check produces a status (`P
   - Fewer than 2 exits: **Needs Verification**. Multi-room: **Not Assessed**.
 
 ### Step 10 — Seating Row Spacing
-- **What it checks**: Groups axis-aligned chair/seating items in the same room into horizontal rows (within `0.5 m` vertical alignment), sorts rows top-to-bottom, and measures the clear front-to-back aisle accessway from one row's bottom edge to the next row's top edge (`§10.2.8.2 para H.1.a`).
-- **Outcome**: Any positive clear gap `< 0.305 m` (`305 mm`) emits an **advisory warning** pinned at the horizontal midpoint between the two rows.
+- **What it checks**: Groups seat items in the same room into horizontal rows and measures the clear front-to-back aisle accessway between consecutive rows (`§10.2.8.2 para H.1.a`).
+- **Which assets are seats**: The Admin's **Simulation behavior** (`Asset_BehaviorRules`) is authoritative. An asset with the `seating` role, declared `seats`, or no behavior rules but a chair/seat/bench/pew/sofa/couch/armchair/settee/stool name is a seat. An explicit `barrier`, `queue`, `dwell`, or `attract` role is not a seat. Tables that declare seats keep their seats around them and remain on the `1.12 m` aisle rule of Step 2, not the seat-row accessway.
+- **Rows**: Footprints are normalised for 0°/90°/180°/270° rotation, then grouped by footprint centre within `0.25 m`. The gap is measured from one row's bottom edge to the next row's top edge.
+- **Outcome**: Any positive clear gap `< 0.305 m` (`305 mm`) emits an **advisory warning** pinned at the horizontal midpoint between the two rows. VenFlo evaluates only the 305 mm base dimension; the `+7.6 mm` per seat over 14 (up to 560 mm) is not implemented in v1.
 
 ### Step 11 — Egress Capacity & Exit Distribution (`d4`)
 - **What it checks**: Verifies combined clear exit width at `5.0 mm/person` (`§10.2.5.2 para C Table 1`), that the widest/main exit accommodates at least `1/2` of the occupant load (`§10.2.8.2 para C.1`), and that remaining exits combined accommodate at least `2/3` (`§10.2.8.2 para C.2`).

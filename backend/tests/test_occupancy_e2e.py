@@ -921,9 +921,11 @@ class TestTier2OccupancyBoundaries:
             assert check_d1["status"] == "fail"
 
     def test_f11_b02_tight_aisle_fails_fr2_independently(self):
+        # Two tables 0.5 m apart: fr2 still measures table-to-table aisles. (A
+        # pair of chairs is d3's 305 mm accessway, not a 1.12 m aisle.)
         assets = [
-            {"id": 1, "x": 5.0, "y": 5.0, "w": 1.0, "h": 1.0, "rotation": 0, "label": "Chair 1", "category": "Furniture & Seating", "name": "Chair"},
-            {"id": 2, "x": 6.5, "y": 5.0, "w": 1.0, "h": 1.0, "rotation": 0, "label": "Chair 2", "category": "Furniture & Seating", "name": "Chair"},
+            {"id": 1, "x": 5.0, "y": 5.0, "w": 1.0, "h": 1.0, "rotation": 0, "label": "Table 1", "category": "Furniture & Seating", "name": "Table"},
+            {"id": 2, "x": 6.5, "y": 5.0, "w": 1.0, "h": 1.0, "rotation": 0, "label": "Table 2", "category": "Furniture & Seating", "name": "Table"},
         ]
         inputs = _base_inputs(placements=assets, occ_class=None, occ_confirmed=False)
         inputs["rules"]["Occupant_Load_Factor"] = None

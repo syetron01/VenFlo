@@ -1139,13 +1139,14 @@ scenario to compare.
 | `VIOLATION-CHECK-LOGIC.md` | Step 13: d6 MEP triggers (FDAS, sprinklers, standpipes) | Removed for planners; `triggered_systems` is always empty | Code wins — do not claim d6 |
 | `VIOLATION-CHECK-LOGIC.md` | "11 checks" | 12 built-in rules (fr1–fr7, d1–d5) + the geometry check + custom rules | Code wins |
 | `VIOLATION-CHECK-LOGIC.md` | fr3 warning starts at 1.5 m | Warning starts at `max(0.71, door_width)` | Code wins; 1.5 m survives only as the solver's *fallback* when no rule row exists |
-| `COMPLIANCE-ENGINE.md` §5.10 | d3 back-to-back spacing 0.83 m | 0.305 m clear accessway between rows | Code wins; 0.83 m is neither |
-| `COMPLIANCE-ENGINE.md` | fr2 is always 1.12 m | 0.915 m for < 50 occupants | Code wins |
+| `COMPLIANCE-ENGINE.md` §5.10 | d3 back-to-back spacing 0.83 m | 0.305 m clear accessway between rows (Admin `seating` behavior classifies rows; tables stay on fr2) | Resolved — the doc now states 305 mm |
+| `COMPLIANCE-ENGINE.md` | fr2 is always 1.12 m | 0.915 m for < 50 occupants; seat-to-seat pairs are d3, not fr2 | Code wins |
 | `docs/SIMULATION_LOGIC.md` | Four scenarios | Two shipped; only `Registration` and `Event Close` are accepted aliases | Code wins |
 | `SIMULATION-ENGINE.md` | `Lunch Break`, `Keynote Rush` → Circulation; `Disperse` supported | The current alias map has only two entries; the run validator rejects the rest | Code wins |
 | `SIMULATION-ENGINE.md` | Playback every 0.5 s | Every 0.2 s (`RECORD_STRIDE 2 × DT 0.1`) | Code wins |
 | `SIMULATION-ENGINE.md` | "5-minute cap" | 300 s baseline, extended to 1,800 s by configured timing | Both true — baseline vs horizon |
-| `VENUE-GEOMETRY.md` | Multi-room score limitations | Implemented as `not_evaluated` for fr4/d1/d2/d4 and `warn` for fr7 | Consistent |
+| `VENUE-GEOMETRY.md` | Multi-room score limitations | Implemented as `not_evaluated` for fr4/d1/d2/d4 and fr7 | Consistent |
+| `COMPLIANCE-ENGINE.md` | fr7 "requires verification" in open-plan rooms | fr7 now measures dead-end pocket depth on the walkable grid (`pass`/`fail`; `not_evaluated` only for multi-room) | Code wins |
 | `DEMO-FLOW.md` | "Clear critical violations before Simulation" | Enforced live at run admission | Consistent |
 
 Also note: `engine_jupedsim.py` contains a stale comment that frames are written every 0.5 s. The actual

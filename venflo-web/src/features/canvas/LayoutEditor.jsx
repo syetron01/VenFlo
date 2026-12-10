@@ -32,6 +32,7 @@ import EditorLoadingScreen from './EditorLoadingScreen';
 import usePlacementAutosave from './usePlacementAutosave';
 import { getCachedVenueStructure, getCachedViewport, setCachedViewport, getCachedEditorTab, setCachedEditorTab, getCachedAiConversation, setCachedAiConversation } from './editorCache';
 import { DYNAMIC_ASSET_CATEGORY, getDynamicAssetSpec, normalizeDynamicConfig } from './dynamicAssets';
+import { blueprintFilename, renderBlueprintSheet } from '../share/blueprintExport';
 
 // Kept out of the editor chunk: the QR encoder and poster renderer are only
 // needed once a planner actually opens the Share Layout dialog.
@@ -121,6 +122,7 @@ export default function LayoutEditor() {
   const [showSaveVersion, setShowSaveVersion] = useState(false);
   const [showVersionHistory, setShowVersionHistory] = useState(false);
   const [showShareLayout, setShowShareLayout] = useState(false);
+  const [downloadingBlueprint, setDownloadingBlueprint] = useState(false);
   const [versionToast, setVersionToast] = useState('');
   const cachedTab = getCachedEditorTab(id);
   const [rightTab, setRightTab] = useState(() => cachedTab?.rightTab || 'asset');
@@ -744,6 +746,39 @@ export default function LayoutEditor() {
   };
   const fitRoom = () => setView(fitViewport({ x: -50, y: -50,
     width: blueprint.width * SCALE + 100, height: blueprint.height * SCALE + 100 }, canvasSize, 24));
+  const handleDownloadBlueprint = async () => {
+    const stage = stageRef.current;
+    if (!stage || downloadingBlueprint) return;
+    setProjectMenuOpen(false);
+    setDownloadingBlueprint(true);
+    const prevView = viewRef.current ? { ...viewRef.current } : null;
+    try {
+      fitRoom();
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const planDataUrl = stage.toDataURL({ pixelRatio: 2 });
+      const wM = Number(blueprint.width || 0);
+      const hM = Number(blueprint.height || 0);
+      const areaSqm = Math.round(wM * hM * 10) / 10;
+      const dimensionsLabel = wM > 0 && hM > 0 ? `${wM} × ${hM} m · ${areaSqm} m²` : '';
+      const exitCount = (blueprint.doors || []).filter((d) => d.type === 'exit').length;
+      const exitsSummary = `${exitCount} exit${exitCount === 1 ? '' : 's'} · ${projectPlacements.length} placed item${projectPlacements.length === 1 ? '' : 's'}`;
+      const sheetUrl = await renderBlueprintSheet({
+        planDataUrl,
+        eventTitle: project?.Proj_Name || 'Venue Blueprint',
+        venueName: project?.Proj_VenueName || '',
+        eventDate: project?.Proj_EventDate ? String(project.Proj_EventDate).slice(0, 10) : '',
+        dimensionsLabel,
+        exitsSummary,
+      });
+      const link = document.createElement('a');
+      link.download = blueprintFilename(project?.Proj_VenueName || project?.Proj_Name);
+      link.href = sheetUrl;
+      link.click();
+    } finally {
+      if (prevView) setView(prevView);
+      setDownloadingBlueprint(false);
+    }
+  };
   const fitSelection = () => {
     if (!selection.length) { fitRoom(); return; }
     const boxes = selection.map(placementBounds);
@@ -1919,6 +1954,12 @@ export default function LayoutEditor() {
                     <path d="M14 14h3v3h-3zM19 19h2M17 21h-3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
                   </svg>
                   <span>Share Layout</span>
+                </button>
+                <button role="menuitem" disabled={downloadingBlueprint} onClick={handleDownloadBlueprint} className="editor-project-action">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true" className="shrink-0 opacity-70">
+                    <path d="M12 4v11m0 0-4-4m4 4 4-4M4 18.5v.5A1.5 1.5 0 0 0 5.5 20.5h13A1.5 1.5 0 0 0 20 19v-.5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  <span>{downloadingBlueprint ? 'Preparing Blueprint…' : 'Download Blueprint'}</span>
                 </button>
               </div>
             )}

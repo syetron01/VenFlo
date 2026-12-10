@@ -75,7 +75,6 @@ describe('ResponderBrief', () => {
     expect(screen.getByText('Event date')).toBeInTheDocument();
     expect(screen.getByText('10/06/26')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /view full screen/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /download venue blueprint/i })).toBeInTheDocument();
     expect(screen.getByText(/code minimum/i)).toBeInTheDocument();
     // Violations are no longer surfaced anywhere in the shared viewer.
     expect(screen.queryByText(/violation/i)).not.toBeInTheDocument();

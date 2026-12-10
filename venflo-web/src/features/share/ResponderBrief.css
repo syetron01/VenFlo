@@ -1438,39 +1438,6 @@
 
 .rb-helpbtn:hover { border-color: #C7CCDA; background: var(--rb-panel-2); }
 
-.rb-downloadbtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 44px;
-  padding: 0 14px;
-  border: 1px solid var(--rb-line);
-  border-radius: 999px;
-  background: var(--rb-panel);
-  color: var(--rb-accent);
-  font-family: var(--rb-body);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: border-color 140ms ease, background 140ms ease, opacity 140ms ease;
-}
-
-.rb-downloadbtn:hover:not(:disabled) {
-  border-color: var(--rb-accent);
-  background: #EEF1F9;
-}
-
-.rb-downloadbtn:focus-visible {
-  outline: 2px solid #1A2B6D;
-  outline-offset: 2px;
-}
-
-.rb-downloadbtn:disabled {
-  opacity: 0.55;
-  cursor: wait;
-}
-
 .rb-helpbtn:focus-visible {
   outline: 2px solid #1A2B6D;
   outline-offset: 2px;

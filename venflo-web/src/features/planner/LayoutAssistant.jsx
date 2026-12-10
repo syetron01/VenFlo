@@ -1132,6 +1132,9 @@ export default function LayoutAssistant({
         <p className="text-[10px] text-venflo-text-soft mt-1.5">
           {locked ? `🔒 ${PREMIUM_HINT}` : 'Enter to send · Shift+Enter for a new line'}
         </p>
+        <p className="text-[10px] text-venflo-text-soft/80 mt-0.5">
+          AI can make mistakes and may not be 100% accurate — verify placements and fire-code checks.
+        </p>
       </div>
     </div>
   );

@@ -9,11 +9,12 @@ from uuid import uuid4
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, update, delete, or_
 from typing import Literal
 from app.models import User, SystemLog, FireCodeRule, FireCodeRuleVersion, FireCodeSourceVerification, FireCodeArticle
+from app.auth.email_validation import validate_strict_email
 from app.auth.middleware import (
     build_blocked_payload,
     get_current_user,
@@ -395,6 +396,11 @@ class AdminUserCreate(BaseModel):
     last_name: str
     email: EmailStr
     role: Literal["planner", "admin"] = "planner"
+
+    @field_validator("email")
+    @classmethod
+    def _validate_email(cls, value: EmailStr) -> str:
+        return validate_strict_email(str(value))
 
 
 class AdminSettingsBody(BaseModel):

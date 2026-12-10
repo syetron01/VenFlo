@@ -7,13 +7,14 @@ import json
 from datetime import datetime, timezone
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import func, select
 from app.models import User
 from app.schemas import (
     UserOut, UserUpdate, PreferencesUpdate,
 )
+from app.auth.email_validation import validate_strict_email
 from app.auth.middleware import (
     check_or_expire_block,
     get_current_user,
@@ -46,6 +47,11 @@ class RegisterBody(BaseModel):
     last_name: str
     email: EmailStr
     terms_version: str | None = None
+
+    @field_validator("email")
+    @classmethod
+    def _validate_email(cls, value: EmailStr) -> str:
+        return validate_strict_email(str(value))
 
 
 class LoginBody(BaseModel):

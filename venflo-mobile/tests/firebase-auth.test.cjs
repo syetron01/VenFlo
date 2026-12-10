@@ -208,3 +208,15 @@ test('mobile formatFirebaseAuthError maps wrong-password and credential errors c
   assert.equal(mod.formatFirebaseAuthError({ message: 'INVALID_LOGIN_CREDENTIALS' }), 'Incorrect email or password.');
   await assert.rejects(() => mod.firebaseSignIn('planner@venflo.com', 'wrongpass'), /Incorrect email or password\./);
 });
+
+test('mobile emailValidation sanitizes disallowed characters and rejects invalid emails', () => {
+  const emailValidation = load('src/utils/emailValidation.ts');
+
+  assert.equal(emailValidation.sanitizeEmailInput(' ana lim@venflo.com '), 'analim@venflo.com');
+  assert.equal(emailValidation.isValidEmail('ana.lim+work@venflo.com'), true);
+  assert.equal(emailValidation.isValidEmail('a@b.c'), false);
+  assert.equal(emailValidation.isValidEmail('user@domain.123'), false);
+  assert.equal(emailValidation.isValidEmail('user..name@example.com'), false);
+  assert.equal(emailValidation.isValidEmail('user@-example.com'), false);
+  assert.equal(emailValidation.getEmailValidationError(''), 'Enter your email address.');
+});

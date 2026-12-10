@@ -212,6 +212,48 @@ def test_revoke_sessions_calls_firebase_admin(monkeypatch):
     assert "revoked" in res["detail"].lower()
 
 
+def test_account_creation_schemas_reject_invalid_emails():
+    from pydantic import ValidationError
+    from app.admin import router as admin_router
+
+    invalid_emails = [
+        "a@b.c",
+        "user@domain.123",
+        "user..name@example.com",
+        ".user@example.com",
+        "user@-example.com",
+        "user@example",
+    ]
+    for bad in invalid_emails:
+        with pytest.raises(ValidationError):
+            auth_router.RegisterBody(
+                firebase_uid="uid-1",
+                first_name="Ana",
+                last_name="Lim",
+                email=bad,
+            )
+        with pytest.raises(ValidationError):
+            admin_router.AdminUserCreate(
+                first_name="Ana",
+                last_name="Lim",
+                email=bad,
+            )
+
+    ok_reg = auth_router.RegisterBody(
+        firebase_uid="uid-1",
+        first_name="Ana",
+        last_name="Lim",
+        email="ana.lim+work@venflo.com",
+    )
+    ok_admin = admin_router.AdminUserCreate(
+        first_name="Ana",
+        last_name="Lim",
+        email="ana.lim+work@venflo.com",
+    )
+    assert ok_reg.email == "ana.lim+work@venflo.com"
+    assert ok_admin.email == "ana.lim+work@venflo.com"
+
+
 def test_sync_users_with_firebase_provisions_demo_and_existing_accounts():
     class FakeFirebaseClient:
         def __init__(self):

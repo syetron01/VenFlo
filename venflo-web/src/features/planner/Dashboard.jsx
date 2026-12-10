@@ -984,6 +984,9 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
                 <input type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} className={inputClass} />
               </Field>
             </div>
+            <p className="text-[11px] text-venflo-text-soft">
+              AI-generated layouts can make mistakes and may not be 100% accurate — review dimensions, placements, and RA 9514 checks.
+            </p>
             <Actions
               onBack={() => setStep('choose')}
               busy={busy}
@@ -1010,6 +1013,9 @@ function CreateProjectModal({ venueTypes, isFree, onClose, dispatch, navigate })
               <input type="number" min="1" max={maxGuests} step="1" value={guests}
                      onChange={(e) => setGuests(e.target.value)} className={inputClass} />
             </Field>
+            <p className="text-[11px] text-venflo-text-soft">
+              AI-generated layouts can make mistakes and may not be 100% accurate — review dimensions, placements, and RA 9514 checks.
+            </p>
             <Actions
               onBack={() => setStep('choose')}
               busy={busy}

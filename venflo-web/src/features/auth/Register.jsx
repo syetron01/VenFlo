@@ -6,8 +6,8 @@ import LegalModal, { useLegalDocuments } from '../../components/LegalModal';
 import {
   AuthShell, RejectStamp, TextField, PasswordField, StrengthMeter, Submit, useFieldIds,
 } from './AuthKit';
+import { getEmailValidationError, sanitizeEmailInput } from '../../utils/emailValidation';
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIDDLE_INITIAL_RE = /^[A-Za-z]{1,2}\.?$/;
 const SUFFIX_RE = /^[A-Za-z0-9.\- ]{1,10}$/;
 const MIN_PASSWORD = 8;
@@ -31,6 +31,7 @@ export default function Register() {
   const [agreed, setAgreed] = useState(false);
   const [errors, setErrors] = useState({});
   const [submitted, setSubmitted] = useState(false);
+  const [emailTouched, setEmailTouched] = useState(false);
   const [serverError, setServerError] = useState('');
   const [legalDoc, setLegalDoc] = useState(null);
   const { termsVersion } = useLegalDocuments();
@@ -48,8 +49,8 @@ export default function Register() {
     if (mi && !MIDDLE_INITIAL_RE.test(mi)) next.middleInitial = 'Use 1–2 letters (e.g. A.).';
     const suf = v.suffix.trim();
     if (suf && !SUFFIX_RE.test(suf)) next.suffix = 'Use letters or numerals (e.g. Jr., III).';
-    if (!v.email.trim()) next.email = 'Enter your email address.';
-    else if (!EMAIL_RE.test(v.email.trim())) next.email = 'That is not a valid email address.';
+    const emailError = getEmailValidationError(v.email);
+    if (emailError) next.email = emailError;
     if (!v.password) next.password = 'Choose a password.';
     else if (v.password.length < MIN_PASSWORD) next.password = `Use at least ${MIN_PASSWORD} characters.`;
     if (!v.confirm) next.confirm = 'Type the password again.';
@@ -62,10 +63,21 @@ export default function Register() {
      so a half-typed email is never marked wrong, and a fixed one clears
      the moment it is fixed. */
   const set = (key) => (e) => {
-    const next = { ...values, [key]: e.target.value };
+    const rawValue = e.target.value;
+    const value = key === 'email' ? sanitizeEmailInput(rawValue) : rawValue;
+    const next = { ...values, [key]: value };
     setValues(next);
     setServerError('');
-    if (submitted) setErrors(validate(next, agreed));
+    if (submitted) {
+      setErrors(validate(next, agreed));
+    } else if (key === 'email' && emailTouched) {
+      setErrors((prev) => ({ ...prev, email: getEmailValidationError(value) || undefined }));
+    }
+  };
+
+  const handleEmailBlur = () => {
+    setEmailTouched(true);
+    setErrors((prev) => ({ ...prev, email: getEmailValidationError(values.email) || undefined }));
   };
 
   const setConsent = (e) => {
@@ -192,6 +204,7 @@ export default function Register() {
             value={values.email}
             error={errors.email}
             onChange={set('email')}
+            onBlur={handleEmailBlur}
           />
           <PasswordField
             id={id.password}

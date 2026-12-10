@@ -11,10 +11,10 @@ import AppText from '../../components/AppText';
 import Banner from '../../components/Banner';
 import LegalModal, { useLegalDocuments } from '../../components/LegalModal';
 import { useTheme } from '../../theme/ThemeProvider';
+import { getEmailValidationError, sanitizeEmailInput } from '../../utils/emailValidation';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'Register'>;
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MIDDLE_INITIAL_RE = /^[A-Za-z]{1,2}\.?$/;
 const SUFFIX_RE = /^[A-Za-z0-9.\- ]{1,10}$/;
 const MIN_PASSWORD = 8;
@@ -63,6 +63,7 @@ export default function RegisterScreen({ navigation }: Props) {
   const [legalDoc, setLegalDoc] = useState<'terms' | 'privacy' | null>(null);
   const { termsVersion } = useLegalDocuments();
   const [errors, setErrors] = useState<Errors>({});
+  const [emailTouched, setEmailTouched] = useState(false);
   const [serverError, setServerError] = useState('');
 
   const validate = (v: Values, consent: boolean): Errors => {
@@ -73,8 +74,8 @@ export default function RegisterScreen({ navigation }: Props) {
     if (mi && !MIDDLE_INITIAL_RE.test(mi)) next.middleInitial = 'Use 1–2 letters.';
     const suf = v.suffix.trim();
     if (suf && !SUFFIX_RE.test(suf)) next.suffix = 'Use letters or numerals.';
-    if (!v.email.trim()) next.email = 'Enter your email address.';
-    else if (!EMAIL_RE.test(v.email.trim())) next.email = 'That is not a valid email address.';
+    const emailError = getEmailValidationError(v.email);
+    if (emailError) next.email = emailError;
     if (!v.password) next.password = 'Choose a password.';
     else if (v.password.length < MIN_PASSWORD) next.password = `Use at least ${MIN_PASSWORD} characters.`;
     if (!v.confirm) next.confirm = 'Type the password again.';
@@ -84,9 +85,19 @@ export default function RegisterScreen({ navigation }: Props) {
   };
 
   const set = (key: keyof Values) => (text: string) => {
-    setValues((prev) => ({ ...prev, [key]: text }));
+    const value = key === 'email' ? sanitizeEmailInput(text) : text;
+    setValues((prev) => ({ ...prev, [key]: value }));
     if (serverError) setServerError('');
-    if (errors[key]) setErrors((prev) => ({ ...prev, [key]: undefined }));
+    if (key === 'email' && emailTouched) {
+      setErrors((prev) => ({ ...prev, email: getEmailValidationError(value) ?? undefined }));
+    } else if (errors[key]) {
+      setErrors((prev) => ({ ...prev, [key]: undefined }));
+    }
+  };
+
+  const handleEmailBlur = () => {
+    setEmailTouched(true);
+    setErrors((prev) => ({ ...prev, email: getEmailValidationError(values.email) ?? undefined }));
   };
 
   const handleSubmit = async () => {
@@ -212,6 +223,7 @@ export default function RegisterScreen({ navigation }: Props) {
         placeholder="you@company.com"
         value={values.email}
         onChangeText={set('email')}
+        onBlur={handleEmailBlur}
         error={errors.email}
       />
       <FormField

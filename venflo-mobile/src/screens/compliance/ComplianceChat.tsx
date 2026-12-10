@@ -312,34 +312,39 @@ export default function ComplianceChat({
   ) : null;
 
   const inputRow = (
-    <View className="mt-3 flex-row items-center gap-2 border-t border-venflo-border pt-3">
-      <TextInput
-        accessibilityLabel="Ask about fire code or this layout"
-        style={{ borderColor: focused ? palette.blue : '#E2E5EE' }}
-        className="min-h-10 flex-1 rounded-lg border bg-white px-2.5 py-2 font-body text-[13px] text-venflo-text"
-        placeholder='e.g. "Why is my aisle width failing?"'
-        placeholderTextColor="#6E7689"
-        value={input}
-        onChangeText={setInput}
-        editable={!busy}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        returnKeyType="send"
-        onSubmitEditing={() => send()}
-      />
-      <TouchableOpacity
-        accessibilityRole="button"
-        accessibilityLabel="Send question"
-        accessibilityState={{ disabled: busy || !input.trim() }}
-        disabled={busy || !input.trim()}
-        onPress={() => send()}
-        style={{ backgroundColor: palette.blue }}
-        className={`min-h-10 items-center justify-center rounded-lg px-3.5 py-2 ${busy || !input.trim() ? 'opacity-60' : ''}`}
-      >
-        <AppText variant="body-semibold" tone="white" className="text-[12px]">
-          Send
-        </AppText>
-      </TouchableOpacity>
+    <View className="mt-3 border-t border-venflo-border pt-3">
+      <View className="flex-row items-center gap-2">
+        <TextInput
+          accessibilityLabel="Ask about fire code or this layout"
+          style={{ borderColor: focused ? palette.blue : '#E2E5EE' }}
+          className="min-h-10 flex-1 rounded-lg border bg-white px-2.5 py-2 font-body text-[13px] text-venflo-text"
+          placeholder='e.g. "Why is my aisle width failing?"'
+          placeholderTextColor="#6E7689"
+          value={input}
+          onChangeText={setInput}
+          editable={!busy}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          returnKeyType="send"
+          onSubmitEditing={() => send()}
+        />
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Send question"
+          accessibilityState={{ disabled: busy || !input.trim() }}
+          disabled={busy || !input.trim()}
+          onPress={() => send()}
+          style={{ backgroundColor: palette.blue }}
+          className={`min-h-10 items-center justify-center rounded-lg px-3.5 py-2 ${busy || !input.trim() ? 'opacity-60' : ''}`}
+        >
+          <AppText variant="body-semibold" tone="white" className="text-[12px]">
+            Send
+          </AppText>
+        </TouchableOpacity>
+      </View>
+      <AppText tone="soft" className="mt-1.5 text-[10.5px]">
+        AI can make mistakes and may not be 100% accurate — verify details against official RA 9514 rules.
+      </AppText>
     </View>
   );
 

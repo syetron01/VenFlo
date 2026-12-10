@@ -345,6 +345,9 @@ export default function ComplianceChat({ projectId, open, onToggle, maximized, o
                 Send
               </button>
             </div>
+            <p className="mt-1.5 text-[10.5px] text-venflo-text-soft">
+              AI can make mistakes and may not be 100% accurate — verify all fire-code details against official RA 9514 rules.
+            </p>
           </div>
         </div>
       </div>}

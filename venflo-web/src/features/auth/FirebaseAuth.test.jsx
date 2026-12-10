@@ -217,3 +217,31 @@ it('shows alert and inline password error on wrong Firebase password and clears 
   expect(screen.queryByRole('alert')).toBeNull();
   expect(passwordInput).not.toHaveAttribute('aria-invalid');
 });
+
+it('sanitizes invalid characters and blocks invalid emails on registration', async () => {
+  mount('/register');
+
+  const emailInput = screen.getByLabelText('Work email');
+  fireEvent.change(emailInput, { target: { value: 'ana lim@venflo.c' } });
+  expect(emailInput).toHaveValue('analim@venflo.c');
+
+  fireEvent.blur(emailInput);
+  expect(screen.getByText('That is not a valid email address.')).toBeInTheDocument();
+  expect(emailInput).toHaveAttribute('aria-invalid', 'true');
+
+  fireEvent.change(screen.getByLabelText('First name'), { target: { value: 'Ana' } });
+  fireEvent.change(screen.getByLabelText('Last name'), { target: { value: 'Lim' } });
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Password123!' } });
+  fireEvent.change(screen.getByLabelText('Confirm password'), { target: { value: 'Password123!' } });
+  fireEvent.click(screen.getByRole('checkbox'));
+  fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+
+  expect(authApi.register).not.toHaveBeenCalled();
+
+  fireEvent.change(emailInput, { target: { value: 'ana..lim@venflo.com' } });
+  expect(screen.getByText('That is not a valid email address.')).toBeInTheDocument();
+
+  fireEvent.change(emailInput, { target: { value: 'ana.lim@venflo.com' } });
+  expect(screen.queryByText('That is not a valid email address.')).toBeNull();
+  expect(emailInput).not.toHaveAttribute('aria-invalid');
+});

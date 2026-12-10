@@ -959,6 +959,7 @@ def _evaluate(proj_id, inputs):
     floor = structural_floor(W, H, inputs.get("boundary"), inputs.get("columns"), inputs.get("partitions"))
     physical_area = floor.area
     diagonal = _area_diagonal(floor, W, H)
+    disabled_metrics = {getattr(r, "Frcode_Metric", None) for r in (inputs.get("disabled_builtin_rules") or [])}
 
     def emit(rule, severity, x, y, description, frcode_id=None, fingerprint=None):
         violations.append({
@@ -1487,7 +1488,11 @@ def _evaluate(proj_id, inputs):
     # seating shall be not less than 305 mm (0.305 m), increasing by 7.6 mm per seat
     # over 14 up to 560 mm max. Applies to chair/seat rows (excluding banquet tables).
     d3_rule = rules.get("Seating_Row_Clearance_Min")
-    row_min_clear = float(d3_rule.Frcode_Value) if d3_rule else 0.305
+    if "Seating_Row_Clearance_Min" in disabled_metrics and d3_rule is None:
+        checks.append({"rule_id": "d3", "metric": "Seating_Row_Spacing", "title": "Seating Row Spacing",
+                       "status": "pass", "detail": "Disabled by administrator."})
+    else:
+        row_min_clear = float(d3_rule.Frcode_Value) if d3_rule else 0.305
     seating = [
         p for p in placements
         if p["category"] in ("Furniture & Seating", "Dynamic Assets")
@@ -1537,126 +1542,144 @@ def _evaluate(proj_id, inputs):
     # RA 9514 RIRR 2019 §10.2.5.2 para C Table 1 (5.0 mm/person level components/doors)
     # and §10.2.8.2 para C.1-C.2 (main exit >= 1/2 total occupant load; other exits >= 2/3).
     d4_rule = rules.get("Egress_Capacity_Per_Person")
-    cap_mm_per_person = float(d4_rule.Frcode_Value) if d4_rule else 5.0
-    cap_m_per_person = cap_mm_per_person / 1000.0
-    if occupancy <= 0:
+    if "Egress_Capacity_Per_Person" in disabled_metrics and d4_rule is None:
         checks.append({
             "rule_id": "d4",
             "metric": "Egress_Capacity_Min",
             "title": "Egress Capacity & Exit Distribution",
-            "status": "warn",
-            "detail": f"Occupant load not set (0); combined exit width ({cap_mm_per_person:.1f} mm/person) and main/secondary exit distribution (§10.2.8.2 para C) require verification.",
-        })
-    elif multi_space:
-        checks.append({
-            "rule_id": "d4",
-            "metric": "Egress_Capacity_Min",
-            "title": "Egress Capacity & Exit Distribution",
-            "status": "not_evaluated",
-            "detail": "Per-level and per-room exit capacity distribution requires individual room evaluation (RA 9514 RIRR 2019 §10.2.8.2 para C).",
-        })
-    elif not exit_doors:
-        checks.append({
-            "rule_id": "d4",
-            "metric": "Egress_Capacity_Min",
-            "title": "Egress Capacity & Exit Distribution",
-            "status": "fail",
-            "detail": "No designated exit doors placed to provide required egress capacity.",
+            "status": "pass",
+            "detail": "Disabled by administrator.",
         })
     else:
-        required_total_w = occupancy * cap_m_per_person
-        widths = [(d, float(d.get("width") or 0.0)) for d in exit_doors]
-        total_exit_w = sum(w_val for _, w_val in widths)
-        main_door, main_w = max(widths, key=lambda item: item[1])
-        other_w = total_exit_w - main_w
-        required_main_w = occupancy * 0.5 * cap_m_per_person
-        required_other_w = occupancy * (2.0 / 3.0) * cap_m_per_person
-        d4_fails = 0
-        if total_exit_w + 1e-6 < required_total_w:
-            d4_fails += 1
-            emit(
-                d4_rule,
-                "critical",
-                W / 2,
-                H / 2,
-                f"Combined exit width is {total_exit_w:.2f}m — below {required_total_w:.2f}m required for {occupancy} occupants at {cap_mm_per_person:.1f} mm/person (RA 9514 RIRR 2019 §10.2.5.2 para C Table 1).",
-            )
-        if main_w + 1e-6 < required_main_w:
-            d4_fails += 1
-            mx, my = _door_center(main_door, W, H)
-            emit(
-                d4_rule,
-                "critical",
-                mx,
-                my,
-                f"Main exit width is {main_w:.2f}m — below {required_main_w:.2f}m required to accommodate 1/2 of {occupancy} occupants (RA 9514 RIRR 2019 §10.2.8.2 para C.1).",
-            )
-        if len(exit_doors) >= 2 and other_w + 1e-6 < required_other_w:
-            d4_fails += 1
-            emit(
-                d4_rule,
-                "critical",
-                W / 2,
-                H / 2,
-                f"Secondary exits combined width is {other_w:.2f}m — below {required_other_w:.2f}m required to accommodate 2/3 of {occupancy} occupants (RA 9514 RIRR 2019 §10.2.8.2 para C.2).",
-            )
-        checks.append({
-            "rule_id": "d4",
-            "metric": "Egress_Capacity_Min",
-            "title": "Egress Capacity & Exit Distribution",
-            "status": "fail" if d4_fails else "pass",
-            "detail": (
-                f"Combined {total_exit_w:.2f}m (req {required_total_w:.2f}m); main {main_w:.2f}m (req {required_main_w:.2f}m); other {other_w:.2f}m (req {required_other_w:.2f}m)."
-            ),
-        })
+        cap_mm_per_person = float(d4_rule.Frcode_Value) if d4_rule else 5.0
+        cap_m_per_person = cap_mm_per_person / 1000.0
+        if occupancy <= 0:
+            checks.append({
+                "rule_id": "d4",
+                "metric": "Egress_Capacity_Min",
+                "title": "Egress Capacity & Exit Distribution",
+                "status": "warn",
+                "detail": f"Occupant load not set (0); combined exit width ({cap_mm_per_person:.1f} mm/person) and main/secondary exit distribution (§10.2.8.2 para C) require verification.",
+            })
+        elif multi_space:
+            checks.append({
+                "rule_id": "d4",
+                "metric": "Egress_Capacity_Min",
+                "title": "Egress Capacity & Exit Distribution",
+                "status": "not_evaluated",
+                "detail": "Per-level and per-room exit capacity distribution requires individual room evaluation (RA 9514 RIRR 2019 §10.2.8.2 para C).",
+            })
+        elif not exit_doors:
+            checks.append({
+                "rule_id": "d4",
+                "metric": "Egress_Capacity_Min",
+                "title": "Egress Capacity & Exit Distribution",
+                "status": "fail",
+                "detail": "No designated exit doors placed to provide required egress capacity.",
+            })
+        else:
+            required_total_w = occupancy * cap_m_per_person
+            widths = [(d, float(d.get("width") or 0.0)) for d in exit_doors]
+            total_exit_w = sum(w_val for _, w_val in widths)
+            main_door, main_w = max(widths, key=lambda item: item[1])
+            other_w = total_exit_w - main_w
+            required_main_w = occupancy * 0.5 * cap_m_per_person
+            required_other_w = occupancy * (2.0 / 3.0) * cap_m_per_person
+            d4_fails = 0
+            if total_exit_w + 1e-6 < required_total_w:
+                d4_fails += 1
+                emit(
+                    d4_rule,
+                    "critical",
+                    W / 2,
+                    H / 2,
+                    f"Combined exit width is {total_exit_w:.2f}m — below {required_total_w:.2f}m required for {occupancy} occupants at {cap_mm_per_person:.1f} mm/person (RA 9514 RIRR 2019 §10.2.5.2 para C Table 1).",
+                )
+            if main_w + 1e-6 < required_main_w:
+                d4_fails += 1
+                mx, my = _door_center(main_door, W, H)
+                emit(
+                    d4_rule,
+                    "critical",
+                    mx,
+                    my,
+                    f"Main exit width is {main_w:.2f}m — below {required_main_w:.2f}m required to accommodate 1/2 of {occupancy} occupants (RA 9514 RIRR 2019 §10.2.8.2 para C.1).",
+                )
+            if len(exit_doors) >= 2 and other_w + 1e-6 < required_other_w:
+                d4_fails += 1
+                emit(
+                    d4_rule,
+                    "critical",
+                    W / 2,
+                    H / 2,
+                    f"Secondary exits combined width is {other_w:.2f}m — below {required_other_w:.2f}m required to accommodate 2/3 of {occupancy} occupants (RA 9514 RIRR 2019 §10.2.8.2 para C.2).",
+                )
+            checks.append({
+                "rule_id": "d4",
+                "metric": "Egress_Capacity_Min",
+                "title": "Egress Capacity & Exit Distribution",
+                "status": "fail" if d4_fails else "pass",
+                "detail": (
+                    f"Combined {total_exit_w:.2f}m (req {required_total_w:.2f}m); main {main_w:.2f}m (req {required_main_w:.2f}m); other {other_w:.2f}m (req {required_other_w:.2f}m)."
+                ),
+            })
 
     # ---- 12. d5 Exit Door Swing Direction (derived / DB-backed) ----
     # RA 9514 RIRR 2019 §10.2.5.3 para B.1: doors serving >= 50 persons (all Assembly
     # occupancies) must swing in the direction of egress travel.
     d5_rule = rules.get("Exit_Door_Swing_Min_Occ")
-    swing_occ_threshold = int(float(d5_rule.Frcode_Value)) if d5_rule else 50
-    inward_doors = []
-    missing_swing_doors = []
-    for d in exit_doors:
-        swing_val = str(d.get("swing") or "").strip().lower()
-        if swing_val == "inward":
-            inward_doors.append(d)
-        elif swing_val != "outward":
-            missing_swing_doors.append(d)
-    if inward_doors and (occupancy <= 0 or occupancy >= swing_occ_threshold):
-        for d in inward_doors:
-            cx, cy = _door_center(d, W, H)
-            door_loc = d.get("wall") or f"edge {int(d.get('edge', 0)) + 1}"
-            emit(
-                d5_rule,
-                "critical",
-                cx,
-                cy,
-                f"Exit/entrance door at {door_loc} swings inward — doors serving {swing_occ_threshold} or more persons must swing in the direction of egress travel (RA 9514 RIRR 2019 §10.2.5.3 para B.1).",
-            )
-        checks.append({
-            "rule_id": "d5",
-            "metric": "Exit_Door_Swing",
-            "title": "Exit Door Swing Direction",
-            "status": "fail",
-            "detail": f"{len(inward_doors)} door(s) swing inward; outward egress swing required for >= {swing_occ_threshold} persons (§10.2.5.3 para B.1).",
-        })
-    elif missing_swing_doors:
-        checks.append({
-            "rule_id": "d5",
-            "metric": "Exit_Door_Swing",
-            "title": "Exit Door Swing Direction",
-            "status": "warn",
-            "detail": f"{len(missing_swing_doors)} exit door(s) missing swing direction; verify outward egress swing on site (§10.2.5.3 para B.1).",
-        })
-    else:
+    if "Exit_Door_Swing_Min_Occ" in disabled_metrics and d5_rule is None:
         checks.append({
             "rule_id": "d5",
             "metric": "Exit_Door_Swing",
             "title": "Exit Door Swing Direction",
             "status": "pass",
-            "detail": "All exit doors configured to swing outward in the direction of egress travel.",
+            "detail": "Disabled by administrator.",
         })
+    else:
+        swing_occ_threshold = int(float(d5_rule.Frcode_Value)) if d5_rule else 50
+        inward_doors = []
+        missing_swing_doors = []
+        for d in exit_doors:
+            swing_val = str(d.get("swing") or "").strip().lower()
+            if swing_val == "inward":
+                inward_doors.append(d)
+            elif swing_val != "outward":
+                missing_swing_doors.append(d)
+        if inward_doors and (occupancy <= 0 or occupancy >= swing_occ_threshold):
+            for d in inward_doors:
+                cx, cy = _door_center(d, W, H)
+                door_loc = d.get("wall") or f"edge {int(d.get('edge', 0)) + 1}"
+                emit(
+                    d5_rule,
+                    "critical",
+                    cx,
+                    cy,
+                    f"Exit/entrance door at {door_loc} swings inward — doors serving {swing_occ_threshold} or more persons must swing in the direction of egress travel (RA 9514 RIRR 2019 §10.2.5.3 para B.1).",
+                )
+            checks.append({
+                "rule_id": "d5",
+                "metric": "Exit_Door_Swing",
+                "title": "Exit Door Swing Direction",
+                "status": "fail",
+                "detail": f"{len(inward_doors)} door(s) swing inward; outward egress swing required for >= {swing_occ_threshold} persons (§10.2.5.3 para B.1).",
+            })
+        elif missing_swing_doors:
+            checks.append({
+                "rule_id": "d5",
+                "metric": "Exit_Door_Swing",
+                "title": "Exit Door Swing Direction",
+                "status": "warn",
+                "detail": f"{len(missing_swing_doors)} exit door(s) missing swing direction; verify outward egress swing on site (§10.2.5.3 para B.1).",
+            })
+        else:
+            checks.append({
+                "rule_id": "d5",
+                "metric": "Exit_Door_Swing",
+                "title": "Exit Door Swing Direction",
+                "status": "pass",
+                "detail": "All exit doors configured to swing outward in the direction of egress travel.",
+            })
 
     # Fixed building MEP triggers (FDAS, sprinklers, wet standpipes) were
     # removed for Event Planners, who arrange layouts in existing venues.

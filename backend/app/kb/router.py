@@ -135,11 +135,25 @@ async def list_articles(
     result = await db.execute(
         query.order_by(FireCodeArticle.FrcA_Order, FireCodeArticle.FrcA_Title)
     )
+    active_rule_metrics = {
+        row[0]
+        for row in (
+            await db.execute(select(FireCodeRule.Frcode_Metric).where(FireCodeRule.Frcode_IsActive.is_(True)))
+        ).all()
+    }
+    mep_trigger_metrics = {
+        "FDAS_Auto_Occupancy_Max",
+        "Sprinkler_Assembly_Occupancy_Max",
+        "Sprinkler_Exhibit_Area_Max",
+        "Standpipe_Assembly_Occupancy_Max",
+    }
+    mep_active = bool(active_rule_metrics & mep_trigger_metrics)
     global_status = await _global_verification_status(db)
     return [
         _article_to_response(a, global_status=global_status)
         for a in result.scalars().all()
         if not (a.rule is not None and not a.rule.Frcode_IsActive)
+        and not (a.FrcA_Metric == "Fire_Protection_Triggers" and not mep_active)
     ]
 
 

@@ -3,6 +3,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import { useSearchParams } from 'react-router-dom';
 import { fetchArticles, fetchOccupancyFactors, togglePinAsync } from '../../store/complianceSlice';
 import { resolveApiUrl } from '../../api/client';
+import { connectRules } from '../../utils/rulesLive';
 import {
   IconBuilding, IconDoor, IconFireExtinguisher,
   IconDocument, IconUser, IconX,
@@ -123,9 +124,13 @@ export default function RegulationsFireCode() {
   const { projects } = useSelector((s) => s.projects);
 
   useEffect(() => {
-    if (kbArticles.length === 0) dispatch(fetchArticles());
-    if (occupancyFactors.length === 0) dispatch(fetchOccupancyFactors());
-  }, [dispatch, kbArticles.length, occupancyFactors.length]);
+    const refresh = () => {
+      dispatch(fetchArticles());
+      dispatch(fetchOccupancyFactors());
+    };
+    refresh();
+    return connectRules(refresh);
+  }, [dispatch]);
 
   const [search, setSearch] = useState('');
   const [chapter, setChapter] = useState('All');

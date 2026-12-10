@@ -225,8 +225,8 @@ export default function ConstraintAnalysis() {
         ? `Occupancy classification set to ${picked.label} — ${picked.load_factor} ${picked.unit}. Re-checking.`
         : 'Occupancy classification updated. Re-checking.');
       await runCheck();
-    } catch {
-      toast.error('Could not change the occupancy classification.');
+    } catch (err) {
+      toast.error((typeof err === 'string' && err) || err?.message || 'Could not change the occupancy classification.');
     }
   };
 
@@ -245,8 +245,8 @@ export default function ConstraintAnalysis() {
       })).unwrap();
       toast.success('Occupancy classification confirmed. Re-checking.');
       await runCheck();
-    } catch {
-      toast.error('Could not confirm the occupancy classification.');
+    } catch (err) {
+      toast.error((typeof err === 'string' && err) || err?.message || 'Could not confirm the occupancy classification.');
     }
   };
 
@@ -290,12 +290,26 @@ export default function ConstraintAnalysis() {
     }
   };
 
+  const venueType = project?.Proj_VenueTypeID
+    ? venueTypes.find((vt) => String(vt.VenuT_ID) === String(project.Proj_VenueTypeID))
+    : null;
+  const maxOccupancy = venueType?.VenuT_MaxCapacity ?? 5000;
+
   /* Commit the expected occupancy on blur/Enter rather than per keystroke —
      each change writes to the project and re-runs the whole rule engine. */
   const commitOccupancy = async () => {
     const next = parseInt(occupancyDraft, 10);
     if (!Number.isFinite(next) || next < 1) {
       setOccupancyDraft(project?.Proj_Occupancy != null ? String(project.Proj_Occupancy) : '');
+      return;
+    }
+    if (next > maxOccupancy) {
+      setOccupancyDraft(project?.Proj_Occupancy != null ? String(project.Proj_Occupancy) : '');
+      toast.error(
+        venueType?.VenuT_MaxCapacity != null
+          ? `Expected occupancy (${next}) exceeds ${venueType.VenuT_Name}'s maximum capacity of ${maxOccupancy}.`
+          : `Expected occupancy cannot exceed ${maxOccupancy}.`
+      );
       return;
     }
     if (next === project?.Proj_Occupancy) return;
@@ -305,17 +319,15 @@ export default function ConstraintAnalysis() {
         updates: { Proj_Occupancy: next },
       })).unwrap();
       await runCheck();
-    } catch {
-      toast.error('Could not update the expected occupancy.');
+    } catch (err) {
+      setOccupancyDraft(project?.Proj_Occupancy != null ? String(project.Proj_Occupancy) : '');
+      toast.error((typeof err === 'string' && err) || err?.message || 'Could not update the expected occupancy.');
     }
   };
 
   /* ---- Blueprint geometry from project (doors/windows editable by mouse) ----
      Resolved the same way as the engine: project custom geometry first, the
      venue template second, the default room last. */
-  const venueType = project?.Proj_VenueTypeID
-    ? venueTypes.find((vt) => String(vt.VenuT_ID) === String(project.Proj_VenueTypeID))
-    : null;
   const resolvedGeometry = resolveVenueGeometry(project, venueType);
   const bpWidth = resolvedGeometry.width;
   const bpHeight = resolvedGeometry.height;
@@ -725,7 +737,9 @@ export default function ConstraintAnalysis() {
                     ? occClasses
                       .filter((c) => OCCUPANCY_OPTION_LABELS[c.code])
                       .map((c) => <option key={c.code} value={c.code}>{OCCUPANCY_OPTION_LABELS[c.code]}</option>)
-                    : <option value={occClass}>Loading classifications…</option>}
+                    : occClass
+                      ? <option value={occClass}>Loading classifications…</option>
+                      : null}
                 </select>
                 {occClass && summary?.load_factor != null && (
                   <div className="relative shrink-0">
@@ -781,7 +795,7 @@ export default function ConstraintAnalysis() {
             <div className="flex flex-col gap-1.5" data-tour="compliance-occupancy">
               <label className="text-[10.5px] font-bold text-venflo-text-soft tracking-[0.05em] uppercase">Expected Occupancy</label>
               <input
-                type="number" min="1" step="10"
+                type="number" min="1" max={maxOccupancy} step="10"
                 value={occupancyDraft}
                 disabled={checking}
                 onChange={(e) => setOccupancyDraft(e.target.value)}
@@ -794,9 +808,13 @@ export default function ConstraintAnalysis() {
                     : 'border-venflo-border text-venflo-text'
                 }`}
               />
-              {summary?.max_occupant_load != null && occupantLoad > summary.max_occupant_load && (
+              {summary?.max_occupant_load != null && occupantLoad > summary.max_occupant_load ? (
                 <div className="text-[10.5px] font-semibold text-venflo-red">
                   {occupantLoad - summary.max_occupant_load} over the code maximum
+                </div>
+              ) : venueType?.VenuT_MaxCapacity != null && (
+                <div className="text-[10.5px] text-venflo-text-soft">
+                  Max {maxOccupancy} ({venueType.VenuT_Name})
                 </div>
               )}
             </div>

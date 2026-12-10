@@ -16,6 +16,7 @@
 | Date | Part | Topic | Primary code |
 |---|---|---|---|
 | 2026-12-10 | 1 | Layout, violation check, simulation, heatmap + engines | `canvas/`, `compliance/`, `simulation/`, `features/flow/` |
+| 2026-12-10 | 2 | AI surfaces: Layout Assistant, compliance chatbot, AI-Assisted creation, AI capture | `assistant/`, `compliance/router.py`, `capture/` |
 
 ## How to use this file
 
@@ -25,7 +26,9 @@
 | Answer "how does the checker actually decide?" | 1.4.3 – 1.4.6 |
 | Answer "how does the simulation work?" | 1.5.5 – 1.5.8 |
 | Answer "what does the heatmap mean?" | 1.6.1 – 1.6.5 |
-| Survive rapid-fire panel questions | 1.10 |
+| Answer "how does the AI chatbot work?" | 2.3 and 2.4 |
+| Answer "how does AI-Assisted work?" | 2.5 (creation) and 2.6 (capture) |
+| Survive rapid-fire panel questions | 1.10 and 2.9 |
 | Check whether a number in an old doc is right | 1.9 |
 
 ---
@@ -1291,8 +1294,648 @@ mounting heights, or measure full RSET. Every one of those limits is stated in t
 
 ---
 
-# Part 2 — reserved
+# Part 2 — AI Surfaces
 
-Ask for the next topic and it will be appended here. Suggested candidates: venue capture pipeline, account
-and tier enforcement, admin rule versioning, notifications, sharing and QR posters, reports, or the mobile
-sync model.
+> **Scope.** The Layout Assistant, the compliance chatbot, the AI-Assisted project flow, and the vision
+> capture pipeline behind "AI venue capture". Verified against the same working tree as Part 1.
+
+## 2.1 There is no single "AI"
+
+VenFlo has four AI-facing surfaces, and they are deliberately different products with different powers:
+
+| Surface | Where it appears | What it may do | Can it change the layout? | Endpoint |
+|---|---|---|---|---|
+| **Layout Assistant** | Floating panel in the Layout Editor; right pane of Review & Refine | Parse commands, call solver-backed tools, answer layout questions | **Yes**, after preview + approval | `POST /assistant/projects/{id}/chat` |
+| **Compliance Chatbot** | "Ask AI" / Fire Code assistant in Violation Check | Explain findings, cite RA 9514, report measured values | **No** — read-only | `POST /compliance/projects/{id}/nlp-query` |
+| **AI-Assisted creation** | Dashboard → Create project → AI-assisted | Turn a brief into a starter layout | **Yes**, commits immediately with undo | `POST /assistant/projects/{id}/generate-from-brief` |
+| **AI Venue Capture** | Mobile capture; web photos / blueprint | Classify and segment images; measure geometry | Writes room geometry only after review | `/capture/...` |
+
+The first three are language-model surfaces. The fourth is a vision pipeline. They share one rule.
+
+## 2.2 The architectural rule: AI proposes, engines decide
+
+This is the single most important thing to understand — and the most likely panel question.
+
+| The model **is** allowed to | The model is **not** allowed to |
+|---|---|
+| Interpret the planner's words into an action | Choose an asset's x/y coordinate |
+| Pick which library asset the planner meant | Invent a room dimension the planner did not give |
+| Read a multi-paragraph brief and order the work | Decide whether a layout complies with RA 9514 |
+| Phrase an explanation from supplied facts | Estimate an evacuation time or a crowd figure |
+| Segment a wall plane in a photo | Report a wall length in metres |
+
+Why this split exists, in the project's own words: a measurement can be wrong and be *shown* to be wrong; a
+guess cannot. Every number that reaches a compliance verdict, an occupant-load calculation, or a simulation
+must be traceable to geometry, a rule row, or the solver.
+
+So the division of labour is:
+
+```
+Gemini        → language, intent, classification, segmentation
+Solver        → where things go (0.25 m grid, RA 9514 predicates)
+Rule engine   → whether the result complies
+OpenCV        → pixel measurements
+Arithmetic    → metres (scale × pixel span)
+Planner       → approval, confirmation of real-world scale
+```
+
+**Model configuration.** `GEMINI_MODEL`, default `gemini-3.7-flash`, pinned rather than a floating `-latest`
+alias so a saved audit cannot silently change model. `llm.available()` returns false when the key is missing
+or looks like a placeholder — the language surfaces then fall back to their deterministic paths instead of
+pretending. Blueprint generation has no manual twin, so without a key it reports unavailability; four-wall
+capture still works because the planner can calibrate and trace by hand.
+
+**Cost control.** Every Gemini-calling endpoint enforces the Premium monthly AI-token quota and the admin's
+daily fair-use limit before calling the model. Premium monthly limits: **1,000,000 AI tokens**, **10 venue
+captures**, **5 blueprint generations**, **100 heuristic auto-fix runs**. Admin accounts bypass quotas.
+
+## 2.3 Layout Assistant
+
+### 2.3.1 Where it lives
+
+- **Layout Editor** — floating panel (`AssetPlacementChat` → `LayoutAssistant`), full-height in the inspector.
+- **Review & Refine** — right-hand pane of the post-creation screen, so the first thing a planner can do with
+  a generated layout is argue with it.
+
+Both use the same component and the same API. The panel loads `GET /assistant/projects/{id}/context`, which
+returns the geometry the *compliance engine* uses, the current verdict, seating, starter prompts, and a
+`layout_fingerprint`. If the room is not defined yet, the context withholds the score rather than scoring the
+engine's 20 × 15 m placeholder.
+
+### 2.3.2 One turn, four layers
+
+Every message tries the cheapest reliable path first. This is why the assistant still works with no API key
+and why it does not burn a model call on "hello".
+
+```mermaid
+flowchart TD
+    A["Planner message"] --> B{"Fast path?<br/>greeting · approve · reject · Apply button"}
+    B -->|yes| Z["Deterministic reply"]
+    B -->|no| C["Gemini tool agent<br/>6 tools · max 4 steps · 22 s"]
+    C -->|success| D["Validated command"]
+    C -->|timeout or failure| E["interpret_turn + parse_intent<br/>6 s each, in parallel"]
+    E --> F["Regex parser<br/>English / Filipino / Taglish"]
+    F --> G["Coerce + validate"]
+    D --> G
+    G --> H["Executor: plan solver-backed ops"]
+    H --> I{"Preview requested?"}
+    I -->|yes| J["Write · evaluate · roll back<br/>proposal + layout fingerprint"]
+    I -->|no| K["Write · evaluate · persist"]
+    J --> L["Reply + diff + before/after score + undo"]
+    K --> L
+    Z --> L
+```
+
+### 2.3.3 Layer 1 — fast paths
+
+Before any model call, the router checks:
+
+- greeting → deterministic greeting, no LLM,
+- approval of a pending proposal → replay the stored commands,
+- rejection → discard the proposal,
+- UI **Apply** button → same as approval, matched by `proposal_id` or the original message.
+
+This saves latency and tokens, and it makes approval work even if the model is down.
+
+### 2.3.4 Layer 2 — the Gemini tool agent
+
+The primary path is a single-loop function-calling agent (`run_assistant_agent`):
+
+| Property | Value |
+|---|---|
+| Max steps | 4 (up to 3 tool rounds, final step returns text) |
+| Timeout | 22 s for the whole turn |
+| Temperature | 0.15 |
+| History | last 6 turns, each truncated |
+| Context | live room + verdict, bounded to 7,000 chars |
+| Tools | 6 |
+
+**The six tools:**
+
+| Tool | What it does | Guardrail |
+|---|---|---|
+| `get_layout_state` | Room, placements, seats, checks, violations, score | Runs the real engine fresh |
+| `search_asset_library` | Search exact asset names/sizes/seats | Live catalog only |
+| `set_or_edit_room` | Create or edit room, doors, windows | Room 5–60 m, door 0.6–3.0 m |
+| `place_assets` | Place assets via the constraint solver | Asset must exist; count ≤ 24/turn |
+| `modify_assets` | Move, rotate, resize, rename, configure, duplicate, replace | Same validation |
+| `organize_layout` | Rearrange, generate, fix violations, clear | Solver-owned placement |
+
+The tool executor does not trust the model's arguments. Every call goes through `coerce()` and
+`executor.plan_command()` before anything is written.
+
+### 2.3.5 Layer 3 — structured interpreter and parser
+
+If the agent fails, the router runs two narrower calls in parallel, each with a 6 s timeout:
+
+- `interpret_turn` — classifies the turn (command, question, approve, reject, small talk) using session state.
+- `parse_intent` — converts the message into a list of commands.
+
+Both are still model calls. If they fail, the deterministic regex parser takes over.
+
+### 2.3.6 Layer 4 — the deterministic parser
+
+`parse_requests` is a bilingual command parser (English + Filipino/Taglish) that recognises 17 actions:
+
+```
+add · remove · move · rotate · resize · rename · duplicate · replace
+configure · clear · rearrange · generate · set_room · edit_room
+fix_violations · ask · unknown
+```
+
+It handles compass directions (`north = top`, `south = bottom`), regions, walls, doors, and constraints per
+turn. This is the "no key, no guess" fallback: less flexible than the model, but it never invents an asset.
+
+### 2.3.7 The validation layer
+
+`coerce()` is where model output becomes something the solver can safely accept:
+
+| Field | Rule |
+|---|---|
+| Asset | Must resolve to an exact name in the live library, else the command is rejected |
+| Room dimensions | 5.0 – 60.0 m |
+| Door width | 0.6 – 3.0 m |
+| Count per turn | 1 – 24 |
+| Guests | 1 – 5,000 |
+| Chairs | 0 – 20 |
+| Item width/height | 0.2 – 30.0 m |
+| Relative offset | ±40 m per axis |
+| Label length | ≤ 120 characters |
+| Commands per turn | 6 (15 for a creation brief) |
+
+An unknown action or unmatched asset returns a plain answer — "that action or asset could not be matched in
+the library" — rather than a fabricated placement.
+
+### 2.3.8 The executor
+
+`plan_command` turns a validated intent into operations, then `_apply` writes them:
+
+| Action | How the position is decided |
+|---|---|
+| `add` | Solver places the asset legally; supports count, guests, chairs, wall/region/door/near/point targets |
+| `move` | Nearest legal 0.25 m cell to the requested target, preserving rotation |
+| `remove` | Removes the matched placements |
+| `rotate` | Sets the angle, then checks the footprint still fits |
+| `resize` | Clamps to 0.2–30 m, then re-validates |
+| `duplicate` | Copies with new labels and legal positions |
+| `replace` | Swaps the library asset, then re-validates |
+| `configure` | Chair count / head chairs on a Dynamic Asset |
+| `set_room` | Defines size, doors, windows; everything else waits for this |
+| `edit_room` | Add/widen/remove doors or windows; resize the room |
+| `rearrange` | Re-runs the placement solver over existing assets |
+| `generate` | Produces a standard compliant layout |
+| `fix_violations` | Targets active findings (doors, clearances, aisles, safety gear) |
+| `clear` | Empties the canvas |
+
+A key ordering rule: **`set_room` always executes before placements**. If the room is not defined, the
+assistant asks for dimensions and doors instead of placing furniture in a placeholder room.
+
+### 2.3.9 Preview, approval, staleness, undo
+
+Layout-changing turns are shown as a **preview** by default in the UI:
+
+1. The server writes the proposed operations inside the transaction.
+2. It runs the real compliance engine on the proposed layout.
+3. It captures the diff and the before/after score.
+4. It **rolls back** and stores a `pending_proposal` with a `proposal_id` and the layout fingerprint it was
+   built against.
+5. The planner reviews the plan, the score change, and the failing checks, then clicks **Apply** or says
+   "apply".
+
+If the layout changed between proposal and approval, the fingerprint no longer matches. The assistant does
+**not** overwrite the newer layout: it regenerates the preview against the current plan and says so.
+
+**Undo** is an inverse-operation list (move back, re-add, restore doors), not a screenshot restore. It is
+guarded by the editor's layout revision so an undo cannot silently clobber a newer edit.
+
+### 2.3.10 Question answering
+
+When the turn is a question, two answers exist:
+
+- **Deterministic** (`executor.answer_question`) — keyword-to-metric answers from a `facts` block: room size,
+  seats, inventory, exits, occupant load, thresholds, score, failing checks, latest simulation.
+- **Phrased** — Gemini rewrites the same facts into natural language.
+
+The deterministic answer is always computed first and is the fallback. The facts block is built from the
+engine's own verdict, so the assistant cannot state a threshold the rule table does not contain. Simulation
+questions answer only from the latest stored run; if there is no run, it says so plainly — it never estimates
+an evacuation time.
+
+### 2.3.11 What the panel exposes
+
+The response carries more than text:
+
+| Field | Meaning |
+|---|---|
+| `changed` / `preview` / `committed` | What actually happened |
+| `placements`, `summary`, `failing_checks` | The plan and the verdict after the turn |
+| `diff` | What moved, added, or disappeared |
+| `undo` | The inverse actions |
+| `needs` | e.g. `room_size` when the assistant is blocked |
+| `understood_by` | `gemini` or `keywords` — an honest label, not a marketing one |
+| `follow_ups` | Screen-aware next prompts |
+| `suggestions` | Starter prompts from the context endpoint |
+
+The UI shows `understood_by` deliberately. A keyword match dressed up as AI would be a lie about how the
+answer was reached.
+
+## 2.4 Compliance chatbot
+
+### 2.4.1 What it is for
+
+The Fire Code assistant in Violation Check answers **questions** about RA 9514 and the current layout. It
+cannot edit the plan. Its job is explanation: why a pin is red, what the threshold is, where the citation
+comes from, what is still unverified.
+
+### 2.4.2 Pipeline
+
+```mermaid
+flowchart TD
+    Q["Planner question"] --> R["Load project + rules for its occupancy class"]
+    R --> M{"Rule metric detected?"}
+    M -->|yes| V["Load matching violations + FireCodeArticles"]
+    M -->|no| S["Broad / layout question"]
+    V --> E["Fresh engine evaluation"]
+    S --> E
+    E --> D["Deterministic rule-grounded reply"]
+    D --> G{"Gemini available?"}
+    G -->|no| O["Return the rules answer"]
+    G -->|yes| P["Compose from the facts block"]
+    P --> N{"Every number grounded?<br/>No unsafe claim?"}
+    N -->|yes| O2["Return phrased answer + citations"]
+    N -->|no| O
+```
+
+Note the direction: the deterministic answer is built **first**, and Gemini is only allowed to replace it if
+it passes a gate. This is the opposite of "ask the model and hope".
+
+### 2.4.3 Metric detection and retrieval
+
+`rule_query_topic` maps question vocabulary (English and Filipino) to a rule metric — aisle width, exit
+clearance, extinguisher coverage, travel distance, dead ends, exit width. Follow-ups such as "what about that
+one?" are resolved against the last four user turns.
+
+For a detected metric, the router loads:
+
+- matching unresolved `ComplianceViolation` rows for this project,
+- up to 3 `FireCodeArticle` rows by metric or rule id.
+
+For broad questions it retrieves articles by bilingual keyword expansion and synonyms, ranks them (metric
+match, title match, body match, pinned), and caps the result at **8 articles**.
+
+### 2.4.4 The facts block
+
+The model receives a bounded, structured context — not the database:
+
+| Section | Contents | Bound |
+|---|---|---|
+| `project` | Name, venue, occupancy class, expected occupancy | 1 |
+| `layout` | Dimensions, floor area, geometry source/limitations, boundary, doors, windows, columns | 30 openings; 30 columns |
+| `layout.placements` | Label, asset, category, x, y, w, h, rotation, dynamic chair config | 50 (omissions counted) |
+| `current_compliance` | Score, checks, travel trace, active violations with severity and coordinates | 30 checks; 40 violations (omissions counted) |
+| `applicable_fire_code_rules` | Threshold, unit, operator, section, description, compliance level | 40 |
+| `fire_code_knowledge_base` | Title, section, plain text, why, how checked, verification, source URL | 8 |
+
+The block also carries the fresh evaluation, so "the evaluation is missing" is never a valid excuse for the
+model.
+
+### 2.4.5 The grounding gate
+
+Before a Gemini answer is accepted, two checks run:
+
+1. **Number grounding.** Every numeric token in the answer must appear in the facts block or in a set of
+   derived counts: number of doors, exits, entrances, windows, columns, placements, violations by severity,
+   checks by status, asset-type counts, chair counts. The law's own numbers (`9514`, `2019`) are allowed.
+   Numbered-list prefixes are stripped first so "1." is not treated as a claim.
+2. **Unsafe-claim rejection.** The answer must not contain "BFP approved", "certified by the BFP", or a
+   claim to have moved/changed/fixed the layout.
+
+If either check fails, the deterministic answer is returned instead. The response records `answer_source`
+as `gemini` or `rules`, so the UI can label it.
+
+### 2.4.6 The deterministic fallback
+
+`_fallback_compliance_reply` answers from rules, current violations, the live summary, and geometry facts.
+It is intentionally narrower than the model: threshold questions, "what is failing", "why is this red",
+"which exit", "how many people". `layout_fact_reply` adds directly measured layout facts. This is what runs
+with no API key, and what remains after a failed grounding check.
+
+### 2.4.7 Citations and measurements
+
+The response carries:
+
+- `citations` — rule/article citations with section, title, verification status, and source URL,
+- `checked_measurements` — up to 4 concrete measured facts the answer relied on (e.g. "Farthest point is
+  18.4 m of walking distance…"),
+- `follow_ups` — suggested next questions.
+
+That is the design goal: a planner can click from a sentence to the rule and to the measurement that produced
+it.
+
+### 2.4.8 What it will not do
+
+- It will not change the layout, even if asked. It may suggest a change; the planner must edit and re-check.
+- It will not certify, approve, or guarantee BFP compliance.
+- It will not cite NFPA as an independent legal authority.
+- It will not estimate a missing measurement; it names the missing input.
+- It will not pass an unverifiable requirement; it says "requires on-site verification".
+
+### 2.4.9 Why two chatbots instead of one
+
+| | Layout Assistant | Compliance Chat |
+|---|---|---|
+| Authority | Can write to the plan (through the solver) | Read-only |
+| Knowledge | Layout facts, rules, latest simulation | Fire-code articles, violations, measured geometry |
+| Failure mode | Falls back to a keyword parser | Falls back to a rules-only answer |
+| Risk it guards against | A wrong edit | A wrong claim |
+
+Keeping them separate means the explanation surface can never accidentally repair a layout, and the editing
+surface never becomes the legal authority.
+
+## 2.5 AI-Assisted project creation
+
+### 2.5.1 Entry point and form
+
+Dashboard → **Create new project** → **AI-assisted** (Premium). The planner supplies:
+
+- project name (required),
+- expected guests (required, integer, capped by the selected venue type),
+- venue name (optional),
+- event date (optional),
+- **event and venue description** (required for this mode).
+
+That description is the brief. The Dashboard creates the project first, then navigates to
+`/planner/projects/{id}/review` with `mode: 'assist'` and the brief in navigation state.
+
+### 2.5.2 The flow
+
+```mermaid
+flowchart TD
+    A["Assist form"] --> B["Create project"]
+    B --> C["Review & Refine page"]
+    C --> D["POST generate-from-brief"]
+    D --> E["Gemini plans commands<br/>20 s"]
+    E -->|fail| F["Deterministic brief parser"]
+    E --> G["Coerce + validate ≤ 15 commands"]
+    F --> G
+    G --> H{"Room, doors, event type known?"}
+    H -->|no| I["Ask for the missing details<br/>save pending brief"]
+    I --> J["Next message resumes the brief"]
+    J --> D
+    H -->|yes| K["Execute: set_room first, then placements"]
+    K --> L["Evaluate with the real engine · persist"]
+    L --> M["Walkthrough summary + undo"]
+```
+
+### 2.5.3 The Gemini brief plan
+
+`plan_project_brief` receives the brief, the form metadata, the **live asset catalog** (exact names, sizes,
+seat counts, dynamic capabilities), and the **active RA 9514 rules**. It returns JSON only:
+
+- an optional `set_room` first,
+- an ordered list of `add` / `generate` commands,
+- `unavailable_requests` for anything the planner asked for that is not in the library.
+
+The prompt forbids inventing coordinates and asset names. It tells the model to compute table counts from
+guests, keep doors off wall ends, put buffets away from exits, registration near the entrance, and include
+extinguishers/exit signs when the library has them.
+
+### 2.5.4 Deterministic fallback and validation
+
+If Gemini is unavailable or returns nothing usable, `parse_requests` reads the brief directly. Either way,
+every command passes `coerce_all`:
+
+- exact library asset names only,
+- room 5–60 m,
+- doors 0.6–3.0 m,
+- count ≤ 24 per command,
+- at most 15 commands.
+
+Crucially, the code does **not** pair Gemini commands with regex-split clauses by index. Clause order and
+model order differ; an index mismatch would replace a skipped command with an unrelated fallback. It uses
+Gemini's list when valid, the regex list otherwise.
+
+### 2.5.5 The missing-details gate
+
+The generator refuses to guess a venue. It requires:
+
+1. room dimensions (from the brief, from the form, or from a `set_room` command),
+2. door/exit information (positions or at least a count),
+3. an event type.
+
+If something is missing, it does not generate. It stores the brief as `pending_brief`, asks for the specific
+missing items in plain language, and resumes the same brief when the planner replies. That is why an
+AI-Assisted project can open with a question instead of a layout.
+
+### 2.5.6 Execution order and the room-first rule
+
+Commands are sorted so `set_room` runs first. Every later command re-loads the engine inputs, so placements
+are solved against the room that actually exists, not the one the model imagined. A command that needs a room
+before one exists is skipped with a `needs: "room_size"` flag.
+
+When the project was created without a venue, the engine still loads a 20 × 15 m placeholder so it has
+something to measure. The assistant is forbidden from reporting any number derived from that placeholder
+until a real room is defined.
+
+### 2.5.7 Scoring and the walkthrough summary
+
+After execution, the engine evaluates the layout and the violation set is persisted — exactly the same
+`_persist_check` path as a manual check. The reply is then composed from live facts (20 s timeout), with a
+templated fallback that states:
+
+- the room size,
+- assets placed and seats provided versus expected guests,
+- the preliminary score,
+- failing checks,
+- any requested asset that was unavailable,
+- any partial-placement note.
+
+The response includes the undo list. Unlike a chat turn, generation **commits directly**; there is no
+preview-approval step before the plan appears. The Review & Refine screen is the review.
+
+### 2.5.8 What it guarantees
+
+| Guarantee | Mechanism |
+|---|---|
+| No invented assets | Only exact catalog names; missing requests reported |
+| No invented coordinates | Solver places everything |
+| No guessed room | Missing-details gate |
+| No silent partial success | `partial_notes`, `unavailable_requests`, `needs` |
+| No untraceable score | Real engine evaluation, persisted |
+| Reversible | `undo` inverse operations |
+
+## 2.6 AI venue capture
+
+### 2.6.1 Two modes
+
+| Mode | Input | What Gemini does | What measures |
+|---|---|---|---|
+| **Four walls** | 4 corner photos: Front-Left, Front-Right, Back-Right, Back-Left | Validates photo, classifies room type, detects a known-size reference, segments wall planes | OpenCV pixel spans; deterministic scale arithmetic |
+| **Blueprint** | One image, JPEG/PNG/WebP, ≤ 12 MB, ≤ 24 MP | Extracts the interior outline, openings, columns, partitions as a format-3 graph | Validation by the floorplan compiler |
+
+### 2.6.2 The division of labour
+
+This is the cleanest statement of VenFlo's AI philosophy in the codebase:
+
+> Gemini classifies and segments. OpenCV extracts measurable geometry. The metre arithmetic is deterministic.
+> **No model is ever asked for a length.**
+
+Why: a model's guess at a dimension is unfalsifiable, and that number would flow straight into occupant load,
+travel distance, and every compliance verdict downstream. A measurement can be wrong and be shown to be
+wrong.
+
+### 2.6.3 Four-wall pipeline
+
+```
+POST /capture/projects/{id}/session              start or reset
+POST /capture/projects/{id}/photos/{corner}      upload + quality check
+POST /capture/projects/{id}/calibration/detect   Gemini finds a known-size object; OpenCV measures pixels
+PUT  /capture/projects/{id}/calibration          planner confirms the real length
+POST /capture/projects/{id}/generate             segment → measure → derive dimensions (no project write)
+PUT  /capture/projects/{id}/walls/{corner}       manual trace fallback
+POST /capture/projects/{id}/apply                write dimensions onto the project
+```
+
+Rules that matter:
+
+- **Calibration before dimensions.** Photographs give shape, not size. Generate refuses without a confirmed
+  reference length.
+- **Balanced Integration.** Gemini suggests the reference object; the planner confirms its real-world length.
+- **Every AI step has a manual twin.** With no key, the planner taps the two ends of a known object and
+  traces wall corners. The measurement pipeline consumes polygons and does not care who drew them.
+- **Generate is separate from apply.** Nothing writes `Proj_CustomDimensions` until the planner approves the
+  outline.
+- **Premium + quota.** Generate requires Premium and consumes the monthly `venue_captures` allowance.
+
+### 2.6.4 Blueprint pipeline
+
+```
+POST /capture/projects/{id}/blueprint/image      upload
+POST /capture/projects/{id}/blueprint/analyze    Gemini extracts the format-3 graph
+PUT  /capture/projects/{id}/blueprint/draft      planner edits the draft
+POST /capture/projects/{id}/blueprint/apply      validate + apply atomically
+```
+
+- The compiler validates the proposal; one bounded Gemini correction is attempted for invalid topology.
+- Printed dimensions are read where available; estimated dimensions are **labelled** and persist as geometry
+  limitations into downstream analysis.
+- The source image stays private; shared/export layouts contain geometry, not image URLs.
+- Generation does not replace the active floor plan. Review → Continue applies the saved revision.
+- Revision checks prevent a stale completion from replacing a newer image or edit.
+
+### 2.6.5 What capture does not do
+
+PDF/CAD/BIM import, multiple sheets, true curved walls, 3D, multiple floors, and automatic furniture
+recognition are out of scope. A live synthetic test produced a valid 12 × 8 m draft; that checks service
+integration, not real-world extraction accuracy. Representative measured drawings are still needed before
+claiming accuracy.
+
+## 2.7 Cross-cutting guardrails
+
+| Risk | Control |
+|---|---|
+| Model invents coordinates | Solver owns every position |
+| Model invents a threshold | Facts block is built from `FireCodeRule` |
+| Model invents a measurement | Compliance answers pass a number-grounding gate |
+| Model claims BFP approval | Unsafe-claim regex rejects the answer |
+| Model edits a newer layout | Proposal fingerprint; stale proposals are regenerated, not applied |
+| No API key / API outage | Deterministic parser, rules-only answer, manual capture path |
+| Runaway cost | Monthly AI-token quota + daily fair-use limit + strike on abuse |
+| Free-tier use | `require_premium` on all AI endpoints |
+| Ambiguous asset name | Exact library resolution or rejection; never a fabricated asset |
+| Partial plan presented as complete | `partial_notes`, `needs`, `unavailable_requests`, failing checks |
+
+## 2.8 AI numbers to memorize
+
+| Number | Meaning |
+|---|---|
+| **6** | Layout Assistant tools |
+| **4** | Agent steps (3 tool rounds + final text) |
+| **22 s / 20 s / 6 s** | Agent timeout / brief planning & summary / intent calls |
+| **6 / 15** | Max commands per chat turn / per creation brief |
+| **24** | Max assets per `add` command |
+| **5–60 m** | Room dimension clamp |
+| **0.6–3.0 m** | Door width clamp |
+| **1–5,000** | Guest-count clamp in the command layer |
+| **8 articles / 50 placements / 40 violations / 40 rules** | Compliance facts caps |
+| **4** | Max `checked_measurements` returned |
+| **0.25 m** | Solver grid the model may never bypass |
+| **1,000,000 / 10 / 5 / 100** | Premium monthly AI tokens / captures / blueprint generations / auto-fix runs |
+| **12 MB / 24 MP** | Blueprint upload limits |
+| **1** | Bounded Gemini correction for invalid blueprint topology |
+
+## 2.9 Defense Q&A — AI
+
+**Q1. Is the chatbot deciding compliance?**
+No. The rule engine decides. The chatbot explains the engine's verdict, citing the rule and the measured
+value. Its answer is rejected if it contains an ungrounded number or claims BFP approval.
+
+**Q2. Does the AI place the furniture?**
+No. The model chooses *what* to place and *roughly where* ("near the stage", "on the north wall"). The
+constraint solver chooses the exact legal coordinate on a 0.25 m grid.
+
+**Q3. What happens when Gemini is down?**
+The Layout Assistant falls back to a bilingual keyword parser; the compliance chatbot falls back to a
+rules-only answer; four-wall capture falls back to manual calibration and wall tracing. Blueprint generation
+has no manual twin, so it reports unavailability. No surface fabricates a result.
+
+**Q4. How do you stop the chatbot hallucinating a number?**
+Two mechanisms: it only receives a bounded facts block built from the engine, and every numeric token in a
+compliance answer must appear in that block or in a derived count. A failure returns the deterministic answer.
+
+**Q5. Why does the layout assistant show a preview?**
+Because the validation board found planners want AI output they can refine, not accept blind. The preview
+runs the real engine, shows the score change and failing checks, and applies only on approval.
+
+**Q6. What if the plan changes while a preview is open?**
+The proposal stores a layout fingerprint. If the current layout no longer matches, the assistant regenerates
+the preview against the new plan instead of overwriting it.
+
+**Q7. Can the assistant change the venue structure?**
+It can set or edit the room's dimensions, doors, and windows through validated tools. It cannot draw arbitrary
+polygons or move shared structural walls; that stays in the Venue editor.
+
+**Q8. How does AI-Assisted creation avoid guessing the venue?**
+It requires room dimensions, door/exit information, and an event type. If any is missing, it asks and stores
+the brief, then resumes when the planner answers.
+
+**Q9. Why does generation not ask for approval first?**
+The Review & Refine screen *is* the review. Generation commits, then the planner refines conversationally
+with the same assistant and can undo.
+
+**Q10. How does AI capture get real dimensions?**
+Gemini segments; OpenCV measures pixel spans; the planner confirms one known reference length; metres are
+scale × pixels. No model is asked for a length. With no key, the planner traces manually.
+
+**Q11. What is the "Balanced Integration" principle in one sentence?**
+The AI suggests, the deterministic engine validates, and the planner confirms — every AI output is
+reviewable and adjustable.
+
+**Q12. What can the AI surfaces never do?**
+Certify compliance, replace a BFP inspection, invent a measurement, change the layout from the compliance
+chat, or produce a number that the engine or simulation did not produce.
+
+## 2.10 AI file map
+
+| Concern | File |
+|---|---|
+| Assistant endpoints, agent loop, brief flow | `backend/app/assistant/router.py` |
+| Prompt templates, Gemini calls, tool declarations | `backend/app/assistant/llm.py` |
+| Command parser, bilingual vocabulary, clamps | `backend/app/assistant/intent.py` |
+| Executor: plan operations and deterministic answers | `backend/app/assistant/executor.py` |
+| Session, proposals, fingerprints | `backend/app/assistant/conversation.py` |
+| Compliance Q&A, retrieval, grounding gate | `backend/app/compliance/router.py` (`nlp_query`) |
+| Compliance chat UI | `venflo-web/src/features/compliance/ComplianceChat.jsx` |
+| Layout Assistant UI | `venflo-web/src/features/planner/LayoutAssistant.jsx`, `features/canvas/AssetPlacementChat.jsx` |
+| AI-assisted creation UI | `venflo-web/src/features/planner/Dashboard.jsx`, `ReviewConfirm.jsx` |
+| Capture endpoints | `backend/app/capture/router.py`, `blueprint_router.py` |
+| Vision / Gemini / measurement | `backend/app/capture/gemini.py`, `vision.py`, `measure.py`, `blueprint.py` |
+| Quotas | `backend/app/billing/plans.py`, `billing/quotas.py`, `moderation/quotas.py` |
+
+---
+
+# Part 3 — reserved
+
+Ask for the next topic and it will be appended here. Suggested candidates: AI venue capture in full detail,
+account and tier enforcement, admin rule versioning, notifications, sharing and QR posters, reports, or the
+mobile sync model.

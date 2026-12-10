@@ -8,6 +8,7 @@ import logoUrl from '../../assets/logo.png';
 import { formatDateTime } from '../../utils/datetime';
 import { clampScale, clampView, fitScale, panBy, planViewportHeight, zoomAround } from './planView';
 import './ResponderBrief.css';
+import { blueprintFilename, renderBlueprintSheet } from './blueprintExport';
 import AssetFootprint from '../canvas/AssetFootprint';
 import ArchitectureVenue from '../canvas/ArchitectureVenue';
 import { outlinePoints, partitionPolygons } from '../../utils/venueGeometry';
@@ -269,7 +270,24 @@ function BriefBody({ brief }) {
                   {hasOccupancy && (
                     <div className="rb-stat">
                       <dt>Occupants</dt>
-                      <dd>{occupancy.expected}<span className="rb-stat-unit"> people</span></dd>
+                      <dd>
+                        {occupancy.expected}
+                        <span className="rb-stat-unit">
+                          {occupancy.code_maximum != null
+                            ? ` / ${occupancy.code_maximum} max`
+                            : ' people'}
+                        </span>
+                        {occupancy.status && occupancy.code_maximum == null && (
+                          <span className="block text-[11px] font-normal text-venflo-text-soft">
+                            {occupancy.status}
+                          </span>
+                        )}
+                        {occupancy.over_capacity && (
+                          <span className="block text-[11px] font-semibold text-venflo-red">
+                            Exceeds Fire Code maximum
+                          </span>
+                        )}
+                      </dd>
                     </div>
                   )}
                   {hasRoomDims && (
@@ -397,11 +415,13 @@ const RING_C = 2 * Math.PI * RING_R;
 
 function PlanCanvas({ venue, exits, layout }) {
   const wrapRef = useRef(null);
+  const stageRef = useRef(null);
   const pointersRef = useRef(new Map());
   const pinchRef = useRef(null);
   const [box, setBox] = useState({ width: 320, height: 300 });
   const [fit, setFit] = useState(1);
   const [view, setView] = useState(null);
+  const [downloading, setDownloading] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [rotating, setRotating] = useState(false);
   const [controlsHidden, setControlsHidden] = useState(false);
@@ -729,6 +749,52 @@ function PlanCanvas({ venue, exits, layout }) {
 
           <button
             type="button"
+            className="rb-downloadbtn"
+            disabled={downloading || !view}
+            aria-label="Download venue blueprint"
+            onClick={async () => {
+              const stage = stageRef.current;
+              if (!stage || downloading) return;
+              setDownloading(true);
+              const prevView = view;
+              try {
+                resetView();
+                await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                const planDataUrl = stage.toDataURL({ pixelRatio: 2 });
+                const hasDims = venue.width_m != null && venue.height_m != null;
+                const area = venue.floor_area_sqm != null
+                  ? venue.floor_area_sqm
+                  : hasDims ? Math.round(venue.width_m * venue.height_m * 10) / 10 : null;
+                const dimensionsLabel = hasDims
+                  ? `${venue.width_m} × ${venue.height_m} m${area != null ? ` · ${area} m²` : ''}`
+                  : '';
+                const exitsSummary = exits.length > 0
+                  ? `Exits: ${exits.map((e) => `${e.key} (${e.width_m} m)`).join(' · ')}`
+                  : '';
+                const sheetUrl = await renderBlueprintSheet({
+                  planDataUrl,
+                  eventTitle: venue.project_name || venue.venue_name || 'Venue Blueprint',
+                  venueName: venue.venue_name || '',
+                  eventDate: venue.event_date ? shortDate(venue.event_date) : '',
+                  dimensionsLabel,
+                  exitsSummary,
+                });
+                const link = document.createElement('a');
+                link.download = blueprintFilename(venue.venue_name || venue.project_name);
+                link.href = sheetUrl;
+                link.click();
+              } finally {
+                if (prevView) setView(prevView);
+                setDownloading(false);
+              }
+            }}
+          >
+            <DownloadIcon />
+            <span>{downloading ? 'Preparing…' : 'Download Blueprint'}</span>
+          </button>
+
+          <button
+            type="button"
             className="rb-helpbtn"
             aria-label="Plan legend and controls"
             aria-expanded={helpOpen}
@@ -777,7 +843,7 @@ function PlanCanvas({ venue, exits, layout }) {
         onPointerCancel={onPointerEnd}
       >
         {view && (
-          <Stage width={box.width} height={box.height} listening={false}>
+          <Stage ref={stageRef} width={box.width} height={box.height} listening={false}>
             <Layer listening={false}>
               {layout.boundary?.architecture?<Group x={view.x} y={view.y}><ArchitectureVenue boundary={layout.boundary} width={W} height={H} scale={view.scale} dimensions={false}/></Group>:<Line points={outlinePoints({width:W,height:H,boundary:layout.boundary}).flatMap(([x,y])=>[px(x),py(y)])}
                     closed fill="#FFFFFF" stroke="#26323f" strokeWidth={2} />}
@@ -926,6 +992,15 @@ function PlanCanvas({ venue, exits, layout }) {
 
       {rotating && <RotateOverlay />}
     </div>
+  );
+}
+
+function DownloadIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 4v11m0 0-4-4m4 4 4-4M4 18.5v.5A1.5 1.5 0 0 0 5.5 20.5h13A1.5 1.5 0 0 0 20 19v-.5"
+        stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 }
 

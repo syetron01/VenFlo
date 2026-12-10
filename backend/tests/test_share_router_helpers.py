@@ -185,3 +185,14 @@ def test_build_brief_handles_null_architecture_and_corrupt_report_payload(monkey
     assert brief["density"] is None
     assert brief["egress_route"] is None
     assert brief["evacuation"]["has_simulation"] is True
+
+
+def test_rule_value_reads_orm_fire_code_rule_objects():
+    """_rule_value must read Frcode_Value from ORM FireCodeRule objects, not only dicts."""
+    from types import SimpleNamespace
+    from app.share import router as share_router
+
+    assert share_router._rule_value(SimpleNamespace(Frcode_Value=0.915), 0.91) == 0.915
+    assert share_router._rule_value(SimpleNamespace(Frcode_Value=0.65), None) == 0.65
+    assert share_router._rule_value({"value": 1.12}, None) == 1.12
+    assert share_router._rule_value(None, 0.915) == 0.915

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import ResponderBrief from './ResponderBrief';
+import { blueprintFilename } from './blueprintExport';
 import { shareApi } from '../../api/endpoints';
 
 vi.mock('react-router-dom', () => ({
@@ -74,6 +75,7 @@ describe('ResponderBrief', () => {
     expect(screen.getByText('Event date')).toBeInTheDocument();
     expect(screen.getByText('10/06/26')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /view full screen/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /download venue blueprint/i })).toBeInTheDocument();
     expect(screen.getByText(/code minimum/i)).toBeInTheDocument();
     // Violations are no longer surfaced anywhere in the shared viewer.
     expect(screen.queryByText(/violation/i)).not.toBeInTheDocument();
@@ -93,5 +95,10 @@ describe('ResponderBrief', () => {
     const input = await screen.findByLabelText(/passcode/i);
     fireEvent.change(input, { target: { value: 'XY98AB76' } });
     expect(input).toHaveValue('9876');
+  });
+
+  it('builds a clean blueprint download filename from the venue name', () => {
+    expect(blueprintFilename('Grand Hall · Main')).toBe('grand-hall-main-blueprint.png');
+    expect(blueprintFilename('')).toBe('venue-blueprint.png');
   });
 });

@@ -335,6 +335,15 @@ def compute_share_occupancy_status(
 # ========================================================================
 # LAYOUT BUILDER
 # ========================================================================
+def _rule_value(rule_obj, default=None):
+    """Extract numeric threshold from either a FireCodeRule ORM object or a dict."""
+    if rule_obj is None:
+        return default
+    if isinstance(rule_obj, dict):
+        return _safe_float(rule_obj.get("value"), default)
+    return _safe_float(getattr(rule_obj, "Frcode_Value", None), default)
+
+
 async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
     """Assemble the reviewer-facing document.
 
@@ -352,8 +361,7 @@ async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
     rules = inputs.get("rules") or {}
 
     # ---- exits: coordinates + code compliance per opening
-    exit_rule_val = rules.get("Exit_Width_Min")
-    min_exit_width = _safe_float(exit_rule_val.get("value") if isinstance(exit_rule_val, dict) else None, 0.91) or 0.91
+    min_exit_width = _rule_value(rules.get("Exit_Width_Min"), 0.915) or 0.915
 
     exits = []
     for door in doors:
@@ -391,8 +399,7 @@ async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
     occ_class = normalize_occupancy_class(project.Proj_OccupancyClass)
     confirmed = bool(getattr(project, "Proj_OccupancyClassConfirmed", False)) if occ_class else False
     if occ_class:
-        lf = rules.get("Occupant_Load_Factor")
-        parsed_lf = _safe_float(lf.get("value") if isinstance(lf, dict) else None, None)
+        parsed_lf = _rule_value(rules.get("Occupant_Load_Factor"), None)
         if parsed_lf is not None and parsed_lf > 0:
             load_factor = parsed_lf
     max_occupancy = int(floor_area / load_factor) if (load_factor and confirmed) else None
@@ -484,7 +491,7 @@ async def _build_brief(link: SharedLink, db: AsyncSession) -> dict:
         "exit_count": len(exits),
         # The code line every exit is measured against, so the public viewer
         # can draw the threshold rather than only saying "undersized".
-        "exit_width_min_m": round(min_exit_width, 2),
+        "exit_width_min_m": round(min_exit_width, 3),
         "evacuation": evacuation,
         # The same deterministic walk-around-obstacles trace the compliance
         # screen draws: the worst point in the room to the nearest egress.

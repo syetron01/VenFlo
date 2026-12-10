@@ -19,11 +19,6 @@ type Props = NativeStackScreenProps<AuthStackParamList, 'Login'>;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const DEMO_ACCOUNTS = [
-  { label: 'Maria Santos', tag: 'Premium', email: 'planner@venflo.com', password: 'password123' },
-  { label: 'Juan Dela Cruz', tag: 'Free', email: 'free@venflo.com', password: 'password123' },
-];
-
 export default function LoginScreen({ navigation, route }: Props) {
   const dispatch = useAppDispatch();
   const busy = useAppSelector((state) => state.auth.status) === 'loading';
@@ -122,15 +117,6 @@ export default function LoginScreen({ navigation, route }: Props) {
     } finally {
       setResetBusy(false);
     }
-  };
-
-  const applyDemo = (acct: (typeof DEMO_ACCOUNTS)[number]) => {
-    setErrors({});
-    setServerError('');
-    setRegisteredNotice(false);
-    setResetStatus(null);
-    setEmail(acct.email);
-    setPassword(acct.password);
   };
 
   return (
@@ -267,27 +253,6 @@ export default function LoginScreen({ navigation, route }: Props) {
 
       <PrimaryButton label="Log in" busy={busy} onPress={handleSubmit} className="h-[52px] rounded-2xl" />
 
-      <View className="mt-6 border-t border-venflo-border pt-4">
-        <AppText variant="mono" tone="soft" className="mb-2.5 text-[10px] uppercase tracking-wider">
-          Quick demo sign-in
-        </AppText>
-        <View className="flex-row flex-wrap gap-2">
-          {DEMO_ACCOUNTS.map((acct) => (
-            <TouchableOpacity
-              key={acct.email}
-              onPress={() => applyDemo(acct)}
-              className="flex-row items-center gap-1.5 rounded-full border border-venflo-border bg-venflo-gray-50 px-3.5 py-2"
-            >
-              <AppText variant="body-semibold" className="text-[12px] text-venflo-text">
-                {acct.label}
-              </AppText>
-              <AppText variant="mono" tone="blue" className="text-[10px]">
-                {acct.tag}
-              </AppText>
-            </TouchableOpacity>
-          ))}
-        </View>
-      </View>
       <AccountBlockedModal
         blockedInfo={loginBlockedInfo}
         mode="login"

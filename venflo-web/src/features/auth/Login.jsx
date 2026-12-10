@@ -16,27 +16,6 @@ const FACTS = [
   { term: 'Sheet', value: 'A-01 / ACCESS', sheet: true },
 ];
 
-const DEMO_ACCOUNTS = [
-  {
-    label: 'Maria Santos',
-    tag: 'Premium',
-    email: 'planner@venflo.com',
-    password: 'password123',
-  },
-  {
-    label: 'Juan Dela Cruz',
-    tag: 'Free',
-    email: 'free@venflo.com',
-    password: 'password123',
-  },
-  {
-    label: 'System Admin',
-    tag: 'Admin · 2FA',
-    email: 'admin@venflo.com',
-    password: '',
-  },
-];
-
 export default function Login() {
   const location = useLocation();
   const registeredEmail = location.state?.registeredEmail || '';
@@ -79,17 +58,6 @@ export default function Login() {
     setServerError('');
     if (!submitted) return;
     setErrors(validate({ email, password, ...patch }));
-  };
-
-  const applyDemo = (account) => {
-    setServerError('');
-    setRegisteredNotice(false);
-    setErrors({});
-    setEmail(account.email);
-    setPassword(account.password);
-    if (!account.password) {
-      document.getElementById(id.password)?.focus();
-    }
   };
 
   const handlePasswordReset = async () => {
@@ -269,23 +237,6 @@ export default function Login() {
         )}
 
         <Submit busy={busy} busyLabel="Logging in…">Log in</Submit>
-
-        <div className="au-demo" aria-label="Demo accounts">
-          <span className="au-demo-label">Demo accounts</span>
-          <div className="au-demo-list">
-            {DEMO_ACCOUNTS.map((acct) => (
-              <button
-                key={acct.email}
-                type="button"
-                className="au-demo-chip"
-                onClick={() => applyDemo(acct)}
-              >
-                <span>{acct.label}</span>
-                <span className="au-demo-tag">{acct.tag}</span>
-              </button>
-            ))}
-          </div>
-        </div>
       </form>
 
       {is2FARequired && currentUser && (

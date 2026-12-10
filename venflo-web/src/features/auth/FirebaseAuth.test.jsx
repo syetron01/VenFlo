@@ -62,15 +62,10 @@ function mount(path = '/login') {
   return store;
 }
 
-it('demo account chips populate demo credentials without bypassing authentication', () => {
+it('does not render demo account quick-fill chips on the login screen', () => {
   mount('/login');
-  fireEvent.click(screen.getByRole('button', { name: /Maria Santos/i }));
-  expect(screen.getByLabelText('Email')).toHaveValue('planner@venflo.com');
-  expect(screen.getByLabelText('Password')).toHaveValue('password123');
-
-  fireEvent.click(screen.getByRole('button', { name: /System Admin/i }));
-  expect(screen.getByLabelText('Email')).toHaveValue('admin@venflo.com');
-  expect(screen.getByLabelText('Password')).toHaveValue('');
+  expect(screen.queryByLabelText('Demo accounts')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Maria Santos/i })).not.toBeInTheDocument();
 });
 
 it('signs in planners via Firebase ID token and stores firebase auth mode', async () => {
@@ -78,7 +73,8 @@ it('signs in planners via Firebase ID token and stores firebase auth mode', asyn
   authApi.login.mockResolvedValue({ token: 'fb-id-token-1', requires_2fa: false, user: planner });
 
   mount('/login');
-  fireEvent.click(screen.getByRole('button', { name: /Maria Santos/i }));
+  fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'planner@venflo.com' } });
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password123' } });
   fireEvent.click(screen.getByRole('button', { name: 'Log in', exact: true }));
 
   expect(await screen.findByText('Planner workspace')).toBeInTheDocument();

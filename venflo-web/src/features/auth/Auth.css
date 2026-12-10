@@ -990,7 +990,7 @@ body:has(.au-light) { background: #f6f8fe; }
 }
 
 
-/* --- Demo account quick-fill & password reset actions --------------------- */
+/* --- Password reset actions ----------------------------------------------- */
 
 .au-reset p { margin: 0; }
 .au-reset-actions { margin-top: 10px; }
@@ -1014,55 +1014,5 @@ body:has(.au-light) { background: #f6f8fe; }
 .au-reset-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 .au-light .au-reset-btn {
   background: #eef4ff;
-  color: #1d4ed8;
-}
-
-.au-demo {
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid var(--au-rule);
-}
-.au-demo-label {
-  display: block;
-  margin-bottom: 8px;
-  font-family: var(--au-mono);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--au-graphite-2);
-}
-.au-demo-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.au-demo-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border: 1px solid var(--au-rule);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.025);
-  font-size: 12px;
-  color: var(--au-chalk);
-  cursor: pointer;
-  transition: border-color 0.16s ease, background-color 0.16s ease;
-}
-.au-demo-chip:hover {
-  border-color: var(--au-blue);
-  background: rgba(59, 130, 246, 0.12);
-}
-.au-demo-tag {
-  font-family: var(--au-mono);
-  font-size: 10px;
-  color: var(--au-blue-soft);
-}
-.au-light .au-demo-chip {
-  background: rgba(255, 255, 255, 0.85);
-  color: #0f172a;
-}
-.au-light .au-demo-tag {
   color: #1d4ed8;
 }

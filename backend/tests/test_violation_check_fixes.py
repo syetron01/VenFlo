@@ -200,8 +200,8 @@ def test_d5_exit_door_swing_direction():
     assert any("swings inward" in v["Vltn_Description"] for v in viols)
 
 
-def test_d6_fire_protection_system_triggers():
-    """d6 flags occupancy/area-triggered FDAS (>300), sprinklers (>300 / >1394 m2), and wet standpipes (>1000)."""
+def test_mep_fire_protection_rules_not_emitted_for_event_planners():
+    """Fixed building MEP triggers (FDAS, sprinklers, standpipes) are excluded for Event Planners."""
     doors = [
         {"id": "d1", "wall": "bottom", "position": 4.0, "width": 1.2, "type": "exit", "swing": "outward"},
         {"id": "d2", "wall": "top", "position": 16.0, "width": 1.2, "type": "exit", "swing": "outward"},
@@ -209,11 +209,8 @@ def test_d6_fire_protection_system_triggers():
         {"id": "d4", "wall": "right", "position": 7.5, "width": 1.2, "type": "exit", "swing": "outward"},
     ]
     _, summary = _evaluate(1, _base_inputs(doors=doors, occupancy=1200, width=40.0, height=40.0))
-    d6 = next(c for c in summary["checks"] if c["rule_id"] == "d6")
-    assert d6["status"] == "warn"
-    assert "FDAS" in d6["detail"]
-    assert "1,394" in d6["detail"]
-    assert "Wet standpipe" in d6["detail"]
+    assert summary["triggered_systems"] == []
+    assert not any(c["rule_id"] == "d6" for c in summary["checks"])
 
 
 def test_audit_exits_three_tier_status_and_pdf_with_space_syntax():

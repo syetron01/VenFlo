@@ -41,6 +41,7 @@ function normalizeLog(apiLog) {
   return {
     SysL_ID: apiLog.SysLog_ID,
     SysL_UserID: apiLog.SysLog_Source,
+    SysL_Subject: apiLog.SysLog_Subject ?? null,
     SysL_Severity: apiLog.SysLog_Severity,
     SysL_Module: apiLog.SysLog_Module,
     SysL_Event: apiLog.SysLog_Event,

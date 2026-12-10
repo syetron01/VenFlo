@@ -623,6 +623,16 @@ export default function ConstraintAnalysis() {
   const drawingOrder = [...placedAssets].sort((a, b) => Number(String(a.AsstP_ID) === String(selectedAssetId)) - Number(String(b.AsstP_ID) === String(selectedAssetId)));
 
   const incomplete = !summary || summary.assessment_complete === false;
+  const incompleteReasons = incomplete && summary
+    ? Array.from(new Set([
+      ...(summary.checks || [])
+        .filter((c) => c?.status === 'not_evaluated' && c?.detail)
+        .map((c) => c.detail.trim()),
+      ...(summary.geometry_limitations || [])
+        .filter(Boolean)
+        .map((s) => String(s).trim()),
+    ])).slice(0, 4)
+    : [];
   const score = incomplete ? 0 : summary?.score ?? 100;
   const occupantLoad = summary?.occupant_load ?? project.Proj_Occupancy ?? 0;
   const activeViolations = projectViolations.filter((v) => !v.CmpV_Resolved);
@@ -662,6 +672,22 @@ export default function ConstraintAnalysis() {
           <b>Partial ruleset notice:</b> {summary.disabled_rules.length} built-in RA 9514{' '}
           {summary.disabled_rules.length === 1 ? 'rule is' : 'rules are'} currently archived by an administrator and not
           evaluated ({summary.disabled_rules.map((r) => r.title || r.metric).join(', ')}).
+        </div>
+      )}
+
+      {/* ===== ASSESSMENT INCOMPLETE REASONS ===== */}
+      {incomplete && incompleteReasons.length > 0 && (
+        <div
+          role="status"
+          data-testid="assessment-incomplete-reasons"
+          className="mb-3.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-[12px] leading-relaxed text-amber-950"
+        >
+          <div className="font-bold">Why the compliance score is incomplete:</div>
+          <ul className="mt-1 list-disc space-y-0.5 pl-4">
+            {incompleteReasons.map((reason) => (
+              <li key={reason}>{reason}</li>
+            ))}
+          </ul>
         </div>
       )}
 

@@ -29,12 +29,46 @@ function matchesPillar(log, pillar) {
   return true;
 }
 
+const PILLAR_LABELS = [
+  [SYSTEM_INFRA_MODULES, 'System & Infra'],
+  [AI_ENGINE_MODULES, 'AI & Engines'],
+  [SECURITY_ADMIN_MODULES, 'Security & Admin'],
+];
+
+function pillarLabel(moduleName) {
+  const match = PILLAR_LABELS.find(([set]) => set.has(moduleName));
+  return match ? match[1] : 'Platform';
+}
+
+function formatRelativeAge(iso) {
+  const ts = new Date(iso).getTime();
+  if (Number.isNaN(ts)) return '';
+  const diff = Math.max(0, Date.now() - ts);
+  if (diff < 60_000) return 'Just now';
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
+  return `${Math.floor(diff / 86_400_000)}d ago`;
+}
+
+function parseDetailSegments(detail) {
+  if (!detail || !String(detail).trim()) return [];
+  return String(detail)
+    .split(/\s*(?:\u00b7|\|)\s*/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
 const sourceLabel = (users, id) => {
   if (!id || id === 'system') return 'System';
   const user = users.find((item) => item.User_ID === id);
   if (!user) return String(id);
   if (user.User_Type === 'admin' || user.User_Role === 'admin') return 'System Admin';
   return `${user.User_FirstName} ${user.User_LastName}`;
+};
+
+const userEmail = (users, id) => {
+  if (!id || id === 'system') return null;
+  return users.find((item) => item.User_ID === id)?.User_Email || null;
 };
 
 const SEVERITY_BADGE = {
@@ -104,7 +138,7 @@ export default function SystemLogs() {
     }
     if (search) {
       const q = search.toLowerCase();
-      const hay = `${log.SysL_Event || ''} ${log.SysL_Module || ''} ${log.SysL_Detail || ''} ${log.SysL_IP || ''} ${sourceLabel(users, log.SysL_UserID)}`.toLowerCase();
+      const hay = `${log.SysL_Event || ''} ${log.SysL_Module || ''} ${log.SysL_Detail || ''} ${log.SysL_IP || ''} ${sourceLabel(users, log.SysL_UserID)} ${log.SysL_Subject ? sourceLabel(users, log.SysL_Subject) : ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -141,12 +175,56 @@ export default function SystemLogs() {
     }
   };
 
+  const [copiedLogId, setCopiedLogId] = useState(null);
+
+  const selectedIndex = selectedLog
+    ? filtered.findIndex((item) => item.SysL_ID === selectedLog.SysL_ID)
+    : -1;
+  const hasPrev = selectedIndex > 0;
+  const hasNext = selectedIndex >= 0 && selectedIndex < filtered.length - 1;
+
+  const escalateTargetId =
+    selectedLog?.SysL_Subject && selectedLog.SysL_Subject !== 'system'
+      ? selectedLog.SysL_Subject
+      : selectedLog?.SysL_UserID && selectedLog.SysL_UserID !== 'system'
+        ? selectedLog.SysL_UserID
+        : null;
+
   const handleEscalate = () => {
-    if (!selectedLog?.SysL_UserID) return;
-    const matched = users.find((u) => u.User_ID === selectedLog.SysL_UserID);
-    const query = matched?.User_Email || `${matched?.User_FirstName || ''} ${matched?.User_LastName || ''}`.trim();
+    if (!escalateTargetId) return;
+    const matched = users.find((u) => u.User_ID === escalateTargetId);
+    const query =
+      matched?.User_Email ||
+      `${matched?.User_FirstName || ''} ${matched?.User_LastName || ''}`.trim() ||
+      String(escalateTargetId);
     setSelectedLog(null);
     navigate(query ? `/admin/accounts?search=${encodeURIComponent(query)}` : '/admin/accounts');
+  };
+
+  const handleCopyDetails = async () => {
+    if (!selectedLog) return;
+    const lines = [
+      `Log #${selectedLog.SysL_ID} — ${selectedLog.SysL_Event}`,
+      `Severity: ${selectedLog.SysL_Severity}`,
+      `Timestamp: ${formatDateTime(selectedLog.SysL_CreatedAt, dtPrefs)}`,
+      `Pillar & Module: ${pillarLabel(selectedLog.SysL_Module)} · ${selectedLog.SysL_Module}`,
+      `Actor (Source): ${sourceLabel(users, selectedLog.SysL_UserID)}${userEmail(users, selectedLog.SysL_UserID) ? ` (${userEmail(users, selectedLog.SysL_UserID)})` : ''}`,
+      ...(selectedLog.SysL_Subject
+        ? [
+            `Affected Account (Subject): ${sourceLabel(users, selectedLog.SysL_Subject)}${userEmail(users, selectedLog.SysL_Subject) ? ` (${userEmail(users, selectedLog.SysL_Subject)})` : ''}`,
+          ]
+        : []),
+      `IP Address: ${selectedLog.SysL_IP || 'internal'}`,
+      `Details: ${selectedLog.SysL_Detail || 'No extra diagnostic payload recorded.'}`,
+    ];
+    try {
+      await navigator.clipboard?.writeText(lines.join('\n'));
+      setCopiedLogId(selectedLog.SysL_ID);
+      toast.success('Log details copied.');
+      setTimeout(() => setCopiedLogId((prev) => (prev === selectedLog.SysL_ID ? null : prev)), 2000);
+    } catch {
+      toast.error('Unable to copy to clipboard.');
+    }
   };
 
   const tabs = [
@@ -334,71 +412,202 @@ export default function SystemLogs() {
       </div>
 
       {/* Detail modal */}
-      {selectedLog && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: 'rgba(14,23,64,0.55)' }}
-          onClick={() => setSelectedLog(null)}
-        >
+      {selectedLog && (() => {
+        const sev = severityStyle(selectedLog.SysL_Severity);
+        const actorName = sourceLabel(users, selectedLog.SysL_UserID);
+        const actorMail = userEmail(users, selectedLog.SysL_UserID);
+        const subjectName = selectedLog.SysL_Subject ? sourceLabel(users, selectedLog.SysL_Subject) : null;
+        const subjectMail = selectedLog.SysL_Subject ? userEmail(users, selectedLog.SysL_Subject) : null;
+        const detailSegments = parseDetailSegments(selectedLog.SysL_Detail);
+        const relAge = formatRelativeAge(selectedLog.SysL_CreatedAt);
+
+        return (
           <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="log-detail-modal-title"
-            className="bg-white rounded-xl w-full max-w-[480px] overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4"
+            style={{ background: 'rgba(14,23,64,0.55)' }}
+            onClick={() => setSelectedLog(null)}
           >
-            <div className="flex items-center justify-between p-5 border-b border-venflo-border">
-              <h3 id="log-detail-modal-title" className="text-[15px] font-bold text-venflo-gray-900">
-                Log Details
-              </h3>
-              <button
-                type="button"
-                aria-label="Close log details"
-                onClick={() => setSelectedLog(null)}
-                className="text-venflo-text-soft hover:text-venflo-gray-900"
-              >
-                ✕
-              </button>
-            </div>
-            <div className="p-5 space-y-2.5 text-[13px]">
-              <div><span className="font-bold text-venflo-text-soft">Event:</span> <span className="text-venflo-gray-900">{selectedLog.SysL_Event}</span></div>
-              <div><span className="font-bold text-venflo-text-soft">Timestamp:</span> <span className="text-venflo-gray-900">{formatDateTime(selectedLog.SysL_CreatedAt, dtPrefs)}</span></div>
-              <div>
-                <span className="font-bold text-venflo-text-soft">Severity:</span>{' '}
-                <span className={`font-semibold capitalize ${severityStyle(selectedLog.SysL_Severity).text}`}>
-                  {selectedLog.SysL_Severity}
-                </span>
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="log-detail-modal-title"
+              className="bg-white rounded-xl w-full max-w-[560px] overflow-hidden shadow-xl border border-venflo-border"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header strip */}
+              <div className="px-5 py-4 border-b border-venflo-border bg-[#F9FAFD] flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                    <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-venflo-border/60 text-venflo-gray-900">
+                      Log #{selectedLog.SysL_ID}
+                    </span>
+                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold capitalize ${sev.bg} ${sev.text}`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${sev.dot}`} />
+                      {selectedLog.SysL_Severity}
+                    </span>
+                    <span id="log-detail-modal-title" className="text-[11px] font-semibold uppercase tracking-wide text-venflo-text-soft">
+                      Log Details
+                    </span>
+                  </div>
+                  <h4 className="text-[15px] font-bold text-venflo-gray-900 break-words">
+                    {selectedLog.SysL_Event}
+                  </h4>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleCopyDetails}
+                    className="px-2.5 py-1.5 border border-venflo-border rounded-lg text-[11px] font-semibold text-venflo-text bg-white hover:bg-[#F7F8FC] whitespace-nowrap"
+                  >
+                    {copiedLogId === selectedLog.SysL_ID ? 'Copied' : 'Copy Details'}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Close log details"
+                    onClick={() => setSelectedLog(null)}
+                    className="p-1 text-venflo-text-soft hover:text-venflo-gray-900"
+                  >
+                    ✕
+                  </button>
+                </div>
               </div>
-              <div><span className="font-bold text-venflo-text-soft">Source:</span> <span className="text-venflo-gray-900">{sourceLabel(users, selectedLog.SysL_UserID)}</span></div>
-              <div><span className="font-bold text-venflo-text-soft">IP Address:</span> <span className="text-venflo-gray-900 font-mono">{selectedLog.SysL_IP || 'internal'}</span></div>
-              <div><span className="font-bold text-venflo-text-soft">Module:</span> <span className="text-venflo-gray-900">{selectedLog.SysL_Module}</span></div>
-            </div>
-            {selectedLog.SysL_Detail && (
-              <div className="mx-5 mb-4 p-3 bg-venflo-navy-tint rounded-lg text-[12px] text-venflo-blue">
-                {selectedLog.SysL_Detail}
+
+              {/* 2-column Metadata Grid */}
+              <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-[12.5px]">
+                <div className="p-3 rounded-lg bg-[#F9FAFD] border border-venflo-border/70">
+                  <div className="text-[10.5px] font-bold uppercase tracking-wide text-venflo-text-soft mb-1">
+                    Timestamp
+                  </div>
+                  <div className="font-semibold text-venflo-gray-900">
+                    {formatDateTime(selectedLog.SysL_CreatedAt, dtPrefs)}
+                  </div>
+                  {relAge && (
+                    <div className="text-[11px] text-venflo-text-soft mt-0.5">{relAge}</div>
+                  )}
+                </div>
+
+                <div className="p-3 rounded-lg bg-[#F9FAFD] border border-venflo-border/70">
+                  <div className="text-[10.5px] font-bold uppercase tracking-wide text-venflo-text-soft mb-1">
+                    Pillar & Module
+                  </div>
+                  <div className="font-semibold text-venflo-gray-900">
+                    {pillarLabel(selectedLog.SysL_Module)}
+                  </div>
+                  <div className="text-[11px] text-venflo-text-soft mt-0.5">{selectedLog.SysL_Module}</div>
+                </div>
+
+                <div className="p-3 rounded-lg bg-[#F9FAFD] border border-venflo-border/70">
+                  <div className="text-[10.5px] font-bold uppercase tracking-wide text-venflo-text-soft mb-1">
+                    Actor (Source)
+                  </div>
+                  <div className="font-semibold text-venflo-gray-900">{actorName}</div>
+                  {actorMail && (
+                    <div className="text-[11px] text-venflo-text-soft mt-0.5 truncate">{actorMail}</div>
+                  )}
+                </div>
+
+                {subjectName && (
+                  <div className="p-3 rounded-lg bg-[#F9FAFD] border border-venflo-border/70">
+                    <div className="text-[10.5px] font-bold uppercase tracking-wide text-venflo-text-soft mb-1">
+                      Affected Account (Subject)
+                    </div>
+                    <div className="font-semibold text-venflo-gray-900">{subjectName}</div>
+                    {subjectMail && (
+                      <div className="text-[11px] text-venflo-text-soft mt-0.5 truncate">{subjectMail}</div>
+                    )}
+                  </div>
+                )}
+
+                <div className="p-3 rounded-lg bg-[#F9FAFD] border border-venflo-border/70">
+                  <div className="text-[10.5px] font-bold uppercase tracking-wide text-venflo-text-soft mb-1">
+                    IP Address
+                  </div>
+                  <div className="font-mono font-semibold text-venflo-gray-900">
+                    {selectedLog.SysL_IP || 'internal'}
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-lg bg-[#F9FAFD] border border-venflo-border/70">
+                  <div className="text-[10.5px] font-bold uppercase tracking-wide text-venflo-text-soft mb-1">
+                    Record ID
+                  </div>
+                  <div className="font-mono font-semibold text-venflo-gray-900">
+                    #{selectedLog.SysL_ID}
+                  </div>
+                </div>
               </div>
-            )}
-            <div className="p-5 border-t border-venflo-border flex justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => setSelectedLog(null)}
-                className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text hover:bg-[#F7F8FC]"
-              >
-                Close
-              </button>
-              {selectedLog.SysL_UserID && selectedLog.SysL_UserID !== 'system' && (
-                <button
-                  type="button"
-                  onClick={handleEscalate}
-                  className="px-4 py-2 bg-venflo-blue text-white rounded-lg text-[12px] font-bold hover:bg-venflo-blue-light"
-                >
-                  Escalate to Manage Accounts
-                </button>
-              )}
+
+              {/* Structured Context / Diagnostic Panel */}
+              <div className="px-5 pb-5">
+                <div className="text-[10.5px] font-bold uppercase tracking-wide text-venflo-text-soft mb-1.5">
+                  Diagnostic Context
+                </div>
+                {detailSegments.length > 0 ? (
+                  <div className="p-3.5 bg-venflo-navy-tint rounded-lg border border-venflo-blue/15 flex flex-wrap gap-2">
+                    {detailSegments.map((segment, idx) => (
+                      <span
+                        key={`${idx}-${segment}`}
+                        className="inline-flex items-center px-2.5 py-1 rounded-md bg-white border border-venflo-blue/20 text-[12px] font-medium text-venflo-blue break-all"
+                      >
+                        {segment}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="p-3.5 bg-[#F9FAFD] rounded-lg border border-venflo-border/70 text-[12px] text-venflo-text-soft italic">
+                    No extra diagnostic payload recorded.
+                  </div>
+                )}
+              </div>
+
+              {/* Footer */}
+              <div className="px-5 py-3.5 border-t border-venflo-border bg-[#F9FAFD] flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!hasPrev}
+                    onClick={() => hasPrev && setSelectedLog(filtered[selectedIndex - 1])}
+                    className="px-2.5 py-1.5 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text bg-white hover:bg-[#F7F8FC] disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    ← Prev
+                  </button>
+                  {selectedIndex >= 0 && (
+                    <span className="text-[11px] font-semibold text-venflo-text-soft">
+                      {selectedIndex + 1} of {filtered.length}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={!hasNext}
+                    onClick={() => hasNext && setSelectedLog(filtered[selectedIndex + 1])}
+                    className="px-2.5 py-1.5 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text bg-white hover:bg-[#F7F8FC] disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Next →
+                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedLog(null)}
+                    className="px-4 py-2 border border-venflo-border rounded-lg text-[12px] font-semibold text-venflo-text bg-white hover:bg-[#F7F8FC]"
+                  >
+                    Close
+                  </button>
+                  {escalateTargetId && (
+                    <button
+                      type="button"
+                      onClick={handleEscalate}
+                      className="px-4 py-2 bg-venflo-blue text-white rounded-lg text-[12px] font-bold hover:bg-venflo-blue-light"
+                    >
+                      Escalate to Manage Accounts
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Flush confirm modal */}
       {showFlushConfirm && (

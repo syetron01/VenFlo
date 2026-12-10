@@ -1208,7 +1208,7 @@ def _evaluate(proj_id, inputs):
     travel_unreachable_at = None
     shared_blocked = None
     exit_field = None
-    if rule or rules.get("Extinguisher_Spacing_Max") or rules.get("Extinguisher_Travel_Strict_Max"):
+    if rule or rules.get("Extinguisher_Spacing_Max"):
         shared_blocked, _, _ = _build_blocked_grid(W, H, blocking_rects, obbs=blocking_obbs, cell=TRAVEL_CELL, floor=floor)
     if rule:
         statutory_unsprinklered_max = 46.0
@@ -1298,11 +1298,10 @@ def _evaluate(proj_id, inputs):
     # the 15 m outer ceiling — and otherwise warns with the limitation spelled
     # out. It never reports a flat "pass" for a requirement it cannot check.
     rule = rules.get("Extinguisher_Spacing_Max")
-    strict_rule = rules.get("Extinguisher_Travel_Strict_Max")
-    if rule or strict_rule:
-        limit_rule = rule or strict_rule
-        permissive = float(rule.Frcode_Value) if rule else 15.0
-        strict = float(strict_rule.Frcode_Value) if strict_rule else 10.0
+    if rule:
+        limit_rule = rule
+        permissive = float(rule.Frcode_Value)
+        strict = 10.0
         ext_doors = exit_doors or doors
         extinguishers = [p for p in placements
                          if p["category"] == "Signage & Safety" and "extinguisher" in p["name"].lower()]
@@ -1659,49 +1658,9 @@ def _evaluate(proj_id, inputs):
             "detail": "All exit doors configured to swing outward in the direction of egress travel.",
         })
 
-    # ---- 13. d6 Threshold-Triggered Fire Protection Systems (derived / DB-backed) ----
-    # RA 9514 RIRR 2019 §10.2.8.8 (paras D.1, E.1-E.2), §10.2.8.15 para C, §10.2.6.8 para B.1.
-    fdas_max_occ = int(float(rules["FDAS_Auto_Occupancy_Max"].Frcode_Value)) if "FDAS_Auto_Occupancy_Max" in rules else 300
-    spk_max_occ = int(float(rules["Sprinkler_Assembly_Occupancy_Max"].Frcode_Value)) if "Sprinkler_Assembly_Occupancy_Max" in rules else 300
-    spk_max_area = float(rules["Sprinkler_Exhibit_Area_Max"].Frcode_Value) if "Sprinkler_Exhibit_Area_Max" in rules else 1394.0
-    standpipe_max_occ = int(float(rules["Standpipe_Assembly_Occupancy_Max"].Frcode_Value)) if "Standpipe_Assembly_Occupancy_Max" in rules else 1000
-
+    # Fixed building MEP triggers (FDAS, sprinklers, wet standpipes) were
+    # removed for Event Planners, who arrange layouts in existing venues.
     triggered_systems = []
-    if occupancy > fdas_max_occ:
-        triggered_systems.append(f"Automatic fire detection & alarm system (FDAS) required for > {fdas_max_occ} occupants (§10.2.8.8 para D.1).")
-    if occupancy > spk_max_occ:
-        triggered_systems.append(f"Approved, supervised automatic sprinkler system required for > {spk_max_occ} occupants (§10.2.8.8 para E.2).")
-    elif occupancy >= 150:
-        triggered_systems.append("Automatic sprinkler system required if venue operates as a bar with live entertainment, dance hall, discotheque, or festival seating at >= 150 occupants (§10.2.8.8 para E.1).")
-    if physical_area > spk_max_area:
-        triggered_systems.append(f"Approved, supervised automatic sprinkler system required for exhibition/display spaces > {spk_max_area:,.0f} m² (venue is {physical_area:.1f} m²; §10.2.8.15 para C).")
-    if occupancy > standpipe_max_occ:
-        triggered_systems.append(f"Wet standpipe system required for assembly occupancies > {standpipe_max_occ:,} occupants (§10.2.6.8 para B.1).")
-
-    if occupancy <= 0 and physical_area <= 1394.0:
-        checks.append({
-            "rule_id": "d6",
-            "metric": "Fire_Protection_Triggers",
-            "title": "Occupancy/Area Fire Protection Triggers",
-            "status": "warn",
-            "detail": "Headcount not set (0); FDAS (>300), sprinkler (>150/>300), and wet standpipe (>1,000) statutory triggers require verification.",
-        })
-    elif triggered_systems:
-        checks.append({
-            "rule_id": "d6",
-            "metric": "Fire_Protection_Triggers",
-            "title": "Occupancy/Area Fire Protection Triggers",
-            "status": "warn",
-            "detail": " ".join(triggered_systems),
-        })
-    else:
-        checks.append({
-            "rule_id": "d6",
-            "metric": "Fire_Protection_Triggers",
-            "title": "Occupancy/Area Fire Protection Triggers",
-            "status": "pass",
-            "detail": "Below occupancy/area thresholds triggering automatic FDAS (>300), sprinklers (>150/>300/>1,394 m²), or wet standpipes (>1,000); manual pull stations (§10.2.8.8 para D.1) still apply.",
-        })
 
     # ---- Custom Admin-Defined Rules ----
     evaluate_custom_rules(

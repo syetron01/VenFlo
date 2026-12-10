@@ -153,4 +153,84 @@ describe('SystemLogs', () => {
       fetchSpy.mockRestore();
     }
   });
+
+  it('renders rich metadata, affected subject, diagnostic chips, and supports Prev/Next & Copy Details', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const richLogs = [
+      {
+        SysL_ID: 10,
+        SysL_CreatedAt: new Date().toISOString(),
+        SysL_Module: 'Manage Accounts',
+        SysL_Event: 'Account status updated',
+        SysL_Severity: 'warning',
+        SysL_UserID: 1,
+        SysL_Subject: 7,
+        SysL_IP: '192.168.1.50',
+        SysL_Detail: 'status: blocked · reason: policy_violation | actor: admin',
+      },
+      {
+        SysL_ID: 11,
+        SysL_CreatedAt: new Date().toISOString(),
+        SysL_Module: 'Security',
+        SysL_Event: 'Authenticator 2FA enabled',
+        SysL_Severity: 'info',
+        SysL_UserID: 1,
+        SysL_Subject: null,
+        SysL_IP: null,
+        SysL_Detail: '',
+      },
+    ];
+    const richUsers = [
+      {
+        User_ID: 1,
+        User_FirstName: 'System',
+        User_LastName: 'Admin',
+        User_Email: 'admin@venflo.com',
+        User_Role: 'admin',
+      },
+      ...SAMPLE_USERS,
+    ];
+
+    renderSystemLogs({ logs: richLogs, users: richUsers });
+
+    fireEvent.click(screen.getByText('Account status updated'));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('Log #10');
+    expect(dialog).toHaveTextContent('Security & Admin');
+    expect(dialog).toHaveTextContent('admin@venflo.com');
+    expect(dialog).toHaveTextContent('Affected Account (Subject)');
+    expect(dialog).toHaveTextContent('Jane Planner');
+    expect(dialog).toHaveTextContent('jane@venflo.com');
+    expect(dialog).toHaveTextContent('status: blocked');
+    expect(dialog).toHaveTextContent('reason: policy_violation');
+    expect(dialog).toHaveTextContent('actor: admin');
+    expect(dialog).toHaveTextContent('1 of 2');
+
+    const prevBtn = screen.getByRole('button', { name: /Prev/i });
+    const nextBtn = screen.getByRole('button', { name: /Next/i });
+    expect(prevBtn).toBeDisabled();
+    expect(nextBtn).toBeEnabled();
+
+    fireEvent.click(screen.getByRole('button', { name: /Copy Details/i }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    expect(writeText.mock.calls[0][0]).toContain('Log #10 — Account status updated');
+    expect(writeText.mock.calls[0][0]).toContain('Affected Account (Subject): Jane Planner (jane@venflo.com)');
+
+    fireEvent.click(nextBtn);
+    expect(screen.getByRole('dialog')).toHaveTextContent('Log #11');
+    expect(screen.getByRole('dialog')).toHaveTextContent('2 of 2');
+    expect(screen.getByRole('dialog')).toHaveTextContent('No extra diagnostic payload recorded.');
+    expect(screen.getByRole('button', { name: /Next/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Prev/i })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole('button', { name: /Prev/i }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Log #10');
+  });
 });

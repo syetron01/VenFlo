@@ -669,6 +669,7 @@ async def flush_logs(
         module="System Logs",
         event="System logs flushed",
         source=current_user.User_ID,
+        detail="Cleared all prior system log records",
     )
     await db.commit()
     return {"detail": "All system logs flushed."}
@@ -835,9 +836,11 @@ async def _apply_rule_commit(db, rule, new_value, actor):
     rule.Frcode_Version += 1
     rule.Frcode_UpdatedBy = actor.User_ID
     rule.Frcode_UpdatedAt = datetime.now(timezone.utc)
+    prev_val = float(rule.Frcode_Value) if rule.Frcode_Value is not None else None
     write_log(db, severity="warning", module="Fire Code Module",
               event=f"Fire code rule '{rule.Frcode_Title}' committed to v{rule.Frcode_Version} ({new_value})",
-              source=actor.User_ID)
+              source=actor.User_ID,
+              detail=f"Section: {rule.Frcode_Section or 'RA 9514'} · New value: {new_value} {rule.Frcode_Unit or ''}".strip())
 
 
 @router.put("/rules")
@@ -1065,7 +1068,8 @@ async def rollback_rule(
 
     write_log(db, severity="warning", module="Fire Code Module",
               event=f"Fire code rule '{rule.Frcode_Title}' rolled back to v{latest.FrcV_Version}",
-              source=current_user.User_ID)
+              source=current_user.User_ID,
+              detail=f"Section: {rule.Frcode_Section or 'RA 9514'} · Restored value: {float(latest.FrcV_Value)} {rule.Frcode_Unit or ''}".strip())
     await db.commit()
     await db.refresh(rule)
     # A rollback moves thresholds too, so watchers must hear about it.

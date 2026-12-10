@@ -2319,3 +2319,225 @@ def test_same_wall_door_and_window_do_not_overlap_and_compile():
         18.0,
     )
     assert len(compiled2["boundary"]["architecture"]["openings"]) == 2
+
+
+def test_llm_json_mode_sets_response_mime_type(monkeypatch):
+    """Structured LLM calls must request native application/json output."""
+    import asyncio
+    from app.assistant import llm
+
+    captured = []
+
+    class FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": '[{"action":"add","asset":"Round Table (6-seater)","count":2,"guests":null,"location":{"kind":"anywhere"},"question":""}]'
+                                }
+                            ]
+                        }
+                    }
+                ],
+                "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 5, "totalTokenCount": 15},
+            }
+
+    class FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, params=None, json=None):
+            captured.append(json)
+            return FakeResp()
+
+    monkeypatch.setattr(llm, "available", lambda: True)
+    monkeypatch.setattr(llm.httpx, "AsyncClient", FakeClient)
+
+    async def _noop_usage(**kw):
+        return None
+
+    monkeypatch.setattr(llm, "record_gemini_usage", _noop_usage)
+
+    res = asyncio.run(llm.parse_intent("add 2 round tables", [], {"width": 20, "height": 15}))
+    assert isinstance(res, list) and res[0]["action"] == "add"
+    assert captured[0]["generationConfig"]["responseMimeType"] == "application/json"
+
+
+def test_run_assistant_agent_executes_tool_loop(monkeypatch):
+    """Gemini function-calling loop inspects/executes tools and returns a natural reply."""
+    import asyncio
+    from app.assistant import llm
+
+    turns = iter(
+        [
+            {
+                "role": "model",
+                "parts": [
+                    {"functionCall": {"name": "get_layout_state", "args": {}}},
+                    {
+                        "functionCall": {
+                            "name": "place_assets",
+                            "args": {"asset": "Round Table (6-seater)", "count": 2, "location_kind": "center"},
+                        }
+                    },
+                ],
+            },
+            {
+                "role": "model",
+                "parts": [
+                    {"text": "I inspected the room and placed 2 Round Table (6-seater) units near the center."}
+                ],
+            },
+        ]
+    )
+
+    async def fake_turn(contents, **kwargs):
+        return next(turns)
+
+    called = []
+
+    async def fake_tool_exec(name, args):
+        called.append((name, args))
+        if name == "get_layout_state":
+            return {"room_defined": True, "seating": {"seats_placed": 0}}
+        return {"applied": True, "message": "Placed 2 Round Table (6-seater)s."}
+
+    monkeypatch.setattr(llm, "available", lambda: True)
+    monkeypatch.setattr(llm, "interpret_turn", lambda *a, **kw: _coro(None))
+    monkeypatch.setattr(llm, "parse_intent", lambda *a, **kw: _coro(None))
+    monkeypatch.setattr(llm, "compose_edit_summary", lambda *a, **kw: _coro(None))
+    monkeypatch.setattr(llm, "_call_chat_turn", fake_turn)
+
+    out = asyncio.run(
+        llm.run_assistant_agent(
+            "put 2 tables in the center",
+            [],
+            {"width": 20, "height": 15},
+            {},
+            fake_tool_exec,
+            is_preview=False,
+        )
+    )
+    assert out is not None
+    assert "2 Round Table (6-seater)" in out["reply"]
+    assert [c[0] for c in called] == ["get_layout_state", "place_assets"]
+
+
+def test_assistant_chat_agent_preview_and_fallback(monkeypatch):
+    """assistant_chat uses the agent loop in preview mode and falls back cleanly on error."""
+    import asyncio
+    from types import SimpleNamespace
+    from app.assistant import conversation, llm, router as ar
+    from app.schemas import AssistantChatRequest
+
+    project = SimpleNamespace(
+        Proj_ID=77,
+        Proj_Name="Agent Test",
+        Proj_VenueTypeID=None,
+        Vntyp_ID=None,
+        Proj_Occupancy=50,
+        Proj_EventType="banquet",
+        Proj_CustomDimensions={
+            "width": 20.0,
+            "height": 15.0,
+            "doors": [{"id": "d1", "wall": "bottom", "position": 10.0, "width": 1.2, "type": "entrance"}],
+            "windows": [],
+        },
+    )
+    user = SimpleNamespace(User_ID=1, User_Type="planner", User_Tier="pro")
+    assets = {"Round Table (6-seater)": (10, 1.5, 1.5, "Furniture & Seating")}
+    base_inputs = {
+        "width": 20.0,
+        "height": 15.0,
+        "doors": project.Proj_CustomDimensions["doors"],
+        "windows": [],
+        "columns": [],
+        "partitions": [],
+        "boundary": {"kind": "rectangular"},
+        "geometry_source": "project",
+        "geometry_limitations": [],
+        "occupancy": 50,
+        "placements": [],
+        "rules": {},
+    }
+    session_store = conversation.default_session_dict(77)
+
+    class FakeDB:
+        def __init__(self):
+            self.rolled_back = False
+
+        async def rollback(self):
+            self.rolled_back = True
+
+    db = FakeDB()
+
+    async def fake_enforce(*a, **kw):
+        return None
+
+    monkeypatch.setattr("app.billing.quotas.enforce_monthly_quota", fake_enforce)
+    monkeypatch.setattr("app.moderation.quotas.check_gemini_fair_use", fake_enforce)
+    monkeypatch.setattr(ar, "get_owned_project", lambda *a: _coro(project))
+    monkeypatch.setattr(ar, "_load_engine_inputs", lambda *a: _coro(dict(base_inputs)))
+    monkeypatch.setattr(ar, "_evaluate", lambda *a: ([], {"score": 100, "checks": []}))
+    monkeypatch.setattr(ar, "_assets_by_name", lambda *a: _coro(assets))
+    monkeypatch.setattr(ar, "_placements", lambda *a: _coro([]))
+    monkeypatch.setattr(ar, "_apply", lambda *a, **kw: _coro(([{"kind": "remove_placement", "placement_id": 99}], None)))
+    monkeypatch.setattr(ar, "_persist_check", lambda *a: _coro(None))
+    monkeypatch.setattr(conversation, "load_session", lambda *a: _coro(session_store))
+    monkeypatch.setattr(conversation, "save_session", lambda pid, s, db: _coro(s))
+    monkeypatch.setattr(llm, "available", lambda: True)
+    monkeypatch.setattr(llm, "interpret_turn", lambda *a, **kw: _coro(None))
+    monkeypatch.setattr(llm, "parse_intent", lambda *a, **kw: _coro(None))
+    monkeypatch.setattr(llm, "compose_edit_summary", lambda *a, **kw: _coro(None))
+
+    async def fake_agent(message, history, context, session_state, tool_executor, **kw):
+        res = await tool_executor(
+            "place_assets",
+            {"asset": "Round Table (6-seater)", "count": 2, "location_kind": "center"},
+        )
+        assert res["applied"] is True
+        return {"reply": "I can place 2 Round Table (6-seater) units in the center. Click Apply to commit.", "tool_calls": []}
+
+    monkeypatch.setattr(llm, "run_assistant_agent", fake_agent)
+
+    req = AssistantChatRequest(message="add 2 round tables in the center", preview=True)
+    resp = asyncio.run(ar.assistant_chat(77, req, current_user=user, db=db))
+    assert resp["understood_by"] == "gemini"
+    assert resp["preview"] is True
+    assert resp["committed"] is False
+    assert resp["changed"] is True
+    assert db.rolled_back is True
+    assert "Click Apply" in resp["reply"]
+
+    # Fallback path when agent fails
+    async def failing_agent(*a, **kw):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(llm, "run_assistant_agent", failing_agent)
+    monkeypatch.setattr(llm, "interpret_turn", lambda *a, **kw: _coro(None))
+    monkeypatch.setattr(llm, "parse_intent", lambda *a, **kw: _coro(None))
+    monkeypatch.setattr(llm, "compose_edit_summary", lambda *a, **kw: _coro(None))
+
+    session_store["pending_proposal"] = None
+    resp2 = asyncio.run(
+        ar.assistant_chat(
+            77, AssistantChatRequest(message="add 2 round tables", preview=False), current_user=user, db=db
+        )
+    )
+    assert resp2["changed"] is True
+    assert resp2["committed"] is True
+
+
+async def _coro(val):
+    return val

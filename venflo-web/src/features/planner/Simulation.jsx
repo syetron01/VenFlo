@@ -368,7 +368,7 @@ export default function Simulation() {
   }, [historyOpen]);
 
   /* ---- Playback: elapsed simulation time drives the slider and frame ---- */
-  const timesteps = run?.stale ? null : run?.timesteps;
+  const timesteps = run?.timesteps;
   const visibleFrameCount = useMemo(() => playbackFrameCount(timesteps?.frames || []), [timesteps]);
   const frameTimes = useMemo(() => {
     const interval = Number(timesteps?.stride) * Number(timesteps?.dt);
@@ -672,6 +672,7 @@ export default function Simulation() {
         if (settled.length) setArrivalPositions(settled);
       }
       setPreparedRunId(runId);
+      setSimulationRecording(data?.timesteps || null);
       setStepIndex(0);
       setPlayheadSeconds(null);
       setPlaying(false);
@@ -1100,7 +1101,7 @@ export default function Simulation() {
                   className="inline-flex items-center gap-1.5 rounded-full border border-venflo-border bg-venflo-bg/70 px-2.5 py-0.5 text-[11px] font-semibold text-venflo-text"
                 >
                   <span className={`h-1.5 w-1.5 rounded-full ${run?.stale ? 'bg-venflo-accent' : 'bg-venflo-green'}`} />
-                  {run?.stale ? (
+                  {!timesteps?.frames?.length && run?.stale ? (
                     <>Playback paused · {run?.agentCount ?? 0} occupants simulated</>
                   ) : !run && previewFrame ? (
                     <>{activeDots} settled from Arrival &amp; Settling · ready for Evacuation</>
@@ -1131,7 +1132,7 @@ export default function Simulation() {
                   <>
                     Recorded run of the <b className="text-venflo-text">{run.phase}</b> phase — {formatSimTime(runSeconds)} of simulated time.
                     {run.phase === 'Arrival & Settling' && recordedArrivalWindow != null && <> Arrivals were scheduled across {formatSimTime(Number(recordedArrivalWindow))}.</>}
-                    {!run.stale && stepIndex === 0 && (
+                    {timesteps?.frames?.length > 0 && stepIndex === 0 && (
                       <span className="ml-1 font-medium text-venflo-text">
                         {timesteps?.preview_kind === 'arrival-staging'
                           ? 'People staged at the entrance — press Play to start arrivals.'

@@ -957,10 +957,9 @@ def plan_resolution(inputs, checks, summary):
 
     aisle_rule = rules.get("Aisle_Width_Min")
     clear_rule = rules.get("Exit_Clearance_Min")
-    strict_rule = rules.get("Extinguisher_Travel_Strict_Max")
     aisle_min = float(aisle_rule.Frcode_Value) if aisle_rule else 1.12
     clearance_min = float(clear_rule.Frcode_Value) if clear_rule else 1.5
-    ext_strict = float(strict_rule.Frcode_Value) if strict_rule else 10.0
+    ext_strict = 10.0
 
     moves, stuck, work = _plan_moves(
         inputs["placements"], doors, w, h, aisle_min, clearance_min,

@@ -342,6 +342,7 @@ async def dev_login(
                 module="Security",
                 event=f"Failed admin password — '{user.User_Email}'",
                 subject=user.User_ID,
+                detail="Auth: invalid administrator password",
                 ip=client_ip_from_request(request),
             )
             await db.commit()
@@ -402,6 +403,7 @@ async def verify_time_code(
             module="Security",
             event=f"Failed admin 2FA verification — '{user.User_Email}'",
             subject=user.User_ID,
+            detail=f"Method: {'TOTP' if totp_secret else 'Clock fallback'}",
             ip=client_ip_from_request(request),
         )
         await db.commit()
@@ -497,6 +499,7 @@ async def confirm_totp_2fa(
         event="Authenticator 2FA enabled for System Admin",
         source=current_user.User_ID,
         subject=current_user.User_ID,
+        detail="Method: RFC 6238 Authenticator App (TOTP)",
         ip=client_ip_from_request(request),
     )
     await db.commit()
@@ -529,6 +532,7 @@ async def disable_totp_2fa(
         event="Authenticator 2FA reset for System Admin",
         source=current_user.User_ID,
         subject=current_user.User_ID,
+        detail="Method: RFC 6238 Authenticator App (TOTP) · Reverted to fallback",
         ip=client_ip_from_request(request),
     )
     await db.commit()
@@ -557,6 +561,7 @@ async def change_admin_password(
             event="System Admin password changed",
             source=current_user.User_ID,
             subject=current_user.User_ID,
+            detail="Provider: Firebase Auth",
             ip=client_ip_from_request(request),
         )
         await db.commit()
@@ -588,6 +593,7 @@ async def change_admin_password(
         event="System Admin password changed",
         source=current_user.User_ID,
         subject=current_user.User_ID,
+        detail="Provider: Local dev PBKDF2",
         ip=client_ip_from_request(request),
     )
     await db.commit()

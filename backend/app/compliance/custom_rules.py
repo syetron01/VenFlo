@@ -18,16 +18,11 @@ BUILTIN_METRICS = frozenset({
     "Exit_Clearance_Min",
     "Occupant_Load_Factor",
     "Extinguisher_Spacing_Max",
-    "Extinguisher_Travel_Strict_Max",
     "Travel_Dist_Max",
     "DeadEnd_Corridor_Max",
     "Seating_Row_Clearance_Min",
     "Egress_Capacity_Per_Person",
     "Exit_Door_Swing_Min_Occ",
-    "FDAS_Auto_Occupancy_Max",
-    "Sprinkler_Assembly_Occupancy_Max",
-    "Sprinkler_Exhibit_Area_Max",
-    "Standpipe_Assembly_Occupancy_Max",
 })
 
 CUSTOM_METRIC_REGISTRY: list[dict[str, Any]] = [

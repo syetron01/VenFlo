@@ -328,11 +328,10 @@ def _thresholds(rules):
     """
     aisle_rule = rules.get("Aisle_Width_Min")
     clear_rule = rules.get("Exit_Clearance_Min")
-    strict_rule = rules.get("Extinguisher_Travel_Strict_Max")
     perm_rule = rules.get("Extinguisher_Spacing_Max")
     aisle_min = float(aisle_rule.Frcode_Value) if aisle_rule else 1.12
     clearance_min = float(clear_rule.Frcode_Value) if clear_rule else 1.5
-    ext_strict = float(strict_rule.Frcode_Value) if strict_rule else 10.0
+    ext_strict = 10.0
     ext_permissive = float(perm_rule.Frcode_Value) if perm_rule else 15.0
     return aisle_min, clearance_min, ext_strict, ext_permissive
 

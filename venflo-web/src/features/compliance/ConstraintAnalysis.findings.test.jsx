@@ -344,4 +344,60 @@ describe('ConstraintAnalysis Findings loading state', () => {
     await waitFor(() => expect(complianceApi.acknowledgeViolation).toHaveBeenCalledWith(2, false));
     expect(screen.queryByTestId('silenced-findings-section')).toBeNull();
   });
+
+  it('surfaces why the safety compliance score is Assessment incomplete', async () => {
+    complianceApi.runCheck.mockResolvedValue({
+      violations: [],
+      summary: {
+        score: null,
+        assessment_complete: false,
+        checks: [
+          {
+            rule_id: 'fr4',
+            metric: 'Occupant_Load_Factor',
+            status: 'not_evaluated',
+            detail: 'Assign and verify occupant load and occupancy classification per room; a single facility-wide factor cannot establish room capacity (RA 9514 RIRR 2019 §10.2.8.1).',
+          },
+        ],
+        geometry_limitations: [
+          'Assign and verify occupant load and occupancy classification per room; a single facility-wide factor cannot establish room capacity (RA 9514 RIRR 2019 §10.2.8.1).',
+          '0 exterior openings identified. Room-level exit requirements and shared-route independence need assessment; internal doors are excluded from this count.',
+        ],
+      },
+    });
+
+    const store = configureStore({
+      reducer: {
+        projects: projectReducer,
+        compliance: complianceReducer,
+        assets: assetReducer,
+        auth: () => ({ currentUser: { User_ID: 1, User_Tier: 'pro' } }),
+      },
+      preloadedState: {
+        projects: {
+          projects: [{
+            Proj_ID: 14,
+            Proj_Name: 'Fun House',
+            Proj_CustomDimensions: { width: 12.9, height: 23.7, doors: [], windows: [] },
+          }],
+          placements: { 14: [] },
+        },
+      },
+    });
+
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/planner/projects/14/compliance']}>
+          <Routes>
+            <Route path="/planner/projects/:id/compliance" element={<ConstraintAnalysis />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+
+    const banner = await screen.findByTestId('assessment-incomplete-reasons');
+    expect(banner).toHaveTextContent('Why the compliance score is incomplete:');
+    expect(banner).toHaveTextContent('Assign and verify occupant load and occupancy classification per room');
+    expect(banner).toHaveTextContent('0 exterior openings identified.');
+  });
 });

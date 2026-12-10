@@ -39,8 +39,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.assistant import conversation, executor, llm
 from app.assistant.intent import (DEFAULT_DOOR_WIDTH, MAX_BRIEF_COMMANDS,
                                   ROOM_MAX_M, ROOM_MIN_M, _distribute,
-                                  coerce_all, dynamic_spec_for_asset,
-                                  parse_requests, seats_for_asset)
+                                  coerce, coerce_all, dynamic_spec_for_asset,
+                                  parse_command, parse_requests,
+                                  seats_for_asset)
 from app.auth.middleware import require_premium
 from app.canvas.router import _placement_to_response
 from app.compliance.router import (_evaluate, _load_engine_inputs, _parse_json,
@@ -506,6 +507,312 @@ async def assistant_context(
     }
 
 
+def _tool_location(kind: str | None, value: str | None, focus=None) -> dict:
+    k = (kind or "anywhere").strip().lower()
+    v = (value or "").strip()
+    if k == "point" and focus and len(focus) == 2:
+        return {"kind": "point", "point": list(focus)}
+    if k == "region":
+        return {"kind": "region", "region": v.lower() or "center"}
+    if k == "wall":
+        return {"kind": "wall", "wall": v.lower() or "top"}
+    if k == "door":
+        return {"kind": "door", "door": "exit" if "exit" in v.lower() else "entrance"}
+    if k == "near" and v:
+        return {"kind": "near", "target": v}
+    if k == "corner":
+        return {"kind": "corner", "corner": v.lower() or "top-left"}
+    if k == "center":
+        return {"kind": "center"}
+    return {"kind": "anywhere"}
+
+
+async def _run_agent_chat(
+    *,
+    proj_id: int,
+    project,
+    body,
+    history,
+    model_ctx,
+    session_state,
+    session,
+    assets,
+    inputs,
+    violations,
+    summary,
+    room_defined: bool,
+    current_fp: str,
+    focus,
+    is_preview: bool,
+    db: AsyncSession,
+):
+    """Execute a single-loop Gemini tool-calling turn, returning a response dict or None."""
+    state = {
+        "inputs": inputs,
+        "violations": violations,
+        "summary": summary,
+        "defined": room_defined,
+        "changed": False,
+        "needs": None,
+        "undo": [],
+        "detail": [],
+        "commands": [],
+        "lines": [],
+    }
+    before_inputs = inputs
+    before_summary = summary
+    empty_fallback = parse_command("")
+
+    async def _run_validated_cmd(candidate: dict):
+        cmd = coerce(candidate, empty_fallback, assets_by_name=assets)
+        if cmd["action"] == "unknown":
+            return {"applied": False, "message": "That action or asset could not be matched in the library."}
+        if _blocked_on_room(cmd["action"], state["defined"]):
+            state["needs"] = "room_size"
+            return {
+                "applied": False,
+                "needs": "room_size",
+                "message": "The room dimensions and doors must be defined before placing or organizing items.",
+            }
+        plan = executor.plan_command(
+            cmd,
+            state["inputs"],
+            assets,
+            violations=state["violations"],
+            selected_placement_id=body.selected_placement_id,
+        )
+        if not plan["ops"]:
+            state["needs"] = state["needs"] or plan.get("needs")
+            return {"applied": False, "needs": plan.get("needs"), "message": plan.get("message") or "No changes applied."}
+
+        step_undo, notes = await _apply(
+            proj_id, project, plan["ops"], state["inputs"], assets, db, commit=not is_preview
+        )
+        state["undo"] = step_undo + state["undo"]
+        state["detail"].extend(plan["detail"])
+        state["commands"].append(cmd)
+        state["changed"] = True
+        if any(op["kind"] == "set_room" for op in plan["ops"]):
+            state["defined"] = True
+
+        state["inputs"] = await _load_engine_inputs(proj_id, db)
+        state["violations"], state["summary"] = _evaluate(proj_id, state["inputs"]) if state["defined"] else ([], {})
+        msg = (
+            _rearrange_message(notes, state["summary"], opener=plan.get("opener"))
+            if notes
+            else plan["message"]
+        )
+        if msg:
+            state["lines"].append(msg)
+        return {
+            "applied": True,
+            "message": msg,
+            "detail": plan["detail"],
+            "room_defined": state["defined"],
+            "seating": executor.seating(state["inputs"]) if state["defined"] else None,
+            "summary": state["summary"],
+            "failing_checks": sorted(list(_failing(state["summary"]))),
+        }
+
+    async def _tool_executor(name: str, args: dict):
+        args = args if isinstance(args, dict) else {}
+        if name == "get_layout_state":
+            eval_v, eval_s = _evaluate(proj_id, state["inputs"]) if state["defined"] else ([], {})
+            facts = executor.facts(state["inputs"], eval_s, violations=eval_v)
+            facts["room_defined"] = state["defined"]
+            facts["seating"] = executor.seating(state["inputs"]) if state["defined"] else None
+            return facts
+
+        if name == "search_asset_library":
+            q = str(args.get("query") or "").strip().lower()
+            catalog = _build_assets_catalog(assets)
+            if q:
+                catalog = [a for a in catalog if q in a["name"].lower() or q in (a.get("category") or "").lower()]
+            return {"assets": catalog[:40], "total_matching": len(catalog)}
+
+        if name == "set_or_edit_room":
+            mode = str(args.get("mode") or "set_room").strip().lower()
+            if mode == "set_room":
+                return await _run_validated_cmd(
+                    {
+                        "action": "set_room",
+                        "width": args.get("width"),
+                        "height": args.get("height"),
+                        "doors": args.get("doors") or [],
+                        "windows": args.get("windows") or [],
+                    }
+                )
+            return await _run_validated_cmd(
+                {
+                    "action": "edit_room",
+                    "edit_room": {
+                        "room_op": mode,
+                        "width": args.get("width"),
+                        "height": args.get("height"),
+                        "wall": args.get("wall"),
+                        "door_type": args.get("door_type"),
+                        "count": args.get("count"),
+                        "door_width": args.get("door_width"),
+                    },
+                }
+            )
+
+        if name == "place_assets":
+            return await _run_validated_cmd(
+                {
+                    "action": "add",
+                    "asset": args.get("asset"),
+                    "count": args.get("count"),
+                    "guests": args.get("guests"),
+                    "chairs": args.get("chairs"),
+                    "head_chairs": args.get("head_chairs"),
+                    "location": _tool_location(args.get("location_kind"), args.get("location_value"), focus=focus),
+                }
+            )
+
+        if name == "modify_assets":
+            return await _run_validated_cmd(
+                {
+                    "action": args.get("action"),
+                    "asset": args.get("asset"),
+                    "target_asset": args.get("target_asset"),
+                    "target_label": args.get("target_label"),
+                    "new_label": args.get("new_label"),
+                    "count": args.get("count"),
+                    "angle": args.get("angle"),
+                    "offset": args.get("offset"),
+                    "item_width": args.get("item_width"),
+                    "item_height": args.get("item_height"),
+                    "chairs": args.get("chairs"),
+                    "head_chairs": args.get("head_chairs"),
+                    "issue": args.get("issue"),
+                    "location": _tool_location(args.get("location_kind"), args.get("location_value"), focus=focus),
+                }
+            )
+
+        if name == "organize_layout":
+            mode = str(args.get("mode") or "rearrange").strip().lower()
+            if mode not in ("rearrange", "fix_violations", "generate", "clear"):
+                return {"applied": False, "message": f"Unsupported organize mode: {mode}"}
+            return await _run_validated_cmd(
+                {
+                    "action": mode,
+                    "guests": args.get("guests"),
+                    "asset": args.get("asset"),
+                }
+            )
+
+        return {"applied": False, "message": f"Unknown tool: {name}"}
+
+    try:
+        agent_res = await asyncio.wait_for(
+            llm.run_assistant_agent(
+                body.message,
+                history,
+                model_ctx,
+                session_state,
+                _tool_executor,
+                is_preview=is_preview,
+            ),
+            timeout=22.0,
+        )
+    except Exception as exc:
+        logger.warning("assistant agent loop timed out or failed: %s", exc)
+        agent_res = None
+
+    if not agent_res or not agent_res.get("reply"):
+        if state["changed"]:
+            await db.rollback()
+        return None
+
+    final_intent = state["commands"][-1] if state["commands"] else {"action": "ask", "question": body.message}
+    if not state["changed"]:
+        return {
+            "reply": agent_res["reply"],
+            "changed": False,
+            "preview": False,
+            "committed": False,
+            "needs": state["needs"],
+            "intent_override": final_intent,
+            "placements": await _placements(proj_id, db),
+            "summary": state["summary"],
+            "state": state["inputs"],
+            "defined": state["defined"],
+        }
+
+    eval_violations, new_summary = _evaluate(proj_id, state["inputs"])
+    failing_checks = sorted(list(_failing(new_summary)))
+
+    if is_preview:
+        proposed_placements = await _placements(proj_id, db)
+        diff = _compute_preview_diff(before_inputs, proposed_placements)
+        partial = any(
+            k in l.lower()
+            for l in state["lines"]
+            for k in ("could not fit", "short", "only ", "not placed")
+        )
+        await db.rollback()
+        proposal_id = f"prop-{uuid.uuid4().hex[:8]}"
+        session["pending_proposal"] = {
+            "proposal_id": proposal_id,
+            "layout_fingerprint": current_fp,
+            "commands": state["commands"],
+            "original_message": body.message,
+            "is_conversational": False,
+            "diff": diff,
+            "placements": proposed_placements,
+            "summary": new_summary,
+            "before_summary": before_summary,
+            "failing_checks": failing_checks,
+            "detail": state["detail"],
+            "undo": state["undo"],
+            "reply": agent_res["reply"],
+        }
+        session["awaiting_question"] = "approval"
+        return {
+            "reply": agent_res["reply"],
+            "changed": True,
+            "preview": True,
+            "committed": False,
+            "proposal_id": proposal_id,
+            "state": before_inputs,
+            "defined": state["defined"],
+            "detail": state["detail"],
+            "undo": state["undo"],
+            "needs": state["needs"],
+            "intent_override": final_intent,
+            "placements": proposed_placements,
+            "summary": new_summary,
+            "before_summary": before_summary,
+            "failing_checks": failing_checks,
+            "diff": diff,
+            "partial": partial,
+            "unsupported": False,
+        }
+
+    await _persist_check(proj_id, eval_violations, new_summary, db)
+    session["pending_proposal"] = None
+    session["awaiting_question"] = None
+    session["event_type"] = None
+    session["attendee_count"] = None
+    session["seating_preference"] = None
+    return {
+        "reply": agent_res["reply"],
+        "changed": True,
+        "preview": False,
+        "committed": True,
+        "state": state["inputs"],
+        "defined": state["defined"],
+        "detail": state["detail"],
+        "undo": state["undo"],
+        "needs": state["needs"],
+        "intent_override": final_intent,
+        "placements": await _placements(proj_id, db),
+        "summary": new_summary,
+        "failing_checks": failing_checks,
+    }
+
+
 @router.post("/projects/{proj_id}/chat")
 async def assistant_chat(
     proj_id: int,
@@ -594,6 +901,62 @@ async def assistant_chat(
         "awaiting_question": session.get("awaiting_question"),
         "has_pending_proposal": bool(pending_prop),
     }
+
+    if (
+        not skip_llm
+        and llm.available()
+        and not session.get("awaiting_question")
+        and not conversation.BROAD_REQUEST_RE.match(raw_msg)
+    ):
+        agent_out = await _run_agent_chat(
+            proj_id=proj_id,
+            project=project,
+            body=body,
+            history=history,
+            model_ctx=model_ctx,
+            session_state=session_state,
+            session=session,
+            assets=assets,
+            inputs=inputs,
+            violations=violations,
+            summary=summary,
+            room_defined=room_defined,
+            current_fp=current_fp,
+            focus=focus,
+            is_preview=is_preview,
+            db=db,
+        )
+        if agent_out is not None:
+            reply_text = agent_out.pop("reply")
+            agent_changed = agent_out.pop("changed")
+            agent_state = agent_out.pop("state")
+            agent_defined = agent_out.pop("defined")
+            agent_intent = agent_out.pop("intent_override")
+            agent_follow_ups = _assistant_follow_ups(
+                agent_state,
+                agent_out.get("summary") or summary,
+                agent_defined,
+                session,
+                agent_intent,
+                agent_changed,
+                bool(agent_out.get("preview")),
+            )
+            payload = {
+                "reply": reply_text,
+                "intent": agent_intent,
+                "understood_by": "gemini",
+                "changed": agent_changed,
+                "venue": _venue(agent_state, agent_defined),
+                "room_defined": agent_defined,
+                "seating": executor.seating(agent_state) if agent_defined else None,
+                "layout_fingerprint": conversation.compute_layout_fingerprint(agent_state),
+                "follow_ups": agent_follow_ups,
+                **agent_out,
+            }
+            conversation.append_turn_to_session(session, body.message, payload, is_apply_click=False)
+            saved = await conversation.save_session(proj_id, session, db)
+            payload["session"] = conversation.serialize_session_for_client(saved)
+            return payload
 
     async def _safe_interpret():
         try:
@@ -1311,6 +1674,22 @@ async def assistant_chat(
         message += _score_note(summary, new_summary)
     else:
         message += f" The compliance score is {new_summary.get('score')}%."
+
+    if llm.available():
+        try:
+            polished = await asyncio.wait_for(
+                llm.compose_edit_summary(
+                    body.message,
+                    executor.facts(inputs, new_summary, violations=violations),
+                    {"messages": deduped, "detail": detail},
+                    is_preview=False,
+                ),
+                timeout=6.0,
+            )
+            if polished:
+                message = polished
+        except Exception as exc:
+            logger.debug("compose_edit_summary fallback: %s", exc)
 
     return await finalize_and_reply(
         message,

@@ -67,8 +67,14 @@ def _fit_json(data, max_chars: int) -> str:
     if isinstance(data, dict):
         trimmed = dict(data)
         for key in ("placed_items", "active_violations", "doors_summary", "inventory"):
-            if key in trimmed and isinstance(trimmed[key], list) and len(trimmed[key]) > 4:
-                trimmed[key] = trimmed[key][:4]
+            if key in trimmed and isinstance(trimmed[key], list) and len(trimmed[key]) > 25:
+                trimmed[key] = trimmed[key][:25]
+                raw = json.dumps(trimmed, ensure_ascii=False, separators=(",", ":"))
+                if len(raw) <= max_chars:
+                    return raw
+        for key in ("placed_items", "active_violations", "doors_summary", "inventory"):
+            if key in trimmed and isinstance(trimmed[key], list) and len(trimmed[key]) > 6:
+                trimmed[key] = trimmed[key][:6]
                 raw = json.dumps(trimmed, ensure_ascii=False, separators=(",", ":"))
                 if len(raw) <= max_chars:
                     return raw
@@ -379,13 +385,16 @@ Return ONLY a JSON object, no prose and no code fence:
 }}"""
 
 
-async def _call(prompt, temperature=0.0, *, operation="assistant", feature="assistant"):
+async def _call(prompt, temperature=0.0, *, operation="assistant", feature="assistant", json_mode=False):
     key = (settings.GEMINI_API_KEY or "").strip()
     model = _active_model()
     endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    gen_config = {"temperature": temperature}
+    if json_mode:
+        gen_config["responseMimeType"] = "application/json"
     body = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": temperature},
+        "generationConfig": gen_config,
     }
     started = time.perf_counter()
     try:
@@ -448,7 +457,7 @@ def _history_block(history):
     if not turns:
         return "(none)"
     return "\n".join(f"{'Planner' if h.get('role') == 'user' else 'Assistant'}: "
-                     f"{str(h.get('content', ''))[:300]}" for h in turns)
+                     f"{str(h.get('content', ''))[:800]}" for h in turns)
 
 
 async def parse_intent(message, history, context, available_assets=None):
@@ -462,16 +471,16 @@ async def parse_intent(message, history, context, available_assets=None):
     asset_list = list(available_assets) if available_assets else list(ASSET_NAMES)
     prompt = INTENT_PROMPT.format(
         assets="\n".join(f"  {name}" for name in asset_list),
-        context=_fit_json(context, 3200),
+        context=_fit_json(context, 8000),
         history=_history_block(history),
-        message=json.dumps(message)[:1000],
+        message=json.dumps(message)[:4000],
         max_count=MAX_PER_TURN,
         max_commands=MAX_COMMANDS,
         room_min=int(ROOM_MIN_M), room_max=int(ROOM_MAX_M),
         door_min=DOOR_WIDTH_MIN, door_max=DOOR_WIDTH_MAX,
     )
     try:
-        return _extract_json(await _call(prompt, operation="parse_intent"))
+        return _extract_json(await _call(prompt, operation="parse_intent", json_mode=True))
     except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError,
             json.JSONDecodeError) as exc:
         # A parser outage is not an outage of the feature: the caller keeps the
@@ -488,12 +497,12 @@ async def interpret_turn(message, history, context, session_state=None, availabl
     prompt = CONVERSATION_TURN_PROMPT.format(
         assets="\n".join(f"  {name}" for name in asset_list),
         session=_fit_json(session_state or {}, 1500),
-        context=_fit_json(context or {}, 2600),
+        context=_fit_json(context or {}, 6000),
         history=_history_block(history),
-        message=json.dumps(message)[:1000],
+        message=json.dumps(message)[:4000],
     )
     try:
-        raw = await _call(prompt, temperature=0.0, operation="interpret_turn")
+        raw = await _call(prompt, temperature=0.0, operation="interpret_turn", json_mode=True)
         cleaned = re.sub(r"^```(?:json)?|```$", "", raw.strip(), flags=re.M).strip()
         match = re.search(r"\{.*\}", cleaned, re.S)
         if not match:
@@ -677,7 +686,7 @@ async def plan_project_brief(brief, form_meta, assets_catalog, rules_summary):
         door_max=DOOR_WIDTH_MAX,
     )
     try:
-        raw = await _call(prompt, temperature=0.1, operation="plan_project_brief", feature="assistant")
+        raw = await _call(prompt, temperature=0.1, operation="plan_project_brief", feature="assistant", json_mode=True)
         cleaned = re.sub(r"^```(?:json)?|```$", "", raw.strip(), flags=re.M).strip()
         match = re.search(r"\{.*\}", cleaned, re.S)
         if not match:
@@ -705,3 +714,329 @@ async def compose_brief_summary(brief, facts, unavailable=None, partial_notes=No
         logger.warning("brief summary fell back to deterministic summary: %s", exc)
         return None
     return text or None
+
+
+EDIT_SUMMARY_PROMPT = """You are VenFlo's Layout Assistant for Philippine MICE events (governed by RA 9514).
+You just executed the planner's layout edit using the constraint solver.
+
+Write a natural, helpful 1–3 sentence response summarizing what changed, the live RA 9514 compliance impact, and any partial fit or constraint notes.
+
+Planner's Message:
+{message}
+
+Executed Actions & Solver Notes:
+{tool_results}
+
+Updated Layout Facts (ONLY source of numbers, placements, scores, and violations):
+{facts}
+
+Preview Mode: {is_preview}
+
+Rules:
+- Use ONLY numbers, asset names, scores, and rule titles present in the facts/results above.
+- If Preview Mode is true, frame the changes as a proposed preview ready to apply (e.g., "I can place..." / "Click Apply to commit...").
+- If any requested items could not fit or caused a violation, explain why briefly and suggest a helpful next tweak.
+- Match the planner's language (English, Filipino, or Taglish).
+- No markdown headers or bullet lists; keep it concise and conversational."""
+
+
+async def compose_edit_summary(message, facts, tool_results, is_preview=False):
+    """Turn deterministic/fallback edit results into a natural, grounded assistant reply."""
+    if not available():
+        return None
+    prompt = EDIT_SUMMARY_PROMPT.format(
+        message=json.dumps((message or "")[:2000], ensure_ascii=False),
+        tool_results=_fit_json(tool_results, 3000),
+        facts=_fit_json(facts, 5500),
+        is_preview="true" if is_preview else "false",
+    )
+    try:
+        text = (await _call(prompt, temperature=0.2, operation="compose_edit_summary", feature="assistant")).strip()
+    except (httpx.HTTPError, RuntimeError, KeyError, IndexError) as exc:
+        logger.warning("edit summary fell back to deterministic text: %s", exc)
+        return None
+    return text or None
+
+
+AGENT_SYSTEM_PROMPT = """You are VenFlo's Layout Assistant, a smart, collaborative floor-planning partner for Philippine MICE events governed by the Fire Code of the Philippines (RA 9514).
+
+You have tools to inspect the live floor plan, browse the asset library, define/edit the room, place or modify furniture through the RA 9514 constraint solver, and run layout organization or compliance fixes.
+
+Core rules:
+1. NEVER invent x/y coordinates, room dimensions, or compliance scores. All placement coordinates and RA 9514 scores come strictly from the solver and rule engine returned by your tools.
+2. When the user asks a multi-step or spatial question, inspect the layout first with `get_layout_state` if you need exact labels, coordinates, seating counts, or violation details, then call the appropriate action tools.
+3. Only use exact asset names from the Live Asset Library (call `search_asset_library` if unsure). Never substitute an unlisted asset silently; if something isn't in the library, tell the user and suggest the closest available option.
+4. For room geometry (`set_or_edit_room`), only use dimensions and door/window locations the planner stated or clearly implied. Compass mapping: north=top, south=bottom, east=right, west=left.
+5. For seating requests, check expected guests vs. placed seats and explain any shortfall or RA 9514 aisle/clearance trade-off clearly.
+6. Preview mode is `{is_preview}`. When Preview mode is true, changes are staged for review — frame your final reply as a proposal ready to apply ("I've prepared a preview...", "Click Apply to commit..."). When Preview mode is false, changes are committed immediately.
+7. In your final response: be natural, concise (1–4 sentences unless more detail is asked for), grounded strictly in the tool outputs you observed, and match the planner's language (English, Filipino, or Taglish). Never claim BFP approval or certification."""
+
+
+AGENT_TOOLS = [
+    {
+        "function_declarations": [
+            {
+                "name": "get_layout_state",
+                "description": "Inspect the current floor plan: room dimensions, doors/windows, all placed assets with labels, coordinates, rotation, seating summary, and active RA 9514 violations and compliance score.",
+                "parameters": {"type": "OBJECT", "properties": {}},
+            },
+            {
+                "name": "search_asset_library",
+                "description": "Search available assets in the project's live asset library (returns exact asset names, categories, sizes in metres, seat counts, and dynamic chair capabilities).",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "query": {
+                            "type": "STRING",
+                            "description": "Optional keyword filter (e.g. 'table', 'stage', 'extinguisher', 'sofa'). Omit to list all assets.",
+                        }
+                    },
+                },
+            },
+            {
+                "name": "set_or_edit_room",
+                "description": "Define a new room (set_room) or modify an existing room's dimensions, doors, exits, or windows.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "mode": {
+                            "type": "STRING",
+                            "description": "One of: 'set_room', 'resize_room', 'add_door', 'add_window', 'widen_door', 'remove_door', 'remove_window'.",
+                        },
+                        "width": {"type": "NUMBER", "description": "Room width in metres (5-60) for set_room or resize_room."},
+                        "height": {"type": "NUMBER", "description": "Room length/depth in metres (5-60) for set_room or resize_room."},
+                        "doors": {
+                            "type": "ARRAY",
+                            "description": "For set_room: list of doors.",
+                            "items": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "wall": {"type": "STRING", "description": "top, bottom, left, or right"},
+                                    "position": {"type": "NUMBER", "description": "Distance along the wall in metres"},
+                                    "width": {"type": "NUMBER", "description": "Door width in metres"},
+                                    "type": {"type": "STRING", "description": "entrance, exit, or standard"},
+                                },
+                            },
+                        },
+                        "windows": {
+                            "type": "ARRAY",
+                            "description": "For set_room: list of windows.",
+                            "items": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "wall": {"type": "STRING", "description": "top, bottom, left, or right"},
+                                    "position": {"type": "NUMBER", "description": "Distance along the wall in metres"},
+                                    "width": {"type": "NUMBER", "description": "Window width in metres"},
+                                },
+                            },
+                        },
+                        "wall": {"type": "STRING", "description": "Wall for add_door/add_window/widen_door/remove_door/remove_window (top, bottom, left, right)."},
+                        "door_type": {"type": "STRING", "description": "entrance, exit, or standard."},
+                        "count": {"type": "INTEGER", "description": "Number of doors/windows to add (1-4)."},
+                        "door_width": {"type": "NUMBER", "description": "Width in metres for add_door/add_window/widen_door."},
+                    },
+                    "required": ["mode"],
+                },
+            },
+            {
+                "name": "place_assets",
+                "description": "Place new assets into the room using the RA 9514 constraint solver.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "asset": {"type": "STRING", "description": "Exact asset name from the live asset library."},
+                        "count": {"type": "INTEGER", "description": "Number of units to place (1-50). Omit if specifying guests instead."},
+                        "guests": {"type": "INTEGER", "description": "Target guest/attendee count to seat."},
+                        "chairs": {"type": "INTEGER", "description": "Chair count (0-20) for a Dynamic Asset table."},
+                        "head_chairs": {"type": "BOOLEAN", "description": "Whether a dynamic rectangular table includes head chairs."},
+                        "location_kind": {
+                            "type": "STRING",
+                            "description": "One of: 'anywhere', 'region', 'wall', 'near', 'door', 'center', 'corner', 'point'.",
+                        },
+                        "location_value": {
+                            "type": "STRING",
+                            "description": "Region ('front','back','left','right','center'), wall ('top','bottom','left','right'), door ('entrance','exit'), corner ('top-left', etc.), or target asset name for 'near'.",
+                        },
+                    },
+                    "required": ["asset"],
+                },
+            },
+            {
+                "name": "modify_assets",
+                "description": "Modify or remove existing placed assets: move, rotate, resize, rename, configure (chairs/head_chairs), duplicate, replace, or remove.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "action": {
+                            "type": "STRING",
+                            "description": "One of: 'move', 'rotate', 'resize', 'rename', 'configure', 'duplicate', 'replace', 'remove'.",
+                        },
+                        "asset": {"type": "STRING", "description": "Library asset name (or new asset name for 'replace')."},
+                        "target_asset": {"type": "STRING", "description": "Existing asset type to replace (for 'replace')."},
+                        "target_label": {"type": "STRING", "description": "Exact placed asset label (e.g. 'Round Table 1', 'Stage') if targeting a specific item."},
+                        "new_label": {"type": "STRING", "description": "New label for 'rename'."},
+                        "count": {"type": "INTEGER", "description": "Count of items to remove/move/duplicate."},
+                        "angle": {"type": "INTEGER", "description": "Rotation angle in degrees for 'rotate'."},
+                        "offset": {
+                            "type": "ARRAY",
+                            "description": "Relative [dx, dy] move in metres.",
+                            "items": {"type": "NUMBER"},
+                        },
+                        "item_width": {"type": "NUMBER", "description": "New width in metres for 'resize'."},
+                        "item_height": {"type": "NUMBER", "description": "New height in metres for 'resize'."},
+                        "chairs": {"type": "INTEGER", "description": "Chair count (0-20) for 'configure'."},
+                        "head_chairs": {"type": "BOOLEAN", "description": "Head chairs toggle for 'configure'."},
+                        "issue": {
+                            "type": "STRING",
+                            "description": "Optional filter: 'blocking_exit', 'blocking_entrance', 'blocking_door', 'violation', 'outside'.",
+                        },
+                        "location_kind": {"type": "STRING", "description": "Destination or filter location kind."},
+                        "location_value": {"type": "STRING", "description": "Destination or filter location value."},
+                    },
+                    "required": ["action"],
+                },
+            },
+            {
+                "name": "organize_layout",
+                "description": "Run whole-layout operations: 'rearrange' existing assets cleanly, 'fix_violations' to auto-resolve RA 9514 issues, 'generate' a standard event setup, or 'clear' all placements.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "mode": {
+                            "type": "STRING",
+                            "description": "One of: 'rearrange', 'fix_violations', 'generate', 'clear'.",
+                        },
+                        "guests": {"type": "INTEGER", "description": "Optional guest count for 'generate' or 'rearrange'."},
+                        "asset": {"type": "STRING", "description": "Optional preferred seating asset for 'generate'."},
+                    },
+                    "required": ["mode"],
+                },
+            },
+        ]
+    }
+]
+
+
+async def _call_chat_turn(contents, *, system_instruction, tools=None, temperature=0.15, operation="agent_turn"):
+    key = (settings.GEMINI_API_KEY or "").strip()
+    model = _active_model()
+    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    body = {
+        "system_instruction": {"parts": [{"text": system_instruction}]},
+        "contents": contents,
+        "generationConfig": {"temperature": temperature},
+    }
+    if tools:
+        body["tools"] = tools
+    started = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+            resp = await client.post(endpoint, params={"key": key}, json=body)
+    except httpx.HTTPError:
+        await record_gemini_usage(
+            model=model,
+            feature="assistant",
+            operation=operation,
+            status="error",
+            duration_ms=int((time.perf_counter() - started) * 1000),
+        )
+        raise
+    duration_ms = int((time.perf_counter() - started) * 1000)
+    if resp.status_code != 200:
+        await record_gemini_usage(
+            model=model,
+            feature="assistant",
+            operation=operation,
+            status="rate_limited" if resp.status_code == 429 else "error",
+            http_status=resp.status_code,
+            duration_ms=duration_ms,
+        )
+        raise RuntimeError(f"Gemini returned {resp.status_code}: {resp.text[:200]}")
+    payload = resp.json()
+    prompt_tokens, candidates_tokens, total_tokens = extract_token_usage(payload)
+    await record_gemini_usage(
+        model=model,
+        feature="assistant",
+        operation=operation,
+        status="success",
+        http_status=resp.status_code,
+        prompt_tokens=prompt_tokens,
+        candidates_tokens=candidates_tokens,
+        total_tokens=total_tokens,
+        duration_ms=duration_ms,
+    )
+    return payload["candidates"][0]["content"]
+
+
+async def run_assistant_agent(
+    message,
+    history,
+    context,
+    session_state,
+    tool_executor,
+    *,
+    is_preview=False,
+    max_steps=4,
+):
+    """Run a single-loop Gemini function-calling turn and return {'reply', 'tool_calls'} or None."""
+    if not available():
+        return None
+
+    system_instruction = AGENT_SYSTEM_PROMPT.format(is_preview="true" if is_preview else "false")
+    contents = []
+    for turn in (history or [])[-HISTORY_TURNS:]:
+        if not isinstance(turn, dict):
+            continue
+        role = "model" if turn.get("role") == "assistant" else "user"
+        text = str(turn.get("content") or "").strip()
+        if text:
+            contents.append({"role": role, "parts": [{"text": text[:1200]}]})
+
+    user_prompt = (
+        f"Live Room Context:\n{_fit_json(context or {}, 7000)}\n\n"
+        f"Session State:\n{_fit_json(session_state or {}, 1200)}\n\n"
+        f"Planner's Message:\n{(message or '')[:4000]}"
+    )
+    contents.append({"role": "user", "parts": [{"text": user_prompt}]})
+
+    called_tools = []
+    try:
+        for step_idx in range(max_steps):
+            tools = AGENT_TOOLS if step_idx < max_steps - 1 else None
+            content = await _call_chat_turn(
+                contents,
+                system_instruction=system_instruction,
+                tools=tools,
+                temperature=0.15,
+                operation="agent_turn",
+            )
+            parts = content.get("parts") or []
+            contents.append({"role": "model", "parts": parts})
+
+            fn_calls = [p["functionCall"] for p in parts if isinstance(p, dict) and p.get("functionCall")]
+            if not fn_calls:
+                text_parts = [str(p.get("text") or "").strip() for p in parts if isinstance(p, dict) and p.get("text")]
+                reply = "\n".join(t for t in text_parts if t).strip()
+                if reply:
+                    return {"reply": reply, "tool_calls": called_tools}
+                return None
+
+            fn_responses = []
+            for fc in fn_calls:
+                name = fc.get("name") or ""
+                args = fc.get("args") or {}
+                called_tools.append({"name": name, "args": args})
+                result = await tool_executor(name, args)
+                fn_responses.append(
+                    {
+                        "functionResponse": {
+                            "name": name,
+                            "response": result if isinstance(result, dict) else {"result": result},
+                        }
+                    }
+                )
+            contents.append({"role": "user", "parts": fn_responses})
+    except (httpx.HTTPError, RuntimeError, ValueError, KeyError, IndexError, TypeError) as exc:
+        logger.warning("assistant tool agent fell back to deterministic pipeline: %s", exc)
+        return None
+    return None

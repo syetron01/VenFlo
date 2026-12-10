@@ -537,4 +537,43 @@ describe('Simulation errors', () => {
     await waitFor(() => expect(screen.getByText(/No saved simulation runs match this filter/)).toBeInTheDocument());
     expect(screen.getByTitle('Play')).toBeDisabled();
   });
+
+  it('keeps playback enabled when viewing a stale saved run from Run History', async () => {
+    simulationApi.capabilities.mockResolvedValue({
+      occupancy: 20,
+      scenarios: [{ name: 'Arrival & Settling', keys: [] }, { name: 'Evacuation', keys: [] }],
+    });
+    simulationApi.list.mockResolvedValue([
+      { Sim_ID: 702, Sim_EventPhase: 'Arrival & Settling', Sim_RunAt: '2026-12-06T03:00:00Z', has_analytics: true },
+      { Sim_ID: 701, Sim_EventPhase: 'Evacuation', Sim_RunAt: '2026-12-06T02:00:00Z', has_analytics: true },
+    ]);
+    simulationApi.getAnalytics.mockImplementation((runId) => Promise.resolve(
+      runId === 702
+        ? {
+          phase: 'Arrival & Settling',
+          stale: false,
+          agent_count: 2,
+          requested_occupancy: 2,
+          timesteps: { prepared_frame: [1, 1], frames: [[4, 5]], frame_times: [1], dt: 0.1, stride: 2 },
+        }
+        : {
+          phase: 'Evacuation',
+          stale: true,
+          agent_count: 10,
+          requested_occupancy: 10,
+          timesteps: { prepared_frame: [3, 3], frames: [[6, 6]], frame_times: [1.5], dt: 0.1, stride: 2 },
+        }
+    ));
+
+    renderSimulation();
+    await waitFor(() => expect(screen.getByTitle('Play')).toBeEnabled());
+
+    fireEvent.click(screen.getByRole('button', { name: /Run History/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'View / Play' }));
+
+    await waitFor(() => expect(simulationApi.getAnalytics).toHaveBeenCalledWith(701, { includeTimesteps: true }));
+    expect(screen.queryByRole('dialog', { name: 'Run History' })).toBeNull();
+    expect(screen.getByText('Layout changed. Run a new simulation to update playback.')).toBeInTheDocument();
+    expect(screen.getByTitle('Play')).toBeEnabled();
+  });
 });

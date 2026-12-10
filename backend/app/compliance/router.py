@@ -1557,38 +1557,60 @@ def _evaluate(proj_id, inputs):
         seating = [p for p in placements if is_row_seating(p) and seating_bounds(p) is not None]
         row_fails = 0
         if len(seating) >= 2:
-            # Group seats into rows by their footprint centre (0.25 m), so a
-            # quarter-turned chair or a deeper bench still joins its row.
-            rows = {}
-            for p in seating:
-                x0, y0, x1, y1 = seating_bounds(p)
-                center_y = (y0 + y1) / 2.0
-                room_id = (space_for(p) or '') if multi_space else ''
-                key = next((rk for rk in rows if rk[0] == room_id and abs(rk[1] - center_y) <= 0.25), None)
-                if key is None:
-                    key = (room_id, round(center_y, 2))
-                    rows[key] = []
-                rows[key].append((p, x0, y0, x1, y1))
-            sorted_rows = sorted(rows.items())
-            for (ry1, row1), (ry2, row2) in zip(sorted_rows, sorted_rows[1:]):
-                if ry1[0] != ry2[0]:
-                    continue
-                r1_bottom = max(bounds[3] for _, *bounds in row1)
-                r2_top = min(bounds[1] for _, *bounds in row2)
-                gap = r2_top - r1_bottom
-                if 0 < gap < row_min_clear:
-                    row_fails += 1
-                    x1_min = min(bounds[0] for _, *bounds in row1)
-                    x1_max = max(bounds[2] for _, *bounds in row1)
-                    x2_min = min(bounds[0] for _, *bounds in row2)
-                    x2_max = max(bounds[2] for _, *bounds in row2)
-                    ov_min, ov_max = max(x1_min, x2_min), min(x1_max, x2_max)
-                    pin_x = (ov_min + ov_max) / 2 if ov_max >= ov_min else (x1_min + x1_max + x2_min + x2_max) / 4
-                    pin_y = (r1_bottom + r2_top) / 2
-                    d3_fp = f"d3:{ry1[0]}:{','.join(str(p.get('id')) for p, *_ in row1)}:{','.join(str(p.get('id')) for p, *_ in row2)}"[:160]
-                    emit(d3_rule, "warning", pin_x, pin_y,
-                         f"Clear aisle accessway between seating rows is {gap:.2f}m — below the {row_min_clear:.3f}m ({int(round(row_min_clear * 1000))} mm) minimum (RA 9514 RIRR 2019 §10.2.8.2 para H.1.a).",
-                         fingerprint=d3_fp)
+            # Check row spacing along Y for all seating (including 90°-turned benches
+            # stacked vertically) and along X for 90°/270° columns facing a side stage.
+            vert_seats = [p for p in seating if int(round(p.get("rotation") or 0)) % 180 == 90]
+
+            def _check_seating_axis(group_seats, along_x=False):
+                nonlocal row_fails
+                if len(group_seats) < 2:
+                    return
+                groups = {}
+                for p in group_seats:
+                    x0, y0, x1, y1 = seating_bounds(p)
+                    primary = (x0 + x1) / 2.0 if along_x else (y0 + y1) / 2.0
+                    room_id = (space_for(p) or '') if multi_space else ''
+                    key = next((rk for rk in groups if rk[0] == room_id and abs(rk[1] - primary) <= 0.18), None)
+                    if key is None:
+                        key = (room_id, round(primary, 2))
+                        groups[key] = []
+                    groups[key].append((p, x0, y0, x1, y1))
+                sorted_groups = sorted(groups.items())
+                for idx_a in range(len(sorted_groups)):
+                    rk1, g1 = sorted_groups[idx_a]
+                    for idx_b in range(idx_a + 1, len(sorted_groups)):
+                        rk2, g2 = sorted_groups[idx_b]
+                        if rk1[0] != rk2[0]:
+                            continue
+                        if along_x:
+                            g1_end = max(b[2] for _, *b in g1)
+                            g2_start = min(b[0] for _, *b in g2)
+                            ov_min = max(min(b[1] for _, *b in g1), min(b[1] for _, *b in g2))
+                            ov_max = min(max(b[3] for _, *b in g1), max(b[3] for _, *b in g2))
+                        else:
+                            g1_end = max(b[3] for _, *b in g1)
+                            g2_start = min(b[1] for _, *b in g2)
+                            ov_min = max(min(b[0] for _, *b in g1), min(b[0] for _, *b in g2))
+                            ov_max = min(max(b[2] for _, *b in g1), max(b[2] for _, *b in g2))
+                        if ov_max <= ov_min:
+                            continue
+                        gap = g2_start - g1_end
+                        if gap >= row_min_clear:
+                            break
+                        if gap >= -0.05:
+                            row_fails += 1
+                            shown_gap = max(0.0, gap)
+                            pin_primary = (g1_end + g2_start) / 2
+                            pin_cross = (ov_min + ov_max) / 2
+                            pin_x, pin_y = (pin_primary, pin_cross) if along_x else (pin_cross, pin_primary)
+                            d3_fp = f"d3:{rk1[0]}:{','.join(str(p.get('id')) for p, *_ in g1)}:{','.join(str(p.get('id')) for p, *_ in g2)}"[:160]
+                            emit(d3_rule, "warning", pin_x, pin_y,
+                                 f"Clear aisle accessway between seating rows is {shown_gap:.2f}m — below the {row_min_clear:.3f}m ({int(round(row_min_clear * 1000))} mm) minimum (RA 9514 RIRR 2019 §10.2.8.2 para H.1.a).",
+                                 fingerprint=d3_fp)
+                            break
+
+            _check_seating_axis(seating, along_x=False)
+            _check_seating_axis(vert_seats, along_x=True)
         checks.append({"rule_id": "d3", "metric": "Seating_Row_Spacing", "title": getattr(d3_rule, "Frcode_Title", "Seating Row Spacing"),
                        "status": "warn" if row_fails else "pass",
                        "detail": f"{row_fails} tight row gap(s) below {int(round(row_min_clear * 1000))} mm" if row_fails else f"Seating row clear accessway meets {int(round(row_min_clear * 1000))} mm minimum."})

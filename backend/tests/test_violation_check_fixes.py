@@ -364,6 +364,47 @@ def test_acknowledge_warning_persists_across_recheck_and_unmutes_on_critical():
     assert exc.value.status_code == 400
 
 
+def test_d3_detects_touching_and_rotated_chair_rows():
+    """d3 must flag touching chair rows (0.0m gap) and 90-degree rotated chair columns."""
+    # 1. Touching Folding Chair rows (gap == 0.0m)
+    touching_inputs = _base_inputs(
+        placements=[
+            {"id": 1, "x": 2.0, "y": 2.0, "w": 0.45, "h": 0.45, "rotation": 0,
+             "label": "Chair 1", "category": "Furniture & Seating", "name": "Folding Chair"},
+            {"id": 2, "x": 2.0, "y": 2.45, "w": 0.45, "h": 0.45, "rotation": 0,
+             "label": "Chair 2", "category": "Furniture & Seating", "name": "Folding Chair"},
+        ]
+    )
+    viols_t, summary_t = _evaluate(1, touching_inputs)
+    assert next(c for c in summary_t["checks"] if c["rule_id"] == "d3")["status"] == "warn"
+    assert any("0.00m" in v["Vltn_Description"] for v in viols_t)
+
+    # 2. Side-by-side non-overlapping seating blocks must not be compared as front-to-back rows
+    split_inputs = _base_inputs(
+        placements=[
+            {"id": 1, "x": 2.0, "y": 2.0, "w": 0.45, "h": 0.45, "rotation": 0,
+             "label": "Left Chair", "category": "Furniture & Seating", "name": "Folding Chair"},
+            {"id": 2, "x": 8.0, "y": 2.55, "w": 0.45, "h": 0.45, "rotation": 0,
+             "label": "Right Chair", "category": "Furniture & Seating", "name": "Folding Chair"},
+        ]
+    )
+    _viols_s, summary_s = _evaluate(1, split_inputs)
+    assert next(c for c in summary_s["checks"] if c["rule_id"] == "d3")["status"] == "pass"
+
+    # 3. 90-degree rotated chair columns with 0.15m horizontal gap
+    rot_inputs = _base_inputs(
+        placements=[
+            {"id": 1, "x": 2.0, "y": 2.0, "w": 0.45, "h": 0.45, "rotation": 90,
+             "label": "Rot Chair 1", "category": "Furniture & Seating", "name": "Folding Chair"},
+            {"id": 2, "x": 2.60, "y": 2.0, "w": 0.45, "h": 0.45, "rotation": 90,
+             "label": "Rot Chair 2", "category": "Furniture & Seating", "name": "Folding Chair"},
+        ]
+    )
+    viols_r, summary_r = _evaluate(1, rot_inputs)
+    assert next(c for c in summary_r["checks"] if c["rule_id"] == "d3")["status"] == "warn"
+    assert any("0.15m" in v["Vltn_Description"] for v in viols_r)
+
+
 # ---- Row seating: Admin Simulation behavior drives fr2/d3 -------------------
 
 def _seating_rules(**overrides):

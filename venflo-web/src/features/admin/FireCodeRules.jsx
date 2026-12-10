@@ -519,17 +519,28 @@ export default function FireCodeRules() {
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold ${
                 verification.effectiveStatus === 'verified'
                   ? 'bg-venflo-green-tint text-venflo-green'
-                  : 'bg-venflo-accent-light text-[#8A5A00]'
+                  : verification.effectiveStatus === 'outdated'
+                    ? 'bg-venflo-red-tint text-venflo-red'
+                    : 'bg-venflo-accent-light text-[#8A5A00]'
               }`}
             >
               <span className="h-1.5 w-1.5 rounded-full bg-current" />
-              {verification.effectiveStatus === 'verified' ? 'Verified' : 'Unverified'}
+              {verification.effectiveStatus === 'verified'
+                ? 'Verified'
+                : verification.effectiveStatus === 'review_due'
+                  ? 'Partially Verified'
+                  : 'Outdated'}
             </span>
             <div className="text-[12.5px] text-venflo-gray-700">
               <span className="font-semibold text-venflo-blue-dark">{verification.edition}</span>
               {verification.lastVerifiedAt && (
                 <span className="ml-2 text-venflo-text-soft">
                   · Last verified {formatDate(verification.lastVerifiedAt, dtPrefs)}
+                </span>
+              )}
+              {verification.warning && (
+                <span className="ml-2 font-medium text-[#8A5A00]">
+                  · {verification.warning}
                 </span>
               )}
               <a

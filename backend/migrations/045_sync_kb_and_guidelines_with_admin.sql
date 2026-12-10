@@ -44,7 +44,7 @@ SELECT
     'Having two or three doors is not enough if their combined width cannot drain the room in time, or if one locked secondary door leaves most of the crowd funneling through a single undersized exit.',
     'VenFlo sums all designated exit door widths against occupant load × 5.0 mm/person, and verifies that the widest/main exit accommodates at least 1/2 and remaining exits combined accommodate at least 2/3 of the occupant load.',
     'confirmed',
-    '/kb/source-documents/ra-9514',
+    'https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/',
     16
 WHERE NOT EXISTS (SELECT 1 FROM FireCodeArticle WHERE FrcA_Title = 'Egress Capacity & Exit Distribution');
 
@@ -66,7 +66,7 @@ SELECT
     'In large assembly crowds, occupants in distant or partitioned areas may not see a localized fire until smoke blocks an egress path. Early automatic detection buys critical evacuation lead time.',
     'VenFlo automatically checks project occupant load against the 300-person threshold (d6) and flags automatic FDAS verification in the layout summary and Preliminary RA 9514 Audit PDF.',
     'confirmed',
-    '/kb/source-documents/ra-9514',
+    'https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/',
     44
 WHERE NOT EXISTS (SELECT 1 FROM FireCodeArticle WHERE FrcA_Title = 'Automatic FDAS Requirement');
 
@@ -88,7 +88,7 @@ SELECT
     'Automatic sprinklers suppress fire growth before flashover and extend allowable assembly travel distance from 46 m to 61 m (§10.2.8.2 para E) and exit separation from 1/2 to 1/3 diagonal (§10.2.5.2 para H.4.c).',
     'VenFlo flags automatic sprinkler triggers whenever occupant load reaches >= 150 or exceeds 300 persons (d6) and records the requirement for BFP field verification.',
     'confirmed',
-    '/kb/source-documents/ra-9514',
+    'https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/',
     45
 WHERE NOT EXISTS (SELECT 1 FROM FireCodeArticle WHERE FrcA_Title = 'Automatic Sprinkler System (Assembly)');
 
@@ -110,7 +110,7 @@ SELECT
     'Trade shows and exhibitions pack high-fuel-load booth structures, banners, and cartons across large undivided floor plates where manual firefighting cannot reach the seat of a fire quickly.',
     'VenFlo evaluates usable floor area against the 1,394 m² threshold (d6) and surfaces the statutory sprinkler requirement in the compliance summary and Audit PDF.',
     'confirmed',
-    '/kb/source-documents/ra-9514',
+    'https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/',
     46
 WHERE NOT EXISTS (SELECT 1 FROM FireCodeArticle WHERE FrcA_Title = 'Exhibition Space Sprinkler Threshold');
 
@@ -132,9 +132,21 @@ SELECT
     'Large-capacity assembly halls require immediate pressurized water connections inside the building so responding fire crews do not lose minutes laying hose lines from exterior hydrants.',
     'VenFlo flags the wet standpipe requirement whenever project occupant load exceeds 1,000 persons (d6) for verification during BFP inspection.',
     'confirmed',
-    '/kb/source-documents/ra-9514',
+    'https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/',
     47
 WHERE NOT EXISTS (SELECT 1 FROM FireCodeArticle WHERE FrcA_Title = 'Wet Standpipe System');
+
+UPDATE FireCodeArticle
+SET FrcA_Verification = 'confirmed'
+WHERE FrcA_Title = 'Fire Extinguisher Placement';
+
+-- Point all FireCodeArticle source URLs to the official BFP RA 9514 RIRR page
+UPDATE FireCodeArticle
+SET FrcA_SourceUrl = 'https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/'
+WHERE FrcA_SourceUrl IS NULL
+   OR FrcA_SourceUrl = ''
+   OR FrcA_SourceUrl = '/kb/source-documents/ra-9514'
+   OR FrcA_SourceUrl LIKE '%bfp.gov.ph/wp-content/uploads/2019/10/RA-9514-RIRR-2019.pdf%';
 
 -- ---------------------------------------------------------------- 3. Sync GuidelineItem (Compliance Guidelines)
 UPDATE GuidelineItem

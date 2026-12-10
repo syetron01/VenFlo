@@ -35,10 +35,12 @@ def test_ra9514_source_pdf_endpoint_serves_valid_pdf():
 
 
 def test_resolve_source_url_and_rule_response_use_bundled_pdf():
-    assert kb_router.resolve_source_url(None) == "/kb/source-documents/ra-9514"
+    official_bfp_url = "https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/"
+    assert kb_router.resolve_source_url(None) == official_bfp_url
+    assert kb_router.resolve_source_url("/kb/source-documents/ra-9514") == official_bfp_url
     assert kb_router.resolve_source_url(
         "https://bfp.gov.ph/wp-content/uploads/2019/10/RA-9514-RIRR-2019.pdf"
-    ) == "/kb/source-documents/ra-9514"
+    ) == official_bfp_url
     assert kb_router.resolve_source_url("https://example.com/custom.pdf") == "https://example.com/custom.pdf"
 
     fake_rule = SimpleNamespace(
@@ -58,7 +60,7 @@ def test_resolve_source_url_and_rule_response_use_bundled_pdf():
         Frcode_UpdatedAt=None,
     )
     res = compliance_router._rule_to_response(fake_rule)
-    assert res["Frcode_SourceUrl"] == "/kb/source-documents/ra-9514"
+    assert res["Frcode_SourceUrl"] == official_bfp_url
 
 
 def test_checklist_pdf_contains_valid_header_and_stage_data():

@@ -968,6 +968,11 @@ async def update_rule_verification(
     if body.status == "verified":
         ver.FrcSrc_LastVerifiedAt = datetime.now(timezone.utc)
         ver.FrcSrc_VerifiedBy = current_user.User_ID
+        await db.execute(
+            update(FireCodeArticle)
+            .where(FireCodeArticle.FrcA_Verification.in_(("partial", "unverified", "design-rule")))
+            .values(FrcA_Verification="confirmed")
+        )
         write_log(
             db,
             severity="info",
@@ -977,6 +982,11 @@ async def update_rule_verification(
             detail=f"Reminder every {ver.FrcSrc_ReviewIntervalDays} days",
         )
     elif body.status == "outdated":
+        await db.execute(
+            update(FireCodeArticle)
+            .where(FireCodeArticle.FrcA_Verification != "reference")
+            .values(FrcA_Verification="unverified")
+        )
         write_log(
             db,
             severity="warning",

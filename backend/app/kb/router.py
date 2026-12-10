@@ -19,6 +19,7 @@ from app.models import (
     ComplianceGuideline,
     FireCodeArticle,
     FireCodeRule,
+    FireCodeSourceVerification,
     GuidelineItem,
     Project,
     ProjectGuidelineItem,
@@ -27,6 +28,7 @@ from app.models import (
 )
 from app.occupancy import OCCUPANCY_CLASSES
 from app.ownership import get_owned_project
+from app.platform_health import evaluate_source_verification
 from app.schemas import (
     FireCodeArticleOut,
     GuidelineItemOut,
@@ -37,7 +39,7 @@ from database import get_db
 
 router = APIRouter(prefix="/kb", tags=["kb"])
 
-RA9514_SOURCE_PATH = "/kb/source-documents/ra-9514"
+RA9514_SOURCE_PATH = "https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/"
 _BUNDLED_RA9514 = Path(__file__).resolve().parents[2] / "reference" / "ra-9514-rirr-2019.pdf"
 
 
@@ -48,11 +50,14 @@ def _ra9514_pdf_path() -> Path | None:
 
 
 def resolve_source_url(raw_url: str | None) -> str:
-    """Return the bundled official BFP RA 9514 RIRR 2019 PDF endpoint when external URLs are missing/stale."""
+    """Return the official BFP RA 9514 RIRR page URL when external URLs are missing/stale."""
     if not raw_url or not str(raw_url).strip():
         return RA9514_SOURCE_PATH
     text = str(raw_url).strip()
-    if "bfp.gov.ph/wp-content/uploads/2019/10/RA-9514-RIRR-2019.pdf" in text:
+    if (
+        text == "/kb/source-documents/ra-9514"
+        or "bfp.gov.ph/wp-content/uploads/2019/10/RA-9514-RIRR-2019.pdf" in text
+    ):
         return RA9514_SOURCE_PATH
     return text
 
@@ -71,6 +76,36 @@ async def get_ra9514_source_document():
         media_type="application/pdf",
         headers={"Content-Disposition": 'inline; filename="RA-9514-RIRR-2019.pdf"'},
     )
+
+
+async def _global_verification_status(db: AsyncSession) -> str:
+    """Evaluate the global BFP verification state ('verified' | 'review_due' | 'outdated')."""
+    try:
+        res = await db.execute(
+            select(FireCodeSourceVerification).where(FireCodeSourceVerification.FrcSrc_ID == 1)
+        )
+        ver = res.scalar_one_or_none()
+        if ver is None:
+            return "verified"
+        effective, _ = evaluate_source_verification(
+            ver.FrcSrc_Status,
+            ver.FrcSrc_LastVerifiedAt,
+            ver.FrcSrc_ReviewIntervalDays or 90,
+        )
+        return effective
+    except Exception:
+        return "verified"
+
+
+def effective_article_verification(stored: str | None, global_status: str) -> str:
+    """Degrade confirmed articles to 'partial' when the reminder interval expires."""
+    if stored == "reference":
+        return "reference"
+    if global_status == "outdated" and stored in ("confirmed", "partial", "design-rule"):
+        return "unverified"
+    if global_status == "review_due" and stored == "confirmed":
+        return "partial"
+    return stored or "reference"
 
 
 # ========================================================================
@@ -100,8 +135,9 @@ async def list_articles(
     result = await db.execute(
         query.order_by(FireCodeArticle.FrcA_Order, FireCodeArticle.FrcA_Title)
     )
+    global_status = await _global_verification_status(db)
     return [
-        _article_to_response(a)
+        _article_to_response(a, global_status=global_status)
         for a in result.scalars().all()
         if not (a.rule is not None and not a.rule.Frcode_IsActive)
     ]
@@ -125,7 +161,8 @@ async def toggle_pin(
     # See toggle_guideline_item: refreshing here would drop the eagerly loaded
     # rule and leave _article_to_response lazy-loading inside async code.
     await db.commit()
-    return _article_to_response(article)
+    global_status = await _global_verification_status(db)
+    return _article_to_response(article, global_status=global_status)
 
 
 # ========================================================================
@@ -333,7 +370,7 @@ def _rollup_status(done_flags) -> str:
     return "progress" if done else "todo"
 
 
-def _article_to_response(a: FireCodeArticle) -> dict:
+def _article_to_response(a: FireCodeArticle, *, global_status: str = "verified") -> dict:
     rule = a.rule
     return {
         "FrcA_ID": a.FrcA_ID,
@@ -348,7 +385,7 @@ def _article_to_response(a: FireCodeArticle) -> dict:
         "FrcA_Metric": a.FrcA_Metric,
         "FrcA_Why": a.FrcA_Why,
         "FrcA_HowChecked": a.FrcA_HowChecked,
-        "FrcA_Verification": a.FrcA_Verification,
+        "FrcA_Verification": effective_article_verification(a.FrcA_Verification, global_status),
         "FrcA_SourceUrl": resolve_source_url(a.FrcA_SourceUrl),
         "FrcA_Order": a.FrcA_Order,
         # Live threshold, not a number retyped into the article body.

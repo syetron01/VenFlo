@@ -42,3 +42,18 @@ def test_put_rules_verification_not_shadowed_by_rule_id_route():
     assert data["status"] == "verified"
     assert data["reviewIntervalDays"] == 90
     assert data["lastVerifiedAt"] is not None
+    # Verify that FireCodeArticle promotion was also executed globally.
+    assert mock_db.execute.await_count >= 2
+
+
+def test_effective_article_verification_degrades_on_review_due_and_outdated():
+    """Confirmed articles degrade to 'partial' when reminder days expire and 'unverified' when outdated."""
+    from app.kb.router import effective_article_verification
+
+    assert effective_article_verification("confirmed", "verified") == "confirmed"
+    assert effective_article_verification("confirmed", "review_due") == "partial"
+    assert effective_article_verification("confirmed", "outdated") == "unverified"
+    assert effective_article_verification("partial", "outdated") == "unverified"
+    # Narrative reference articles remain 'reference' regardless of global timer.
+    assert effective_article_verification("reference", "review_due") == "reference"
+    assert effective_article_verification("reference", "outdated") == "reference"

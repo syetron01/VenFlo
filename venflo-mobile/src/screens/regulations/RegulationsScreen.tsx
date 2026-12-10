@@ -209,7 +209,7 @@ export default function RegulationsScreen({ navigation, route }: Props) {
   };
 
   const openRa9514Pdf = async () => {
-    const url = resolveApiUrl('/kb/source-documents/ra-9514');
+    const url = 'https://bfp.gov.ph/revised-irr-of-ra-9514-the-fire-code-of-the-philippines/';
     if (!url) return;
     try {
       await Linking.openURL(url);

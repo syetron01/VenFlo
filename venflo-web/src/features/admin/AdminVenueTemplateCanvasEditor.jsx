@@ -45,9 +45,7 @@ export default function AdminVenueTemplateCanvasEditor({ venueType = null, onCan
   const isEdit = Boolean(venueType);
   const geometry = useMemo(() => initialGeometry(venueType), [venueType]);
   const initialName = venueType?.VenuT_Name || '';
-  const initialCapacity = venueType?.VenuT_MaxCapacity == null ? '' : String(venueType.VenuT_MaxCapacity);
   const [name, setName] = useState(initialName);
-  const [capacity, setCapacity] = useState(initialCapacity);
   const [saveError, setSaveError] = useState('');
   const [saving, setSaving] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
@@ -100,9 +98,8 @@ export default function AdminVenueTemplateCanvasEditor({ venueType = null, onCan
     fit();
   }, [venue.compiled, size, fit]);
 
-  const changed = venue.dirty || name !== initialName || capacity !== initialCapacity;
-  const capacityValid = capacity === '' || (Number.isInteger(Number(capacity)) && Number(capacity) > 0);
-  const canSave = name.trim().length > 0 && capacityValid && Boolean(venue.draft?.floorplan) && !venue.pending && !saving;
+  const changed = venue.dirty || name !== initialName;
+  const canSave = name.trim().length > 0 && Boolean(venue.draft?.floorplan) && !venue.pending && !saving;
   const planWidth = Number(venue.draft?.width);
   const planHeight = Number(venue.draft?.height);
   const planSummary = Number.isFinite(planWidth) && Number.isFinite(planHeight) && planWidth > 0 && planHeight > 0
@@ -141,7 +138,7 @@ export default function AdminVenueTemplateCanvasEditor({ venueType = null, onCan
         Vntyp_Name: name.trim(),
         Vntyp_Dimensions: { width: compiled.width, height: compiled.height },
         Vntyp_Shape: shapeFromOutline(compiled.boundary?.points),
-        Vntyp_MaxCapacity: capacity === '' ? null : Number(capacity),
+        Vntyp_MaxCapacity: null,
         Vntyp_StructuralData: { format: 3, floorplan: compiled.floorplan },
       });
     } catch (error) {
@@ -230,23 +227,11 @@ export default function AdminVenueTemplateCanvasEditor({ venueType = null, onCan
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="relative" data-tour="venue-capacity">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-venflo-text-soft"><circle cx="9" cy="8" r="2.5" stroke="currentColor" strokeWidth="1.6"/><path d="M4 19c0-2.8 2.2-5 5-5s5 2.2 5 5M16 7.5a2 2 0 0 1 0 4M17 19c0-2-.7-3.7-1.8-4.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>
-              <input
-                type="number"
-                min="1"
-                step="1"
-                value={capacity}
-                onChange={(event) => setCapacity(event.target.value)}
-                aria-label="Maximum capacity (guests)"
-                placeholder="Optional"
-                className="h-9 w-[150px] rounded-lg border border-venflo-border bg-white pl-8 pr-14 text-sm text-venflo-text outline-none focus:border-venflo-blue focus:ring-2 focus:ring-venflo-blue/20"
-              />
-              <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-venflo-text-soft">guests</span>
+          {planSummary && (
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="text-[12px] text-venflo-text-soft">{planSummary}</p>
             </div>
-            {planSummary && <p className="text-[12px] text-venflo-text-soft">{planSummary}</p>}
-          </div>
+          )}
         </div>
 
         <div className="ml-auto flex flex-wrap items-center gap-2" data-tour="venue-header-actions">
@@ -259,7 +244,7 @@ export default function AdminVenueTemplateCanvasEditor({ venueType = null, onCan
         </div>
       </header>
 
-      {(saveError || !capacityValid) && <div role="alert" className="shrink-0 border-b border-red-200 bg-red-50 px-5 py-2 text-sm text-red-700">{saveError || 'Maximum capacity must be a positive whole number.'}</div>}
+      {saveError && <div role="alert" className="shrink-0 border-b border-red-200 bg-red-50 px-5 py-2 text-sm text-red-700">{saveError}</div>}
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <div className="relative min-h-[340px] min-w-0 flex-1 overflow-hidden" ref={containerRef} tabIndex={0} aria-label="Venue template canvas" data-tour="venue-canvas" onPointerDownCapture={view.onPointerDownCapture}
           onDragOver={(event) => { if (event.dataTransfer.types.includes('application/venflo-room')) event.preventDefault(); }} onDrop={dropRoom}

@@ -232,6 +232,19 @@ def _within_region(region, width, height, doors, placements, item):
     return accept
 
 
+def _within_corner(corner, width, height, item):
+    """Accept only candidates in the named corner quadrant."""
+    want_left = corner.endswith("left")
+    want_top = corner.startswith("top")
+
+    def accept(x, y):
+        cx, cy = x + item["w"] / 2, y + item["h"] / 2
+        ok_x = cx <= width / 2 if want_left else cx >= width / 2
+        ok_y = cy <= height / 2 if want_top else cy >= height / 2
+        return ok_x and ok_y
+    return accept
+
+
 def _target(location, item, inputs, placements):
     """Where a location resolves to.
 
@@ -254,14 +267,51 @@ def _target(location, item, inputs, placements):
 
     if kind == "near":
         target = location.get("target")
-        matches = [p for p in placements if p.get("name") == target]
+        target_label = str(location.get("target_label") or "").strip().lower()
+        matches = []
+        if target_label:
+            matches = [
+                p for p in placements
+                if str(p.get("label") or "").strip().lower() == target_label
+            ]
+        if not matches and target:
+            matches = [p for p in placements if p.get("name") == target]
         if not matches:
-            return None, f"nothing-called:{target}", None
+            return None, f"nothing-called:{location.get('target_label') or target}", None
         anchor = matches[0]
         centre = (anchor["x"] + anchor["w"] / 2, anchor["y"] + anchor["h"] / 2)
+        side = location.get("side")
+        label = anchor.get("label") or target
+        if side in ("above", "below", "left", "right"):
+            gap = 1.0
+            if side == "above":
+                pref = (centre[0] - item["w"] / 2, anchor["y"] - gap - item["h"])
+                side_ok = lambda cx, cy: cy < centre[1]
+            elif side == "below":
+                pref = (centre[0] - item["w"] / 2, anchor["y"] + anchor["h"] + gap)
+                side_ok = lambda cx, cy: cy > centre[1]
+            elif side == "left":
+                pref = (anchor["x"] - gap - item["w"], centre[1] - item["h"] / 2)
+                side_ok = lambda cx, cy: cx < centre[0]
+            else:
+                pref = (anchor["x"] + anchor["w"] + gap, centre[1] - item["h"] / 2)
+                side_ok = lambda cx, cy: cx > centre[0]
+            radius = ANCHOR_RADIUS + max(anchor["w"], anchor["h"]) / 2 + gap
+            base_accept = _within(centre, radius, item)
+            return (
+                pref,
+                f"{side} the {label}" if side in ("above", "below") else f"to the {side} of the {label}",
+                lambda x, y: base_accept(x, y) and side_ok(x + item["w"] / 2, y + item["h"] / 2),
+            )
         return ((centre[0] - item["w"] / 2, centre[1] - item["h"] / 2),
-                f"beside the {anchor.get('label') or target}",
+                f"beside the {label}",
                 _within(centre, ANCHOR_RADIUS, item))
+
+    if kind == "corner":
+        corner = location.get("corner", "top-left")
+        px = WALL_MARGIN if corner.endswith("left") else max(WALL_MARGIN, width - WALL_MARGIN - item["w"])
+        py = WALL_MARGIN if corner.startswith("top") else max(WALL_MARGIN, height - WALL_MARGIN - item["h"])
+        return ((px, py), f"in the {corner} corner", _within_corner(corner, width, height, item))
 
     if kind == "door":
         wanted = location.get("door")

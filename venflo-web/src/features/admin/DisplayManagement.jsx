@@ -427,7 +427,6 @@ export default function DisplayManagement() {
               <th className="px-5 py-2.5">Venue Type</th>
               <th className="px-5 py-2.5">Shape</th>
               <th className="px-5 py-2.5">Dimensions</th>
-              <th className="px-5 py-2.5">Max Capacity</th>
               <th className="px-5 py-2.5">Structure</th>
               <th className="px-5 py-2.5">Last Modified</th>
               <th className="px-5 py-2.5">Actions</th>
@@ -446,9 +445,6 @@ export default function DisplayManagement() {
                 </td>
                 <td className="px-5 py-3 text-[12.5px] text-venflo-text-soft">
                   {vt.VenuT_Dimensions?.width || '—'} m × {vt.VenuT_Dimensions?.height || '—'} m
-                </td>
-                <td className="px-5 py-3 text-[12.5px] text-venflo-text-soft">
-                  {vt.VenuT_MaxCapacity != null ? `${vt.VenuT_MaxCapacity} people` : '—'}
                 </td>
                 <td className="px-5 py-3 text-[12px] text-venflo-text-soft">{structureSummary(vt)}</td>
                 <td className="px-5 py-3 text-[12.5px] text-venflo-text-soft">

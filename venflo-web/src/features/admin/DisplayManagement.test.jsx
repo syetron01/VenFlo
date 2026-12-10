@@ -87,7 +87,7 @@ describe('DisplayManagement — venue type operations', () => {
     renderPage();
 
     expect(screen.getByText('10 m × 8 m')).toBeInTheDocument();
-    expect(screen.getByText('50 people')).toBeInTheDocument();
+    expect(screen.queryByText('50 people')).not.toBeInTheDocument();
     expect(screen.getByText('Default openings')).toBeInTheDocument();
     expect(screen.queryByText(/indoor/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/outdoor/i)).not.toBeInTheDocument();

@@ -2541,3 +2541,80 @@ def test_assistant_chat_agent_preview_and_fallback(monkeypatch):
 
 async def _coro(val):
     return val
+
+
+def test_spatial_location_above_below_left_right_and_corners():
+    """Relative directional sides, corners, standalone directions, and explicit points work end-to-end."""
+    from app.assistant import executor
+    from app.assistant.intent import coerce, parse_command, parse_location
+
+    # Relative to an existing asset
+    loc_above = parse_location("put a table above the stage", assets_by_name=ASSETS)
+    assert loc_above == {"kind": "near", "target": "Stage Platform (Small)", "side": "above"}
+
+    loc_left = parse_location("add a chair to the left of the stage", assets_by_name=ASSETS)
+    assert loc_left == {"kind": "near", "target": "Stage Platform (Small)", "side": "left"}
+
+    loc_right = parse_location("place a chair on the right of the stage", assets_by_name=ASSETS)
+    assert loc_right == {"kind": "near", "target": "Stage Platform (Small)", "side": "right"}
+
+    # Corners and standalone directions
+    assert parse_location("put a registration desk in the top-left corner") == {"kind": "corner", "corner": "top-left"}
+    assert parse_location("put it in the bottom right") == {"kind": "corner", "corner": "bottom-right"}
+    assert parse_location("put an asset above") == {"kind": "wall", "wall": "top"}
+    assert parse_location("put an asset on the right") == {"kind": "region", "region": "right"}
+    assert parse_location("add a table at (6.5, 9.0)") == {"kind": "point", "point": [6.5, 9.0]}
+
+    # Executor honors directional side relative to an anchor in the center of the room
+    room = inputs([
+        {"id": 1, "name": "Stage Platform (Small)", "label": "Stage 1", "x": 8.0, "y": 6.0, "w": 4.0, "h": 2.0, "category": "Staging"},
+    ])
+    for side, check in [
+        ("above", lambda x, y: y + 1.5 <= 6.5),
+        ("below", lambda x, y: y >= 7.5),
+        ("left", lambda x, y: x + 1.5 <= 8.5),
+        ("right", lambda x, y: x >= 11.5),
+    ]:
+        cmd = coerce(
+            {
+                "action": "add",
+                "asset": "Round Table (6-seater)",
+                "count": 1,
+                "location": {"kind": "near", "target": "Stage Platform (Small)", "side": side, "target_label": "Stage 1"},
+            },
+            parse_command(""),
+            assets_by_name=ASSETS,
+        )
+        plan = executor.plan_command(cmd, room, ASSETS)
+        assert plan["ops"], f"Expected placement for side={side}"
+        tx, ty = plan["ops"][0]["to"]
+        assert check(tx, ty), f"Placement ({tx}, {ty}) failed side={side} check"
+
+    # Corner placement lands in the top-left quadrant
+    corner_cmd = coerce(
+        {"action": "add", "asset": "Round Table (6-seater)", "count": 1, "location": {"kind": "corner", "corner": "top-left"}},
+        parse_command(""),
+        assets_by_name=ASSETS,
+    )
+    corner_plan = executor.plan_command(corner_cmd, room, ASSETS)
+    assert corner_plan["ops"]
+    cx, cy = corner_plan["ops"][0]["to"]
+    assert cx < 10.0 and cy < 7.5
+
+
+def test_model_context_includes_coordinates_and_axis_legend():
+    """_model_context must expose item coordinates, door positions, and coordinate_system."""
+    from app.assistant import router as ar
+
+    room = inputs([
+        {"id": 5, "name": "Stage Platform (Small)", "label": "Stage 1", "x": 2.5, "y": 4.0, "w": 4.0, "h": 2.0, "rotation": 90, "category": "Staging"},
+    ])
+    ctx = ar._model_context(room, {"score": 100, "checks": []}, focus=None, room_defined=True, selected_placement_id=5)
+    assert ctx["coordinate_system"]["origin"] == "top-left (0, 0)"
+    assert ctx["placed_items"][0]["x_m"] == 2.5
+    assert ctx["placed_items"][0]["y_m"] == 4.0
+    assert ctx["placed_items"][0]["w_m"] == 4.0
+    assert ctx["placed_items"][0]["h_m"] == 2.0
+    assert ctx["placed_items"][0]["rotation_deg"] == 90
+    assert ctx["selected_asset"]["x_m"] == 2.5
+    assert "position_m" in ctx["doors_summary"][0]

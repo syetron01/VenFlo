@@ -103,7 +103,6 @@ describe('VenueTemplates E2E — Tier 1 Feature Coverage', () => {
       expect(screen.getByDisplayValue('Century Expo Center')).toBeInTheDocument();
       expect(screen.getByDisplayValue('36')).toBeInTheDocument();
       expect(screen.getByDisplayValue('24')).toBeInTheDocument();
-      expect(screen.getByDisplayValue('500')).toBeInTheDocument();
     });
 
     it('F15.03: renders all existing doors, windows, and columns in preview and listings', () => {
@@ -416,40 +415,18 @@ describe('VenueTemplates E2E — Tier 1 Feature Coverage', () => {
   // Feature 20: Compact Metadata Panel
   // ========================================================================
   describe('Feature 20: Compact Metadata Panel', () => {
-    it('F20.01: displays clear field labels for Name, Width, Height, and Capacity', () => {
+    it('F20.01: displays clear field labels for Name, Width, and Height without Capacity', () => {
       renderEditor();
       expect(screen.getByText(/template name/i)).toBeInTheDocument();
       expect(screen.getByText(/width \(m\)/i)).toBeInTheDocument();
       expect(screen.getByText(/height \(m\)/i)).toBeInTheDocument();
-      expect(screen.getByText(/maximum capacity \(optional\)/i)).toBeInTheDocument();
+      expect(screen.queryByText(/maximum capacity/i)).not.toBeInTheDocument();
     });
 
     it('F20.02: displays dimension guidance indicating positive metres', () => {
       renderEditor();
       expect(screen.getByText(/positive width in metres/i)).toBeInTheDocument();
       expect(screen.getByText(/positive height in metres/i)).toBeInTheDocument();
-    });
-
-    it('F20.03: maximum capacity is optional and accepts blank', async () => {
-      const onSubmit = vi.fn().mockResolvedValue(undefined);
-      renderEditor({ onSubmit });
-      fillValidRoom();
-      expect(screen.getByPlaceholderText(/e\.g\. 300/i)).toHaveValue(null);
-
-      fireEvent.click(screen.getByRole('button', { name: /create venue type/i }));
-      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-      expect(onSubmit.mock.calls[0][0].Vntyp_MaxCapacity).toBeNull();
-    });
-
-    it('F20.04: capacity accepts positive whole integers', async () => {
-      const onSubmit = vi.fn().mockResolvedValue(undefined);
-      renderEditor({ onSubmit });
-      fillValidRoom();
-      fireEvent.change(screen.getByPlaceholderText(/e\.g\. 300/i), { target: { value: '450' } });
-
-      fireEvent.click(screen.getByRole('button', { name: /create venue type/i }));
-      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-      expect(onSubmit.mock.calls[0][0].Vntyp_MaxCapacity).toBe(450);
     });
 
     it('F20.05: SVG preview dynamically updates viewBox to reflect dimension changes', () => {
@@ -476,14 +453,6 @@ describe('VenueTemplates E2E — Tier 1 Feature Coverage', () => {
       fillValidRoom('Test', '24', '-5');
       expect(screen.getByRole('button', { name: /create venue type/i })).toBeDisabled();
       expect(screen.getByText(/positive height in metres/i)).toBeInTheDocument();
-    });
-
-    it('F21.03: blocks saving when capacity is non-integer or negative', () => {
-      renderEditor();
-      fillValidRoom();
-      fireEvent.change(screen.getByPlaceholderText(/e\.g\. 300/i), { target: { value: '25.5' } });
-      expect(screen.getByRole('button', { name: /create venue type/i })).toBeDisabled();
-      expect(screen.getByText(/positive whole number/i)).toBeInTheDocument();
     });
 
     it('F21.04: surfaces server validation errors in accessible alert banner', async () => {
@@ -801,13 +770,6 @@ describe('VenueTemplates E2E — Tier 2 UI Boundary & Edge Cases', () => {
     expect(screen.getByRole('button', { name: /create venue type/i })).toBeDisabled();
   });
 
-  it('B09: zero capacity is rejected (must be positive or blank)', () => {
-    renderEditor();
-    fillValidRoom();
-    fireEvent.change(screen.getByPlaceholderText(/e\.g\. 300/i), { target: { value: '0' } });
-    expect(screen.getByRole('button', { name: /create venue type/i })).toBeDisabled();
-  });
-
   it('B10: partition with zero thickness is handled safely', () => {
     renderEditor();
     fillValidRoom();
@@ -914,7 +876,6 @@ describe('VenueTemplates E2E — Tier 4 Real-World Application Scenarios', () =>
 
     // Step 1: Admin enters metadata for a 30m x 20m high-end ballroom
     fillValidRoom('Grand Heritage L-Ballroom', '30', '20');
-    fireEvent.change(screen.getByPlaceholderText(/e\.g\. 300/i), { target: { value: '450' } });
 
     // Step 2: Add main double entrance door with outward swing on rectangular wall
     fireEvent.click(screen.getByRole('button', { name: /\+ add door/i }));
@@ -942,7 +903,7 @@ describe('VenueTemplates E2E — Tier 4 Real-World Application Scenarios', () =>
     const payload = onSubmit.mock.calls[0][0];
     expect(payload.Vntyp_Name).toBe('Grand Heritage L-Ballroom');
     expect(payload.Vntyp_Dimensions).toEqual({ width: 30, height: 20 });
-    expect(payload.Vntyp_MaxCapacity).toBe(450);
+    expect(payload.Vntyp_MaxCapacity).toBeNull();
     expect(payload.Vntyp_Shape).toBe('irregular');
     expect(payload.Vntyp_StructuralData.boundary.points).toHaveLength(6);
     expect(payload.Vntyp_StructuralData.doors[0]).toMatchObject({

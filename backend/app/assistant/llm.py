@@ -134,9 +134,10 @@ Note: Understand English, Filipino, and Taglish requests naturally (e.g. "ilipat
 Allowed assets (use the exact string, or null):
 {assets}
 
-Allowed location kinds:
-  {{"kind": "point"}}                     the planner said "here"/"there"
-  {{"kind": "near", "target": <asset>}}   beside an existing asset
+Allowed location kinds (coordinate system: origin (0, 0) is top-left; +x goes right/east, +y goes down/south; top=north/above, bottom=south/below):
+  {{"kind": "point"}}                     the planner said "here"/"there" (or {{"kind": "point", "point": [x, y]}} for an explicit/computed spot in metres)
+  {{"kind": "near", "target": <asset>, "side": "above"|"below"|"left"|"right" (optional), "target_label": <placed label> (optional)}}
+  {{"kind": "corner", "corner": "top-left"|"top-right"|"bottom-left"|"bottom-right"}}
   {{"kind": "door", "door": "entrance"|"exit"}}
   {{"kind": "wall", "wall": "top"|"bottom"|"left"|"right"}}
   {{"kind": "region", "region": "front"|"back"|"centre"|"left"|"right"}}
@@ -605,7 +606,7 @@ Return ONLY a single JSON object, no prose and no code fence:
       "guests": <integer headcount or null>,
       "chairs": <integer 0-20 if Dynamic Asset and chair count stated/implied, else null>,
       "head_chairs": <boolean if dynamic rectangular table and head chairs requested, else null>,
-      "location": {{"kind": "wall"|"region"|"door"|"near"|"anywhere", ...}},
+      "location": {{"kind": "wall"|"region"|"corner"|"door"|"near"|"point"|"anywhere", "side": "above"|"below"|"left"|"right (optional for near)", ...}},
       "width": <room width in metres {room_min}-{room_max}, set_room only, else null>,
       "height": <room length in metres {room_min}-{room_max}, set_room only, else null>,
       "doors": [{{"wall": "top"|"bottom"|"left"|"right", "position": <metres>, "width": <metres {door_min}-{door_max}>, "type": "entrance"|"exit"|"standard"}}],
@@ -617,7 +618,7 @@ Return ONLY a single JSON object, no prose and no code fence:
 
 Rules:
 - Emit at most {max_commands} commands total. Put "set_room" FIRST if room dimensions are known.
-- Compass directions: north=top, south=bottom, east=right, west=left. Keep every door at least 0.5 m from wall ends.
+- Compass directions & coordinate system: origin (0, 0) is top-left; +x goes right/east, +y goes down/south; north/above=top, south/below=bottom, east=right, west=left. Use "corner" ("top-left", "top-right", "bottom-left", "bottom-right") for corners, and "near" with "side" ("above"|"below"|"left"|"right") to place something on a specific side of another item. Keep every door at least 0.5 m from wall ends.
 - For seating: if the planner specifies a table/chair type (including Dynamic Assets like Oval Table or Dynamic Round Table), compute the needed table count or set "guests" so the solver seats everyone. Never exceed {max_count} per add command (split into multiple commands if more than {max_count} units are needed).
 - Place food/buffet stations away from exits (e.g. non-egress wall or "region": "back") and registration near the entrance ("kind": "door", "door": "entrance").
 - If Fire Extinguisher Station or Emergency Exit Sign exist in the Live Asset Library and the brief asks for fire safety compliance (or exits exist), include them near exits/walls.
@@ -763,7 +764,8 @@ AGENT_SYSTEM_PROMPT = """You are VenFlo's Layout Assistant, a smart, collaborati
 You have tools to inspect the live floor plan, browse the asset library, define/edit the room, place or modify furniture through the RA 9514 constraint solver, and run layout organization or compliance fixes.
 
 Core rules:
-1. NEVER invent x/y coordinates, room dimensions, or compliance scores. All placement coordinates and RA 9514 scores come strictly from the solver and rule engine returned by your tools.
+1. Coordinate system: origin `(0, 0)` is top-left of the room; `+x` goes right/east (`0` to `width`), `+y` goes down/south (`0` to `height`). `top` = north/above (`y=0`), `bottom` = south/below (`y=height`), `left` = west (`x=0`), `right` = east (`x=width`). Use `placed_items` (`x_m`, `y_m`, `w_m`, `h_m`) and `doors_summary` (`position_m`) to reason about exact positions, and pass `location_kind`/`location_value`/`location_side`/`target_location_label` or `point` `[x, y]` to guide the solver.
+2. NEVER invent compliance verdicts or bypass legality. All placement coordinates and RA 9514 scores come strictly from the solver and rule engine returned by your tools.
 2. When the user asks a multi-step or spatial question, inspect the layout first with `get_layout_state` if you need exact labels, coordinates, seating counts, or violation details, then call the appropriate action tools.
 3. Only use exact asset names from the Live Asset Library (call `search_asset_library` if unsure). Never substitute an unlisted asset silently; if something isn't in the library, tell the user and suggest the closest available option.
 4. For room geometry (`set_or_edit_room`), only use dimensions and door/window locations the planner stated or clearly implied. Compass mapping: north=top, south=bottom, east=right, west=left.
@@ -851,11 +853,24 @@ AGENT_TOOLS = [
                         "head_chairs": {"type": "BOOLEAN", "description": "Whether a dynamic rectangular table includes head chairs."},
                         "location_kind": {
                             "type": "STRING",
-                            "description": "One of: 'anywhere', 'region', 'wall', 'near', 'door', 'center', 'corner', 'point'.",
+                            "description": "One of: 'anywhere', 'region', 'wall', 'corner', 'door', 'near', 'point'.",
                         },
                         "location_value": {
                             "type": "STRING",
-                            "description": "Region ('front','back','left','right','center'), wall ('top','bottom','left','right'), door ('entrance','exit'), corner ('top-left', etc.), or target asset name for 'near'.",
+                            "description": "Region ('front','back','left','right','centre'), wall ('top','bottom','left','right'), corner ('top-left','top-right','bottom-left','bottom-right'), door ('entrance','exit'), or target asset name for 'near'.",
+                        },
+                        "location_side": {
+                            "type": "STRING",
+                            "description": "Optional directional side when location_kind='near': 'above', 'below', 'left', or 'right'.",
+                        },
+                        "target_location_label": {
+                            "type": "STRING",
+                            "description": "Optional exact placed label (e.g. 'Stage 1') when location_kind='near'.",
+                        },
+                        "point": {
+                            "type": "ARRAY",
+                            "description": "Optional [x, y] target coordinate in metres when location_kind='point'.",
+                            "items": {"type": "NUMBER"},
                         },
                     },
                     "required": ["asset"],
@@ -890,8 +905,15 @@ AGENT_TOOLS = [
                             "type": "STRING",
                             "description": "Optional filter: 'blocking_exit', 'blocking_entrance', 'blocking_door', 'violation', 'outside'.",
                         },
-                        "location_kind": {"type": "STRING", "description": "Destination or filter location kind."},
+                        "location_kind": {"type": "STRING", "description": "Destination or filter location kind ('anywhere','region','wall','corner','door','near','point')."},
                         "location_value": {"type": "STRING", "description": "Destination or filter location value."},
+                        "location_side": {"type": "STRING", "description": "Optional side for 'near': 'above', 'below', 'left', or 'right'."},
+                        "target_location_label": {"type": "STRING", "description": "Optional exact placed label for 'near'."},
+                        "point": {
+                            "type": "ARRAY",
+                            "description": "Optional [x, y] target coordinate in metres when location_kind='point'.",
+                            "items": {"type": "NUMBER"},
+                        },
                     },
                     "required": ["action"],
                 },

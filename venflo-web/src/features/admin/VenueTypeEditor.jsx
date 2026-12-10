@@ -175,9 +175,6 @@ export default function VenueTypeEditor({ venueType = null, onCancel, onSubmit, 
   const [height, setHeight] = useState(
     venueType?.VenuT_Dimensions?.height != null ? String(venueType.VenuT_Dimensions.height) : '',
   );
-  const [capacity, setCapacity] = useState(
-    venueType?.VenuT_MaxCapacity != null ? String(venueType.VenuT_MaxCapacity) : '',
-  );
   const [boundary, setBoundary] = useState(
     initialStructure.boundary?.kind === 'polygon'
       ? initialStructure.boundary
@@ -213,7 +210,6 @@ export default function VenueTypeEditor({ venueType = null, onCancel, onSubmit, 
   const widthOk = Number.isFinite(widthNumber) && widthNumber > 0;
   const heightOk = Number.isFinite(heightNumber) && heightNumber > 0;
   const nameOk = name.trim().length > 0;
-  const capacityOk = capacity === '' || (Number.isInteger(Number(capacity)) && Number(capacity) > 0);
 
   const previewWidth = widthOk ? widthNumber : 20;
   const previewHeight = heightOk ? heightNumber : 15;
@@ -321,7 +317,7 @@ export default function VenueTypeEditor({ venueType = null, onCancel, onSubmit, 
     Vntyp_Name: name.trim(),
     Vntyp_Dimensions: { width: Number(width), height: Number(height) },
     Vntyp_Shape: shape,
-    Vntyp_MaxCapacity: capacity === '' ? null : Number(capacity),
+    Vntyp_MaxCapacity: null,
     Vntyp_StructuralData: {
       format: 2,
       boundary: shape === 'irregular'
@@ -354,21 +350,21 @@ export default function VenueTypeEditor({ venueType = null, onCancel, onSubmit, 
       partitions:partitions.map(p=>({...p,...Object.fromEntries(['x1','y1','x2','y2','thickness'].map(k=>[k,Number(p[k])])),
         openings:(p.openings||[]).map(o=>({...o,position:Number(o.position),width:Number(o.width)}))})),
     },
-  }), [name, width, height, shape, capacity, boundary, doors, windows, columns, partitions]);
+  }), [name, width, height, shape, boundary, doors, windows, columns, partitions]);
 
   const history=useRef({items:[],index:-1});
   const [,setHistoryVersion]=useState(0);
-  const snapshot=JSON.stringify({name,shape,width,height,capacity,boundary,doors,windows,columns,partitions});
+  const snapshot=JSON.stringify({name,shape,width,height,boundary,doors,windows,columns,partitions});
   useEffect(()=>{const stack=history.current;if(stack.items[stack.index]===snapshot)return;
     stack.items=stack.items.slice(0,stack.index+1);stack.items.push(snapshot);if(stack.items.length>60)stack.items.shift();
     stack.index=stack.items.length-1;setHistoryVersion(v=>v+1);
   },[snapshot]);
   const restore=(delta)=>{const stack=history.current;stack.index+=delta;const item=JSON.parse(stack.items[stack.index]);
-    setName(item.name);setShape(item.shape);setWidth(item.width);setHeight(item.height);setCapacity(item.capacity);
+    setName(item.name);setShape(item.shape);setWidth(item.width);setHeight(item.height);
     setBoundary(item.boundary);setDoors(item.doors);setWindows(item.windows);setColumns(item.columns);setPartitions(item.partitions);setError('');setHistoryVersion(v=>v+1);};
 
   const save = async () => {
-    if (!nameOk || !widthOk || !heightOk || !capacityOk) return;
+    if (!nameOk || !widthOk || !heightOk) return;
     setBusy(true);
     setError('');
     try {
@@ -466,16 +462,6 @@ export default function VenueTypeEditor({ venueType = null, onCancel, onSubmit, 
                 {!heightOk && <span className="mt-1 block text-[11px] font-semibold text-venflo-accent">Enter a positive height in metres.</span>}
               </label>
             </div>
-
-            {!projectMode && <label className="block">
-              <span className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-venflo-text-soft">
-                Maximum capacity (optional)
-              </span>
-              <input type="number" min="1" step="1" value={capacity}
-                     onChange={(e) => setCapacity(e.target.value)} className={inputClass}
-                     placeholder="e.g. 300" />
-              {!capacityOk && <span className="mt-1 block text-[11px] font-semibold text-venflo-accent">Capacity must be a positive whole number.</span>}
-            </label>}
 
             <div className="rounded-lg border border-venflo-accent/40 bg-venflo-accent-light p-3 text-[11.5px] leading-relaxed text-venflo-text">
               Verify measured dimensions, openings, columns and partitions against the venue.
@@ -746,7 +732,7 @@ export default function VenueTypeEditor({ venueType = null, onCancel, onSubmit, 
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-venflo-border p-5">
-          <button onClick={save} disabled={busy || !nameOk || !widthOk || !heightOk || !capacityOk}
+          <button onClick={save} disabled={busy || !nameOk || !widthOk || !heightOk}
                   className="rounded-lg bg-venflo-blue px-5 py-2.5 text-[13px] font-bold text-white hover:bg-venflo-blue-light disabled:opacity-50">
             {busy ? 'Saving…' : submitLabel || (projectMode ? 'Save venue structure' : isEdit ? 'Save changes' : 'Create venue type')}
           </button>

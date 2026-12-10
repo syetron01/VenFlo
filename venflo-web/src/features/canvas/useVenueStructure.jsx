@@ -200,12 +200,23 @@ export default function useVenueStructure({projectId,geometry,onSave,onReady,onR
   const edit=operation=>{try{const next=clone(draft);operation(next.floorplan,next);commit(next);}catch(e){setError(e?.message||String(e));}};
   const undo=()=>{if(!history.length)return;sequence.current++;released.current=null;setFuture(f=>[clone(draft),...f]);setDraft(history.at(-1));setHistory(h=>h.slice(0,-1));dirtyRef.current=true;setDirty(true);setPoints([]);};
   const redo=()=>{if(!future.length)return;sequence.current++;released.current=null;setHistory(h=>[...h,clone(draft)]);setDraft(future[0]);setFuture(f=>f.slice(1));dirtyRef.current=true;setDirty(true);};
-  const commitGraph=next=>commit({...draft,width:Math.max(draft.width,...next.nodes.map(n=>n.x)),height:Math.max(draft.height,...next.nodes.map(n=>n.y)),floorplan:next});
+  const fitDraftBounds=(baseWidth,baseHeight,next)=>{
+    const xs=(next.nodes||[]).map(n=>n.x),ys=(next.nodes||[]).map(n=>n.y);
+    const dx=xs.length?Math.max(0,-Math.min(0,...xs)):0,dy=ys.length?Math.max(0,-Math.min(0,...ys)):0;
+    const shifted=dx>0||dy>0?transformPlan(next,{dx,dy}):next;
+    const sxs=(shifted.nodes||[]).map(n=>n.x),sys=(shifted.nodes||[]).map(n=>n.y);
+    return {
+      width:Math.max(baseWidth+dx,...sxs),
+      height:Math.max(baseHeight+dy,...sys),
+      floorplan:shifted,
+    };
+  };
+  const commitGraph=next=>commit({...draft,...fitDraftBounds(draft.width,draft.height,next)});
   // Canvas gestures are validated once on release. Invalid gestures never enter
   // history or persistence; numeric/drawing drafts can still be corrected.
   const applyGesture=async(next,roomTransform=null)=>{
     const revision=++sequence.current;setPending(true);setError('');
-    const proposed={...draft,width:Math.max(draft.width,...next.nodes.map(n=>n.x)),height:Math.max(draft.height,...next.nodes.map(n=>n.y)),floorplan:next};
+    const proposed={...draft,...fitDraftBounds(draft.width,draft.height,next)};
     released.current={revision,projectId,draft:proposed,onSave:onSaveRef.current};
     try{
       const result=await previewRef.current(projectId,proposed);

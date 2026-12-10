@@ -38,22 +38,13 @@ describe('VenueTypeEditor — validation', () => {
     expect(screen.getByText(/positive width in metres/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /create venue type/i })).toBeDisabled();
   });
-
-  it('rejects a fractional maximum capacity', () => {
-    renderEditor();
-    fillValidRoom();
-    fireEvent.change(screen.getByPlaceholderText(/e\.g\. 300/i), { target: { value: '12.5' } });
-    expect(screen.getByText(/positive whole number/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /create venue type/i })).toBeDisabled();
-  });
 });
 
 describe('VenueTypeEditor — payload', () => {
-  it('submits dimensions, shape, capacity and structural data', async () => {
+  it('submits dimensions, shape and structural data', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     renderEditor({ onSubmit });
     fillValidRoom();
-    fireEvent.change(screen.getByPlaceholderText(/e\.g\. 300/i), { target: { value: '300' } });
     fireEvent.click(screen.getByRole('button', { name: /\+ add door/i }));
 
     fireEvent.click(screen.getByRole('button', { name: /create venue type/i }));
@@ -62,7 +53,7 @@ describe('VenueTypeEditor — payload', () => {
     const payload = onSubmit.mock.calls[0][0];
     expect(payload.Vntyp_Name).toBe('Conference Hall');
     expect(payload.Vntyp_Dimensions).toEqual({ width: 24, height: 18 });
-    expect(payload.Vntyp_MaxCapacity).toBe(300);
+    expect(payload.Vntyp_MaxCapacity).toBeNull();
     expect(payload.Vntyp_Shape).toBe('rectangular');
     expect(payload.Vntyp_StructuralData.format).toBe(2);
     expect(payload.Vntyp_StructuralData.boundary).toEqual({ kind: 'rectangular' });
@@ -149,7 +140,6 @@ describe('VenueTypeEditor — payload', () => {
     expect(screen.getByDisplayValue('Exhibition Hall')).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/e\.g\. 24/i)).toHaveValue(30);
     expect(screen.getByPlaceholderText(/e\.g\. 18/i)).toHaveValue(20);
-    expect(screen.getByPlaceholderText(/e\.g\. 300/i)).toHaveValue(600);
     expect(screen.getByText('d1')).toBeInTheDocument();
     expect(screen.getByText('c1')).toBeInTheDocument();
     expect(screen.getByText(/boundary points/i)).toBeInTheDocument();

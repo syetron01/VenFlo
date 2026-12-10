@@ -54,13 +54,14 @@ describe('Admin venue template canvas workspace', () => {
   });
 
   it('opens an existing template for editing and preserves its metadata', async () => {
+    hook.dirty = true;
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     const venueType = { VenuT_ID: 42, VenuT_Name: 'Old Hall', VenuT_MaxCapacity: 300, VenuT_Dimensions: { width: 24, height: 18 } };
     render(<AdminVenueTemplateCanvasEditor venueType={venueType} onCancel={vi.fn()} onSubmit={onSubmit} />);
     expect(screen.getByRole('dialog', { name: 'Edit venue type' })).toBeInTheDocument();
     expect(screen.getByDisplayValue('Old Hall')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ Vntyp_Name: 'Old Hall', Vntyp_MaxCapacity: 300 })));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ Vntyp_Name: 'Old Hall', Vntyp_MaxCapacity: null })));
   });
 
   it('asks before discarding a changed draft and retains it on failed save', async () => {

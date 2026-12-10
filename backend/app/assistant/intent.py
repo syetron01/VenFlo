@@ -175,8 +175,10 @@ ACTIONS = (
 WALLS = ("top", "bottom", "left", "right")
 COMPASS = {"north": "top", "south": "bottom", "east": "right", "west": "left"}
 REGIONS = ("front", "back", "centre", "left", "right")
+CORNERS = ("top-left", "top-right", "bottom-left", "bottom-right")
+SIDES = ("above", "below", "left", "right")
 DOORS = ("entrance", "exit")
-LOCATION_KINDS = ("point", "near", "door", "wall", "region", "anywhere")
+LOCATION_KINDS = ("point", "near", "door", "wall", "region", "corner", "anywhere")
 ISSUES = ("blocking_exit", "blocking_entrance", "blocking_door", "violation", "outside")
 
 # Door types the Layout Editor offers (Main Entrance / Emergency Exit /
@@ -602,6 +604,31 @@ def _guests(text):
     return None
 
 
+def _normalize_corner(raw):
+    val = re.sub(r"[\s_]+", "-", str(raw or "").strip().lower())
+    v_map = {"upper": "top", "front": "top", "north": "top", "lower": "bottom", "back": "bottom", "rear": "bottom", "south": "bottom"}
+    h_map = {"west": "left", "east": "right"}
+    parts = [p for p in val.split("-") if p and p != "corner"]
+    if len(parts) == 2:
+        v = v_map.get(parts[0], parts[0])
+        h = h_map.get(parts[1], parts[1])
+        cand = f"{v}-{h}"
+        if cand in CORNERS:
+            return cand
+    return val if val in CORNERS else None
+
+
+def _normalize_side(raw):
+    val = str(raw or "").strip().lower()
+    mapping = {
+        "above": "above", "top": "above", "over": "above", "north": "above", "up": "above",
+        "below": "below", "under": "below", "underneath": "below", "bottom": "below", "south": "below", "down": "below",
+        "left": "left", "west": "left",
+        "right": "right", "east": "right",
+    }
+    return mapping.get(val)
+
+
 def parse_location(text, focus=None, assets_by_name=None):
     """Where the planner pointed, in the grammar's terms.
 
@@ -611,6 +638,37 @@ def parse_location(text, focus=None, assets_by_name=None):
     """
     if re.search(r"\b(?:here|there|this (?:spot|point|area|position)|that spot)\b", text):
         return {"kind": "point", "point": list(focus) if focus else None}
+
+    coord_m = re.search(
+        r"\b(?:at|to)\s*(?:\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)|"
+        r"x\s*=?\s*(\d+(?:\.\d+)?)\s*,?\s*y\s*=?\s*(\d+(?:\.\d+)?))",
+        text,
+    )
+    if coord_m:
+        x_s = coord_m.group(1) or coord_m.group(3)
+        y_s = coord_m.group(2) or coord_m.group(4)
+        return {"kind": "point", "point": [round(float(x_s), 2), round(float(y_s), 2)]}
+
+    dir_m = re.search(
+        r"\b(?:(above|over|below|under|underneath)|"
+        r"(?:to|on|at)\s+the\s+(left|right|top|bottom)\s+of|"
+        r"(left|right)\s+of)\s+"
+        r"(?:the\s+)?([a-z0-9 ()\-]{2,32})",
+        text,
+    )
+    if dir_m:
+        raw_side = dir_m.group(1) or dir_m.group(2) or dir_m.group(3)
+        side = _normalize_side(raw_side)
+        phrase = dir_m.group(4)
+        for pattern, door in DOOR_ALIASES:
+            if re.search(pattern, phrase):
+                return {"kind": "door", "door": door}
+        target = resolve_asset(phrase, assets_by_name=assets_by_name)
+        if target:
+            loc = {"kind": "near", "target": target}
+            if side:
+                loc["side"] = side
+            return loc
 
     m = re.search(r"\b(?:near|nearest|beside|next to|by|around|close to|in front of|"
                   r"behind|opposite|against|blocking|obstructing|covering|crowding)\s+"
@@ -626,6 +684,16 @@ def parse_location(text, focus=None, assets_by_name=None):
         if target:
             return {"kind": "near", "target": target}
 
+    corner_m = re.search(
+        r"\b(top|upper|front|north|bottom|lower|back|rear)[-\s]+(left|right|west|east)"
+        r"(?:\s+corner)?\b",
+        text,
+    )
+    if corner_m:
+        corner = _normalize_corner(f"{corner_m.group(1)}-{corner_m.group(2)}")
+        if corner:
+            return {"kind": "corner", "corner": corner}
+
     m = re.search(r"\b(north|south|east|west|top|bottom|left|right|back|rear|front)\s+"
                   r"(?:side |end )?wall\b", text)
     if m:
@@ -635,11 +703,22 @@ def parse_location(text, focus=None, assets_by_name=None):
         return {"kind": "wall", "wall": COMPASS.get(word, word)}
 
     m = re.search(r"\b(?:at|in|on|to|towards?|near)\s+the\s+"
-                  r"(front|back|rear|centre|center|middle|left|right)\b", text)
+                  r"(front|back|rear|centre|center|middle|left|right|top|bottom)\b", text)
     if m:
         word = m.group(1)
+        if word in ("top", "bottom"):
+            return {"kind": "wall", "wall": word}
         region = {"rear": "back", "center": "centre", "middle": "centre"}.get(word, word)
         return {"kind": "region", "region": region}
+
+    if re.search(r"\b(?:above|at\s+the\s+top|upper\s+area|top\s+part)\b", text):
+        return {"kind": "wall", "wall": "top"}
+    if re.search(r"\b(?:below|at\s+the\s+bottom|lower\s+area|bottom\s+part)\b", text):
+        return {"kind": "wall", "wall": "bottom"}
+    if re.search(r"\b(?:left\s+side|on\s+the\s+left|to\s+the\s+left)\b", text):
+        return {"kind": "region", "region": "left"}
+    if re.search(r"\b(?:right\s+side|on\s+the\s+right|to\s+the\s+right)\b", text):
+        return {"kind": "region", "region": "right"}
 
     return {"kind": "anywhere"}
 
@@ -1306,16 +1385,32 @@ def coerce(candidate, fallback, assets_by_name=None):
     if isinstance(loc, dict):
         kind = str(loc.get("kind", "")).lower()
         if kind == "point":
-            # The model may say "the planner meant the spot they clicked"; it
-            # may not invent the spot. Coordinates come from the click alone.
+            # Coordinates on `point` come from the user's click (`focus`) or
+            # explicit coordinates the user typed (`fallback["location"]`).
             location = dict(fallback["location"]) if fallback["location"]["kind"] == "point" \
                 else {"kind": "point", "point": None}
-        elif kind == "near" and loc.get("target") in allowed_assets:
-            location = {"kind": "near", "target": loc["target"]}
+        elif kind == "near":
+            raw_target = loc.get("target")
+            target = raw_target if raw_target in allowed_assets else (
+                resolve_asset(str(raw_target), assets_by_name=assets_by_name) if raw_target else None
+            )
+            if target in allowed_assets:
+                location = {"kind": "near", "target": target}
+                side = _normalize_side(loc.get("side"))
+                if side:
+                    location["side"] = side
+                t_label = str(loc.get("target_label") or "").strip()
+                if t_label:
+                    location["target_label"] = t_label[:64]
+        elif kind == "corner":
+            corner = _normalize_corner(loc.get("corner"))
+            if corner:
+                location = {"kind": "corner", "corner": corner}
         elif kind == "door" and loc.get("door") in DOORS:
             location = {"kind": "door", "door": loc["door"]}
-        elif kind == "wall" and loc.get("wall") in WALLS:
-            location = {"kind": "wall", "wall": loc["wall"]}
+        elif kind == "wall" and COMPASS.get(str(loc.get("wall", "")).lower(), str(loc.get("wall", "")).lower()) in WALLS:
+            w_val = str(loc.get("wall", "")).lower()
+            location = {"kind": "wall", "wall": COMPASS.get(w_val, w_val)}
         elif kind == "region" and loc.get("region") in REGIONS:
             location = {"kind": "region", "region": loc["region"]}
 

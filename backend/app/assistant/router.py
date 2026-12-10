@@ -221,8 +221,16 @@ def _model_context(inputs, summary, focus, room_defined=True, screen=None,
         inventory[p.get("name", "Unknown")] = inventory.get(p.get("name", "Unknown"), 0) + 1
         cfg = p.get("config") if isinstance(p.get("config"), dict) else None
         is_dyn = bool(dynamic_spec_for_asset(name=p.get("name"), category=p.get("category"), artwork_key=p.get("artwork_key")) or cfg)
-        if len(placed_items) < 20:
-            item_info = {"label": p.get("label"), "name": p.get("name")}
+        if len(placed_items) < 30:
+            item_info = {
+                "label": p.get("label"),
+                "name": p.get("name"),
+                "x_m": round(float(p.get("x", 0.0)), 2),
+                "y_m": round(float(p.get("y", 0.0)), 2),
+                "w_m": round(float(p.get("w", 0.0)), 2),
+                "h_m": round(float(p.get("h", 0.0)), 2),
+                "rotation_deg": int(p.get("rotation") or 0),
+            }
             door_tag = _nearest_door_tag(p, doors, inputs.get("width", 20.0), inputs.get("height", 15.0))
             if door_tag:
                 item_info["proximity"] = door_tag
@@ -233,7 +241,16 @@ def _model_context(inputs, summary, focus, room_defined=True, screen=None,
                     item_info["head_chairs"] = True
             placed_items.append(item_info)
         if selected_placement_id is not None and p.get("id") == selected_placement_id:
-            selected_asset = {"id": p.get("id"), "label": p.get("label"), "name": p.get("name")}
+            selected_asset = {
+                "id": p.get("id"),
+                "label": p.get("label"),
+                "name": p.get("name"),
+                "x_m": round(float(p.get("x", 0.0)), 2),
+                "y_m": round(float(p.get("y", 0.0)), 2),
+                "w_m": round(float(p.get("w", 0.0)), 2),
+                "h_m": round(float(p.get("h", 0.0)), 2),
+                "rotation_deg": int(p.get("rotation") or 0),
+            }
             if is_dyn and cfg is not None:
                 selected_asset["dynamic"] = True
                 selected_asset["chairs"] = cfg.get("chairs", 0)
@@ -274,12 +291,18 @@ def _model_context(inputs, summary, focus, room_defined=True, screen=None,
         {
             "type": str(d.get("type", "door")).lower(),
             "wall": d.get("wall"),
+            "position_m": round(float(d.get("position") or 0.0), 2),
             "width_m": round(float(d.get("width") or 0.0), 2),
         }
         for d in doors[:10]
     ]
     return {
         "room_size_m": [round(inputs["width"], 2), round(inputs["height"], 2)],
+        "coordinate_system": {
+            "origin": "top-left (0, 0)",
+            "x_axis": "0 to width_m (left/west to right/east)",
+            "y_axis": "0 to height_m (top/north/above to bottom/south/below)",
+        },
         "planned_guests": seating_info["planned_guests"],
         "seating_summary": {
             "seats_placed": seating_info["seats_placed"],
@@ -507,23 +530,40 @@ async def assistant_context(
     }
 
 
-def _tool_location(kind: str | None, value: str | None, focus=None) -> dict:
+def _tool_location(
+    kind: str | None,
+    value: str | None,
+    focus=None,
+    side: str | None = None,
+    target_label: str | None = None,
+    point=None,
+) -> dict:
     k = (kind or "anywhere").strip().lower()
     v = (value or "").strip()
-    if k == "point" and focus and len(focus) == 2:
-        return {"kind": "point", "point": list(focus)}
+    if k == "point":
+        if isinstance(point, (list, tuple)) and len(point) == 2:
+            return {"kind": "point", "point": [point[0], point[1]]}
+        if focus and len(focus) == 2:
+            return {"kind": "point", "point": list(focus)}
+        return {"kind": "point", "point": None}
     if k == "region":
-        return {"kind": "region", "region": v.lower() or "center"}
+        reg = {"center": "centre", "middle": "centre"}.get(v.lower(), v.lower())
+        return {"kind": "region", "region": reg or "centre"}
     if k == "wall":
         return {"kind": "wall", "wall": v.lower() or "top"}
     if k == "door":
         return {"kind": "door", "door": "exit" if "exit" in v.lower() else "entrance"}
-    if k == "near" and v:
-        return {"kind": "near", "target": v}
+    if k == "near" and (v or target_label):
+        loc = {"kind": "near", "target": v}
+        if side:
+            loc["side"] = str(side).strip().lower()
+        if target_label:
+            loc["target_label"] = str(target_label).strip()
+        return loc
     if k == "corner":
         return {"kind": "corner", "corner": v.lower() or "top-left"}
     if k == "center":
-        return {"kind": "center"}
+        return {"kind": "region", "region": "centre"}
     return {"kind": "anywhere"}
 
 
@@ -564,7 +604,21 @@ async def _run_agent_chat(
     empty_fallback = parse_command("")
 
     async def _run_validated_cmd(candidate: dict):
-        cmd = coerce(candidate, empty_fallback, assets_by_name=assets)
+        tool_fallback = empty_fallback
+        cand_loc = candidate.get("location")
+        if isinstance(cand_loc, dict) and cand_loc.get("kind") == "point":
+            raw_pt = cand_loc.get("point")
+            if isinstance(raw_pt, (list, tuple)) and len(raw_pt) == 2:
+                try:
+                    px, py = float(raw_pt[0]), float(raw_pt[1])
+                    if 0.0 <= px <= ROOM_MAX_M and 0.0 <= py <= ROOM_MAX_M:
+                        tool_fallback = {
+                            **empty_fallback,
+                            "location": {"kind": "point", "point": [round(px, 2), round(py, 2)]},
+                        }
+                except (TypeError, ValueError):
+                    pass
+        cmd = coerce(candidate, tool_fallback, assets_by_name=assets)
         if cmd["action"] == "unknown":
             return {"applied": False, "message": "That action or asset could not be matched in the library."}
         if _blocked_on_room(cmd["action"], state["defined"]):
@@ -666,7 +720,14 @@ async def _run_agent_chat(
                     "guests": args.get("guests"),
                     "chairs": args.get("chairs"),
                     "head_chairs": args.get("head_chairs"),
-                    "location": _tool_location(args.get("location_kind"), args.get("location_value"), focus=focus),
+                    "location": _tool_location(
+                        args.get("location_kind"),
+                        args.get("location_value"),
+                        focus=focus,
+                        side=args.get("location_side"),
+                        target_label=args.get("target_location_label"),
+                        point=args.get("point"),
+                    ),
                 }
             )
 
@@ -686,7 +747,14 @@ async def _run_agent_chat(
                     "chairs": args.get("chairs"),
                     "head_chairs": args.get("head_chairs"),
                     "issue": args.get("issue"),
-                    "location": _tool_location(args.get("location_kind"), args.get("location_value"), focus=focus),
+                    "location": _tool_location(
+                        args.get("location_kind"),
+                        args.get("location_value"),
+                        focus=focus,
+                        side=args.get("location_side"),
+                        target_label=args.get("target_location_label"),
+                        point=args.get("point"),
+                    ),
                 }
             )
 
@@ -1826,6 +1894,8 @@ async def _apply(proj_id, project, ops, inputs, assets, db, commit: bool = True)
                 hinge = str(item.get("hinge") or allowed[0]).lower()
                 item["hinge"] = hinge if hinge in allowed else allowed[0]
                 doors.append(item)
+            for stale_key in ("floorplan", "boundary", "spaces"):
+                custom.pop(stale_key, None)
             custom.update({"width": op["width"], "height": op["height"],
                            "doors": doors, "windows": [dict(w) for w in op["windows"]]})
             project.Proj_CustomDimensions = custom

@@ -26,10 +26,10 @@ From capturing a venue with a phone camera to refining layouts via AI chat, audi
 
 ```mermaid
 flowchart LR
-    A["1. Capture Venue<br/>4-Corner Photos or Blueprint"] --> B["2. Design Layout<br/>2D Canvas, Auto-Arrange & AI Chat"]
-    B --> C["3. Audit Compliance<br/>RA 9514 Check & AI Auto-Fix"]
-    C --> D["4. Simulate Crowd<br/>JuPedSim Flow & Density Heatmap"]
-    D --> E["5. Export & Share<br/>BFP Audit PDF & QR Responder Brief"]
+    A["1. Capture Venue<br>4-Corner Photos or Blueprint"] --> B["2. Design Layout<br>2D Canvas, Auto-Arrange, AI Chat"]
+    B --> C["3. Audit Compliance<br>RA 9514 Check + AI Auto-Fix"]
+    C --> D["4. Simulate Crowd<br>JuPedSim Flow + Density Heatmap"]
+    D --> E["5. Export and Share<br>BFP Audit PDF + QR Responder Brief"]
 ```
 
 ---
@@ -138,25 +138,25 @@ VenFlo includes two specialized, layout-aware AI assistants designed for distinc
 ```mermaid
 flowchart TB
     subgraph Clients["Client Applications"]
-        Web["VenFlo Web<br/>React 19 · Vite · Konva"]
-        Mobile["VenFlo Mobile<br/>Expo · React Native · Camera"]
+        Web["VenFlo Web<br>React 19, Vite, Konva"]
+        Mobile["VenFlo Mobile<br>Expo, React Native, Camera"]
     end
 
-    subgraph API["VenFlo Backend (FastAPI + WebSockets)"]
-        Router["REST API & Realtime Sync<br/>Auth · Projects · Share · Reports"]
-        Vision["Capture Pipeline<br/>Gemini Vision + OpenCV"]
-        Assistant["AI Assistants<br/>Layout Solver + Fire Code Q&A"]
-        Compliance["RA 9514 Engine<br/>Shapely · SciPy · Auto-Resolve"]
-        Sim["Crowd Simulation<br/>JuPedSim 1.4.2 + PedPy 1.5.1"]
+    subgraph API["VenFlo Backend - FastAPI + WebSockets"]
+        Router["REST API + Realtime Sync<br>Auth, Projects, Share, Reports"]
+        Vision["Capture Pipeline<br>Gemini Vision + OpenCV"]
+        Assistant["AI Assistants<br>Layout Solver + Fire Code Q and A"]
+        Compliance["RA 9514 Engine<br>Shapely, SciPy, Auto-Resolve"]
+        Sim["Crowd Simulation<br>JuPedSim 1.4.2 + PedPy 1.5.1"]
     end
 
-    subgraph Infra["Data & Identity"]
-        DB[("Supabase PostgreSQL<br/>+ PostGIS")]
+    subgraph Infra["Data and Identity"]
+        DB[("Supabase PostgreSQL<br>PostGIS")]
         Auth["Firebase Auth"]
     end
 
-    Web <-->|HTTPS / WSS| Router
-    Mobile <-->|HTTPS / WSS| Router
+    Web <-->|HTTPS and WSS| Router
+    Mobile <-->|HTTPS and WSS| Router
     Router --> Vision
     Router --> Assistant
     Router --> Compliance

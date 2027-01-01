@@ -34,9 +34,10 @@ backend/validation/output/*
 !backend/validation/output/*.json
 !backend/validation/output/*.md
 
-# Agent tooling (vendored skills, not project source)
+# Agent tooling (vendored skills & local settings, not project source)
 .agents/
 .claude/skills/
+.claude/settings.local.json
 skills-lock.json
 
 # Local git worktrees (task isolation)
@@ -46,4 +47,5 @@ skills-lock.json
 tmp/
 output/
 ~$*.docx
+~WRL*.tmp
 
